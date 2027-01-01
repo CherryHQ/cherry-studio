@@ -1,7 +1,7 @@
 // Built only by trial.config.ts. This entry never supplies trust to a production executable.
 import '@main/main'
 import { createPublicKey } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -17,12 +17,16 @@ const folder = join(process.resourcesPath, 'trial')
 const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
 const target = { pluginId: 'cherry.github', version: String(manifest.version) }
 const git = JSON.parse(readFileSync(join(folder, 'git/plugin.json'), 'utf8'))
+const documents: Record<string, string> = JSON.parse(readFileSync(join(folder, 'documents.json'), 'utf8'))
 const files = new Map([
+  ...Object.entries(documents),
   [assetUrl({ pluginId: 'cherry.git', version: String(git.version) }), 'git/package.tgz'],
   [catalogUrl, 'catalog.json'],
   [assetUrl(target), 'package.tgz']
 ])
-const approval = { pluginId: target.pluginId, digest: readFileSync(join(folder, 'approved-digest'), 'utf8') }
+for (const version of readdirSync(folder)) {
+  if (/^\d+\.\d+\.\d+$/.test(version)) files.set(assetUrl({ ...target, version }), version + '/package.tgz')
+}
 const key = createPublicKey(readFileSync(join(folder, 'catalog.pub')))
 const host = officialHost()
 if (!host) throw new Error('Unsupported trial host')
@@ -40,11 +44,11 @@ application.getLifecycleManager().on(LifecycleEvents.SERVICE_INITIALIZING, ({ na
     const registry = application.get('PluginRegistryService')
     const settings = registry.getPluginSettings(target.pluginId)
     registry.setPluginSetting(target.pluginId, 'gh.executablePath', join(folder, 'gh'), settings.generation)
-    const prepared = await prepareOfficialServer(pkg, signal, generation, approval)
+    const prepared = await prepareOfficialServer(pkg, signal, generation)
     return {
       ...prepared,
-      publish() {
-        prepared.publish()
+      publish(serverIds) {
+        prepared.publish(serverIds)
         if (process.argv.includes('--verify-plugin-trial')) observeCommands(generation)
       }
     }
@@ -60,10 +64,10 @@ function observeCommands(generation: number) {
     appendFileSync(calls, 'read ' + args[1].sessionId + '\n')
     return read(...args)
   }
-  const select = publication.select.bind(publication)
-  publication.select = (...args) => {
+  const invoke = publication.invoke.bind(publication)
+  publication.invoke = (...args) => {
     appendFileSync(calls, 'select\n')
-    return select(...args)
+    return invoke(...args)
   }
   const log = join(folder, 'commands.log')
   const open = publication.openPage.bind(publication)

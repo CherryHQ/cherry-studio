@@ -109,7 +109,7 @@ export function PaintingPromptPresetsDialog({ open, onOpenChange, onApply }: Pai
         </DialogHeader>
         <ScrollArea
           viewportProps={{ className: 'overflow-y-auto', 'data-ui': 'part:prompt-preset-list' }}
-          className="min-h-0 max-h-[65dvh]">
+          className="max-h-[65dvh] min-h-0">
           {error ? (
             <div role="alert" className="flex flex-col items-center gap-3 py-8">
               <span>{t('settings.prompts.errors.loadFailed')}</span>

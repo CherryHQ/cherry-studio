@@ -3,12 +3,14 @@ import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../messageCapabilities'
 import {
   clearOutboundMediaVariantCacheForTest,
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
+  declaredUpstreamBodyLimit,
   DEFAULT_UPSTREAM_BODY_LIMIT,
   fitModelMessagesToHardBodyLimit,
   fitOutboundImageSameDimensionsBase64,
@@ -70,6 +72,52 @@ afterEach(() => {
 })
 
 describe('outboundMediaBudget resolvers', () => {
+  const customProviderAt = (baseUrl: string) => ({
+    id: '3f2b8c1e-6a4d-4e0b-9c57-0d1e2f3a4b5c',
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+  })
+
+  it.each([
+    'https://developer.amd.com.cn/radeon/v1',
+    'https://developer.amd.com.cn/radeon/api/v1',
+    'https://developer.amd.com.cn/radeon/api/v1/chat/completions#',
+    'https://DEVELOPER.AMD.COM.CN/radeon/api/v1/'
+  ])('applies the Radeon 5 MiB limit to a custom provider whose endpoint is %s', (baseUrl) => {
+    const provider = customProviderAt(baseUrl)
+    expect(declaredUpstreamBodyLimit(provider)).toBe(RADEON_CLOUD_BODY_LIMIT)
+    expect(upstreamBodyLimit(provider)).toBe(RADEON_CLOUD_BODY_LIMIT)
+  })
+
+  it('applies the Radeon 5 MiB limit when only a non-default endpoint targets the upstream', () => {
+    const provider = {
+      id: '3f2b8c1e-6a4d-4e0b-9c57-0d1e2f3a4b5c',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://developer.amd.com.cn/radeon/api' }
+      }
+    }
+    expect(declaredUpstreamBodyLimit(provider)).toBe(RADEON_CLOUD_BODY_LIMIT)
+  })
+
+  it.each([
+    'https://api.example.com/v1',
+    'https://api.tokenlab.amd.com/v1',
+    'https://developer.amd.com.cn/other/v1',
+    'https://developer.amd.com.cn/radeonx/v1',
+    'https://developer.amd.com.cn.example.com/radeon/v1',
+    'https://example.com/developer.amd.com.cn/radeon/v1',
+    'developer.amd.com.cn/radeon/v1',
+    ''
+  ])('keeps the default limit for a custom provider whose endpoint is %j', (baseUrl) => {
+    const provider = customProviderAt(baseUrl)
+    expect(declaredUpstreamBodyLimit(provider)).toBeUndefined()
+    expect(upstreamBodyLimit(provider)).toBe(DEFAULT_UPSTREAM_BODY_LIMIT)
+  })
+
+  it('keeps the default limit for a custom provider without endpoint configs', () => {
+    expect(declaredUpstreamBodyLimit({ id: '3f2b8c1e-6a4d-4e0b-9c57-0d1e2f3a4b5c' })).toBeUndefined()
+  })
+
   it('resolves upstream body limits and dual byte/image watermarks', () => {
     expect(upstreamBodyLimit({ id: 'radeon-cloud', presetProviderId: 'radeon-cloud' })).toBe(RADEON_CLOUD_BODY_LIMIT)
     expect(upstreamBodyLimit({ id: 'openai', presetProviderId: 'openai' })).toBe(DEFAULT_UPSTREAM_BODY_LIMIT)

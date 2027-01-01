@@ -482,6 +482,7 @@
           "defaultValue": "",
           "status": "classified",
           "category": "preferences",
+          "sensitive": true,
           "targetKey": "data.backup.nutstore.token"
         },
         {
@@ -901,6 +902,7 @@
           "defaultValue": "",
           "status": "classified",
           "category": "preferences",
+          "sensitive": false,
           "targetKey": "app.proxy.bypass_rules"
         },
         {
@@ -949,6 +951,7 @@
           "defaultValue": true,
           "status": "classified",
           "category": "preferences",
+          "sensitive": false,
           "targetKey": "chat.input.show_estimated_tokens"
         },
         {
@@ -1463,6 +1466,7 @@
           "defaultValue": "",
           "status": "classified",
           "category": "preferences",
+          "sensitive": true,
           "targetKey": "data.backup.webdav.pass"
         },
         {
@@ -1686,6 +1690,7 @@
           "defaultValue": "",
           "status": "classified",
           "category": "preferences",
+          "sensitive": true,
           "targetKey": "data.integration.notion.api_key"
         },
         {
@@ -1774,6 +1779,7 @@
           "defaultValue": "",
           "status": "classified",
           "category": "preferences",
+          "sensitive": true,
           "targetKey": "data.integration.yuque.token"
         },
         {
@@ -1798,6 +1804,7 @@
           "defaultValue": "",
           "status": "classified",
           "category": "preferences",
+          "sensitive": true,
           "targetKey": "data.integration.joplin.token"
         },
         {
@@ -1846,6 +1853,7 @@
           "defaultValue": null,
           "status": "classified",
           "category": "preferences",
+          "sensitive": true,
           "targetKey": "data.integration.siyuan.token"
         },
         {
@@ -2347,6 +2355,7 @@
               "defaultValue": "",
               "originalKey": "accessKeyId",
               "status": "classified",
+              "sensitive": true,
               "targetKey": "data.backup.s3.access_key_id",
               "type": "string"
             },
@@ -2355,6 +2364,7 @@
               "defaultValue": "",
               "originalKey": "secretAccessKey",
               "status": "classified",
+              "sensitive": true,
               "targetKey": "data.backup.s3.secret_access_key",
               "type": "string"
             },
@@ -2453,6 +2463,7 @@
               "defaultValue": "VALUE: null",
               "originalKey": "apiKey",
               "status": "classified",
+              "sensitive": true,
               "targetKey": "feature.api_gateway.api_key",
               "type": "string"
             }

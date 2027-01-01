@@ -195,7 +195,12 @@ export async function installSkillFromDirectory(
   const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `local-skill-${randomUUID()}`)
   try {
     const packageRoot = await stageSingleSkillTree(canonicalPath, stagingRoot)
-    const pluginId = deriveDeterministicPluginId('skill-local', canonicalPath, meta.name)
+    const existingPluginId = await manager.findMatchingLocalStandaloneSkillPluginId({
+      canonicalSourcePath: canonicalPath,
+      declaredName: meta.declaredName,
+      developerName: meta.author
+    })
+    const pluginId = existingPluginId ?? deriveDeterministicPluginId('skill-local', canonicalPath, meta.name)
     const { projectedSkills } = await manager.installStagedDirectoryDirect({
       fetched: {
         sourceKind: 'local',
@@ -208,7 +213,7 @@ export async function installSkillFromDirectory(
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
       minProjectedSkills: 1,
-      allowUpgrade: true
+      allowUpgrade: existingPluginId !== null
     })
     const installed = projectedSkills[0]
     if (!installed) {

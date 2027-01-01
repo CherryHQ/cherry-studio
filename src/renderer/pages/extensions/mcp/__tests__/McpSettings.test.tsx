@@ -1,11 +1,12 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18n from 'i18next'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpServerLogEntry } from '@cherrystudio/protocol/domain/mcp'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpServerLogEntry } from '@shared/types/mcp'
 
 import McpSettings from '../McpSettings'
 import { formatMcpLogs } from '../utils'
@@ -14,6 +15,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 
 const mockUseMcpServer = vi.hoisted(() => vi.fn())
 const mocks = vi.hoisted(() => ({
+  extensions: vi.fn(),
   confirm: vi.fn(),
   popupError: vi.fn(),
   invalidate: vi.fn(),
@@ -31,6 +33,9 @@ const mocks = vi.hoisted(() => ({
     state: 'disabled' | 'connecting' | 'connected' | 'error'
     lastCheckedAt?: number
     lastError?: string
+    authorizing?: boolean
+    authorizationUrl?: string
+    browserOpenFailed?: boolean
     authRequired?: boolean
   },
   toastError: vi.fn(),
@@ -40,6 +45,10 @@ const mocks = vi.hoisted(() => ({
 
 let currentServer: McpServer
 let currentSearch: { autoEnable?: 'true' }
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: mocks.extensions
+}))
 
 // Keep the real useMcpServerMutations so the delete tests exercise the actual
 // remove flow (IPC channel + cache invalidation), not a stand-in.
@@ -117,12 +126,6 @@ vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
   return {
     ...actual,
     McpEndpointField: () => null,
-    McpIdentityFields: ({ form }: { form: { register: (name: 'name') => Record<string, unknown> } }) => (
-      <label>
-        Server name
-        <input {...form.register('name')} />
-      </label>
-    ),
     McpRuntimeFields: ({
       form
     }: {
@@ -146,13 +149,22 @@ vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<object>()
   return {
     ...actual,
-    useTranslation: () => ({ t: (key: string, fallback?: unknown) => (typeof fallback === 'string' ? fallback : key) })
+    useTranslation: () => ({
+      t: (key: string, fallback?: unknown) => {
+        if (key === 'settings.mcp.name') return 'Server name'
+        if (key === 'settings.mcp.managedByPluginDescription' && typeof fallback === 'object') {
+          return i18n.t(key, { ...fallback, lng: 'en-us' })
+        }
+        return typeof fallback === 'string' ? fallback : key
+      }
+    })
   }
 })
 
 describe('McpSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.extensions.mockReturnValue(null)
     currentServer = {
       id: 'protocol-server-id',
       name: 'protocol-server',
@@ -524,6 +536,45 @@ describe('McpSettings', () => {
     expect(mocks.popupError).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { extraServers: [], label: 'GitHub' },
+    {
+      extraServers: [{ key: 'issues', installedServerId: 'another', type: 'inMemory', name: 'cherry.github / issues' }],
+      label: 'GitHub / review'
+    }
+  ])('shows $label when the catalog arrives without renaming the hosted server', ({ extraServers, label }) => {
+    currentSearch = {}
+    currentServer = {
+      id: 'hosted',
+      name: 'cherry.github / review',
+      type: 'inMemory',
+      installSource: 'plugin',
+      sourcePluginId: 'cherry.github',
+      isActive: false
+    }
+    const { rerender } = render(<McpSettings />)
+    expect(screen.getByText(/managed by plugin "cherry.github"/)).toBeVisible()
+    mocks.extensions.mockReturnValue({
+      pluginsCatalog: [
+        {
+          id: 'cherry.github',
+          display: { displayName: 'GitHub' },
+          official: {},
+          mcpServers: [
+            { key: 'review', installedServerId: currentServer.id, type: 'inMemory', name: currentServer.name },
+            ...extraServers
+          ]
+        }
+      ]
+    })
+    rerender(<McpSettings />)
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.getByText(/managed by plugin "GitHub"/)).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Server name' })).toHaveValue(label)
+    expect(currentServer.name).toBe('cherry.github / review')
+    expect(mocks.updateMcpServer).not.toHaveBeenCalled()
+  })
+
   it('locks package-managed fields, hides delete, saves runtime fields only, and links to plugin details', async () => {
     currentSearch = {}
     currentServer = {
@@ -544,7 +595,9 @@ describe('McpSettings', () => {
     render(<McpSettings />)
 
     expect(screen.getByText('settings.mcp.managedByPluginTitle')).toBeInTheDocument()
-    expect(screen.getByLabelText('Server name')).toBeDisabled()
+    const name = screen.getByRole('textbox', { name: 'Server name' })
+    expect(name).toBeDisabled()
+    expect(name).toHaveValue(currentServer.name)
     expect(screen.queryByRole('button', { name: /common\.delete/ })).not.toBeInTheDocument()
 
     const timeoutInput = screen.getByLabelText('Timeout')
@@ -720,6 +773,129 @@ describe('McpSettings', () => {
     await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
     expect(await screen.findByText('resource_v2')).toBeInTheDocument()
     expect(screen.queryByText('resource_v1')).not.toBeInTheDocument()
+  })
+
+  it('shows compact manual OAuth fallback by default when browser open succeeds and expands on click', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'oauth-server',
+      name: 'OAuth MCP',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com',
+      isActive: true
+    }
+    mocks.runtimeStatus = {
+      state: 'connecting',
+      authorizing: true,
+      authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+      browserOpenFailed: false
+    }
+    mocks.request.mockResolvedValue(undefined)
+    const clipboardWriteText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    expect(await screen.findByText('settings.mcp.oauth.manualFallback.title')).toBeInTheDocument()
+    expect(screen.queryByText('https://auth.example.com/authorize?state=abc')).not.toBeInTheDocument()
+    expect(
+      screen.queryByPlaceholderText('settings.mcp.oauth.manualFallback.callbackUrlPlaceholder')
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.copyAuthUrl' }))
+    expect(clipboardWriteText).toHaveBeenCalledWith('https://auth.example.com/authorize?state=abc')
+
+    const pasteToggle = screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.pasteCallback' })
+    expect(pasteToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(pasteToggle)
+    expect(pasteToggle).toHaveAttribute('aria-expanded', 'true')
+
+    const callbackInput = screen.getByPlaceholderText('settings.mcp.oauth.manualFallback.callbackUrlPlaceholder')
+    await user.type(callbackInput, 'http://127.0.0.1:12346/oauth/callback?code=pasted-1&state=abc')
+    await user.click(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.submitCallback' }))
+
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.submit_oauth_callback', {
+        serverId: 'oauth-server',
+        callbackUrl: 'http://127.0.0.1:12346/oauth/callback?code=pasted-1&state=abc'
+      })
+    )
+  })
+
+  it('auto-expands manual OAuth fallback warning when browser launch fails', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'oauth-server',
+      name: 'OAuth MCP',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com',
+      isActive: true
+    }
+    mocks.runtimeStatus = {
+      state: 'connecting',
+      authorizing: true,
+      authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+      browserOpenFailed: true
+    }
+    mocks.request.mockResolvedValue(undefined)
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    expect(await screen.findByText('settings.mcp.oauth.manualFallback.browserOpenFailedTitle')).toBeInTheDocument()
+    expect(screen.queryByText('https://auth.example.com/authorize?state=abc')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.copyAuthUrl' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'settings.mcp.oauth.manualFallback.pasteCallback' })
+    ).not.toBeInTheDocument()
+
+    const callbackInput = screen.getByPlaceholderText('settings.mcp.oauth.manualFallback.callbackUrlPlaceholder')
+    await user.type(callbackInput, 'http://127.0.0.1:12346/oauth/callback?code=pasted-2&state=abc')
+    await user.click(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.submitCallback' }))
+
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.submit_oauth_callback', {
+        serverId: 'oauth-server',
+        callbackUrl: 'http://127.0.0.1:12346/oauth/callback?code=pasted-2&state=abc'
+      })
+    )
+  })
+
+  it('enables Save when Callback Port is adjusted via ArrowUp/ArrowDown in InputNumber', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'oauth-port-server',
+      name: 'OAuth Port MCP',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com',
+      oauth: { callbackPort: 12346 },
+      isActive: false
+    }
+    mocks.runtimeStatus = { state: 'connected' }
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    const saveButton = screen.getByRole('button', { name: 'common.save' })
+    expect(saveButton).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: /settings\.mcp\.oauth\.sectionTitle/ }))
+    const portInput = screen.getByDisplayValue('12346')
+    await user.click(portInput)
+    await user.keyboard('{ArrowUp}')
+
+    expect(portInput).toHaveValue('12347')
+    await waitFor(() => expect(saveButton).toBeEnabled())
+
+    await user.click(saveButton)
+    await waitFor(() =>
+      expect(mocks.updateMcpServer).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          oauth: expect.objectContaining({ callbackPort: 12347 })
+        })
+      })
+    )
+    await waitFor(() => expect(saveButton).toBeDisabled())
   })
 
   it.each(['tab', 'activation'])('keeps resources when templates fail during %s loading', async (entry) => {

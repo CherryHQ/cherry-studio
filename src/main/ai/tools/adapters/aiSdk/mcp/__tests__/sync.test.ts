@@ -60,6 +60,21 @@ describe('syncMcpToolsToRegistry', () => {
     list.mockReset()
   })
 
+  it('rejects a direct Chat tool selection that belongs to a hosted Agent server', async () => {
+    const reg = new ToolRegistry()
+    const hosted = {
+      ...activeServer('review'),
+      type: 'inMemory',
+      installSource: 'plugin',
+      sourcePluginId: 'cherry.github'
+    }
+    const tool = mcpTool(hosted.id, 'get_pull_request')
+    list.mockReturnValue({ items: [hosted] })
+    listTools.mockReturnValue([tool])
+    await syncMcpToolsToRegistry(reg, { selectedToolIds: new Set([tool.id]) })
+    expect(reg.getAll()).toEqual([])
+  })
+
   it('registers tools from every active server', async () => {
     const reg = new ToolRegistry()
     list.mockReturnValue({ items: [activeServer('s1'), activeServer('s2')] })

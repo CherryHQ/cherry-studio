@@ -2,13 +2,14 @@ import { lstat, mkdir, readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { application } from '@application'
+import { maxTarballBytes, readOfficialArchive } from '@cherrystudio/agent-plugin-format/archive'
+import { namespace } from '@cherrystudio/agent-plugin-format/extension'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
 import { validatePluginName } from '../containment'
-import { maxTarballBytes, readOfficialArchive } from './archive'
-import { namespace } from './contracts'
+import { officialHostAccess } from './access'
 import type { OfficialPayload } from './OfficialPluginClient'
 
 // A killed atomicWriteFile can leave a sibling temporary file. It never counts as an installed package.
@@ -65,6 +66,7 @@ export async function readOfficialDisplay({
       shortDescription: manifest.description || undefined,
       logoDataUrl: artwork['icon.svg']
     },
+    hostAccess: officialHostAccess(manifest.extension.hostAccess),
     artwork
   }
 }

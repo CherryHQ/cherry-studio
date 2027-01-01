@@ -180,10 +180,10 @@ describe('processMessage internal Agent prompt cache key', () => {
           resolveUsage: () => undefined
         }
       })
-      expect(request.agentSessionId).toBe('billing')
-      expect(gatewayPromptOptions(request, undefined).conversationId).toBe(
-        id === 'openai-codex' ? cacheSessionId : 'billing'
-      )
+      const prompt = gatewayPromptOptions(request, undefined)
+      expect(prompt.verifiedAgentSessionId).toBe('billing')
+      expect(prompt.usageContext).toBeUndefined()
+      expect(prompt.conversationId).toBe(id === 'openai-codex' ? cacheSessionId : 'billing')
       keys.push(request.callOverrides.providerOptions?.openai?.promptCacheKey)
     }
     expect(keys[0]).toBeTruthy()

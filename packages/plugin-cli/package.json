@@ -1,7 +1,19 @@
 {
   "name": "@cherrystudio/plugin-cli",
-  "version": "0.0.1",
-  "private": true,
+  "version": "0.2.0",
+  "description": "Build, verify and publish Cherry Studio plugins from an independent repository",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/plugin-cli"
+  },
+  "bin": {
+    "cherry-plugin": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
   "type": "module",
   "exports": {
     "./vite": {
@@ -9,20 +21,61 @@
       "default": "./src/vite.ts"
     }
   },
+  "publishConfig": {
+    "exports": {
+      "./vite": {
+        "types": "./dist/vite.d.mts",
+        "default": "./dist/vite.mjs"
+      }
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "pnpm build",
+    "test:package": "node scripts/check-package.mjs",
+    "typecheck": "tsc --noEmit"
+  },
   "dependencies": {
-    "@cherrystudio/plugin-sdk": "workspace:*"
+    "@cherrystudio/plugin-sdk": "workspace:*",
+    "acorn": "8.15.0",
+    "ajv": "8.20.0",
+    "jsonc-parser": "^3.3.1",
+    "libnpmpack": "9.1.16",
+    "mdast-util-from-markdown": "^2.0.2",
+    "semver": "7.7.1",
+    "tar": "7.5.21",
+    "zod": "4.6.6"
   },
   "devDependencies": {
+    "@cherrystudio/agent-plugin-format": "workspace:*",
+    "@tailwindcss/vite": "^4.3.3",
     "@types/node": "24.10.4",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@types/semver": "^7.7.1",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-reconciler": "0.34.0",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.2",
     "vite": "8.4.1",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
     "vite": "^8.4.1"
   },
   "peerDependenciesMeta": {
     "vite": {
       "optional": true
+    },
+    "@tailwindcss/vite": {
+      "optional": true
     }
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

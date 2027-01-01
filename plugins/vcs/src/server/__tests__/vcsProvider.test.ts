@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,11 +9,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type { VcsChangedFile, VcsProvider } from '../../contract'
+import { executeAction, reviewRevision } from '../actions'
 import { createGit } from '../git'
 import { createGitVcsProvider } from '../vcsProvider'
 
 const env = {
   ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@t',
   GIT_COMMITTER_NAME: 't',
@@ -123,9 +126,19 @@ describe('createGitVcsProvider', () => {
     expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toMatchObject({ ref: 'release' })
     expect(await p2.resolveTargetBranch(linkedWt, { sessionId: 'sess-a' })).toMatchObject({ ref: 'release' })
 
-    // Session isolation and omitted sessionId still resolve the repository default.
-    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-b' })).toMatchObject({ ref: 'main' })
-    expect(await p2.resolveTargetBranch(repo)).toMatchObject({ ref: 'main' })
+    // Session isolation and omitted sessionId still resolve the repository remote default.
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-b' })).toMatchObject({
+      ref: 'refs/remotes/origin/main',
+      branchName: 'main',
+      kind: 'remote',
+      source: 'default'
+    })
+    expect(await p2.resolveTargetBranch(repo)).toMatchObject({
+      ref: 'refs/remotes/origin/main',
+      branchName: 'main',
+      kind: 'remote',
+      source: 'default'
+    })
 
     // Invalid inputs are rejected.
     await expect(p1.setSessionTargetBranch(repo, '   ', 'main')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
@@ -144,11 +157,17 @@ describe('createGitVcsProvider', () => {
 
     // Corrupted stored targetBranch is ignored cleanly.
     await storage.entity.set('session', 'sess-bad', 'worktree', expectedRepoKey, { targetBranch: '-bad' })
-    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-bad' })).toMatchObject({ ref: 'main' })
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-bad' })).toMatchObject({
+      ref: 'refs/remotes/origin/main',
+      source: 'default'
+    })
 
     // Deleting the persisted target branch falls back cleanly to repo default.
     sh(repo, 'branch', '-D', 'release')
-    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toMatchObject({ ref: 'main' })
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toMatchObject({
+      ref: 'refs/remotes/origin/main',
+      source: 'default'
+    })
   })
   it('detects the repository and reports a clean tracking status', async () => {
     expect(await provider.detectRepository(tmp)).toBeNull()
@@ -201,7 +220,8 @@ describe('createGitVcsProvider', () => {
       ref: 'refs/remotes/origin/release',
       branchName: 'release',
       kind: 'remote',
-      remoteName: 'origin'
+      remoteName: 'origin',
+      source: 'default'
     })
     const files = await provider.getDiffSummary(repo, { kind: 'target', targetBranch: target!.ref })
     expect(files.map((file) => file.path)).toEqual(['feature.txt'])
@@ -263,10 +283,10 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(repo, 'b.txt'), 'b1\nb2\n')
     await writeFile(path.join(repo, 'new.txt'), 'n1\nn2\n')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
     ])
-    expect(byPath(await provider.getDiffSummary(repo, { kind: 'unstaged' }))).toEqual([
+    expect(byPath(await provider.getDiffSummary(repo, { kind: 'unstaged' }))).toMatchObject([
       { path: 'b.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false },
       { path: 'new.txt', previousPath: null, kind: 'untracked', additions: 2, deletions: 0, binary: false }
     ])
@@ -280,7 +300,7 @@ describe('createGitVcsProvider', () => {
   it('reports renames with their original path and diffs a single file', async () => {
     sh(repo, 'mv', 'b.txt', 'c.txt')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toMatchObject([
       { path: 'c.txt', previousPath: 'b.txt', kind: 'renamed', additions: 0, deletions: 0, binary: false }
     ])
 
@@ -295,7 +315,7 @@ describe('createGitVcsProvider', () => {
     expect(diff.patch).toContain('rename from b.txt')
 
     const { sha } = await provider.commit(repo, { message: 'refactor: rename b to c' })
-    expect(await provider.getDiffSummary(repo, { kind: 'commit', sha })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'commit', sha })).toMatchObject([
       { path: 'c.txt', previousPath: 'b.txt', kind: 'renamed', additions: 0, deletions: 0, binary: false }
     ])
   })
@@ -349,13 +369,40 @@ describe('createGitVcsProvider', () => {
     sh(repo, 'commit', '-am', 'main: extend b')
     sh(repo, 'checkout', 'feat/target')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: 'main' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: 'main' })).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
     ])
   })
 
+  it('produces content-sensitive contentDigest that changes even when line counts stay equal, supports hint-based getFileDiff, and classifies ignored paths', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '.context/\n*.tmp\n')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\nalpha\n')
+    const [first] = (await provider.getDiffSummary(repo, { kind: 'working' })).filter((f) => f.path === 'a.txt')
+    expect(first?.contentDigest).toBeTruthy()
+
+    await writeFile(path.join(repo, 'a.txt'), 'a1\nbeta1\n')
+    const [second] = (await provider.getDiffSummary(repo, { kind: 'working' })).filter((f) => f.path === 'a.txt')
+    expect(second?.additions).toBe(first?.additions)
+    expect(second?.deletions).toBe(first?.deletions)
+    expect(second?.contentDigest).toBeTruthy()
+    expect(second?.contentDigest).not.toBe(first?.contentDigest)
+
+    const hintDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt', {
+      hint: { kind: 'modified', previousPath: null }
+    })
+    expect(hintDiff.patch).toContain('+beta1')
+
+    const ignored = await provider.checkIgnored?.(repo, ['.context/cherry-electron-dev/step2.mjs', 'a.txt', 'foo.tmp'])
+    expect(ignored).toEqual(['.context/cherry-electron-dev/step2.mjs', 'foo.tmp'])
+  })
+
   it('lists branches, resolves the target branch, and checks out a new branch', async () => {
-    expect(await provider.resolveTargetBranch(repo)).toMatchObject({ ref: 'main' })
+    expect(await provider.resolveTargetBranch(repo)).toMatchObject({
+      ref: 'refs/remotes/origin/main',
+      branchName: 'main',
+      kind: 'remote',
+      source: 'default'
+    })
 
     await provider.checkoutBranch(repo, { branch: 'feat/new', create: true })
     const branches = await provider.listBranches(repo)
@@ -398,7 +445,12 @@ describe('createGitVcsProvider', () => {
     sh(standalone, 'add', '.')
     sh(standalone, 'commit', '-m', 'init')
     sh(standalone, 'tag', 'release')
-    expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'release' })
+    expect(await provider.resolveTargetBranch(standalone)).toMatchObject({
+      ref: 'refs/heads/release',
+      branchName: 'release',
+      kind: 'local',
+      source: 'default'
+    })
   })
 
   it('resolves the default target branch when a tag shares the origin tracking ref name', async () => {
@@ -406,10 +458,11 @@ describe('createGitVcsProvider', () => {
     sh(repo, 'tag', 'origin/main')
 
     expect(await provider.resolveTargetBranch(repo)).toEqual({
-      ref: 'main',
+      ref: 'refs/remotes/origin/main',
       branchName: 'main',
-      kind: 'local',
-      remoteName: null
+      kind: 'remote',
+      remoteName: 'origin',
+      source: 'default'
     })
   })
 
@@ -562,7 +615,9 @@ describe('createGitVcsProvider', () => {
         beforeTreeOid: before.treeOid,
         afterTreeOid: after.treeOid
       })
-    ).toEqual([{ path: 'turn.txt', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }])
+    ).toMatchObject([
+      { path: 'turn.txt', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }
+    ])
 
     // The snapshot wrote to a throwaway index, so the real one must still be clean.
     expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 1, stagedCount: 0, untrackedCount: 1 })
@@ -671,6 +726,44 @@ describe('createGitVcsProvider', () => {
     expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 0 })
   })
 
+  it('commits one large literal selection without including unrelated staged files', async () => {
+    const dir = process.platform === 'win32' ? 'd'.repeat(88) + '/' : ('d'.repeat(180) + '/').repeat(4)
+    await mkdir(path.join(repo, dir), { recursive: true })
+    const files = Array.from(
+      { length: process.platform === 'win32' ? 360 : 1600 },
+      (_, i) => dir + 'file #' + i + '.md'
+    )
+    for (const name of files) await writeFile(path.join(repo, name), 'changed\n')
+    await writeFile(path.join(repo, 'b.txt'), 'keep outside\n')
+    sh(repo, 'add', 'b.txt')
+    const { sha } = await provider.commit(repo, { message: 'select long paths', paths: files })
+    const actual = execFileSync('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', sha], {
+      cwd: repo,
+      encoding: 'utf8',
+      env,
+      maxBuffer: 4 * 1024 * 1024
+    })
+      .split('\0')
+      .filter(Boolean)
+    expect(actual.sort()).toEqual(files.sort())
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toEqual('b.txt')
+    expect(sh(repo, 'rev-parse', 'HEAD^')).toEqual(sh(repo, 'rev-parse', 'origin/main'))
+  }, 60000)
+
+  it('rejects an embedded path separator before adding either untracked file', async () => {
+    for (const name of ['x', 'y']) await writeFile(path.join(repo, name), name)
+    await expect(provider.commit(repo, { message: 'invalid selection', paths: ['x\0y'] })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    expect(sh(repo, 'status', '--porcelain')).toBe('?? x\n?? y')
+  })
+
+  it('reports Git rejection even when the process exits before consuming the path list', async () => {
+    await expect(git.run(['add', '--invalid-flag'], { cwd: repo, input: 'x\0'.repeat(600000) })).rejects.toMatchObject({
+      exitCode: 129
+    })
+  })
+
   it('does not leak hidden staged edits when committing selected paths', async () => {
     await writeFile(path.join(repo, 'hidden.ts'), 'staged-only\n')
     await writeFile(path.join(repo, 'other.ts'), 'o1\n')
@@ -702,7 +795,7 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(unborn, 'draft.ts'), 'newer-working-line\n')
 
     const workingSummary = await provider.getDiffSummary(unborn, { kind: 'working' })
-    expect(workingSummary).toEqual([
+    expect(workingSummary).toMatchObject([
       { path: 'draft.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }
     ])
 
@@ -721,7 +814,7 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(repo, 'b.txt'), 'b1\n')
 
     const workingSummary = await provider.getDiffSummary(repo, { kind: 'working' })
-    expect(workingSummary).toEqual([
+    expect(workingSummary).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false }
     ])
 
@@ -738,6 +831,45 @@ describe('createGitVcsProvider', () => {
       'a.txt',
       'b.txt'
     ])
+  })
+
+  it.each(['commit', 'commit-push'])(
+    'includes the unstaged source deletion and other staged files in a reviewed rename on %s',
+    async (actionId) => {
+      await rename(path.join(repo, 'a.txt'), path.join(repo, 'renamed a.txt'))
+      await writeFile(path.join(repo, 'b.txt'), 'staged separately\n')
+      await provider.stage(repo, ['renamed a.txt', 'b.txt'])
+      const files = await provider.getDiffSummary(repo, { kind: 'working' })
+      expect(files).toContainEqual(
+        expect.objectContaining({ kind: 'renamed', previousPath: 'a.txt', path: 'renamed a.txt' })
+      )
+      const result = await executeAction(
+        provider,
+        {
+          workspacePath: repo,
+          actionId,
+          target: 'main',
+          message: 'move a',
+          revision: reviewRevision(repo, await provider.getStatus(repo), files)
+        },
+        new AbortController().signal
+      )
+      expect(result.kind).toBe('success')
+      expect(sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toEqual(['b.txt', 'renamed a.txt'])
+      expect(sh(repo, 'show', 'HEAD:renamed a.txt')).toBe('a1\na2')
+      expect(sh(repo, 'show', 'HEAD:b.txt')).toBe('staged separately')
+      expect(sh(repo, 'status', '--porcelain')).toBe('')
+      if (actionId === 'commit-push') expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    }
+  )
+
+  it('does not include the new contents of a separately recreated rename source', async () => {
+    sh(repo, 'mv', 'a.txt', 'moved.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'not selected\n')
+    await provider.commit(repo, { message: 'move only', paths: ['moved.txt'] })
+    expect(sh(repo, 'show', 'HEAD:moved.txt')).toBe('a1\na2')
+    expect(sh(repo, 'show', 'HEAD:a.txt')).toBe('a1\na2')
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('not selected\n')
   })
 
   it('allows stage and selective commit for already-staged renames and deletions', async () => {
@@ -964,5 +1096,275 @@ describe('createGitVcsProvider', () => {
     const binaryModeTextDiff = await binaryPatchProvider.getFileDiff(repo, { kind: 'working' }, 'a.txt')
     expect(binaryModeTextDiff.binary).toBe(false)
     expect(binaryModeTextDiff.patch).toContain('+GIT binary patch')
+  })
+
+  it('reconciles git rm --cached plus worktree edits as a modification even with a modified hint', async () => {
+    sh(repo, 'rm', '--cached', 'a.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\na2-edited\n')
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'working' })
+    const entry = summary.find((item) => item.path === 'a.txt')
+    expect(entry?.kind).toBe('modified')
+
+    // Production vcsDiffSource passes the reconciled `modified` hint; fast path must not return a deletion patch.
+    const diff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt', {
+      hint: { kind: entry!.kind, previousPath: entry!.previousPath }
+    })
+    expect(diff.kind).toBe('modified')
+    expect(diff.patch).not.toContain('deleted file mode')
+    expect(diff.patch).toContain('+a2-edited')
+  })
+
+  it('evaluates checkIgnored relative to a subdirectory workspace rather than the repo root', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '/ignored.txt\n*.log\n')
+    const subDir = path.join(repo, 'packages', 'app')
+    await mkdir(subDir, { recursive: true })
+    await writeFile(path.join(subDir, 'ignored.txt'), 'not root ignored\n')
+    await writeFile(path.join(subDir, 'debug.log'), 'ignored by glob\n')
+
+    const ignored = await provider.checkIgnored?.(subDir, ['ignored.txt', 'debug.log'])
+    expect(ignored).toEqual(['debug.log'])
+  })
+
+  it('changes contentDigest when a tracked or untracked symlink is retargeted between equal-content files', async () => {
+    await writeFile(path.join(repo, 'two.txt'), 'same content\n')
+    await writeFile(path.join(repo, 'three.txt'), 'same content\n')
+    await symlink('two.txt', path.join(repo, 'tracked-link'))
+    sh(repo, 'add', 'two.txt', 'three.txt', 'tracked-link')
+    sh(repo, 'commit', '-m', 'add symlink fixture')
+
+    // Retarget tracked symlink to three.txt (same target file contents, different symlink target).
+    await rm(path.join(repo, 'tracked-link'))
+    await symlink('three.txt', path.join(repo, 'tracked-link'))
+    await symlink('two.txt', path.join(repo, 'untracked-link'))
+
+    const summary1 = await provider.getDiffSummary(repo, { kind: 'working' })
+    const trackedDigest1 = summary1.find((f) => f.path === 'tracked-link')?.contentDigest
+    const untrackedDigest1 = summary1.find((f) => f.path === 'untracked-link')?.contentDigest
+    expect(trackedDigest1).toBeTruthy()
+    expect(untrackedDigest1).toBeTruthy()
+
+    // Retarget both symlinks to a third equal-content file.
+    await writeFile(path.join(repo, 'four.txt'), 'same content\n')
+    await rm(path.join(repo, 'tracked-link'))
+    await symlink('four.txt', path.join(repo, 'tracked-link'))
+    await rm(path.join(repo, 'untracked-link'))
+    await symlink('three.txt', path.join(repo, 'untracked-link'))
+
+    const summary2 = await provider.getDiffSummary(repo, { kind: 'working' })
+    expect(summary2.find((f) => f.path === 'tracked-link')?.contentDigest).not.toBe(trackedDigest1)
+    expect(summary2.find((f) => f.path === 'untracked-link')?.contentDigest).not.toBe(untrackedDigest1)
+  })
+
+  it('rejects stale untracked hints after git add or .gitignore addition while keeping live untracked fast path', async () => {
+    await writeFile(path.join(repo, 'staged-later.txt'), 'staged content\n')
+    await writeFile(path.join(repo, 'ignored-later.txt'), 'ignored content\n')
+    await writeFile(path.join(repo, 'still-untracked.txt'), 'live untracked\n')
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'unstaged' })
+    expect(summary.map((f) => f.path)).toEqual(
+      expect.arrayContaining(['staged-later.txt', 'ignored-later.txt', 'still-untracked.txt'])
+    )
+
+    // Mutate repository state after summary capture: stage one file and gitignore another.
+    sh(repo, 'add', 'staged-later.txt')
+    await writeFile(path.join(repo, '.gitignore'), 'ignored-later.txt\n')
+
+    const staleHint = { hint: { kind: 'untracked' as const, previousPath: null } }
+    await expect(provider.getFileDiff(repo, { kind: 'unstaged' }, 'staged-later.txt', staleHint)).rejects.toMatchObject(
+      { code: 'NOT_FOUND' }
+    )
+    await expect(provider.getFileDiff(repo, { kind: 'working' }, 'ignored-later.txt', staleHint)).rejects.toMatchObject(
+      { code: 'NOT_FOUND' }
+    )
+    // In working scope, the newly staged file falls back to tracked `added` diff instead of `untracked`.
+    const workingStaged = await provider.getFileDiff(repo, { kind: 'working' }, 'staged-later.txt', staleHint)
+    expect(workingStaged).toMatchObject({ path: 'staged-later.txt', kind: 'added', binary: false })
+    expect(workingStaged.patch).toContain('+staged content')
+
+    // Genuinely untracked file still succeeds on the fast path.
+    const liveUntracked = await provider.getFileDiff(repo, { kind: 'working' }, 'still-untracked.txt', staleHint)
+    expect(liveUntracked).toMatchObject({ path: 'still-untracked.txt', kind: 'untracked', binary: false })
+    expect(liveUntracked.patch).toContain('+live untracked')
+  })
+
+  it('resolves target branch with P1 manual > P2 inferred > P3 worktree base > P4 remote default > P5 local default', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    // Create release branch on origin and a stacked local parent branch.
+    sh(repo, 'checkout', '-b', 'release')
+    await writeFile(path.join(repo, 'release.txt'), 'r1\n')
+    sh(repo, 'add', 'release.txt')
+    sh(repo, 'commit', '-m', 'release base')
+    sh(repo, 'push', '-u', 'origin', 'release')
+
+    sh(repo, 'checkout', '-b', 'hotfix')
+    await writeFile(path.join(repo, 'hotfix.txt'), 'h1\n')
+    sh(repo, 'add', 'hotfix.txt')
+    sh(repo, 'commit', '-m', 'hotfix base')
+    sh(repo, 'push', '-u', 'origin', 'hotfix')
+
+    sh(repo, 'checkout', '-b', 'feat/work', 'origin/main')
+    await writeFile(path.join(repo, 'feat.txt'), 'f1\n')
+    sh(repo, 'add', 'feat.txt')
+    sh(repo, 'commit', '-m', 'feat work')
+
+    const storage = createMemoryStorage()
+    const hintEvents: Array<{ sessionId: string; ref: string | null }> = []
+    const p = createGitVcsProvider(git, {
+      tempDir: path.join(tmp, 'tmp-priority'),
+      storage,
+      onTargetBranchHintChanged: (event) => {
+        hintEvents.push({ sessionId: event.sessionId, ref: event.target?.ref ?? null })
+      }
+    })
+
+    // P4: default resolves to refs/remotes/origin/main when local main is synced or behind origin/main.
+    expect(await p.resolveTargetBranch(repo, { sessionId: 's1' })).toEqual({
+      ref: 'refs/remotes/origin/main',
+      branchName: 'main',
+      kind: 'remote',
+      remoteName: 'origin',
+      source: 'default'
+    })
+
+    // P3: branch-scoped worktree base overrides P4 default.
+    sh(repo, 'config', '--local', 'branch.feat/work.cherryBaseRef', 'refs/remotes/origin/release')
+    expect(await p.resolveTargetBranch(repo, { sessionId: 's1' })).toEqual({
+      ref: 'refs/remotes/origin/release',
+      branchName: 'release',
+      kind: 'remote',
+      remoteName: 'origin',
+      source: 'worktree'
+    })
+
+    // P2: inferred hint (e.g. open PR targeting hotfix) overrides P3 worktree base and emits once.
+    const hinted = await p.setSessionTargetBranchHint(repo, 's1', {
+      branch: 'feat/work',
+      candidates: ['refs/remotes/origin/does-not-exist', 'refs/remotes/origin/hotfix', 'refs/heads/hotfix']
+    })
+    expect(hinted).toEqual({
+      ref: 'refs/remotes/origin/hotfix',
+      branchName: 'hotfix',
+      kind: 'remote',
+      remoteName: 'origin',
+      source: 'inferred'
+    })
+    expect(hintEvents).toEqual([{ sessionId: 's1', ref: 'refs/remotes/origin/hotfix' }])
+
+    // Re-applying the same hint is a no-op (no duplicate notification).
+    await p.setSessionTargetBranchHint(repo, 's1', {
+      branch: 'feat/work',
+      candidates: ['refs/remotes/origin/hotfix', 'refs/heads/hotfix']
+    })
+    expect(hintEvents).toHaveLength(1)
+
+    // P1: manual selection overrides P2/P3/P4 and cannot be clobbered by later hints.
+    await p.setSessionTargetBranch(repo, 's1', 'refs/heads/main')
+    expect(await p.resolveTargetBranch(repo, { sessionId: 's1' })).toEqual({
+      ref: 'refs/heads/main',
+      branchName: 'main',
+      kind: 'local',
+      remoteName: null,
+      source: 'manual'
+    })
+    const whileManual = await p.setSessionTargetBranchHint(repo, 's1', {
+      branch: 'feat/work',
+      candidates: ['refs/remotes/origin/release']
+    })
+    expect(whileManual).toMatchObject({ ref: 'refs/heads/main', source: 'manual' })
+    expect(hintEvents).toHaveLength(1)
+
+    // Switching branches invalidates P2 hints bound to the previous branch (tested on s2 without P1).
+    await p.setSessionTargetBranchHint(repo, 's2', {
+      branch: 'feat/work',
+      candidates: ['refs/remotes/origin/hotfix']
+    })
+    expect(await p.resolveTargetBranch(repo, { sessionId: 's2' })).toMatchObject({
+      ref: 'refs/remotes/origin/hotfix',
+      source: 'inferred'
+    })
+    sh(repo, 'checkout', '-b', 'feat/other', 'origin/main')
+    expect(await p.resolveTargetBranch(repo, { sessionId: 's2' })).toMatchObject({
+      ref: 'refs/remotes/origin/main',
+      source: 'default'
+    })
+
+    // Clearing the P2 hint falls back cleanly to P3 worktree base and notifies.
+    sh(repo, 'checkout', 'feat/work')
+    const cleared = await p.setSessionTargetBranchHint(repo, 's2', null)
+    expect(cleared).toMatchObject({ ref: 'refs/remotes/origin/release', source: 'worktree' })
+    expect(hintEvents.at(-1)).toEqual({ sessionId: 's2', ref: 'refs/remotes/origin/release' })
+
+    // P3 excludes PR review fetch refs (`refs/pull/*/head`), falling through to P4.
+    sh(repo, 'checkout', '-b', 'pr/42-review', 'origin/main')
+    sh(repo, 'config', '--local', 'branch.pr/42-review.cherrySourceRemote', 'origin')
+    sh(repo, 'config', '--local', 'branch.pr/42-review.cherrySourceRef', 'refs/pull/42/head')
+    expect(await p.resolveTargetBranch(repo, { sessionId: 's3' })).toMatchObject({
+      ref: 'refs/remotes/origin/main',
+      source: 'default'
+    })
+
+    // Legacy remote-fetched worktrees (cherrySourceRemote/Ref pointing to refs/heads/*) still resolve P3.
+    sh(repo, 'checkout', '-b', 'wt/legacy-release', 'origin/release')
+    sh(repo, 'config', '--local', 'branch.wt/legacy-release.cherrySourceRemote', 'origin')
+    sh(repo, 'config', '--local', 'branch.wt/legacy-release.cherrySourceRef', 'refs/heads/release')
+    expect(await p.resolveTargetBranch(repo, { sessionId: 's3' })).toMatchObject({
+      ref: 'refs/remotes/origin/release',
+      source: 'worktree'
+    })
+  })
+
+  it('falls back from P4 remote default to P5 local default on feature branches when local default is strictly ahead of origin, while keeping remote default when checked out on main', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+
+    // Local main advances with an unpushed commit ahead of origin/main.
+    await writeFile(path.join(repo, 'unpushed.txt'), 'local main only\n')
+    sh(repo, 'add', 'unpushed.txt')
+    sh(repo, 'commit', '-m', 'unpushed on main')
+
+    // Option A: directly on main, target stays origin/main so unpushed commits on main remain visible.
+    expect(await provider.resolveTargetBranch(repo)).toEqual({
+      ref: 'refs/remotes/origin/main',
+      branchName: 'main',
+      kind: 'remote',
+      remoteName: 'origin',
+      source: 'default'
+    })
+
+    // On a feature branch branched from local main, local main is strictly ahead -> fall back to P5 local main.
+    sh(repo, 'checkout', '-b', 'feat/from-unpushed-main')
+    expect(await provider.resolveTargetBranch(repo)).toEqual({
+      ref: 'refs/heads/main',
+      branchName: 'main',
+      kind: 'local',
+      remoteName: null,
+      source: 'default'
+    })
+
+    // Once origin/main catches up (push), P4 remote default wins again.
+    sh(repo, 'push', 'origin', 'main')
+    expect(await provider.resolveTargetBranch(repo)).toEqual({
+      ref: 'refs/remotes/origin/main',
+      branchName: 'main',
+      kind: 'remote',
+      remoteName: 'origin',
+      source: 'default'
+    })
+
+    // Local-only repo without remotes falls back to P5 local main.
+    const localOnly = path.join(tmp, 'local-only')
+    await mkdir(localOnly)
+    sh(localOnly, 'init', '-b', 'main')
+    await writeFile(path.join(localOnly, 'init.txt'), 'hi\n')
+    sh(localOnly, 'add', '.')
+    sh(localOnly, 'commit', '-m', 'init')
+    sh(localOnly, 'checkout', '-b', 'feat/offline')
+    expect(await provider.resolveTargetBranch(localOnly)).toEqual({
+      ref: 'refs/heads/main',
+      branchName: 'main',
+      kind: 'local',
+      remoteName: null,
+      source: 'default'
+    })
   })
 })

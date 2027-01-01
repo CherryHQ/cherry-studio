@@ -3,7 +3,6 @@ import { ChevronRight } from 'lucide-react'
 import { type KeyboardEvent, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace, type PluginIconDescriptor } from '@cherrystudio/plugin-sdk/ui'
 import { Badge, Button, EmptyState, ScrollArea, Switch } from '@cherrystudio/ui'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
@@ -27,11 +26,13 @@ import {
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { getPluginDisplayName, getPluginSettingsIcon } from '@renderer/utils/pluginDisplay'
+import { getPluginI18nNamespace, type PluginIconDescriptor } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
-import { getPluginDisplayName, getPluginSettingsIcon, usePluginCatalog } from './usePluginCatalog'
+import { usePluginCatalog } from './usePluginCatalog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -64,6 +65,7 @@ interface PluginCatalogRowProps {
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
+  readonly updateBadgeLabel?: string
   readonly skillsBadgeLabel?: string
   readonly mcpBadgeLabel?: string
   readonly onOpenDetail: (pluginId: string) => void
@@ -78,6 +80,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
   buttonLabel,
   pending,
   builtinBadgeLabel,
+  updateBadgeLabel,
   skillsBadgeLabel,
   mcpBadgeLabel,
   onOpenDetail,
@@ -132,6 +135,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                     {builtinBadgeLabel}
                   </Badge>
                 )}
+                {updateBadgeLabel && <Badge variant="secondary">{updateBadgeLabel}</Badge>}
                 {skillsBadgeLabel && (
                   <Badge
                     variant="secondary"
@@ -251,7 +255,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     [togglePlugin]
   )
 
-  const truePlugins = useMemo(() => catalog.filter(isTruePlugin), [catalog])
+  const truePlugins = useMemo(
+    () => catalog.filter(isTruePlugin).sort((left, right) => Number(left.builtin) - Number(right.builtin)),
+    [catalog]
+  )
   const pluginIds = useMemo(() => truePlugins.map((item) => item.id), [truePlugins])
   const localeVersion = usePluginsI18nVersion(pluginIds)
   const builtinBadgeLabel = t('settings.plugins.builtinBadge')
@@ -309,6 +316,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
             buttonLabel={entry.buttonLabel}
             pending={pendingIds.has(entry.item.id)}
             builtinBadgeLabel={builtinBadgeLabel}
+            updateBadgeLabel={
+              entry.item.official?.pending &&
+              t('extensions.install.official.update.pending', { version: entry.item.official.pending.version })
+            }
             skillsBadgeLabel={
               skillsCount > 0 ? t('settings.plugins.skillsCountBadge', { count: skillsCount }) : undefined
             }
@@ -351,7 +362,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
 
       {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
-        className="-mt-[3px] min-h-0 flex-1"
+        className="extensions-page-scroll -mt-[3px] min-h-0 flex-1"
         viewportProps={{ ref: setScrollElement }}
         contentProps={{ className: 'pt-[3px]' }}>
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>

@@ -6,9 +6,17 @@ import { flattenedVerify } from 'jose'
 import semver from 'semver'
 import * as z from 'zod'
 
-import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
-import { type Catalog, catalogSchema, distributionRepo, type Release } from './contracts'
-import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
+import { readOfficialArchive, maxTarballBytes, npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+import { distributionRepo } from '@cherrystudio/agent-plugin-format/extension'
+import {
+  isEngineRange,
+  isReleaseVersion,
+  type PluginTarget,
+  readOfficialJson
+} from '@cherrystudio/agent-plugin-format/manifest'
+import { mapWorkerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
+
+import { type Catalog, catalogSchema, type Release } from './contracts'
 
 // Changing this pin requires a reviewed host release.
 export function pinnedCatalogKey() {
@@ -20,7 +28,8 @@ export function pinnedCatalogKey() {
 }
 
 export const maxCatalogBytes = 2 * 1024 * 1024
-export const catalogUrl = `https://raw.githubusercontent.com/${distributionRepo}/catalog/catalog.json`
+const catalogBase = `https://raw.githubusercontent.com/${distributionRepo}/catalog/`
+export const catalogUrl = catalogBase + 'catalog.json'
 const validate = new Ajv2020({ ownProperties: true }).compile<Catalog>(catalogSchema)
 export const catalogHeader = { alg: 'Ed25519', typ: 'cherry-catalog-v1' } as const
 const encoded = z.string().regex(/^[A-Za-z0-9_-]+$/)
@@ -40,23 +49,22 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
     native: Object.keys(extension.native).sort(),
     workers: extension.workers && {
       protocol: extension.workers.protocol,
-      summary: extension.workers.summary?.id,
-      header: extension.workers.header?.id
+      ...mapWorkerSlots((slot) => extension.workers?.[slot]?.id)
     }
   }
   return createHash('sha256').update(JSON.stringify(access)).digest('hex')
 }
 
-async function authenticate(signed: z.infer<typeof envelope>, key: KeyObject) {
+async function authenticate(raw: Uint8Array, key: KeyObject) {
   if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519')
     throw new Error('Expected a pinned public Ed25519 key')
-  const expected = catalogHeader
-  if (signed.protected !== Buffer.from(JSON.stringify(expected)).toString('base64url'))
+  const signed = envelope.parse(readOfficialJson(raw, maxCatalogBytes))
+  if (signed.protected !== Buffer.from(JSON.stringify(catalogHeader)).toString('base64url'))
     throw new Error('Unexpected signature header')
   if (Buffer.from(signed.signature, 'base64url').toString('base64url') !== signed.signature)
     throw new Error('Noncanonical signature')
-  const { payload } = await flattenedVerify(signed, key, { algorithms: [expected.alg] })
-  return payload
+  const { payload } = await flattenedVerify(signed, key, { algorithms: [catalogHeader.alg] })
+  return readOfficialJson(payload, maxCatalogBytes)
 }
 
 function checkCatalog(value: unknown) {
@@ -71,8 +79,8 @@ function checkCatalog(value: unknown) {
       release.tarballLength > maxTarballBytes ||
       !isReleaseVersion(version) ||
       !(pluginId in value.minimumSafeVersions) ||
-      !semver.validRange(engines.cherry) ||
-      !semver.validRange(engines.sdk) ||
+      !isEngineRange(engines.cherry) ||
+      !isEngineRange(engines.sdk) ||
       (release.channel === 'stable' && semver.prerelease(version))
     )
       throw new Error('Invalid release target')
@@ -90,9 +98,7 @@ function revoked(catalog: Catalog, item: Catalog['revocations'][number]) {
 
 // A cached, expired catalog still constrains the next update. Never use it for admission.
 export async function readCatalogCheckpoint(raw: Uint8Array, key: KeyObject) {
-  const signed = envelope.parse(readOfficialJson(raw, maxCatalogBytes))
-  const bytes = await authenticate(signed, key)
-  return checkCatalog(readOfficialJson(bytes, maxCatalogBytes))
+  return checkCatalog(await authenticate(raw, key))
 }
 
 function checkProgress(current: Catalog, previous: Catalog) {
@@ -121,7 +127,6 @@ export function isCatalogExpired(catalog: Catalog) {
 export async function verifyCatalog(raw: Uint8Array, key: KeyObject, previous?: Uint8Array) {
   const current = await readCatalogCheckpoint(raw, key)
   if (previous) checkProgress(current, await readCatalogCheckpoint(previous, key))
-  if (isCatalogExpired(current)) throw new Error('Expired catalog')
   return current
 }
 
@@ -162,7 +167,7 @@ export async function verifyOfficialRelease(
   ) {
     throw new Error('Release metadata mismatch')
   }
-  return { ...archive, release }
+  return { ...archive, release, sequence: current.sequence, expiresAt: current.expiresAt }
 }
 
 export function releaseAvailable(current: Catalog, release: Release, host: Omit<ReleaseRequest, keyof Target>) {

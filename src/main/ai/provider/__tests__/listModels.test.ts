@@ -1,3 +1,4 @@
+import { APICallError } from '@ai-sdk/provider'
 import type * as AiSdkProviderUtils from '@ai-sdk/provider-utils'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -49,7 +50,7 @@ const {
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     getRotatedApiKey: getRotatedApiKeyMock,
-    getAuthConfig: getAuthConfigMock
+    getAuthConfigForRuntime: getAuthConfigMock
   }
 }))
 
@@ -1016,6 +1017,8 @@ describe('listModels — ppioFetcher capability mapping', () => {
     const rerankerModel = models.find((model) => model.apiModelId === 'ppio-reranker')
 
     expect(chatModel?.capabilities).not.toContain(MODEL_CAPABILITY.RERANK)
+    expect(chatModel?.capabilities).not.toContain(MODEL_CAPABILITY.EMBEDDING)
+    expect(models.find((m) => m.apiModelId === 'ppio-embedding')?.capabilities).toContain(MODEL_CAPABILITY.EMBEDDING)
     expect(rerankerModel?.capabilities).toContain(MODEL_CAPABILITY.RERANK)
     expect(rerankerModel?.ownedBy).toBeUndefined()
     expect(rerankerModel?.name).toBe('ppio-reranker')
@@ -1024,8 +1027,134 @@ describe('listModels — ppioFetcher capability mapping', () => {
 
     const copy = await listModels({ ...provider, id: 'ppio-copy', presetProviderId: 'ppio' })
     expect(copy.models.map((m) => m.apiModelId)).toEqual(models.map((m) => m.apiModelId))
+    expect(copy.models.find((m) => m.apiModelId === 'ppio-embedding')?.capabilities).toContain(
+      MODEL_CAPABILITY.EMBEDDING
+    )
     expect(copy.models.find((m) => m.apiModelId === 'ppio-reranker')?.capabilities).toContain(MODEL_CAPABILITY.RERANK)
   })
+
+  function makeCopiedPpioProvider(baseUrl = 'https://gateway.example/v1') {
+    return makeProvider({
+      id: 'b8c9d0e1-f2a3-4b5c-8d9e-0f1a2b3c4d5e',
+      presetProviderId: 'ppio',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl }
+      }
+    })
+  }
+
+  function makeApiCallError(statusCode: number, url: string, secret = '') {
+    const detail = secret ? ` for ${secret}` : ''
+    return new APICallError({
+      message: `HTTP ${statusCode}${detail}`,
+      url: secret ? `${url}?token=${secret}` : url,
+      requestBodyValues: undefined,
+      statusCode,
+      responseBody: JSON.stringify({ error: { message: `status ${statusCode}${detail}` } })
+    })
+  }
+
+  it('keeps primary models in strict mode when optional catalogs return 404 on a copied PPIO instance', async () => {
+    const apiKey = 'sk-ppio-secret-must-not-log'
+    const provider = makeCopiedPpioProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding') || url.endsWith('/models?model_type=reranker')) {
+        return Promise.reject(makeApiCallError(404, url, apiKey))
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini', owned_by: 'gateway' }] } })
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o-mini'])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-embedding-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-reranker-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(apiKey)
+  })
+
+  it('keeps primary models and logs statusCode 404 in non-strict mode when optional catalogs return 404', async () => {
+    const provider = makeCopiedPpioProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding') || url.endsWith('/models?model_type=reranker')) {
+        return Promise.reject(makeApiCallError(404, url))
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini' }] } })
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o-mini'])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-embedding-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-reranker-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+  })
+
+  it.each([
+    { label: '401', createError: (url: string) => makeApiCallError(401, url) },
+    { label: '403', createError: (url: string) => makeApiCallError(403, url) },
+    { label: '500', createError: (url: string) => makeApiCallError(500, url) },
+    { label: 'network error', createError: () => new Error('ECONNRESET') }
+  ])('rethrows optional catalog $label in strict mode on a copied PPIO instance', async ({ createError }) => {
+    const provider = makeCopiedPpioProvider()
+    let thrownError: unknown
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding')) {
+        thrownError = createError(url)
+        return Promise.reject(thrownError)
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini' }] } })
+    })
+
+    await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toBe(thrownError)
+  })
+
+  it.each([401, 404, 500])(
+    'rethrows primary /models %i in strict mode on a copied PPIO instance',
+    async (statusCode) => {
+      const provider = makeCopiedPpioProvider()
+      const primaryError = makeApiCallError(statusCode, 'https://gateway.example/v1/models')
+      aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+        if (url.endsWith('/models')) {
+          return Promise.reject(primaryError)
+        }
+        return Promise.resolve({ value: { data: [] } })
+      })
+
+      await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toBe(primaryError)
+    }
+  )
 })
 
 describe('listModels — openRouterFetcher image models', () => {
@@ -1070,6 +1199,17 @@ describe('listModels — openRouterFetcher image models', () => {
     config.baseUrl = 'https://relay.example/v1'
     await listModels(provider)
     expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(['https://relay.example/v1/models'])
+  })
+
+  it('preserves embedding catalog membership after merging duplicate IDs', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: { data: [{ id: 'shared', name: 'Original' }] } })
+      .mockResolvedValueOnce({ value: { data: [{ id: 'shared', name: 'Other' }] } })
+      .mockResolvedValue({ value: { data: [] } })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models).toMatchObject([{ name: 'Original', capabilities: [MODEL_CAPABILITY.EMBEDDING] }])
   })
 
   it('unions the dedicated image catalog and marks duplicate image models for image routing', async () => {
@@ -1493,7 +1633,7 @@ describe('listModels — openRouterFetcher image models', () => {
         group: 'embedding',
         ownedBy: 'embed-owner',
         description: undefined,
-        capabilities: [],
+        capabilities: [MODEL_CAPABILITY.EMBEDDING],
         supportsStreaming: true,
         isEnabled: true,
         isHidden: false

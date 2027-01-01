@@ -233,6 +233,8 @@ export type UseCacheSchema = {
   // Painting in-flight generation state, keyed by paintingId. Survives page
   // navigation so the spinner reappears when the user returns mid-run.
   'painting.generation.${paintingId}': CacheValueTypes.CachePaintingGenerationState | null
+  // Per-tab draft that was never generated. Renderer memory only; app restart discards it.
+  'painting.draft.${tabId}': CacheValueTypes.CachePaintingDraft | null
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': number
@@ -348,6 +350,7 @@ export const DefaultUseCache: UseCacheSchema = {
   },
 
   'painting.generation.${paintingId}': null,
+  'painting.draft.${tabId}': null,
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': 0,
@@ -604,6 +607,14 @@ export type RendererPersistCacheSchema = {
   'ui.agent.file_pane.unpinned_tree_workspaces': string[]
   // File tree column width in a wide Agent file pane, in pixels.
   'ui.agent.file_pane.tree_width': number
+  // Workspace paths whose changed-files tree is unpinned in a wide Agent diff pane; absent means pinned.
+  'ui.agent.diff_pane.unpinned_tree_workspaces': string[]
+  // Changed-files tree column width in a wide Agent diff pane, in pixels.
+  'ui.agent.diff_pane.tree_width': number
+  // Sticky global fallback diff scope preference for new sessions without a remembered scope.
+  'ui.agent.diff_pane.last_scope_preference': CacheValueTypes.DiffScopePreference | null
+  // Bounded per-session diff review continuity (selected scope, search query, and content-keyed reviewed files).
+  'ui.agent.diff_pane.session_review_state': CacheValueTypes.DiffSessionReviewStateMap
   'settings.provider.last_selected_provider_id': string | null
   'settings.provider.filter_mode': 'all' | 'agent' | 'enabled' | 'disabled'
   'settings.skills.enabled_only': boolean
@@ -694,6 +705,10 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.session.expansion.status': null,
   'ui.agent.file_pane.unpinned_tree_workspaces': [],
   'ui.agent.file_pane.tree_width': 256,
+  'ui.agent.diff_pane.unpinned_tree_workspaces': [],
+  'ui.agent.diff_pane.tree_width': 256,
+  'ui.agent.diff_pane.last_scope_preference': null,
+  'ui.agent.diff_pane.session_review_state': {},
   'settings.provider.last_selected_provider_id': null,
   'settings.provider.filter_mode': 'all',
   'settings.skills.enabled_only': false,
@@ -759,6 +774,8 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Persistent ACP capability snapshots keyed by non-secret launch fingerprint digest.
+  'local_agent.acp_capabilities': Record<string, CacheValueTypes.CachedAcpCapabilities>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
   // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
@@ -778,6 +795,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'internal.persist_probe': 0,
   'window.bounds': {},
   'local_agent.session_overrides': {},
+  'local_agent.acp_capabilities': {},
   'local_agent.subscription_usage.prewarm_agents': {},
   'agent.workbench.tab_groups': {}
 }

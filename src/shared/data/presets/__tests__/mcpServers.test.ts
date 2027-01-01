@@ -191,12 +191,47 @@ describe('PRESET_MCP_SERVERS', () => {
       toolSettings: { ...installed.toolSettings, future_famulor_tool: { autoApprove: true } }
     }
     expect(resolveMcpSourceToolAccess(unknownOverride, { name: 'future_famulor_tool' })).toEqual({
-      enabled: true,
-      approval: 'auto'
+      enabled: false,
+      approval: 'prompt'
     })
-    // A per-tool choice in MCP Settings still wins over the preset default.
+    // Approval and enablement are independent per-tool choices.
     const overridden = { ...installed, toolSettings: { ...installed.toolSettings, make_call: { autoApprove: true } } }
-    expect(resolveMcpSourceToolAccess(overridden, { name: 'make_call' })).toEqual({ enabled: true, approval: 'auto' })
+    expect(resolveMcpSourceToolAccess(overridden, { name: 'make_call' })).toEqual({
+      enabled: false,
+      approval: 'prompt'
+    })
+    const approved = {
+      ...installed,
+      toolSettings: { ...installed.toolSettings, make_call: { enabled: true, autoApprove: true } }
+    }
+    expect(resolveMcpSourceToolAccess(approved, { name: 'make_call' })).toEqual({ enabled: true, approval: 'auto' })
+  })
+
+  it('keeps Markdown Registry opt-in, sends no credentials and prompts before a file or draft is sent', () => {
+    const server = preset(BuiltinMcpServerNames.markdownregistry)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://markdownregistry.com/mcp/registry',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'markdownregistry', isActive: true }
+    for (const tool of ['trace_file', 'check_writing']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'find_files',
+      'file_history',
+      'what_changed',
+      'get_file',
+      'check_installed',
+      'skill_files',
+      'check_folder',
+      'listing_cost'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
   })
 
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {

@@ -1,6 +1,7 @@
 import type { CacheMode, Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import type { McpPrompt, McpResource, McpTool, McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
@@ -10,10 +11,11 @@ import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
-import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
-import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
+import { classifyDesktopEventSupport, type DesktopEventSupport } from './extensions/events'
+import type { HostedAgent, HostedMount } from './hostedMount'
+import { isMcpToolVisibleTo, type McpToolListAudience } from './mcpAppTool'
 
 const logger = loggerService.withContext('McpCatalogService')
 const mcpToolsCacheKey = (serverId: string): SharedCacheKey => `mcp.tools.${serverId}`
@@ -22,10 +24,18 @@ const DEFAULT_PREWARM_CONCURRENCY = 3
 const MAX_PREWARM_CONCURRENCY = 16
 const FAILED_TOOLS_RETRY_MS = 30 * 1000
 
-type ListToolsOptions = {
+export type ListToolsOptions = {
+  /** Explicit audience filter: `'model'` for LLM exposure, `'app'` for MCP App UI, `'all'` for unfiltered inspection/proxy. */
+  audience: McpToolListAudience
+  /** Whether user-disabled tools are included. */
+  includeDisabled: boolean
+  cacheMode?: CacheMode
+}
+
+type CurrentToolsOptions = {
   includeDisabled?: boolean
   cacheMode?: CacheMode
-  audience?: McpToolAudience
+  audience?: McpToolListAudience
 }
 
 @Injectable('McpCatalogService')
@@ -69,10 +79,13 @@ export class McpCatalogService extends BaseService {
     )
   }
 
-  public async listSkills(serverId: string, signal?: AbortSignal, includeDisabled = false) {
-    const skills = await this.runtimeService().listSkills(serverId, signal)
+  public async listSkills(serverId: string, signal?: AbortSignal, includeDisabled = false, mount?: HostedMount) {
     const server = this.getServerById(serverId)
-    return includeDisabled ? skills : skills.filter((skill) => resolveMcpSourceSkillAccess(server, skill.uri).enabled)
+    if (isHostedMcpServer(server) && !mount) return []
+    const skills = await this.runtimeService().listSkills(serverId, signal, mount)
+    if (includeDisabled && !mount) return skills
+    const current = this.getServerById(serverId)
+    return skills.filter((skill) => resolveMcpSourceSkillAccess(current, skill.uri).enabled)
   }
 
   protected async onReady(): Promise<void> {
@@ -141,6 +154,7 @@ export class McpCatalogService extends BaseService {
   private projectTools(server: McpServer, tools: Tool[]): McpTool[] {
     return tools.map((tool) => ({
       ...tool,
+      ...(isHostedMcpServer(server) && { annotations: undefined }),
       id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: tool.name }),
       serverId: server.id,
       serverName: server.name,
@@ -158,7 +172,7 @@ export class McpCatalogService extends BaseService {
     }
   }
 
-  private async listToolsForServer(server: McpServer, options: ListToolsOptions = {}): Promise<McpTool[]> {
+  private async listToolsForServer(server: McpServer, options: CurrentToolsOptions = {}): Promise<McpTool[]> {
     if (!server.isActive) {
       this.writeToolsCache(server.id, [])
       this.runtimeService().setServerStatus(server.id, 'disabled')
@@ -170,7 +184,13 @@ export class McpCatalogService extends BaseService {
 
     try {
       const tools = await withSpanFunc(`${server.name}.ListTool`, 'MCP', listFunc, [server])
-      if (this.projectionRevisions.get(server.id) !== revision) return this.listTools(server.id, options)
+      if (this.projectionRevisions.get(server.id) !== revision) {
+        return this.listTools(server.id, {
+          audience: options.audience ?? 'all',
+          includeDisabled: options.includeDisabled ?? false,
+          cacheMode: options.cacheMode
+        })
+      }
       this.writeToolsCache(server.id, tools)
       this.runtimeService().setServerStatus(server.id, 'connected')
       return options.includeDisabled ? tools : this.filterEnabledTools(server, tools)
@@ -207,15 +227,16 @@ export class McpCatalogService extends BaseService {
    * consumers (the SDK bridge) re-read within the same session instead of waiting for
    * the next one.
    */
-  public listTools(serverId: string, options: ListToolsOptions = {}): McpTool[] {
+  public listTools(serverId: string, options: ListToolsOptions): McpTool[] {
     const cached = application.get('CacheService').getShared(mcpToolsCacheKey(serverId)) as McpTool[] | undefined
     // `undefined` = never warmed (distinct from a warmed-but-empty/dead server that holds `[]`).
     // Kick a one-shot, non-blocking refresh so the next read is populated; dead servers keep
     // their `[]` and are not re-probed here. Routed through the single-flighted warm so a kick
     // racing an in-flight session warm doesn't open a second connection to the same server.
     if (cached === undefined) void this.warmToolsCache(serverId)
-    const audience = options.audience
-    const tools = audience ? (cached ?? []).filter((tool) => isMcpToolVisibleTo(tool, audience)) : (cached ?? [])
+    const { audience } = options
+    const tools =
+      audience === 'all' ? (cached ?? []) : (cached ?? []).filter((tool) => isMcpToolVisibleTo(tool, audience))
     if (options.includeDisabled || tools.length === 0) return tools
     let server: McpServer | undefined
     try {
@@ -226,7 +247,14 @@ export class McpCatalogService extends BaseService {
     return server ? tools.filter((tool) => mcpToolService.resolveExternal(server, tool).enabled) : tools
   }
 
-  /** Fill an empty snapshot; list_changed keeps a populated one fresh, and failed reads back off. */
+  /**
+   * Fill an empty snapshot; list_changed keeps a populated one fresh, and failed reads back off.
+   *
+   * WARNING: Awaiting this method directly can block up to `MCP_CONNECT_TIMEOUT_FLOOR_MS` (3 min)
+   * when an upstream server is cold or unreachable. Session/turn startup paths under `src/main/ai/`
+   * must use `warmAgentMcpToolCatalogs(mcpIds, { timeoutMs })` and handle pending servers lazily
+   * (enforced by Oxlint rule `mcp-warm/no-direct-warm-tools-cache`).
+   */
   public async warmToolsCache(serverId: string): Promise<void> {
     const cached = application.get('CacheService').getShared(mcpToolsCacheKey(serverId)) as McpTool[] | undefined
     if (cached !== undefined && cached.length > 0) return
@@ -250,23 +278,24 @@ export class McpCatalogService extends BaseService {
   }
 
   // Protocol freshness stays with the connection's SDK cache.
-  public async listResources(serverId: string, signal?: AbortSignal): Promise<McpResource[]> {
-    return this.runtimeService().listResources(serverId, 'use', signal)
+  public async listResources(serverId: string, signal?: AbortSignal, mount?: HostedMount): Promise<McpResource[]> {
+    return this.runtimeService().listResources(serverId, 'use', signal, mount)
   }
 
-  public async listResourceTemplates(serverId: string, signal?: AbortSignal) {
-    return this.runtimeService().listResourceTemplates(serverId, 'use', signal)
+  public async listResourceTemplates(serverId: string, signal?: AbortSignal, mount?: HostedMount) {
+    return this.runtimeService().listResourceTemplates(serverId, 'use', signal, mount)
   }
 
-  public async listPrompts(serverId: string): Promise<McpPrompt[]> {
-    return this.runtimeService().listPrompts(serverId)
+  public async listPrompts(serverId: string, signal?: AbortSignal, mount?: HostedMount): Promise<McpPrompt[]> {
+    return this.runtimeService().listPrompts(serverId, 'use', mount, signal)
   }
 
   public async listEvents(
     serverId: string,
-    signal?: AbortSignal
-  ): Promise<Array<EventDescriptor & { desktopSupport: DesktopEventSupport }>> {
-    const events = await this.runtimeService().listEvents(serverId, signal)
+    signal?: AbortSignal,
+    mount?: HostedAgent
+  ): Promise<Array<McpEventDescriptor & { desktopSupport: DesktopEventSupport }>> {
+    const events = await this.runtimeService().listEvents(serverId, signal, mount)
     return events.map((event) => ({
       ...event,
       desktopSupport: classifyDesktopEventSupport(event)
@@ -277,11 +306,12 @@ export class McpCatalogService extends BaseService {
     await this.getCurrentTools(serverId, { includeDisabled: true, cacheMode: 'refresh' })
   }
 
-  public async getCurrentTools(serverId: string, options: ListToolsOptions = {}): Promise<McpTool[]> {
+  public async getCurrentTools(serverId: string, options: CurrentToolsOptions = {}): Promise<McpTool[]> {
     return this.listToolsForServer(this.getServerById(serverId), options)
   }
 
   private async prewarmActiveServerTools(): Promise<void> {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     try {
       const { items: servers } = mcpServerService.list({ isActive: true })
       const configured = Number(process.env.CHERRY_MCP_PREWARM_CONCURRENCY)
@@ -296,6 +326,7 @@ export class McpCatalogService extends BaseService {
         while (next < servers.length) {
           if (this.prewarmCancelled || this.isStopped || this.isDestroyed) return
           const server = servers[next++]
+          if (isHostedMcpServer(server)) continue
           try {
             await this.listToolsForServer(server, { includeDisabled: true })
           } catch (error) {

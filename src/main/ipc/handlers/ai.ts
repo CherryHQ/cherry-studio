@@ -4,23 +4,30 @@ import { dialog } from 'electron'
 
 import { application } from '@application'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { agentService } from '@data/services/AgentService'
+import { agentService, BuiltinAgentAlreadyActiveError } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
+import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
-import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
+import { createFeedbackSession } from '@main/ai/agents/createFeedbackSession'
+import { BuiltinAssistantMissingError } from '@main/ai/agents/requireBuiltinAssistant'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
-import { checkLocalAgent, listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
+import {
+  checkLocalAgent,
+  invalidateLocalAgentCapabilities,
+  invalidateLocalWarmAgent,
+  listLocalAgentModels
+} from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -122,7 +129,10 @@ async function exposeAgentTaskError<T>(op: () => T | Promise<T>): Promise<T> {
   try {
     return await op()
   } catch (e) {
-    if (e instanceof Error && (e as { code?: string }).code === JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID) {
+    if (
+      (e instanceof AgentTaskDomainError && e.code === 'TRIGGER_INVALID') ||
+      (e instanceof Error && (e as { code?: string }).code === JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
+    ) {
       throw new IpcError(aiErrorCodes.AI_AGENT_TASK_TRIGGER_INVALID, e.message)
     }
     throw e
@@ -156,6 +166,17 @@ async function reassignAgentSession(sessionId: string, agentId: string) {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED, e.message)
     }
     throw e
+  }
+}
+
+function exposeAssistantMissing<T>(operation: () => T): T {
+  try {
+    return operation()
+  } catch (error) {
+    if (error instanceof BuiltinAssistantMissingError) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_ASSISTANT_MISSING, error.message)
+    }
+    throw error
   }
 }
 
@@ -325,9 +346,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AgentSessionRuntimeService').setLocalThoughtLevel(sessionId, configId, value, modelId),
   'ai.local_agents.session_info': async ({ sessionId }) =>
     application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId),
-  'ai.local_agents.set_session_interactive': async ({ sessionId, active }, { senderId }) => {
+  'ai.local_agents.set_session_interactive': async ({ sessionId, active, prewarmOnly }, { senderId }) => {
     if (senderId)
-      await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
+      await application
+        .get('AgentSessionRuntimeService')
+        .setLocalSessionInteractive(senderId, sessionId, active, { prewarmOnly })
   },
   'ai.local_agents.detect': detectLocalAgents,
   'ai.local_agents.web_start': ({ agentId, ...config }) =>
@@ -342,33 +365,67 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.check': async ({ agentId, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    return checkLocalAgent(resolveLocalAgentRequest(config, agentId))
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    const result = await checkLocalAgent(resolved)
+    if (!result.ok) invalidateLocalAgentCapabilities(resolved)
+    if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    return result
   },
   'ai.local_agents.models': async ({ agentId, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    return listLocalAgentModels(resolveLocalAgentRequest(config, agentId))
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    const catalog = await listLocalAgentModels(resolved)
+    if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    return catalog
   },
   'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>
     application.get('LocalAgentAuthService').readAccount(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
-    application
+  'ai.local_agents.authenticate': async ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) => {
+    const result = await application
       .get('LocalAgentAuthService')
-      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId),
+      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId)
+    invalidateLocalAgentCapabilities(resolveLocalAgentRequest(config, agentId))
+    if (agentId) {
+      void invalidateLocalWarmAgent(agentId).catch(() => {})
+      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    }
+    return result
+  },
   'ai.local_agents.cancel_auth': ({ requestId }, { senderId }) =>
     application.get('LocalAgentAuthService').cancel(requestId, senderId),
   'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
     application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
-  'ai.local_agents.logout': ({ agentId, ...config }) =>
-    application.get('LocalAgentAuthService').logout(resolveLocalAgentRequest(config, agentId), agentId),
+  'ai.local_agents.logout': async ({ agentId, ...config }) => {
+    const resolved = resolveLocalAgentRequest(config, agentId)
+    await application.get('LocalAgentAuthService').logout(resolved, agentId)
+    invalidateLocalAgentCapabilities(resolved)
+    if (agentId) {
+      void invalidateLocalWarmAgent(agentId).catch(() => {})
+      application.getExisting?.('AgentSessionRuntimeService')?.refreshIdleLocalSessionsForAgent?.(agentId)
+    }
+  },
   'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
     selectLocalAgentModel(agentId, nativeModel, selection),
   'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
-    const wasEnabled = agentService.getAgent(agentId)?.localRuntime?.enabled === true
+    const previousAgent = agentService.getAgent(agentId)
+    let previousResolved = previousAgent?.localRuntime
+    if (previousResolved && settings.enabled === false) {
+      try {
+        previousResolved = resolveLocalAgentRequest(previousResolved, agentId)
+      } catch {
+        // Fallback when provider credentials cannot be read (e.g. unit tests without DbService).
+      }
+    }
+    const wasEnabled = previousAgent?.localRuntime?.enabled === true
     const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
     const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
     if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
+    if (previousResolved && agent.localRuntime?.enabled === false) {
+      invalidateLocalAgentCapabilities(previousResolved)
+    }
+    void invalidateLocalWarmAgent(agentId).catch(() => {})
     const authService = application.get('LocalAgentAuthService')
     if (agent.localRuntime?.enabled === false) {
       authService.onLocalAgentDisabled(agentId)
@@ -378,6 +435,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     } else {
       authService.invalidateAgentSubscriptionUsage(agentId)
     }
+    application.getExisting?.('AgentSessionRuntimeService')?.refreshIdleLocalSessionsForAgent?.(agentId)
     return agent
   },
   'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>
@@ -413,6 +471,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, error.message)
       }
+      if (error instanceof BuiltinAgentAlreadyActiveError) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_BUILTIN_ALREADY_ACTIVE, error.message)
+      }
       throw error
     }
   },
@@ -442,10 +503,14 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>
     exposeAgentSessionArchiveError(() => application.get('AgentLifecycleService').archiveAgentSessions(agentId)),
-  'ai.agent.support_session.create': async () => ({ sessionId: createBuiltinSupportSession().id }),
+  'ai.agent.assistant.add_back': ({ createSession }) =>
+    application.get('AgentLifecycleService').addBackAssistant({ createSession }),
+  'ai.agent.feedback_session.create': async () => ({
+    sessionId: exposeAssistantMissing(() => createFeedbackSession()).id
+  }),
   'ai.agent.assistant_session.create': async ({ workspace }) => {
     try {
-      return { sessionId: createBuiltinAssistantSession(workspace).id }
+      return { sessionId: exposeAssistantMissing(() => createBuiltinAssistantSession(workspace)).id }
     } catch (error) {
       if (isDataApiResourceNotFoundError(error, 'Workspace')) {
         throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
@@ -453,7 +518,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw error
     }
   },
-  'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
+  'ai.agent.skill_session.create': async ({ skillId }) => ({
+    sessionId: exposeAssistantMissing(() => createBuiltinSkillSession(skillId)).id
+  }),
   'ai.agent.session.commands': async ({ sessionId, refresh }) => {
     if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },

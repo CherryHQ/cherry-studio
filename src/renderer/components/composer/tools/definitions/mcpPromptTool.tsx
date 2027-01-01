@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import type { McpPrompt } from '@cherrystudio/protocol/domain/mcp'
 import { loggerService } from '@logger'
 import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
@@ -10,8 +11,11 @@ import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import type { QuickPanelCallBackOptions, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import type { McpPrompt } from '@shared/types/mcp'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
+import type { InputFor } from '@shared/ipc/types'
 
 import { collectMcpPromptArgs, McpPromptArgumentDialog, mcpPromptNeedsArgumentForm } from './mcpPromptArgumentDialog'
 import { useComposerMcpCatalog } from './useComposerMcpCatalog'
@@ -19,7 +23,7 @@ import { useComposerMcpCatalog } from './useComposerMcpCatalog'
 export const MCP_PROMPTS_LAUNCHER_ID = 'mcp-prompts'
 
 const logger = loggerService.withContext('mcpPromptTool')
-const listPrompts = (serverId: string) => ipcApi.request('mcp.server.list_prompts', { serverId })
+const listPrompts = (source: InputFor<'mcp.server.list_prompts'>) => ipcApi.request('mcp.server.list_prompts', source)
 
 type McpPromptToolContext = ToolRenderContext<readonly [], readonly ['onTextChange']>
 
@@ -47,7 +51,7 @@ export function flattenMcpPromptMessages(result: unknown): string {
 const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }) => {
   const { actions, launcher, session, t } = context
   const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpPrompts)
-  const prompts = useComposerMcpCatalog(context, isRootOpen || isOpen, listPrompts)
+  const { items: prompts, owner } = useComposerMcpCatalog(context, isRootOpen || isOpen, listPrompts)
   const [pendingPrompt, setPendingPrompt] = useState<{
     prompt: McpPrompt
     options?: QuickPanelCallBackOptions
@@ -97,6 +101,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
         const result = await ipcApi.request('mcp.server.get_prompt', {
           requestId,
           topicId: session?.sessionId,
+          ...(owner && { owner }),
           serverId: prompt.serverId,
           name: prompt.name,
           args
@@ -124,7 +129,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
         if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },
-    [insertPromptText, t, session?.sessionId]
+    [insertPromptText, t, session?.sessionId, owner]
   )
 
   const handleSelect = useCallback(
@@ -251,7 +256,11 @@ const mcpPromptTool = defineTool({
   key: 'mcp_prompts',
   label: (t) => t('chat.input.mcp_prompts.title'),
   visibleInScopes: [TopicType.Chat, TopicType.Session],
-  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp,
+  condition: ({ session }) =>
+    !session?.agentType ||
+    (AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp &&
+      (session.agentType !== 'local' ||
+        resolveEffectiveLocalRuntimeCapabilities(session.localPermission).supportsSessionMcp)),
 
   dependencies: {
     actions: ['onTextChange'] as const

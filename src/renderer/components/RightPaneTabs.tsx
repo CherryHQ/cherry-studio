@@ -5,7 +5,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  useLayoutEffect,
+  useEffect,
   useRef,
   useState
 } from 'react'
@@ -146,7 +146,7 @@ export function RightPaneTabs({
 }: RightPaneTabsProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
-  useLayoutEffect(() => {
+  useEffect(() => {
     const root = rootRef.current
     if (!root) return
     setWidth(root.getBoundingClientRect().width)

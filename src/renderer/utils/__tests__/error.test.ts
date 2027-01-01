@@ -71,6 +71,12 @@ describe('error', () => {
     expect(formatErrorMessageWithPrefix(error, 'Unknown error')).toBe(
       'message.error.stream_admission.model_already_in_live_group'
     )
+
+    const disabledError = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, 'PROVIDER_DISABLED', {
+      reason: aiStreamAdmissionReasons.PROVIDER_DISABLED
+    })
+    expect(getErrorMessage(disabledError)).toBe('error.provider_disabled')
+    expect(formatErrorMessageWithPrefix(disabledError, 'Unknown error')).toBe('error.provider_disabled')
   })
 
   it('maps Agent Session archive busy errors to localized guidance without the internal message', () => {

@@ -2,8 +2,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AgentSurfaceProvider, PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { AgentChatSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSurfaceProvider, AgentChatSlot } from '@renderer/hooks/plugins/agentScope'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 

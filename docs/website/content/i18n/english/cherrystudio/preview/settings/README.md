@@ -4,7 +4,7 @@ icon: gear
 
 # Settings
 
-Cherry Studio's settings panel covers everything from **model configuration and tools to interface preferences, efficiency tools and system behavior**. The sidebar starts with frequently used entries such as model settings, followed by **Extensions / Tools / Preferences / Efficiency / Other**.
+Cherry Studio's settings panel covers everything from **model configuration and tools to interface preferences, efficiency tools and system behavior**. The sidebar starts with frequently used entries such as model settings, followed by **Extensions / Built-in Tools / Preferences / Efficiency / Other**.
 
 ### Models
 
@@ -23,7 +23,7 @@ Open **Launchpad → [Unified Gateway](../../../advanced-basic/developer-tools/a
 | MCP | [MCP and External Tools](../../../advanced-basic/extensions/mcp/README.md) | Connecting Model Context Protocol tools |
 | Skills | [Skills](../../../advanced-basic/extensions/skills.md) | Adding specialized abilities to assistants or Agents |
 
-### Tools
+### Built-in Tools
 
 | Setting | Doc | What it covers |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ Open **Launchpad → [Unified Gateway](../../../advanced-basic/developer-tools/a
 | Setting | Doc | What it covers |
 | --- | --- | --- |
 | Channels | [Channels](../../../advanced-basic/automation/channels.md) | Connecting Agents to Telegram, Slack and more |
-| Phone Remote | [Phone Remote](../../../pre-basic/settings/device-connections.md) | Pairing phones via Cherry Relay, LAN / VPN or a self-hosted Relay |
+| Mobile | [Mobile](../../../pre-basic/settings/device-connections.md) | Pairing phones via Cherry Relay, LAN / VPN or a self-hosted Relay |
 | Scheduled Tasks | [Scheduled Tasks](../../../advanced-basic/automation/scheduled-heartbeat.md) | Running Agents on a cron schedule |
 | Keyboard Shortcuts | [Shortcut Settings](key-shortcut.md) | Changing, enabling and disabling every shortcut |
 | Quick Assistant | [Quick Assistant](../kuai-jie-zhu-shou.md) | A global floating mini chat window |

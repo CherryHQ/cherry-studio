@@ -163,6 +163,28 @@ describe('native markdown round-trip matrix', () => {
     expect(roundTrip('~~~\nplain\n~~~')).toContain('plain')
   })
 
+  it.each([
+    ['indented backticks', ' ```js\n const n = 1\n ```', 'js', 'const n = 1'],
+    ['indented tildes', '   ~~~sh\necho ok\n   ~~~', 'sh', 'echo ok'],
+    ['list item', '- Example:\n\n    ```js\n    const n = 1\n    ```', 'js', 'const n = 1'],
+    ['nested fences', '````md\n```js\nx\n```\n**literal**\n````', 'md', '```js\nx\n```\n**literal**'],
+    ['backticks in info', '~~~~md title=`x`\n~~~\n~~~~', 'md title=`x`', '~~~']
+  ])('preserves fenced code after an unrelated edit: %s', (_, source, language, code) => {
+    const note = make(`# Note\n\n${source}\n\nAfter.`)
+    note.commands.insertContentAt(5, ' edited')
+    const reopened = make(note.getMarkdown()).state.doc
+    const blocks: string[] = []
+    reopened.descendants((node) => {
+      if (node.type.name === 'codeBlock') {
+        expect(node.attrs.language).toBe(language)
+        blocks.push(node.textContent)
+      }
+    })
+    expect(blocks).toEqual([code])
+    expect(reopened.lastChild?.type.name).toBe('paragraph')
+    expect(reopened.lastChild?.textContent).toBe('After.')
+  })
+
   it('round-trips inline and block math', () => {
     expect(roundTrip('Inline $a + b$ math')).toContain('$a + b$')
 

@@ -7,7 +7,6 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as UIModule from '@cherrystudio/ui'
 import archiveIcon from '@renderer/assets/images/apps/launchpad-archive.svg'
 import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
@@ -15,6 +14,7 @@ import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import esLocale from '@renderer/i18n/locales/es-es.json'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { appLaunchpadPageSlot, defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -41,9 +41,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const { Tooltip, Sortable, SearchInput, Separator, ScrollArea } =
+  const { Icon, Tooltip, Sortable, SearchInput, Separator, ScrollArea } =
     await vi.importActual<typeof UIModule>('@cherrystudio/ui')
   return {
+    Icon,
     Tooltip,
     Button: MockCherrystudioUI.Button,
     SearchInput,
@@ -174,7 +175,7 @@ vi.mock('react-i18next', () => ({
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Agents',
-          'deviceConnections.title': 'Phone Remote',
+          'deviceConnections.title': 'Mobile',
           'launchpad.api_gateway': mocks.gatewayLabel,
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -565,9 +566,9 @@ describe('LaunchpadPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
   })
 
-  it('opens phone remote from a tile with its own icon', async () => {
+  it('opens Mobile from a tile with its own icon', async () => {
     render(<LaunchpadPage />)
-    const tile = screen.getByRole('button', { name: 'Phone Remote' })
+    const tile = screen.getByRole('button', { name: 'Mobile' })
     expect(tile.querySelector('img')).toHaveAttribute('src', phoneRemoteIcon)
     await userEvent.click(tile)
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/phone-remote' })

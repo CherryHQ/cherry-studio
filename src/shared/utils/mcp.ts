@@ -1,8 +1,11 @@
 import { ContentBlockSchema } from '@modelcontextprotocol/core'
 import type * as z from 'zod'
 
+import type { McpServer } from '@cherrystudio/protocol/domain/mcp'
 import { type Assistant, DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
-import type { McpServer } from '@shared/data/types/mcpServer'
+
+export const MCP_SERVER_INSTRUCTIONS_MAX_CHARS = 32_768
+export const MCP_EVENTS_CIRCUIT_BREAKER_LIMIT = 15
 
 type ContentBlock = z.infer<typeof ContentBlockSchema>
 
@@ -19,6 +22,7 @@ export const BuiltinMcpServerNames = {
   hypepaper: '@cherry/hypepaper',
   supabird: '@cherry/supabird',
   famulor: '@cherry/famulor',
+  markdownregistry: '@cherry/markdownregistry',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
@@ -50,7 +54,8 @@ export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcp
     name !== BuiltinMcpServerNames.klingCn &&
     name !== BuiltinMcpServerNames.hypepaper &&
     name !== BuiltinMcpServerNames.supabird &&
-    name !== BuiltinMcpServerNames.famulor
+    name !== BuiltinMcpServerNames.famulor &&
+    name !== BuiltinMcpServerNames.markdownregistry
   )
 }
 
@@ -59,8 +64,17 @@ export type BuiltinMcpServer = McpServer & {
   name: BuiltinMcpServerName
 }
 
+export function isHostedMcpServer(server: Pick<McpServer, 'type' | 'installSource' | 'sourcePluginId'>): boolean {
+  return server.type === 'inMemory' && (server.installSource === 'plugin' || !!server.sourcePluginId)
+}
+
+// Only an explicit Agent selection can authorize a hosted server.
+export function canSelectMcpServer(server: McpServer, target: 'agent' | 'assistant' | 'auto'): boolean {
+  return !isBrowserMcpServer(server) && (target === 'agent' || !isHostedMcpServer(server))
+}
+
 export const isInMemoryBuiltinMcpServer = (server: McpServer): server is BuiltinMcpServer & { type: 'inMemory' } => {
-  return server.type === 'inMemory' && isInMemoryBuiltinMcpServerName(server.name)
+  return !isHostedMcpServer(server) && server.type === 'inMemory' && isInMemoryBuiltinMcpServerName(server.name)
 }
 
 /** `settings.mcpMode` if set; else the shared default ('manual' — only linked

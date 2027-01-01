@@ -41,7 +41,10 @@ describe('regular topic naming through dispatch and persistence', () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', MODEL_ID)
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', false)
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', false)
-    dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: 'a0' })
+      .run()
     dbh.db
       .insert(userModelTable)
       .values({

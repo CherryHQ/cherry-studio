@@ -13,6 +13,12 @@
  * explicit `type: 'object'` schema with a `properties` map (issue #21957,
  * #25073), preserving `$defs`/`definitions` and `additionalProperties` semantics.
  *
+ * OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages additionally
+ * strip disallowed top-level root keywords (`oneOf`, `anyOf`, `allOf`, `enum`,
+ * `const`, `not`), hoisting branch properties and merged `required` constraints
+ * while keeping constraint summaries in `description` (issue #31195). Nested
+ * schemas, local MCP validators, and native Gemini `anyOf` handling stay intact.
+ *
  * Native Gemini replaces non-string `enum`/`const` with their bare type and
  * expands type arrays because its Schema proto requires concrete types.
  * Incompatible enums keep type-compatible choices, split by primitive type,
@@ -63,7 +69,8 @@ import {
   normalizeRootObjectSchema,
   resolveLocalPointer,
   resolveRefTarget,
-  stripIncompatibleSchemaPatterns
+  stripIncompatibleSchemaPatterns,
+  stripTopLevelObjectKeywords
 } from '@main/ai/utils/toolSchema'
 import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
@@ -849,10 +856,15 @@ function normalizeToolSchemas(
   const isCherryInChatEndpoint =
     scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS && scope.sdkConfig.providerId === 'cherryin-chat'
   const isResponsesEndpoint = scope.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  const stripTopLevelKeywords =
+    scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+    scope.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+    scope.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
 
   let changed = false
   const droppedTools: string[] = []
   const describedTools: string[] = []
+  const unrepresentableRootTools: string[] = []
   const transformedTools: NonNullable<LanguageModelV3CallOptions['tools']> = []
   for (const tool of tools) {
     if (tool.type !== 'function') {
@@ -869,7 +881,13 @@ function normalizeToolSchemas(
       droppedReferenceTools.push(tool.name)
       continue
     }
-    let inputSchema: JSONSchema7Definition = normalizeRootObjectSchema(source)
+    let inputSchema: JSONSchema7Definition = stripTopLevelKeywords
+      ? stripTopLevelObjectKeywords(source, {
+          onUnrepresentable: () => {
+            unrepresentableRootTools.push(tool.name)
+          }
+        })
+      : normalizeRootObjectSchema(source)
     if (isGeminiEndpoint && hasIncompatibleGeminiArray(inputSchema)) {
       changed = true
       droppedTools.push(tool.name)
@@ -938,6 +956,12 @@ function normalizeToolSchemas(
     logger.warn('Moved Gemini-incompatible enum values into tool descriptions', {
       providerId: scope.sdkConfig.providerId,
       toolNames: describedTools
+    })
+  }
+  if (unrepresentableRootTools.length > 0) {
+    logger.warn('Collapsed unrepresentable top-level tool schema constraints to empty object schema', {
+      providerId: scope.sdkConfig.providerId,
+      toolNames: unrepresentableRootTools
     })
   }
 

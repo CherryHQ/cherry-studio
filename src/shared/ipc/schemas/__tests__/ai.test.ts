@@ -250,22 +250,39 @@ describe('ai.agent.session.restore IPC schema', () => {
   })
 })
 
-describe('ai.agent.support_session.create IPC schema', () => {
-  const createSupportSession = aiRequestSchemas['ai.agent.support_session.create'].input
-  const createSupportSessionResult = aiRequestSchemas['ai.agent.support_session.create'].output
+describe('ai.agent.feedback_session.create IPC schema', () => {
+  const createFeedbackSession = aiRequestSchemas['ai.agent.feedback_session.create'].input
+  const createFeedbackSessionResult = aiRequestSchemas['ai.agent.feedback_session.create'].output
 
   it('accepts only a void command payload', () => {
-    expect(createSupportSession.safeParse(undefined).success).toBe(true)
-    expect(createSupportSession.safeParse({}).success).toBe(false)
+    expect(createFeedbackSession.safeParse(undefined).success).toBe(true)
+    expect(createFeedbackSession.safeParse({}).success).toBe(false)
   })
 
   it('returns only the created session id', () => {
-    expect(createSupportSessionResult.parse({ sessionId: 'feedback-session' })).toEqual({
+    expect(createFeedbackSessionResult.parse({ sessionId: 'feedback-session' })).toEqual({
       sessionId: 'feedback-session'
     })
     expect(
-      createSupportSessionResult.safeParse({ sessionId: 'feedback-session', agentId: 'cherry-support' }).success
+      createFeedbackSessionResult.safeParse({ sessionId: 'feedback-session', agentId: 'cherry-support' }).success
     ).toBe(false)
+  })
+})
+
+describe('ai.agent.assistant.add_back IPC schema', () => {
+  const { input, output } = aiRequestSchemas['ai.agent.assistant.add_back']
+
+  it('requires the caller to say whether it needs a session, and nothing else', () => {
+    expect(input.safeParse({ createSession: true }).success).toBe(true)
+    expect(input.safeParse({}).success).toBe(false)
+    expect(input.safeParse({ createSession: true, agentId: 'agent-1' }).success).toBe(false)
+  })
+
+  it('returns the Agent and how it became active', () => {
+    for (const outcome of ['existing', 'restored', 'created']) {
+      expect(output.safeParse({ agentId: 'agent-1', outcome }).success).toBe(true)
+    }
+    expect(output.safeParse({ agentId: 'agent-1', outcome: 'missing' }).success).toBe(false)
   })
 })
 
@@ -356,5 +373,82 @@ describe('composer follow-up queue IPC schemas', () => {
   it('rejects a malformed outgoing edit before main can change the queue', () => {
     const outgoing = { id, draft: validDraft, payload: { ...validPayload, userMessageParts: null } }
     expect(beginEdit.safeParse({ topicId: 'topic-1', id, outgoing }).success).toBe(false)
+  })
+
+  it('accepts prePublishedPart on queued attachments and rejects malformed file parts', () => {
+    const withPrePublished = {
+      topicId: 'topic-1',
+      draft: validDraft,
+      payload: {
+        ...validPayload,
+        attachments: [
+          {
+            fileTokenSourceId: 'remote-1',
+            previewUrl: 'file:///internal/remote-1.txt',
+            name: 'remote.txt',
+            origin_name: 'remote.txt',
+            ext: '.txt',
+            size: 10,
+            type: 'document',
+            prePublishedPart: {
+              type: 'file',
+              url: 'file:///internal/remote-1.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt'
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withPrePublished).success).toBe(true)
+
+    const withBadPrePublished = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [{ ...withPrePublished.payload.attachments[0], prePublishedPart: { type: 'text', text: 'bad' } }]
+      }
+    }
+    expect(enqueue.safeParse(withBadPrePublished).success).toBe(false)
+
+    // Reject non-file:// URLs, empty media types, and malformed fileEntryId metadata.
+    const withHttpUrl = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [
+          {
+            ...withPrePublished.payload.attachments[0],
+            prePublishedPart: {
+              type: 'file',
+              url: 'https://evil.example/payload.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt'
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withHttpUrl).success).toBe(false)
+
+    const withBadFileEntryId = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [
+          {
+            ...withPrePublished.payload.attachments[0],
+            prePublishedPart: {
+              type: 'file',
+              url: 'file:///internal/remote-1.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt',
+              providerMetadata: { cherry: { fileEntryId: '../escape' } }
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withBadFileEntryId).success).toBe(false)
   })
 })

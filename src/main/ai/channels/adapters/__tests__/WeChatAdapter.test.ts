@@ -1,14 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { t } from '@main/i18n'
+
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
-  }
-}))
-
-vi.mock('electron', () => ({
-  app: {
-    getPath: () => '/mock/userData'
   }
 }))
 
@@ -46,6 +42,7 @@ vi.mock('../wechat/WeChatProtocol', () => ({
 
 import { createWeChatAdapter } from '../wechat/WeChatAdapter'
 import { WeixinBot } from '../wechat/WeChatProtocol'
+import { connectWithRuntime } from './connectWithRuntime'
 
 describe('WeChatAdapter', () => {
   beforeEach(() => {
@@ -100,6 +97,24 @@ describe('WeChatAdapter', () => {
       type: 'wechat',
       data: { channelId: 'ch-1', url: '', status: expected, userId: undefined }
     })
+  })
+
+  it('leaves an expired interactive login waiting for the user', async () => {
+    vi.useFakeTimers()
+    mockBot.hasCredentials.mockResolvedValue(false)
+    mockBot.login.mockRejectedValue(
+      new Error('QR login failed after 3 expired QR codes. Use config tool to reconnect.')
+    )
+    const adapter = createAdapter()
+    const status = vi.fn()
+    adapter.on('qrLogin', status)
+
+    await connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(status).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'expired' }) })
+    )
+    expect(mockBot.login).toHaveBeenCalledOnce()
   })
 
   it('disconnect() stops the bot', async () => {
@@ -196,6 +211,26 @@ describe('WeChatAdapter', () => {
         userName: 'user-123',
         text: 'Hello bot'
       })
+    )
+  })
+
+  it('asks the sender to retry when no media arrives and keeps usable parts on partial failure', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const message = vi.fn()
+    adapter.on('message', message)
+    const incoming = { userId: 'user-1', text: '', _imageItems: [{}], _fileItems: [{}] }
+
+    await messageHandler!(incoming)
+    expect(message).not.toHaveBeenCalled()
+    expect(mockBot.reply).toHaveBeenCalledWith(incoming, t('common.channel_message_dropped'))
+
+    mockBot.downloadImage.mockResolvedValueOnce('data:image/png;base64,YQ==')
+    mockBot.reply.mockRejectedValueOnce(new Error('offline'))
+    await messageHandler!({ ...incoming, text: '[video]' })
+    expect(mockBot.reply).toHaveBeenLastCalledWith(expect.anything(), t('common.channel_attachment_dropped'))
+    expect(message).toHaveBeenCalledWith(
+      expect.objectContaining({ text: '[video]', images: [{ media_type: 'image/png', data: 'YQ==' }] })
     )
   })
 

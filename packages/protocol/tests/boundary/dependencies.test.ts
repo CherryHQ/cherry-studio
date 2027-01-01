@@ -54,9 +54,11 @@ describe('@cherrystudio/protocol package boundary', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       './domain/agent-session',
       './domain/entity',
-      './domain/plugin-event',
-      './domain/plugin-slots',
+      './domain/mcp',
+      './plugin/event',
+      './plugin/surfaces',
       './ui/diff',
+      './domain/version-control',
       './ui/right-panel',
       './domain/command-target',
       './ui/menu'
@@ -68,9 +70,12 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/agentSession.ts',
       '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
-      '../../src/domain/pluginEvent.ts',
-      '../../src/domain/pluginSlots.ts',
+      '../../src/domain/mcp.ts',
+      '../../src/plugin/event.ts',
+      '../../src/plugin/surfaces.ts',
+      '../../src/domain/diff.ts',
       '../../src/ui/diff.ts',
+      '../../src/domain/versionControl.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
@@ -88,9 +93,12 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/agentSession.ts',
       '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
-      '../../src/domain/pluginEvent.ts',
-      '../../src/domain/pluginSlots.ts',
+      '../../src/domain/mcp.ts',
+      '../../src/plugin/event.ts',
+      '../../src/plugin/surfaces.ts',
+      '../../src/domain/diff.ts',
       '../../src/ui/diff.ts',
+      '../../src/domain/versionControl.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {

@@ -1,6 +1,5 @@
-import { famulorReadOnlyTools } from '../../data/presets/famulorMcpTools'
+import { PRESET_TOOL_ACCESS_POLICIES } from '../../data/presets/mcpServers'
 import type { McpServer } from '../../data/types/mcpServer'
-import { BuiltinMcpServerNames } from '../../utils/mcp'
 import { buildFunctionCallToolName, toCamelCase } from './mcpToolName'
 
 export type McpPolicyTool = {
@@ -38,38 +37,26 @@ function hasRestriction(server: McpServer, tool: McpPolicyTool, field: 'enabled'
   return (settings[tool.name]?.[field] ?? settings[legacy]?.[field]) === false
 }
 
-export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  if (hasRestriction(server, tool, 'enabled')) return true
-  if (server.installSource !== 'builtin' || server.name !== BuiltinMcpServerNames.famulor) return false
-  if (famulorReadOnlyTools.has(tool.name)) return false
-  // Famulor exposes hundreds of write tools. Approval-gated tools are always sent
-  // inline, so only expose the ones the user explicitly selected in MCP Settings.
-  const settings = server.toolSettings
-  const legacy = buildFunctionCallToolName(server.name, tool.name)
-  const enabled =
-    (tool.id ? settings?.[tool.id]?.enabled : undefined) ??
-    settings?.[tool.name]?.enabled ??
-    settings?.[legacy]?.enabled
-  if (enabled !== undefined) return !enabled
-  // Preserve an earlier explicit choice to auto-approve this specific tool.
-  const autoApprove =
-    (tool.id ? settings?.[tool.id]?.autoApprove : undefined) ??
-    settings?.[tool.name]?.autoApprove ??
-    settings?.[legacy]?.autoApprove
-  return autoApprove !== true
-}
-
-export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  if (hasRestriction(server, tool, 'autoApprove')) return true
-  if (server.installSource !== 'builtin' || server.name !== BuiltinMcpServerNames.famulor) return false
-  if (famulorReadOnlyTools.has(tool.name)) return false
+function isRestrictedBySource(server: McpServer, tool: McpPolicyTool, field: 'enabled' | 'autoApprove'): boolean {
+  if (hasRestriction(server, tool, field)) return true
+  if (server.installSource !== 'builtin') return false
+  const policy = Object.entries(PRESET_TOOL_ACCESS_POLICIES).find(([name]) => name === server.name)?.[1]
+  if (!policy) return false
   const settings = server.toolSettings
   const legacy = buildFunctionCallToolName(server.name, tool.name)
   const explicit =
-    (tool.id ? settings?.[tool.id]?.autoApprove : undefined) ??
-    settings?.[tool.name]?.autoApprove ??
-    settings?.[legacy]?.autoApprove
-  return explicit !== true
+    (tool.id ? settings?.[tool.id]?.[field] : undefined) ??
+    settings?.[tool.name]?.[field] ??
+    settings?.[legacy]?.[field]
+  return !(explicit ?? policy.enabledTools.has(tool.name))
+}
+
+export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool): boolean {
+  return isRestrictedBySource(server, tool, 'enabled')
+}
+
+export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {
+  return isRestrictedBySource(server, tool, 'autoApprove')
 }
 
 export function resolveMcpSourceToolSettings(server: McpServer, tool: McpPolicyTool) {

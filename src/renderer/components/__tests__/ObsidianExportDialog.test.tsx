@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ObsidianProcessingMethod, PopupContainer } from '@renderer/components/ObsidianExportDialog'
 import i18n from '@renderer/i18n/resolver'
+import * as exportService from '@renderer/services/ExportService'
 
 const body = '# Body\n\nHello from the chat.'
 
@@ -87,6 +88,47 @@ const exportNewNote = async (title: string, tags: string) => {
 }
 
 describe('Obsidian export destination', () => {
+  it.each(['markdown', 'clipboard'])('stops a cancelled export while waiting for %s', async (stage) => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<void>()
+    const resolve = vi.fn()
+    const markdown = vi.spyOn(exportService, 'messageToMarkdown').mockImplementation(async () => {
+      if (stage === 'markdown') await pending.promise
+      return body
+    })
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockReturnValue(pending.promise)
+    render(
+      <PopupContainer
+        title="Meeting"
+        obsidianTags=""
+        processingMethod={ObsidianProcessingMethod.NEW_OR_OVERWRITE}
+        open
+        resolve={resolve}
+        message={{
+          id: 'm',
+          topicId: 'topic',
+          createdAt: '2026-01-01',
+          role: 'user',
+          status: 'success',
+          parts: [{ type: 'text', text: body }]
+        }}
+      />
+    )
+
+    const confirm = await screen.findByRole('button', { name: i18n.t('chat.topics.export.obsidian_btn') })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await user.click(confirm)
+    await waitFor(() => expect(stage === 'markdown' ? markdown : write).toHaveBeenCalled())
+    if (stage === 'markdown') await user.click(screen.getByRole('button', { name: i18n.t('common.cancel') }))
+    else await user.keyboard('{Escape}')
+    expect(resolve).toHaveBeenCalledWith(false)
+    await act(async () => pending.resolve())
+
+    if (stage === 'markdown') expect(write).not.toHaveBeenCalled()
+    expect(window.open).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalledWith(true)
+  })
+
   it.each([
     { selections: ['Archive.md'], path: 'Archive.md/Meeting.md', mode: 'overwrite' },
     { selections: ['Log.md'], path: 'Archive.md/Log.md', mode: 'append' },

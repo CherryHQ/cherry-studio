@@ -49,7 +49,7 @@ export async function listCursorModels(
       id: model.id,
       name: model.displayName || model.id,
       ...(model.description && { description: model.description }),
-      ...(effort && { effort: { options: effort.options, defaultValue: effort.defaultValue } })
+      ...(effort && { effort: { id: effort.id, options: effort.options, defaultValue: effort.defaultValue } })
     }
   })
 }
@@ -141,13 +141,18 @@ export async function openCursorSession(input: {
   agentId?: string
   headless?: boolean
   browser?: Extract<McpServerConfig, { url: string }>
+  mcpServers?: Record<string, Extract<McpServerConfig, { url: string }>>
   signal?: AbortSignal
 }) {
   resolvePlacement(input.placement, 'in-process', ['in-process'])
+  const mcpServers: Record<string, Extract<McpServerConfig, { url: string }>> = {
+    ...input.mcpServers,
+    ...(input.browser ? { automation: input.browser } : {})
+  }
   const options: AgentOptions = {
     apiKey: await requireSelectedCursorKey(input.env, input.readShellEnv, input.credential, input.signal),
     model: { id: input.model },
-    mcpServers: input.browser ? { automation: input.browser } : {},
+    mcpServers,
     local: { cwd: input.cwd, autoReview: true }
   }
   const { signal } = input

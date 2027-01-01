@@ -19,7 +19,8 @@ import {
   MarketplaceCard,
   MarketplaceCardAction,
   MarketplaceGrid,
-  MarketplaceLoadState
+  MarketplaceEmpty,
+  MarketplaceError
 } from './MarketplaceComponents'
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
@@ -370,13 +371,11 @@ export function RegistrySkillsCatalog({
         />
       ) : loading && !displayItems.length ? (
         <MarketplaceSkeleton count={16} />
-      ) : (
-        <MarketplaceLoadState
-          error={keyword ? search.error : error}
-          empty={!displayItems.length}
-          retry={() => (keyword ? search.mutate() : mutate())}
-        />
-      )}
+      ) : (keyword ? search.error : error) ? (
+        <MarketplaceError retry={() => (keyword ? search.mutate() : mutate())} />
+      ) : !displayItems.length ? (
+        <MarketplaceEmpty />
+      ) : null}
       {isVirtualized ? (
         <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
           {rows.getVirtualItems().map((row) => (

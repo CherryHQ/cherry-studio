@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
+import semver from 'semver'
 import { describe, expect, it } from 'vitest'
 
-import { parseOfficialManifest } from '../package/official/manifest'
+import { hostAccessMinSdk, hostSdkVersion, requestedAccess } from '@cherrystudio/agent-plugin-format/extension'
+import { assertCapabilityEngines, parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
 
 const key = 'com.cherryai.studio'
 const extension = {
@@ -28,7 +30,9 @@ function manifest(overrides: object) {
 
 describe('official plugin manifest', () => {
   it('pins the exact upstream Agent Plugins 1.1.0 schema bytes', () => {
-    const bytes = readFileSync(new URL('../package/official/agentPlugins.schema.json', import.meta.url))
+    const bytes = readFileSync(
+      new URL('../../../../../packages/agent-plugin-format/src/agentPlugins.schema.json', import.meta.url)
+    )
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(
       '58edf739f599ba05c7faa4d62eca1895131d12bbf95b22ada92d76a0d70968e3'
     )
@@ -108,6 +112,42 @@ describe('official plugin manifest', () => {
     }
   })
 
+  it('accepts additive v1 schema tags offline only at the canonical extension path', () => {
+    const at = (tag: string) => extension.$schema.replace('schema-v1.0.0', tag)
+    for (const tag of ['schema-v1.0.1', 'schema-v1.15.2']) {
+      const $schema = at(tag)
+      expect(parseOfficialManifest(manifest({ $schema })).extension.$schema).toBe($schema)
+    }
+    for (const $schema of [
+      at('schema-v2.0.0'),
+      at('schema-v1.01.0'),
+      at('schema-v1.0.0-rc.1'),
+      extension.$schema.replace('refs/tags', 'refs/heads'),
+      extension.$schema + '?tag=v1'
+    ]) {
+      expect(() => parseOfficialManifest(manifest({ $schema }))).toThrow(
+        expect.objectContaining({ pointer: path + '/$schema' })
+      )
+    }
+  })
+
+  it('reports the missing permission list before evaluating Worker dependencies', () => {
+    expect(() => parseOfficialManifest(manifest({ hostAccess: undefined }))).toThrow(
+      expect.objectContaining({ pointer: path + '/hostAccess' })
+    )
+  })
+
+  it('distinguishes empty version sets from target incompatibility, including alternative ranges', () => {
+    for (const sdk of ['1.2.3.4', '>=3 <2', '>1.0.0 <1.0.1', '>2 <1 || <0']) {
+      expect(() => parseOfficialManifest(manifest({ engines: { ...extension.engines, sdk } }))).toThrow(
+        expect.objectContaining({ stage: 'extension', pointer: path + '/engines/sdk' })
+      )
+    }
+    const either = manifest({ engines: { ...extension.engines, sdk: '>=3 <2 || ^4' } })
+    expect(parseOfficialManifest(either).version).toBe(root.version)
+    expect(() => parseOfficialManifest(either, target)).toThrow(expect.objectContaining({ stage: 'compatibility' }))
+  })
+
   it('checks host and SDK engines against the selected target', () => {
     for (const [change, pointer] of [
       [{ engines: { ...extension.engines, sdk: '^2' } }, '/engines/sdk'],
@@ -117,5 +157,47 @@ describe('official plugin manifest', () => {
         expect.objectContaining({ stage: 'compatibility', pointer: path + pointer })
       )
     }
+  })
+
+  it('requires engines.sdk to match the minimum SDK version of every requested hostAccess capability', () => {
+    for (const access of requestedAccess.options) {
+      expect(semver.valid(hostAccessMinSdk[access])).toBe(hostAccessMinSdk[access])
+      expect(semver.lte(hostAccessMinSdk[access], hostSdkVersion)).toBe(true)
+    }
+
+    for (const sdk of ['^1.0.0', '^1', '>=1.0.0 <2', '^1.0.0 || ^1.1.0']) {
+      expect(() =>
+        assertCapabilityEngines({
+          engines: { ...extension.engines, sdk },
+          hostAccess: ['agent.context.provide', 'model.generate']
+        })
+      ).toThrow(
+        expect.objectContaining({
+          stage: 'compatibility',
+          pointer: path + '/engines/sdk',
+          message: expect.stringMatching(/1\.1\.0.*model\.generate/)
+        })
+      )
+    }
+
+    for (const sdk of ['^1.1.0', '>=1.1.0 <2', '>=3 <2 || ^1.1.0']) {
+      expect(() =>
+        assertCapabilityEngines({
+          engines: { ...extension.engines, sdk },
+          hostAccess: ['agent.context.provide', 'model.generate', 'model.image.generate']
+        })
+      ).not.toThrow()
+    }
+
+    // Current host accepts both 1.0.0 and 1.1.0 plugins; a 1.0.0 host rejects a 1.1.0 plugin before activation.
+    const modelPlugin = manifest({
+      engines: { ...extension.engines, sdk: '^1.1.0' },
+      hostAccess: ['agent.context.provide', 'model.generate']
+    })
+    expect(parseOfficialManifest(manifest({}), { sdk: hostSdkVersion, cherry: '2.3.1' }).version).toBe('1.0.0')
+    expect(parseOfficialManifest(modelPlugin, { sdk: hostSdkVersion, cherry: '2.3.1' }).version).toBe('1.0.0')
+    expect(() => parseOfficialManifest(modelPlugin, { sdk: '1.0.0', cherry: '2.3.1' })).toThrow(
+      expect.objectContaining({ stage: 'compatibility', pointer: path + '/engines/sdk' })
+    )
   })
 })

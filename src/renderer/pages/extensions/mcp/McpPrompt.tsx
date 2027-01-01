@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
+import type { McpPrompt } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -10,7 +11,6 @@ import {
   Flex,
   RequiredMark
 } from '@cherrystudio/ui'
-import type { McpPrompt } from '@shared/types/mcp'
 
 import { McpDetailItem, McpDetailList } from './McpDetailList'
 

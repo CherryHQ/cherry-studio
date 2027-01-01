@@ -153,7 +153,7 @@ Status: rejected — <one-line decisive reason>
 
 ### Architecture Spec format
 
-New `proposed/architecture/` Specs dated `2026-12-26` or later must use the Domain-First Architecture Spec section order; notes in other classes may opt in by including any Architecture Spec section. Domain modeling, ownership, invariants, failure handling, and falsifiable assumptions precede `## Alternatives considered` and `## Proposal`:
+New `proposed/architecture/` Specs dated `2026-12-26` or later, and all `architecture` and `feature` notes across `proposed/`, `implemented/`, and `rejected/` dated `2026-12-29` or later, must use the Domain-First (DDD) Architecture Spec section order. Notes in `bug-fix`, `simplification`, `process`, and `testing` default to the compact 5-section format above and may opt in by including any Architecture Spec section (recommended whenever they introduce cross-context ownership, wire protocols, or state-machine recovery invariants). Domain modeling, ownership, invariants, failure handling, and falsifiable assumptions precede `## Alternatives considered` and `## Proposal` / `## Decision`:
 
 ```markdown
 ## Problem

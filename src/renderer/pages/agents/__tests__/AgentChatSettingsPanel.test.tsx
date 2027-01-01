@@ -5,8 +5,6 @@ import { Activity, type ComponentProps, type PropsWithChildren, type ReactNode }
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import { TabIdContext } from '@renderer/hooks/tab'
 import type * as TabHooks from '@renderer/hooks/tab'
@@ -16,12 +14,15 @@ import {
   WORKSPACE_ENVIRONMENT_CANCELLED_CODE
 } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 
 import AgentChat from '../AgentChat'
 
 const partsByMessageIdMock = vi.hoisted(() => ({
-  value: {} as Record<string, unknown[]>
+  value: {} as Record<string, unknown[]>,
+  isLoading: false
 }))
 const topicStreamStatusMock = vi.hoisted(() => ({
   isPending: false
@@ -262,7 +263,7 @@ vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
       parts,
       metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'pending' }
     })),
-    isLoading: false,
+    isLoading: partsByMessageIdMock.isLoading,
     hasOlder: false,
     loadOlder: vi.fn(),
     refresh: agentSessionRefreshMock
@@ -444,6 +445,7 @@ describe('AgentChat settings panel', () => {
     agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
+    partsByMessageIdMock.isLoading = false
     topicStreamStatusMock.isPending = false
     activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
     activeAgentMock.isLoading = false
@@ -491,6 +493,33 @@ describe('AgentChat settings panel', () => {
 
     expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'change topbar model' })).toBeVisible()
+  })
+
+  it('allows switching an empty session workspace in minimal home and locks it once messages exist', () => {
+    const onSessionWorkspaceChange = vi.fn()
+    const renderHome = () => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat
+            conversationBootstrap={createConversationBootstrap()}
+            onSessionWorkspaceChange={onSessionWorkspaceChange}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const view = render(renderHome())
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+
+    const workspaceButton = screen.getByRole('button', { name: 'change composer workspace' })
+    expect(workspaceButton).toBeEnabled()
+    fireEvent.click(workspaceButton)
+    expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
+
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+    view.rerender(renderHome())
+    expect(screen.queryByRole('button', { name: 'change composer workspace' })).not.toBeInTheDocument()
   })
 
   it.each(['claude-code', 'claude', 'codex'] as const)(
@@ -735,6 +764,19 @@ describe('AgentChat settings panel', () => {
     expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'false')
   })
 
+  it.each([false, true])('keeps selection local while empty history is loading=%s', async (isLoading) => {
+    partsByMessageIdMock.isLoading = isLoading
+    renderAgentChat()
+
+    await act(() => agentComposerPropsMock.last.onModelSelect({ id: 'provider::model-2', name: 'Model 2' }))
+
+    expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
+      { id: 'session-1', model: 'provider::model-2' },
+      { showSuccessToast: false }
+    )
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
+  })
+
   it('switches the session and default model directly without confirmation even when the session has messages', async () => {
     partsByMessageIdMock.value = {
       'message-1': [{ type: 'text', text: 'hello' }]
@@ -742,7 +784,7 @@ describe('AgentChat settings panel', () => {
 
     renderAgentChat()
 
-    fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
+    await act(() => agentComposerPropsMock.last.onModelSelect({ id: 'provider::model-2', name: 'Model 2' }))
 
     await waitFor(() =>
       expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
@@ -906,6 +948,7 @@ describe('AgentChat workspace environment', () => {
     agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
+    partsByMessageIdMock.isLoading = false
     topicStreamStatusMock.isPending = false
     activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
     activeAgentMock.isLoading = false

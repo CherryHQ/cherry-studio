@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-official-plugin-contract-v1.md) | 中文
 
+[在线更新决策](../architecture/2026-12-29-official-plugin-online-updates.md)接受同一主版本内兼容的 Schema 标签。服务端入口、显式插槽和离线校验要求保持不变。
+
 ## 问题
 
 过去，生成的示例能打包，安装器却会拒绝它的入口。宿主还会为服务端自动添加未声明的面板。首发时需要统一入口格式，由插件明确声明展示位置。
@@ -18,7 +20,7 @@ Status: implemented
 
 ## 所有权与边界
 
-[分发](../architecture/2026-12-18-official-plugin-distribution-and-server.md)负责包结构与来源验证。[Worker 准入](../architecture/2026-12-27-plugin-slot-web-worker.md)负责执行审批。[宿主扩展](../architecture/2026-12-28-plugin-host-extensions.md)负责展示位置。[Git](../architecture/2026-12-28-git-official-package.md)负责仓库操作。这里只调整各自首发前的版本和格式决策。
+[分发](../architecture/2026-12-18-official-plugin-distribution-and-server.md)负责包结构与来源验证。[Worker 准入](../architecture/2026-12-27-plugin-slot-web-worker.md)负责插槽校验。[宿主扩展](../architecture/2026-12-28-plugin-host-extensions.md)负责展示位置。[Git](../architecture/2026-12-28-git-official-package.md)负责仓库操作。这里只调整各自首发前的版本和格式决策。
 
 ## 不变量
 
@@ -26,7 +28,7 @@ CLI 与宿主使用同一套离线清单校验。检查包时绝不执行其中�
 
 ## 生命周期、失败与恢复
 
-打包时拒绝不支持的声明。兼容的宿主在安装前验证签名发布记录，启用后按显式声明发布插槽。缺少 Worker 审批时继续展示已校验的 GenUI 降级内容。入口无效则拒绝准入。作者重新构建未发布的样包，无需迁移用户数据。
+打包时拒绝不支持的声明。兼容的宿主在安装前验证签名发布记录，启用后按显式声明发布插槽。插槽没有 Worker 时继续展示已校验的 GenUI 降级内容。入口无效则拒绝准入。作者重新构建未发布的样包，无需迁移用户数据。
 
 ## 可证伪假设与重新评估条件
 
@@ -38,7 +40,7 @@ CLI 与宿主使用同一套离线清单校验。检查包时绝不执行其中�
 
 ## 决策
 
-官方 `schema-v1.0.0` 扩展要求服务端入口，拒绝 `native.ui` 和托管 MCP 声明。可选的 Worker 使用同一份 Schema，必须声明 `ui.worker` 权限、协议版本 1、插槽 ID 和对应入口。执行审批仍绑定具体归档。路由只声明页面 ID，服务端分别声明 `panel` 和 `launchpad`。
+官方 v1 扩展要求服务端入口，拒绝 `native.ui` 和托管 MCP 声明。可选的 Worker 使用同一份 Schema，必须声明 `ui.worker` 标记、协议版本 1、插槽 ID 和对应入口。签名摘要包含该标记，标记本身不授予宿主操作权限。服务端分别声明 `panel` 和 `launchpad`，两者共用[一个页面入口](2026-12-30-official-plugin-page-entry.md)。
 
 ## 兼容与迁移
 
@@ -46,11 +48,11 @@ CLI 与宿主使用同一套离线清单校验。检查包时绝不执行其中�
 
 ## 后果
 
-在插槽中使用 `label` 或在路由上设置标记的开发样包需要改用 `labelKey` 并明确声明展示位置。通过结构校验的示例仍需有效的服务端导出、已签名的目录记录和用户批准。页面样式保留在 WebView 内。
+在插槽中使用 `label` 或使用 `routes` 表的开发样包需要改用 `labelKey` 并明确声明展示位置。通过结构校验的示例仍需有效的服务端导出、已签名的目录记录和用户批准。页面样式保留在 WebView 内。
 
 ## 验证
 
 - AC1 — `verifyOfficialRelease` 在 SDK 1.0.0 和仓库版本下接受本地签名的 Git、GitHub 和带 Worker 的 GitHub 包，拒绝 SDK 0.9.0、SDK 2.0.0 和桌面版 3.0.0。
 - AC2 — `schemas.test.ts` 和 `package.test.ts` 校验生成的服务端示例，拒绝官方包的 UI 入口和托管声明。`community.test.ts` 覆盖社区包只读预览。
-- AC3 — 清单和归档测试拒绝不匹配的 Worker 权限、路径和协议。`PluginManagerService.test.ts` 验证降级展示和针对具体归档的审批。
+- AC3 — 清单和归档测试拒绝不匹配的 Worker 标记、路径和协议。`PluginManagerService.test.ts` 验证降级展示和已验签归档的激活。
 - AC4 — `SurfacePublication.test.ts` 拒绝隐式展示声明，允许摘要独立展示。`PluginSurfaceSlots.test.tsx` 验证标题互相独立。[隔离试跑](../../../../scripts/official-plugins/trial.sh)安装了 Git 和 GitHub，操作两者的控件并在重启后恢复会话。

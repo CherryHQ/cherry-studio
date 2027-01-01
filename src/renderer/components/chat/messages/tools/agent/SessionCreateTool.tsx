@@ -99,24 +99,24 @@ function SessionCreateBody({ input, output, hasError = false }: SessionCreatePro
         <div className="text-xs text-muted-foreground">{t('message.tools.sessionCreate.inheritedContext')}</div>
       )}
       {message && (
-        <div className="selectable whitespace-pre-wrap break-words text-sm leading-5">
+        <div className="selectable text-sm leading-5 break-words whitespace-pre-wrap">
           <span className="mr-2 text-xs text-muted-foreground">{t('message.tools.sessionCreate.firstMessage')}</span>
           {message}
         </div>
       )}
       {errorText ? (
-        <div className="mt-3 rounded-md border border-error-border bg-error-subtle px-2.5 py-2 text-error-subtle-foreground text-xs">
+        <div className="mt-3 rounded-md border border-error-border bg-error-subtle px-2.5 py-2 text-xs text-error-subtle-foreground">
           {errorText}
         </div>
       ) : null}
 
       {result?.sessionId ? (
         <div className="mt-1 flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-foreground-tertiary text-xs">
+          <span className="shrink-0 text-xs text-foreground-tertiary">
             {t('message.tools.sessionCreate.sessionId')}
           </span>
           <OverflowTitle title={result.sessionId}>
-            <code className="selectable min-w-0 flex-1 truncate text-foreground text-xs">{result.sessionId}</code>
+            <code className="selectable min-w-0 flex-1 truncate text-xs text-foreground">{result.sessionId}</code>
           </OverflowTitle>
           {actions?.copyText ? (
             <Button

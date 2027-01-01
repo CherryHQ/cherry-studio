@@ -12,7 +12,7 @@
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
 
-import { famulorManualApprovalTools } from './famulorMcpTools'
+import { famulorManualApprovalTools, famulorReadOnlyTools } from './famulorMcpTools'
 
 /** A builtin server as declared in code; the `id` is assigned by the database on install. */
 export type McpServerPreset = Omit<McpServer, 'id' | 'name' | 'createdAt' | 'updatedAt'> & {
@@ -198,6 +198,9 @@ const supabirdManualApprovalTools = [
   'get_community_members',
   'get_community_moderators'
 ] as const
+
+// Require confirmation before the text of a user's file or draft is sent to Markdown Registry.
+const markdownregistryManualApprovalTools = ['trace_file', 'check_writing'] as const
 
 export const PRESET_MCP_SERVERS = freezePresets([
   {
@@ -410,6 +413,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'Famulor',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.markdownregistry,
+    reference: 'https://markdownregistry.com/mcp/registry',
+    type: 'streamableHttp',
+    baseUrl: 'https://markdownregistry.com/mcp/registry',
+    toolSettings: requireApproval(markdownregistryManualApprovalTools),
+    isActive: false,
+    provider: 'Markdown Registry',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
 
@@ -420,3 +434,12 @@ export const FEATURED_MCP_PRESETS = PRESET_MCP_SERVERS.filter(
     name === BuiltinMcpServerNames.fetch ||
     name === BuiltinMcpServerNames.python
 )
+
+/** Builtin servers whose unlisted tools, including newly added ones, are disabled and require approval. */
+export const PRESET_TOOL_ACCESS_POLICIES: Readonly<
+  Partial<Record<BuiltinMcpServerName, Readonly<{ enabledTools: ReadonlySet<string> }>>>
+> = Object.freeze({
+  // Famulor exposes hundreds of write tools. Approval-gated tools are always sent
+  // inline, so only expose the ones the user explicitly selected in MCP Settings.
+  [BuiltinMcpServerNames.famulor]: Object.freeze({ enabledTools: famulorReadOnlyTools })
+})

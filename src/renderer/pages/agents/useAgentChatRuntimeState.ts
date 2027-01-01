@@ -220,7 +220,7 @@ export function formatAskUserQuestionAnswerMessage(value: unknown): string | und
   if (!parsed?.answers) return undefined
 
   const lines = parsed.questions.flatMap((question) => {
-    const answer = parsed.answers?.[question.question]?.trim()
+    const answer = parsed.answers?.[question.id ?? question.question]?.trim()
     const notes = parsed.annotations?.[question.question]?.notes
     const body = [answer, typeof notes === 'string' ? notes.trim() : ''].filter(Boolean).join('\n')
     return body ? [`${question.question}\n${body}`] : []
@@ -358,7 +358,7 @@ export function useAgentChatRuntimeState({
         ? t(editFailureKeys[editReason])
         : forkReason
           ? agentSessionForkReasonLabel(t, forkReason)
-          : originalError
+          : undefined
       const details = [
         description,
         error instanceof IpcError ? `code: ${error.code}` : undefined,
@@ -372,7 +372,7 @@ export function useAgentChatRuntimeState({
       const notification: ToastConfig = {
         title: t('agent.edit_resend.label'),
         description,
-        details,
+        cause: error,
         timeout: 0,
         action: {
           label: t('common.copy'),
