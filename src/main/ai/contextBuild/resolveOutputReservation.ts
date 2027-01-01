@@ -17,6 +17,7 @@ import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 
 import { resolveEffectiveEndpoint } from '../provider/endpoint'
+import { getCustomParameters } from '../utils/reasoning'
 
 const logger = loggerService.withContext('ai:outputReservation')
 
@@ -36,6 +37,46 @@ export function boundAnthropicDefaultMaxOutputTokens(
   if (!contextWindow || !Number.isFinite(contextWindow) || contextWindow <= 0) return ceiling
   if (ceiling < contextWindow) return ceiling
   return Math.max(1, Math.floor(contextWindow * (1 - MIN_INPUT_ROOM_RATIO)))
+}
+
+/**
+ * Raw custom wire fields that bill output tokens against the window.
+ * `max_completion_tokens` first: when both chat-completions budgets land on the
+ * body, the fetch merge keeps it over `max_tokens`.
+ */
+const RAW_MAX_OUTPUT_TOKEN_KEYS = ['max_completion_tokens', 'max_tokens', 'max_output_tokens'] as const
+
+/**
+ * Numeric output cap from raw custom wire fields. These bypass the AI-SDK
+ * standard `maxOutputTokens` slot (`extractAiSdkStandardParams` routes them to
+ * provider params) but `createCustomParamsFetch` still puts them on the wire,
+ * so the reservation must count them as the custom parameter when no standard
+ * one is set.
+ */
+export function resolveRawCustomMaxOutputTokens(
+  providerParams: Record<string, unknown> | undefined
+): number | undefined {
+  if (!providerParams) return undefined
+  for (const key of RAW_MAX_OUTPUT_TOKEN_KEYS) {
+    const value = providerParams[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+  }
+  return undefined
+}
+
+/**
+ * Numeric output cap a model declares through its custom parameters: the
+ * standard `maxOutputTokens` slot wins, else a raw wire field (see
+ * {@link resolveRawCustomMaxOutputTokens}). This mirrors the extraction
+ * `buildAgentParams` performs, so paths that run before request construction
+ * (turn-start durable compaction) reserve the same room as the request the
+ * in-loop hook later budgets against. Callers that already hold the resolved
+ * request limit should prefer that instead of re-resolving from the model.
+ */
+export function resolveModelCustomMaxOutputTokens(model: Pick<Model, 'customParameters'>): number | undefined {
+  const customParameters = getCustomParameters(model)
+  if (typeof customParameters.maxOutputTokens === 'number') return customParameters.maxOutputTokens
+  return resolveRawCustomMaxOutputTokens(customParameters)
 }
 
 /**
@@ -70,9 +111,9 @@ export function resolveRequestedMaxOutputTokens(
  * ends. `undefined` only when no model would send `max_tokens`.
  *
  * Used by the durable compaction path, which runs before `buildAgentParams` and
- * so has to resolve the assistant and endpoint itself. Both lookups are
- * synchronous (better-sqlite3); a missing row degrades to "no reservation"
- * rather than failing the turn.
+ * so has to resolve the assistant, endpoint, and model custom limits itself. Both
+ * lookups are synchronous (better-sqlite3); a missing row degrades to "no
+ * reservation" rather than failing the turn.
  */
 export function resolveOutputReservation(
   assistantId: string | undefined,
@@ -81,7 +122,13 @@ export function resolveOutputReservation(
   const assistant = loadAssistant(assistantId)
   let largest: number | undefined
   for (const model of models) {
-    const reservation = resolveRequestedMaxOutputTokens(undefined, undefined, assistant, model, endpointTypeOf(model))
+    const reservation = resolveRequestedMaxOutputTokens(
+      undefined,
+      resolveModelCustomMaxOutputTokens(model),
+      assistant,
+      model,
+      endpointTypeOf(model)
+    )
     if (reservation !== undefined && (largest === undefined || reservation > largest)) largest = reservation
   }
   return largest

@@ -42,7 +42,10 @@ import {
 } from '@main/ai/constants'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
-import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
+import {
+  resolveModelCustomMaxOutputTokens,
+  resolveRequestedMaxOutputTokens
+} from '@main/ai/contextBuild/resolveOutputReservation'
 import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { estimateModelMessagesSync } from '@main/ai/tokens/footprint'
@@ -249,16 +252,16 @@ export const inLoopCompactionFeature: RequestFeature = {
     }
     // Against the room the PROMPT actually has, not the whole window: whatever
     // this request declares as max_tokens is billed alongside the input.
-    const inputRoom = resolveInputRoom(
-      contextWindow,
+    const outputReservation =
+      scope.requestedMaxOutputTokens ??
       resolveRequestedMaxOutputTokens(
         scope.request.callOverrides?.maxOutputTokens,
-        undefined,
+        resolveModelCustomMaxOutputTokens(scope.model),
         scope.assistant,
         scope.model,
         scope.endpointType
       )
-    )
+    const inputRoom = resolveInputRoom(contextWindow, outputReservation)
     const trigger = Math.floor((inputRoom * scope.contextSettings.compress.thresholdPercent) / 100)
     const keepBudget = Math.floor(trigger * CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER)
     // The trigger/keep budgets above belong to the REQUEST model (they describe

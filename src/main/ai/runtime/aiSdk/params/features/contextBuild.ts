@@ -34,7 +34,10 @@ import {
 import { createFileManagerStorageAdapter } from '@main/ai/contextBuild/persistedOutputAdapter'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
-import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
+import {
+  resolveModelCustomMaxOutputTokens,
+  resolveRequestedMaxOutputTokens
+} from '@main/ai/contextBuild/resolveOutputReservation'
 import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { isDeepSeekModel } from '@shared/utils/model'
@@ -107,13 +110,14 @@ export function buildContextOptions(scope: RequestScope): ContextMiddlewareOptio
       threshold: resolveInFlightTruncateThreshold(
         settings.truncateThreshold,
         scope.model.contextWindow,
-        resolveRequestedMaxOutputTokens(
-          scope.request.callOverrides?.maxOutputTokens,
-          undefined,
-          scope.assistant,
-          scope.model,
-          scope.endpointType
-        )
+        scope.requestedMaxOutputTokens ??
+          resolveRequestedMaxOutputTokens(
+            scope.request.callOverrides?.maxOutputTokens,
+            resolveModelCustomMaxOutputTokens(scope.model),
+            scope.assistant,
+            scope.model,
+            scope.endpointType
+          )
       ),
       headChars: HEAD_CHARS,
       tailChars: TAIL_CHARS,
