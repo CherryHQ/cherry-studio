@@ -313,7 +313,8 @@ export class OfficialInstaller {
             sourceUrl: assetUrl,
             commitSha: sourceSha,
             digest,
-            installState: 'installed-disabled'
+            // Startup recovery must retain the enabled built-in's choice if preparation is interrupted.
+            installState: 'installed-enabled'
           })
         })
       })
