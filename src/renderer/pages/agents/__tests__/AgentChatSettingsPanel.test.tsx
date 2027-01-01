@@ -482,6 +482,8 @@ describe('AgentChat settings panel', () => {
   it('renders exactly one composer for an ordinary Agent session', () => {
     renderAgentChat()
     expect(screen.getAllByTestId('agent-composer')).toHaveLength(1)
+  })
+
   it('keeps the agent control out of the minimal home toolbar when the sidebar collapses', () => {
     const renderHome = (paneOpen: boolean) => (
       <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
