@@ -30,7 +30,13 @@ describe('recognised text', () => {
     ['first.', 'Second', ' '],
     ['第一句。', 'Second', ''],
     ['hello', ', world', ''],
-    ['', 'hello', '']
+    ['', 'hello', ''],
+    ['สวัสดี', 'ครับ', ''],
+    ['ສະບາຍ', 'ດີ', ''],
+    ['សួស្ដី', 'បង', ''],
+    ['မင်္ဂလာ', 'ပါ', ''],
+    ['コーヒー', 'です', ''],
+    ['안녕하세요', '여러분', ' ']
   ])('separates %j and %j with %j', (before, after, separator) => {
     expect(speechSeparator(before, after)).toBe(separator)
   })

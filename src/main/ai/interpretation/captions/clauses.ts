@@ -1,34 +1,45 @@
-import { speechSeparator } from '@main/ai/localModel'
-
-export type SpokenLanguage = 'zh' | 'en'
+import { speechSeparator, UNSPACED_SCRIPTS } from '@main/ai/localModel'
 
 /** Includes the space before the word where the language needs one. */
 export interface TimedWord {
   readonly text: string
   /** Session time. */
   readonly startMs: number
+  /** If the recogniser says so. */
+  readonly endMs?: number
 }
 
 /** A piece of the original that is worth translating. */
 export interface Clause {
   readonly text: string
   readonly startMs: number
+  /** Where its last word ends, or begins if nobody knows more. */
   readonly endMs: number
 }
 
-const SENTENCE_END = /[。！？!?.]$/
-const ANY_BREAK = /[。！？!?.，,；;：:、]$/
+const SENTENCE_END = /\p{Sentence_Terminal}$/u
+const ANY_BREAK = /\p{Terminal_Punctuation}$/u
 const WORD_ENDS = /[\p{Script=Han}\p{P}]$/u
 const SOUND = /[\p{L}\p{N}]/u
 const FILLERS = /(?<![\p{L}\p{N}])(?:u[mh]+|er+m?|hm+|mm+)(?![\p{L}\p{N}])|[嗯呃]/giu
-/** In characters for Chinese and in words for English. A single one before a full stop is too little to translate. */
-const LIMITS = { zh: { afterBreak: 6, longest: 32 }, en: { afterBreak: 5, longest: 22 } }
+const WORD = /[\p{L}\p{M}\p{N}'’]+/gu
+const SPACED_WORD = new RegExp(`(?:(?![${UNSPACED_SCRIPTS}])[\\p{L}\\p{M}'’])+`, 'gu')
+const CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu
+const LETTER = /(?=\p{L})[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu
+/** An estimate: so many letters of these scripts take as long to say as one Chinese character. */
+const LETTERS_PER_SYLLABLE = 2.5
+/** Measured with Chinese and English. A single one before a full stop is too little to translate. */
+const LIMITS = { characters: { afterBreak: 6, longest: 32 }, words: { afterBreak: 5, longest: 22 } }
 const SHORTEST_SENTENCE = 2
 
 const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0
 
-export function spokenLanguage(text: string): SpokenLanguage {
-  return count(text, /\p{Script=Han}/gu) > count(text, /[a-z'’]+/gi) ? 'zh' : 'en'
+/** Counts characters in scripts that put no spaces between words, and words in all others. */
+function measure(text: string) {
+  const characters = count(text, CHARACTER) + count(text, LETTER) / LETTERS_PER_SYLLABLE
+  return characters > count(text, SPACED_WORD)
+    ? { size: characters, ...LIMITS.characters }
+    : { size: count(text, WORD), ...LIMITS.words }
 }
 
 export const textOf = (words: readonly TimedWord[]) =>
@@ -44,18 +55,18 @@ export const hasContent = (words: readonly TimedWord[]) => SOUND.test(textOf(wor
 function isComplete(text: string, growing: boolean): boolean {
   // "3." may become "3.5".
   if (growing && /\d[.,]$/.test(text)) return false
-  const language = spokenLanguage(text)
-  const size = count(text, language === 'zh' ? /\p{Script=Han}/gu : /[\p{L}\p{N}'’]+/gu)
+  const { size, afterBreak, longest } = measure(text)
   return (
     (SENTENCE_END.test(text) && size >= SHORTEST_SENTENCE) ||
-    (ANY_BREAK.test(text) && size >= LIMITS[language].afterBreak) ||
-    (size >= LIMITS[language].longest && (!growing || WORD_ENDS.test(text)))
+    (ANY_BREAK.test(text) && size >= afterBreak) ||
+    (size >= longest && (!growing || WORD_ENDS.test(text)))
   )
 }
 
 function toClause(words: readonly TimedWord[]): Clause {
   const spoken = words.filter(({ text }) => SOUND.test(text))
-  return { text: textOf(words), startMs: spoken[0].startMs, endMs: spoken.at(-1)!.startMs }
+  const last = spoken.at(-1)!
+  return { text: textOf(words), startMs: spoken[0].startMs, endMs: last.endMs ?? last.startMs }
 }
 
 /** The words after the first `taken` characters. The last word taken may have grown since, if only by a mark. */

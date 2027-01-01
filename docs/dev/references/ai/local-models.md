@@ -856,7 +856,7 @@ writes mono 16 kHz audio and reads **segments**, each one stretch of speech betw
   into sentences. Word times run 0.2 to 0.3 seconds late.
 - Voice detection ends a stretch at a pause of 0.4 seconds. After 15 seconds it accepts a shorter
   pause, and after 30 seconds the worker cuts the speech where it is.
-- `detection` sets the threshold (0.2) and the look-back (0.5 seconds): audio from before speech was
+- `detection` sets the threshold (0.2, from 0.01 to below 1) and the look-back (0.5 seconds): audio from before speech was
   noticed that the recogniser still hears. No audio reaches the recogniser twice, however long it is.
 - `settle()` closes the open segment and keeps the stream. `finish()` ends the stream. Aborting
   `signal` ends the process, as for every other recogniser.

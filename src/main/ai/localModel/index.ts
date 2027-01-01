@@ -7,7 +7,7 @@ export type {
   RecognizedWord,
   SpeechDetection
 } from './capabilities/asr/protocol'
-export { speechSeparator } from './capabilities/asr/recognizedText'
+export { speechSeparator, UNSPACED_SCRIPTS } from './capabilities/asr/recognizedText'
 export { EmbeddingInferenceService } from './capabilities/embedding/EmbeddingInferenceService'
 export { LOCAL_EMBEDDING_MAX_INPUT_TOKENS, LOCAL_EMBEDDING_MAX_OVERLAP_TOKENS } from './capabilities/embedding/limits'
 export { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED } from './capabilities/llm/protocol'
