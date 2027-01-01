@@ -469,7 +469,8 @@ describe('CaptionWindow', () => {
 
     it.each(['left', 'right'] as const)('pulls the %s side without moving the captions', async (side) => {
       await open(snapshot('running'))
-      const target = side === 'right' ? handle() : captions().querySelector('[data-pulls][aria-hidden]')!
+      const sides = captions().querySelectorAll('[data-pulls]')
+      const target = side === 'right' ? handle() : sides[0]
       point(target, 'pointerdown', 0)
       point(target, 'pointermove', 20)
       await waitFor(() => expect(pulls()).toHaveLength(2))
@@ -488,13 +489,18 @@ describe('CaptionWindow', () => {
     })
 
     it('shows the handles with the toolbar only, and none on the closing card', async () => {
+      const handles = () => screen.queryByRole('slider', { name: 'Width' })
       vi.useFakeTimers({ shouldAdvanceTime: true })
       await open(snapshot('running'))
-      expect(handle()).not.toBeEmptyDOMElement()
+      expect(handles()).toBeInTheDocument()
       await act(() => vi.advanceTimersByTimeAsync(5_000))
-      expect(handle()).toBeEmptyDOMElement()
+      expect(handles()).not.toBeInTheDocument()
+      // The side itself is still there.
+      point(captions().querySelector('[data-pulls]')!, 'pointerdown', 0)
+      expect(pulls()).toEqual([{ side: 'left', step: 'start' }])
+
       await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
-      expect(screen.queryByRole('slider', { name: 'Width' })).not.toBeInTheDocument()
+      expect(captions().querySelector('[data-pulls]')).toBeNull()
     })
   })
 
