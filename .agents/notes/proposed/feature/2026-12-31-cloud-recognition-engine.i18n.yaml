@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-cloud-recognition-engine.md
-2026-12-31-cloud-recognition-engine.md: d475452c239c9d52e7542f0e77c0b5438c774be1
-2026-12-31-cloud-recognition-engine.zh.md: da8797221f6cbf49f2715795a5d6af7ca1a8c480
+2026-12-31-cloud-recognition-engine.md: 481fc8385dee6de74942db3e528813f84f616365
+2026-12-31-cloud-recognition-engine.zh.md: 6ace6d2a417bf359f6fa8e15b93d60fcb32e6abf

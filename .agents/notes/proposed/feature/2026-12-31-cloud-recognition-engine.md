@@ -140,7 +140,7 @@ Everything about the connection is as in the first engine. What differs:
 8. **What the mark in the caption window needs.** Today the [mark](2026-12-30-interpretation-caption-window.md) names one service. With a `translator` it has to:
    - name both, the recogniser first: "Alibaba Cloud (Beijing) + DeepSeek" beside the captions, and as a sentence, "Audio is sent to Alibaba Cloud (Beijing), text to DeepSeek";
    - name one service once if it receives both: "Audio and text are sent to …";
-   - say that the text stays on this computer if the translator runs here;
+   - say that the text stays on this computer if the translator runs here. Only Ollama, LM Studio and OpenVINO Model Server count, with an address on this computer and no model that Ollama runs on its own servers. Any other program here may pass text on, so its name is shown;
    - keep both names readable in a narrow window. If there is no room, they go below each other. Neither may be cut off completely;
    - say while paused that no audio is being sent, as today. The last clauses may still be translated then, and this stays true;
    - give screen readers the full sentence;
