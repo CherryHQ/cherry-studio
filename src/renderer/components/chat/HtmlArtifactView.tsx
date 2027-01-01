@@ -392,6 +392,15 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
       const frameWindow = iframe.contentWindow
       const scrollLeft = frameWindow?.scrollX ?? 0
       const scrollTop = frameWindow?.scrollY ?? 0
+      const innerScrollPositions: Array<{ element: Element; left: number; top: number }> = []
+      if (frameDocument) {
+        for (const element of frameDocument.querySelectorAll('*')) {
+          if (element === frameDocument.documentElement || element === frameDocument.scrollingElement) continue
+          if (element.scrollTop !== 0 || element.scrollLeft !== 0) {
+            innerScrollPositions.push({ element, left: element.scrollLeft, top: element.scrollTop })
+          }
+        }
+      }
       const documentWidth = Math.max(
         frameDocument?.body?.scrollWidth ?? 0,
         frameDocument?.documentElement.scrollWidth ?? 0,
@@ -417,6 +426,33 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
       return () => {
         snapshot.remove()
         iframe.style.display = previousDisplay
+        // Force layout after display:none teardown before restoring live preview scroll offsets.
+        iframe.getBoundingClientRect()
+        frameDocument?.documentElement?.getBoundingClientRect()
+        if (frameWindow && (frameWindow.scrollX !== scrollLeft || frameWindow.scrollY !== scrollTop)) {
+          try {
+            frameWindow.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'instant' })
+          } catch {
+            const root = frameDocument?.scrollingElement ?? frameDocument?.documentElement
+            if (root) {
+              root.scrollLeft = scrollLeft
+              root.scrollTop = scrollTop
+            }
+          }
+        }
+        for (const { element, left, top } of innerScrollPositions) {
+          if (element.scrollLeft === left && element.scrollTop === top) continue
+          if (typeof element.scrollTo === 'function') {
+            try {
+              element.scrollTo({ left, top, behavior: 'instant' })
+              continue
+            } catch {
+              // Fallback for environments (e.g. jsdom) that lack scrollTo or reject ScrollToOptions.
+            }
+          }
+          element.scrollLeft = left
+          element.scrollTop = top
+        }
       }
     }
     const onPrepare = (event: Event) => {
