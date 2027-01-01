@@ -9,6 +9,7 @@ import { LocalEngineRun } from '../LocalEngineRun'
 
 const FRAMES_PER_SECOND = 16_000
 const CHUNK = 1_600
+const WINDOW = 512
 
 /** Lets everything that is ready to run, run. */
 export async function settleTasks(): Promise<void> {
@@ -17,7 +18,8 @@ export async function settleTasks(): Promise<void> {
 
 /**
  * One stream of a recogniser. It counts the audio it was given like the real one: every chunk is answered with
- * progress, `settle()` ends the open segment, and word times count from the start of the stream.
+ * progress, `settle()` fills up the last window and ends the open segment, and word times count from the start of the
+ * stream.
  */
 export class FakeStream implements LiveRecognition {
   readonly audio: { readonly startFrame: number; readonly value: number }[] = []
@@ -57,7 +59,7 @@ export class FakeStream implements LiveRecognition {
 
   async settle(): Promise<void> {
     if (this.failure) throw this.failure
-    this.endStretch()
+    this.endStretch((Math.ceil(this.frames / WINDOW) * WINDOW) / FRAMES_PER_SECOND)
     this.push({ type: 'settled' })
   }
 
@@ -79,8 +81,8 @@ export class FakeStream implements LiveRecognition {
     this.speaking = true
   }
 
-  endStretch(): void {
-    if (this.words.length) this.publish(true)
+  endStretch(end = this.at): void {
+    if (this.words.length) this.publish(true, end)
     this.speaking = false
     this.words = []
   }
@@ -90,7 +92,7 @@ export class FakeStream implements LiveRecognition {
     this.wake.resolve()
   }
 
-  private publish(final: boolean): void {
+  private publish(final: boolean, end = this.at): void {
     this.push({
       type: 'segment',
       segment: {
@@ -99,7 +101,7 @@ export class FakeStream implements LiveRecognition {
         words: [...this.words],
         text: this.words.map((word) => word.text).join(''),
         start: this.words[0].start,
-        end: this.at,
+        end,
         final
       }
     })

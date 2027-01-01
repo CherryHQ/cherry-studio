@@ -33,6 +33,7 @@ export class LocalEngineRun implements InterpretationEngineRun {
   /** The caption of the words after the last clause. */
   private open?: CaptionSegment
   private speaking = false
+  private stopping = false
   /** When the rest last grew, and when someone began to speak again after that. */
   private grownAtMs = 0
   private resumedAtMs?: number
@@ -45,7 +46,7 @@ export class LocalEngineRun implements InterpretationEngineRun {
   ) {
     const { signal } = request
     this.directions = request.directions
-    const failed = (error: unknown) => request.emit({ type: 'failed', reason: localFailureReason(error) })
+    const failed = (error: unknown) => this.fail(error)
     this.feed = new RecognitionFeed(
       openRecognition,
       {
@@ -95,20 +96,30 @@ export class LocalEngineRun implements InterpretationEngineRun {
   async resume(): Promise<void> {}
 
   async stop(): Promise<void> {
+    this.stopping = true
     const late = Promise.withResolvers<'late'>()
     const timer = setTimeout(() => late.resolve('late'), STOP_LIMIT_MS)
     const finished = this.settle().then(() => this.translations.idle())
     const result = await Promise.race([finished, late.promise])
     clearTimeout(timer)
-    if (result !== 'late') return
-    this.finishRest()
-    this.feed.giveUp()
-    this.translations.giveUp()
+    if (result === 'late') this.giveUp()
   }
 
   /** Audio that already arrived is still heard in the old directions. */
   async setDirections(directions: readonly InterpretationDirection[]): Promise<void> {
     void this.settle(() => (this.directions = directions))
+  }
+
+  /** The session ends here, so what is missing has to be reported first. While it stops, the other model may finish. */
+  private fail(error: unknown): void {
+    if (!this.stopping) this.giveUp()
+    this.request.emit({ type: 'failed', reason: localFailureReason(error) })
+  }
+
+  private giveUp(): void {
+    this.finishRest()
+    this.feed.giveUp()
+    this.translations.giveUp()
   }
 
   private settle(then?: () => void): Promise<void> {

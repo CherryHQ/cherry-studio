@@ -27,14 +27,20 @@ export interface RecognitionListener {
 
 type Waiting = SpeechPcmChunk | { readonly settled?: () => void }
 
+/** Where session audio without a jump begins in the stream. */
+interface Piece {
+  readonly streamFrame: number
+  readonly sessionFrame: number
+}
+
 /** One recogniser process and what it was given. */
 interface Link {
   readonly live: LiveRecognition
   readonly controller: AbortController
-  /** Where stretches of session audio without a jump begin in the stream. */
-  readonly pieces: { readonly streamFrame: number; readonly sessionFrame: number }[]
-  /** Requests to settle that were not answered yet, and up to where they ask. */
-  readonly settling: { readonly settled?: () => void; readonly toMs: number }[]
+  /** The piece that the recogniser is answering. */
+  piece: Piece
+  /** Requests to settle that were not answered yet, up to where they ask, and the piece that follows a jump. */
+  readonly settling: { readonly settled?: () => void; readonly toMs: number; readonly next?: Piece }[]
   sentFrames: number
   /** Session frame that would continue the last audio. */
   nextFrame?: number
@@ -48,6 +54,7 @@ export class RecognitionFeed {
   private waitingFrames = 0
   private link?: Link
   private readonly restarts = new RestartLimit()
+  private failed = false
   private receivedMs: number
   /** Up to here everything was written down, or nobody spoke. */
   private accountedMs: number
@@ -68,7 +75,7 @@ export class RecognitionFeed {
     this.link = {
       live,
       controller,
-      pieces: [],
+      piece: { streamFrame: 0, sessionFrame: 0 },
       settling: [],
       sentFrames: 0,
       sending: false,
@@ -124,14 +131,15 @@ export class RecognitionFeed {
     link.sentFrames += samples.length
     link.nextFrame = startFrame + samples.length
     if (before !== startFrame) {
-      link.pieces.push({ streamFrame, sessionFrame: startFrame })
-      if (streamFrame) await this.askToSettle(link, before)
+      const piece = { streamFrame, sessionFrame: startFrame }
+      if (streamFrame) await this.askToSettle(link, before, undefined, piece)
+      else link.piece = piece
     }
     await link.live.write({ startFrame: streamFrame, samples })
   }
 
-  private askToSettle(link: Link, upToFrame = 0, settled?: () => void): Promise<void> {
-    link.settling.push({ settled, toMs: upToFrame / FRAMES_PER_MS })
+  private askToSettle(link: Link, upToFrame = 0, settled?: () => void, next?: Piece): Promise<void> {
+    link.settling.push({ settled, toMs: upToFrame / FRAMES_PER_MS, next })
     return link.live.settle()
   }
 
@@ -152,19 +160,20 @@ export class RecognitionFeed {
     switch (update.type) {
       case 'segment': {
         const { words, end, final } = update.segment
-        const { atMs, toMs } = this.sessionTime(link, end)
+        const atMs = this.sessionMs(link, end)
         // Word times run late and can lie in the silence that the recogniser adds after a stretch.
-        const timed = words.map(({ text, start }) => ({ text, startMs: toMs(Math.min(start, end)) }))
+        const timed = words.map(({ text, start }) => ({ text, startMs: this.sessionMs(link, Math.min(start, end)) }))
         this.accountedMs = Math.max(this.accountedMs, final ? atMs : (timed.at(-1)?.startMs ?? 0))
         return this.listener.words(timed, final, atMs)
       }
       case 'progress': {
-        const { atMs } = this.sessionTime(link, update.at)
+        const atMs = this.sessionMs(link, update.at)
         if (!update.speaking) this.accountedMs = Math.max(this.accountedMs, atMs)
         return this.listener.progress(atMs, update.speaking)
       }
       case 'settled': {
-        const { settled, toMs = 0 } = link.settling.shift() ?? {}
+        const { settled, toMs = 0, next } = link.settling.shift() ?? {}
+        if (next) link.piece = next
         this.accountedMs = Math.max(this.accountedMs, toMs)
         this.listener.interrupted()
         settled?.()
@@ -172,26 +181,24 @@ export class RecognitionFeed {
     }
   }
 
-  /** A stretch never crosses a jump, so its end says which piece all of its words belong to. */
-  private sessionTime({ pieces }: Link, endSeconds: number) {
-    const endFrame = Math.round(endSeconds * FRAMES_PER_SECOND)
-    while (pieces.length > 1 && pieces[1].streamFrame < endFrame) pieces.shift()
-    const [{ streamFrame, sessionFrame }] = pieces
-    const toMs = (seconds: number) =>
-      Math.round((seconds * FRAMES_PER_SECOND - streamFrame + sessionFrame) / FRAMES_PER_MS)
-    return { atMs: toMs(endSeconds), toMs }
+  /** The recogniser may count a little further than the audio before a jump, so times do not tell the piece. */
+  private sessionMs({ piece }: Link, seconds: number): number {
+    return Math.round((seconds * FRAMES_PER_SECOND - piece.streamFrame + piece.sessionFrame) / FRAMES_PER_MS)
   }
 
   private dropWaiting(): void {
     const { link } = this
     if (link && performance.now() - link.answeredAt > STUCK_MS) {
       this.lose(link, new Error('The recogniser does not answer'))
+      if (this.failed) return
     }
     const audio = this.waiting.filter((item) => 'samples' in item)
     this.waiting = this.waiting.filter((item) => !('samples' in item))
     this.waitingFrames = 0
     logger.warn('Dropped audio because recognition fell behind', { chunks: audio.length })
     this.listener.lost(audio[0].startFrame / FRAMES_PER_MS, this.receivedMs)
+    // Nothing else is on its way while the recogniser loads.
+    if (!this.link) this.accountedMs = this.receivedMs
   }
 
   private lose(link: Link, error: unknown): void {
@@ -200,12 +207,23 @@ export class RecognitionFeed {
     link.controller.abort(error)
     this.listener.interrupted()
     for (const { settled } of link.settling) settled?.()
+    const restarts = this.restarts.allow()
+    logger.warn('Recognition failed', { restarts, error })
+    if (!restarts) return this.fail(error)
     const sentMs = (link.nextFrame ?? 0) / FRAMES_PER_MS
     if (sentMs > this.accountedMs) this.listener.lost(this.accountedMs, sentMs)
     this.accountedMs = Math.max(this.accountedMs, sentMs)
-    const restarts = this.restarts.allow()
-    logger.warn('Recognition failed', { restarts, error })
-    if (restarts) this.start().catch((failure) => this.listener.failed(failure))
-    else this.listener.failed(error)
+    this.start().catch((failure) => this.fail(failure))
+  }
+
+  /** No recogniser follows, so audio that still waits is lost as well. */
+  private fail(error: unknown): void {
+    if (this.signal.aborted) return
+    this.failed = true
+    const waiting = this.waiting.splice(0)
+    this.waitingFrames = 0
+    this.giveUp()
+    for (const item of waiting) if (!('samples' in item)) item.settled?.()
+    this.listener.failed(error)
   }
 }

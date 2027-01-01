@@ -28,6 +28,7 @@ export class TranslationQueue<Job extends TranslationJob> {
   private waiting: Job[] = []
   private current?: Job
   private working?: Promise<void>
+  private failed = false
   private readonly restarts = new RestartLimit()
 
   constructor(
@@ -37,6 +38,7 @@ export class TranslationQueue<Job extends TranslationJob> {
   ) {}
 
   add(job: Job): void {
+    if (this.failed) return this.listener.skipped(job)
     this.waiting.push(job)
     if (this.waiting.length > MAX_WAITING) this.listener.skipped(this.waiting.shift()!)
     this.working ??= this.work()
@@ -68,21 +70,25 @@ export class TranslationQueue<Job extends TranslationJob> {
         else this.listener.skipped(job)
       }
     } catch (error) {
-      if (!this.signal.aborted) this.listener.failed(error)
+      if (this.signal.aborted) return
+      this.failed = true
+      this.giveUp()
+      this.listener.failed(error)
     } finally {
       this.working = undefined
     }
   }
 
   private async translate({ text, direction: { source: from, target: to } }: Job): Promise<string | undefined> {
-    for (;;) {
+    for (let retried = false; ; retried = true) {
       try {
         const session = await this.session
         return await session.translate({ text, from, to, signal: AbortSignal.timeout(TIMEOUT_MS) })
       } catch (error) {
         if (this.signal.aborted) return undefined
         if (error instanceof TranslationError && error.reason === 'text_too_long') return undefined
-        const restarts = this.restarts.allow()
+        // A clause that runs into the time limit again would otherwise outlast the restart limit and never end.
+        const restarts = !retried && this.restarts.allow()
         logger.warn('Translation failed', { restarts, error })
         if (!restarts) throw error
       }
