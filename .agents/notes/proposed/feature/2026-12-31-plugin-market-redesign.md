@@ -56,7 +56,7 @@ The renderer never requests the catalog service itself. The catalog service neve
 - A hosted entry cannot make the app run a local command. The only outcomes are an MCP connection to an HTTPS address on a public host name, a preset that the app ships, or a package from the signed official catalog.
 - An entry with an unknown kind, an address that is not HTTPS, or an unknown preset name is dropped. It never hides the valid entries. Unknown fields are ignored, and an unknown category counts as none.
 - The renderer installs by entry `id`. Main looks the entry up in its own validated copy, so the renderer cannot supply an address.
-- A confirmation list only adds confirmations. It never turns off one that the app or the user requires.
+- A confirmation list only adds confirmations. It never turns off one that the app or the user requires. The user can turn off any confirmation that the list asks for, and no catalog change turns it back on.
 - The number shown on an entry is the number that orders it. When it is null, no number is shown.
 - Pinned entries keep their position in the full list regardless of call counts. In a filtered or searched list they come first.
 - An installed item never disappears because its catalog entry did. It keeps the last confirmation list it received.
@@ -82,15 +82,17 @@ The renderer never requests the catalog service itself. The catalog service neve
 ## Alternatives considered
 
 - **Keep MCP and Plugins as separate tabs.** Rejected because the split describes packaging, not purpose.
+- **Regroup the sidebar into Discover and My extensions.** Rejected because the switch from #31438 already separates finding from managing, and moving both again would make people relearn the page.
 - **Let the hosted catalog describe local commands.** Rejected because a compromised service could then run code on user machines.
 - **Move official plugins to the hosted catalog.** Rejected because the signed catalog already verifies package bytes and permissions.
+- **Make catalog confirmations mandatory.** Rejected because the user decides the approval of every other MCP tool. An entry that is not trustworthy should be withdrawn instead.
 - **Rank by downloads or installs.** Rejected because MCP servers have no download, and an install says little about use.
 - **Report each call as an event.** Rejected because an Agent can make thousands of calls, and one count per entry carries the same information.
 - **Cap counts in the app.** Rejected because changing the cap would need a release. The service applies the cap of 100 calls per person, day and entry.
 
 ## Proposal
 
-**Navigation**: the sidebar keeps one entry for each kind and the switch between Installed and Get More. MCP joins Plugins, and the order becomes Plugins, Skills, Agents. Extensions opens on Plugins → Get More.
+**Navigation**: the sidebar keeps the structure from #31438, with one entry for each kind and the switch between Installed and Get More. MCP joins Plugins, and the order becomes Plugins, Skills, Agents. Extensions opens on Plugins → Get More.
 
 **Get More** has a search field and an add menu on every page. The Plugins list merges MCP entries and official plugins, with the four categories as filters and a choice between popularity and name order. While no entry has a count, the first order is labelled Recommended and follows the built-in positions. Git and GitHub have pinned ranks. Entries with a brand logo show it. Other plugins and skills use a white line icon on a colored tile.
 
@@ -117,7 +119,7 @@ The app loads the complete list and filters it locally with the same order rules
 
 MCP servers gain two nullable columns: the marketplace ID and the confirmation list. The confirmation list is stored on the server instead of being read from the cache, because the cache can be cleared and an entry can be withdrawn.
 
-**Confirmations**: a tool on the list asks before every run by default. The user's own setting for that tool is stored separately and wins, and a catalog change never edits it. When the catalog adds a tool, the next successful request applies it to installed servers. When it removes one, only the catalog's requirement ends.
+**Confirmations**: a tool on the list asks before every run by default. The user can turn this off for a single tool with Auto Approve in the server's tool settings. That choice is stored separately and wins, and a catalog change never edits it. Resetting it follows the catalog again. When the catalog adds a tool, the next successful request applies it to installed servers. When it removes one, only the catalog's requirement ends.
 
 **Resident and held entries**: the hosted catalog replaces the built-in list, except that main appends each resident entry whose preset the catalog does not list. `mcp-auto-install` therefore stays available. Held entries are missing from the built-in list and appear only if the hosted catalog lists them. Servers that people already added keep working in both cases.
 
@@ -142,7 +144,7 @@ This proposal replaces two decisions when it ships: the separate MCP and Plugins
 - AC6 — A hosted entry can only produce an HTTPS MCP connection, a preset in the app or a signed official plugin, and any other entry is dropped (verification: unit)
 - AC7 — Installing a remote entry collects its declared parameters, creates one server linked to the entry and shows the entry as installed afterwards (verification: renderer)
 - AC8 — With consent, successful calls are reported as an entry ID and a count, and without consent nothing is counted or sent (verification: unit)
-- AC9 — Tools on a confirmation list ask before they run on new and existing installs, later catalog changes apply on the next request, and settings chosen by the user are kept (verification: unit)
+- AC9 — Tools on a confirmation list ask before they run on new and existing installs, later catalog changes apply on the next request, and the user can turn a confirmation off for good (verification: unit)
 - AC10 — `mcp-auto-install` stays listed when the hosted catalog omits it, and Dify Knowledge and DiDi are not offered unless the hosted catalog lists them (verification: unit)
 
 ## Risks
