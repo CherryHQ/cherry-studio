@@ -148,7 +148,9 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
 import { MarketplacePlugins } from '@renderer/pages/marketplace/MarketplacePlugins'
+import { OPEN_MAIN_ROUTE_EVENT } from '@renderer/services/mainWindowNavigation'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
@@ -589,10 +591,15 @@ describe('Official plugin discovery', () => {
     const user = userEvent.setup()
     const base = { version: '1.0.0', digest: 'f'.repeat(128) }
     const target = { pluginId: 'cherry.github', version: '1.1.0', base }
+    const changelog = [
+      { version: '1.1.0', notes: '- Improved review workflow.' },
+      { version: '1.0.0', notes: '- Initial release.' }
+    ]
     const consent = { previewId: 'second', capabilityDigest: 'c'.repeat(64) }
-    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 4096 }])
+    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 4096, changelog }])
     renderPlugins()
     expect(await screen.findByText(/1\.0\.0.*1\.1\.0/)).toHaveTextContent(/4.*KB/)
+    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument()
     mocks.ipcRequest.mockResolvedValueOnce({
       ...target,
       ...consent,
@@ -600,9 +607,12 @@ describe('Official plugin discovery', () => {
       denied: ['agent.context.provide'],
       update: { base, added: ['agent.sessions.create'], removed: ['workspace.list'], timing: 'restart' }
     })
-    await user.click(screen.getByRole('button', { name: 'Download' }))
-    const submit = await screen.findByRole('button', { name: 'Update' })
+    await user.click(screen.getByRole('button', { name: 'Update' }))
+    const dialog = await screen.findByRole('dialog')
+    const submit = await within(dialog).findByRole('button', { name: 'Update' })
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
+    expect(within(dialog).getByText('Improved review workflow.')).toBeVisible()
+    expect(within(dialog).queryByText('Initial release.')).not.toBeInTheDocument()
     expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
     expect(screen.getByText('workspace.list').closest('li')).toHaveTextContent('Removed')
     expect(screen.getByText('agent.context.provide').closest('li')).toHaveTextContent('Disabled')
@@ -638,12 +648,11 @@ describe('Official plugin discovery', () => {
     const introduction = title && {
       title,
       summary: 'Review pull requests',
-      readme: 'https://example.org/readme',
-      changelog: 'https://example.org/changes'
+      readme: 'https://example.org/readme'
     }
     mocks.ipcRequest.mockResolvedValueOnce([{ ...target, introduction, tarballLength: 4096 }])
     renderPlugins()
-    const download = await screen.findByRole('button', { name: 'Download' })
+    const updateButton = await screen.findByRole('button', { name: 'Update' })
     mocks.ipcRequest.mockResolvedValueOnce({
       ...target,
       previewId: 'upgrade',
@@ -652,14 +661,114 @@ describe('Official plugin discovery', () => {
       denied: [],
       update: { base, added: [], removed: [], timing: 'live' }
     })
-    await user.click(download)
-    expect(await screen.findByRole('dialog')).toHaveTextContent(expected)
+    await user.click(updateButton)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent(expected)
     mocks.ipcRequest
       .mockResolvedValueOnce({ version: target.version, runtimeState: 'active' })
       .mockResolvedValueOnce([{ ...target, base: undefined, introduction, tarballLength: 4096, managed: true }])
-    await user.click(await screen.findByRole('button', { name: 'Update' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Update' }))
     expect(await screen.findByRole('button', { name: 'Manage' })).toBeVisible()
     expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: `Updated ${expected} to 1.1.0` })
+  })
+
+  it('shows incompatible releases with a client upgrade prompt instead of filtering them out', async () => {
+    const user = userEvent.setup()
+    const openedRoutes: string[] = []
+    const handleOpenRoute = (event: Event) => {
+      event.preventDefault()
+      openedRoutes.push((event as CustomEvent<{ path: string }>).detail.path)
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, handleOpenRoute)
+    try {
+      const base = { version: '1.2.0', digest: 'f'.repeat(128) }
+      const incompatibleInstalled = {
+        pluginId: 'cherry.git',
+        version: '1.2.1',
+        tarballLength: 2048,
+        base,
+        managed: true,
+        incompatible: { cherry: '>=2.3.0 <3', sdk: '^1.1.0' },
+        changelog: [
+          { version: '1.2.1', notes: '- Requires newer SDK.' },
+          { version: '1.2.0', notes: '- Previous release.' }
+        ],
+        manifest: {
+          name: 'cherry.git',
+          version: '1.2.1',
+          display: { displayName: 'Git', shortDescription: 'Git integration' },
+          engines: { cherry: '>=2.3.0 <3', sdk: '^1.1.0' }
+        }
+      }
+      const incompatibleNew = {
+        pluginId: 'cherry.github',
+        version: '2.0.0',
+        tarballLength: 4096,
+        incompatible: { cherry: '>=2.4.0 <3', sdk: '^2.0.0' },
+        manifest: {
+          name: 'cherry.github',
+          version: '2.0.0',
+          display: { displayName: 'GitHub', shortDescription: 'GitHub reviews' },
+          engines: { cherry: '>=2.4.0 <3', sdk: '^2.0.0' }
+        }
+      }
+      mocks.ipcRequest.mockResolvedValueOnce([incompatibleInstalled, incompatibleNew])
+      renderPlugins()
+
+      const gitCard = within(await screen.findByRole('article', { name: 'Git' }))
+      expect(gitCard.getByText('Requires newer Cherry Studio')).toBeVisible()
+      expect(gitCard.getByText(/1\.2\.0.*1\.2\.1/)).toBeVisible()
+      expect(gitCard.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument()
+      expect(gitCard.queryByRole('button', { name: 'Update' })).not.toBeInTheDocument()
+
+      await user.click(gitCard.getByRole('button', { name: 'Git' }))
+      const detail = within(await screen.findByRole('dialog', { name: 'Git' }))
+      expect(detail.getByText(/requires a newer version of Cherry Studio/i)).toBeVisible()
+      expect(detail.getByText('Requires newer SDK.')).toBeVisible()
+      expect(detail.getByRole('button', { name: 'Manage' })).toBeVisible()
+      await user.click(detail.getByRole('button', { name: 'Upgrade app' }))
+      expect(openedRoutes).toEqual(['/settings/about'])
+
+      const githubCard = within(screen.getByRole('article', { name: 'GitHub' }))
+      await user.click(githubCard.getByRole('button', { name: 'Upgrade app' }))
+      expect(openedRoutes).toEqual(['/settings/about', '/settings/about'])
+      expect(mocks.ipcRequest.mock.calls.filter(([route]) => route.startsWith('plugin.official.preview'))).toEqual([])
+    } finally {
+      window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, handleOpenRoute)
+    }
+  })
+
+  it('shows Update and Upgrade app actions with local changelogs in OfficialPluginInstaller', async () => {
+    const user = userEvent.setup()
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    mocks.ipcRequest.mockResolvedValueOnce([
+      {
+        pluginId: 'cherry.github',
+        version: '1.1.0',
+        tarballLength: 2048,
+        base,
+        managed: true,
+        incompatible: { cherry: '>=2.3.0 <3', sdk: '^1.1.0' },
+        changelog: [{ version: '1.1.0', notes: '- Needs newer desktop.' }]
+      }
+    ])
+    const onCancel = vi.fn()
+    render(
+      <OfficialPluginInstaller
+        onlyPlugin="cherry.github"
+        displayName="GitHub"
+        installing={false}
+        setInstalling={vi.fn()}
+        onCancel={onCancel}
+        onInstalled={vi.fn()}
+      />
+    )
+    expect(await screen.findByText(/Needs newer desktop\./)).toBeVisible()
+    expect(screen.getByText(/requires a newer version of Cherry Studio/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Upgrade app' }))
+    expect(onCancel).toHaveBeenCalledOnce()
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.list', { language: 'en' })
   })
 
   it('installs an official plugin after permission review and stays in the catalog with the plugin disabled', async () => {

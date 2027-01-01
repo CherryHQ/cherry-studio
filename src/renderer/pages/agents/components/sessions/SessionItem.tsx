@@ -41,6 +41,7 @@ import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
+import { getAgentColorStyle } from '@renderer/utils/agentColor'
 import type { AgentSessionSidebarBadgeSlotContribution } from '@renderer/utils/agentPluginSlots'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/utils/chat/sessionListHelpers'
@@ -487,7 +488,7 @@ const SessionItem = ({
         shouldRenderMetaRow &&
           'min-h-8 has-[[data-testid=agent-session-meta-row]:not(:empty)]:h-auto! has-[[data-testid=agent-session-meta-row]:not(:empty)]:items-start has-[[data-testid=agent-session-meta-row]:not(:empty)]:py-1.5 has-[[data-testid=agent-session-meta-row]:not(:empty)]:has-[[data-slot=emoji-icon]]:h-auto!'
       )}
-      style={{ cursor: 'pointer' }}
+      style={{ cursor: 'pointer', ...getAgentColorStyle(session.agentId) }}
       onClick={handlePress}
       onMouseDown={handleMiddleMouseDown}
       onMouseUp={handleMiddleMouseUp}

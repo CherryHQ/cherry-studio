@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { BadgeCheck, Download, Plug } from 'lucide-react'
+import { BadgeCheck, CircleArrowUp, Download, Plug, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -8,6 +8,7 @@ import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, 
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
 import { ipcApi } from '@renderer/ipc'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { formatFileSize } from '@renderer/utils/file'
 import type { OfficialPluginRelease } from '@shared/ipc/schemas/plugin'
 
@@ -35,7 +36,18 @@ function PluginCard({
   const navigate = useNavigate()
   const [failedLogo, setFailedLogo] = useState<string>()
   const [open, setOpen] = useState(false)
-  const { pluginId, introduction, manifest, version, base, tarballLength, managed, logoDataUrl } = release
+  const {
+    pluginId,
+    introduction,
+    manifest,
+    version,
+    base,
+    tarballLength,
+    managed,
+    incompatible,
+    changelog,
+    logoDataUrl
+  } = release
   const title = getReleaseName(release)
   const description = introduction?.summary ?? manifest?.display.shortDescription
   const source = t('extensions.install.official.title')
@@ -56,7 +68,18 @@ function PluginCard({
         <Plug className="size-5" />
       </div>
     )
-  const action = managed ? (
+  const action = incompatible ? (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() => {
+        setOpen(false)
+        openSettingsTab('/settings/about')
+      }}>
+      <CircleArrowUp className="size-3.5" />
+      {t('marketplace.plugin.upgradeClient')}
+    </Button>
+  ) : managed ? (
     <Button
       size="sm"
       variant="outline"
@@ -72,10 +95,27 @@ function PluginCard({
         setOpen(false)
         onDownload()
       }}>
-      <Download className="size-3.5" />
-      {t('common.download')}
+      {base ? <CircleArrowUp className="size-3.5" /> : <Download className="size-3.5" />}
+      {base ? t('settings.plugins.confirmUpdate') : t('common.download')}
     </Button>
   )
+  const detailFooter =
+    managed && incompatible ? (
+      <div className="ml-auto flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setOpen(false)
+            void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId } })
+          }}>
+          {t('marketplace.plugin.manage')}
+        </Button>
+        {action}
+      </div>
+    ) : (
+      action
+    )
   return (
     <article aria-label={title} className="h-full">
       <MarketplaceCard
@@ -94,6 +134,12 @@ function PluginCard({
             <BadgeCheck />
             {source}
           </Badge>
+          {incompatible && (
+            <Badge variant="warning" className="gap-1 px-1.5 py-0 text-xs">
+              <TriangleAlert />
+              {t('marketplace.plugin.requiresClientUpgrade')}
+            </Badge>
+          )}
           <span className="wrap-anywhere">
             {base && base.version + ' → '}
             {version} · {formatFileSize(tarballLength)}
@@ -102,8 +148,15 @@ function PluginCard({
       </MarketplaceCard>
       {manifest && (
         <Dialog open={open} onOpenChange={setOpen}>
-          <MarketplacePluginDetails manifest={manifest} icon={icon} source={source} summary={localizedDescription}>
-            {action}
+          <MarketplacePluginDetails
+            manifest={manifest}
+            icon={icon}
+            source={source}
+            summary={localizedDescription}
+            changelog={changelog}
+            installedVersion={base?.version}
+            incompatible={incompatible}>
+            {detailFooter}
           </MarketplacePluginDetails>
         </Dialog>
       )}
@@ -173,7 +226,9 @@ export function MarketplacePlugins() {
           <DialogContent className="max-h-[80vh] overflow-y-auto" closeOnOverlayClick={!installing}>
             <DialogHeader>
               <DialogTitle>{t('extensions.install.official.title')}</DialogTitle>
-              <DialogDescription>{t('extensions.install.official.hint')}</DialogDescription>
+              <DialogDescription>
+                {target.base ? t('extensions.install.official.update.hint') : t('extensions.install.official.hint')}
+              </DialogDescription>
             </DialogHeader>
             <OfficialPluginInstaller
               release={target}

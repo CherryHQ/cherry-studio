@@ -167,9 +167,12 @@ it('shows localized plugin metadata and details without catalog toolbar buttons'
   const introduction = {
     title: 'Git guide',
     summary: '在本地查看分支和工作树。',
-    readme: path + 'README.zh.md',
-    changelog: path + 'CHANGELOG.zh.md'
+    readme: path + 'README.zh.md'
   }
+  const changelog = [
+    { version: '1.1.0', notes: '- 切换分支后同步各个视图。\n\n![blocked](https://example.org/tracker.png)' },
+    { version: '1.0.0', notes: '- 首次发布本机 Git 集成。' }
+  ]
   const logoDataUrl = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" />')
   const target = {
     pluginId: 'cherry.git',
@@ -177,6 +180,7 @@ it('shows localized plugin metadata and details without catalog toolbar buttons'
     tarballLength: 2048,
     managed: true,
     introduction,
+    changelog,
     manifest: {
       name: 'cherry.git',
       version: '1.1.0',
@@ -207,6 +211,11 @@ it('shows localized plugin metadata and details without catalog toolbar buttons'
   const dialog = within(detail)
   expect(dialog.queryByRole('button', { name: '使用说明' })).not.toBeInTheDocument()
   expect(dialog.queryByRole('button', { name: '版本历史' })).not.toBeInTheDocument()
+  expect(dialog.getByRole('heading', { name: '更新日志' })).toBeVisible()
+  expect(dialog.getByText('切换分支后同步各个视图。')).toBeVisible()
+  expect(detail.querySelector('img[src*="tracker.png"]')).toBeNull()
+  await user.click(dialog.getByRole('button', { name: 'v1.0.0' }))
+  expect(dialog.getByText('首次发布本机 Git 集成。')).toBeVisible()
   for (const field of ['CherryHQ', 'MIT', 'branches', '向智能体提供相关信息', '未识别的权限', 'unsupported.example']) {
     expect(dialog.getByText(field)).toBeVisible()
   }
@@ -349,6 +358,44 @@ it.each([
   await user.type(content.getByRole('searchbox'), label)
   await waitFor(() => expect(screen.queryByText('Task Planner')).not.toBeInTheDocument())
   expect(screen.getByText('Key Points Condensation')).toBeVisible()
+})
+
+it('pins Cherry Assistant above the templates, finds it by search and does not list Cherry Support', async () => {
+  const user = userEvent.setup()
+  MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(window.innerHeight)
+  vi.spyOn(fileUtils, 'readTextFile').mockImplementation(async (path) =>
+    JSON.stringify(
+      path.endsWith('/marketplace-agents.json')
+        ? { schemaVersion: 1, items: [] }
+        : [{ id: 'planner', name: 'Task Planner', group: ['Tools'] }]
+    )
+  )
+  const cards = () => screen.getAllByTestId('marketplace-card')
+
+  const router = await renderMarketplace()
+  await openCatalog(router, { type: 'agent' })
+  expect(await screen.findByText('Task Planner')).toBeVisible()
+  expect(within(cards()[0]).getByRole('button', { name: 'Add: Cherry Assistant' })).toBeEnabled()
+  expect(screen.queryByText('Cherry Support')).not.toBeInTheDocument()
+
+  const content = within(screen.getByRole('main'))
+  await user.click(content.getByRole('button', { name: i18next.t('marketplace.search_placeholder') }))
+  await user.type(content.getByRole('searchbox'), 'cherry assistant')
+  await waitFor(() => expect(cards()).toHaveLength(1))
+  expect(screen.getByText('Cherry Assistant')).toBeVisible()
+})
+
+it('still offers Cherry Assistant when the template catalogs cannot be read', async () => {
+  MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(window.innerHeight)
+  vi.spyOn(fileUtils, 'readTextFile').mockRejectedValue(new Error('missing'))
+
+  const router = await renderMarketplace()
+  await openCatalog(router, { type: 'agent' })
+
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Add: Cherry Assistant' })).toBeEnabled()
 })
 
 it('ranks curated skill categories, folds small ones into Other, and filters by category and search', async () => {
