@@ -1,6 +1,7 @@
 import { Blocks } from 'lucide-react'
 import { type FC, useMemo } from 'react'
 
+import { Icon } from '@cherrystudio/ui'
 import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
 import {
   type UiPluginRegistry,
@@ -38,7 +39,7 @@ export function PluginStatusIcon({
       symbol={icon.symbol}
       fallback={Blocks}
       aria-hidden
-      className={cn('lucide-custom shrink-0', iconTone[icon.tone], className)}
+      className={cn('lucide-custom', iconTone[icon.tone], className)}
     />
   )
 }
@@ -86,7 +87,8 @@ export function PluginIcon({
     }
     const IconComponent = icon ?? fallback
     return (
-      <IconComponent
+      <Icon
+        icon={IconComponent}
         size={size ?? 28}
         strokeWidth={strokeWidth ?? 1.75}
         className={cn('text-foreground/80', className)}
@@ -110,7 +112,7 @@ export function PluginIcon({
   }
 
   const IconComponent = icon ?? fallback
-  return <IconComponent size={size} strokeWidth={strokeWidth ?? 1.6} className={className} />
+  return <Icon icon={IconComponent} size={size} strokeWidth={strokeWidth} className={className} />
 }
 
 export function createPluginIconComponent(
@@ -134,7 +136,7 @@ export function PluginPageTabIcon({
   pluginId,
   pageId,
   size,
-  strokeWidth = 1.6,
+  strokeWidth,
   className,
   registry = uiPluginRegistry
 }: {

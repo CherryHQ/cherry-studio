@@ -234,6 +234,36 @@ describe('WeChatAdapter', () => {
     )
   })
 
+  it.each(['_imageItems', '_fileItems'])('drops quoted media when all %s downloads fail', async (field) => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const delivered = vi.fn()
+    adapter.on('message', delivered)
+    const incoming = { userId: 'user-1', text: '[quote: Earlier message]', hasBodyText: false, [field]: [{}] }
+
+    await messageHandler!(incoming)
+
+    expect(delivered).not.toHaveBeenCalled()
+    expect(mockBot.reply).toHaveBeenCalledExactlyOnceWith(incoming, t('common.channel_message_dropped'))
+  })
+
+  it('preserves quote-only text without attachments and messages from callers without body metadata', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const delivered = vi.fn()
+    adapter.on('message', delivered)
+    const text = '[quote: Earlier message]'
+
+    await messageHandler!({ userId: 'user-1', type: 'text', text, hasBodyText: false })
+    expect(delivered).toHaveBeenLastCalledWith(expect.objectContaining({ text }))
+    expect(mockBot.reply).not.toHaveBeenCalled()
+
+    delivered.mockClear()
+    await messageHandler!({ userId: 'user-1', type: 'text', text: 'new body', _imageItems: [{}] })
+    expect(delivered).toHaveBeenCalledWith(expect.objectContaining({ text: 'new body' }))
+    expect(mockBot.reply).toHaveBeenCalledWith(expect.anything(), t('common.channel_attachment_dropped'))
+  })
+
   it('message handler emits command events for /new', async () => {
     const adapter = createAdapter()
     await adapter.connect()

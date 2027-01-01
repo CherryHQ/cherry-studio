@@ -1856,4 +1856,236 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       findServerSpy.mockRestore()
     }
   })
+
+  it('pushes tools/list_changed and exposes remote skill tools on an open session when McpCatalogService observes newly published skills (#31624)', async () => {
+    MockApplicationUtils.resetServices()
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { Emitter } = await import('@main/core/lifecycle')
+    const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+    const skillsObservedEmitter = new Emitter<{
+      serverId: string
+      hasEnabledSkills: boolean
+      scope?: { agentId: string; sessionId: string }
+    }>()
+    let enabledSkills: Array<{ serverId: string; uri: string }> = []
+
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue({ id: 'a-remote-obs', mcps: ['srv-skill'], disabledTools: [] } as unknown as ReturnType<
+        typeof agentService.getAgent
+      >)
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'srv-skill') {
+        return {
+          id: 'srv-skill',
+          name: 'Remote Skill Server',
+          isActive: true,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9995/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+
+    const listSkills = vi.fn().mockImplementation(async (serverId: string) => {
+      const result = enabledSkills
+      skillsObservedEmitter.fire({ serverId, hasEnabledSkills: result.length > 0 })
+      return result
+    })
+    MockApplicationUtils.setService('McpCatalogService', {
+      listSkills,
+      onToolsCacheUpdated: () => ({ dispose: () => {} }),
+      onSkillsObserved: (
+        listener: (event: {
+          serverId: string
+          hasEnabledSkills: boolean
+          scope?: { agentId: string; sessionId: string }
+        }) => void
+      ) => skillsObservedEmitter.event(listener)
+    })
+
+    const controller = new AbortController()
+    const provider = new RemoteMcpSkillsProvider({ sessionId: 's-remote-obs', agentId: 'a-remote-obs' })
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-remote-obs',
+      sessionId: 's-remote-obs',
+      agentId: 'a-remote-obs',
+      headless: false,
+      signal: controller.signal,
+      permissionMode: () => 'default',
+      providers: [provider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      presentApproval: vi.fn()
+    })
+
+    const sseAbort = new AbortController()
+    let readLoop: Promise<void> | undefined
+    try {
+      const mcpSessionId = await initSession(gateway)
+      const initialList = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      expect(initialList.status).toBe(200)
+      expect(initialList.json.result.tools).toEqual([])
+      expect(listSkills).toHaveBeenCalledTimes(1)
+
+      const sseRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-remote-obs', {
+          method: 'GET',
+          headers: { accept: 'text/event-stream', 'mcp-session-id': mcpSessionId },
+          signal: sseAbort.signal
+        })
+      )
+      expect(sseRes.status).toBe(200)
+      const reader = sseRes.body!.getReader()
+      const decoder = new TextDecoder()
+      let received = ''
+      readLoop = (async () => {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          if (value) received += decoder.decode(value, { stream: true })
+        }
+      })().catch(() => undefined)
+
+      // Server publishes its first skill and the catalog observes it (no resources/list_changed, no onChanged).
+      enabledSkills = [{ serverId: 'srv-skill', uri: 'skill://demo/SKILL.md' }]
+      skillsObservedEmitter.fire({ serverId: 'srv-skill', hasEnabledSkills: true })
+
+      await vi.waitFor(() => expect(received.split('notifications/tools/list_changed').length - 1).toBe(1), {
+        timeout: 1_000
+      })
+      const afterPublish = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 3, method: 'tools/list' })
+      expect(afterPublish.json.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+        'extensions__list_mcp_skills',
+        'extensions__load_mcp_skill',
+        'extensions__read_mcp_skill_file'
+      ])
+      expect(listSkills).toHaveBeenCalledTimes(2)
+
+      // Subsequent steady-state tools/list must reuse cache without re-probing.
+      const steadyList = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 4, method: 'tools/list' })
+      expect(steadyList.json.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+        'extensions__list_mcp_skills',
+        'extensions__load_mcp_skill',
+        'extensions__read_mcp_skill_file'
+      ])
+      expect(listSkills).toHaveBeenCalledTimes(2)
+
+      sseAbort.abort()
+      await readLoop
+    } finally {
+      sseAbort.abort()
+      await readLoop
+      await gateway.dispose()
+      skillsObservedEmitter.dispose()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
+
+  it('excludes cross-server tools with matching names during on-demand tool_search(server) filtering (#31499)', async () => {
+    MockApplicationUtils.resetServices()
+    const makeExtTool = (serverId: string, serverName: string, wirePrefix: string, rawToolName: string) => ({
+      canonicalKey: `ext:${serverId}/${rawToolName}`,
+      wirePrefix,
+      rawToolName,
+      serverDisplayName: serverName,
+      target: {
+        kind: 'external' as const,
+        serverId,
+        serverName,
+        wireServerName: wirePrefix,
+        resolvePolicyTool: (name: string) => ({ name })
+      },
+      tool: {
+        name: rawToolName,
+        description: `${serverName} ${rawToolName}`,
+        inputSchema: { type: 'object' as const }
+      },
+      providerId: 'ext-search'
+    })
+
+    const descriptors: GatewayToolDescriptor[] = [
+      ...['list_events', 'create_event', 'update_event', 'delete_event', 'free_busy', 'list_calendars'].map((name) =>
+        makeExtTool('srv-calendar', 'Calendar', 'ext_calendar', name)
+      ),
+      ...[
+        'export_calendar_report',
+        'list_reports',
+        'create_report',
+        'delete_report',
+        'share_report',
+        'report_status'
+      ].map((name) => makeExtTool('srv-reports', 'Reports', 'ext_reports', name))
+    ]
+    const provider = makeProvider('ext-search', descriptors, { hasPotential: true })
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-search-server-scope',
+      sessionId: 's-search-scope',
+      agentId: 'a-search-scope',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 10,
+      providers: [provider.provider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      presentApproval: vi.fn()
+    })
+
+    try {
+      const mcpSessionId = await initSession(gateway)
+      const listRes = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      expect(listRes.json.result.tools.map((t: { name: string }) => t.name)).toContain('tool_search')
+
+      const calendarSearch = await postJsonRpc(gateway, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'tool_search', arguments: { server: 'Calendar' } }
+      })
+      const calendarPayload = JSON.parse(calendarSearch.json.result.content[0].text) as {
+        total: number
+        matches: Array<{ server: string; tool: string }>
+      }
+      expect(calendarPayload.total).toBe(6)
+      expect(calendarPayload.matches.every((m) => m.server === 'Calendar')).toBe(true)
+
+      const crossToolSearch = await postJsonRpc(gateway, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'tool_search',
+          arguments: { server: 'Calendar', query: 'export_calendar_report', limit: 1 }
+        }
+      })
+      const crossPayload = JSON.parse(crossToolSearch.json.result.content[0].text) as {
+        total: number
+        matches: Array<{ server: string; tool: string }>
+      }
+      expect(crossPayload.matches.every((m) => m.server === 'Calendar')).toBe(true)
+      expect(crossPayload.matches.some((m) => m.tool === 'export_calendar_report')).toBe(false)
+
+      const unrelatedReportSearch = await postJsonRpc(gateway, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'tool_search',
+          arguments: { server: 'Calendar', query: 'share_report', limit: 1 }
+        }
+      })
+      const unrelatedPayload = JSON.parse(unrelatedReportSearch.json.result.content[0].text) as {
+        total: number
+        matches: Array<{ server: string; tool: string }>
+      }
+      expect(unrelatedPayload).toEqual({ total: 0, matches: [] })
+    } finally {
+      await gateway.dispose()
+    }
+  })
 })

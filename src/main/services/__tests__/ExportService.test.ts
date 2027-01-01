@@ -208,10 +208,13 @@ describe('ExportService.exportToWord', () => {
       it('keeps a quote inside a list from changing a later quote', async () => {
         const xml = await exportXml('- > inner\n\n> later\n\nafter')
         const paragraphs = xml.match(/<w:p>[\s\S]*?<\/w:p>/g) ?? []
-        for (const text of ['inner', 'later']) {
+        for (const [text, indent] of [
+          ['inner', 1440],
+          ['later', 720]
+        ]) {
           const paragraph = paragraphs.find((value) => value.includes(`>${text}</w:t>`))
           expect(paragraph).toBeDefined()
-          expect(paragraph).toContain('<w:ind w:left="720"')
+          expect(paragraph).toContain(`<w:ind w:left="${indent}"`)
           expect(paragraph).toContain('<w:pBdr>')
           expect(paragraph).toContain('<w:i/>')
         }
@@ -469,6 +472,27 @@ describe('ExportService.exportToWord', () => {
       const code = paragraphs.find((paragraph) => textsOf(paragraph).includes('code'))
       const outside = paragraphs.find((paragraph) => textsOf(paragraph).includes('outside'))
       expect(code).toContain(`<w:ind w:left="${indent}"`)
+      expect(outside).toBeDefined()
+      expect(outside).not.toContain('<w:ind')
+    })
+
+    // Catches only the first paragraph of a list item being indented: the explanation under
+    // "1. Step" started at the page margin, to the left of its own number.
+    it.each([
+      ['1. step\n\n   detail', 720],
+      ['- step\n  - substep\n\n    detail', 1440],
+      ['- step\n  - substep\n\n  detail', 720],
+      ['> 1. step\n>\n>    detail', 1440]
+    ])('keeps a later paragraph inside its list item in %j', async (markdown, indent) => {
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: tmpFile })
+      const service = await freshService()
+      await service.exportToWord(`${markdown}\n\noutside`, 'doc.docx')
+
+      const xml = await readZipEntry(tmpFile)
+      const paragraphs = xml.match(/<w:p>[\s\S]*?<\/w:p>/g) ?? []
+      const detail = paragraphs.find((paragraph) => textsOf(paragraph).includes('detail'))
+      const outside = paragraphs.find((paragraph) => textsOf(paragraph).includes('outside'))
+      expect(detail).toContain(`<w:ind w:left="${indent}"`)
       expect(outside).toBeDefined()
       expect(outside).not.toContain('<w:ind')
     })

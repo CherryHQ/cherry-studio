@@ -97,11 +97,6 @@ vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: { getSubscribedChannels: mocks.getSubscribedChannels }
 }))
 
-vi.mock('@main/ai/runtime/agentSessionWorkspace', () => ({
-  isAgentSessionWorkspaceError: (error: unknown) =>
-    error instanceof Error && error.name === 'AgentSessionWorkspaceError'
-}))
-
 vi.mock('@data/services/JobService', () => ({
   jobService: {
     findActiveByIdempotencyKey: () => undefined,
@@ -252,6 +247,7 @@ vi.mock('@application', () => ({
 }))
 
 const { AgentSessionDeliveryService } = await import('../AgentSessionDeliveryService')
+const { AgentSessionWorkspaceError } = await import('@main/ai/runtime/agentSessionWorkspace')
 const { AgentLifecycleService } = await import('../../agents/AgentLifecycleService')
 let deliveryOwner: InstanceType<typeof AgentSessionDeliveryService>
 
@@ -865,10 +861,7 @@ describe('AgentSessionDeliveryService', () => {
   it('retries an accepted delivery after its workspace becomes available without another event', async () => {
     vi.useFakeTimers()
     try {
-      const workspaceError = Object.assign(new Error('workspace volume is unavailable'), {
-        name: 'AgentSessionWorkspaceError',
-        retryable: true
-      })
+      const workspaceError = new AgentSessionWorkspaceError('workspace volume is unavailable', true)
       mocks.listAccepted.mockImplementation((sessionId?: string) =>
         sessionId === undefined || sessionId === 'target' ? [accepted] : []
       )

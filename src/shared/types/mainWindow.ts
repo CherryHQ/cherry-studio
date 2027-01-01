@@ -1,4 +1,4 @@
-import type { Tab } from '@shared/data/cache/cacheValueTypes'
+import type { TabTransfer } from '@shared/types/tabTransfer'
 
 export type MainWindowInitData =
   | {
@@ -9,6 +9,6 @@ export type MainWindowInitData =
   | {
       /** Re-attach a detached tab when the main window is rebuilt around it (see openTabInMainWindow). */
       kind: 'tab-attach'
-      tab: Tab
+      tab: TabTransfer
       requestId: number
     }

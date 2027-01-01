@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { Button, Progress, Tooltip } from '@cherrystudio/ui'
+import { Button, Icon, Progress, Tooltip } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
@@ -317,7 +317,7 @@ export function AgentSubscriptionUsage({
             className="size-6 text-muted-foreground"
             disabled={refreshing}
             onClick={handleRefresh}>
-            <RefreshCw className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')} strokeWidth={1.5} />
+            <Icon icon={RefreshCw} size="sm" className={cn(refreshing && 'motion-safe:animate-spin')} />
           </Button>
         </Tooltip>
       }>

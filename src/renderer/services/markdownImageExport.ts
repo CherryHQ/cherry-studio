@@ -23,11 +23,14 @@ import { getRenderableTextContent } from '@renderer/utils/message/find'
 import { extractOutputMetadata } from '@renderer/utils/message/toolOutput'
 import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { generateImageOutputSchema } from '@shared/ai/generateImageTool'
+import { forEachRecognizedToolMediaNode } from '@shared/ai/toolMediaRef'
+import { stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileUrlString } from '@shared/types/file'
 import { createFilePathHandle, fileUrlToPath, toFileUrl } from '@shared/utils/file'
+import { isPlainRecord } from '@shared/utils/type'
 
 const logger = loggerService.withContext('MarkdownImageExport')
 
@@ -36,18 +39,11 @@ export type ImageExportMode = 'embed' | 'folder' | 'none'
 /** Base64 inline payloads beyond this size bloat the .md past ~13 MiB of text. */
 const MAX_EMBED_IMAGE_BYTES = 10 * 1024 * 1024
 
-const AGENT_GENERATE_IMAGE_TOOL_NAMES = new Set([
-  `mcp__image-generation__${GENERATE_IMAGE_TOOL_NAME}`,
-  `mcp__image_generation__${GENERATE_IMAGE_TOOL_NAME}`,
-  `mcp__cherry-tools__${GENERATE_IMAGE_TOOL_NAME}`,
-  `mcp__cherry_tools__${GENERATE_IMAGE_TOOL_NAME}`
-])
-
 export type ExportableImageRef = {
   /** Dedup key: fileEntryId when known, else the part url. */
   key: string
   /**
-   * Authoritative src (`file://` / `data:` / `https:`). `file://` sources are
+   * Authoritative src (`file://` / `data:` / `https:` / `cherry-media:`). `file://` sources are
    * stat'd before embed reads and copied in main for folder writes; everything
    * else resolves through `getImageBlobFromSource`.
    */
@@ -133,13 +129,11 @@ function isGenerateImageToolPart(part: unknown): boolean {
   const toolPart = part as { state?: string }
   if (toolPart.state !== 'output-available') return false
   const toolName = getToolName(part as never).trim()
-  return toolName === GENERATE_IMAGE_TOOL_NAME || AGENT_GENERATE_IMAGE_TOOL_NAMES.has(toolName)
+  return stripCherryBuiltinPrefixes(toolName) === GENERATE_IMAGE_TOOL_NAME
 }
 
 /**
- * One output item of a `generate_image` tool part, in either persisted shape:
- * FileEntry references (`{id, name}`) or MCP inline content (`content[].image`,
- * base64 payload mirrored into a data URL — same shapes MessageGenerateImage renders).
+ * A generated image can arrive as a FileEntry, inline MCP bytes or a local tool-result link.
  */
 type GenerateImageItem = { key: string; entryId?: string; url?: string; filename?: string; mime?: string }
 
@@ -160,18 +154,24 @@ function parseGenerateImageItems(part: unknown): GenerateImageItem[] {
   if (parsed.success) {
     return parsed.data.map((item) => ({ key: item.id, entryId: item.id, filename: item.name }))
   }
-  // extractOutputMetadata unwraps `{content: [...]}` into the array itself unless
-  // mcp metadata keeps the envelope — accept both shapes.
-  const content = Array.isArray(response) ? response : (response as { content?: unknown } | null | undefined)?.content
-  if (!Array.isArray(content)) return []
-  return content.flatMap((item) => {
-    if (item?.type === 'image' && typeof item.data === 'string' && item.data) {
+  const images: GenerateImageItem[] = []
+  forEachRecognizedToolMediaNode(response, (item) => {
+    if (!isPlainRecord(item)) return
+    if (item.type === 'image' && typeof item.data === 'string' && item.data) {
       const mime = typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'image/png'
       const url = `data:${mime};base64,${item.data}`
-      return [{ key: url, url, mime }]
+      images.push({ key: url, url, mime })
+    } else if (
+      item.type === 'resource_link' &&
+      typeof item.mimeType === 'string' &&
+      item.mimeType.startsWith('image/') &&
+      typeof item.uri === 'string' &&
+      item.uri.startsWith('cherry-media://tool-result/')
+    ) {
+      images.push({ key: item.uri, url: item.uri, mime: item.mimeType })
     }
-    return []
   })
+  return images
 }
 
 /**
@@ -225,7 +225,6 @@ export async function collectExportableImages(messages: ExportableMessage[]): Pr
           for (const item of parseGenerateImageItems(part)) {
             try {
               if (item.url) {
-                // MCP inline payload — the data URL is the authoritative bytes already.
                 push({
                   key: item.key,
                   url: item.url,

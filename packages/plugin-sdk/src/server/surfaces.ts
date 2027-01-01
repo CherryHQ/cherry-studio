@@ -95,6 +95,8 @@ export interface SurfaceSlotReader extends SurfaceReader {
   readonly demand: readonly SurfaceSlot[]
   /** Older hosts reject unknown badge fields. Only supply an action when supported. */
   readonly supportsBadgeAction?: boolean
+  /** Older hosts reject unknown badge fields. Only set opensSummary when supported. */
+  readonly supportsBadgeSummary?: boolean
 }
 
 export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBinding = SurfaceBinding> {

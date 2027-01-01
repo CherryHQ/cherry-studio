@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -87,6 +88,61 @@ describe('MessageMetaTool', () => {
       expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'true')
     })
   }
+
+  it.each([
+    {
+      label: 'arguments with the first path',
+      input: { arguments: { path: '/work/notes/first.md' } },
+      expectedPath: '/work/notes/first.md',
+      ignoredPath: undefined
+    },
+    {
+      label: 'arguments with the second path',
+      input: { arguments: { path: '/work/notes/second.md' } },
+      expectedPath: '/work/notes/second.md',
+      ignoredPath: undefined
+    },
+    {
+      label: 'the params alias',
+      input: { params: { path: '/work/notes/alias.md' } },
+      expectedPath: '/work/notes/alias.md',
+      ignoredPath: undefined
+    },
+    {
+      label: 'arguments taking precedence over params',
+      input: {
+        arguments: { path: '/work/notes/actual.md' },
+        params: { path: '/work/notes/ignored.md' }
+      },
+      expectedPath: '/work/notes/actual.md',
+      ignoredPath: '/work/notes/ignored.md'
+    },
+    {
+      label: 'empty arguments taking precedence over params',
+      input: { arguments: {}, params: { path: '/work/notes/unused.md' } },
+      expectedPath: undefined,
+      ignoredPath: '/work/notes/unused.md'
+    }
+  ])('shows the executed input and output for $label after remount', async ({ input, expectedPath, ignoredPath }) => {
+    const user = userEvent.setup()
+    const savedView = JSON.stringify(
+      createMetaToolView({
+        name: 'tool_invoke',
+        input: { name: 'notes__read_file', ...input },
+        output: { content: [{ type: 'text', text: 'Work note contents' }] }
+      })
+    )
+
+    for (let mount = 0; mount < 2; mount += 1) {
+      const { unmount } = render(<MessageMetaTool view={JSON.parse(savedView)} />)
+      await user.click(screen.getByRole('button', { name: /tool_invoke/ }))
+
+      if (expectedPath) expect(await screen.findByText(expectedPath)).toBeVisible()
+      if (ignoredPath) expect(screen.queryByText(ignoredPath)).not.toBeInTheDocument()
+      expect(screen.getByText(/Work note contents/)).toBeVisible()
+      unmount()
+    }
+  })
 
   it('shows tools loaded by native Pi search instead of an empty result', async () => {
     render(<MessageMetaTool view={createMetaToolView({ output: { loaded: ['mcp__cherry_tools__web_search'] } })} />)
