@@ -8,11 +8,41 @@ import type { CherryMessagePart } from '@shared/data/types/message'
  */
 export const MAINTENANCE_SLASH_COMMANDS = new Set(['compact', 'clear'])
 
+/**
+ * Conservative baseline of known CLI slash commands defanged in historical inline handoff text
+ * even before a runtime publishes its live command catalog (`supportedCommands`).
+ * Directory-like tokens (e.g. `config`, `data`, `scratch`, `build`, `private`, `app`, `work`,
+ * `src`, `cache`, `logs`, `run`, `tasks`, `search`, `models`) are intentionally excluded.
+ */
+export const DEFAULT_INLINE_SLASH_COMMANDS = new Set([
+  'clear',
+  'compact',
+  'context',
+  'diff',
+  'fork',
+  'goal',
+  'help',
+  'init',
+  'mcp',
+  'model',
+  'new',
+  'plan',
+  'rename',
+  'resume',
+  'review',
+  'rewind',
+  'skills',
+  'status',
+  'undo',
+  'usage'
+])
+
 /** Single-component POSIX / macOS root directories that must not be mistaken for CLI slash commands. */
 export const POSIX_ROOT_DIRS = new Set([
   'applications',
   'bin',
   'boot',
+  'cores',
   'dev',
   'etc',
   'home',
@@ -22,6 +52,7 @@ export const POSIX_ROOT_DIRS = new Set([
   'media',
   'mnt',
   'opt',
+  'private',
   'proc',
   'root',
   'run',
@@ -115,22 +146,30 @@ export function classifyInlineSlashCommand(
 }
 
 /**
- * Insert Unicode Word Joiner (U+2060) after `/` on historical slash-command tokens so quoted
- * `/compact` or `/review` text cannot misfire in CLIs that scan prompts for slash commands,
- * while leaving POSIX file paths (`/Users/...`, `/my.app/config.yaml`, `/tmp`, `/etc`, `/home`)
- * and URLs untouched.
+ * Insert Unicode Word Joiner (U+2060) after `/` on known built-in (`DEFAULT_INLINE_SLASH_COMMANDS`)
+ * or runtime-declared (`supportedCommands`, lowercase) slash-command tokens in historical handoff
+ * text so quoted `/compact` or `/review` tokens cannot misfire in CLIs that scan prompts for slash
+ * commands, while preserving standard POSIX/macOS root directories (`POSIX_ROOT_DIRS`), arbitrary
+ * single-segment absolute paths (`/private`, `/data`, `/scratch`, `/build`), multi-segment/dotted
+ * paths, Windows paths, and URLs untouched.
  */
-export function defangInlineSlashCommands(text: string): string {
-  return text.replace(QUOTED_SLASH_COMMAND, (match, token: string) =>
-    POSIX_ROOT_DIRS.has(token.toLowerCase()) ? match : `/\u2060${token}`
-  )
+export function defangInlineSlashCommands(text: string, supportedCommands?: ReadonlySet<string>): string {
+  return text.replace(QUOTED_SLASH_COMMAND, (match, token: string) => {
+    const normalized = token.toLowerCase()
+    if (POSIX_ROOT_DIRS.has(normalized)) return match
+    const isCommand = DEFAULT_INLINE_SLASH_COMMANDS.has(normalized) || (supportedCommands?.has(normalized) ?? false)
+    return isCommand ? `/\u2060${token}` : match
+  })
 }
 
 /** Defang slash-command tokens inside historical inline handoff text parts without touching file parts. */
-export function sanitizeInlineHandoffParts(parts: readonly CherryMessagePart[]): CherryMessagePart[] {
+export function sanitizeInlineHandoffParts(
+  parts: readonly CherryMessagePart[],
+  supportedCommands?: ReadonlySet<string>
+): CherryMessagePart[] {
   return parts.map((part) => {
     if (part.type !== 'text' || typeof part.text !== 'string') return part
-    const sanitized = defangInlineSlashCommands(part.text)
+    const sanitized = defangInlineSlashCommands(part.text, supportedCommands)
     return sanitized === part.text ? part : { ...part, text: sanitized }
   })
 }
@@ -158,7 +197,7 @@ export function applyInlineHandoffGuard(
   if (kind === 'maintenance') {
     return { context: undefined, placement: 'suppressed', suppressed: true, command: parsed!.token }
   }
-  const sanitized = sanitizeInlineHandoffParts(context)
+  const sanitized = sanitizeInlineHandoffParts(context, options?.supportedCommands)
   return {
     context: sanitized,
     placement: kind === 'prompt' ? 'append' : 'prepend',
