@@ -117,8 +117,7 @@ export function PluginTopicRows({ pluginId, generation, settings, official }: Pl
 
   function permissionsSummary() {
     if (!official) return undefined
-    const { pending, hostAccess, denied } = official
-    if (pending) return t('extensions.install.official.update.pending', { version: pending.version })
+    const { hostAccess, denied } = official
     const refused = hostAccess.filter((key) => denied.includes(key)).length
     if (refused) return t('settings.plugins.permissionsDenied', { count: refused })
     return hostAccess.length ? t('settings.plugins.permissionsAllowed', { count: hostAccess.length }) : undefined

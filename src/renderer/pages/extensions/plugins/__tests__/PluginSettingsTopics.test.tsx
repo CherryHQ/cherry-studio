@@ -15,8 +15,9 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
+import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
-import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
 
 import { Route as LayoutRoute } from '../../../../routes/app/marketplace'
@@ -80,20 +81,24 @@ const withoutTopics = () => ({
 })
 
 let state: { installState: string; runtimeState: string; generation: number; revision: number }
-let declaration: () => object
+let declaration: () => object | undefined
+let local: boolean
+let builtin: boolean
+let official: object
 let values: Record<string, unknown>
 let readTopics: () => Promise<Record<string, { label?: string; attention?: string }>>
 
 const summary = () => ({ id: pluginId, version: '1.2.0', ...state })
-const loadSurfaces = () => import('@renderer/components/plugins/surfaceModule')
+/** Main broadcasts an event to the window. */
+const emit = (event: string, payload: unknown) =>
+  act(async () => {
+    for (const listener of listeners.get(event) ?? []) listener(payload)
+  })
 
 /** Main reports a new state. The registry and the open page both follow it. */
-async function report(next: Partial<typeof state> = {}) {
+function report(next: Partial<typeof state> = {}) {
   state = { ...state, ...next, revision: state.revision + 1 }
-  await act(async () => {
-    await uiPluginRegistry.sync(summary(), false, loadSurfaces)
-    for (const listener of listeners.get('plugin.state_changed') ?? []) listener(summary())
-  })
+  return emit('plugin.state_changed', summary())
 }
 
 function openAt(...addresses: string[]) {
@@ -108,8 +113,10 @@ function openAt(...addresses: string[]) {
     history: createMemoryHistory({ initialEntries: addresses })
   })
   render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <RouterProvider router={router as never} />
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <CherryPluginUiHostProvider>
+        <RouterProvider router={router as never} />
+      </CherryPluginUiHostProvider>
     </SWRConfig>
   )
   return { router, address: () => router.state.location.pathname }
@@ -118,13 +125,14 @@ function openAt(...addresses: string[]) {
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name })
 const menu = () => within(screen.getByRole('complementary'))
 
-let bridge: { dispose(): void }
 beforeEach(async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
   await i18n.changeLanguage('en-US')
-  bridge = attachPluginI18nBridge(uiPluginRegistry)
   state = { installState: 'installed-enabled', runtimeState: 'active', generation: 1, revision: 1 }
   declaration = withTopics
+  local = false
+  builtin = false
+  official = { digest: 'a'.repeat(128), hostAccess: ['agent.list', 'workspace.list'], denied: [] }
   values = {}
   readTopics = async () => ({
     text: { label: values.translate ? 'With translations' : 'Original only' },
@@ -133,20 +141,24 @@ beforeEach(async () => {
   request.mockImplementation(async (route: string, input: { key: string; value: unknown }) => {
     const item = () => ({
       ...summary(),
-      builtin: false,
-      source: 'remote',
+      builtin,
+      source: builtin ? 'builtin' : 'remote',
       display: { displayName: 'Reader', developerName: 'Example', license: 'MIT' },
       skills: [],
       mcpServers: [],
-      official: { digest: 'a'.repeat(128), hostAccess: ['agent.list', 'workspace.list'], denied: [] }
+      official: local || builtin ? undefined : official
     })
     switch (route) {
+      case 'plugin.list':
+        return [summary()]
       case 'plugin.catalog':
         return [item()]
       case 'plugin.get':
         return item()
-      case 'plugin.ui_manifest':
-        return { kind: 'surfaces', pluginId, generation: state.generation, declaration: declaration() }
+      case 'plugin.ui_manifest': {
+        const declared = declaration()
+        return declared ? { kind: 'surfaces', pluginId, generation: state.generation, declaration: declared } : null
+      }
       case 'plugin.settings.get':
         return { generation: state.generation, values: { ...values } }
       case 'plugin.settings.set':
@@ -163,14 +175,12 @@ beforeEach(async () => {
 })
 afterEach(() => {
   cleanup()
-  uiPluginRegistry.releaseInstallations()
-  bridge.dispose()
   listeners.clear()
   vi.clearAllMocks()
 })
 
 describe('the first page', () => {
-  it("shows the plugin's own content and its topics, and leaves permissions and updates to their own page", async () => {
+  it("shows updates, the plugin's own content and its topics, and leaves permissions to their own page", async () => {
     await report()
     openAt(page)
     await heading('Reader')
@@ -179,6 +189,7 @@ describe('the first page', () => {
     expect(screen.getByRole('switch', { name: 'Reader' })).toBeChecked()
 
     const order = [
+      screen.getByRole('button', { name: 'Check for updates' }),
       await screen.findByText('Ready to read'),
       screen.getByText('Language'),
       screen.getByRole('button', { name: 'Text' }),
@@ -191,9 +202,32 @@ describe('the first page', () => {
     expect(screen.getByRole('button', { name: 'Permissions' })).toHaveAccessibleDescription('All 2 allowed')
 
     expect(screen.queryByText('Show translations')).toBeNull()
-    expect(screen.queryByRole('switch', { name: 'List agents' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Requested host access/ })).toBeNull()
     expect(menu().getByRole('button', { name: /^Plugins/ })).toBeVisible()
+  })
+
+  it('says above its topics that an update is pending, and on the Permissions row what is denied', async () => {
+    official = { ...official, denied: ['agent.list'], pending: { version: '1.3.0', timing: 'busy' } }
+    const user = userEvent.setup()
+    await report()
+    openAt(page)
+    const pending = await screen.findByText(/Update pending.*1\.3\.0/)
+    const permissions = await screen.findByRole('button', { name: 'Permissions' })
+    expect(pending.compareDocumentPosition(permissions)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(permissions).toHaveAccessibleDescription('1 not allowed')
+
+    await user.click(permissions)
+    await heading('Permissions')
+    expect(screen.queryByText(/Update pending/)).toBeNull()
+  })
+
+  it('offers no update check for a plugin that updates with Cherry Studio', async () => {
+    builtin = true
+    await report()
+    openAt(page)
+    await screen.findByRole('button', { name: 'Permissions' })
+    expect(screen.getByText('Built-in')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
   })
 
   it('explains by hover, focus and click why a topic needs attention, without opening it', async () => {
@@ -238,6 +272,27 @@ describe('the first page', () => {
   })
 })
 
+describe('a change of account', () => {
+  const row = () => screen.findByRole('button', { name: 'Text' })
+
+  it.each(['open', 'closed'])('never shows the values of the previous account while settings are %s', async (shown) => {
+    const { router } = openAt(page)
+    await waitFor(async () => expect(await row()).toHaveAccessibleDescription('Original only'))
+    if (shown === 'closed') {
+      await act(() => router.navigate({ to: '/app/marketplace' }))
+      expect(screen.queryByRole('button', { name: 'Text' })).toBeNull()
+    }
+
+    const next = Promise.withResolvers<Record<string, { label: string }>>()
+    readTopics = () => next.promise
+    await emit('plugin.surface.reset', { pluginId, generation: 1 })
+    if (shown === 'closed') act(() => router.history.back())
+    expect(await row()).not.toHaveAccessibleDescription()
+    next.resolve({ text: { label: 'Second account' } })
+    await waitFor(async () => expect(await row()).toHaveAccessibleDescription('Second account'))
+  })
+})
+
 describe('a topic page', () => {
   it('shows only its own settings beside the topic list, and goes back', async () => {
     const user = userEvent.setup()
@@ -279,9 +334,7 @@ describe('a topic page', () => {
 
     values = {}
     attention = 'The dictionary is missing'
-    act(() => {
-      for (const listener of listeners.get('plugin.event') ?? []) listener({ pluginId, event: 'dictionary.changed' })
-    })
+    await emit('plugin.event', { pluginId, event: 'dictionary.changed' })
     await waitFor(() => expect(warning()).toBeVisible())
   })
 
@@ -294,6 +347,35 @@ describe('a topic page', () => {
     await report({ runtimeState: 'active' })
     await heading('Voice')
     expect(address()).toBe(`${page}/voice`)
+  })
+
+  it('stays at its address when the plugin reports its start before the first answers arrive', async () => {
+    const answers = Promise.withResolvers<void>()
+    const answer = request.getMockImplementation()!
+    request.mockImplementation(async (route: string, input: unknown) => {
+      if (['plugin.list', 'plugin.get', 'plugin.ui_manifest'].includes(route)) await answers.promise
+      return answer(route, input)
+    })
+    const { address } = openAt(`${page}/voice`)
+    expect(await screen.findByText('Loading...')).toBeVisible()
+    await report()
+    expect(address()).toBe(`${page}/voice`)
+    answers.resolve()
+    await heading('Voice')
+    expect(address()).toBe(`${page}/voice`)
+  })
+
+  it.each([
+    ['publishes nothing any more', () => undefined],
+    ['publishes something that Cherry refuses', () => ({ settings: { titleKey: '', topics: [] } })]
+  ])("gives way to the plugin's page when an updated plugin %s", async (_, declare) => {
+    const { address } = openAt(`${page}/text`)
+    await heading('Text')
+    declaration = declare
+    await report({ generation: 2 })
+    await heading('Reader')
+    expect(address()).toBe(page)
+    expect(screen.queryByText('Loading...')).toBeNull()
   })
 
   it.each([
@@ -309,6 +391,15 @@ describe('a topic page', () => {
     await waitFor(() => expect(address()).toBe('/app/marketplace'))
   })
 
+  it("replaces the address of a topic in a local package with the plugin's page", async () => {
+    local = true
+    declaration = () => undefined
+    state = { ...state, runtimeState: 'dormant', generation: 0 }
+    const { address } = openAt(`${page}/text`)
+    await heading('Reader')
+    expect(address()).toBe(page)
+  })
+
   it("gives way to the plugin's page, with its permissions, when the plugin is switched off", async () => {
     await report()
     const { address } = openAt(`${page}/text`)
@@ -316,18 +407,20 @@ describe('a topic page', () => {
     await report({ installState: 'installed-disabled', runtimeState: 'dormant' })
     await heading('Reader')
     expect(address()).toBe(page)
-    expect(screen.getByRole('switch', { name: 'List agents' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Permissions' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Requested host access/ }))
+    expect(await screen.findByRole('switch', { name: 'List agents' })).toBeVisible()
   })
 })
 
 describe('the Permissions page', () => {
-  it('shows permissions, updates and package details, and stays open while the plugin restarts', async () => {
+  it('shows permissions and package details, and stays open while the plugin restarts', async () => {
     await report()
     const { address } = openAt(`${page}/permissions`)
     await heading('Permissions')
     const access = await screen.findByRole('switch', { name: 'List agents' })
-    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
     expect(screen.getByText('MIT')).toBeVisible()
     expect(screen.queryByText('Language')).toBeNull()
     expect(menu().getByRole('button', { name: 'Permissions' })).toHaveAttribute('aria-current', 'page')
@@ -462,6 +555,26 @@ describe('host controls on a topic page', () => {
     window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, open)
     expect(opened).toHaveBeenCalledExactlyOnceWith(path)
     expect(saves()).toEqual([])
+  })
+
+  it('keeps a link apart from a setting whose key is a number', async () => {
+    const errors = vi.spyOn(console, 'error')
+    declaration = () => ({
+      settings: {
+        titleKey: 'Reader',
+        topics: withTopics().settings.topics,
+        schema: [
+          { topic: 'text', labelKey: 'Speech', control: { kind: 'settings-link', page: 'local-models' } },
+          { key: '0', topic: 'text', type: 'boolean', labelKey: 'Zero', defaultValue: false }
+        ]
+      }
+    })
+    await report()
+    openAt(`${page}/text`)
+    expect(await screen.findByRole('button', { name: 'Local Models' })).toBeVisible()
+    expect(screen.getByText('Zero')).toBeVisible()
+    expect(errors.mock.calls.filter(([message]) => String(message).includes('same key'))).toEqual([])
+    errors.mockRestore()
   })
 
   it('moves an explanation behind an info icon when the plugin asks for it', async () => {

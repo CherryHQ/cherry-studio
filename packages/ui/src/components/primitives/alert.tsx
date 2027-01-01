@@ -4,6 +4,8 @@ import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+import { Icon, type IconGlyphComponent } from './icon'
+
 const alertVariants = cva(
   cn(
     'relative flex w-full items-start gap-3 rounded-md border px-3 py-2.5 text-sm leading-5 shadow-xs',
@@ -24,20 +26,6 @@ const alertVariants = cva(
   }
 )
 
-const alertIconVariants = cva('', {
-  variants: {
-    type: {
-      info: 'text-info',
-      success: 'text-success',
-      warning: 'text-warning',
-      error: 'text-error'
-    }
-  },
-  defaultVariants: {
-    type: 'info'
-  }
-})
-
 const alertIconContainerVariants = cva('mt-0.5 flex shrink-0 items-center', {
   variants: {
     type: {
@@ -57,7 +45,7 @@ const alertIcons = {
   success: CheckCircle2,
   warning: TriangleAlert,
   error: XCircle
-} satisfies Record<NonNullable<AlertProps['type']>, React.ComponentType<{ className?: string; size?: number }>>
+} satisfies Record<NonNullable<AlertProps['type']>, IconGlyphComponent>
 
 type AlertProps = Omit<React.ComponentProps<'div'>, 'title'> &
   VariantProps<typeof alertVariants> & {
@@ -81,7 +69,7 @@ function Alert({
   ref,
   ...props
 }: AlertProps) {
-  const Icon = alertIcons[type ?? 'info']
+  const AlertGlyph = alertIcons[type ?? 'info']
   const alertRole = role ?? (type === 'error' ? 'alert' : 'status')
 
   return (
@@ -94,7 +82,7 @@ function Alert({
       {...props}>
       {showIcon && (
         <span data-slot="alert-icon" data-type={type} className={alertIconContainerVariants({ type })}>
-          {icon ?? <Icon size={16} className={cn('lucide-custom', alertIconVariants({ type }))} />}
+          {icon ?? <Icon icon={AlertGlyph} size="md" tone={type ?? 'info'} />}
         </span>
       )}
       <div data-slot="alert-content" className="min-w-0 flex-1">

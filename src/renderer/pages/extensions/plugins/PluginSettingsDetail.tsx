@@ -1,19 +1,11 @@
 import { useNavigate } from '@tanstack/react-router'
-import {
-  AlertCircle,
-  FolderOpen,
-  RotateCcw,
-  ArrowLeft,
-  ChevronRight,
-  ExternalLink,
-  MoreHorizontal,
-  Trash2
-} from 'lucide-react'
+import { FolderOpen, RotateCcw, ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { type SettingsFieldSchema, type SettingsHostEntry, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import {
+  Alert,
   Badge,
   Button,
   ConfirmDialog,
@@ -75,7 +67,11 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { permissionsTopic } from '@shared/utils/pluginSurfaces'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
-import { OfficialPluginSettings } from './OfficialPluginSettings'
+import {
+  OfficialPluginPermissionsSection,
+  OfficialPluginUpdateButton,
+  OfficialPluginUpdateNotice
+} from './OfficialPluginSettings'
 import { PluginHostRow, PluginSettingLabel, PluginSlider } from './PluginSettingControls'
 import { PluginTopicRows } from './PluginTopicRows'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
@@ -430,9 +426,16 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
   const topics = entry?.contribution.topics
   const topic = topics?.find(({ id }) => id === topicId)
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  // Local packages have no server, so there is no start to wait for.
+  const hasServer = Boolean(catalogItem?.builtin || catalogItem?.official)
   const isStarting =
     !registry.isEnabled(pluginId) &&
-    (loading || (isEnabled && catalogItem?.runtimeState !== 'faulted' && catalogItem?.runtimeState !== 'disposed'))
+    (loading ||
+      (isEnabled &&
+        hasServer &&
+        !registry.lacksUi(pluginId) &&
+        catalogItem?.runtimeState !== 'faulted' &&
+        catalogItem?.runtimeState !== 'disposed'))
   // An update or a changed permission restarts the plugin. Its dialog and focus must outlive that.
   const onPermissions =
     topicId === permissionsTopic &&
@@ -518,8 +521,8 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
 
   useIpcOn('plugin.state_changed', (summary) => {
     if (summary.id !== pluginId) return
-    setLoading(false)
     if (summary.installState === 'uninstalled') {
+      setLoading(false)
       catalogRequest.current = undefined
       setCatalogItem(null)
       syncCachedPlugin(pluginId, null)
@@ -713,6 +716,18 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
     </section>
   ) : null
 
+  const hostAccess = catalogItem?.official && (
+    <OfficialPluginPermissionsSection
+      key={`permissions-${pluginId}`}
+      pluginId={pluginId}
+      version={catalogItem.version}
+      official={catalogItem.official}
+      reload={reloadCatalogItem}
+      defaultOpen={onPermissions}
+      className={detailGroupClassName}
+    />
+  )
+
   const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
   if (isExternalPackage && catalogItem && display) {
     if (display.capabilities && display.capabilities.length > 0) {
@@ -769,7 +784,7 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
       ) : (
         <div className="px-4">
           <div className="mb-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <div className="flex min-w-40 flex-1 items-start gap-2.5">
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -815,6 +830,16 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
             </div>
 
             <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2">
+              {catalogItem?.official && (
+                <OfficialPluginUpdateButton
+                  key={pluginId}
+                  pluginId={pluginId}
+                  displayName={title}
+                  official={catalogItem.official}
+                  disabled={isBusy}
+                  reload={reloadCatalogItem}
+                />
+              )}
               {hasContent && (
                 <Switch
                   size="sm"
@@ -870,26 +895,72 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
       {notFound ? (
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
-        <div className={onPermissions ? 'pt-6' : undefined}>
-          {catalogItem?.runtimeState === 'faulted' && catalogItem.lastError && (
-            <div className="mt-6 flex items-start gap-2.5 px-4 text-xs text-error">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <div className="min-w-0 break-all">{catalogItem.lastError}</div>
-            </div>
-          )}
-
-          {showsPackage && catalogItem?.official && (
-            <OfficialPluginSettings
-              key={pluginId}
+        <div>
+          {onPluginPage && catalogItem?.official ? (
+            <OfficialPluginUpdateNotice
+              key={`update-${pluginId}`}
               pluginId={pluginId}
-              displayName={title}
               version={catalogItem.version}
               official={catalogItem.official}
               faulted={catalogItem.runtimeState === 'faulted'}
+              lastError={catalogItem.lastError}
               reload={reloadCatalogItem}
             />
+          ) : (
+            onPluginPage &&
+            catalogItem?.runtimeState === 'faulted' &&
+            catalogItem.lastError && (
+              <div className="mt-4 px-4">
+                <Alert type="error" showIcon description={<span className="break-all">{catalogItem.lastError}</span>} />
+              </div>
+            )
           )}
+
+          {onPermissions && hostAccess}
+
           {onPluginPage && componentPlacement === 'top' && customCard}
+
+          {TopicPanel && (
+            <div className="px-4 pt-6">
+              <ErrorBoundary>
+                <PluginScopeProvider pluginId={pluginId}>
+                  <TopicPanel pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
+                </PluginScopeProvider>
+              </ErrorBoundary>
+            </div>
+          )}
+
+          {settings &&
+            schemaSections.map((section) => (
+              <SettingGroup key={section.sectionKey || '__default'} variant="plain" className={detailGroupClassName}>
+                {section.sectionKey && (
+                  <>
+                    <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </>
+                )}
+                {section.fields.map((field, index) => (
+                  <div key={'key' in field ? `field:${field.key}` : `host:${index}`}>
+                    {'key' in field ? (
+                      <PluginSchemaFieldRow
+                        pluginId={pluginId}
+                        field={field}
+                        value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                        generation={settings.generation}
+                        disabled={!settingsReady}
+                        onEdit={handleSettingEdit}
+                        onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
+                      />
+                    ) : (
+                      <PluginHostRow pluginId={pluginId} entry={field} />
+                    )}
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                ))}
+              </SettingGroup>
+            ))}
+
+          {onPluginPage && componentPlacement === 'bottom' && customCard}
 
           {onPluginPage && display?.starterPrompts && display.starterPrompts.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
@@ -1085,6 +1156,8 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
             </SettingGroup>
           )}
 
+          {!topics && !onPermissions && hostAccess}
+
           {showsPackage && infoRows.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.informationSection')}</SettingTitle>
@@ -1111,48 +1184,6 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
               ))}
             </SettingGroup>
           )}
-
-          {TopicPanel && (
-            <div className="px-4 pt-6">
-              <ErrorBoundary>
-                <PluginScopeProvider pluginId={pluginId}>
-                  <TopicPanel pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
-                </PluginScopeProvider>
-              </ErrorBoundary>
-            </div>
-          )}
-
-          {settings &&
-            schemaSections.map((section) => (
-              <SettingGroup key={section.sectionKey || '__default'} variant="plain" className={detailGroupClassName}>
-                {section.sectionKey && (
-                  <>
-                    <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </>
-                )}
-                {section.fields.map((field, index) => (
-                  <div key={'key' in field ? field.key : index}>
-                    {'key' in field ? (
-                      <PluginSchemaFieldRow
-                        pluginId={pluginId}
-                        field={field}
-                        value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
-                        generation={settings.generation}
-                        disabled={!settingsReady}
-                        onEdit={handleSettingEdit}
-                        onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
-                      />
-                    ) : (
-                      <PluginHostRow pluginId={pluginId} entry={field} />
-                    )}
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </div>
-                ))}
-              </SettingGroup>
-            ))}
-
-          {onPluginPage && componentPlacement === 'bottom' && customCard}
 
           {entry && topics && onPluginPage && (
             <PluginTopicRows

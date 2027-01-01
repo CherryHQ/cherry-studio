@@ -1,6 +1,8 @@
+import type { TFunction } from 'i18next'
 import { describe, expect, it } from 'vitest'
 
-import { buildMarketplaceTemplates } from '../marketplaceTemplateCatalog'
+import cherryAssistant from '../../../../../resources/builtin-agents/cherry-assistant/agent.json'
+import { buildCherryAssistantEntry, buildMarketplaceTemplates } from '../marketplaceTemplateCatalog'
 
 const original = {
   id: 'writer',
@@ -43,4 +45,9 @@ describe('merged marketplace templates', () => {
       groups: ['写作']
     })
   })
+})
+
+it('shows Cherry Assistant with the avatar a newly created one gets', () => {
+  const entry = buildCherryAssistantEntry(((key: string) => key) as TFunction)
+  expect(entry.avatar).toBe(cherryAssistant.configuration.avatar)
 })
