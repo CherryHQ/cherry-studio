@@ -100,7 +100,7 @@ Leave out a section that nothing was said about. "end" is always the last line.`
 ${textRules(language)}${
       sections.includes('tasks')
         ? `
-- "owner" is the speaker who takes the task on, or the name of the person as it was said. Leave it out if that is not clear.
+- "owner" is the speaker who says that they do it, or who agrees when they are asked. If somebody else is named for it, it is that name as it was said. The sentence that says so has to be among the sources. Leave "owner" out if nobody says whose task it is. Never guess, and do not put a guess into "text".
 - "due" is the date of the task, and "dueQuote" the exact words from the sentence that say it. Leave both out if no date was said.`
         : ''
     }`,

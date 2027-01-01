@@ -14,8 +14,8 @@ export interface Sentence {
   readonly text: string
   /** Original and translation, where they exist. */
   readonly said: readonly string[]
-  /** Whether number words and weekdays can be read in one of them. */
-  readonly readable: boolean
+  /** Those of `said` whose words for numbers, days and people are known here. */
+  readonly understood: readonly string[]
   readonly speaker?: MeetingSpeaker
 }
 
@@ -64,9 +64,10 @@ export function prepareMeeting({ segments, gaps }: MinutesTranscript): Meeting {
       source: { segmentId: segment.id, revision: segment.revision },
       text: original || translation,
       said: [original, translation].filter(Boolean),
-      readable:
-        (original !== '' && canReadValues(segment.source.lang)) ||
-        (translation !== '' && canReadValues(segment.translation.lang)),
+      understood: [
+        ...(original && canReadValues(segment.source.lang) ? [original] : []),
+        ...(translation && canReadValues(segment.translation.lang) ? [translation] : [])
+      ],
       speaker: segment.speaker && speakers.get(segment.speaker.id)
     })),
     speakers: [...speakers.values()],
