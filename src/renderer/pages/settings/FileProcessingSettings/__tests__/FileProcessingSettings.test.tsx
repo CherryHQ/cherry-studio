@@ -274,6 +274,9 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 describe('processing settings pages', () => {
   let loggerErrorSpy: ReturnType<typeof vi.spyOn>
   let loggerWarnSpy: ReturnType<typeof vi.spyOn>
+  // The double applies edits one after another: a read-modify-write that interleaves would lose a
+  // write of its own, which would make an absence assertion pass for the wrong reason.
+  let editQueue: Promise<unknown> = Promise.resolve()
 
   beforeEach(() => {
     MockCacheUtils.resetMocks()
@@ -293,6 +296,7 @@ describe('processing settings pages', () => {
     loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
     loggerWarnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
     ipcRequestMock.mockReset()
+    editQueue = Promise.resolve()
     // Stands in for main: the processor-option route applies each edit to the persisted map.
     ipcRequestMock.mockImplementation(async (route: string, input?: Record<string, any>) => {
       if (route === 'file_processing.list_available_processors') {
@@ -311,33 +315,39 @@ describe('processing settings pages', () => {
         }
       }
       if (route === 'file_processing.edit_processor_option') {
-        const key = 'feature.file_processing.overrides'
-        const current = ((await mockPreferenceService.get(key)) ?? {}) as Record<string, any>
-        const { processorId, edit } = input as { processorId: string; edit: Record<string, any> }
-        const override = current[processorId] ?? {}
-        let next: Record<string, any>
-        if (edit.type === 'apiKeys') {
-          next = { ...override, apiKeys: edit.apiKeys }
-        } else if (edit.type === 'langs') {
-          next = { ...override, options: { ...override.options, langs: edit.langs } }
-        } else if (edit.type === 'clearCapabilityField') {
-          const capability = { ...override.capabilities?.[edit.feature] }
-          delete capability[edit.field]
-          next = { ...override, capabilities: { ...override.capabilities, [edit.feature]: capability } }
-        } else {
-          next = {
-            ...override,
-            capabilities: {
-              ...override.capabilities,
-              [edit.feature]: { ...override.capabilities?.[edit.feature], [edit.field]: edit.value }
-            }
-          }
-        }
-        await mockPreferenceService.set(key, { ...current, [processorId]: next })
-        return undefined
+        const applied = editQueue.then(() => applyProcessorEdit(input as Record<string, any>))
+        editQueue = applied.catch(() => {})
+        return applied
       }
       return undefined
     })
+
+    const applyProcessorEdit = async (input: Record<string, any>) => {
+      const key = 'feature.file_processing.overrides'
+      const current = ((await mockPreferenceService.get(key)) ?? {}) as Record<string, any>
+      const { processorId, edit } = input
+      const override = current[processorId] ?? {}
+      let next: Record<string, any>
+      if (edit.type === 'apiKeys') {
+        next = { ...override, apiKeys: edit.apiKeys }
+      } else if (edit.type === 'langs') {
+        next = { ...override, options: { ...override.options, langs: edit.langs } }
+      } else if (edit.type === 'clearCapabilityField') {
+        const capability = { ...override.capabilities?.[edit.feature] }
+        delete capability[edit.field]
+        next = { ...override, capabilities: { ...override.capabilities, [edit.feature]: capability } }
+      } else {
+        next = {
+          ...override,
+          capabilities: {
+            ...override.capabilities,
+            [edit.feature]: { ...override.capabilities?.[edit.feature], [edit.field]: edit.value }
+          }
+        }
+      }
+      await mockPreferenceService.set(key, { ...current, [processorId]: next })
+      return { ...current, [processorId]: next }
+    }
   })
 
   afterEach(() => {
@@ -391,8 +401,9 @@ describe('processing settings pages', () => {
       })
     )
     expect(Object.keys(await persistedOverrides())).toEqual(['minicpm'])
-    // The untouched model is the preset's own value, so it is not stored as an override.
-    expect((await persistedOverrides()).minicpm?.capabilities?.image_to_text).not.toHaveProperty('modelId')
+    // Whether the untouched preset model is stored is main's decision, not this double's: the
+    // preset-equality pruning is asserted against the real service in
+    // PreferenceService.fileProcessingOverrides.test.ts.
     fireEvent.change(model, { target: { value: '  my-ocr  ' } })
     fireEvent.blur(model)
     await waitFor(async () =>
