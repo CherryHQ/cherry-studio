@@ -692,7 +692,11 @@ async function runGit(
   gitEnv?: Record<string, string | undefined>
 ): Promise<string> {
   const env = await getShellEnv()
-  return executeCommand(gitCommand, args, {
+  // Anonymous installs must reach the repository the user pasted and nothing else: following a
+  // redirect would install content from a different repository while keeping the pasted URL as
+  // the install identity.
+  const guardedArgs = ['-c', 'http.followRedirects=false', ...args]
+  return executeCommand(gitCommand, guardedArgs, {
     capture: true,
     maxOutputBytes: MAX_GIT_OUTPUT_BYTES,
     timeout: GIT_COMMAND_TIMEOUT_MS,
