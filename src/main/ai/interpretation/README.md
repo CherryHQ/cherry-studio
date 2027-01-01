@@ -124,7 +124,27 @@ counters moving so lost audio is reported as an `audio-lost` gap.
 
 ## React in the main process
 
-`onStateChanged` fires with every state that windows receive. It carries no captions.
+`onStateChanged` fires with every state that windows receive. It carries no captions. `onSessionEvent` fires with everything that
+windows receive, captions included.
+
+## Read translations aloud
+
+`SpokenTranslationService` reads finished translations while `feature.interpretation.spoken.enabled` is on. The
+[spoken translation Spec](../../../../.agents/notes/proposed/feature/2026-12-31-spoken-translation.md) owns the rules.
+
+| File in `spokenTranslation/` | Does |
+| --- | --- |
+| `ReadingQueue.ts` | Orders the sentences that wait, speeds up, and skips to the newest |
+| `spokenVoices.ts` | Finds the chosen voice or that of the system, and never replaces a missing one |
+| `SpokenTranslationService.ts` | Follows the session, makes the sound of one sentence at a time, and gives it to the window |
+
+- It follows the session through `onSessionEvent` and never changes it. An engine needs to do nothing for it, except
+  to mark speech that was not translated by the same `lang` on both sides.
+- The caption window plays. It sends `spoken.report` with its output device when it is ready and after every change,
+  and with `ended` or `failed` after each reading. `spoken.requested` carries a WAV file, or null for silence at once.
+- `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
+  the captions, and `toMs` is absent while it may still be heard.
+- An engine that returns speech itself would supply its sound where `synthesize` does now. Everything after that stays.
 
 ## Add an engine
 

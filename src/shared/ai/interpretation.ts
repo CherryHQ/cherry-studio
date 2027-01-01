@@ -173,6 +173,35 @@ export type InterpretationCaptureEvent =
   | { readonly type: 'opened'; readonly device: string }
   | { readonly type: 'default-changed' | 'unavailable' | 'denied' }
 
+/** One translation that is read aloud, in session time. */
+export interface SpokenReading {
+  readonly sessionId: string
+  readonly segmentId: string
+  /** Just before the sound begins. */
+  readonly fromMs: number
+  /** When its echo is over. Absent while it is being read. */
+  readonly toMs?: number
+}
+
+/** Why translations are not read aloud at the moment. */
+export type SpokenTranslationProblem =
+  | { readonly reason: 'voice-unavailable' | 'voice-failed'; readonly language: string }
+  /** `output-unavailable` means that the chosen device is missing, `not-played` that the window gave no sound. */
+  | { readonly reason: 'output-unavailable' | 'not-played' }
+
+export interface SpokenTranslationState {
+  /** The latest one of the current session or of the one that ended last. */
+  readonly reading?: SpokenReading
+  readonly problem?: SpokenTranslationProblem
+}
+
+/** What the caption window has to play now. A new one replaces the one before it. */
+export interface SpokenReadingRequest {
+  readonly readingId: string
+  /** A complete WAV file. */
+  readonly audio: Uint8Array
+}
+
 /** In the pixels of the desktop, which all displays share. */
 export interface ScreenRect {
   readonly x: number
