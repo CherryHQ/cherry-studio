@@ -2,17 +2,8 @@ import { ArrowLeftRight } from 'lucide-react'
 import { type FC, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  HelpTooltip,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-  Tooltip
-} from '@cherrystudio/ui'
+import { Button, HelpTooltip, Switch, Tooltip } from '@cherrystudio/ui'
+import { LanguageMenu } from '@renderer/components/interpretation/LanguageMenu'
 import { cn } from '@renderer/utils/style'
 
 import {
@@ -45,14 +36,22 @@ export const CaptionLanguagePanel: FC<CaptionLanguagePanelProps> = ({ languages,
   const swapLabel = t('common.swap')
 
   const field = (side: LanguageSide, label: string) => (
-    <LanguageField
-      label={label}
-      value={pair[side]}
-      options={languagesOn(side, supported, pair)}
-      nameOf={languages.nameOf}
-      busy={busy}
-      onChange={(language) => change(chooseLanguage(supported, pair, side, language))}
-    />
+    <div className="min-w-0 flex-1">
+      {/* The button below says it too. */}
+      <p aria-hidden="true" className="mb-1 truncate text-muted-foreground">
+        {label}
+      </p>
+      <LanguageMenu
+        label={label}
+        languages={languagesOn(side, supported, pair)}
+        value={pair[side]}
+        size="sm"
+        className="h-8 w-full"
+        // The list below the search field shrinks to what the window has room for.
+        menuClassName={cn('flex max-h-52 flex-col', STILL)}
+        onChange={(language) => change(chooseLanguage(supported, pair, side, language))}
+      />
+    </div>
   )
 
   return (
@@ -104,38 +103,6 @@ export const CaptionLanguagePanel: FC<CaptionLanguagePanelProps> = ({ languages,
           onCheckedChange={(bothWays) => change({ ...pair, bothWays })}
         />
       </div>
-    </div>
-  )
-}
-
-interface LanguageFieldProps {
-  readonly label: string
-  readonly value: string
-  readonly options: readonly string[]
-  readonly nameOf: (language: string) => string
-  readonly busy: boolean
-  readonly onChange: (language: string) => void
-}
-
-const LanguageField: FC<LanguageFieldProps> = ({ label, value, options, nameOf, busy, onChange }) => {
-  const labelId = useId()
-  return (
-    <div className="min-w-0 flex-1">
-      <p id={labelId} className="mb-1 truncate text-muted-foreground">
-        {label}
-      </p>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger size="sm" className="w-full" aria-labelledby={labelId}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent className={cn('max-h-52', STILL)}>
-          {options.map((option) => (
-            <SelectItem key={option} value={option} disabled={busy}>
-              {nameOf(option)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
     </div>
   )
 }

@@ -10,6 +10,11 @@ export const ERROR_KEYS = {
   model_installing: 'interpretation.error.model_installing',
   insufficient_memory: 'interpretation.error.insufficient_memory',
   key_required: 'interpretation.error.key_required',
+  key_invalid: 'interpretation.error.key_invalid',
+  no_credit: 'interpretation.error.no_credit',
+  access_denied: 'interpretation.error.access_denied',
+  rate_limited: 'interpretation.error.rate_limited',
+  provider_unsupported: 'interpretation.error.provider_unsupported',
   unsupported: 'interpretation.error.unsupported',
   language_unsupported: 'interpretation.error.language_unsupported',
   connection_lost: 'interpretation.error.connection_lost',
@@ -21,7 +26,11 @@ export const ERROR_KEYS = {
 } as const satisfies Record<InterpretationErrorReason, string>
 
 /** What someone can put right in the settings of the provider. */
-export const PROVIDER_REASONS: ReadonlySet<InterpretationErrorReason> = new Set(['key_required'])
+export const PROVIDER_REASONS: ReadonlySet<InterpretationErrorReason> = new Set([
+  'key_required',
+  'key_invalid',
+  'provider_unsupported'
+])
 
 /** Why the main process refused a command. */
 export function refusalReason(error: unknown): InterpretationErrorReason {

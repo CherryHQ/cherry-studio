@@ -2,11 +2,12 @@ import { Download, LoaderCircle, RotateCw, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
-import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
+import { ERROR_KEYS, PROVIDER_REASONS } from '@renderer/components/interpretation/captionErrors'
 import { formatFileSize } from '@renderer/utils/file'
 import type { InterpretationModelChoice } from '@shared/ai/interpretation'
 
 import { useProblemText } from './problemText'
+import { ProviderSettingsButton } from './ProviderSettingsButton'
 import { SystemSettingsButton } from './SystemSettingsButton'
 import type { InterpreterSession, InterpreterSetup } from './useInterpreterSetup'
 import { useModelInstallation } from './useModelInstallation'
@@ -34,6 +35,9 @@ export function ProblemNotice(props: Props) {
   // What stands in the way now matters more than what happened before.
   const reason = session.refusal ?? (problem ? undefined : session.failure)
   const installing = !reason && problem === 'model_installing'
+  const engine = reason && !session.refusal ? session.failedEngine : setup.engine
+  const providerId = engine?.kind === 'cloud' ? engine.providerId : undefined
+  const isProviderProblem = [...PROVIDER_REASONS].some((known) => known === (reason ?? problem))
   const Icon = installing ? LoaderCircle : TriangleAlert
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
@@ -51,6 +55,7 @@ export function ProblemNotice(props: Props) {
       {(problem === 'model_required' || problem === 'model_installing') && <ModelInstall models={setup.models} />}
       {reason === 'microphone_permission' && <SystemSettingsButton source="microphone" />}
       {reason === 'system_sound_permission' && <SystemSettingsButton source="system" />}
+      {providerId && isProviderProblem && <ProviderSettingsButton providerId={providerId} />}
     </div>
   )
 }

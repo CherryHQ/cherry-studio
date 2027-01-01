@@ -39,7 +39,8 @@ A `switching` state means the direction is changing. The session, its captions a
 `directions` already holds the new ones. The next state is what the session returns to.
 
 `state.engine` names the engine and, when its `kind` is `cloud`, the `service` that receives the audio. Always
-show which one it is.
+show which one it is. `providerId` leads to the settings with the key: offer them for the reasons `key_required`,
+`key_invalid` and `provider_unsupported`.
 
 The snapshot and every `state` event carry a `clock`. While `clock.running`, count on from `elapsedMs` with your
 own timer, starting when you received it. Do not add up the time between events: pauses are already left out.
@@ -235,6 +236,30 @@ a model, a service or a pair of languages.
 - A new model needs an entry in the shared model facts, not a branch here. `ai.interpretation.engine.list_models`
   then offers it, with the reasons if it does not fit. `local_model.*` installs it and reports its progress.
 - Neither a missing model nor a failure may lead to another model or to a cloud service.
+
+## Cloud engines
+
+`cloudEngine/` interprets with a service that recognises and translates on its own. The
+[cloud engine Spec](../../../../.agents/notes/proposed/feature/2026-12-31-cloud-interpretation-engine.md) explains why.
+
+| File | Does |
+| --- | --- |
+| `cloudLink.ts` | What a connection to any service has to report |
+| `CloudLane.ts` | Keeps one target language going: holds sound, connects again, accounts for what was lost |
+| `UtteranceRouter.ts`, `scriptLanguage.ts` | With two directions, decide which lane shows an utterance |
+| `SegmentWriter.ts` | Turns utterances into segments |
+| `CloudStretch.ts` | The lanes between two pauses or changes of direction, and one gap for what they all missed |
+| `CloudEngineRun.ts` | Begins and ends stretches |
+| `qwen/` | The protocol of Qwen LiveTranslate, its errors, and the two engines |
+
+- Another service needs an `OpenLink` and an engine that reads its address and key. Nothing above `qwen/` may know a
+  protocol. A link reports that it ended and leaves connecting again to its lane.
+- An engine reads address and key from `ProviderService` when a session starts, and accepts only addresses that it
+  knows: the name of the receiver has to be right.
+- Log codes, never messages. A service may repeat the key or what was said.
+- Sound that no connection took is either sent to the next one or reported. Do not drop it silently.
+- Tests speak to `__tests__/qwenStandIn.ts`, which follows the documented protocol. What the real service does
+  differently belongs there first.
 
 ## Scripted engines
 

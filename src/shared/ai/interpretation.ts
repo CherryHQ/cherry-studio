@@ -28,8 +28,17 @@ export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly demo?: 'conversation' | 'failure'
 }
 
-/** `installing` means that waiting is enough; `needs-download` that something still has to be installed. */
-export type InterpretationEngineStatus = 'ready' | 'needs-download' | 'installing' | 'needs-key' | 'unsupported'
+/**
+ * `installing` means that waiting is enough; `needs-download` that something still has to be installed.
+ * `unsupported-provider` means that the address in the provider's settings does not offer interpretation.
+ */
+export type InterpretationEngineStatus =
+  | 'ready'
+  | 'needs-download'
+  | 'installing'
+  | 'needs-key'
+  | 'unsupported-provider'
+  | 'unsupported'
 
 export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly languages: readonly InterpretationDirection[]
@@ -41,6 +50,8 @@ export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly hotwords: boolean
   /** Labels segments with a speaker. */
   readonly speakers: boolean
+  /** Where a paid service publishes its prices. */
+  readonly pricingUrl?: string
   readonly status: InterpretationEngineStatus
 }
 
