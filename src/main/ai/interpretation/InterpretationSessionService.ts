@@ -38,6 +38,7 @@ import type { InputFor } from '@shared/ipc/types'
 import { chosenEngine, directionsOf } from '@shared/utils/interpretationSetup'
 
 import { CaptionTranscript } from './CaptionTranscript'
+import { qwenEngines } from './cloudEngine/qwen/qwenEngines'
 import type { InterpretationEngine, InterpretationEngineEvent, InterpretationEngineRun } from './engineTypes'
 import { interpretationErrorReason, InterpretationRuntimeError } from './InterpretationRuntimeError'
 import { localEngine } from './localEngine/localEngine'
@@ -52,6 +53,7 @@ const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, In
   'needs-download': 'model_required',
   installing: 'model_installing',
   'needs-key': 'key_required',
+  'unsupported-provider': 'provider_unsupported',
   unsupported: 'unsupported'
 }
 
@@ -134,7 +136,7 @@ export class InterpretationSessionService extends BaseService {
     const power = application.get('PowerService')
     this.registerDisposable(power.onSuspend(() => this.handlePowerInterruption('system-sleep')))
     this.registerDisposable(power.onLockScreen(() => this.handlePowerInterruption('screen-locked')))
-    this.registerDisposable(this.registerEngine(localEngine))
+    for (const engine of [localEngine, ...qwenEngines]) this.registerDisposable(this.registerEngine(engine))
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
         if (enabled) return
@@ -403,9 +405,9 @@ export class InterpretationSessionService extends BaseService {
     if (!supported) throw new InterpretationRuntimeError('language_unsupported')
     const { name, demo } = info
     const identity = { id: engine.id, name, ...(demo && { demo }) }
-    return info.kind === 'cloud'
-      ? { ...identity, kind: info.kind, service: info.service }
-      : { ...identity, kind: info.kind }
+    if (info.kind === 'local') return { ...identity, kind: info.kind }
+    const { kind, service, providerId } = info
+    return { ...identity, kind, service, ...(providerId && { providerId }) }
   }
 
   private async launch(session: Session): Promise<void> {
