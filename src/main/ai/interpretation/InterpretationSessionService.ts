@@ -51,6 +51,7 @@ const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, In
   unsupported: 'unsupported'
 }
 
+type EngineCommand = (controls: InterpretationEngineRun) => Promise<void>
 /** One start of the engine. Changing the direction may replace it within the same session. */
 type Run = {
   readonly index: number
@@ -440,13 +441,20 @@ export class InterpretationSessionService extends BaseService {
     })
   }
 
-  private command(session: Session, work: (controls: InterpretationEngineRun) => Promise<void>): Promise<void> {
+  private command(session: Session, work: EngineCommand): Promise<void> {
     const { run } = session
-    session.commands = session.commands.then(() => work(run.controls!))
+    session.commands = this.afterCommands(session, work)
     session.commands.catch((error: unknown) => {
       if (session.run === run) this.fail(session, error)
     })
     return session.commands
+  }
+
+  /** A run may be aborted while an earlier command is still pending; it gets no further ones then. */
+  private async afterCommands(session: Session, work: EngineCommand): Promise<void> {
+    const { run } = session
+    await session.commands
+    if (!run.controller.signal.aborted) await work(run.controls!)
   }
 
   private async drain(session: Session): Promise<InterpretationSessionState> {
@@ -460,7 +468,7 @@ export class InterpretationSessionService extends BaseService {
   private finish(session: Session): Promise<void> {
     const { run } = session
     const settle = async () => {
-      const finished = await inTime(session.commands.then(() => run.controls!.stop())).catch(() => false)
+      const finished = await inTime(this.afterCommands(session, (controls) => controls.stop())).catch(() => false)
       if (!finished) {
         logger.warn('Interpretation engine did not finish its last segment', {
           sessionId: session.id,
