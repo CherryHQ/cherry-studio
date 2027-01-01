@@ -38,7 +38,7 @@ For example, Lin ends her first meeting. Nothing is stored yet. The closing card
 | Consent | A preference | Written by the closing card and by the transcript page |
 | What a transcript looks like as SRT, Markdown or plain text | Plain functions in the renderer, beside those that copy it today | The export and the notes use the same ones |
 | The list, exporting and saving to notes | The transcript page of the plugin | Uses the existing `file.save_text` and `exportContentToNotes` |
-| Minutes | Their own service | Read a kept transcript by its ID and never change it |
+| Minutes | Their own service | Read a kept transcript by its ID and never change it. They lie in its folder, and a file of theirs is only written while that folder exists |
 
 ## Invariants
 
@@ -46,10 +46,11 @@ For example, Lin ends her first meeting. Nothing is stored yet. The closing card
 2. Only text is kept, never sound.
 3. A kept transcript is not in `Data`, the database, a preference, the page storage or a log. It leaves the computer only when someone saves, exports or copies it, or agrees to have minutes written by a cloud model.
 4. Only a person deletes a transcript. Neither its age nor the number of transcripts does.
-5. Deleting removes it from the disk, from memory and from every window. Notes and exported files stay, and the question before deleting says so.
+5. Deleting removes it from the disk with everything that was made from it and lies beside it, from memory and from every window. Notes and exported files stay, and the question before deleting says so.
 6. A file is either complete or absent. Until the new one is written, the old one stays.
 7. Every sentence keeps its ID, revision, times, both texts and speaker. What refers to a sentence today still finds it tomorrow.
 8. A session that is still active can be neither deleted nor listed.
+9. Whoever made something from a transcript learns when its text is gone for good.
 
 ## Lifecycle, failure, and recovery
 
@@ -67,12 +68,13 @@ For example, Lin ends her first meeting. Nothing is stored yet. The closing card
 | The consent is withdrawn during a session | The file of this session is removed. Transcripts from before stay, and the page offers to delete them | Agree again before the session ends |
 | The plugin is switched off | A running session ends and is kept like any other. The text in memory is deleted. Kept transcripts stay, but cannot be seen | Switch it on again, or delete them before |
 | A file cannot be read | The others are listed. This one is shown as unreadable and can be deleted | Delete it |
+| A transcript is deleted while minutes are written from it | The event names its session. The request stops, and its folder is gone, so nothing can be written there | None needed |
 | A backup is restored on another computer | The list is empty there | Export what is needed elsewhere, or save it to the notes |
 
 ## Falsifiable assumptions and revisit conditions
 
 - **One question is enough.** It covers all later sessions, and every kept one is in the list. Revisit if people are surprised to find old meetings there.
-- **One file for each session is enough.** Two hours are about one megabyte, and the list only reads the first line of each file. Revisit with an index when searching through all transcripts is needed.
+- **One transcript file for each session is enough.** Two hours are about one megabyte, and the list only reads the first line of each file. Revisit with an index when searching through all transcripts is needed.
 - **A minute is an acceptable loss after a crash.** Revisit if sessions crash in practice.
 - **Transcripts need no encryption of their own.** Chats and notes have none either, and the files can be read only by the user's account. Revisit together with those.
 
@@ -84,14 +86,16 @@ For example, Lin ends her first meeting. Nothing is stored yet. The closing card
 - **Save every session to the notes automatically.** It would save one click for each meeting, but make a second copy of all of them. It can follow as a setting.
 - **Delete transcripts after some weeks.** People would lose meetings they still need, or have to remember a date.
 - **Delete kept transcripts when the plugin is switched off.** A switch that can be turned back would destroy months of meetings. People who want them gone delete them in the list.
+- **One file for each session, without a folder.** It is simpler today. But minutes would then need a place of their own, and every deletion would have to find them there. Adding folders later would move people's files.
+- **Let the `cleared` event announce deleted text.** It goes only to windows, and it does not come when the next session replaces the text. It also says nothing about kept transcripts.
 - **Store from the caption window.** It is gone as soon as someone closes it, and that is how many meetings end.
 
 ## Proposal
 
-1. `InterpretationTranscriptService` keeps transcripts in `~/.cherrystudio/live-interpreter/transcripts`, one file for each session, named by its ID. The first line has the version of the format, start, duration, engine, directions, and the numbers of sentences and gaps. Each further line is one sentence or one gap.
+1. `InterpretationTranscriptService` keeps transcripts in `~/.cherrystudio/live-interpreter/transcripts`. Each session has a folder named by its ID, with the transcript in `transcript.jsonl`. What is made from it later, like minutes, lies beside it. The first line of the transcript has the version of the format, start, duration, engine, directions, and the numbers of sentences and gaps. Each further line is one sentence or one gap.
 2. After the person has agreed, it writes the file when a session ends, and at most once a minute while one runs. Without a finished sentence there is no file.
 3. While the question is open, the closing card asks it in one sentence, says that the text stays on this computer until someone deletes it, and offers "Keep" and "Don't keep".
-4. The transcript page has the same choice as a switch. Below it is the list of kept transcripts with date, duration, languages and number of sentences. Each opens in the view that the last session has today, with buttons to copy, export, save to notes and delete. One button deletes all after a question.
+4. The transcript page has the same choice as a switch. Its text says that kept transcripts stay when the plugin is switched off. A tooltip says that no backup of Cherry Studio contains them, so they do not move to another computer with one. Below it is the list of kept transcripts with date, duration, languages and number of sentences. Each opens in the view that the last session has today, with buttons to copy, export, save to notes and delete. One button deletes all after a question.
 5. Export offers SRT, Markdown and plain text, each with both languages, the translation or the original.
 6. "Save to notes" makes a note from the Markdown, named by the start of the session. Beside it stands that notes may be synchronized or part of a backup.
 
@@ -107,14 +111,30 @@ Two calls are the contract for every consumer, in the main process and in window
 
 | Main process | Route | Returns |
 | --- | --- | --- |
-| `InterpretationTranscriptService.list()` | `ai.interpretation.transcript.list` | The heads of all kept transcripts, latest first: ID, start, duration, engine, directions, and the numbers of sentences and gaps |
+| `InterpretationTranscriptService.list()` | `ai.interpretation.transcript.list` | The heads of all kept transcripts of sessions that have ended, latest first: ID, start, duration, engine, directions, and the numbers of sentences and gaps. Of an unreadable one only the ID |
 | `InterpretationTranscriptService.read(id)` | `ai.interpretation.transcript.read` | One head with all `CaptionSegment` and `InterpretationGap` values, unchanged and in the order of the session |
+
+`read` fails with `transcript_not_found` when there is no kept transcript with this ID, and with `transcript_unreadable` when there is one that is damaged or has a newer format. The text of a session that is not kept comes from `InterpretationSessionService.getSnapshot()`, as today.
 
 So a consumer gets, for every sentence, an ID and a session ID that never change, the revision, the times, the original and the translation with their languages, and the speaker with how certain the match is. It refers to a sentence by both IDs and remembers the revision it has read. When a person corrects a sentence one day, its revision increases, and what was made from the old one can be marked.
 
+### Learning that text is gone
+
+`InterpretationTranscriptService.onDeleted` gives the IDs of sessions whose text is gone for good, neither on the disk nor in memory. It fires once for each session, after the text is gone:
+
+| What happens | The session was kept | It was not kept |
+| --- | --- | --- |
+| Someone deletes it, or all of them | Named | Named |
+| The next session starts | Not named, because it can still be read | Named |
+| The plugin is switched off | Not named | Named |
+
+So one event covers minutes on the disk and minutes in memory. Requests for a named session stop, and minutes in memory are dropped. Minutes on the disk went with the folder. For this, `InterpretationSessionService` tells the transcript service when it drops a text, also when the next session replaces it. Its `cleared` event stays as it is, for windows.
+
+`InterpretationTranscriptService.directoryOf(id)` gives the folder of a kept transcript. Whoever writes there does not create it.
+
 `ai.interpretation.transcript.delete` and `delete_all` remove transcripts, and `ai.interpretation.transcript.changed` tells every window that the list is different. `delete` also clears the session in memory if it is the same one, and so replaces `ai.interpretation.session.clear_transcript` for windows.
 
-Recordings, minutes, correcting text, renaming speakers, searching through all transcripts, and choosing the folder or the content of notes stay out of this change.
+Recordings, writing minutes, correcting text, renaming speakers, searching through all transcripts, and choosing the folder or the content of notes stay out of this change.
 
 ## Compatibility and migration
 
@@ -129,12 +149,14 @@ Nothing was stored before, so nothing is migrated. A file with a newer version o
 - AC5 — Starting another session, closing the caption window and switching the plugin off leave kept transcripts unchanged. Withdrawing the consent during a session removes only the file of this session. (verification: unit)
 - AC6 — Writing that fails in the middle leaves the previous file intact, and the closing card gives the reason. Whenever the text is not kept, the card says that starting again deletes it. (verification: unit, renderer)
 - AC7 — Deleting a transcript removes it from the disk, the list, the snapshot and every open window. The running session cannot be deleted. (verification: unit, renderer)
-- AC8 — An unreadable file does not hide the others and can be deleted. (verification: unit, renderer)
-- AC9 — The list shows the latest transcript first, and each can be opened, copied, exported, saved to the notes and deleted. Deleting asks first and says that notes and exported files stay. (verification: renderer)
+- AC8 — An unreadable file does not hide the others and can be deleted. Reading it gives another error than reading a transcript that does not exist. (verification: unit, renderer)
+- AC9 — The list shows the latest transcript first, and each can be opened, copied, exported, saved to the notes and deleted. Deleting asks first and says that notes and exported files stay. The page says that kept transcripts stay when the plugin is switched off, and that backups do not contain them. (verification: renderer)
 - AC10 — The SRT export is valid, in the order of time, without an empty subtitle and with no end before its start. All three formats contain both languages or only the chosen one. (verification: unit)
 - AC11 — A note is written only when someone asks for it, and two notes with the same name do not overwrite each other. (verification: renderer)
 - AC12 — No text of a transcript appears in a log, a preference, the database or a full backup, except through a note. (verification: unit)
 - AC13 — In the running application, a meeting can be opened, exported and saved to the notes after quitting and starting again. (verification: Electron)
+- AC14 — `onDeleted` names each session exactly once when its text is neither kept nor in memory any more: after deleting one or all, and, if it was not kept, after the next start, clearing and switching the plugin off. A kept session that only leaves the memory is not named. (verification: unit)
+- AC15 — Deleting a transcript removes its folder with every file in it, and nothing can be written there afterwards. (verification: unit)
 
 ## Risks
 
