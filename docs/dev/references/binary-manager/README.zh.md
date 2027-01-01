@@ -20,7 +20,7 @@ sources:
 
 - **生命周期与编排（`@ref src/main/services/binaryManager/BinaryManager.ts#BinaryManager`）**：`getToolSnapshots()`、`installByName()`、`addCustomTool()`、`removeTool()`、已安装体积扫描以及隔离 mise 环境（`buildIsolatedEnv()`、`feature.binary.install_settings`）的唯一权威。
 - **固定目录与自定义注册表**：固定工具（`PRESETS_BINARY_TOOLS` 与 Code CLI）定义在代码拥有的 `FIXED_CATALOG` 中，写入**零**条 Preference。用户添加的自定义工具（`CustomToolDefinition`）持久化在 `feature.binary.tools` Preference 中——仅由主进程写入，并在 `onAllReady` 后执行一次性的 `normalizeCustomDefinitions()` 模式清理，绝不触碰文件系统。
-- **领域归属例外**：`LocalAgentInstallService` 负责将 Code CLI 预设安装到用户系统（绝不走 `installByName()`）；本地模型权重与共享推理运行时归属 `LocalModelService`，不属于 `BinaryManager`。内置 `mise` 可执行文件属于内部基础设施，而非面向用户的托管工具。
+- **领域归属例外**：`LocalAgentInstallService` 负责 Code CLI 预设的系统优先安装（绝不走 `installByName()`）；仅当系统 `npm` 缺失、因 `EBADENGINE` 拒绝 npm 类 Code CLI 预设，或升级现有 mise 托管 npm Code CLI 时，允许回退到 `BinaryManager.installManagedNpmCli()`（在 Cherry 隔离的 Node 24 运行时下保持 `NPM_CONFIG_ENGINE_STRICT=true`）。本地模型权重与共享推理运行时归属 `LocalModelService`，不属于 `BinaryManager`。内置 `mise` 可执行文件属于内部基础设施，而非面向用户的托管工具。
 - **会话缓存与 IPC**：`feature.binary.install_states`、`feature.binary.latest_versions` 与 `feature.binary.installed_sizes` 均为主进程拥有的内部缓存。渲染进程操作经由 IpcApi（`src/shared/ipc/schemas/binary.ts`、`src/main/ipc/handlers/binary.ts`）路由，并在收到 `binary.availability_changed` 时刷新。
 
 ## 领域模型
@@ -64,7 +64,7 @@ type ManagedBinaryApplication =
 - **禁止 `state.json` 或启动期对账**：绝不在启动时自动安装二进制文件，也不在 Preference 中持久化本机应用状态。
 - **禁止 `BinaryBackend` 包装层或消费侧自调 mise**：绝不在消费服务中直接调用 `mise`、写入 `feature.binary.tools` 或自扫二进制目录；请调用 `BinaryManager` 与 `application.getPath()`。
 - **禁止隐式转发环境 GitHub 令牌**：`buildIsolatedEnv()` 绝不转发 `GITHUB_TOKEN`/`GH_TOKEN`；仅通过 `feature.binary.install_settings.githubToken` 或 `CHERRY_GITHUB_TOKEN` 显式启用。
-- **禁止影子安装或仅凭 `availability` 触发变更**：绝不将 `LocalAgentInstallService` 路由到 `installByName()`，绝不单凭 `availability` 触发更新/卸载，也绝不在收到强类型 `cleanup_blocked` 前提供 `definitionOnly` 回退。
+- **禁止影子安装或仅凭 `availability` 触发变更**：绝不将 `LocalAgentInstallService` 路由到 `installByName()`（仅当系统 `npm` 缺失、报 `EBADENGINE` 或升级现有 mise 托管 npm Code CLI 时，使用受控的 `installManagedNpmCli()` 回退），绝不单凭 `availability` 触发更新/卸载，也绝不在收到强类型 `cleanup_blocked` 前提供 `definitionOnly` 回退。
 
 ## 文档地图
 

@@ -34,6 +34,9 @@ const state = vi.hoisted(() => ({
   target: '',
   existing: '',
   managed: {} as Record<string, string>,
+  managedVersions: {} as Record<string, string>,
+  managedInstallCalls: [] as Array<{ name: string; targetVersion?: string }>,
+  managedInstallError: undefined as Error | undefined,
   systemPaths: {} as Record<string, string>,
   bundledClaude: undefined as { path: string; version: string } | undefined,
   exit: '0',
@@ -61,6 +64,16 @@ vi.mock('@application', async () => {
         state.existing = ''
         return { status: 'removed' }
       },
+      installManagedNpmCli: async (name: string, targetVersion?: string) => {
+        state.managedInstallCalls.push({ name, targetVersion })
+        if (state.managedInstallError) throw state.managedInstallError
+        const managedPath = path.join(state.root, 'feature.binary.data', 'shims', name)
+        fs.mkdirSync(path.dirname(managedPath), { recursive: true })
+        fs.writeFileSync(managedPath, '#!/usr/bin/env node\nconsole.log("0.4.0-rc.2")\n')
+        fs.chmodSync(managedPath, 0o755)
+        state.managed[name] = managedPath
+        if (targetVersion) state.managedVersions[name] = targetVersion
+      },
       getToolSnapshots: async (names: string[]) =>
         Object.fromEntries(
           names.map((name) => [
@@ -81,7 +94,11 @@ vi.mock('@application', async () => {
                       : fs.existsSync(path.join(state.root, name))
                         ? { source: 'system', path: path.join(state.root, name) }
                         : state.managed[name] || (name === state.name && state.existing)
-                          ? { source: 'mise', path: state.managed[name] || state.existing }
+                          ? {
+                              source: 'mise',
+                              path: state.managed[name] || state.existing,
+                              ...(state.managedVersions[name] ? { version: state.managedVersions[name] } : {})
+                            }
                           : { source: 'none' }
             }
           ])
@@ -185,6 +202,9 @@ describe('local agent system installation', () => {
     state.target = state.root
     state.existing = ''
     state.managed = {}
+    state.managedVersions = {}
+    state.managedInstallCalls = []
+    state.managedInstallError = undefined
     state.systemPaths = {}
     state.bundledClaude = undefined
     state.exit = '0'
@@ -577,13 +597,101 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await new LocalAgentInstallService().install('deepseek-harness')).toMatchObject({ ok: true, reused: false })
   })
 
-  it.each([
-    ['incompatible_runtime', 'npm error code EBADENGINE\nnpm error engine Unsupported engine'],
-    ['failed', 'npm error code EACCES\nnpm error path /opt/E404/lib/node_modules/@deepseek-ai']
-  ])('reports %s while preserving npm diagnostics', async (reason, detail) => {
+  it('reports failed while preserving npm diagnostics', async () => {
+    const detail = 'npm error code EACCES\nnpm error path /opt/E404/lib/node_modules/@deepseek-ai'
     state.exit = '1'
     state.env = { INSTALL_STDERR: detail }
-    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({ ok: false, reason, detail })
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail
+    })
+  })
+
+  it('falls back to Cherry-managed Node 24 installation when system npm rejects dsh with EBADENGINE', async () => {
+    state.name = 'dsh'
+    state.exit = '1'
+    state.env = {
+      INSTALL_STDERR:
+        'npm error code EBADENGINE\nnpm error notsup Required: {"node":"^24.22.3 || >=26.13.1"}\nnpm error notsup Actual:   {"npm":"10.9.9","node":"v22.24.0"}'
+    }
+
+    const result = await new LocalAgentInstallService().install('deepseek-harness')
+
+    expect(result).toEqual({
+      ok: true,
+      reused: false,
+      path: state.managed.dsh
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
+    expect(state.managedInstallCalls).toEqual([{ name: 'dsh', targetVersion: undefined }])
+  })
+
+  it('falls back to Cherry-managed Node 24 installation when system npm is missing for dsh', async () => {
+    state.name = 'dsh'
+    state.manager = ''
+
+    const result = await new LocalAgentInstallService().install('deepseek-harness')
+
+    expect(result).toEqual({
+      ok: true,
+      reused: false,
+      path: state.managed.dsh
+    })
+    expect(state.managedInstallCalls).toEqual([{ name: 'dsh', targetVersion: undefined }])
+  })
+
+  it('preserves incompatible_runtime and EBADENGINE diagnostics when systemOnly is true or managed fallback fails', async () => {
+    state.name = 'dsh'
+    state.exit = '1'
+    const ebadengine = 'npm error code EBADENGINE\nnpm error engine Unsupported engine'
+    state.env = { INSTALL_STDERR: ebadengine }
+    const service = new LocalAgentInstallService()
+
+    expect(await service.install('deepseek-harness', undefined, true)).toEqual({
+      ok: false,
+      reason: 'incompatible_runtime',
+      detail: ebadengine
+    })
+    expect(state.managedInstallCalls).toEqual([])
+
+    state.managedInstallError = new Error(ebadengine)
+    expect(await service.install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'incompatible_runtime',
+      detail: ebadengine
+    })
+
+    state.managedInstallError = new Error('Binary backend not available')
+    const combined = await service.install('deepseek-harness')
+    expect(combined.ok).toBe(false)
+    if (combined.ok) throw new Error('Expected failure')
+    expect(combined.reason).toBe('incompatible_runtime')
+    expect(combined.detail).toContain('Binary backend not available')
+    expect(combined.detail).toContain('EBADENGINE')
+  })
+
+  it('checks and upgrades a mise-installed dsh in place through BinaryManager', async () => {
+    state.name = 'dsh'
+    state.managed.dsh = await writeRunnableStub(
+      path.join(state.root, 'feature.binary.data', 'shims', 'dsh'),
+      '#!/usr/bin/env node\nconsole.log("0.4.0-rc.1")\n'
+    )
+    state.managedVersions.dsh = '0.4.0-rc.1'
+    vi.mocked(fetch).mockResolvedValue(Response.json({ version: '0.4.0-rc.2' }))
+
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('deepseek-harness', true)).toEqual({
+      current: '0.4.0-rc.1',
+      latest: '0.4.0-rc.2',
+      canUpgrade: true
+    })
+    expect(await service.install('deepseek-harness', '0.4.0-rc.2')).toEqual({
+      ok: true,
+      reused: false,
+      path: state.managed.dsh
+    })
+    expect(state.managedInstallCalls).toEqual([{ name: 'dsh', targetVersion: '0.4.0-rc.2' }])
   })
 
   it('reads a system package version without launching the agent and finds a newer release', async () => {
