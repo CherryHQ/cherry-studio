@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Ο ήχος διακόπηκε. {{seconds}} δ. χωρίς υπότιτλους.",
   "interpretation.caption.notice.gap_connection_lost": "Η σύνδεση διακόπηκε. {{seconds}} δ. χωρίς υπότιτλους.",
   "interpretation.caption.notice.gap_direction_change": "Η γλώσσα άλλαξε. {{seconds}} δ. χωρίς υπότιτλους.",
+  "interpretation.caption.notice.gap_reading_aloud": "Στην ανάγνωση το μικρόφωνο ήταν σε σίγαση. Λείπουν {{seconds}} δ. ομιλίας από τον χώρο.",
   "interpretation.caption.notice.gap_microphone_missing": "Το μικρόφωνο διακόπηκε. {{seconds}} δ. μόνο με υπότιτλους του υπολογιστή.",
   "interpretation.caption.notice.gap_system_sound_missing": "Ο ήχος του υπολογιστή διακόπηκε. {{seconds}} δ. μόνο με υπότιτλους του μικροφώνου.",
   "interpretation.caption.notice.listening": "Ακούει. Οι υπότιτλοι εμφανίζονται όταν μιλήσει κάποιος.",

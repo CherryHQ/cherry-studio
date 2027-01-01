@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "O som foi interrompido. {{seconds}} s sem legendas.",
   "interpretation.caption.notice.gap_connection_lost": "A ligação foi perdida. {{seconds}} s sem legendas.",
   "interpretation.caption.notice.gap_direction_change": "O idioma mudou. {{seconds}} s sem legendas.",
+  "interpretation.caption.notice.gap_reading_aloud": "O microfone esteve em silêncio durante a leitura. Faltam {{seconds}} s de alguém na sala.",
   "interpretation.caption.notice.gap_microphone_missing": "O microfone foi interrompido. {{seconds}} s só com legendas do computador.",
   "interpretation.caption.notice.gap_system_sound_missing": "O som do computador foi interrompido. {{seconds}} s só com legendas do microfone.",
   "interpretation.caption.notice.listening": "A ouvir. As legendas aparecem quando alguém fala.",

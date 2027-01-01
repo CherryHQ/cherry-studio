@@ -75,6 +75,12 @@ counters moving so lost audio is reported as an `audio-lost` gap.
   `feature.interpretation.microphone.auto_gain` (`true` by default). Both apply to a running session.
 - `SourceCapture` opens one source, opens it again when it is lost, and places its chunks in session time before
   gain. Whatever has to change the sound of one source alone belongs in its `take`, between the two.
+- Translations that are read aloud come back through loudspeakers. `connectOwnVoice` replaces them with silence in
+  the microphone alone, and such a chunk skips the gain, which would take the silence for the floor of the room.
+  `getSources` says what a session hears, and whether its system sound is known to leave the voice out.
+- Beside system sound, a reading may begin while somebody in the room speaks. `CutOffSpeech` notices that, and the
+  session gets a gap with the reason `reading-aloud`. The microphone hears a call as well, so only what was heard while
+  the computer was quiet tells whether the room speaks.
 - `SourceMixer` adds both sources up by session frame and waits at most a second for the one behind. A session with
   one source does not use it.
 - When one of two sources is lost, the session goes on with the other. The state of the lost one is `lost` until it is
@@ -97,7 +103,8 @@ counters moving so lost audio is reported as an `audio-lost` gap.
 - `InterpretationSpeechDetectionService` connects the shared voice activity detector with `connectSpeechDetector` for
   the length of a session. It gets the same chunks as the engine, in session frames, and only listens along. The
   `listening` state comes from its `reading.speaking` and the level before gain. When it cannot be loaded or throws,
-  the session goes on without a `listening` state.
+  the session goes on without a `listening` state. A silenced microphone has no part in it, so it never counts as one
+  without signal.
 - `feature.interpretation.microphone.sensitivity` (`sensitive` by default, `medium`, `noise-resistant`) picks its
   values from `SPEECH_THRESHOLDS`. They only suit the listening state: `noise-resistant` misses sentence starts. A change applies to a running session without opening the device again.
 - Every engine gets continuous audio, silence included. Never hold audio back because nobody seems to speak.

@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "聲音中斷過，有 {{seconds}} 秒沒有字幕。",
   "interpretation.caption.notice.gap_connection_lost": "連線中斷過，有 {{seconds}} 秒沒有字幕。",
   "interpretation.caption.notice.gap_direction_change": "切換了語言，有 {{seconds}} 秒沒有字幕。",
+  "interpretation.caption.notice.gap_reading_aloud": "讀譯文時麥克風靜音，有 {{seconds}} 秒沒有聽到現場的人說話。",
   "interpretation.caption.notice.gap_microphone_missing": "麥克風中斷過，有 {{seconds}} 秒只有電腦聲音的字幕。",
   "interpretation.caption.notice.gap_system_sound_missing": "電腦聲音中斷過，有 {{seconds}} 秒只有麥克風的字幕。",
   "interpretation.caption.notice.listening": "正在聆聽，有人說話就會出現字幕。",
