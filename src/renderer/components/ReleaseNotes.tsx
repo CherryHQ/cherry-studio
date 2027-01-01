@@ -52,9 +52,10 @@ function ReleaseNoteInlineCode({ children, node, ...props }: ComponentPropsWitho
 type ReleaseNotesProps = {
   content: string
   className?: string
+  disallowedElements?: readonly string[]
 }
 
-export const ReleaseNotes: FC<ReleaseNotesProps> = ({ content, className }) => {
+export const ReleaseNotes: FC<ReleaseNotesProps> = ({ content, className, disallowedElements }) => {
   const id = useId()
   const { t } = useTranslation()
   return (
@@ -63,6 +64,7 @@ export const ReleaseNotes: FC<ReleaseNotesProps> = ({ content, className }) => {
       id={id}
       footnoteLabel={t('common.footnotes')}
       remarkPlugins={remarkPlugins}
+      disallowedElements={disallowedElements}
       className={cn(
         'text-sm leading-6 text-muted-foreground [&_li]:my-0! [&_li]:py-1 [&_ol]:my-0! [&_ol]:list-outside [&_ol]:pl-5 [&_p]:m-0! [&_ul]:my-0! [&_ul]:list-outside [&_ul]:pl-5 [&>div]:space-y-3 [&>div>p]:font-medium [&>div>p]:text-foreground [&>div>p:first-child]:text-[15px] [&>div>p:not(:first-child)]:pt-2',
         className

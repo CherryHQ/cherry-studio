@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowDownWideNarrow, ChevronDown, Ellipsis, Loader2, Plus } from 'lucide-react'
+import { ArrowDownWideNarrow, ChevronDown, CircleArrowUp, Ellipsis, Loader2, Plus } from 'lucide-react'
 import { type MouseEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -27,7 +27,7 @@ import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useMcpServerActions } from '@renderer/hooks/useMcpServerActions'
 import { ipcApi } from '@renderer/ipc'
-import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { openRoute, openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { setPluginEnabled } from '@renderer/services/plugins/setPluginEnabled'
 import { toast } from '@renderer/services/toast'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -120,6 +120,8 @@ function PluginMenuItems({ plugin, name }: { plugin: PluginCatalogItem; name: st
     </>
   )
 }
+
+const openAppUpdate = () => openSettingsTab('/settings/about')
 
 function CallCount({ count }: { count: number }) {
   const { t, i18n } = useTranslation()
@@ -218,7 +220,9 @@ export function MarketplacePlugins({ query }: { query: string }) {
             </MarketplaceCardAction>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-36">
-            {plugin && release?.base ? (
+            {plugin && release?.incompatible ? (
+              <DropdownMenuItem onSelect={openAppUpdate}>{t('marketplace.plugin.upgradeClient')}</DropdownMenuItem>
+            ) : plugin && release?.base ? (
               <DropdownMenuItem disabled={official.isLoading} onSelect={() => setOfficialId(id)}>
                 {t('settings.plugins.confirmUpdate')}
               </DropdownMenuItem>
@@ -239,6 +243,14 @@ export function MarketplacePlugins({ query }: { query: string }) {
             ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
+      )
+    }
+    if (release?.incompatible) {
+      const label = t('marketplace.plugin.upgradeClient')
+      return (
+        <MarketplaceCardAction aria-label={`${label}: ${name}`} title={label} onClick={openAppUpdate}>
+          <CircleArrowUp className="size-4" />
+        </MarketplaceCardAction>
       )
     }
     const busy = installing.has(id)
@@ -262,12 +274,15 @@ export function MarketplacePlugins({ query }: { query: string }) {
   const renderEntry = (entry: PluginMarketEntry) => {
     const { id, name, summary, item, release, server, plugin } = entry
     const disabled = Boolean(server || plugin) && !isPluginEntryEnabled(entry)
+    const status = disabled
+      ? t('common.disabled')
+      : release?.incompatible && !plugin && t('marketplace.plugin.requiresClientUpgrade')
     return (
       <MarketplaceCard
         name={name}
         description={summary}
         muted={disabled}
-        meta={disabled ? t('common.disabled') : item.calls7d !== null ? <CallCount count={item.calls7d} /> : undefined}
+        meta={status || (item.calls7d !== null ? <CallCount count={item.calls7d} /> : undefined)}
         icon={
           <ExtensionIcon
             id={id}
@@ -343,8 +358,22 @@ export function MarketplacePlugins({ query }: { query: string }) {
             manifest={manifest}
             icon={<ExtensionIcon id={detail.id} logoUrl={detail.release?.logoDataUrl} size="lg" />}
             source={t('extensions.install.official.title')}
-            summary={detail.description}>
-            {!detail.plugin || detail.release?.base ? (
+            summary={detail.description}
+            changelog={detail.release?.changelog}
+            installedVersion={detail.release?.base?.version}
+            incompatible={detail.release?.incompatible}>
+            {detail.release?.incompatible ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setOpened(null)
+                  openAppUpdate()
+                }}>
+                <CircleArrowUp className="size-3.5" />
+                {t('marketplace.plugin.upgradeClient')}
+              </Button>
+            ) : !detail.plugin || detail.release?.base ? (
               <Button
                 size="sm"
                 onClick={() => {
@@ -377,7 +406,13 @@ export function MarketplacePlugins({ query }: { query: string }) {
           <DialogContent className="max-h-[80vh] overflow-y-auto" closeOnOverlayClick={!installingOfficial}>
             <DialogHeader>
               <DialogTitle>{t('extensions.install.official.title')}</DialogTitle>
-              <DialogDescription>{t('extensions.install.official.hint')}</DialogDescription>
+              <DialogDescription>
+                {t(
+                  officialTarget.release.base
+                    ? 'extensions.install.official.update.hint'
+                    : 'extensions.install.official.hint'
+                )}
+              </DialogDescription>
             </DialogHeader>
             <OfficialPluginInstaller
               release={officialTarget.release}

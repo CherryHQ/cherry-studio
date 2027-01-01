@@ -26,7 +26,6 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
@@ -288,7 +287,6 @@ export function AgentResourceList({
       const pinned = agentPinnedIdSet.has(item.id)
       const sidebarPinned = sidebarAgentFavoriteIdSet.has(item.id)
       const owner = agentsRef.current.find((agent) => agent.id === item.id)
-      const deleteSessionsOnly = isProtectedBuiltinAgentRole(owner?.configuration?.builtin_role)
 
       return [
         buildResolvedResourceEntityMenuAction({
@@ -332,19 +330,15 @@ export function AgentResourceList({
           order: 29,
           availability: { visible: true, enabled: deletingAgentId === null }
         }),
-        ...(deleteSessionsOnly
-          ? []
-          : [
-              buildResolvedResourceEntityMenuAction({
-                id: AGENT_ENTITY_ARCHIVE_ACTION_ID,
-                label: t('common.archive'),
-                icon: <Archive size={14} />,
-                group: 'danger',
-                order: 30,
-                availability: { visible: true, enabled: deletingAgentId === null }
-              })
-            ]),
-        ...(owner && !deleteSessionsOnly
+        buildResolvedResourceEntityMenuAction({
+          id: AGENT_ENTITY_ARCHIVE_ACTION_ID,
+          label: t('common.archive'),
+          icon: <Archive size={14} />,
+          group: 'danger',
+          order: 30,
+          availability: { visible: true, enabled: deletingAgentId === null }
+        }),
+        ...(owner
           ? [
               buildResolvedResourceEntityMenuAction({
                 id: AGENT_ENTITY_PERMANENT_DELETE_ACTION_ID,

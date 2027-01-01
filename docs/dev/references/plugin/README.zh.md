@@ -86,7 +86,7 @@ GitHub [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) 使用 
 
 Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要宿主 SDK `^1.0.0`。从 `v2.2.12` 升级且曾启用内置 Git 或 GitHub 的配置，启动时会自动安装并启用对应官方包（离线重试，卸载不重装）。远程 PR 页面可独立使用。分支、变更、工作树和差异需要启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)保留路径和会话，将归属明确的工作树交给 `cherry.git`。Git 激活时，[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会重试待执行的回滚。安装后需重新配置 Git。
 
-**扩展 → 插件 → 获取更多**列出[兼容版本](../../../../src/main/features/plugins/PluginManagerService.ts)。详情显示作者、许可证和权限，未识别的权限也会列出。**技术详情**列出版本要求和权限标识。安装前请核对插件名称（缺少名称时显示 ID）、版本和权限。新安装的插件默认停用。在插件设置中可**检查更新**。参见[更新与恢复](publishing.md#verify-an-update)。
+**扩展 → 插件 → 获取更多**把[官方版本](../../../../src/main/features/plugins/PluginManagerService.ts)与 MCP 服务器列在一起，不兼容版本提示升级客户端。详情内本地预览更新日志、元数据和权限（**技术详情**列出版本要求与权限标识）。安装前核对名称、版本和权限；插件默认停用。参见[更新与恢复](publishing.md#verify-an-update)。
 
 [构建脚本](../../../../plugins/github/vite.config.ts)打包私有依赖，宿主提供 SDK 和 GenUI JSX 运行时。GitHub 通过唯一的[服务端入口](../../../../plugins/github/src/server/official.ts)发布设置、操作和摘要。
 
