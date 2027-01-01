@@ -7776,7 +7776,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Nu s-au putut încărca procesoarele disponibile",
   "settings.tool.file_processing.errors.save_failed": "Salvarea a eșuat",
   "settings.tool.file_processing.features.document_to_markdown.title": "Parsarea documentelor",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Pentru documentele bazelor de cunoștințe și PDF-urile scanate convertite de agenți.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Folosit pentru documentele din bazele de cunoștințe și pentru PDF-urile în care o pagină nu are strat de text; agenții trimit fișierul întreg acestui procesor. Fiecare bază de cunoștințe își poate alege propriul procesor de documente, care înlocuiește această setare.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Procesorul și opțiunile implicite pentru extragerea textului din imagini. Recunoașterea textului din suprapunerea capturii de ecran folosește un OCR separat.",
   "settings.tool.file_processing.fields.api_base_url": "URL de bază API",

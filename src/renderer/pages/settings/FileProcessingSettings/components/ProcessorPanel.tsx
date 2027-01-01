@@ -441,6 +441,10 @@ export function ProcessorPanel({
               onChange={(event) => setModelIdInput(event.target.value)}
               onBlur={() => {
                 const nextModelId = modelIdInput.trim() || MINICPM_DEFAULT_MODEL
+                // Normalize the visible draft before the equality guard: a whitespace-only edit can
+                // equal the saved model once trimmed, and leaving the stale text on screen would
+                // report a model the processor no longer uses after a reset.
+                if (modelIdInput !== nextModelId) setModelIdInput(nextModelId)
                 // The placeholder already shows the default, so an untouched field is not an edit.
                 if (nextModelId === (entry.capability.modelId ?? MINICPM_DEFAULT_MODEL)) return
                 void setModelIdInputAndPersist(nextModelId)

@@ -419,6 +419,24 @@ describe('processing settings pages', () => {
     expect(setOverridesMock.mock.calls).toHaveLength(saves)
   })
 
+  it('normalizes the MiniCPM model field on blur when the draft only differs by whitespace', async () => {
+    // A whitespace-only edit is not a save, but the field must not keep showing the padded draft:
+    // after a reset that stale text reports a model the processor no longer uses.
+    preferencesMock.defaultImageProcessor = 'minicpm'
+    const user = userEvent.setup()
+    render(<OcrSettings />)
+    const model = await screen.findByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('minicpm-ocr')
+    const saves = setOverridesMock.mock.calls.length
+
+    await user.type(model, ' ')
+    expect(model).toHaveValue('minicpm-ocr ')
+
+    await user.tab()
+    expect(model).toHaveValue('minicpm-ocr')
+    expect(setOverridesMock.mock.calls).toHaveLength(saves)
+  })
+
   it('selects a document processor and makes it the document-to-markdown default', async () => {
     const user = userEvent.setup()
     render(<DocumentProcessingSettings />)

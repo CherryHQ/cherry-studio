@@ -7770,7 +7770,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Αποτυχία φόρτωσης διαθέσιμων επεξεργαστών",
   "settings.tool.file_processing.errors.save_failed": "Η αποθήκευση απέτυχε",
   "settings.tool.file_processing.features.document_to_markdown.title": "Ανάλυση εγγράφων",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Για έγγραφα της βάσης γνώσεων και σαρωμένα PDF που μετατρέπουν οι πράκτορες.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Χρησιμοποιείται για έγγραφα βάσεων γνώσης και PDF όπου κάποια σελίδα δεν έχει επίπεδο κειμένου· οι πράκτορες στέλνουν ολόκληρο το αρχείο σε αυτόν τον επεξεργαστή. Κάθε βάση γνώσης μπορεί να επιλέξει τον δικό της επεξεργαστή εγγράφων, ο οποίος υπερισχύει αυτής της ρύθμισης.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Προεπιλεγμένος επεξεργαστής και επιλογές εξαγωγής κειμένου από εικόνες. Η αναγνώριση κειμένου στην επικάλυψη στιγμιότυπων χρησιμοποιεί ξεχωριστό OCR.",
   "settings.tool.file_processing.fields.api_base_url": "Βασικό URL API",

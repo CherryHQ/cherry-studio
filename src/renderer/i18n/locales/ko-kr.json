@@ -7770,7 +7770,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "사용 가능한 처리기를 불러오지 못했습니다",
   "settings.tool.file_processing.errors.save_failed": "저장 실패",
   "settings.tool.file_processing.features.document_to_markdown.title": "문서 파싱",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "지식 베이스 문서와 에이전트가 변환하는 스캔 PDF에 사용됩니다.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "지식 베이스 문서와 텍스트 레이어가 없는 페이지가 포함된 PDF에 사용됩니다. 에이전트는 파일 전체를 이 프로세서로 보냅니다. 각 지식 베이스는 자체 문서 프로세서를 선택할 수 있으며, 그 설정이 이 설정보다 우선합니다.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "이미지 텍스트 추출에 사용할 기본 처리기와 옵션입니다. 스크린샷 오버레이의 텍스트 인식은 별도의 OCR을 사용합니다.",
   "settings.tool.file_processing.fields.api_base_url": "API 기본 URL",

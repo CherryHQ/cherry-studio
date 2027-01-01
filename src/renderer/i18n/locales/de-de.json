@@ -7770,7 +7770,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Fehler beim Laden der verfügbaren Prozessoren",
   "settings.tool.file_processing.errors.save_failed": "Speichern fehlgeschlagen",
   "settings.tool.file_processing.features.document_to_markdown.title": "Dokumentparser",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Für Dokumente in Wissensdatenbanken und gescannte PDFs, die Agents konvertieren.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Wird für Dokumente in Wissensdatenbanken und für PDFs verwendet, bei denen eine Seite keine Textebene hat; Agents senden die ganze Datei an diesen Prozessor. Jede Wissensdatenbank kann einen eigenen Dokumentprozessor wählen, der diese Einstellung überschreibt.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Standardprozessor und Optionen für die Texterkennung in Bildern. Die Texterkennung im Screenshot-Overlay verwendet eine eigene OCR.",
   "settings.tool.file_processing.fields.api_base_url": "API-Basis-URL",

@@ -7770,7 +7770,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Kullanılabilir işleyiciler yüklenemedi",
   "settings.tool.file_processing.errors.save_failed": "Kaydetme başarısız",
   "settings.tool.file_processing.features.document_to_markdown.title": "Belge Ayrıştırma",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Bilgi tabanı belgeleri ve ajanların dönüştürdüğü taranmış PDF’ler için kullanılır.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Bilgi tabanı belgeleri ve herhangi bir sayfasında metin katmanı bulunmayan PDF'ler için kullanılır; ajanlar dosyanın tamamını bu işleyiciye gönderir. Her bilgi tabanı kendi belge işleyicisini seçebilir ve bu seçim bu ayarın yerine geçer.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Görüntülerden metin çıkarmak için varsayılan işlemci ve seçenekler. Ekran görüntüsü katmanındaki metin tanıma, ayrı bir OCR kullanır.",
   "settings.tool.file_processing.fields.api_base_url": "API Temel URL'si",

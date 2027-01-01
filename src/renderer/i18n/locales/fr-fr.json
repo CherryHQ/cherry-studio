@@ -7771,7 +7771,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Échec du chargement des processeurs disponibles",
   "settings.tool.file_processing.errors.save_failed": "Échec de la sauvegarde",
   "settings.tool.file_processing.features.document_to_markdown.title": "Analyse de documents",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Pour les documents des bases de connaissances et les PDF numérisés convertis par les agents.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Utilisé pour les documents des bases de connaissances et les PDF dont une page n'a pas de couche de texte ; les agents envoient le fichier entier à ce processeur. Chaque base de connaissances peut choisir son propre processeur de documents, qui remplace ce réglage.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Processeur et options par défaut pour extraire le texte des images. La reconnaissance de texte de la superposition de capture utilise son propre OCR.",
   "settings.tool.file_processing.fields.api_base_url": "URL de base de l'API",

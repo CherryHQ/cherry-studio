@@ -7776,7 +7776,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Nepodařilo se načíst dostupné procesory",
   "settings.tool.file_processing.errors.save_failed": "Uložení se nezdařilo",
   "settings.tool.file_processing.features.document_to_markdown.title": "Parsování dokumentů",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Pro dokumenty znalostní báze a skenovaná PDF převáděná agenty.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Používá se pro dokumenty ve znalostních bázích a PDF, kde některá stránka nemá textovou vrstvu; agenti posílají celý soubor tomuto procesoru. Každá znalostní báze si může zvolit vlastní zpracování dokumentů, které toto nastavení přepíše.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Výchozí procesor a možnosti pro extrakci textu z obrázků. Rozpoznávání textu v překryvné vrstvě snímku obrazovky používá vlastní OCR.",
   "settings.tool.file_processing.fields.api_base_url": "API adresa",
