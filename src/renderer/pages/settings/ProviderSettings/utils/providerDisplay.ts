@@ -1,13 +1,14 @@
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
-import { matchesSearchText } from '@renderer/utils/pinyin'
+import {
+  getProviderSearchString,
+  isCanonicalPresetProvider,
+  matchKeywordsInProvider,
+  matchPresetInstanceSearch
+} from '@renderer/utils/providerSearch'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig, Provider } from '@shared/data/types/provider'
 import { isLoginBasedProvider } from '@shared/utils/provider'
-
-export function isCanonicalPresetProvider(provider: Provider): boolean {
-  return provider.presetProviderId != null && provider.id === provider.presetProviderId
-}
 
 /**
  * Canonical presets that can safely create an independent, URL-based instance
@@ -44,24 +45,6 @@ export function getFancyProviderName(provider: Provider): string {
   return provider.name
 }
 
-export function getProviderSearchString(provider: Provider): string {
-  if (isCanonicalPresetProvider(provider)) {
-    const presetProviderId = provider.presetProviderId
-    if (presetProviderId) {
-      return `${i18n.t(getProviderLabelKey(presetProviderId))} ${provider.id}`
-    }
-  }
-
-  return `${provider.id} ${provider.name}`
-}
-
-export function matchKeywordsInProvider(keywords: string[], provider: Provider, extraSearchString?: string): boolean {
-  if (keywords.length === 0) return true
-  const base = getProviderSearchString(provider)
-  const searchStr = (extraSearchString ? `${base} ${extraSearchString}` : base).toLowerCase()
-  return keywords.every((kw) => matchesSearchText(searchStr, kw))
-}
-
 /**
  * Replace the domain (host) in all endpointConfigs baseUrls while preserving URL paths
  * and other EndpointConfig fields (modelsApiUrls, adapterFamily).
@@ -91,3 +74,5 @@ export function replaceEndpointConfigDomain(
   }
   return result
 }
+
+export { getProviderSearchString, isCanonicalPresetProvider, matchKeywordsInProvider, matchPresetInstanceSearch }

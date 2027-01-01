@@ -556,4 +556,15 @@ describe('useModelSelectorData', () => {
     expect(keys).toContain('pinned:p::alpha_pinned')
     expect(keys).toContain('provider:p::alpha_pinned')
   })
+
+  it('matches provider display names without whitespace via the normalized search pass', () => {
+    wireDeps({
+      providers: [makeProvider('p', { name: '千问 AI 平台' }), makeProvider('openai')],
+      models: [makeModel('qwen3', 'p'), makeModel('gpt-4o', 'openai')]
+    })
+
+    const { result } = renderHook(() => useModelSelectorData({ searchText: '千问AI平台' }))
+
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual(['p::qwen3'])
+  })
 })
