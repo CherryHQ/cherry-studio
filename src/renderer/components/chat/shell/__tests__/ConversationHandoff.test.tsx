@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Activity, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AddNewTopicPayload } from '@renderer/components/composer/variants/shared/composerProviderActions'
@@ -161,6 +162,30 @@ describe('ConversationHandoff', () => {
     fireEvent.click(screen.getByText('handoff.save'))
     expect(save).toHaveBeenCalledWith('conversation-handoff.md', 'Reviewed text, no secrets')
   })
+  it('settles a generation interrupted by a dormant tab when Activity reconnects', async () => {
+    const pending = Promise.withResolvers<string>()
+    vi.mocked(ipcApi.request).mockReturnValueOnce(pending.promise as never)
+    function Harness() {
+      const [visible, setVisible] = useState(true)
+      return (
+        <>
+          <button onClick={() => setVisible((current) => !current)}>toggle</button>
+          <Activity mode={visible ? 'visible' : 'hidden'}>
+            <ConversationHandoff sessionId="dormant-topic" modelId={modelId} hasMessages />
+          </Activity>
+        </>
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getByText('handoff.create'))
+    fireEvent.click(screen.getByText('handoff.generate'))
+    await waitFor(() => expect(screen.getByText('common.loading')).toBeInTheDocument())
+    // A dormant tab disconnects effects and keeps state, then reconnects them on return.
+    fireEvent.click(screen.getByText('toggle'))
+    fireEvent.click(screen.getByText('toggle'))
+    await waitFor(() => expect(screen.queryByText('common.loading')).not.toBeInTheDocument())
+  })
+
   it('seeds only the reviewed artifact in a fresh same-assistant draft without sending', async () => {
     const onNewTopic = vi.fn<(payload?: AddNewTopicPayload) => Promise<void>>(async () => undefined)
     render(

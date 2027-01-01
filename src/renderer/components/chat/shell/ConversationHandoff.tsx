@@ -108,6 +108,9 @@ function ConversationHandoffSession({
     setError(false)
   }
   useEffect(() => {
+    // A dormant tab disconnects effects and keeps state: the cleanup below aborts the request, so
+    // settle the spinner when this dialog is connected again instead of coming back stuck loading.
+    setBusy((current) => (request.current ? current : false))
     return () => {
       generation.current += 1
       if (request.current) void ipcApi.request('ai.text.abort', { requestId: request.current }).catch(() => undefined)
