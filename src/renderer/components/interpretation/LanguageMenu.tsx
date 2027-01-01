@@ -22,6 +22,8 @@ interface Props {
   readonly label: string
   readonly size?: 'sm' | 'default'
   readonly disabled?: boolean
+  /** No language can be chosen for a moment, but the button keeps the focus. */
+  readonly busy?: boolean
   /** For the button. */
   readonly className?: string
   /** For the open list. */
@@ -46,7 +48,7 @@ export function LanguageMenu(props: Props) {
 }
 
 function PlainMenu(props: Props) {
-  const { languages, value, onChange, label, size, disabled, className, menuClassName, children } = props
+  const { languages, value, onChange, label, size, disabled, busy, className, menuClassName, children } = props
   const nameOf = useLanguageName()
   return (
     <Select value={value} disabled={disabled} onValueChange={onChange}>
@@ -55,7 +57,7 @@ function PlainMenu(props: Props) {
       </SelectTrigger>
       <SelectContent className={menuClassName}>
         {languages.map((tag) => (
-          <SelectItem key={tag} value={tag}>
+          <SelectItem key={tag} value={tag} disabled={busy}>
             {nameOf(tag)}
           </SelectItem>
         ))}
@@ -65,11 +67,13 @@ function PlainMenu(props: Props) {
 }
 
 function SearchableMenu({ recent, ...props }: Props & { readonly recent: readonly string[] }) {
-  const { languages, value, onChange, label, size, disabled, className, menuClassName, children } = props
+  const { languages, value, onChange, label, size, disabled, busy, className, menuClassName, children } = props
   const { t, i18n } = useTranslation()
   const nameOf = useLanguageName()
   const { compare } = new Intl.Collator(i18n.language)
-  const byName = languages.map((tag) => ({ value: tag, label: nameOf(tag) })).sort((a, b) => compare(a.label, b.label))
+  const byName = languages
+    .map((tag) => ({ value: tag, label: nameOf(tag), disabled: busy }))
+    .sort((a, b) => compare(a.label, b.label))
   const first = new Set([...recent, value, ...COMMON_LANGUAGES])
   const options = [
     ...[...first].flatMap((tag) => byName.find((option) => option.value === tag) ?? []),
