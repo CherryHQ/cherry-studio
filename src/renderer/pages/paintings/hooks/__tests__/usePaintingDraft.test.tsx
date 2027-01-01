@@ -1,9 +1,13 @@
+import { Blob as NodeBlob } from 'node:buffer'
+
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { TabIdContext } from '@renderer/hooks/tab'
+import { paintingDraftTransferService } from '@renderer/services/PaintingDraftTransferService'
+import { FILE_TYPE } from '@shared/types/file'
 
 import { usePaintingDraft } from '../usePaintingDraft'
 
@@ -80,6 +84,61 @@ describe('usePaintingDraft', () => {
       expect(visit().result.current.currentPainting.prompt).toBe(kept)
     }
   )
+
+  it('does not transfer a restored draft after its earlier submission gets a record', async () => {
+    const first = visit()
+    act(() => first.result.current.setCurrentPainting((current) => ({ ...current, prompt: 'Dusk' })))
+    const sent = first.result.current.currentPainting
+    first.unmount()
+    visit()
+    first.result.current.setCurrentPainting({ ...sent, id: 'record', persistedAt: '2026-01-01T00:00:00.000Z' })
+
+    expect(
+      (await paintingDraftTransferService.snapshot({ id: 'tab-1', type: 'route', url: '/app/paintings', title: '' }))
+        .paintingDraft
+    ).toBeNull()
+  })
+
+  it('carries in-memory reference images as bytes and restores their contents', async () => {
+    vi.stubGlobal('Blob', NodeBlob)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const page = visit()
+    act(() => {
+      page.result.current.setCurrentPainting((current) => ({ ...current, prompt: 'Dusk' }))
+      page.result.current.setAttachments([
+        {
+          fileTokenSourceId: 'reference-image',
+          blob: new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
+          name: 'reference.png',
+          origin_name: 'reference.png',
+          ext: '.png',
+          size: 3,
+          type: FILE_TYPE.IMAGE
+        }
+      ])
+    })
+
+    const transfer = await paintingDraftTransferService.snapshot({
+      id: 'tab-1',
+      type: 'route',
+      url: '/app/paintings',
+      title: ''
+    })
+    expect(transfer.paintingDraft?.attachments[0]).not.toHaveProperty('blob')
+    expect(transfer.paintingDraft?.attachments[0]).toMatchObject({
+      bytes: new Uint8Array([1, 2, 3]),
+      mimeType: 'image/png'
+    })
+    page.unmount()
+    MockCacheUtils.resetMocks()
+    paintingDraftTransferService.restore(transfer)
+    const restored = visit().result.current.restoredAttachments?.[0]
+
+    expect(restored?.blob?.type).toBe('image/png')
+    expect(new Uint8Array(await restored!.blob!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  })
 
   it('leaves the draft out of other tabs', () => {
     const page = visit()
