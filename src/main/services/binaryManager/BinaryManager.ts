@@ -1842,11 +1842,15 @@ export class BinaryManager extends BaseService {
       }
       const narrowedSpec = `${definition.tool}[matching_regex=${windows64BitAssetPattern(arch)}]@${version}`
       try {
+        // The replacement fetches an asset again, so the operation is downloading rather than verifying
+        // while it runs; both forced `mise use` calls can take the full install timeout.
+        this.setInstallStage(definition.name, 'downloading')
         await this.runMise(['use', '-g', '--force', ...releaseAgeArgs, narrowedSpec], {
           timeoutMs: MISE_INSTALL_TIMEOUT_MS,
           includePrerelease
         })
         await this.runMise(['reshim'])
+        this.setInstallStage(definition.name, 'verifying')
       } catch {
         let restored = false
         try {
@@ -1873,11 +1877,13 @@ export class BinaryManager extends BaseService {
         }
         // Restore the plain selection when either reinstalling or reshim fails.
         try {
+          this.setInstallStage(definition.name, 'downloading')
           await this.runMise(['use', '-g', '--force', ...releaseAgeArgs, `${definition.tool}@${version}`], {
             timeoutMs: MISE_INSTALL_TIMEOUT_MS,
             includePrerelease
           })
           await this.runMise(['reshim'])
+          this.setInstallStage(definition.name, 'verifying')
         } catch (restoreError) {
           logger.warn(
             'Failed to restore the original tool spec; the narrowed asset selection may still be configured',
@@ -2329,9 +2335,11 @@ export class BinaryManager extends BaseService {
           const definition = this.resolveDefinition(name)
           if (!definition) return { kind: 'reject', error: `Unknown tool: ${name}` }
 
+          // The operation stops waiting the moment it holds the lock, and the shell capture below can
+          // take up to its own timeout, so publish the stage before it rather than after.
+          this.setInstallStage(name, 'verifying')
           // Refresh PATH so a mid-session system install is not shadowed by a managed copy.
           await refreshShellEnv()
-          this.setInstallStage(name, 'verifying')
           const snapshot = (await this.getToolSnapshots([name]))[name]
           this.setInstallStage(name, 'verifying', this.snapshotVersion(snapshot))
           const status = snapshot.application?.status
