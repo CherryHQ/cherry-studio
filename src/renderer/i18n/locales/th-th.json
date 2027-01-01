@@ -6498,6 +6498,7 @@
   "settings.mcp.argsTooltip": "แต่ละอาร์กิวเมนต์ในบรรทัดใหม่",
   "settings.mcp.baseUrlTooltip": "URL ฐานของเซิร์ฟเวอร์ระยะไกล",
   "settings.mcp.builtinServers": "เซิร์ฟเวอร์ในตัว",
+  "settings.mcp.builtinServersDescriptions.automatio": "เอเจนต์ AI หนึ่งเดียวสำหรับงานอัตโนมัติ การเขียนโค้ด และการค้นคว้า ต้องมีบัญชี Automatio (เริ่มต้นฟรี) การเรียกใช้เครื่องมือใช้เครดิต",
   "settings.mcp.builtinServersDescriptions.brave_search": "MCP server ที่รวม Brave Search API ให้ฟังก์ชันค้นหาเว็บและค้นหาในเครื่อง ต้องกำหนดค่าตัวแปรสภาพแวดล้อม BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.browser": "ควบคุมหน้าต่าง Electron แบบ headless ผ่าน Chrome DevTools Protocol เครื่องมือ: เปิด URL, รัน JS บรรทัดเดียว, รีเซ็ตเซสชัน",
   "settings.mcp.builtinServersDescriptions.cloudbase": "เซิร์ฟเวอร์ MCP ของ CloudBase สำหรับฐานข้อมูล ฟังก์ชันคลาวด์ พื้นที่จัดเก็บออบเจ็กต์ โฮสติ้งแบบสแตติก และการดีพลอย ต้องลงชื่อเข้าใช้ด้วยบัญชี CloudBase",

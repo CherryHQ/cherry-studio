@@ -160,6 +160,24 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps Automatio opt-in, sends no preset credentials and prompts before credits are spent or something is changed', () => {
+    const server = preset(BuiltinMcpServerNames.automatio)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://automatio.ai/api/v1/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'automatio', isActive: true }
+    for (const tool of ['web_read_url', 'browse_web', 'run_task', 'publish_website', 'email_send', 'send_message']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['get_browse_job', 'get_task', 'list_website_jobs', 'browser_batch_status', 'list_chats']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({

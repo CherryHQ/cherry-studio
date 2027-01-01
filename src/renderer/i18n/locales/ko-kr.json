@@ -6498,6 +6498,7 @@
   "settings.mcp.argsTooltip": "각 인수를 새 줄에 입력",
   "settings.mcp.baseUrlTooltip": "원격 서버 기본 URL",
   "settings.mcp.builtinServers": "내장 서버",
+  "settings.mcp.builtinServersDescriptions.automatio": "자동화, 코딩, 리서치를 위한 AI 에이전트입니다. Automatio 계정이 필요합니다(무료로 시작). 도구 호출에는 크레딧이 사용됩니다.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Brave Search API를 통합하여 웹 및 로컬 검색 기능을 제공하는 MCP 서버 구현입니다. BRAVE_API_KEY 환경 변수를 설정해야 합니다",
   "settings.mcp.builtinServersDescriptions.browser": "스냅샷으로 페이지를 탐색하고 요소를 클릭하거나 입력하며, 탭을 이동하고 대화 상자를 처리합니다. 기본적으로 백그라운드에서 실행됩니다.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "데이터베이스, 클라우드 함수, 객체 스토리지, 정적 호스팅 및 배포를 제공하는 CloudBase MCP 서버입니다. CloudBase 계정 인증이 필요합니다",
