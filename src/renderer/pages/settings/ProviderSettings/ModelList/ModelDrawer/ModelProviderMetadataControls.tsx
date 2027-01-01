@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -30,7 +30,9 @@ export function ModelProviderMetadataControls({
   }
   const [busy, setBusy] = useState(false)
   const currentId = useRef(model.id)
-  currentId.current = model.id
+  useLayoutEffect(() => {
+    currentId.current = model.id
+  }, [model.id])
   const run = async (field?: ModelMetadataField) => {
     if (busy || disabled) return
     setBusy(true)

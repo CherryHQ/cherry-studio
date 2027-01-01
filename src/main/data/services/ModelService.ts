@@ -53,7 +53,12 @@ import {
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiDefaultModel
 } from '@shared/data/presets/cherryai'
-import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import {
+  LOCAL_LLM_PROVIDER_ID,
+  localLlmCapabilities,
+  type LocalLlmModel,
+  localLlmUniqueModelId
+} from '@shared/data/presets/localLlm'
 import type {
   EndpointType,
   Modality,
@@ -270,6 +275,7 @@ export interface CreateModelInput {
 interface ProviderModelReconcilePayload {
   toAdd: CreateModelInput[]
   toRemove: string[]
+  ollamaVisionIds?: string[]
 }
 
 interface ProviderModelReconcileResult {
@@ -524,7 +530,43 @@ function createPresetFallback(
   return applyStoredModelState(applyStoredPresetDeltas(baseline, row), row)
 }
 
+function hasExplicitInputModalities(
+  row: Pick<UserModelRow, 'inputModalities' | 'inputModalitiesExplicit' | 'capabilities' | 'presetModelId'>
+): boolean {
+  // Migrated saved Vision/Audio/Video choices can predate the modalities column.
+  // Custom rows store complete user config. Preset capability deltas can also
+  // contain inherited modalities, so they cannot prove saved modality intent.
+  const legacySelection =
+    row.presetModelId === null &&
+    row.inputModalities === null &&
+    row.capabilities?.some(
+      (capability) =>
+        capability === MODEL_CAPABILITY.IMAGE_RECOGNITION ||
+        capability === MODEL_CAPABILITY.AUDIO_RECOGNITION ||
+        capability === MODEL_CAPABILITY.VIDEO_RECOGNITION
+    )
+  return (
+    row.inputModalitiesExplicit ||
+    (row.inputModalities !== null && row.inputModalities.length > 0) ||
+    Boolean(legacySelection)
+  )
+}
+
+function localChatFields(model: LocalLlmModel) {
+  return {
+    capabilities: localLlmCapabilities(model),
+    inputModalities: [...model.inputModalities],
+    inputModalitiesExplicit: true,
+    outputModalities: ['text'],
+    contextWindow: model.contextWindow,
+    supportsStreaming: true,
+    reasoning: model.thinkingToggle ? { controls: [{ kind: 'toggle', default: false }] } : null
+  } satisfies Partial<InsertUserModelRow>
+}
+
 class ModelService {
+  // Rebuilt from committed installations at startup. isEnabled remains the user's preference.
+  private availableLocalModels = new Set<string>()
   private getRegistryBaseline(providerContext: ReasoningProviderContext, modelId: string): Model | null {
     const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
       providerRegistryService.resolveModel(providerContext, modelId)
