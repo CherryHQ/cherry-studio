@@ -181,6 +181,18 @@ function actionLabel({ method, input }: GitHubCall) {
 type Part = 'model' | 'detail' | 'overview' | 'timeline' | 'checks' | 'files' | 'reports' | 'list' | `cursor:${string}`
 type Reading = { controller: AbortController; resource?: Resource; target?: Target }
 
+const normalizeReadingTarget = (target: Target): Target => ({
+  owner: target.owner,
+  repo: target.repo,
+  number: target.number
+})
+
+const normalizeFocusKey = (focus?: string) => {
+  if (!focus) return undefined
+  const sep = focus.indexOf('::')
+  return (sep >= 0 ? focus.slice(sep + 2) : focus).toLowerCase()
+}
+
 /** A guest can refresh only projections read by its current model. Hover reads never bind. */
 function pageReadings() {
   const active = new Map<Part, Reading>()
@@ -204,7 +216,10 @@ function pageReadings() {
       previous = undefined
     }
     if (!previous?.resource) retire()
-    const reading: Reading = { controller: new AbortController(), target }
+    const reading: Reading = {
+      controller: new AbortController(),
+      target: target ? normalizeReadingTarget(target) : undefined
+    }
     active.set(part, reading)
     return {
       signal: AbortSignal.any([reader.signal, reading.controller.signal]),
@@ -224,8 +239,9 @@ function pageReadings() {
   }
   function refresh(ctx: ServerPluginContext, focus?: string) {
     const resources = new Set<Resource>()
+    const normalizedFocus = normalizeFocusKey(focus)
     for (const { resource, target } of active.values()) {
-      if (!resource || (target && sessionOverviewPrKey(target).toLowerCase() !== focus?.toLowerCase())) continue
+      if (!resource || (target && sessionOverviewPrKey(target).toLowerCase() !== normalizedFocus)) continue
       resources.add(resource)
     }
     return invalidate(ctx.query, (key) => resources.has(key))
@@ -276,6 +292,12 @@ export function githubPages(
             number: target.number
           }
         : existing?.pr
+      if (existing) {
+        // Preserve item identity across compatible slice updates while keeping LRU ordering.
+        existing.pr = nextPr
+        items.unshift(existing)
+        return existing
+      }
       const next: Item = { owner: target.owner, repo: target.repo, number: target.number, pr: nextPr }
       items.unshift(next)
       if (items.length > 100) items.pop()
@@ -403,6 +425,13 @@ export function githubPages(
         )
           throw new Error('GitHub detail changed')
         avatars.remember(overview)
+        const previous = items.find((item) => matches(item, overview))
+        const revisionChanged = Boolean(
+          previous?.pr &&
+          ((previous.pr.baseRefOid && overview.baseRefOid && previous.pr.baseRefOid !== overview.baseRefOid) ||
+            (previous.pr.headRefOid && overview.headRefOid && previous.pr.headRefOid !== overview.headRefOid))
+        )
+        if (revisionChanged) comparisons.delete(targetKey(overview))
         upsertItem(overview, {
           host: overview.host ?? host,
           id: overview.id,
@@ -411,7 +440,8 @@ export function githubPages(
           baseRefOid: overview.baseRefOid,
           headRefOid: overview.headRefOid,
           isCrossRepository: overview.isCrossRepository,
-          viewerLogin: overview.viewerLogin
+          viewerLogin: overview.viewerLogin,
+          ...(revisionChanged ? { files: [] } : {})
         })
       }
       if (result && method === 'pr.timeline') {
@@ -440,12 +470,23 @@ export function githubPages(
       if (result && method === 'pr.files') {
         const files = AccountPullRequestFilesSchema.parse(result)
         if (!matches(files, input) || (files.host && files.host !== host)) throw new Error('GitHub detail changed')
-        upsertItem(files, {
-          host: files.host ?? host,
-          baseRefOid: files.baseRefOid,
-          headRefOid: files.headRefOid,
-          files: files.files
-        })
+        const known = items.find((item) => matches(item, files))
+        const revisionMismatch = Boolean(
+          known?.pr &&
+          ((known.pr.baseRefOid && files.baseRefOid && known.pr.baseRefOid !== files.baseRefOid) ||
+            (known.pr.headRefOid && files.headRefOid && known.pr.headRefOid !== files.headRefOid))
+        )
+        if (revisionMismatch) {
+          // Reject stale or newer file revisions without advancing stored headRefOid ahead of overview/diff.
+          comparisons.delete(targetKey(files))
+        } else {
+          upsertItem(files, {
+            host: files.host ?? host,
+            baseRefOid: known?.pr?.baseRefOid || files.baseRefOid,
+            headRefOid: known?.pr?.headRefOid || files.headRefOid,
+            files: files.files
+          })
+        }
       }
       if (result && method === 'issues.overview') {
         const issue = AccountIssueOverviewSchema.parse(result)
@@ -453,7 +494,7 @@ export function githubPages(
         avatars.remember(issue)
         upsertItem(issue)
       }
-      if (result && method === 'inbox.diff' && !input.commitOid) {
+      if (route === 'detail' && result && method === 'inbox.diff' && !input.commitOid) {
         const diffRes = result as { diff: string; truncated: boolean; commitOid?: string }
         const known = items.find((item) => matches(item, input))
         const baseRefOid = input.baseRefOid ?? known?.pr?.baseRefOid
@@ -464,6 +505,8 @@ export function githubPages(
           headRefOid &&
           FULL_OID_RE.test(baseRefOid) &&
           FULL_OID_RE.test(headRefOid) &&
+          (!known?.pr?.baseRefOid || known.pr.baseRefOid === baseRefOid) &&
+          (!known?.pr?.headRefOid || known.pr.headRefOid === headRefOid) &&
           (!diffRes.commitOid || diffRes.commitOid === headRefOid)
         ) {
           const { files } = reviewFiles(diffRes.diff, diffRes.truncated)
@@ -513,7 +556,13 @@ export function githubPages(
         kind: 'command',
         preview,
         async run(operation) {
-          if (!items.includes(item)) throw new Error('Stale GitHub action')
+          let currentItem: Item
+          try {
+            currentItem = requestedItem(items, rpc)
+          } catch {
+            throw new Error('Stale GitHub action')
+          }
+          if (!items.includes(item) || currentItem !== item) throw new Error('Stale GitHub action')
           return { data: await invoke(rpc, operation, item.pr ? { host, owner, repo, number } : undefined) }
         }
       }

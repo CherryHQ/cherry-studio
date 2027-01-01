@@ -205,10 +205,14 @@ export function GitHubPrRightPanel({
   const [checksSlice, setChecksSlice] = useState<AccountPullRequestChecks | null>(null)
   const [checksLoading, setChecksLoading] = useState(false)
   const [checksLoaded, setChecksLoaded] = useState(hasPreloadedDetail)
+  const [checksAttempted, setChecksAttempted] = useState(hasPreloadedDetail)
+  const [checksError, setChecksError] = useState<string | null>(null)
   const [filesSlice, setFilesSlice] = useState<AccountPullRequestFiles | null>(null)
   const [diffModel, setDiffModel] = useState<ReviewModel | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffRevisionLoaded, setDiffRevisionLoaded] = useState<string | null>(null)
+  const [diffAttemptedRevision, setDiffAttemptedRevision] = useState<string | null>(null)
+  const [diffError, setDiffError] = useState<string | null>(null)
   const sliceSeqRef = useRef({ overview: 0, timeline: 0, checks: 0, diff: 0 })
 
   const [draftsByPrKey, setDraftsByPrKey] = useState<Record<string, PrRightPanelDraft>>({})
@@ -260,6 +264,8 @@ export function GitHubPrRightPanel({
     if (hasPreloadedDetail) return
     const seq = ++sliceSeqRef.current.checks
     setChecksLoading(true)
+    setChecksAttempted(true)
+    setChecksError(null)
     try {
       const next = await client.pr.checks({ host, owner, repo, number })
       if (sliceSeqRef.current.checks !== seq) return
@@ -267,10 +273,12 @@ export function GitHubPrRightPanel({
       setChecksLoaded(true)
     } catch (err) {
       if (sliceSeqRef.current.checks !== seq) return
+      const message = err instanceof Error ? err.message : String(err)
+      setChecksError(message)
       notifyRef.current({
         level: 'error',
         title: tRef.current('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
+        description: message
       })
     } finally {
       if (sliceSeqRef.current.checks === seq) setChecksLoading(false)
@@ -283,14 +291,36 @@ export function GitHubPrRightPanel({
       const seq = ++sliceSeqRef.current.diff
       const rev = `${baseRefOid}...${headRefOid}`
       setDiffLoading(true)
+      setDiffAttemptedRevision(rev)
+      setDiffError(null)
       try {
-        const [diffRes, filesRes] = await Promise.all([
+        const [diffSettled, filesSettled] = await Promise.allSettled([
           client.inbox.diff({ host, owner, repo, number, baseRefOid, headRefOid }),
           client.pr.files({ host, owner, repo, number })
         ])
         if (sliceSeqRef.current.diff !== seq) return
+        if (diffSettled.status === 'rejected') {
+          throw diffSettled.reason
+        }
+        const diffRes = diffSettled.value
+        const filesRes = filesSettled.status === 'fulfilled' ? filesSettled.value : null
+        const diffMismatch = Boolean(diffRes.commitOid && diffRes.commitOid !== headRefOid)
+        const filesMismatch = Boolean(
+          filesRes &&
+          ((filesRes.baseRefOid && filesRes.baseRefOid !== baseRefOid) ||
+            (filesRes.headRefOid && filesRes.headRefOid !== headRefOid))
+        )
+        if (diffMismatch || filesMismatch) {
+          // A newer commit was pushed; discard mismatched comparison and reload overview before actions.
+          setFilesSlice(null)
+          setDiffModel(null)
+          setDiffRevisionLoaded(null)
+          setDiffAttemptedRevision(null)
+          void loadOverviewSlice()
+          return
+        }
         const { files, clipped } = reviewFiles(diffRes.diff, diffRes.truncated)
-        setFilesSlice(filesRes)
+        if (filesRes) setFilesSlice(filesRes)
         setDiffModel({
           ...model,
           baseRefOid,
@@ -302,16 +332,18 @@ export function GitHubPrRightPanel({
         setDiffRevisionLoaded(rev)
       } catch (err) {
         if (sliceSeqRef.current.diff !== seq) return
+        const message = err instanceof Error ? err.message : String(err)
+        setDiffError(message)
         notifyRef.current({
           level: 'error',
           title: tRef.current('toast.action_failed'),
-          description: err instanceof Error ? err.message : String(err)
+          description: message
         })
       } finally {
         if (sliceSeqRef.current.diff === seq) setDiffLoading(false)
       }
     },
-    [client, hasPreloadedDetail, host, model, number, owner, repo]
+    [client, hasPreloadedDetail, host, loadOverviewSlice, model, number, owner, repo]
   )
 
   useEffect(() => {
@@ -321,9 +353,13 @@ export function GitHubPrRightPanel({
     setTimelineSlice(null)
     setChecksSlice(null)
     setChecksLoaded(false)
+    setChecksAttempted(false)
+    setChecksError(null)
     setFilesSlice(null)
     setDiffModel(null)
     setDiffRevisionLoaded(null)
+    setDiffAttemptedRevision(null)
+    setDiffError(null)
     void loadOverviewSlice()
     void loadTimelineSlice()
     return () => {
@@ -339,10 +375,10 @@ export function GitHubPrRightPanel({
 
   useEffect(() => {
     if (hasPreloadedDetail) return
-    if (tab === 'checks' && !checksLoaded && !checksLoading) {
+    if (tab === 'checks' && !checksLoaded && !checksAttempted && !checksLoading) {
       void loadChecksSlice()
     }
-  }, [checksLoaded, checksLoading, hasPreloadedDetail, loadChecksSlice, tab])
+  }, [checksAttempted, checksLoaded, checksLoading, hasPreloadedDetail, loadChecksSlice, tab])
 
   const detail = useMemo(() => {
     if (model.pullRequest) return model.pullRequest
@@ -356,9 +392,17 @@ export function GitHubPrRightPanel({
     const headRefOid = overviewSlice?.headRefOid
     if (!baseRefOid || !headRefOid) return
     const rev = `${baseRefOid}...${headRefOid}`
-    if (diffRevisionLoaded === rev || diffLoading) return
+    if (diffRevisionLoaded === rev || diffAttemptedRevision === rev || diffLoading) return
     void loadDiffAndFilesSlice(baseRefOid, headRefOid)
-  }, [diffLoading, diffRevisionLoaded, hasPreloadedDetail, loadDiffAndFilesSlice, overviewSlice, tab])
+  }, [
+    diffAttemptedRevision,
+    diffLoading,
+    diffRevisionLoaded,
+    hasPreloadedDetail,
+    loadDiffAndFilesSlice,
+    overviewSlice,
+    tab
+  ])
 
   const refreshActiveData = useCallback(async () => {
     if (hasPreloadedDetail) {
@@ -876,6 +920,23 @@ export function GitHubPrRightPanel({
                 model={pinnedModel}
                 key={(pinnedModel.baseRefOid ?? '') + (pinnedModel.headRefOid ?? '')}
               />
+            ) : diffError ? (
+              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="text-muted-foreground">{diffError}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (overviewSlice?.baseRefOid && overviewSlice?.headRefOid) {
+                      void loadDiffAndFilesSlice(overviewSlice.baseRefOid, overviewSlice.headRefOid)
+                    } else {
+                      void loadOverviewSlice()
+                    }
+                  }}>
+                  {t('common.retry')}
+                </Button>
+              </div>
             ) : (
               <div className="space-y-2" role="status" aria-label={t('common.loading')}>
                 <Skeleton className="h-8 w-full rounded-md" />
@@ -1006,7 +1067,14 @@ export function GitHubPrRightPanel({
           <TabsContent
             value="checks"
             className="space-y-2 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
-            {checksLoading && !checksSlice && !hasPreloadedDetail ? (
+            {checksError && !checksSlice && !hasPreloadedDetail ? (
+              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="text-muted-foreground">{checksError}</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => void loadChecksSlice()}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : checksLoading && !checksSlice && !hasPreloadedDetail ? (
               <div className="space-y-2" role="status" aria-label={t('common.loading')}>
                 <Skeleton className="h-10 w-full rounded-lg" />
                 <Skeleton className="h-10 w-full rounded-lg" />

@@ -1665,4 +1665,43 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       expect.objectContaining({ owner: 'CherryHQ', repo: 'cherry-studio', number: 502, after: 'cursor-1' })
     )
   })
+
+  it('surfaces a scoped error and retry action when Inbox PR timeline loading fails instead of showing an empty conversation', async () => {
+    const user = userEvent.setup()
+    const pr = makePrDetail(401, {
+      title: 'Timeline failure PR',
+      body: 'Overview body stays readable',
+      comments: [
+        {
+          id: 'c-401',
+          author: 'bob',
+          authorAvatarUrl: null,
+          body: 'Recovered conversation comment',
+          createdAt: '2026-12-03T00:00:00Z'
+        }
+      ]
+    })
+    mockInboxList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [makePrItem(401, { title: 'Timeline failure PR' })],
+      hasNextPage: false,
+      endCursor: null,
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockPrOverview.mockResolvedValue(toPrOverview(pr))
+    mockPrTimeline.mockRejectedValueOnce(new Error('Timeline query timed out')).mockResolvedValueOnce(toPrTimeline(pr))
+
+    render(<GitHubPrInboxPage />)
+    await screen.findByText('Overview body stays readable')
+
+    await user.click(screen.getByText('inbox.tabs.activity'))
+    await screen.findByText('Timeline query timed out')
+    expect(screen.queryByText('pr.overview.no_comments')).toBeNull()
+
+    await user.click(within(screen.getByText('Timeline query timed out').closest('div')!).getByText('common.retry'))
+    await screen.findByText('Recovered conversation comment')
+    expect(mockPrTimeline).toHaveBeenCalledTimes(2)
+  })
 })

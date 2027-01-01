@@ -655,4 +655,62 @@ describe('GitHubPrRightPanel', () => {
     })
     await waitFor(() => expect(screen.getByText('src/a.ts')).toBeTruthy())
   })
+
+  it('does not retry failed lazy checks or diff slices in a loop and reloads overview when files revision mismatches', async () => {
+    const baseOid = 'b'.repeat(40)
+    const headA = 'a'.repeat(40)
+    const headB = 'c'.repeat(40)
+    const fullA = makePrDetail(88, { host: 'github.com', baseRefOid: baseOid, headRefOid: headA })
+    const fullB = makePrDetail(88, { host: 'github.com', baseRefOid: baseOid, headRefOid: headB })
+
+    mockRpcClient.pr.overview.mockResolvedValueOnce(toPrOverview(fullA)).mockResolvedValueOnce(toPrOverview(fullB))
+    mockRpcClient.pr.timeline.mockResolvedValueOnce(toPrTimeline(fullA))
+    mockRpcClient.pr.checks.mockRejectedValueOnce(new Error('Checks API offline'))
+    mockRpcClient.inbox.diff
+      .mockRejectedValueOnce(new Error('Diff API offline'))
+      .mockResolvedValueOnce({
+        diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new',
+        truncated: false,
+        commitOid: headA
+      })
+      .mockResolvedValueOnce({
+        diff: 'diff --git a/src/b.ts b/src/b.ts\n--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-old\n+new',
+        truncated: false,
+        commitOid: headB
+      })
+    mockRpcClient.pr.files
+      .mockRejectedValueOnce(new Error('Files API offline'))
+      .mockResolvedValueOnce(toPrFiles(fullB))
+      .mockResolvedValueOnce(toPrFiles(fullB))
+
+    render(
+      <GitHubPrRightPanel
+        model={{ host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio', number: 88 }}
+        loadData={refresh}
+        loading={false}
+      />
+    )
+    await waitFor(() => expect(screen.getByText(fullA.title)).toBeTruthy())
+
+    // F3: Failed checks tab attempts once and renders scoped Retry without looping.
+    fireEvent.click(screen.getByText('pr.tabs.checks'))
+    await screen.findByText('Checks API offline')
+    await new Promise((r) => setTimeout(r, 40))
+    expect(mockRpcClient.pr.checks).toHaveBeenCalledTimes(1)
+
+    // F3: Failed diff tab attempts once and renders scoped Retry without looping.
+    fireEvent.click(screen.getByText('inbox.tabs.code'))
+    await screen.findByText('Diff API offline')
+    await new Promise((r) => setTimeout(r, 40))
+    expect(mockRpcClient.inbox.diff).toHaveBeenCalledTimes(1)
+    expect(mockRpcClient.pr.files).toHaveBeenCalledTimes(1)
+
+    // F2: Explicit Retry sees mismatched files revision (headB vs headA), discards stale diff, and reloads overview+diff for headB.
+    fireEvent.click(within(screen.getByText('Diff API offline').closest('div')!).getByText('common.retry'))
+    await waitFor(() => expect(mockRpcClient.pr.overview).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByText('src/b.ts')).toBeTruthy())
+    expect(mockRpcClient.inbox.diff).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseRefOid: baseOid, headRefOid: headB })
+    )
+  })
 })

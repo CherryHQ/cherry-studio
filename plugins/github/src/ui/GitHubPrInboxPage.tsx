@@ -38,6 +38,7 @@ import {
   ResizablePanelGroup,
   ScrollArea,
   Separator,
+  Skeleton,
   Tabs,
   TabsContent,
   TabsList,
@@ -324,6 +325,8 @@ export function GitHubPrInboxPage() {
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [overviewsByKey, setOverviewsByKey] = useState<Record<string, AccountPullRequestOverview>>({})
   const [timelinesByKey, setTimelinesByKey] = useState<Record<string, AccountPullRequestTimeline>>({})
+  const [timelineErrorsByKey, setTimelineErrorsByKey] = useState<Record<string, string>>({})
+  const [loadingTimelineKeys, setLoadingTimelineKeys] = useState<Record<string, boolean>>({})
   const [checksByKey, setChecksByKey] = useState<Record<string, AccountPullRequestChecks>>({})
   const [filesByKey, setFilesByKey] = useState<Record<string, AccountPullRequestFiles>>({})
   const detailsByKey = useMemo(() => {
@@ -373,6 +376,8 @@ export function GitHubPrInboxPage() {
     setActiveKey(null)
     setOverviewsByKey({})
     setTimelinesByKey({})
+    setTimelineErrorsByKey({})
+    setLoadingTimelineKeys({})
     setChecksByKey({})
     setFilesByKey({})
     setSessionsByPr({})
@@ -561,6 +566,8 @@ export function GitHubPrInboxPage() {
   const activeTabRef = useRef<PrTabRef | null>(null)
   const detailTabRef = useRef(detailTab)
   detailTabRef.current = detailTab
+  const overviewsByKeyRef = useRef(overviewsByKey)
+  overviewsByKeyRef.current = overviewsByKey
   const checksByKeyRef = useRef(checksByKey)
   checksByKeyRef.current = checksByKey
   const filesByKeyRef = useRef(filesByKey)
@@ -667,14 +674,35 @@ export function GitHubPrInboxPage() {
       if (activeIdentityRef.current !== tab.identityKey) return
       const seq = (timelineSeqByKeyRef.current.get(tab.key) ?? 0) + 1
       timelineSeqByKeyRef.current.set(tab.key, seq)
+      setLoadingTimelineKeys((prev) => ({ ...prev, [tab.key]: true }))
+      setTimelineErrorsByKey((prev) => {
+        if (!(tab.key in prev)) return prev
+        const next = { ...prev }
+        delete next[tab.key]
+        return next
+      })
       try {
         const timeline = await client.pr.timeline({ owner: tab.owner, repo: tab.repo, number: tab.number })
         if (!timeline) return
         if (activeIdentityRef.current !== tab.identityKey) return
         if (timelineSeqByKeyRef.current.get(tab.key) !== seq) return
         setTimelinesByKey((prev) => ({ ...prev, [tab.key]: timeline }))
-      } catch {
-        // Timeline failure leaves overview and actions usable.
+      } catch (err) {
+        if (activeIdentityRef.current !== tab.identityKey) return
+        if (timelineSeqByKeyRef.current.get(tab.key) !== seq) return
+        setTimelineErrorsByKey((prev) => ({
+          ...prev,
+          [tab.key]: err instanceof Error ? err.message : String(err)
+        }))
+      } finally {
+        if (timelineSeqByKeyRef.current.get(tab.key) === seq) {
+          setLoadingTimelineKeys((prev) => {
+            if (!prev[tab.key]) return prev
+            const next = { ...prev }
+            delete next[tab.key]
+            return next
+          })
+        }
       }
     },
     [client]
@@ -708,12 +736,28 @@ export function GitHubPrInboxPage() {
         if (!files) return
         if (activeIdentityRef.current !== tab.identityKey) return
         if (filesSeqByKeyRef.current.get(tab.key) !== seq) return
+        const overview = overviewsByKeyRef.current[tab.key]
+        const revisionMismatch = Boolean(
+          overview &&
+          ((overview.baseRefOid && files.baseRefOid && overview.baseRefOid !== files.baseRefOid) ||
+            (overview.headRefOid && files.headRefOid && overview.headRefOid !== files.headRefOid))
+        )
+        if (revisionMismatch) {
+          setFilesByKey((prev) => {
+            if (!(tab.key in prev)) return prev
+            const next = { ...prev }
+            delete next[tab.key]
+            return next
+          })
+          void loadOverview(tab)
+          return
+        }
         setFilesByKey((prev) => ({ ...prev, [tab.key]: files }))
       } catch {
         // Diff patches still render even if viewed states fail.
       }
     },
-    [client]
+    [client, loadOverview]
   )
 
   const loadSessions = useCallback(
@@ -2197,9 +2241,11 @@ export function GitHubPrInboxPage() {
                       <TabsList className="min-w-0 justify-start overflow-x-auto">
                         <PrTab value="overview" label={t('pr.tabs.overview')} />
                         <PrTab value="activity" label={t('inbox.tabs.activity')}>
-                          <span className="text-[10px] text-muted-foreground">
-                            ({activeDetail.comments.length + activeDetail.reviewThreads.length})
-                          </span>
+                          {activeTab.key in timelinesByKey && (
+                            <span className="text-[10px] text-muted-foreground">
+                              ({activeDetail.comments.length + activeDetail.reviewThreads.length})
+                            </span>
+                          )}
                         </PrTab>
                         <PrTab value="checks" label={t('pr.tabs.checks')}>
                           {activeChecksSummary.failed > 0 ? (
@@ -2397,22 +2443,42 @@ export function GitHubPrInboxPage() {
                           </TabsContent>
 
                           <TabsContent value="activity" className="m-0 space-y-5">
-                            <GitHubPrConversation
-                              detail={activeDetail}
-                              currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
-                              submitting={submitting}
-                              replyDrafts={replyDrafts}
-                              onReplyDraftChange={(threadId, value) =>
-                                setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
-                              }
-                              onReplyThread={handleReplyThread}
-                              onResolveThread={handleResolveThread}
-                              onEditComment={handleEditComment}
-                              onReact={handleReact}
-                              onOpenUrl={openExternalUrl}
-                              onOpenPr={openPrRef}
-                              t={t}
-                            />
+                            {timelineErrorsByKey[activeTab.key] ? (
+                              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                                <p className="text-muted-foreground">{timelineErrorsByKey[activeTab.key]}</p>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => void loadTimeline(activeTab)}>
+                                  {t('common.retry')}
+                                </Button>
+                              </div>
+                            ) : loadingTimelineKeys[activeTab.key] && !(activeTab.key in timelinesByKey) ? (
+                              <div className="space-y-2" role="status" aria-label={t('common.loading')}>
+                                <Skeleton className="h-16 w-full rounded-lg" />
+                                <Skeleton className="h-16 w-full rounded-lg" />
+                              </div>
+                            ) : null}
+                            {(activeTab.key in timelinesByKey ||
+                              (!timelineErrorsByKey[activeTab.key] && !loadingTimelineKeys[activeTab.key])) && (
+                              <GitHubPrConversation
+                                detail={activeDetail}
+                                currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
+                                submitting={submitting}
+                                replyDrafts={replyDrafts}
+                                onReplyDraftChange={(threadId, value) =>
+                                  setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                                }
+                                onReplyThread={handleReplyThread}
+                                onResolveThread={handleResolveThread}
+                                onEditComment={handleEditComment}
+                                onReact={handleReact}
+                                onOpenUrl={openExternalUrl}
+                                onOpenPr={openPrRef}
+                                t={t}
+                              />
+                            )}
                             <GitHubPrCommentBox
                               detail={activeDetail}
                               value={commentDraftsByKey[activeTab.key] ?? ''}

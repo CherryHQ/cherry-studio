@@ -68,7 +68,7 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
   const file = { diff: '@@ -1 +1 @@', truncated: false, commitOid: detail.headRefOid }
   const getRepoPullRequestDetail = vi.fn(async (_owner: string, _repo: string, _number: number) => detail)
   const getRepoPullRequestDiff = vi.fn(async () => file)
-  const peekPullRequestSeed = vi.fn(() => undefined)
+  const peekPullRequestSeed = vi.fn<NonNullable<GitHubAdapter['peekPullRequestSeed']>>(() => undefined)
   const runStackedAction = vi.fn()
   const getAuthStatus = vi.fn(async (_signal: AbortSignal, _force?: boolean, _host?: string) => auth)
   const getPrArtifactCredential = vi.fn(async (_host?: string, _signal?: AbortSignal) => 'first-login')
@@ -1377,6 +1377,207 @@ it('rebinds server PR artifact observations after release so explicit Refresh in
   )) as { reports: Array<{ body: string }> }
   expect(refreshed.reports[0]?.body).toBe('Report v2')
   expect(backendCalls).toBe(2)
+  life.abort()
+  server.dispose()
+})
+
+it('refreshes all four host-qualified session detail slices, keeps open commands valid across timeline arrival, and guards mismatched file revisions', async () => {
+  const { adapter, surfaces } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const baseOid = 'b'.repeat(40)
+  const headA = 'a'.repeat(40)
+  const headB = 'c'.repeat(40)
+  let currentHead = headA
+  const upstreamReads = { overview: 0, timeline: 0, checks: 0, files: 0 }
+  const commentSpy = vi.fn(async () => ({ ok: true }))
+  const reviewSpy = vi.fn(async () => ({ ok: true }))
+  const pr = makePrDetail(42, {
+    host: 'github.com',
+    owner: 'CherryHQ',
+    repo: 'studio',
+    baseRefOid: baseOid,
+    headRefOid: headA
+  })
+  const os = implement(githubRpcContract).$context<{ reader?: GitHubReader }>()
+  const router = {
+    pr: {
+      overview: os.pr.overview.handler(({ input, context }) =>
+        readGitHub(
+          server.query,
+          {
+            kind: 'detail',
+            host: input.host ?? 'github.com',
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number,
+            params: 'overview'
+          },
+          async () => {
+            upstreamReads.overview += 1
+            return {
+              ...pr,
+              headRefOid: currentHead,
+              commentsCount: 0,
+              reviewsCount: 0,
+              unresolvedReviewThreadsCount: 0
+            }
+          },
+          { reader: context.reader, staleTime: 30_000 }
+        )
+      ),
+      timeline: os.pr.timeline.handler(({ input, context }) =>
+        readGitHub(
+          server.query,
+          {
+            kind: 'detail',
+            host: input.host ?? 'github.com',
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number,
+            params: 'timeline'
+          },
+          async () => {
+            upstreamReads.timeline += 1
+            return {
+              host: input.host ?? 'github.com',
+              owner: input.owner,
+              repo: input.repo,
+              number: input.number,
+              viewerLogin: 'alice',
+              commits: [],
+              reviews: [],
+              comments: [],
+              reviewThreads: []
+            }
+          },
+          { reader: context.reader, staleTime: 30_000 }
+        )
+      ),
+      checks: os.pr.checks.handler(({ input, context }) =>
+        readGitHub(
+          server.query,
+          {
+            kind: 'detail',
+            host: input.host ?? 'github.com',
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number,
+            params: 'checks'
+          },
+          async () => {
+            upstreamReads.checks += 1
+            return {
+              host: input.host ?? 'github.com',
+              owner: input.owner,
+              repo: input.repo,
+              number: input.number,
+              checks: []
+            }
+          },
+          { reader: context.reader, staleTime: 30_000 }
+        )
+      ),
+      files: os.pr.files.handler(({ input, context }) =>
+        readGitHub(
+          server.query,
+          {
+            kind: 'detail',
+            host: input.host ?? 'github.com',
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number,
+            params: 'files'
+          },
+          async () => {
+            upstreamReads.files += 1
+            return {
+              host: input.host ?? 'github.com',
+              owner: input.owner,
+              repo: input.repo,
+              number: input.number,
+              baseRefOid: baseOid,
+              headRefOid: currentHead,
+              files: []
+            }
+          },
+          { reader: context.reader, staleTime: 30_000 }
+        )
+      )
+    },
+    inbox: {
+      diff: os.inbox.diff.handler(() => ({
+        diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new',
+        truncated: false,
+        commitOid: headA
+      })),
+      comment: os.inbox.comment.handler(() => commentSpy()),
+      review: os.inbox.review.handler(() => reviewSpy())
+    }
+  }
+  const pages = githubPages(surfaces, router, adapter, ctx)
+  const request = { route: 'detail', scope, locale: 'en-us', target: selected }
+  const model = await pages.readPage(request, signal)
+  const target = { host: 'github.com', owner: 'CherryHQ', repo: 'studio', number: 42 }
+  const life = new AbortController()
+  const reader = { signal: life.signal, changed: vi.fn() }
+
+  // F6: Preparing inbox.comment after pr.overview must remain valid when pr.timeline finishes.
+  await pages.queryPage(request, model, { method: 'pr.overview', input: target }, signal, reader)
+  const commentAction = await pages.preparePageAction(
+    request,
+    model,
+    { method: 'inbox.comment', input: { ...target, body: 'Looks good' } },
+    signal
+  )
+  await pages.queryPage(request, model, { method: 'pr.timeline', input: target }, signal, reader)
+  if (commentAction.kind !== 'command') throw new Error('Expected command')
+  await expect(commentAction.run(signal)).resolves.toEqual({ data: { ok: true } })
+  expect(commentSpy).toHaveBeenCalledOnce()
+
+  await pages.queryPage(request, model, { method: 'pr.checks', input: target }, signal, reader)
+  await pages.queryPage(request, model, { method: 'pr.files', input: target }, signal, reader)
+  await pages.queryPage(
+    request,
+    model,
+    { method: 'inbox.diff', input: { ...target, baseRefOid: baseOid, headRefOid: headA } },
+    signal,
+    reader
+  )
+  expect(upstreamReads).toEqual({ overview: 1, timeline: 1, checks: 1, files: 1 })
+
+  // F5: Default detail refresh (without host in focus) must invalidate all four host-qualified slices.
+  await pages.refreshPage(request, model)
+  await pages.queryPage(request, model, { method: 'pr.overview', input: target }, signal, reader)
+  await pages.queryPage(request, model, { method: 'pr.timeline', input: target }, signal, reader)
+  await pages.queryPage(request, model, { method: 'pr.checks', input: target }, signal, reader)
+  await pages.queryPage(request, model, { method: 'pr.files', input: target }, signal, reader)
+  expect(upstreamReads).toEqual({ overview: 2, timeline: 2, checks: 2, files: 2 })
+
+  // F2: A newer pr.files revision must not advance stored headRefOid ahead of overview/diff.
+  currentHead = headB
+  await pages.refreshPage(request, model)
+  await pages.queryPage(request, model, { method: 'pr.files', input: target }, signal, reader)
+  await expect(
+    pages.preparePageAction(
+      request,
+      model,
+      { method: 'inbox.review', input: { ...target, commitId: headB, event: 'APPROVE', body: '' } },
+      signal
+    )
+  ).rejects.toThrow('Unknown or stale GitHub target')
+
+  // F6 (revision-sensitive): A prepared review for headA must reject once overview advances to headB.
+  const reviewForA = await pages.preparePageAction(
+    request,
+    model,
+    { method: 'inbox.review', input: { ...target, commitId: headA, event: 'APPROVE', body: '' } },
+    signal
+  )
+  await pages.queryPage(request, model, { method: 'pr.overview', input: target }, signal, reader)
+  if (reviewForA.kind !== 'command') throw new Error('Expected command')
+  await expect(reviewForA.run(signal)).rejects.toThrow('Stale GitHub action')
+
   life.abort()
   server.dispose()
 })

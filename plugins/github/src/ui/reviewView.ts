@@ -17,17 +17,20 @@ export function composePrDetail(
   checks?: AccountPullRequestChecks | null,
   files?: AccountPullRequestFiles | null
 ): AccountPullRequestDetail {
+  // Never let a newer files slice override the overview's pinned base/head pair.
+  const filesMatchRevision =
+    Boolean(files) &&
+    (!files?.baseRefOid || !overview.baseRefOid || files.baseRefOid === overview.baseRefOid) &&
+    (!files?.headRefOid || !overview.headRefOid || files.headRefOid === overview.headRefOid)
   return {
     ...overview,
-    baseRefOid: files?.baseRefOid || overview.baseRefOid,
-    headRefOid: files?.headRefOid || overview.headRefOid,
     commits: timeline?.commits ?? [],
     reviews: timeline?.reviews ?? [],
     comments: timeline?.comments ?? [],
     reviewThreads: timeline?.reviewThreads ?? [],
     checks: checks?.checks ?? [],
     checksSummary: checks?.checksSummary ?? overview.checksSummary,
-    files: files?.files ?? []
+    files: filesMatchRevision ? (files?.files ?? []) : []
   }
 }
 
