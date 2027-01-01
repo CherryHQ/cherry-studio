@@ -1,3 +1,4 @@
+import { PRESET_TOOL_ACCESS_POLICIES } from '../../data/presets/mcpServers'
 import type { McpServer } from '../../data/types/mcpServer'
 import { buildFunctionCallToolName, toCamelCase } from './mcpToolName'
 
@@ -36,12 +37,26 @@ function hasRestriction(server: McpServer, tool: McpPolicyTool, field: 'enabled'
   return (settings[tool.name]?.[field] ?? settings[legacy]?.[field]) === false
 }
 
+function isRestrictedBySource(server: McpServer, tool: McpPolicyTool, field: 'enabled' | 'autoApprove'): boolean {
+  if (hasRestriction(server, tool, field)) return true
+  if (server.installSource !== 'builtin') return false
+  const policy = Object.entries(PRESET_TOOL_ACCESS_POLICIES).find(([name]) => name === server.name)?.[1]
+  if (!policy) return false
+  const settings = server.toolSettings
+  const legacy = buildFunctionCallToolName(server.name, tool.name)
+  const explicit =
+    (tool.id ? settings?.[tool.id]?.[field] : undefined) ??
+    settings?.[tool.name]?.[field] ??
+    settings?.[legacy]?.[field]
+  return !(explicit ?? policy.enabledTools.has(tool.name))
+}
+
 export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return hasRestriction(server, tool, 'enabled')
+  return isRestrictedBySource(server, tool, 'enabled')
 }
 
 export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return hasRestriction(server, tool, 'autoApprove')
+  return isRestrictedBySource(server, tool, 'autoApprove')
 }
 
 export function resolveMcpSourceToolSettings(server: McpServer, tool: McpPolicyTool) {

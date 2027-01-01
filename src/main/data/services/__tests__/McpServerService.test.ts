@@ -474,6 +474,63 @@ describe('McpServerService', () => {
   })
 
   describe('installPreset', () => {
+    it.each(['make_call', 'future_famulor_tool'])(
+      'keeps persisted Famulor tool %s disabled after resetting enabled',
+      async (name) => {
+        const row = await seedServer({
+          name: BuiltinMcpServerNames.famulor,
+          type: 'streamableHttp',
+          baseUrl: 'https://app.famulor.io/mcp',
+          command: null,
+          args: null,
+          env: null,
+          isActive: true,
+          installSource: 'builtin'
+        })
+        const created = mcpServerService.getById(row.id!)
+        const set = (field: 'enabled' | 'autoApprove', value: boolean | null) => {
+          mcpServerService.updateToolAccess(created.id, { kind: 'tool', server: created.name, name, field, value })
+          return mcpServerService.getById(created.id)
+        }
+        const access = (server: ReturnType<typeof mcpServerService.getById>) =>
+          mcpToolService.resolveExternal(server, { name })
+        expect(access(created)).toEqual({ enabled: false, autoApprove: false })
+        expect(access(set('enabled', true))).toEqual({ enabled: true, autoApprove: false })
+        expect(access(set('autoApprove', true))).toEqual({ enabled: true, autoApprove: true })
+        expect(access(set('enabled', false))).toEqual({ enabled: false, autoApprove: true })
+        const reset = set('enabled', null)
+        expect(reset.toolSettings?.[name]?.autoApprove).toBe(true)
+        expect(access(reset)).toEqual({ enabled: false, autoApprove: true })
+        expect(access(set('autoApprove', null))).toEqual({ enabled: false, autoApprove: false })
+      }
+    )
+
+    it('resets Famulor read-only tool settings independently', async () => {
+      const row = await seedServer({
+        name: BuiltinMcpServerNames.famulor,
+        type: 'streamableHttp',
+        baseUrl: 'https://app.famulor.io/mcp',
+        command: null,
+        args: null,
+        env: null,
+        isActive: true,
+        installSource: 'builtin'
+      })
+      const created = mcpServerService.getById(row.id!)
+      const change = { kind: 'tool', server: created.name, name: 'list_calls', field: 'enabled', value: false } as const
+      expect(
+        mcpToolService.resolveExternal(mcpServerService.updateToolAccess(created.id, change), { name: 'list_calls' })
+      ).toEqual({
+        enabled: false,
+        autoApprove: true
+      })
+      expect(
+        mcpToolService.resolveExternal(mcpServerService.updateToolAccess(created.id, { ...change, value: null }), {
+          name: 'list_calls'
+        })
+      ).toEqual({ enabled: true, autoApprove: true })
+    })
+
     it('preserves filesystem prompt defaults on first install and respects later user choices', () => {
       const preset = { name: BuiltinMcpServerNames.filesystem, activate: false }
       const created = mcpServerService.installPreset(preset)

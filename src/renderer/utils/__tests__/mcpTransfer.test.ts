@@ -99,6 +99,7 @@ describe('MCP export transfer', () => {
     '@cherry/kling-cn',
     '@cherry/hypepaper',
     '@cherry/supabird',
+    '@cherry/famulor',
     '@cherry/markdownregistry'
   ])('preserves manual HTTP servers named %s', (name) => {
     const manual = server(name, {
@@ -116,6 +117,7 @@ describe('MCP export transfer', () => {
     '@cherry/kling-cn',
     '@cherry/hypepaper',
     '@cherry/supabird',
+    '@cherry/famulor',
     '@cherry/markdownregistry'
   ])('rejects %s as an in-memory implementation', (name) => {
     const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
@@ -123,6 +125,18 @@ describe('MCP export transfer', () => {
     const message = result.error?.issues[0].message
     expect(message).toContain('built-in MCP preset that only supports the HTTP')
     expect(message).not.toContain('not a builtin MCP server')
+  })
+
+  it('preserves legacy ModelScope servers renamed to a builtin name', () => {
+    const legacy = server('@cherry/famulor', {
+      type: 'streamableHttp',
+      baseUrl: 'https://example.org/mcp',
+      provider: 'ModelScope'
+    })
+    expect(isExportableMcpServer(legacy)).toBe(true)
+    expect(isExportableMcpServer({ ...legacy, installSource: 'builtin' })).toBe(false)
+    expect(isExportableMcpServer({ ...legacy, type: 'inMemory' })).toBe(false)
+    expect(isExportableMcpServer({ ...legacy, provider: 'Famulor' })).toBe(false)
   })
 
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {

@@ -21,6 +21,7 @@ export const BuiltinMcpServerNames = {
   klingCn: '@cherry/kling-cn',
   hypepaper: '@cherry/hypepaper',
   supabird: '@cherry/supabird',
+  famulor: '@cherry/famulor',
   markdownregistry: '@cherry/markdownregistry',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
@@ -53,6 +54,7 @@ export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcp
     name !== BuiltinMcpServerNames.klingCn &&
     name !== BuiltinMcpServerNames.hypepaper &&
     name !== BuiltinMcpServerNames.supabird &&
+    name !== BuiltinMcpServerNames.famulor &&
     name !== BuiltinMcpServerNames.markdownregistry
   )
 }

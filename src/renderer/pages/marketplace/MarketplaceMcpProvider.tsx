@@ -220,7 +220,9 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
                           pending.current.add(server.id)
                           setAdding(new Set(pending.current))
                           try {
-                            await addMcpServer(toCreateMcpServerDto(server))
+                            await addMcpServer(
+                              toCreateMcpServerDto({ ...server, installSource: server.installSource ?? 'manual' })
+                            )
                             toast.success(t('settings.mcp.addSuccess'))
                           } catch {
                             toast.error(t('settings.mcp.addError'))
