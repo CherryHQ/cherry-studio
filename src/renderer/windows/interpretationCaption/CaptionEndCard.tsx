@@ -3,7 +3,7 @@ import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
-import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
+import { ERROR_KEYS, PROVIDER_REASONS } from '@renderer/components/interpretation/captionErrors'
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import type { InterpretationSnapshot } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
@@ -16,6 +16,8 @@ interface CaptionEndCardProps {
   readonly onTranscript: () => void
   readonly onRestart: () => void
   readonly onOpenMicrophoneSettings?: () => void
+  /** Absent for an engine without a provider. */
+  readonly onOpenProviderSettings?: () => void
   readonly onClose: () => void
 }
 
@@ -27,6 +29,7 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
   onTranscript,
   onRestart,
   onOpenMicrophoneSettings,
+  onOpenProviderSettings,
   onClose
 }) => {
   const { t } = useTranslation()
@@ -35,39 +38,50 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
   const duration = formatDuration(session.clock.elapsedMs)
   const sentences = session.segments.length
   const needsPermission = problem === 'microphone_permission' && onOpenMicrophoneSettings !== undefined
+  const needsProvider = problem !== undefined && PROVIDER_REASONS.has(problem) && onOpenProviderSettings !== undefined
 
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-border bg-popover p-3 text-foreground">
-      <Icon aria-hidden="true" className={problem ? 'size-5 shrink-0 text-error' : 'size-5 shrink-0 text-success'} />
-      <div className="min-w-0 flex-1" role={problem ? 'alert' : 'status'}>
-        <p className="text-sm font-medium">
-          {failed ? t('interpretation.caption.end.failed') : t('interpretation.caption.end.stopped')}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {/* The text may have been cleared, so a count of 0 could be untrue. */}
-          {problem
-            ? t(ERROR_KEYS[problem])
-            : sentences > 0
-              ? t('interpretation.caption.end.summary', { duration, sentences })
-              : duration}
-        </p>
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-popover p-3 text-foreground">
+      {/* With long labels, the buttons move below the text. */}
+      <div className="flex min-w-52 flex-1 items-center gap-3">
+        <Icon aria-hidden="true" className={problem ? 'size-5 shrink-0 text-error' : 'size-5 shrink-0 text-success'} />
+        <div className="min-w-0 flex-1" role={problem ? 'alert' : 'status'}>
+          <p className="text-sm font-medium">
+            {failed ? t('interpretation.caption.end.failed') : t('interpretation.caption.end.stopped')}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {/* The text may have been cleared, so a count of 0 could be untrue. */}
+            {problem
+              ? t(ERROR_KEYS[problem])
+              : sentences > 0
+                ? t('interpretation.caption.end.summary', { duration, sentences })
+                : duration}
+          </p>
+        </div>
       </div>
-      {(sentences > 0 || session.gaps.length > 0) && (
-        <Button size="sm" variant="outline" aria-expanded={transcriptOpen} onClick={onTranscript}>
-          {t('interpretation.caption.transcript.title')}
+      <div className="ml-auto flex flex-wrap justify-end gap-3">
+        {(sentences > 0 || session.gaps.length > 0) && (
+          <Button size="sm" variant="outline" aria-expanded={transcriptOpen} onClick={onTranscript}>
+            {t('interpretation.caption.transcript.title')}
+          </Button>
+        )}
+        {needsPermission && (
+          <Button size="sm" onClick={onOpenMicrophoneSettings}>
+            {t('interpretation.caption.action.open_microphone_settings')}
+          </Button>
+        )}
+        {needsProvider && (
+          <Button size="sm" onClick={onOpenProviderSettings}>
+            {t('interpretation.caption.action.open_provider_settings')}
+          </Button>
+        )}
+        <Button size="sm" variant={needsPermission || needsProvider ? 'outline' : 'default'} onClick={onRestart}>
+          {t('interpretation.caption.action.restart')}
         </Button>
-      )}
-      {needsPermission && (
-        <Button size="sm" onClick={onOpenMicrophoneSettings}>
-          {t('interpretation.caption.action.open_microphone_settings')}
+        <Button size="sm" variant="outline" onClick={onClose}>
+          {t('common.close')}
         </Button>
-      )}
-      <Button size="sm" variant={needsPermission ? 'outline' : 'default'} onClick={onRestart}>
-        {t('interpretation.caption.action.restart')}
-      </Button>
-      <Button size="sm" variant="outline" onClick={onClose}>
-        {t('common.close')}
-      </Button>
+      </div>
     </div>
   )
 }

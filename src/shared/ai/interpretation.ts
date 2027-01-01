@@ -12,10 +12,13 @@ export interface InterpretationDirection {
   readonly target: string
 }
 
-/** Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it. */
+/**
+ * Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it, and
+ * `providerId` the provider whose settings hold its address and key.
+ */
 export type InterpretationEngineLocation =
   | { readonly kind: 'local' }
-  | { readonly kind: 'cloud'; readonly service: string }
+  | { readonly kind: 'cloud'; readonly service: string; readonly providerId?: string }
 
 export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly id: string

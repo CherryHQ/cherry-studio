@@ -76,7 +76,7 @@ A session is `starting`, `running`, `paused`, `reconnecting` or `stopping`, and 
 
 The reason names what paused the session, so a window can say why captions stopped and offer to continue. It stays until the session is resumed: when the user pauses and the screen then locks, the reason is still `user`.
 
-The transcript stays in memory after a session ends so it can be read and copied. It goes when the next session starts, someone clears it, the plugin is switched off or the application quits. The [caption controls note](2026-12-31-interpretation-caption-controls.md) decides on clearing and switching off; this service owns the route for it.
+The transcript stays in memory after a session ends so it can be read and copied. It goes when the next session starts, someone clears it, the plugin is switched off or the application quits. The [caption controls note](2026-12-31-interpretation-caption-controls.md) decides on clearing and switching off; this service owns the route for it. The [transcripts proposal](2026-12-31-interpretation-transcripts.md) adds a copy on the disk for people who agreed to it; the session itself still stores nothing.
 
 ## Falsifiable assumptions and revisit conditions
 
