@@ -248,6 +248,8 @@ describe('InterpretationSessionService', () => {
     })
 
     it('is refused until the session has ended', async () => {
+      // The snapshot has the time of the session, which must not pass between two looks at it.
+      vi.useFakeTimers()
       const refused = (sessionId: string) => {
         const before = [service.getSnapshot(), runtime.events.length]
         expect(() => service.clearTranscript(sessionId)).toThrow(new InterpretationRuntimeError('invalid_request'))
