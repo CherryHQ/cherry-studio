@@ -58,7 +58,7 @@ Status: proposed
 2. **只读路径复用温缓存，写路径始终校验实时身份。** 只读 `queryPage` 调用向 `identity()` 传递 `refresh = false` 并复用有界鉴权/版本缓存；所有写操作（`decide` / `invoke`）与显式刷新仍强制执行实时身份与凭据校验（`refresh = true`）。
 3. **服务端校验 `quoteReview` 安全边界不降级。** `quoteReview` 绝不信任 WebView 传入的任意代码文本或行号，严格依据当前页在 `inbox.diff` 时缓存的服务端 `ReviewComparison` 校验 `(file, side, start, end)`，并限制可选 `comment` 长度以确保总预览不超过 `pageActionPreviewLimit`。
 4. **CI 有且仅有一处 Hover 展示入口，不设独立标签。** `GitHubPrRightPanel` 与 `GitHubPrInboxPage` 均不得渲染独立的「检查」标签或在多处重复渲染 CI 摘要；CI 仅位于状态决策卡的检查行，通过悬停/聚焦/点击浮层展示明细。
-5. **Artifacts 不跨凭据泄漏，也不因无关事件闪回加载中。** 切标签、60 秒心跳或发表无关 PR 评论不得清空同一 `(credential, host, owner, repo, number, headRefOid)` 下已验证的产物快照；一旦检测到凭据变化或 `headRefOid` 变化，立即隐藏旧快照直至重新校验完成。
+5. **Artifacts 不跨凭据泄漏，也不因无关事件闪回加载中。** 在同一 `(credential, host, owner, repo, number, headRefOid)` 已挂载且通过校验期间，60 秒心跳或发表无关 PR 评论不得清空已渲染的产物快照；从 `<Activity>` 隐藏态重新进入时，内存保留快照但先隐藏内容直至实时合并的凭据检查确认当前 CLI 凭据有效，任何凭据变更、凭据探测失败或 `headRefOid` 变化均立即隐藏旧快照。
 6. **`plugins/github` 零直接 `@pierre/diffs` 导入且与宿主 Diff 视觉一致。** `detail` 与 `inbox` 全部通过 `@cherrystudio/ui/diff` 的 `PatchDiff` 配合宿主 [DiffFileSection.tsx](../../../../src/renderer/components/diff/DiffFileSection.tsx) 同款扁平 `border-b` 文件分段渲染，移除 [PinnedChanges.tsx](../../../../plugins/github/src/ui/PinnedChanges.tsx)。
 7. **锚定在当前 Diff 中的评审线程全部内联渲染并与时间线联动。** 命中当前 diff 的 `(path, line, side)` 线程以 `PatchDiff` 行注解呈现；无法锚定/已过期的线程归入顶部可折叠条；在时间线点击评审线程链接可直接切到「代码」标签并滚动定位到对应行。
 8. **双目标行内评论遵守会话作用域约束。** 「发送到输入框」仅在存在活跃宿主会话作用域时可用（如 `route === 'detail'`，或存在关联会话兜底）；「发送到 GitHub」在 `detail` 与 `inbox` 中均支持直接发单条评论与加入待提交评审两种模式。
@@ -115,15 +115,15 @@ flowchart TD
 
 ### 第 1 层：只读鉴权缓存与 Artifacts SWR 防误刷
 
-1. **宿主只读重验降频（[SurfacePublication.ts](../../../../src/main/services/plugins/SurfacePublication.ts)）：** 只读 `queryPage` 路径调用 `identify(signal, undefined, false)`；写操作 `decide`/`invoke` 与显式刷新保持 `refresh = true`。
+1. **宿主只读重验降频（[SurfacePublication.ts](../../../../src/main/services/plugins/SurfacePublication.ts)）：** 保持 `identify(signal, starting?, refresh = true)` 默认 fail-closed，打开新账号作用域页面时先执行一次实时身份校验（`refresh = true`），仅在后续只读 `queryPage` 路径传入 `refresh = false`；写操作 `decide`/`invoke` 与显式刷新保持 `refresh = true`。
 2. **GitHub 鉴权与凭据缓存（[surfaces.tsx](../../../../plugins/github/src/server/surfaces.tsx)、[githubAdapter.ts](../../../../plugins/github/src/server/githubAdapter.ts)、[GitHubPrInboxPage.tsx](../../../../plugins/github/src/ui/GitHubPrInboxPage.tsx)、[GitHubIssuesPage.tsx](../../../../plugins/github/src/ui/GitHubIssuesPage.tsx)）：**
-   - `identity(signal, refresh)` 将 `refresh` 透传给 `observe(signal, host, refresh)`，只读请求复用 30 秒 `AUTH_CACHE_TTL_MS`。
+   - `identity(signal, refresh)` 将 `refresh` 透传给 `observe(signal, host, refresh)`，首次打开完成实时校验后只读请求复用 30 秒 `AUTH_CACHE_TTL_MS`。
    - 按解析后的可执行文件路径缓存 `gh --version`。
-   - 为 `readArtifactCredential` 增加短 TTL（如 30 秒）并在 `PR_ARTIFACT_CREDENTIAL_CHANGED`、账号变更或显式刷新时立即失效。
-   - 去掉 `inbox` 与 `issues` 首屏在列表查询前多余的 `client.auth.status({})` 串行往返，直接基于 `readPage` 返回的 `{ account, host }` 启动首屏列表。
+   - 将产物实时授权与普通只读身份缓存分离：`readArtifactCredential` 保持实时探测（`staleTime: 0`，合并并发在途探测），且 `revoke()` 撤回账号时立即清除缓存凭据状态。
+   - 去掉 `inbox` 与 `issues` 首屏在列表查询前多余的 `client.auth.status({})` 串行往返，直接基于 `readPage` 实时校验后返回的 `{ account, host }` 启动首屏列表。
 3. **Artifacts SWR 稳定展示（[GitHubPrArtifactsTab.tsx](../../../../plugins/github/src/ui/GitHubPrArtifactsTab.tsx)）：**
-   - 对同一 `(host, owner, repo, number, headRefOid)` 在 `<Activity>` 切标签与被动心跳期间保留已验证快照可见，后台静默校验（仅旋转刷新图标），仅在凭据变化、修订变化或切换 PR 时清除。
-   - 将无关的 60 秒全局心跳及非产物评论更新与强制重载解耦，同时保留刷新按钮立即重拉能力。
+   - 已挂载且通过校验时，对具有合法 40 位 `headRefOid` 的同一 PR 在 60 秒心跳与无关 PR 评论失效期间保持已验证快照可见，避免闪回加载中。
+   - 从 `<Activity>` 隐藏态恢复时，内存保留快照但暂不展示内容，待实时 `artifactCredential` 探测确认当前凭据一致后重新绑定服务端活跃 reports 订阅（服务端 2 分钟内直接命中缓存），确保首次点击手动刷新立即回源；凭据变化、凭据探测失败或 `headRefOid` 变化立即隐藏旧快照，未知修订跳过新鲜度缓存。
 
 ### 第 2 层：后端数据分片、`detail` 壳子秒开与页内 `quoteReview`
 
@@ -132,9 +132,10 @@ flowchart TD
    - 将 `getRepoIssueDetail` 拆分为 `issues.overview`（`<= 15` 条评论时内联返回）与游标分页的 `issues.comments`。
    - 将 `agent.sessions` 拆为独立异步查询，不再阻塞 `inbox.detail` 返回。
    - 在 `pageCalls.ts` 中向 `detail` 路由开放 `inbox.diff`、`pr.files`、`inbox.setFileViewed`、`inbox.editComment` 与 `inbox.react`，继续由 `pages.ts` 的 `requestedItem` 严格校验目标。
-5. **`detail` 壳子秒开与扩展 `quoteReview`（[surfaces.tsx](../../../../plugins/github/src/server/surfaces.tsx)、[pages.ts](../../../../plugins/github/src/server/pages.ts)、[reviewDraft.ts](../../../../plugins/github/src/server/reviewDraft.ts)、[review.ts](../../../../plugins/github/src/review.ts)）：**
+5. **`detail` 壳子秒开、最小壳子消费方与扩展 `quoteReview`（[surfaces.tsx](../../../../plugins/github/src/server/surfaces.tsx)、[pages.ts](../../../../plugins/github/src/server/pages.ts)、[reviewDraft.ts](../../../../plugins/github/src/server/reviewDraft.ts)、[review.ts](../../../../plugins/github/src/review.ts)、[GitHubApp.tsx](../../../../plugins/github/src/ui/GitHubApp.tsx)、[GitHubPrRightPanel.tsx](../../../../plugins/github/src/ui/GitHubPrRightPanel.tsx)）：**
    - `route === 'detail'` 的 `readPage` 立即返回 `{ labels, host, owner, repo, number, seed?, prDefaultMergeMethod }`（通过同步 `peekPullRequestSeed` 读取 `ctx.query` 已有摘要），不再等待完整详情与 Diff。
-   - 在 `pages.ts` 页内闭包缓存 `inbox.diff` 解析出的 `ReviewComparison`，供 `quoteReview` 校验。
+   - 在第 2 层同步更新 `GitHubApp.tsx` 路由判别（`'owner' in data && 'repo' in data && 'number' in data`）与 `GitHubPrRightPanel.tsx` 最小壳子消费逻辑，使新页面模型在第 3 层统一视觉重构前即可独立运行。
+   - 仅在 `detail` 路由的 `pages.ts` 页内闭包缓存 `inbox.diff` 解析出的 `ReviewComparison`，供 `quoteReview` 校验。
    - 扩展 `quoteReview` / `quotePreview` 支持可选且长度受限的 `comment?: string`，将行内代码引用与用户评论一并送入宿主聊天输入框。
 
 ### 第 3 层：统一 PR/Issue 详情布局、单处 Hover CI、单轴时间线与宿主同款代码评审页
@@ -165,7 +166,7 @@ flowchart TD
 ## 验收标准
 
 - AC1 — 只读 `queryPage` 调用向 `identity()` 传递 `refresh = false`，写操作确认（`decide`/`invoke`）保持 `refresh = true`，且打开 Inbox 或 Issues 首屏在发起列表请求前不产生冗余 `auth.status` 往返。（verification: unit）
-- AC2 — 在 `GitHubPrArtifactsTab` 打开产物列表后，切标签、触发 60 秒宿主失效心跳或发表无关 PR 评论均保留已验证的报告视图不闪回加载中；凭据变化或 `headRefOid` 变化时立即隐藏旧视图，点击手动刷新时立即重新拉取。（verification: renderer）
+- AC2 — 在 `GitHubPrArtifactsTab` 打开产物列表后，60 秒宿主失效心跳或发表无关 PR 评论均保留已验证的报告视图不闪回加载中；从 `<Activity>` 隐藏态恢复时先暂隐内容待实时合并凭据检查通过后再展示并重新绑定活跃服务端订阅（缓存窗口内外部切换 CLI 凭据、凭据探测失败或 `headRefOid` 变化均立即隐藏旧视图），首次手动刷新即回源拉取，未知修订跳过新鲜度缓存。（verification: renderer）
 - AC3 — 打开会话 PR 侧栏（`route === 'detail'`）时，`readPage` 立即返回并渲染页面壳与 Hero 标题，不拉取 unified diff、文件分页或检查分页；切到「代码」标签时按需拉取 Diff 与文件已阅状态并在服务端页内闭包记录 `ReviewComparison` 快照。（verification: unit）
 - AC4 — 在会话侧栏或 PR Inbox 打开 PR 时，`pr.overview` 与 `pr.timeline` 独立加载，使状态决策卡与正文描述无需等待活动评论、评审线程、检查分页或代码 Diff 即可渲染；`agent.sessions` 异步加载不阻塞 PR 概览返回。（verification: unit）
 - AC5 — 打开 Issue 时立即用列表种子渲染 Hero 标题，`issues.overview` 与长评论列表独立加载，`commentsCount === 0` 时跳过额外评论请求，超 100 条评论可通过 `issues.comments` 游标分页加载。（verification: unit）
