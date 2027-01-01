@@ -25556,6 +25556,49 @@
       "providerId": "groq"
     },
     {
+      "apiModelId": "agent-venus-35ba3b-57b",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "agent-venus-35ba3b",
+      "name": "Agent Venus 35BA3B",
+      "outputModalities": ["text"],
+      "ownedBy": "inclusionai",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.002352
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02352
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.14112
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "bria-3.2",
       "capabilities": {
         "force": ["image-generation"]
@@ -26166,6 +26209,124 @@
           "unit": "image"
         }
       },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "flux.2-klein-4b",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 4,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "flux-2-klein-4b",
+      "name": "FLUX.2 [klein] 4B",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "flux.2-klein-9b",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 4,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "flux-2-klein-9b",
+      "name": "FLUX.2 [klein] 9B",
+      "outputModalities": ["image"],
       "providerId": "hips"
     },
     {
@@ -27262,6 +27423,56 @@
       "providerId": "hips"
     },
     {
+      "apiModelId": "qwen-image-edit-2511-20b",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 3,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "qwen-image-edit-2511",
+      "name": "Qwen Image Edit 2511",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.0196,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
       "apiModelId": "qwen3-30b-a3b-instruct-2507",
       "capabilities": {
         "force": ["function-call"]
@@ -27343,6 +27554,48 @@
       "providerId": "hips"
     },
     {
+      "apiModelId": "qwen3.6-40b-uncensor",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-6-40b-uncensored",
+      "name": "Qwen3.6 40B Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0196
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.196
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.94
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "qwen3.8-27b",
       "capabilities": {
         "force": ["function-call", "reasoning", "image-recognition"]
@@ -27370,6 +27623,29 @@
       "providerId": "hips"
     },
     {
+      "apiModelId": "qwen3-embedding-0.6b",
+      "capabilities": {
+        "force": ["embedding"]
+      },
+      "endpointTypes": ["openai-embeddings"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 32767
+      },
+      "modelId": "qwen3-embedding-0-6b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "hips"
+    },
+    {
       "apiModelId": "qwen3-embedding-8b",
       "capabilities": {
         "force": ["embedding"]
@@ -27391,6 +27667,49 @@
         }
       },
       "providerId": "hips"
+    },
+    {
+      "apiModelId": "qwen4-35b-a3b",
+      "capabilities": {
+        "force": ["reasoning", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.002352
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02352
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.14112
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "seedream-4",
@@ -27651,6 +27970,55 @@
         "perImage": {
           "currency": "USD",
           "price": 0.042,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "z-image-turbo-6.2b",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "z-image-turbo",
+      "name": "Z-Image Turbo",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.0049,
           "unit": "image"
         }
       },
@@ -64398,5 +64766,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "0db268ab3d205746"
+  "version": "030a686b2ee00eda"
 }

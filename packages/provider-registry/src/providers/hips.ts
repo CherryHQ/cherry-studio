@@ -1,3 +1,4 @@
+import type { ReasoningSupport } from '../schemas/model'
 import type { ProviderModelOverride } from '../schemas/provider-models'
 import { defineProvider } from './types'
 
@@ -22,6 +23,13 @@ const noReasoning = {
   'openai-chat-completions': { support: { controls: [] }, wire: { disabled: true } }
 } satisfies ProviderModelOverride['reasoningContracts']
 
+// The reasoning HIPS lists for these models replaces the maker's.
+const reasoning = (control: NonNullable<ReasoningSupport['controls']>[number]) =>
+  ({
+    'openai-chat-completions': { support: { controls: [control] } }
+  }) satisfies ProviderModelOverride['reasoningContracts']
+const effortLevels = reasoning({ kind: 'effort', values: ['none', 'low', 'high', 'xhigh'] })
+
 export default defineProvider({
   id: 'hips',
   name: 'HIPS',
@@ -44,6 +52,19 @@ export default defineProvider({
     }
   },
   overrides: [
+    {
+      modelId: 'agent-venus-35ba3b',
+      apiModelId: 'agent-venus-35ba3b-57b',
+      name: 'Agent Venus 35BA3B',
+      family: 'qwen',
+      ownedBy: 'inclusionai',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      reasoningContracts: effortLevels,
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      limits: { contextWindow: 1048576, maxOutputTokens: 32768 },
+      pricing: price(0.02352, 0.002352, 0.14112)
+    },
     {
       modelId: 'deepseek-v4-1-flash',
       apiModelId: 'deepseek-v4.1-flash',
@@ -254,12 +275,35 @@ export default defineProvider({
       pricing: price(0.049, 0.0049, 0.686)
     },
     {
+      modelId: 'qwen3-6-40b-uncensored',
+      apiModelId: 'qwen3.6-40b-uncensor',
+      name: 'Qwen3.6 40B Uncensored',
+      family: 'qwen',
+      ownedBy: 'alibaba',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      reasoningContracts: reasoning({ kind: 'toggle' }),
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      limits: { contextWindow: 262144, maxOutputTokens: 32768 },
+      pricing: price(0.196, 0.0196, 2.94)
+    },
+    {
       modelId: 'qwen3-8-27b',
       apiModelId: 'qwen3.8-27b',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.03822, 0.003822, 1.225)
+    },
+    {
+      modelId: 'qwen4-35b-a3b',
+      apiModelId: 'qwen4-35b-a3b',
+      // HIPS takes no tool calls on it.
+      capabilities: { force: ['reasoning', 'image-recognition'] },
+      reasoningContracts: effortLevels,
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1048576, maxOutputTokens: 32768 },
+      pricing: price(0.02352, 0.002352, 0.14112, null)
     },
     {
       modelId: 'claude-opus-5-5',
@@ -329,6 +373,15 @@ export default defineProvider({
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.09114, 0.009114, 0.64974)
+    },
+    {
+      modelId: 'qwen3-embedding-0-6b',
+      apiModelId: 'qwen3-embedding-0.6b',
+      endpointTypes: ['openai-embeddings'],
+      capabilities: { force: ['embedding'] },
+      inputModalities: ['text'],
+      limits: { contextWindow: 32767 },
+      pricing: { input: usd(0.02), output: usd(0) }
     },
     {
       modelId: 'qwen3-embedding-8b',
@@ -785,6 +838,132 @@ export default defineProvider({
           edit: {
             supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
             maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'flux-2-klein-4b',
+      apiModelId: 'flux.2-klein-4b',
+      name: 'FLUX.2 [klein] 4B',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: { input: usd(null), output: usd(null) },
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 4
+          }
+        }
+      }
+    },
+    {
+      modelId: 'flux-2-klein-9b',
+      apiModelId: 'flux.2-klein-9b',
+      name: 'FLUX.2 [klein] 9B',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 4
+          }
+        }
+      }
+    },
+    {
+      modelId: 'z-image-turbo',
+      apiModelId: 'z-image-turbo-6.2b',
+      name: 'Z-Image Turbo',
+      capabilities: { force: ['image-generation'] },
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      pricing: perImage(0.0049),
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            }
+          }
+        }
+      }
+    },
+    {
+      modelId: 'qwen-image-edit-2511',
+      apiModelId: 'qwen-image-edit-2511-20b',
+      name: 'Qwen Image Edit 2511',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.0196),
+      imageGeneration: {
+        modes: {
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 3
           }
         }
       }

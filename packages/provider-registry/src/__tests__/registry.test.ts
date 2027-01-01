@@ -120,13 +120,13 @@ describe('portable registry', () => {
     })
 
     const overrides = registry.getOverridesForProvider('hips')
-    expect(overrides).toHaveLength(57)
-    expect(new Set(overrides.map((o) => o.apiModelId)).size).toBe(57)
+    expect(overrides).toHaveLength(65)
+    expect(new Set(overrides.map((o) => o.apiModelId)).size).toBe(65)
 
     const images = overrides.filter((o) => o.capabilities?.force?.includes('image-generation'))
     const embeddings = overrides.filter((o) => o.capabilities?.force?.includes('embedding'))
     const chat = overrides.filter((o) => !images.includes(o) && !embeddings.includes(o))
-    expect([chat.length, embeddings.length, images.length]).toEqual([33, 1, 23])
+    expect([chat.length, embeddings.length, images.length]).toEqual([36, 2, 27])
 
     for (const override of chat) {
       expect(override.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
@@ -134,9 +134,11 @@ describe('portable registry', () => {
       if (override.apiModelId === 'gemini-nano-banana-3') expect(override.pricing?.output?.perMillionTokens).toBeNull()
       else expect(override.pricing?.output?.perMillionTokens).toBeGreaterThan(0)
       expect(override.limits?.contextWindow).toBeGreaterThan(0)
-      expect(override.capabilities?.force).toContain('function-call')
+      // HIPS takes no tool calls on Qwen4, so Cherry offers it none.
+      if (override.apiModelId === 'qwen4-35b-a3b') expect(override.capabilities?.force).not.toContain('function-call')
+      else expect(override.capabilities?.force).toContain('function-call')
     }
-    expect(embeddings[0].endpointTypes).toEqual(['openai-embeddings'])
+    for (const embedding of embeddings) expect(embedding.endpointTypes).toEqual(['openai-embeddings'])
     for (const override of images) {
       const modes = override.imageGeneration?.modes ?? {}
       expect(Object.keys(modes).length).toBeGreaterThan(0)
