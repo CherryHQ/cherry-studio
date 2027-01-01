@@ -95,9 +95,9 @@ For example, Lin ends her first meeting. Nothing is stored yet. The closing card
 1. `InterpretationTranscriptService` keeps transcripts in `~/.cherrystudio/live-interpreter/transcripts`. Each session has a folder named by its ID, with the transcript in `transcript.jsonl`. What is made from it later, like minutes, lies beside it. The first line of the transcript has the version of the format, start, duration, engine, directions, and the numbers of sentences and gaps. Each further line is one sentence or one gap.
 2. After the person has agreed, it writes the file when a session ends, and at most once a minute while one runs. Without a finished sentence there is no file.
 3. While the question is open, the closing card asks it in one sentence, says that the text stays on this computer until someone deletes it, and offers "Keep" and "Don't keep".
-4. The transcript page has the same choice as a switch. Its text says that kept transcripts stay when the plugin is switched off. A tooltip says that no backup of Cherry Studio contains them, so they do not move to another computer with one. Below it is the list of kept transcripts with date, duration, languages and number of sentences. Each opens in the view that the last session has today, with buttons to copy, export, save to notes and delete. One button deletes all after a question.
+4. The transcript page has the same choice as a switch. A tooltip beside it says that kept transcripts stay when the plugin is switched off, and that no backup of Cherry Studio contains them, so they do not move to another computer with one. Below it is the list of kept transcripts with date, duration, languages and number of sentences. Each opens in the view that the last session has today, with buttons to copy, export, save to notes and delete. One button deletes all after a question.
 5. Export offers SRT, Markdown and plain text, each with both languages, the translation or the original.
-6. "Save to notes" makes a note from the Markdown, named by the start of the session. Beside it stands that notes may be synchronized or part of a backup.
+6. "Save to notes" makes a note from the Markdown, named by the start of the session. Its tooltip says that notes may be synchronized or part of a backup.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

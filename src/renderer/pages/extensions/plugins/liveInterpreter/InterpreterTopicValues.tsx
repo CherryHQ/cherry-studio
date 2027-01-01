@@ -4,27 +4,29 @@ import { usePreference } from '@data/hooks/usePreference'
 import { CONTENT_LABELS, PRESET_LABELS } from '@renderer/components/interpretation/captionLabels'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { engineName } from '@renderer/components/interpretation/engineName'
-import { useLanguageName } from '@renderer/components/interpretation/languageNames'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { isMac } from '@renderer/utils/platform'
 import type { PluginTopicValuesProps } from '@renderer/utils/pluginUi'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
-import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
+import { isActive } from './interpreterSetup'
+import { usePairName } from './LanguagePairPicker'
 import { useProblemText } from './problemText'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
-import { isActive, useInterpreterSetup } from './useInterpreterSetup'
+import { useInterpreterSetup } from './useInterpreterSetup'
+import { useKeptTranscripts } from './useKeptTranscripts'
 import { useMicrophones, useMicrophoneState } from './useMicrophone'
 
 /** What each topic is currently set to, for its row on the first page. */
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const { t } = useTranslation()
-  const nameOf = useLanguageName()
-  const { engine, models, pair, problem } = useInterpreterSetup()
-  const problemText = useProblemText(models)
+  const pairName = usePairName()
+  const { engine, modelsOf, pair, problem } = useInterpreterSetup()
+  const problemText = useProblemText(modelsOf(engine?.id))
   const { look } = useCaptionLook()
   const session = useCaptionSession()
+  const keptCount = useKeptTranscripts().items?.length ?? 0
   const [toggle] = usePreference('shortcut.interpretation.toggle')
   const [deviceId] = usePreference('feature.interpretation.microphone.device_id')
   const [sensitivity] = usePreference('feature.interpretation.microphone.sensitivity')
@@ -36,12 +38,10 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
     if (info.demo) return engineName(info, t)
     return info.kind === 'cloud' ? info.service : t('interpretation.settings.on_this_computer')
   }
-  const languages = ({ first, second, twoWay }: InterpretationLanguagePair) =>
-    `${nameOf(first)} ${twoWay ? '⇄' : '→'} ${nameOf(second)}`
 
   return children({
     recognition: {
-      label: [engine && place(engine), languages(pair), installing && problemText(problem)].filter(Boolean).join(' · '),
+      label: [engine && place(engine), pairName(pair), installing && problemText(problem)].filter(Boolean).join(' · '),
       // An installation needs nobody.
       ...(problem && !installing && { attention: problemText(problem) })
     },
@@ -60,14 +60,17 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
       label: [t(PRESET_LABELS[look.preset]), t(CONTENT_LABELS[look.content]), look.size].join(' · ')
     },
     transcript: {
-      label: session?.segments.length
-        ? [
-            isActive(session.state) && t('interpretation.settings.transcript.live'),
-            t('interpretation.settings.transcript.sentences', { count: session.segments.length })
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : t('interpretation.settings.transcript.none')
+      label:
+        session && session.segments.length > 0 && (isActive(session.state) || !keptCount)
+          ? [
+              isActive(session.state) && t('interpretation.settings.transcript.live'),
+              t('interpretation.settings.transcript.sentences', { count: session.segments.length })
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : keptCount
+            ? t('interpretation.settings.transcript.kept_count', { count: keptCount })
+            : t('interpretation.settings.transcript.none')
     },
     general: {
       ...(toggle.enabled && toggle.binding.length > 0 && { label: formatShortcutDisplay(toggle.binding, isMac) })

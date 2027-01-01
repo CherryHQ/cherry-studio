@@ -1,5 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactElement, useSyncExternalStore } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,20 +10,22 @@ import {
   segment,
   snapshot,
   SESSION,
+  STARTED_AT,
   stateOf,
   storedPreferences
 } from '@renderer/components/interpretation/__tests__/captionFixtures'
+import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
-import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
-import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
+import { interpretationErrorCodes, transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { openAt } from '../../__tests__/pluginPages'
+import { openAt, openPages } from '../../__tests__/pluginPages'
 import { getBuiltinUiPlugins } from '../../builtinUiPlugins'
 import type { PlaceChange } from '../useCaptionPlace'
 
@@ -218,6 +220,7 @@ beforeEach(async () => {
     skills: [],
     mcpServers: []
   })
+  captionIpc.answer('plugin.list', () => [item()])
   captionIpc.answer('plugin.catalog', () => [item()])
   captionIpc.answer('plugin.get', item)
   captionIpc.answer('plugin.set_enabled', (input) => {
@@ -230,14 +233,15 @@ beforeEach(async () => {
   captionIpc.answer('local_model.list', () => ({
     host: { diskFreeBytes },
     models: [
-      { id: 'hears-files', weightBytes: 200 * MB },
-      { id: 'translates-files', weightBytes: 1000 * MB }
+      { id: 'hears-files', weightBytes: 200 * MB, display: { revision: '689ff18c584d29910da37b6fe904db0c1489c9d1' } },
+      { id: 'translates-files', weightBytes: 1000 * MB, display: { revision: 'main' } }
     ]
   }))
   captionIpc.answer('ai.interpretation.session.get_snapshot', () => ({
     ...snapshot('running'),
     state: { phase: 'idle' }
   }))
+  captionIpc.answer('ai.interpretation.transcript.list', () => [])
   captionIpc.answer('ai.interpretation.caption_window.get_place', () => USUAL_PLACE)
   captionIpc.answer('ai.interpretation.caption_window.set_place', (input) => {
     const { box, width } = input as PlaceChange
@@ -276,7 +280,50 @@ describe('while the plugin is off', () => {
   })
 })
 
+describe('the icon in Launchpad', () => {
+  const icon = () => uiPluginRegistry.getExtensions(appLaunchpadPageSlot).at(0)?.contribution
+
+  it('is there only while the plugin is on', async () => {
+    enabled = false
+    openAt(PAGE)
+    expect(await screen.findByText('Live Interpretation is off')).toBeVisible()
+    expect(icon()).toBeUndefined()
+    await userEvent.click(await button('Turn on'))
+    await waitFor(() => expect(icon()).toBeDefined())
+  })
+
+  it('is there after a start of the app, opens a session and shows whether one is active', async () => {
+    // The host of the window activates the plugins that were on.
+    openPages([PAGE], CherryPluginUiHostProvider)
+    await waitFor(() => expect(icon()).toBeDefined())
+    icon()!.run!()
+    expect(requestsTo('ai.interpretation.caption_window.open_session')).toHaveLength(1)
+
+    const { result: running } = renderHook(() => icon()!.useRunning!())
+    expect(running.current).toBe(false)
+    await session('paused', { reason: 'user' })
+    expect(running.current).toBe(true)
+    await session('stopped')
+    expect(running.current).toBe(false)
+  })
+})
+
 describe('the first page', () => {
+  it('offers to set the shortcut beside Start', async () => {
+    openAt(PAGE)
+    await userEvent.click(await button('Start or stop interpretation: Set shortcut'))
+    expect(requestsTo('navigation.open_route_in_main')).toEqual([
+      { path: '/settings/shortcut?command=interpretation.toggle' }
+    ])
+  })
+
+  it('shows the shortcut beside Start once it is set', async () => {
+    storedPreferences.values = { 'shortcut.interpretation.toggle': { binding: ['Alt', 'L'], enabled: true } }
+    openAt(PAGE)
+    expect(await screen.findByRole('img', { name: /^Start or stop interpretation: .*L$/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Start or stop interpretation: Set shortcut' })).toBeNull()
+  })
+
   it('shows what is set and has no page for permissions that nobody asks for', async () => {
     openAt(PAGE)
     const preview = await screen.findByRole('img', { name: 'Caption preview' })
@@ -284,7 +331,7 @@ describe('the first page', () => {
     expect(within(preview).queryByText(/audio/i)).toBeNull()
     expect(await button('Engine Example Local On this computer')).toBeVisible()
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Recognition and translation' })).toHaveAccessibleDescription(
+      expect(screen.getByRole('button', { name: 'Languages and engine' })).toHaveAccessibleDescription(
         'On this computer · Chinese ⇄ English'
       )
     )
@@ -359,7 +406,7 @@ describe('the first page', () => {
   })
 })
 
-describe('recognition and translation', () => {
+describe('languages and engine', () => {
   it('compares the engines and uses the chosen one', async () => {
     openAt(RECOGNITION)
     const local = await screen.findByRole('radio', { name: 'Example Local' })
@@ -509,6 +556,22 @@ describe('the local models', () => {
     await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
   })
 
+  it.each([
+    ['before', MISSING],
+    ['after', READY]
+  ])('tells the size of a model %s the installation, and its version on hover', async (_when, status) => {
+    await modelStatus(status, status)
+    openAt(RECOGNITION)
+    await userEvent.hover(await screen.findByText('200 MB'))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Version 689ff18')
+  })
+
+  it('takes no branch name for a version', async () => {
+    openAt(RECOGNITION)
+    await userEvent.hover(await screen.findByText('1000 MB'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
   it('leaves out what an earlier download has kept', async () => {
     await modelStatus({ ...MISSING, keptBytes: 150 * MB }, READY)
     openAt(RECOGNITION)
@@ -569,6 +632,39 @@ describe('the local models', () => {
     expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
     await userEvent.click(await button('Retry'))
     await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
+  })
+
+  it.each([
+    ['unsupported-platform', 'The local models do not run on this operating system.'],
+    ['unsupported-architecture', 'The local models do not run on the processor of this computer.'],
+    ['unsupported-version', 'The local models need a newer version of macOS. Update the system to use them.']
+  ])('says why this computer cannot use them: %s', async (reason, words) => {
+    engines = [{ ...LOCAL, status: 'unsupported' }]
+    models = [HEARS, { ...TRANSLATES, unusable: ['unsupported-language', reason] }]
+    openAt(PAGE)
+    expect(await screen.findByRole('alert')).toHaveTextContent(words)
+    expect(await button('Start')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
+
+    await userEvent.click(await button('Languages and engine'))
+    expect(await screen.findByRole('radio', { name: 'Example Local' })).toBeDisabled()
+    expect(screen.getAllByText(words)).toHaveLength(2)
+    // A choice would not help.
+    expect(screen.queryByText('Example Hears')).toBeNull()
+  })
+
+  it.each([
+    ['segment-only', 'Example Slow writes only after a pause in speech, too late for captions. Choose another model.'],
+    ['unsupported-language', 'Example Slow cannot be used for interpretation here. Choose another model.']
+  ])('names the chosen model that does not fit, and offers the others: %s', async (reason, words) => {
+    engines = [{ ...LOCAL, status: 'unsupported' }]
+    const slow = { ...HEARS, modelId: 'slow', name: 'Example Slow', bundleId: 'slow-files', unusable: [reason] }
+    const notChosen = { ...HEARS, modelId: 'old', selected: false, unusable: ['unsupported-platform'] }
+    models = [notChosen, slow, { ...HEARS, selected: false }, TRANSLATES]
+    openAt(RECOGNITION)
+    expect(await screen.findByRole('alert')).toHaveTextContent(words)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Example Hears' }))
+    expect(read('feature.interpretation.local.recognition_model')).toBe('hears')
   })
 
   it('offers a choice only between models that work here', async () => {
@@ -902,47 +998,352 @@ describe('transcript', () => {
     )
   })
 
-  it.each(['stopped', 'failed'] as const)('clears the text of a session that %s, after asking', async (phase) => {
-    const user = userEvent.setup()
+  const SECOND = 'b2a1c6de-0000-4000-8000-000000000002'
+  const BROKEN = 'b2a1c6de-0000-4000-8000-000000000003'
+  const HEAD = {
+    sessionId: SESSION,
+    startedAt: STARTED_AT,
+    durationMs: 80_000,
+    engine: { id: 'engine', name: 'Engine', kind: 'local' },
+    directions: [EN_ZH, ZH_EN],
+    segmentCount: 3,
+    gapCount: 1
+  }
+  /** What the main process has on the disk. */
+  let kept: { sessionId: string; gapCount?: number; unreadable?: true }[]
+  const texts = (sessionId: string) => ({ ...HEAD, sessionId, segments: SEGMENTS, gaps: [GAP] })
+  const changed = () => captionIpc.emit('ai.interpretation.transcript.changed', undefined)
+  beforeEach(() => {
+    kept = []
+    captionIpc.answer('ai.interpretation.transcript.list', () => [...kept])
+    captionIpc.answer('ai.interpretation.transcript.read', (input) => texts((input as typeof HEAD).sessionId))
+    captionIpc.answer('ai.interpretation.transcript.delete', (input) => {
+      const { sessionId } = input as typeof HEAD
+      kept = kept.filter((item) => item.sessionId !== sessionId)
+      if (sessionId === SESSION) {
+        captionIpc.emit('ai.interpretation.session_event', { type: 'cleared', sequence: ++sequence })
+      }
+      changed()
+    })
+    captionIpc.answer('ai.interpretation.transcript.delete_all', () => {
+      kept = []
+      changed()
+    })
+  })
+  const lastSession = (phase: 'stopped' | 'failed' = 'stopped') =>
     captionIpc.answer('ai.interpretation.session.get_snapshot', () =>
-      snapshot(phase, { segments: SEGMENTS, gaps: [GAP as never] })
+      snapshot(phase, { segments: SEGMENTS, gaps: [GAP as never], clock: { elapsedMs: 80_000, running: false } })
     )
-    captionIpc.answer('ai.interpretation.session.clear_transcript', () =>
-      captionIpc.emit('ai.interpretation.session_event', { type: 'cleared', sequence: ++sequence })
-    )
+  const list = () => screen.findByRole('region', { name: 'Kept transcripts' })
+  const rows = async () =>
+    within(await list())
+      .queryAllByRole('listitem')
+      .map((item) => item.textContent?.replaceAll('\u202f', ' '))
+  const openPage = () => {
     openAt(TRANSCRIPT)
     render(<PopupHost />)
-    const ask = async (answer: string) => {
-      await user.click(await button('Clear'))
-      const dialog = await screen.findByRole('dialog', { name: 'Clear this transcript?' })
-      await user.click(within(dialog).getByRole('button', { name: answer }))
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    }
+    return userEvent.setup()
+  }
+  const answer = async (title: string, name: string) => {
+    const dialog = await screen.findByRole('dialog', { name: title })
+    expect(dialog).toHaveTextContent("Notes and exported files stay. You can't undo this.")
+    await userEvent.click(within(dialog).getByRole('button', { name }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  }
 
-    await ask('Cancel')
-    expect(requestsTo('ai.interpretation.session.clear_transcript')).toEqual([])
+  it.each(['stopped', 'failed'] as const)('deletes the text of a session that %s, after asking', async (phase) => {
+    lastSession(phase)
+    const user = openPage()
+
+    await user.click(await button('Delete'))
+    await answer('Delete this transcript?', 'Cancel')
+    expect(requestsTo('ai.interpretation.transcript.delete')).toEqual([])
     expect(screen.getByText('很好。')).toBeInTheDocument()
 
-    await ask('Clear')
-    expect(requestsTo('ai.interpretation.session.clear_transcript')).toEqual([{ sessionId: SESSION }])
+    await user.click(await button('Delete'))
+    await answer('Delete this transcript?', 'Delete')
+    expect(requestsTo('ai.interpretation.transcript.delete')).toEqual([{ sessionId: SESSION }])
     expect(screen.queryByText('很好。')).not.toBeInTheDocument()
     expect(screen.getByText('After a session, you can read here what was said.')).toBeInTheDocument()
-    for (const name of ['Copy', 'Clear']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /Last session/ })).toHaveFocus()
+    for (const name of ['Copy', 'Export', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
   })
 
-  it('keeps the text and says so when it could not be cleared', async () => {
-    const user = userEvent.setup()
-    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('stopped', { segments: SEGMENTS }))
-    captionIpc.answer('ai.interpretation.session.clear_transcript', () => {
-      throw new IpcError(interpretationErrorCodes.invalid_request, 'refused')
+  it('keeps transcripts once someone switches it on, and says what that means', async () => {
+    const user = openPage()
+    const keep = await screen.findByRole('switch', { name: 'Keep transcripts on this computer' })
+    expect(keep).not.toBeChecked()
+    await user.click(keep)
+    expect(keep).toBeChecked()
+    expect(read('feature.interpretation.transcript.keep')).toBe('on')
+    await user.click(keep)
+    expect(read('feature.interpretation.transcript.keep')).toBe('off')
+
+    const setting = within(screen.getByRole('region', { name: 'Keep transcripts on this computer' }))
+    expect(setting.queryByText(/until you delete them/)).toBeNull()
+    await user.click(setting.getByRole('button', { name: /backups/i }))
+    const explanation = await screen.findByRole('tooltip')
+    expect(explanation).toHaveTextContent('They stay until you delete them, even when this plugin is turned off.')
+    expect(explanation).toHaveTextContent("Cherry Studio backups don't contain the transcripts")
+  })
+
+  it('lists what is kept, and opens one in place of the list', async () => {
+    kept = [HEAD, { ...HEAD, sessionId: SECOND, startedAt: STARTED_AT - 86_400_000, directions: [ZH_EN] } as never]
+    const user = openPage()
+    expect(await screen.findByText('Dec 31, 2026, 9:05 AM')).toBeInTheDocument()
+    expect(await rows()).toEqual([
+      'Dec 31, 2026, 9:05 AM01:20 · English ⇄ Chinese · 3 sentences',
+      'Dec 30, 2026, 9:05 AM01:20 · Chinese → English · 3 sentences'
+    ])
+
+    await user.click(await button(/^Dec 30/))
+    const view = await screen.findByRole('region', { name: /Dec 30/ })
+    expect(await within(view).findByText('很好。')).toBeInTheDocument()
+    expect(requestsTo('ai.interpretation.transcript.read')).toEqual([{ sessionId: SECOND }])
+    expect(within(view).getByText('01:20 · Chinese → English · 3 sentences')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Kept transcripts' })).toBeNull()
+    expect(screen.getByRole('heading', { name: /Dec 30/ })).toHaveFocus()
+
+    await user.click(await button('Back'))
+    expect(await rows()).toHaveLength(2)
+    expect(await button(/^Dec 30/)).toHaveFocus()
+  })
+
+  it('adds a gap to an open transcript that only became known after the end', async () => {
+    kept = [HEAD]
+    const user = openPage()
+    await user.click(await button(/^Dec 31/))
+    expect(await screen.findAllByText(/have no captions/)).toHaveLength(1)
+    const late = { fromMs: 78_000, toMs: 80_000, reason: 'audio-lost' }
+    captionIpc.answer('ai.interpretation.transcript.read', () => ({ ...texts(SESSION), gaps: [GAP, late] }))
+    kept = [{ ...HEAD, gapCount: 2 }]
+    await act(async () => changed())
+    expect(await screen.findAllByText(/have no captions/)).toHaveLength(2)
+  })
+
+  it('leaves an open transcript once it is deleted, here or elsewhere', async () => {
+    kept = [HEAD, { ...HEAD, sessionId: SECOND }]
+    const user = openPage()
+    const [first] = await screen.findAllByRole('button', { name: /^Dec 31/ })
+    await user.click(first)
+    await screen.findByText('很好。')
+    await user.click(await button('Delete'))
+    await answer('Delete this transcript?', 'Delete')
+    expect(requestsTo('ai.interpretation.transcript.delete')).toEqual([{ sessionId: SESSION }])
+    expect(await rows()).toHaveLength(1)
+
+    await user.click(await button(/^Dec 31/))
+    await screen.findByText('很好。')
+    kept = []
+    await act(async () => changed())
+    expect(await rows()).toEqual([])
+    expect(screen.queryByText('很好。')).toBeNull()
+  })
+
+  it('deletes one from the list, or all of them', async () => {
+    kept = [HEAD, { ...HEAD, sessionId: SECOND, startedAt: STARTED_AT - 86_400_000 }] as never
+    const user = openPage()
+    await user.click(await button(/^Delete: Dec 30/))
+    await answer('Delete this transcript?', 'Delete')
+    expect(requestsTo('ai.interpretation.transcript.delete')).toEqual([{ sessionId: SECOND }])
+    expect(await rows()).toHaveLength(1)
+
+    await user.click(await button('Delete all'))
+    await answer('Delete all transcripts?', 'Delete')
+    expect(requestsTo('ai.interpretation.transcript.delete_all')).toHaveLength(1)
+    expect(await rows()).toEqual([])
+    expect(screen.queryByRole('button', { name: 'Delete all' })).toBeNull()
+  })
+
+  it('shows one that cannot be read beside the others, and can delete it', async () => {
+    kept = [HEAD, { sessionId: BROKEN, unreadable: true }]
+    const user = openPage()
+    expect(await rows()).toEqual([
+      expect.stringContaining('Dec 31'),
+      'Unreadable transcriptIt is damaged or comes from a newer version of Cherry Studio.'
+    ])
+    expect(screen.queryByRole('button', { name: /^Unreadable/ })).toBeNull()
+    await user.click(await button('Delete: Unreadable transcript'))
+    await answer('Delete this transcript?', 'Delete')
+    expect(requestsTo('ai.interpretation.transcript.delete')).toEqual([{ sessionId: BROKEN }])
+  })
+
+  it('counts what is kept on the first page, unless a session is running', async () => {
+    kept = [HEAD, { ...HEAD, sessionId: SECOND }]
+    lastSession()
+    openAt(PAGE)
+    const row = await button('Transcript')
+    await waitFor(() => expect(row).toHaveAccessibleDescription('2 kept'))
+    await act(async () =>
+      captionIpc.emit('ai.interpretation.session_event', {
+        type: 'state',
+        sequence: ++sequence,
+        state: stateOf('starting'),
+        clock: { elapsedMs: 0, running: true }
+      })
+    )
+    await act(async () =>
+      captionIpc.emit('ai.interpretation.session_event', {
+        type: 'segment',
+        sequence: ++sequence,
+        segment: SEGMENTS[0]
+      })
+    )
+    expect(row).toHaveAccessibleDescription('In progress · 1 sentence')
+
+    await session('stopped')
+    kept = []
+    await act(async () => changed())
+    expect(row).toHaveAccessibleDescription('1 sentence')
+  })
+
+  it('says so when an opened transcript turns out to be damaged', async () => {
+    kept = [HEAD]
+    captionIpc.answer('ai.interpretation.transcript.read', () => {
+      throw new IpcError(transcriptErrorCodes.transcript_unreadable, 'unreadable')
     })
-    vi.spyOn(popup, 'confirm').mockResolvedValue(true)
-    const failed = vi.spyOn(toast, 'error')
-    openAt(TRANSCRIPT)
-    await user.click(await button('Clear'))
-    await waitFor(() => expect(failed).toHaveBeenCalledWith('Failed to delete'))
-    expect(screen.getByText('很好。')).toBeInTheDocument()
+    const user = openPage()
+    await user.click(await button(/^Dec 31/))
+    expect(await screen.findByText(/^It is damaged/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
+    expect(await button('Delete')).toBeEnabled()
+  })
+
+  it('says when the list cannot be shown, and still has the last session', async () => {
+    lastSession()
+    captionIpc.answer('ai.interpretation.transcript.list', () => {
+      throw new Error('EACCES')
+    })
+    openPage()
+    expect(await screen.findByRole('alert')).toHaveTextContent("The kept transcripts can't be shown right now.")
+    expect(await screen.findByText('很好。')).toBeInTheDocument()
+  })
+
+  it('has the last session in the list only, unless someone has followed it here', async () => {
+    kept = [HEAD]
+    lastSession()
+    openPage()
+    expect(await rows()).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: 'Last session' })).toBeNull()
+
+    cleanup()
+    kept = []
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running', { segments: SEGMENTS }))
+    openPage()
+    expect(await screen.findByText('很好。')).toBeInTheDocument()
+    await session('stopped')
+    kept = [HEAD]
+    await act(async () => changed())
+    expect(await rows()).toHaveLength(1)
+    expect(within(screen.getByRole('region', { name: 'Last session' })).getByText('很好。')).toBeInTheDocument()
+  })
+
+  it('says why the last session is not kept, and tries again', async () => {
+    storedPreferences.values = { 'feature.interpretation.transcript.keep': 'on' }
+    lastSession()
+    MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', {
+      sessionId: SESSION,
+      problem: 'disk-full'
+    })
+    captionIpc.answer('ai.interpretation.transcript.retry', () => {
+      MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', { sessionId: SESSION })
+      kept = [HEAD]
+      changed()
+    })
+    const user = openPage()
+    expect(await screen.findByRole('alert')).toHaveTextContent('because the disk is full')
+    await user.click(await button('Retry'))
+    expect(await rows()).toHaveLength(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  describe('export', () => {
+    const exportAs = async (format: string, content?: string) => {
+      const user = userEvent.setup()
+      await user.click(await button('Export'))
+      if (content) await user.click(await screen.findByRole('menuitemradio', { name: content }))
+      await user.click(await screen.findByRole('menuitem', { name: format }))
+    }
+
+    it.each([
+      {
+        format: 'Subtitles (SRT)',
+        name: 'Interpretation 2026-12-31 09-05.srt',
+        begins: '1\n00:00:02,000 --> 00:00:06,000\nSpeaker 1: The lockers run all night.\n借阅柜整晚都开着。\n\n2\n'
+      },
+      {
+        format: 'Markdown',
+        name: 'Interpretation 2026-12-31 09-05.md',
+        begins: '# Interpretation 2026-12-31 09:05\n\n**00:02 · Speaker 1**\n\nThe lockers run all night.\n\n'
+      },
+      {
+        format: 'Plain text',
+        name: 'Interpretation 2026-12-31 09-05.txt',
+        begins: '00:02 Speaker 1\nThe lockers run all night.\n借阅柜整晚都开着。\n\n'
+      }
+    ])('saves a kept transcript as $format', async ({ format, name, begins }) => {
+      kept = [HEAD]
+      captionIpc.answer('file.save_text', () => true)
+      const saved = vi.spyOn(toast, 'success')
+      openPage()
+      await userEvent.click(await button(/^Dec 31/))
+      await exportAs(format)
+      expect(requestsTo('file.save_text')).toEqual([{ name, content: expect.stringMatching(/./) }])
+      expect((requestsTo('file.save_text')[0] as { content: string }).content.startsWith(begins)).toBe(true)
+      await waitFor(() => expect(saved).toHaveBeenCalledWith('Saved successfully'))
+    })
+
+    it('has only the chosen language, also for a session that is not kept', async () => {
+      lastSession()
+      captionIpc.answer('file.save_text', () => false)
+      const saved = vi.spyOn(toast, 'success')
+      openPage()
+      await exportAs('Plain text', 'Translation only')
+      expect(requestsTo('file.save_text')).toEqual([
+        {
+          name: 'Interpretation 2026-12-31 09-05.txt',
+          content: expect.stringContaining('00:02 Speaker 1\n借阅柜整晚都开着。\n\n00:06 Speaker 1\n很好。')
+        }
+      ])
+      expect((requestsTo('file.save_text')[0] as { content: string }).content).not.toContain('lockers')
+      // The dialog was closed without a place.
+      expect(saved).not.toHaveBeenCalled()
+    })
+
+    it('says when it failed', async () => {
+      lastSession()
+      captionIpc.answer('file.save_text', () => {
+        throw new Error('ENOSPC')
+      })
+      const failed = vi.spyOn(toast, 'error')
+      openPage()
+      await exportAs('Markdown')
+      await waitFor(() => expect(failed).toHaveBeenCalledWith('The transcript could not be exported'))
+    })
+
+    it('writes a note only on request, beside one that has the same name', async () => {
+      const write = vi.fn()
+      vi.stubGlobal('api', {
+        preference: storedPreferences.api,
+        file: { checkFileName: async (_: string, name: string) => ({ safeName: `${name} (1)` }), write }
+      })
+      captionIpc.answer('app.get_info', () => ({ notesPath: '/notes' }))
+      kept = [HEAD]
+      openPage()
+      await userEvent.click(await button(/^Dec 31/))
+      await screen.findByText('很好。')
+      expect(write).not.toHaveBeenCalled()
+
+      await userEvent.click(await button('Export'))
+      await userEvent.keyboard('{End}')
+      expect(await screen.findByRole('menuitem', { name: 'Save to Notes' })).toHaveFocus()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Notes may be synchronized or backed up.')
+      await userEvent.keyboard('{Enter}')
+      await waitFor(() => expect(write).toHaveBeenCalledOnce())
+      expect(write).toHaveBeenCalledWith(
+        '/notes/Interpretation 2026-12-31 09-05 (1).md',
+        expect.stringContaining('# Interpretation 2026-12-31 09:05\n\n**00:02 · Speaker 1**')
+      )
+    })
   })
 
   it('grows with the running session and starts anew with the next one', async () => {
@@ -966,7 +1367,7 @@ describe('transcript', () => {
     expect(await screen.findByText('The lockers run')).toBeInTheDocument()
     expect(screen.getByText('1 sentence')).toBeInTheDocument()
     expect(await button('Copy')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument()
+    for (const name of ['Export', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
 
     await session('starting')
     expect(screen.queryByText('The lockers run')).not.toBeInTheDocument()

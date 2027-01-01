@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "A parar",
   "tray.computer_use.title": "Controlo do ambiente de trabalho",
   "tray.computer_use.unconfirmed": "Limpeza não confirmada",
+  "tray.interpretation.pause": "Pausar interpretação",
+  "tray.interpretation.resume": "Retomar interpretação",
+  "tray.interpretation.start": "Iniciar interpretação",
+  "tray.interpretation.stop": "Parar interpretação",
   "tray.quit": "Sair",
   "tray.show_quick_assistant": "Assistente rápido",
   "tray.show_window": "Mostrar janela"

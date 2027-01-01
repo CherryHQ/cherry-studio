@@ -557,6 +557,7 @@ const pluginPageProvider: SidebarShortcutProvider = {
     const entry = uiPluginRegistry
       .getExtensions(appLaunchpadPageSlot)
       .find((candidate) => candidate.pluginId === parsed.pluginId && candidate.contribution.id === parsed.pageId)
+    if (entry?.contribution.run) return entry.contribution.run()
     const url = buildPluginPageUrl(parsed.pluginId, parsed.pageId)
     const title = entry
       ? translatePluginNamespaceKey(entry.pluginId, entry.contribution.titleKey, undefined, i18n)

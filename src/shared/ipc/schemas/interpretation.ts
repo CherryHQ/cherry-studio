@@ -9,7 +9,9 @@ import type {
   InterpretationModelChoice,
   InterpretationSessionEvent,
   InterpretationSessionState,
-  InterpretationSnapshot
+  InterpretationSnapshot,
+  InterpretationTranscript,
+  InterpretationTranscriptItem
 } from '@shared/ai/interpretation'
 
 import { defineRoute } from '../define'
@@ -67,14 +69,25 @@ export const interpretationRequestSchemas = {
     input: z.void(),
     output: z.custom<InterpretationSnapshot>()
   }),
-  /** Deletes the text of the session that ended last. Every window receives `cleared`. Refused while it is active. */
-  'ai.interpretation.session.clear_transcript': defineRoute({ input: session, output: z.void() }),
+  /** Kept transcripts of sessions that have ended, latest first. */
+  'ai.interpretation.transcript.list': defineRoute({
+    input: z.void(),
+    output: z.custom<InterpretationTranscriptItem[]>()
+  }),
+  'ai.interpretation.transcript.read': defineRoute({ input: session, output: z.custom<InterpretationTranscript>() }),
+  /** Tries again to keep the last session. `interpretation.transcript.result` in the shared cache has the outcome. */
+  'ai.interpretation.transcript.retry': defineRoute({ input: z.void(), output: z.void() }),
+  /** From the disk, from memory and from every window. Refused while the session is active. */
+  'ai.interpretation.transcript.delete': defineRoute({ input: session, output: z.void() }),
+  'ai.interpretation.transcript.delete_all': defineRoute({ input: z.void(), output: z.void() }),
   'ai.interpretation.microphone.get_state': defineRoute({
     input: z.void(),
     output: z.custom<InterpretationMicrophoneState>()
   }),
   /** Opens the system's own page for microphone permission. */
   'ai.interpretation.microphone.open_settings': defineRoute({ input: z.void(), output: z.void() }),
+  /** Starts with the saved engine and languages, or brings the captions of the active session to the front. */
+  'ai.interpretation.caption_window.open_session': defineRoute({ input: z.void(), output: z.void() }),
   /** For any window that lets people choose the place, with or without a session. */
   'ai.interpretation.caption_window.get_place': defineRoute({ input: z.void(), output: z.custom<CaptionPlace>() }),
   /** Moves an open caption window at once. The result is the place inside the display. */
@@ -143,6 +156,8 @@ export const interpretationRequestSchemas = {
 
 export type InterpretationEventSchemas = {
   'ai.interpretation.session_event': InterpretationSessionEvent
+  /** The list of kept transcripts is different. */
+  'ai.interpretation.transcript.changed': void
   /** Sent to every window after someone moved or widened the captions. */
   'ai.interpretation.caption_window.place_changed': CaptionPlace
   /** Sent to the caption window after it moved or a display changed. */

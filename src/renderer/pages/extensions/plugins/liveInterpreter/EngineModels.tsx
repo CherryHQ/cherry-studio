@@ -1,6 +1,7 @@
 import { Check, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
@@ -66,8 +67,13 @@ interface RowProps {
 }
 
 function ModelRow({ model, onChoose }: RowProps) {
+  const { t } = useTranslation()
   const listLanguages = useLanguageList()
   const { status, percent } = useLocalModel(model.bundleId)
+  const { data: catalog } = useLocalModelCatalog()
+  const { weightBytes, display } = catalog?.models.find(({ id }) => id === model.bundleId) ?? {}
+  // Models have no release numbers. A branch name such as `main` would not say which files these are.
+  const version = display?.revision?.match(/^[0-9a-f]{7}(?=[0-9a-f]{33}$)/)?.[0]
   const Row = onChoose ? 'label' : 'div'
   return (
     <Row className="group relative block rounded-lg px-3 py-2 has-checked:bg-accent has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50 [&:not(label)]:bg-accent/50 [label&]:cursor-pointer">
@@ -87,8 +93,16 @@ function ModelRow({ model, onChoose }: RowProps) {
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm leading-6">{model.name}</span>
-          <span className="block truncate text-xs leading-5 text-muted-foreground">
+          <span className="block text-xs leading-5 text-muted-foreground tabular-nums">
             {listLanguages(model.languages)}
+            {weightBytes && (
+              <>
+                {' · '}
+                <Tooltip content={version && t('interpretation.settings.model_version', { version })} asChild>
+                  <span>{formatFileSize(weightBytes)}</span>
+                </Tooltip>
+              </>
+            )}
           </span>
         </span>
         <ModelState model={model} />
@@ -101,7 +115,6 @@ function ModelRow({ model, onChoose }: RowProps) {
 function ModelState({ model: { bundleId } }: { readonly model: InterpretationModelChoice }) {
   const { t } = useTranslation()
   const { status, errorCode, keptBytes, isStatusResolved } = useLocalModel(bundleId)
-  const { data: catalog } = useLocalModelCatalog()
   if (!isStatusResolved) return null
 
   const className = 'flex shrink-0 items-center gap-1.5 text-xs tabular-nums'
@@ -119,13 +132,10 @@ function ModelState({ model: { bundleId } }: { readonly model: InterpretationMod
         {t(ERROR_LABELS[errorCode ?? 'download_failed'])}
       </span>
     )
-  if (status !== 'not_downloaded') return null
-  const size = catalog?.models.find(({ id }) => id === bundleId)?.weightBytes
+  if (status !== 'not_downloaded' || !keptBytes) return null
   return (
     <span className={className}>
-      {keptBytes
-        ? t('settings.dependencies.localModels.notice.short.partial', { size: formatFileSize(keptBytes) })
-        : size && formatFileSize(size)}
+      {t('settings.dependencies.localModels.notice.short.partial', { size: formatFileSize(keptBytes) })}
     </span>
   )
 }

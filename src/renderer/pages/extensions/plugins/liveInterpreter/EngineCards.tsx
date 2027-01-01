@@ -18,12 +18,16 @@ import type { InterpreterSetup } from './useInterpreterSetup'
 
 /** The engines side by side, with what tells them apart, and the models of the chosen one. */
 export function EngineCards({
-  setup: { engines, engine, models, chooseEngine }
+  setup: { engines, engine, models, modelsOf, chooseEngine }
 }: {
   readonly setup: InterpreterSetup
 }) {
   const { t } = useTranslation()
   if (!engines) return null
+  // Choosing helps only if something fits both steps of the engine.
+  const choosable = (['recognition', 'translation'] as const).every((role) =>
+    models.some((model) => model.role === role)
+  )
   const { offered, services } = engineOffer(engines, engine?.id)
 
   return (
@@ -48,7 +52,7 @@ export function EngineCards({
             <EngineCard
               key={info.id}
               engine={info}
-              models={info.id === engine?.id ? models : []}
+              models={modelsOf(info.id)}
               checked={info.id === engine?.id}
               onChoose={() => chooseEngine(info.id)}
             />
@@ -60,7 +64,7 @@ export function EngineCards({
           {t('interpretation.settings.no_engine')}
         </p>
       )}
-      {models.length > 0 && <EngineModels models={models} />}
+      {choosable && <EngineModels models={models} />}
     </SettingPanel>
   )
 }
@@ -80,7 +84,7 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
   const problem = engineProblem(engine)
   const privacyId = useId()
   return (
-    <label className="group relative cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
+    <label className="group relative min-w-0 cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
       <input
         type="radio"
         name="interpreter-engine"
@@ -98,29 +102,31 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
           <span className="min-w-0 truncate">{engineName(engine, t)}</span>
           <RadioDot className="ml-auto" />
         </span>
-        <Fact icon={Lock} name={t('interpretation.settings.privacy')}>
-          <span id={privacyId}>
-            <EnginePrivacy engine={engine} />
-          </span>
-        </Fact>
-        <Fact icon={Wifi} name={t('interpretation.settings.network')}>
-          {t(engine.offline ? 'interpretation.settings.works_offline' : 'interpretation.settings.needs_connection')}
-        </Fact>
-        <Fact icon={Languages} name={t('interpretation.settings.languages')}>
-          {listLanguages(engineLanguages(engine))}
-        </Fact>
-        {engine.pricingUrl && (
-          <Fact icon={Coins} name={t('interpretation.settings.cost')}>
-            {t('interpretation.settings.cost_cloud')}{' '}
-            <a
-              href={engine.pricingUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="whitespace-nowrap underline underline-offset-2">
-              {t('interpretation.settings.prices')}
-            </a>
+        <span className="grid grid-cols-[1rem_minmax(4.5rem,max-content)_minmax(0,1fr)] gap-x-2">
+          <Fact icon={Lock} name={t('interpretation.settings.privacy')}>
+            <span id={privacyId}>
+              <EnginePrivacy engine={engine} />
+            </span>
           </Fact>
-        )}
+          <Fact icon={Wifi} name={t('interpretation.settings.network')}>
+            {t(engine.offline ? 'interpretation.settings.works_offline' : 'interpretation.settings.needs_connection')}
+          </Fact>
+          <Fact icon={Languages} name={t('interpretation.settings.languages')}>
+            {listLanguages(engineLanguages(engine))}
+          </Fact>
+          {engine.pricingUrl && (
+            <Fact icon={Coins} name={t('interpretation.settings.cost')}>
+              {t('interpretation.settings.cost_cloud')}{' '}
+              <a
+                href={engine.pricingUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="whitespace-nowrap underline underline-offset-2">
+                {t('interpretation.settings.prices')}
+              </a>
+            </Fact>
+          )}
+        </span>
         {problem && (
           <span className="mt-1 flex items-center gap-2 text-xs leading-6">
             {problem === 'model_installing' ? (
@@ -175,9 +181,9 @@ interface FactProps {
 
 function Fact({ icon: Icon, name, children }: FactProps) {
   return (
-    <span className="grid grid-cols-[1rem_4.5rem_minmax(0,1fr)] items-start gap-2 text-xs leading-6">
+    <span className="col-span-full grid grid-cols-subgrid items-start text-xs leading-6">
       <Icon aria-hidden className="mt-1.5 size-3.5 text-muted-foreground" strokeWidth={1.75} />
-      <span className="truncate text-muted-foreground">{name}</span>
+      <span className="text-muted-foreground">{name}</span>
       <span>{children}</span>
     </span>
   )

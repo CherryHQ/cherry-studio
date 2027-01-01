@@ -2,7 +2,7 @@ import { RotateCcw } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, InfoTooltip, Slider } from '@cherrystudio/ui'
+import { Button, InfoTooltip, SegmentedControl, type SegmentedControlProps, Slider } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
 import { ClickableIconTooltip } from '../ClickableIconTooltip'
@@ -19,7 +19,7 @@ interface PanelProps {
 export function SettingPanel({ title, hint, action, children }: PanelProps) {
   return (
     <section aria-label={title} className="min-w-0 rounded-xl border border-border-subtle p-4">
-      <div className={cn('mb-3 flex items-center gap-3', Boolean(action) && 'min-h-8')}>
+      <div className={cn('mb-3 flex flex-wrap items-center gap-x-3 gap-y-1', Boolean(action) && 'min-h-8')}>
         <h2 className="flex items-center gap-1.5 text-sm font-medium">
           {title}
           {hint && <ClickableIconTooltip icon={InfoTooltip} content={hint} />}
@@ -47,12 +47,13 @@ export function Setting({ label, hint, onReset, children }: Props) {
   const { t } = useTranslation()
   const control = useRef<HTMLDivElement>(null)
   return (
-    <div className="flex min-h-9 items-center gap-3">
-      <span className="flex min-w-0 items-center gap-1.5 text-sm">
+    // Where both do not fit on one line, the control goes below its name.
+    <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 @max-md/settings:py-1">
+      <span className="flex max-w-full items-center gap-1.5 text-sm">
         {label}
         {hint && <ClickableIconTooltip icon={InfoTooltip} content={hint} />}
       </span>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex max-w-full items-center gap-1">
         {onReset && (
           <Button
             variant="ghost"
@@ -69,9 +70,22 @@ export function Setting({ label, hint, onReset, children }: Props) {
             <RotateCcw className="size-3.5" />
           </Button>
         )}
-        <div ref={control}>{children}</div>
+        <div ref={control} className="flex min-w-0">
+          {children}
+        </div>
       </div>
     </div>
+  )
+}
+
+/** A few choices side by side. Where even a line of their own is too short, they scroll. */
+export function Segments<TValue extends string>(props: Omit<SegmentedControlProps<TValue>, 'className' | 'size'>) {
+  return (
+    <SegmentedControl<TValue>
+      size="sm"
+      className="max-w-full overflow-x-auto [&_[role=radio]]:px-2 [&::-webkit-scrollbar]:hidden"
+      {...props}
+    />
   )
 }
 
@@ -88,7 +102,7 @@ interface SliderProps {
 /** Shows its effect while it moves and saves once, on release. */
 export function SettingSlider({ label, unit = '', min, max, value, onPreview, onSave }: SliderProps) {
   return (
-    <div className="flex w-44 items-center gap-3">
+    <div className="flex w-44 min-w-0 items-center gap-3">
       <Slider
         size="sm"
         className="min-w-0 flex-1"

@@ -1979,6 +1979,28 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['names the version of an installed package', false, 1],
+    ['names no version for a plugin that updates with Cherry', true, 0]
+  ])('%s', async (_case, builtin, shown) => {
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) =>
+      route === 'plugin.get'
+        ? {
+            id: 'example',
+            version: '0.0.1',
+            builtin,
+            installState: 'installed-enabled',
+            display: { displayName: 'Example' },
+            skills: [],
+            mcpServers: []
+          }
+        : undefined) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="example" registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Example' })).toBeVisible()
+    expect(screen.queryAllByText('v0.0.1')).toHaveLength(shown)
+  })
+
   it('patches state_changed in place for loaded plugins without refetching plugin.catalog', async () => {
     const registry = new UiPluginRegistry()
     const item = {

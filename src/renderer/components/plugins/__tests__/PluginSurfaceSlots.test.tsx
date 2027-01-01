@@ -626,7 +626,7 @@ it('closes a pending launchpad page if the entry is unmounted before creation fi
   const pending = Promise.withResolvers<{ id: string; src: string; partition: string }>()
   request.mockResolvedValueOnce(publication).mockReturnValueOnce(pending.promise).mockResolvedValue(undefined)
   await host.sync(active, false, loadSurfaces)
-  const List = host.getExtensions(appLaunchpadPageSlot)[0].contribution.component
+  const List = host.getExtensions(appLaunchpadPageSlot)[0].contribution.component!
   const page = render(<List />)
   expect(request).toHaveBeenCalledWith(
     'plugin.page.open',

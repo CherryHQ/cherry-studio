@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Zatrzymywanie",
   "tray.computer_use.title": "Sterowanie pulpitem",
   "tray.computer_use.unconfirmed": "Czyszczenie niepotwierdzone",
+  "tray.interpretation.pause": "Wstrzymaj tłumaczenie",
+  "tray.interpretation.resume": "Wznów tłumaczenie",
+  "tray.interpretation.start": "Rozpocznij tłumaczenie",
+  "tray.interpretation.stop": "Zakończ tłumaczenie",
   "tray.quit": "Zakończ",
   "tray.show_quick_assistant": "Szybki asystent",
   "tray.show_window": "Pokaż okno"

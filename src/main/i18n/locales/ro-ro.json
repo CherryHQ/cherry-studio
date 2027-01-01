@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Se oprește",
   "tray.computer_use.title": "Control desktop",
   "tray.computer_use.unconfirmed": "Eliberarea resurselor nu este confirmată",
+  "tray.interpretation.pause": "Întrerupe interpretarea",
+  "tray.interpretation.resume": "Reia interpretarea",
+  "tray.interpretation.start": "Pornește interpretarea",
+  "tray.interpretation.stop": "Oprește interpretarea",
   "tray.quit": "Ieșire",
   "tray.show_quick_assistant": "Asistent rapid",
   "tray.show_window": "Afișează fereastra"

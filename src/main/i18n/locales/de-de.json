@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Wird gestoppt",
   "tray.computer_use.title": "Desktop-Steuerung",
   "tray.computer_use.unconfirmed": "Bereinigung nicht bestätigt",
+  "tray.interpretation.pause": "Dolmetschen pausieren",
+  "tray.interpretation.resume": "Dolmetschen fortsetzen",
+  "tray.interpretation.start": "Dolmetschen starten",
+  "tray.interpretation.stop": "Dolmetschen beenden",
   "tray.quit": "Beenden",
   "tray.show_quick_assistant": "Schnellassistent",
   "tray.show_window": "Fenster anzeigen"

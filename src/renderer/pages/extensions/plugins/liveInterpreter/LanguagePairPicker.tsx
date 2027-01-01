@@ -9,6 +9,13 @@ import type { InterpretationLanguagePair } from '@shared/data/preference/prefere
 
 import { type LanguageSide, languageChoices, withLanguage } from './interpreterSetup'
 
+/** Both languages and in which direction. */
+export function usePairName() {
+  const nameOf = useLanguageName()
+  return ({ first, second, twoWay }: InterpretationLanguagePair) =>
+    `${nameOf(first)} ${twoWay ? '⇄' : '→'} ${nameOf(second)}`
+}
+
 const SHOWN_LANGUAGES = 3
 
 /** Names a few languages and counts many. */
@@ -38,14 +45,14 @@ export function LanguagePairPicker({ engine, pair, disabled, onChange }: Props) 
       value={pair[side]}
       languages={languageChoices(engine, pair, side)}
       disabled={disabled}
-      className="h-16 min-w-0 flex-1 rounded-lg bg-background px-3 text-left"
+      className="h-16 min-w-0 flex-1 rounded-lg bg-background px-3 text-left @max-xs/settings:w-full @max-xs/settings:flex-none"
       onChange={(language) => onChange(withLanguage(engine, pair, side, language))}>
       <LanguageNames language={pair[side]} />
     </LanguageMenu>
   )
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1.5 @max-xs/settings:flex-col">
       {card('first')}
       <Button
         variant="ghost"
@@ -55,7 +62,7 @@ export function LanguagePairPicker({ engine, pair, disabled, onChange }: Props) 
         aria-label={t('interpretation.settings.swap')}
         title={t('interpretation.settings.swap')}
         onClick={() => onChange(withLanguage(engine, swapped, 'first', swapped.first))}>
-        <ArrowLeftRight className="size-4" />
+        <ArrowLeftRight className="size-4 @max-xs/settings:rotate-90" />
       </Button>
       {card('second')}
     </div>
