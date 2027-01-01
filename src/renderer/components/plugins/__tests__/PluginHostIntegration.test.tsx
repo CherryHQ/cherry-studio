@@ -1546,6 +1546,11 @@ describe('Renderer plugin host bridges', () => {
     const unsafeFallback = render(<PluginIcon variant="tile" svgIcon="https://cdn.example/icon.svg" />)
     expect(unsafeFallback.container.querySelector('img')).toBeNull()
     expect(unsafeFallback.container.querySelector('svg')).toBeInTheDocument()
+    expect(unsafeFallback.container.querySelector('svg')).toHaveAttribute('stroke-width', '1.75')
+
+    const glyphFallback = render(<PluginIcon variant="glyph" className="size-3.5" />)
+    expect(glyphFallback.container.querySelector('svg')).toHaveAttribute('stroke-width', '1.5')
+    expect(glyphFallback.container.querySelector('svg')).toHaveClass('size-3.5')
 
     const registry = new UiPluginRegistry()
     registry.registerPlugin(
