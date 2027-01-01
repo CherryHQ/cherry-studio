@@ -16,7 +16,7 @@ Status: proposed
 
 - `InterpretationEngine` 是[会话决策](2026-12-30-live-interpretation-session.md)定下的契约。它已经有云端引擎、`needs-key` 状态和 `connection-lost` 缺口，但没有表示密钥错误、账户没有余额或请求过多的原因。
 - [本地引擎](../../implemented/feature/2026-12-31-local-interpretation-engine.md)从不转交给云端服务。本文保留这条规则，并补上反方向的一条。
-- `ProviderService` 保存服务商、它们的地址和密钥。`dashscope`（“千问 AI 平台”）和 `qwencloud`（“Qwen Cloud”，仅国际版）是内置的。两者都属于阿里云，使用同一套协议。
+- `ProviderService` 保存服务商、它们的地址和密钥。`dashscope`（“千问 AI 平台”）和 `qwencloud`（“Qwen Cloud”）是内置的，与应用所在的地区无关。两者都属于阿里云，使用同一套协议。
 - `NodeProxyBackend` 已经让主进程的 WebSocket 连接走 Cherry 设置中的代理。
 
 `qwen3.8-livetranslate-flash-realtime` 的文档读于 2026-12-31：[指南](https://help.aliyun.com/zh/model-studio/qwen3-5-livetranslate-flash-realtime)、[客户端事件](https://help.aliyun.com/zh/model-studio/live-translator-client-events)、[服务端事件](https://help.aliyun.com/zh/model-studio/live-translator-server-events)、[限流](https://help.aliyun.com/zh/model-studio/rate-limit)、[价格](https://help.aliyun.com/zh/model-studio/model-pricing)和[地域](https://platform.qianwenai.com/docs/developer-guides/getting-started/regions)。目前还没有对真实服务做过任何尝试。
@@ -44,7 +44,7 @@ Status: proposed
 - **连接（link）**——与服务的一次连接。它听到所有声音，并译成一种语言。
 - **一段话（utterance）**——服务报告的、一个人说的一段内容：时间、说话人、原文和译文。显示出来的一段话就是一个字幕片段。
 - **通道（lane）**——会话的一种目标语言，以及先后为它服务的连接。一个方向有一条通道，两个方向有两条。
-- **已应答位置（answered position）**——服务最近一次发来任何内容时，连接已经发到声音的哪里。在它之后的声音可能没有被听到。
+- **已应答位置（answered position）**——服务确认已经收到的声音到哪里为止，每秒用一次 ping 询问。在它之后的声音可能没有被听到。
 - **留存的声音（held sound）**——等待连接的声音，以及从已应答位置前一秒开始的声音。最多十秒。
 
 例如，一场会话在中文和英文之间传译。两条通道都听到 Lin 说了一句中文。译成英文的通道显示这句话和译文；译成中文的通道认出中文就是自己的目标语言，什么也不显示。然后网络断了四秒。Lin 没说完的这句话以已经到达的文字结束，两条通道重新连接，发出留存的声音，字幕继续。最后一个词到已应答位置之间的那一小段记为缺口。
@@ -83,11 +83,11 @@ Status: proposed
 | 开始时请求过多 | `failed`，原因 `rate_limited` | 稍等，再重新开始 |
 | 开始时十秒内没连上 | `failed`，原因 `connection_lost` | 重新开始 |
 | 连接断开，或服务五秒内没有回应 ping | `reconnecting`。未完结的话以已经到达的文字结束。声音留存。 | 自动：连接维持过十秒就立即重连，之后分别在 1、3、10 秒后，再往后每 20 秒一次 |
-| 连接恢复 | 发送已应答位置之后的声音；如果当时没有人在说话，再往前多发一秒。缺少的部分记为一段 `connection-lost` 缺口，然后回到 `running`。 | 无需操作 |
+| 连接恢复 | 发送已应答位置之后的声音；如果当时没有人在说话，再往前多发一秒。断开之前没有识别或没有翻译的话记为一段 `connection-lost` 缺口，然后回到 `running`。 | 无需操作 |
 | 服务在 60 秒没人说话后关闭连接 | 立即重新连接。没有缺口，也不进入 `reconnecting`，因为没有人在说话。 | 自动 |
 | 重连时请求过多 | 下一次尝试按上面的间隔等待 | 自动 |
 | 五分钟连不上 | 先记缺口，再以 `connection_lost` 或 `rate_limited` 进入 `failed`。字幕保留。 | 重新开始 |
-| 双向会话中有一条通道断开 | `reconnecting`，另一条通道继续工作 | 自动 |
+| 双向会话中有一条通道断开 | `reconnecting`，另一条通道继续工作。它显示出来的内容不算缺少。 | 自动 |
 | 服务没能识别或翻译某段话 | 这段话以已有内容结束，并记一段 `not-recognized` 或 `not-translated` 缺口 | 无需操作 |
 | 暂停 | 连接完成未完结的话，然后关闭。迟到的结果仍然有效。 | 继续时建立新连接，声音会等它们。 |
 | 换方向 | 与暂停相同，但新连接从同一时刻接手。不丢失声音。 | 无需操作 |
@@ -101,6 +101,7 @@ Status: proposed
 - **服务能以比说话更快的速度接收**最多十秒的留存声音。否则，这些声音只能慢慢发送，或者丢弃并记为缺口。
 - **两条通道的断句和识别一致。** 它们听到的是同一份声音，但没有任何保证。如果同一段话出现两次，或者经常需要补救，就重新审视。
 - **本来就是目标语言的话会原样返回。** 单向时就这样显示，和本地引擎一样。
+- **服务会回应 WebSocket ping**，这是标准的要求。否则正常的连接会在五秒后被当作已断开。
 - **错误在每个位置的写法相同。** 文档只写明了两种关闭信息。所以引擎用同一套规则读取 HTTP 状态、错误事件和关闭信息。
 - **服务的断句足够好。** 一段话不会比服务自己规定的停顿更细。如果一个人不停地说，让一条字幕占用太久，就重新审视。
 - **两个平台的密钥在聊天所用的地址上都有效。** 文档是按地域说明的，没有针对这个模型说明。
@@ -122,7 +123,7 @@ Status: proposed
 
 1. **共用部分。** 一次运行，负责通道、留存的声音、重连和缺口，并把一段话变成字幕片段。它得到一个函数，用来为某种目标语言建立连接。
 2. **千问连接。** 用 `ws` 包实现上面的协议，采用 `speaker_detection` 和文字输出。
-3. **两个引擎。** `qwen-live-translate` 使用服务商 `dashscope`，`qwen-live-translate-intl` 使用 `qwencloud`，并且只在有这个服务商的版本里存在。地址决定地域和服务的名称，例如“Alibaba Cloud (Beijing)”。没有这个模型的地域按不支持的地址处理。
+3. **两个引擎。** `qwen-live-translate` 使用服务商 `dashscope`，`qwen-live-translate-intl` 使用 `qwencloud`。地址决定地域和服务的名称，例如“Alibaba Cloud (Beijing)”。没有这个模型的地域按不支持的地址处理。
 4. **语言。** 60 种全部互译。单向时，听到的内容都会显示。双向时，一段话属于目标语言与它不同的那条通道：文字不同的语言在四个词或字之后决定，否则以服务给出的语言为准。两条通道都认为属于自己目标语言的话，会在两边都完成后显示。
 5. **契约。** 云端引擎给出自己的 `providerId`，让窗口能打开它的设置；还给出服务价格页的地址 `pricingUrl`。状态增加 `unsupported-provider`。原因增加 `key_invalid`、`no_credit`、`access_denied`、`rate_limited` 和 `provider_unsupported`，每一条在所有语言里都有文案。
 6. **字幕窗需要什么。** 它的[Spec](2026-12-30-interpretation-caption-window.md)要求在第一个云端引擎到来之前，重新决定去向显示在哪里。届时它必须：
@@ -143,7 +144,7 @@ Status: proposed
 ## 验收标准
 
 - AC1 — 有启用的密钥时引擎就绪；没有密钥或服务商已关闭时报告 `needs-key`，地址不提供实时翻译时报告 `unsupported-provider`。两者都给出服务商，并且不建立任何连接。(verification: unit)
-- AC2 — 60 种语言中的每一种都能译成其他任何一种；国际版引擎只在有对应服务商的版本里存在。(verification: unit)
+- AC2 — 60 种语言中的每一种都能译成其他任何一种；接收声音的地域由服务商设置里的地址决定。(verification: unit)
 - AC3 — 一段话成为一个带时间和说话人的片段；无论原文和译文谁先到，它们在定稿之前都只会增长。(verification: unit)
 - AC4 — 双向时每段话只出现一次，并且在与其语言对应的通道里；文字相同的语言会等服务给出语言；没有通道认领的话仍会显示。(verification: unit)
 - AC5 — 只有在服务接受设置之后才发送声音，到暂停、停止或失败为止；之后所有连接都会关闭。(verification: unit)
@@ -153,7 +154,7 @@ Status: proposed
 - AC9 — 暂停会完成未完结的话并关闭连接，继续和换方向都不丢失声音，而且两者都不等待服务。(verification: unit)
 - AC10 — 停止会完成最后一段话，即使服务一直不回应也在五秒内结束，并报告缺少的内容。(verification: unit)
 - AC11 — 日志和错误里既没有密钥，也没有任何字幕文字。(verification: unit)
-- AC12 — 每个新原因在所有语言里都有文案。(verification: renderer)
+- AC12 — 每个新原因在所有语言里都有文案。(verification: typecheck and i18n check)
 - AC13 — 对真实服务的一次有记录的运行，证明协议、错误和上面的假设成立，并与本地引擎并排测量延迟、错误和费用。(verification: recorded run)
 
 ## 风险

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-cloud-interpretation-engine.md
-2026-12-31-cloud-interpretation-engine.md: f260288f38420d4ce1dedb03f048c2556ce8e3df
-2026-12-31-cloud-interpretation-engine.zh.md: b0662e827067004e525b6d0049c191a8f8f4b2d2
+2026-12-31-cloud-interpretation-engine.md: 661a1aee535454be96f74a24aa47add30967bff2
+2026-12-31-cloud-interpretation-engine.zh.md: 4d0a1e85f11b05d21772892d8c88f25fa7293c28
