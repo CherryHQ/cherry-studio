@@ -50,8 +50,7 @@ export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) 
       style={{
         height: metrics.height,
         paddingLeft: speakers.size ? metrics.labelWidth : 0,
-        opacity: style.textOpacity,
-        textShadow: style.textShadow
+        opacity: style.textOpacity
       }}>
       <div className="relative" ref={ruler}>
         {SIDES.map((side) => (
@@ -157,8 +156,9 @@ const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style
       style={{
         width: metrics.labelWidth,
         height: lineHeight,
+        fontFamily: metrics.fontFamily,
         fontSize: metrics.labelSize,
-        color: style.sourceColor
+        ...style.text.source
       }}>
       {speaker && (
         <>
@@ -175,12 +175,12 @@ const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style
 
 function textStyle(side: CaptionSide, style: CaptionStyle, metrics: CaptionMetrics): CSSProperties {
   return {
+    ...style.text[side],
+    fontFamily: metrics.fontFamily,
     fontSize: metrics.fontSize[side],
     lineHeight: `${metrics.lineHeight[side]}px`,
     // The original takes the place of the translation when it stands alone.
-    ...(side === 'translation' || !metrics.lineHeight.translation
-      ? { fontWeight: 600, color: style.color }
-      : { fontWeight: 400, color: style.sourceColor }),
+    fontWeight: side === 'translation' || !metrics.lineHeight.translation ? 600 : 400,
     overflowWrap: 'anywhere'
   }
 }
