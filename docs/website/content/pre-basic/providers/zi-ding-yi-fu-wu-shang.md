@@ -182,6 +182,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → OpenAI：** `https://api.hubris.pro/v1`
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `openai/gpt-6.2-sol`、`anthropic/claude-sonnet-5.6`、`deepseek/deepseek-v4.1-flash` 等模型 ID。模型 ID 必须包含厂商前缀。全部模型与价格可查看 [https://hubris.pro/models](https://hubris.pro/models)，带截图的设置说明见 [Hubris 文档](https://hubris.pro/docs/integrations/cherry-studio)（均为俄文）。
 
+## 使用 SuperToken 作为自定义 AI 服务商
+
+[SuperToken](https://supertoken.id/) 提供预付费多模型 AI API 服务，兼容 OpenAI 与 Anthropic 接口。
+
+1. **获取 API 密钥：** 在 [supertoken.id](https://supertoken.id/) 注册账户，在[价格页面](https://supertoken.id/pricing/)选择预付费套餐或 Token 包，然后在控制台中创建 API 密钥（前缀 `st_`）。
+2. **添加自定义服务商：**
+   * **提供商名称：** `SuperToken`
+   * **API 密钥：** 填入您的 SuperToken API Key。
+   * **端点设置 → OpenAI：** `https://api.supertoken.id/v1`
+   * **端点设置 → Anthropic：** `https://api.supertoken.id/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `supertoken/deepseek-v4.1-flash-1214`、`supertoken/claude-fable-5-2`、`supertoken/gpt-6-luna` 等模型 ID。实时模型目录可查看 [https://supertoken.id/models/](https://supertoken.id/models/)，使用说明见 [SuperToken 文档](https://supertoken.id/docs/)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。

@@ -178,6 +178,18 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → OpenAI:** `https://api.hubris.pro/v1`
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `openai/gpt-6.2-sol`, `anthropic/claude-sonnet-5.6`, or `deepseek/deepseek-v4.1-flash`. IDs always include the vendor prefix. See [all models and prices](https://hubris.pro/models) and the [setup guide with screenshots](https://hubris.pro/docs/integrations/cherry-studio) (both in Russian).
 
+## Using SuperToken as a Custom AI Service Provider
+
+[SuperToken](https://supertoken.id/) is a prepaid multi-model AI API marketplace with OpenAI-compatible and Anthropic-compatible endpoints.
+
+1.  **Get an API Key:** Create an account at [supertoken.id](https://supertoken.id/), choose a prepaid plan or token pack in [Pricing](https://supertoken.id/pricing/), then create an API key (prefix `st_`) in the dashboard.
+2.  **Add SuperToken in Cherry Studio:**
+    *   **Provider Name:** `SuperToken`
+    *   **API Key:** Paste your SuperToken API key.
+    *   **Endpoint settings → OpenAI:** `https://api.supertoken.id/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.supertoken.id/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `supertoken/deepseek-v4.1-flash-1214`, `supertoken/claude-fable-5-2`, or `supertoken/gpt-6-luna`. See the live catalog at [https://supertoken.id/models/](https://supertoken.id/models/) and the [SuperToken documentation](https://supertoken.id/docs/).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
