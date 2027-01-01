@@ -106,6 +106,7 @@ The same rules hold while the voice waits for a pause. During a long speech into
 | --- | --- | --- |
 | A translation is finished | It waits, is turned into sound, and is read when the one before it has ended | None needed |
 | This computer has no voice for a language, or the chosen one is gone | That sentence is left out; captions go on. The page names the language, says how to install a voice in the system, and opens the system's page for it | Install or choose a voice; the next sentence tries again |
+| People speak without a pause, and the microphone can hear the voice | Nothing is read. After about four seconds, the button in the toolbar shows calmly that the voice is waiting | The next pause, or an output that is marked as headphones |
 | A voice fails | That sentence is left out and the page names the problem; captions go on | The next sentence tries again |
 | The chosen output device is missing | Nothing is read, and the page says so | Connect it or choose another |
 | A session hears system sound that contains Cherry Studio's own sound | Nothing is read, and the page shows the text above; captions go on | Choose only the microphone, then start again |
@@ -120,7 +121,7 @@ The same rules hold while the voice waits for a pause. During a long speech into
 ## Falsifiable assumptions and revisit conditions
 
 - **Half a second covers the echo of a room and the delay of an output.** Revisit if a trial with wireless loudspeakers still recognises the end of a reading.
-- **A second without speech is a pause.** Revisit if the voice often begins while someone only takes a breath, or often waits too long. In two minutes of a recorded meeting with few pauses, loudspeakers read 2 of 37 sentences. With headphones, all 17 sentences of another 48 seconds were read.
+- **A second without speech is a pause.** Revisit if the voice often begins while someone only takes a breath. A shorter time hardly helps in a lively meeting: in the one under Risks, half a second would have added about two sentences.
 - **Four seconds are long enough to wait for a pause beside a call.** Revisit if the voice often cuts off people in the room, or still skips much of a call.
 - **1.25 times and 8 seconds suit a conversation.** They come from the product design and have not been measured.
 - **A sentence can be turned into sound quickly enough as a whole.** Revisit if a local model often needs more than a second before it speaks. Its sound could then be played while it is made.
@@ -145,11 +146,11 @@ The same rules hold while the voice waits for a pause. During a long speech into
 ## Proposal
 
 1. Add `SpokenTranslationService`. It follows the state and the finished segments of `InterpretationSessionService`, keeps the queue, and asks the voice adapters for the sound of one sentence at a time.
-2. Publish one state for the main process and every window: the latest reading with its session, segment, start and, once it has ended, its end, all in session time, and the current problem. A capture or an engine can use it to ignore that time.
+2. Publish one state for the main process and every window: the latest reading with its session, segment, start and, once it has ended, its end, all in session time, the current problem, and whether the voice has been waiting for a pause for about four seconds. A capture or an engine can use it to ignore that time.
 3. Apply the rule for the own voice where the microphone's chunks are placed in session time, before gain and speech detection. With a second source, apply it to the microphone alone before both are mixed. Refuse to read when the state of system sound does not say that Cherry Studio is left out.
 4. Play in the caption window with Web Audio, which sets the volume during a sentence and accepts an output device. The page reports the device that is really in use, also when it follows the system.
 5. Add a page of its own to the plugin, after the one for captions, as in the product design: on or off, a voice for each language of the session, a sample of it, speed, volume, output device, whether that device is a pair of headphones, and whether the voice catches up. A language can also be left unread, for example the one that the person wearing the headphones speaks.
-6. Add a button to the caption toolbar that turns reading on and off during a session. It also shows when reading is on and nothing can be read. Voices, volume and the rest stay on the page. The toolbar has no room for the warning about loudspeakers, so the note about the silent microphone takes its place there.
+6. Add a button to the caption toolbar that turns reading on and off during a session. It also shows when reading is on and nothing can be read, and when the voice is waiting for a pause. Voices, volume and the rest stay on the page. The toolbar has no room for the warning about loudspeakers, so the note about the silent microphone takes its place there.
 
 | Preference | Default | Meaning |
 | --- | --- | --- |
@@ -184,11 +185,11 @@ Seven preferences are added with defaults. No stored data changes. Sessions with
 - AC9 — The page changes the switch, the voice of each language, speed, volume, output device, the headphones mark and catching up, and a running session follows. Explanations sit behind info icons. States and errors are visible, and so is the warning about loudspeakers next to the switch. A language without a voice comes with the way to install one. (verification: renderer)
 - AC10 — A sample plays with the chosen voice, speed, volume and device, and is refused while a source listens or a dictation runs. (verification: unit, renderer)
 - AC11 — In the running application, a session with recorded speech reads its translations in order, does not interpret itself, and follows every setting. (verification: Electron)
-- AC12 — The button in the caption toolbar turns reading on and off during a session and shows when nothing can be read. While the microphone is silent, the caption window says so. It does not look like a fault, and screen readers do not announce it. (verification: renderer, Electron)
+- AC12 — The button in the caption toolbar turns reading on and off during a session and shows when nothing can be read. When the voice has waited about four seconds for a pause, the button shows that without a warning. Its tooltip and the explanation of the headphones mark say that the voice does not wait with headphones. While the microphone is silent, the caption window says so. It does not look like a fault, and screen readers do not announce it. (verification: renderer, Electron)
 
 ## Risks
 
-Through loudspeakers, people who talk over the voice are not heard, and Cherry Studio can only say so. When people hardly pause, little is read through them.
+Through loudspeakers, people who talk over the voice are not heard, and Cherry Studio can only say so. When people hardly pause, little is read through them: in two minutes of a lively recorded meeting, 2 of 37 sentences. With headphones, all sentences of another part of that recording were read, 17 in 48 seconds. With only the microphone, the voice still waits for as long as it takes, because words that are lost are worse than a voice that waits. The button in the toolbar says so, so that it does not look broken.
 
 With both sources and loudspeakers, somebody in the room who talks for longer than four seconds can be cut off. The gap is shown, and headphones avoid it. The microphone hears the call as well, so a voice in the room is only recognised while the computer is quiet for a moment. If both talk at once without such a moment, the gap is not shown.
 
