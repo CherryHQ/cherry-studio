@@ -1972,6 +1972,7 @@ export class AgentSessionMessageService {
           ]
         : [])
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   readEditSnapshotTx(tx: DbOrTx, sessionId: string, messageId: string) {

@@ -65,7 +65,7 @@ A clean project should type-check and build with only the published dependency g
 
 The CLI, registry and desktop use [the same readers](../../../../packages/agent-plugin-format/src/manifest.ts). The [editor schemas](../../../../packages/agent-plugin-format/src/schema.ts) apply the same entry rules with channel-specific naming. The desktop imports the readers directly. File staging and signing stay outside the SDK. The host checks linked exports and grants at activation.
 
-Use the existing Server entry `native.server`, `engines` and requested `hostAccess`. Optional [slot Workers](2026-12-27-plugin-slot-web-worker.md) require matching `workers` entries and `ui.worker`. An optional [WebView](../simplification/2026-12-30-official-plugin-page-entry.md) uses one self-contained `com.cherryai.studio/apps/index.html`. Server `setup(ctx)` registers contributions, including [MCP servers](2026-12-30-official-plugin-mcp-server.md) through `ctx.registerMcpServer`. New packages omit `native.ui` and `contributes.mcpServers`.
+Use the existing Server entry `native.server`, `engines` and requested `hostAccess`. Optional [slot Workers](2026-12-27-plugin-slot-web-worker.md) require matching `workers` entries and the signed v1 marker `ui.worker`. Official packages expose only actual host operations for user consent. An optional [WebView](../simplification/2026-12-30-official-plugin-page-entry.md) uses one self-contained `com.cherryai.studio/apps/index.html`. Server `setup(ctx)` registers contributions, including [MCP servers](2026-12-30-official-plugin-mcp-server.md) through `ctx.registerMcpServer`. New packages omit `native.ui` and `contributes.mcpServers`.
 
 ### Independent developer workflow
 

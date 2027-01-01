@@ -1,11 +1,53 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough, Readable } from 'node:stream'
 
+import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
+import { generateText, type ModelMessage } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { routeToolResultMedia } from '@main/ai/messages/messageCapabilities'
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
 import type { LlamaServerGenerationRequest } from '../../../engines/llamaServer/adapter'
+
+const VISION_CAPS = { image: true, video: false, audio: false }
+const NO_TOOL_MEDIA_CAPS = { image: false, video: false, audio: false }
+
+async function toLanguageModelPrompt(messages: ModelMessage[]): Promise<LanguageModelV3Prompt> {
+  let captured: LanguageModelV3Prompt | undefined
+  const model = {
+    specificationVersion: 'v3',
+    provider: 'test',
+    modelId: 'vision-test',
+    supportedUrls: {},
+    doGenerate: async (options: { prompt: LanguageModelV3Prompt }) => {
+      captured = options.prompt
+      return {
+        content: [{ type: 'text' as const, text: 'ok' }],
+        finishReason: { unified: 'stop' as const, raw: 'stop' },
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        warnings: []
+      }
+    },
+    doStream: async () => {
+      throw new Error('unused')
+    }
+  } as unknown as LanguageModelV3
+
+  await generateText({ model, messages, maxRetries: 0 })
+  if (!captured) throw new Error('expected generateText to capture prompt')
+  return captured.map((message) => {
+    if (message.role !== 'user') return message
+    return {
+      ...message,
+      content: message.content.map((part) => {
+        if (part.type !== 'file') return part
+        const data = part.data instanceof Uint8Array ? Buffer.from(part.data).toString('base64') : part.data.toString()
+        return { ...part, data }
+      })
+    }
+  })
+}
 
 const { spawnMock, agentRequestMock, agentDestroyMock } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
@@ -79,6 +121,8 @@ describe('multimodalServer', () => {
     agentRequestMock.mockImplementation(async ({ path, body }) => {
       if (path === '/props')
         return { statusCode: 200, body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }) } }
+      if (path === '/v1/chat/completions/input_tokens')
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: 200 }) } }
       const request = JSON.parse(body)
       requests.push(request)
       const delta = requests.length === 1 ? { reasoning_content: 'private draft' } : { content: '13' }
@@ -1051,5 +1095,968 @@ describe('multimodalServer', () => {
         input: '{"timeZone":"Pacific/Honolulu"}'
       }
     ])
+  })
+
+  it('drops oldest complete rounds on a 4-round 8192-context LFM conversation when cumulative history reaches 8506 tokens', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const tokenByFirstUserText: Record<string, number> = {
+      'notice 1': 8506,
+      'notice 2': 7850,
+      'notice 3': 7100,
+      'notice 4': 6400
+    }
+    const completionRequests: Record<string, unknown>[] = []
+    const tokenMeasurements: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        tokenMeasurements.push(parsed)
+        const messages = parsed.messages as Array<{ role: string; content: string }>
+        const firstUser = messages.find((m) => m.role === 'user')?.content ?? ''
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ input_tokens: tokenByFirstUserText[firstUser] ?? 0 }) }
+        }
+      }
+      completionRequests.push(parsed)
+      const frame = {
+        choices: [{ delta: { content: 'rewritten notice 4' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 7100, completion_tokens: 120 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'system', content: 'Rewrite notices.' },
+          { role: 'user', content: [{ type: 'text', text: 'notice 1' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'reply 1' }] },
+          { role: 'user', content: [{ type: 'text', text: 'notice 2' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'reply 2' }] },
+          { role: 'user', content: [{ type: 'text', text: 'notice 3' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'reply 3' }] },
+          { role: 'user', content: [{ type: 'text', text: 'notice 4' }] }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22410\n')
+    const result = await run
+
+    expect(result.content).toEqual([{ type: 'text', text: 'rewritten notice 4' }])
+    expect(tokenMeasurements.length).toBeGreaterThanOrEqual(3)
+    expect(completionRequests).toHaveLength(1)
+    expect(completionRequests[0].messages).toEqual([
+      { role: 'system', content: 'Rewrite notices.' },
+      { role: 'user', content: 'notice 3' },
+      { role: 'assistant', content: 'reply 3' },
+      { role: 'user', content: 'notice 4' }
+    ])
+  })
+
+  it('preserves tool-call/tool-result pairing and active reasoning with LFM Pythonic history when shifting', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const lfmTemplate =
+      '{{- bos_token -}}{%- if tools -%}{%- set ns.system_prompt = "List of tools: [" -%}{%- endif -%}{%- for message in messages -%}{{- "<|im_start|>" + message["role"] + "\\n" + message["content"] + "<|im_end|>\\n" -}}{%- endfor -%}'
+    const completionRequests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: {
+            json: async () => ({
+              default_generation_settings: { n_ctx: 8192 },
+              chat_template: lfmTemplate,
+              chat_template_caps: { supports_tools: true, supports_tool_calls: false }
+            }),
+            dump: async () => undefined
+          }
+        }
+      }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        const messages = parsed.messages as Array<{ role: string; content: string }>
+        const hasOldRound = messages.some((m) => m.role === 'user' && m.content === 'old lookup')
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: hasOldRound ? 8400 : 6200 }) } }
+      }
+      completionRequests.push(parsed)
+      const frame = {
+        choices: [{ delta: { content: 'done' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 6200, completion_tokens: 5 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'system', content: 'Use tools.' },
+          { role: 'user', content: [{ type: 'text', text: 'old lookup' }] },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: 'old thought' },
+              { type: 'tool-call', toolCallId: 'old-id', toolName: 'lookup', input: { id: '1' } }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-result', toolCallId: 'old-id', toolName: 'lookup', output: { type: 'text', value: 'old' } }
+            ]
+          },
+          { role: 'user', content: [{ type: 'text', text: 'new lookup' }] },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: 'active thought' },
+              { type: 'tool-call', toolCallId: 'new-id', toolName: 'lookup', input: { id: '2' } }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-result', toolCallId: 'new-id', toolName: 'lookup', output: { type: 'text', value: 'new' } }
+            ]
+          }
+        ],
+        tools: [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }],
+        providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22411\n')
+    await run
+
+    expect(completionRequests).toHaveLength(1)
+    expect(completionRequests[0].messages).toEqual([
+      { role: 'system', content: 'Use tools.' },
+      { role: 'user', content: 'new lookup' },
+      {
+        role: 'assistant',
+        content: '<|tool_call_start|>[lookup(id="2")]<|tool_call_end|>',
+        reasoning_content: 'active thought'
+      },
+      { role: 'tool', tool_call_id: 'new-id', content: 'new' }
+    ])
+  })
+
+  it('rejects immediately with context_overflow when even the minimal latest turn exceeds hardLimit', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    let completionCalls = 0
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        const messages = (JSON.parse(body ?? '{}') as { messages: Array<{ role: string; content: string }> }).messages
+        const count = messages.some((m) => m.content === 'old') ? 9500 : 8192
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: count }) } }
+      }
+      completionCalls += 1
+      throw new Error('should not call /v1/chat/completions')
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'system', content: 'Sys' },
+          { role: 'user', content: [{ type: 'text', text: 'old' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'old reply' }] },
+          { role: 'user', content: [{ type: 'text', text: 'huge new prompt' }] }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22412\n')
+
+    await expect(run).rejects.toMatchObject({ code: 'context_overflow' })
+    expect(completionCalls).toBe(0)
+  })
+
+  it('allows the minimal prompt to proceed when its token count falls between shiftTarget and hardLimit', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const completionRequests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        const messages = parsed.messages as Array<{ content: string }>
+        const count = messages.some((m) => m.content === 'old') ? 8500 : 7900
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: count }) } }
+      }
+      completionRequests.push(parsed)
+      const frame = {
+        choices: [{ delta: { content: 'fits' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 7900, completion_tokens: 4 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'old' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'old reply' }] },
+          { role: 'user', content: [{ type: 'text', text: 'large but valid turn' }] }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22413\n')
+    const result = await run
+
+    expect(result.content).toEqual([{ type: 'text', text: 'fits' }])
+    expect(completionRequests).toHaveLength(1)
+    expect(completionRequests[0].messages).toEqual([{ role: 'user', content: 'large but valid turn' }])
+  })
+
+  it('ignores maxInputTokens=0 while strictly rejecting prompts exceeding a positive maxInputTokens', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    let completionCalls = 0
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        const messages = parsed.messages as Array<{ content: string }>
+        const count = messages.some((m) => m.content === 'old') ? 2500 : 800
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: count }) } }
+      }
+      completionCalls += 1
+      const frame = {
+        choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 2500, completion_tokens: 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const prompt = [
+      { role: 'user' as const, content: [{ type: 'text' as const, text: 'old' }] },
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'old reply' }] },
+      { role: 'user' as const, content: [{ type: 'text' as const, text: 'new' }] }
+    ]
+
+    const firstRun = generateMultimodal(
+      { ...REQUEST, prompt, maxInputTokens: 0 },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22414\n')
+    await expect(firstRun).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+    expect(completionCalls).toBe(1)
+
+    await expect(
+      generateMultimodal({ ...REQUEST, prompt, maxInputTokens: 2048 }, new AbortController().signal, vi.fn())
+    ).rejects.toMatchObject({
+      code: 'context_overflow',
+      message: 'Prompt contains 2500 tokens and exceeds the configured input limit of 2048'
+    })
+    expect(completionCalls).toBe(1)
+  })
+
+  it('recovers once when /props returns 503 and completion reveals a smaller --fit n_ctx', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const completionRequests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') return { statusCode: 503, body: { dump: async () => undefined } }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        const messages = parsed.messages as Array<{ content: string }>
+        const count = messages.some((m) => m.content === 'old') ? 4500 : 3000
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: count }) } }
+      }
+      completionRequests.push(parsed)
+      if (completionRequests.length === 1) {
+        return {
+          statusCode: 400,
+          body: {
+            text: async () =>
+              JSON.stringify({
+                error: {
+                  type: 'exceed_context_size_error',
+                  message: 'request (4500 tokens) exceeds the available context size (4096 tokens)',
+                  n_ctx: 4096,
+                  n_prompt_tokens: 4500
+                }
+              })
+          }
+        }
+      }
+      const frame = {
+        choices: [{ delta: { content: 'recovered' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 3000, completion_tokens: 3 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'system', content: 'Sys' },
+          { role: 'user', content: [{ type: 'text', text: 'old' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'old reply' }] },
+          { role: 'user', content: [{ type: 'text', text: 'latest' }] }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22415\n')
+    const result = await run
+
+    expect(result.content).toEqual([{ type: 'text', text: 'recovered' }])
+    expect(completionRequests).toHaveLength(2)
+    expect(completionRequests[1].messages).toEqual([
+      { role: 'system', content: 'Sys' },
+      { role: 'user', content: 'latest' }
+    ])
+  })
+
+  it('does not loop when the minimal prompt still exceeds the shrunk n_ctx reported by completion', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    let completionCalls = 0
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') return { statusCode: 503, body: { dump: async () => undefined } }
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        const messages = (JSON.parse(body ?? '{}') as { messages: Array<{ content: string }> }).messages
+        const count = messages.some((m) => m.content === 'old') ? 4500 : 4200
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: count }) } }
+      }
+      completionCalls += 1
+      return {
+        statusCode: 400,
+        body: {
+          text: async () =>
+            JSON.stringify({
+              error: {
+                type: 'exceed_context_size_error',
+                message: 'request (4500 tokens) exceeds the available context size (4096 tokens)',
+                n_ctx: 4096
+              }
+            })
+        }
+      }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'old' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'old reply' }] },
+          { role: 'user', content: [{ type: 'text', text: 'still too large' }] }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22416\n')
+
+    await expect(run).rejects.toMatchObject({ code: 'context_overflow' })
+    expect(completionCalls).toBe(1)
+  })
+
+  it('sends the full prompt without dropping history when /v1/chat/completions/input_tokens returns 404', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const completionRequests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        return { statusCode: 404, body: { text: async () => 'Not Found' } }
+      }
+      completionRequests.push(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      const frame = {
+        choices: [{ delta: { content: 'full' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'first' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'reply' }] },
+          { role: 'user', content: [{ type: 'text', text: 'second' }] }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22417\n')
+    const result = await run
+
+    expect(result.content).toEqual([{ type: 'text', text: 'full' }])
+    expect(completionRequests).toHaveLength(1)
+    expect(completionRequests[0].messages).toEqual([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'reply' },
+      { role: 'user', content: 'second' }
+    ])
+  })
+
+  it('preserves the active user request, tool exchange, reasoning_content, and tool-result image when routeToolResultMedia appends a synthetic user message', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    let inputTokensCalls = 0
+    const completionRequests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        inputTokensCalls += 1
+        const messages = parsed.messages as Array<{ role: string; content: unknown }>
+        const hasRealUser = messages.some(
+          (m) => m.role === 'user' && m.content === 'Read the report and return its first two numbers.'
+        )
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: hasRealUser ? 7887 : 1303 }) } }
+      }
+      completionRequests.push(parsed)
+      const frame = {
+        choices: [{ delta: { content: '0, 1' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 7887, completion_tokens: 4 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const routed = routeToolResultMedia(
+      [
+        { role: 'system', content: 'You are helpful.' },
+        { role: 'user', content: 'Read the report and return its first two numbers.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'Checking the report values' },
+            { type: 'tool-call', toolCallId: 'c1', toolName: 'read_report', input: {} }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'c1',
+              toolName: 'read_report',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Report values: 0, 1' },
+                  { type: 'image-data', data: 'AQID', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      VISION_CAPS,
+      NO_TOOL_MEDIA_CAPS
+    )
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        maxOutputTokens: 512,
+        prompt: await toLanguageModelPrompt(routed),
+        tools: [{ type: 'function', name: 'read_report', inputSchema: { type: 'object' } }],
+        providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22418\n')
+    const result = await run
+
+    expect(result.content).toEqual([{ type: 'text', text: '0, 1' }])
+    expect(inputTokensCalls).toBe(0)
+    expect(completionRequests).toHaveLength(1)
+    expect(completionRequests[0].messages).toEqual([
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: 'Read the report and return its first two numbers.' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_report', arguments: '{}' } }],
+        reasoning_content: 'Checking the report values'
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'c1',
+        content: expect.stringContaining('Report values: 0, 1')
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '[tool-result attachment call_id="c1" image=1]' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } }
+        ]
+      }
+    ])
+  })
+
+  it('returns context_overflow without dropping the active user request for an indivisible oversized routeToolResultMedia turn', async () => {
+    // Part 1: single-turn 46,227-token active turn at 32,768 context.
+    const singleChild = makeChildProcess()
+    spawnMock.mockReturnValueOnce(singleChild)
+    let singleInputTokensCalls = 0
+    const singleCompletionRequests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 32768 } }), dump: async () => undefined }
+        }
+      }
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        singleInputTokensCalls += 1
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: 46227 }) } }
+      }
+      singleCompletionRequests.push(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      return {
+        statusCode: 400,
+        body: {
+          text: async () =>
+            JSON.stringify({
+              error: {
+                type: 'exceed_context_size_error',
+                message: 'request (46227 tokens) exceeds the available context size (32768 tokens)',
+                n_ctx: 32768,
+                n_prompt_tokens: 46227
+              }
+            })
+        }
+      }
+    })
+
+    const singleRouted = routeToolResultMedia(
+      [
+        { role: 'system', content: 'You are helpful.' },
+        { role: 'user', content: 'Analyze this oversized report.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'Inspecting report' },
+            { type: 'tool-call', toolCallId: 'c1', toolName: 'read_report', input: {} }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'c1',
+              toolName: 'read_report',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Very large report payload' },
+                  { type: 'image-data', data: 'AQID', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      VISION_CAPS,
+      NO_TOOL_MEDIA_CAPS
+    )
+
+    const singleRun = generateMultimodal(
+      {
+        ...REQUEST,
+        runtime: { ...REQUEST.runtime, maxContextSize: 32768 },
+        prompt: await toLanguageModelPrompt(singleRouted),
+        tools: [{ type: 'function', name: 'read_report', inputSchema: { type: 'object' } }],
+        providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    singleChild.stderr.write('server is listening on http://127.0.0.1:22419\n')
+
+    await expect(singleRun).rejects.toMatchObject({ code: 'context_overflow' })
+    expect(singleInputTokensCalls).toBe(0)
+    expect(singleCompletionRequests).toHaveLength(1)
+    expect(singleCompletionRequests[0].messages).toMatchObject([
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: 'Analyze this oversized report.' },
+      { role: 'assistant', reasoning_content: 'Inspecting report' },
+      { role: 'tool', tool_call_id: 'c1' },
+      { role: 'user' }
+    ])
+
+    // Part 2: multi-round with old routed image + oversized active routed image at 8,192 context.
+    await stopMultimodalServer()
+    spawnMock.mockReset()
+    agentRequestMock.mockReset()
+    const multiChild = makeChildProcess()
+    spawnMock.mockReturnValueOnce(multiChild)
+    const tokenMeasurements: Record<string, unknown>[] = []
+    let multiCompletionCalls = 0
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        tokenMeasurements.push(parsed)
+        const messages = parsed.messages as Array<{ role: string; content: unknown }>
+        const hasOldRound = messages.some((m) => m.role === 'user' && m.content === 'Old chart request.')
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: hasOldRound ? 9500 : 8400 }) } }
+      }
+      multiCompletionCalls += 1
+      throw new Error('should not call /v1/chat/completions')
+    })
+
+    const multiRouted = routeToolResultMedia(
+      [
+        { role: 'system', content: 'You are helpful.' },
+        { role: 'user', content: 'Old chart request.' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: 'old-1', toolName: 'read_report', input: {} }]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'old-1',
+              toolName: 'read_report',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Old report text' },
+                  { type: 'image-data', data: 'AQID', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        },
+        { role: 'assistant', content: 'Old chart answer.' },
+        { role: 'user', content: 'Active oversized chart request.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'Active chart thought' },
+            { type: 'tool-call', toolCallId: 'new-1', toolName: 'read_report', input: {} }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'new-1',
+              toolName: 'read_report',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Active oversized report text' },
+                  { type: 'image-data', data: 'BAUG', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      VISION_CAPS,
+      NO_TOOL_MEDIA_CAPS
+    )
+
+    const multiRun = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: await toLanguageModelPrompt(multiRouted),
+        tools: [{ type: 'function', name: 'read_report', inputSchema: { type: 'object' } }],
+        providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    multiChild.stderr.write('server is listening on http://127.0.0.1:22420\n')
+
+    await expect(multiRun).rejects.toMatchObject({ code: 'context_overflow' })
+    expect(multiCompletionCalls).toBe(0)
+    expect(tokenMeasurements.at(-1)?.messages).toEqual([
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: 'Active oversized chart request.' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'new-1', type: 'function', function: { name: 'read_report', arguments: '{}' } }],
+        reasoning_content: 'Active chart thought'
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'new-1',
+        content: expect.stringContaining('Active oversized report text')
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '[tool-result attachment call_id="new-1" image=1]' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,BAUG' } }
+        ]
+      }
+    ])
+  })
+
+  it('drops only the older routeToolResultMedia round when shifting a multi-round vision tool conversation', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const completionRequests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const parsed = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        const messages = parsed.messages as Array<{ role: string; content: unknown }>
+        const hasOldRound = messages.some((m) => m.role === 'user' && m.content === 'Old chart request.')
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: hasOldRound ? 8600 : 7000 }) } }
+      }
+      completionRequests.push(parsed)
+      const frame = {
+        choices: [{ delta: { content: 'new chart answer' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 7000, completion_tokens: 4 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const routed = routeToolResultMedia(
+      [
+        { role: 'system', content: 'You are helpful.' },
+        { role: 'user', content: 'Old chart request.' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: 'old-1', toolName: 'read_report', input: {} }]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'old-1',
+              toolName: 'read_report',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Old report text' },
+                  { type: 'image-data', data: 'AQID', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        },
+        { role: 'assistant', content: 'Old chart answer.' },
+        { role: 'user', content: 'Active chart request.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'Active chart thought' },
+            { type: 'tool-call', toolCallId: 'new-1', toolName: 'read_report', input: {} }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'new-1',
+              toolName: 'read_report',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Active report text' },
+                  { type: 'image-data', data: 'BAUG', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      VISION_CAPS,
+      NO_TOOL_MEDIA_CAPS
+    )
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: await toLanguageModelPrompt(routed),
+        tools: [{ type: 'function', name: 'read_report', inputSchema: { type: 'object' } }],
+        providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22421\n')
+    const result = await run
+
+    expect(result.content).toEqual([{ type: 'text', text: 'new chart answer' }])
+    expect(completionRequests).toHaveLength(1)
+    expect(completionRequests[0].messages).toEqual([
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: 'Active chart request.' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'new-1', type: 'function', function: { name: 'read_report', arguments: '{}' } }],
+        reasoning_content: 'Active chart thought'
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'new-1',
+        content: expect.stringContaining('Active report text')
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '[tool-result attachment call_id="new-1" image=1]' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,BAUG' } }
+        ]
+      }
+    ])
+  })
+
+  it('skips /input_tokens and returns context_overflow without retrying for a pure single-turn oversized prompt', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    let inputTokensCalls = 0
+    let completionCalls = 0
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      if (reqPath === '/v1/chat/completions/input_tokens') {
+        inputTokensCalls += 1
+        return { statusCode: 200, body: { json: async () => ({ input_tokens: 9422 }) } }
+      }
+      completionCalls += 1
+      return {
+        statusCode: 400,
+        body: {
+          text: async () =>
+            JSON.stringify({
+              error: {
+                type: 'exceed_context_size_error',
+                message: 'request (9422 tokens) exceeds the available context size (8192 tokens)',
+                n_ctx: 8192,
+                n_prompt_tokens: 9422
+              }
+            })
+        }
+      }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'system', content: 'Sys' },
+          { role: 'user', content: [{ type: 'text', text: 'very large single turn prompt' }] }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22422\n')
+
+    await expect(run).rejects.toMatchObject({ code: 'context_overflow' })
+    expect(inputTokensCalls).toBe(0)
+    expect(completionCalls).toBe(1)
   })
 })

@@ -587,8 +587,9 @@ describe('serializeMessagesWithImages', () => {
     expect(embed.overrides.get(message.id)).toContain('![painting.png](data:image/png;base64,')
   })
 
-  it('serializes MCP inline generate_image payloads in both modes', async () => {
-    const message = view([generateImageInlinePart([{ data: PNG_1PX_RAW }])], 'assistant')
+  it.each(['', 'mcp__cherry_studio__image_generation__'])('exports %sgenerate_image', async (prefix) => {
+    const part = generateImageInlinePart([{ data: PNG_1PX_RAW }])
+    const message = view([{ ...part, type: `tool-${prefix}generate_image` }], 'assistant')
     const { refs } = await collectExportableImages([message])
 
     const embed = await serializeMessagesWithImages([message], 'embed', refs)
@@ -780,6 +781,31 @@ describe('exportMessageAsMarkdown image pipeline', () => {
     expect(fileApi.save).toHaveBeenCalledTimes(1)
     expect(fileApi.save.mock.calls[0][1]).toContain('here is a painting')
     expect(fileApi.save.mock.calls[0][1]).not.toContain('data:image')
+  })
+
+  it('embeds saved tool images without exporting unrelated resource links', async () => {
+    const uri = 'cherry-media://tool-result/agent-session%3As1/m1/call-1/0?part=part-1'
+    const image = { type: 'resource_link', uri, name: 'image', mimeType: 'image/png' }
+    const output = {
+      content: [
+        { type: 'content', content: image },
+        { ...image, uri: 'https://example.com/a.png' }
+      ]
+    }
+    const message = view([{ ...generateImagePart([]), output }], 'assistant')
+    const png = Uint8Array.from(atob(PNG_1PX_RAW), (c) => c.charCodeAt(0))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(png, { headers: { 'Content-Type': 'image/png' } })))
+    try {
+      fileApi.save.mockResolvedValue('/tmp/x/a.md')
+      chooseImageMode.mockResolvedValue('embed')
+      await exportMessageAsMarkdown(message, false, undefined, chooseImageMode)
+
+      expect(fileApi.save.mock.calls[0][1]).toContain(PNG_1PX)
+      expect(chooseImageMode).toHaveBeenCalledWith(1)
+      expect(fetch).toHaveBeenCalledWith(uri, expect.anything())
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('carries a deferred agent-session generate_image image once its ref is resolved (embed)', async () => {

@@ -205,8 +205,9 @@ export function AssistantSelector(props: AssistantSelectorProps) {
     async (values: ResourceCreateWizardValues) => {
       let created: Assistant
       try {
+        if (!values.modelId) throw new Error('Assistant requires a model')
         created = await createAssistant({
-          body: buildCreateAssistantDto(values)
+          body: buildCreateAssistantDto({ ...values, modelId: values.modelId })
         })
       } catch (error) {
         logger.error('Failed to create assistant from selector', error as Error)

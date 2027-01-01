@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
+import semver from 'semver'
 import { describe, expect, it } from 'vitest'
 
-import { parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
+import { hostAccessMinSdk, hostSdkVersion, requestedAccess } from '@cherrystudio/agent-plugin-format/extension'
+import { assertCapabilityEngines, parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
 
 const key = 'com.cherryai.studio'
 const extension = {
@@ -155,5 +157,47 @@ describe('official plugin manifest', () => {
         expect.objectContaining({ stage: 'compatibility', pointer: path + pointer })
       )
     }
+  })
+
+  it('requires engines.sdk to match the minimum SDK version of every requested hostAccess capability', () => {
+    for (const access of requestedAccess.options) {
+      expect(semver.valid(hostAccessMinSdk[access])).toBe(hostAccessMinSdk[access])
+      expect(semver.lte(hostAccessMinSdk[access], hostSdkVersion)).toBe(true)
+    }
+
+    for (const sdk of ['^1.0.0', '^1', '>=1.0.0 <2', '^1.0.0 || ^1.1.0']) {
+      expect(() =>
+        assertCapabilityEngines({
+          engines: { ...extension.engines, sdk },
+          hostAccess: ['agent.context.provide', 'model.generate']
+        })
+      ).toThrow(
+        expect.objectContaining({
+          stage: 'compatibility',
+          pointer: path + '/engines/sdk',
+          message: expect.stringMatching(/1\.1\.0.*model\.generate/)
+        })
+      )
+    }
+
+    for (const sdk of ['^1.1.0', '>=1.1.0 <2', '>=3 <2 || ^1.1.0']) {
+      expect(() =>
+        assertCapabilityEngines({
+          engines: { ...extension.engines, sdk },
+          hostAccess: ['agent.context.provide', 'model.generate', 'model.image.generate']
+        })
+      ).not.toThrow()
+    }
+
+    // Current host accepts both 1.0.0 and 1.1.0 plugins; a 1.0.0 host rejects a 1.1.0 plugin before activation.
+    const modelPlugin = manifest({
+      engines: { ...extension.engines, sdk: '^1.1.0' },
+      hostAccess: ['agent.context.provide', 'model.generate']
+    })
+    expect(parseOfficialManifest(manifest({}), { sdk: hostSdkVersion, cherry: '2.3.1' }).version).toBe('1.0.0')
+    expect(parseOfficialManifest(modelPlugin, { sdk: hostSdkVersion, cherry: '2.3.1' }).version).toBe('1.0.0')
+    expect(() => parseOfficialManifest(modelPlugin, { sdk: '1.0.0', cherry: '2.3.1' })).toThrow(
+      expect.objectContaining({ stage: 'compatibility', pointer: path + '/engines/sdk' })
+    )
   })
 })

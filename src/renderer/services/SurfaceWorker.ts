@@ -2,11 +2,15 @@ import * as z from 'zod'
 
 import {
   collectGenUiIssues,
+  type GenUiDocument,
+  type GenUiFieldNode,
+  readGenUi,
   type GenUiInput,
   type GenUiInputElement,
   genUiInputSchema
 } from '@cherrystudio/gen-ui-protocol'
-import type { ViewRequest } from '@cherrystudio/plugin-sdk/gen-ui/worker'
+import type { ViewForm, ViewRequest } from '@cherrystudio/plugin-sdk/gen-ui/worker'
+import { acceptsFieldValue, commandFields } from '@shared/utils/surfaceForm'
 
 const maxMounts = 8
 const maxFrameLength = 256 * 1024
@@ -15,7 +19,15 @@ let mounts = 0
 const address = z.object({ mountId: z.string(), revision: z.int().positive(), frame: z.int().positive() })
 const output = address
   .extend({
-    events: z.array(z.strictObject({ id: z.string(), eventId: z.int().positive() })).max(1024),
+    events: z
+      .array(
+        z.strictObject({
+          id: z.string(),
+          eventId: z.int().positive(),
+          value: z.union([z.string().max(16384), z.array(z.string()).max(1024)]).optional()
+        })
+      )
+      .max(1024),
     elements: z
       .array(
         z.strictObject({
@@ -29,17 +41,31 @@ const output = address
   })
   .strict()
 
+type Value = string | string[]
+interface Edit {
+  field: GenUiFieldNode
+  value: Value
+}
+interface FieldEvent extends Edit {
+  eventId: number
+}
+
 interface Reading {
   revision: number
   fallback: GenUiInput
   refs: readonly string[]
   props: Record<string, unknown>
+  form?: ViewForm
+  document?: GenUiDocument
 }
 
 export interface SurfaceFrame {
   revision: number
   input: GenUiInput
   local: ReadonlyMap<string, number>
+  disabled: ReadonlySet<string>
+  fields: ReadonlyMap<string, FieldEvent>
+  editing: boolean
   current(): boolean
   click(eventId: number): void
 }
@@ -96,13 +122,46 @@ function restoreFacts(approved: NodeIndex, projected: NodeIndex, button: BoundBu
   }
 }
 
+// Layout can change, but an approved field must not move behind a disclosure or a filter.
+function fieldVisibility(document: GenUiDocument) {
+  const contexts = new Map<string, string>()
+  function visit(id: string, context: string) {
+    const node = document.nodes[id]
+    if (
+      node.type === 'Popover' ||
+      node.type === 'Tab' ||
+      (node.type === 'List' && node.props.preview) ||
+      (node.type === 'Table' && node.props.filter)
+    ) {
+      context += JSON.stringify([node.id, node.type, node.props])
+    }
+    if (node.type === 'Tabs') context += JSON.stringify([node.id, node.children[0]])
+    if (node.type === 'Table' && node.props.filter)
+      context += JSON.stringify(document.fields.get(node.props.filter.field))
+    if (context) contexts.set(id, context)
+    for (const [index, child] of node.children.entries()) {
+      let visibility = context
+      if (node.type === 'List' && node.props.preview && index >= node.props.preview.count) visibility += '/more'
+      if (node.type === 'Table' && node.props.filter) {
+        const row = document.nodes[child]
+        if (row.type === 'TableRow') visibility += JSON.stringify([row.id, row.props.data?.[node.props.filter.key]])
+      }
+      visit(child, visibility)
+    }
+  }
+  visit(document.root, '')
+  return contexts
+}
+
 // Bind only this contribution. A Worker can group approved facts, never choose another target.
 function project(frame: z.infer<typeof output>, reading: Reading) {
   if (new Set(frame.elements.map(({ id }) => id)).size !== frame.elements.length) throw new Error('Duplicate node')
   const approved = new Map(reading.fallback.elements.map((element) => [element.id, element]))
   const refs = new Set(reading.refs)
-  const ids = new Map(frame.events.map(({ id, eventId }) => [id, eventId]))
-  if (ids.size !== frame.events.length || new Set(ids.values()).size !== ids.size) throw new Error('Duplicate event')
+  const ids = new Map(frame.events.map((event) => [event.id, event]))
+  const disabled = new Set<string>()
+  if (ids.size !== frame.events.length || new Set(frame.events.map((event) => event.eventId)).size !== ids.size)
+    throw new Error('Duplicate event')
   const local = new Map<string, number>()
   const elements: unknown[] = []
   const regrouped = new Set<string>()
@@ -111,15 +170,25 @@ function project(frame: z.infer<typeof output>, reading: Reading) {
       elements.push(node)
       continue
     }
+    if ('disabled' in node.props) {
+      if (typeof node.props.disabled !== 'boolean') throw new Error('Invalid disabled state')
+      if (node.props.disabled) disabled.add(node.id)
+      delete node.props.disabled
+    }
     const event = ids.get(node.id)
     const original = approved.get(node.id)
     if (event !== undefined) {
-      if (original?.type === 'Button' || 'actionRef' in node.props || 'message' in node.props)
+      if (
+        event.value !== undefined ||
+        original?.type === 'Button' ||
+        'actionRef' in node.props ||
+        'message' in node.props
+      )
         throw new Error('Mixed button effects')
       ids.delete(node.id)
-      const ref = [frame.mountId, frame.revision, frame.frame, event].join('/')
+      const ref = [frame.mountId, frame.revision, frame.frame, event.eventId].join('/')
       if (refs.has(ref)) throw new Error('Ambiguous action')
-      local.set(ref, event)
+      local.set(ref, event.eventId)
       elements.push({ ...node, props: { ...node.props, actionRef: ref } })
       continue
     }
@@ -140,7 +209,6 @@ function project(frame: z.infer<typeof output>, reading: Reading) {
       elements.push({ ...original, props }, ...descendants(approved, original))
     }
   }
-  if (ids.size) throw new Error('Unbound event')
   const input = genUiInputSchema.parse({ elements })
   if (collectGenUiIssues(input, { localImages: false }).length) throw new Error('Invalid view')
   if (regrouped.size) {
@@ -148,7 +216,35 @@ function project(frame: z.infer<typeof output>, reading: Reading) {
     for (const node of input.elements)
       if (node.type === 'Button' && regrouped.has(node.id)) restoreFacts(approved, projected, node)
   }
-  return { input, local }
+  const fields = new Map<string, FieldEvent>()
+  if (ids.size || reading.form) {
+    const document = readGenUi(input)
+    if (!document) throw new Error('Missing fields')
+    for (const [name, field] of document.fields) {
+      const event = ids.get(field.id)
+      if (!event) continue
+      if (event.value === undefined || !acceptsFieldValue(field, event.value)) throw new Error('Invalid control')
+      fields.set(name, { field, eventId: event.eventId, value: event.value })
+      ids.delete(field.id)
+    }
+    if (reading.form && reading.document) {
+      const before = fieldVisibility(reading.document)
+      const after = fieldVisibility(document)
+      for (const field of commandFields(document, Object.keys(reading.form.values))) {
+        const issued = reading.document.fields.get(field.props.name)
+        if (!issued || !sameField(issued, field) || before.get(issued.id) !== after.get(field.id))
+          throw new Error('Changed command field')
+      }
+    }
+    if (ids.size) throw new Error('Unbound event')
+  }
+  return { input, local, fields, disabled }
+}
+
+function sameField(first: GenUiFieldNode, second: GenUiFieldNode) {
+  return (
+    first.id === second.id && first.type === second.type && JSON.stringify(first.props) === JSON.stringify(second.props)
+  )
 }
 
 /** One private channel per mounted contribution. Never send a window, page target or server context. */
@@ -157,6 +253,10 @@ export class SurfaceWorker {
   private url?: string
   private mountId = ''
   private reading?: Reading
+  private readonly edits = new Map<string, Edit>()
+  private fields = new Map<string, FieldEvent>()
+  private pending = false
+  private sentPending = false
   private sent = 0
   private frame = 0
   private deadline?: ReturnType<typeof setTimeout>
@@ -167,6 +267,9 @@ export class SurfaceWorker {
 
   update(source: string, reading: Reading) {
     this.reading = reading
+    this.pending = reading.form?.pending ?? false
+    this.edits.clear()
+    this.fields.clear()
     if (!this.worker) {
       if (mounts >= maxMounts) return
       try {
@@ -192,10 +295,43 @@ export class SurfaceWorker {
     if (!this.deadline) this.render(reading)
   }
 
-  private render({ revision, props }: Reading) {
+  private render({ revision, props, form }: Reading) {
     this.sent = revision
     this.frame = 0
-    this.send({ kind: 'render', mountId: this.mountId, revision, props })
+    this.sentPending = form?.pending ?? false
+    this.send({ kind: 'render', mountId: this.mountId, revision, props, ...(form && { form }) })
+  }
+
+  setPending(pending: boolean) {
+    this.pending = pending
+    this.flush()
+  }
+
+  change(field: GenUiFieldNode, value: Value) {
+    if (!this.worker || !this.reading) return false
+    const { name } = field.props
+    if (this.reading.form && Object.hasOwn(this.reading.form.values, name))
+      this.reading.form = { ...this.reading.form, values: { ...this.reading.form.values, [name]: value } }
+    if (this.frame && !this.fields.has(name)) return false
+    this.edits.set(name, { field, value })
+    this.flush()
+    return true
+  }
+
+  private flush() {
+    if (!this.worker || this.deadline || !this.frame) return
+    const address = { mountId: this.mountId, revision: this.sent, frame: this.frame }
+    for (const [name, edit] of this.edits) {
+      this.edits.delete(name)
+      const handler = this.fields.get(name)
+      if (!handler || !sameField(handler.field, edit.field)) continue
+      this.send({ ...address, kind: 'change', eventId: handler.eventId, value: edit.value })
+      return
+    }
+    if (this.reading?.form && this.pending !== this.sentPending) {
+      this.sentPending = this.pending
+      this.send({ kind: 'pending', mountId: this.mountId, revision: this.sent, pending: this.pending })
+    }
   }
 
   private send(message: ViewRequest) {
@@ -230,9 +366,17 @@ export class SurfaceWorker {
       }
       const view = project(output.parse(raw), reading)
       this.frame = frame
+      this.fields = view.fields
+      for (const [name, expected] of Object.entries(reading.form?.values ?? {})) {
+        const handler = view.fields.get(name)
+        if (handler && !this.edits.has(name) && JSON.stringify(expected) !== JSON.stringify(handler.value))
+          throw new Error('Unacknowledged command value')
+      }
+      this.flush()
       const current = () => this.worker === worker && this.reading === reading && this.frame === frame
       this.publish({
         ...view,
+        editing: !!this.deadline,
         revision,
         current,
         click: (eventId) => {
@@ -253,6 +397,8 @@ export class SurfaceWorker {
     clearTimeout(this.deadline)
     this.deadline = undefined
     this.reading = undefined
+    this.fields.clear()
+    this.edits.clear()
     if (this.worker) {
       this.worker.onmessage = this.worker.onmessageerror = this.worker.onerror = null
       this.worker.terminate()

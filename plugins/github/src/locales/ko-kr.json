@@ -401,6 +401,7 @@
   "pr.state.closed": "닫힘",
   "pr.state.draft": "초안",
   "pr.state.merged": "병합됨",
+  "pr.state.queued": "대기열에 있음",
   "pr.tabs.artifacts": "아티팩트",
   "pr.tabs.checks": "검사",
   "pr.tabs.overview": "개요",

@@ -11,11 +11,13 @@ import {
   X,
   XCircle
 } from 'lucide-react'
-import type { MouseEvent, ReactNode } from 'react'
+import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, AvatarImage, Badge, Button, Tooltip } from '@cherrystudio/ui'
 
+import { pullRequestStatus, type PullRequestStatus } from '../review'
 import type { PullRequestCheck } from '../server/rpcContract'
+import { useGitHubPage } from './pageApi'
 
 /** GitHub's merged / completed purple: a status color the design system has no semantic role for. */
 export const MERGED_TEXT_CLASS = 'text-violet-600 dark:text-violet-400'
@@ -77,19 +79,42 @@ export function GitHubDetailTab({
   )
 }
 
-export function PrStateIcon({
-  state,
-  isDraft,
-  className = ICON_CLASS
-}: {
-  readonly state: string
-  readonly isDraft: boolean
-  readonly className?: string
-}) {
-  if (state === 'MERGED') return <GitMerge className={`${className} ${MERGED_TEXT_CLASS}`} />
-  if (state === 'CLOSED') return <GitPullRequestClosed className={`${className} text-error`} />
-  if (isDraft) return <GitPullRequestDraft className={`${className} text-muted-foreground`} />
-  return <GitPullRequest className={`${className} text-success`} />
+const prIcons = {
+  'git-merge': GitMerge,
+  'git-pull-request-closed': GitPullRequestClosed,
+  'git-pull-request-draft': GitPullRequestDraft,
+  'pull-request': GitPullRequest
+}
+const prText = {
+  done: MERGED_TEXT_CLASS,
+  error: 'text-error',
+  muted: 'text-muted-foreground',
+  warning: 'text-warning-subtle-foreground',
+  success: 'text-success'
+}
+const prBadges = {
+  done: MERGED_BADGE_CLASS,
+  error: 'border-error-border bg-error-subtle text-error-subtle-foreground',
+  muted: 'border-border bg-muted text-muted-foreground',
+  warning: 'border-warning-border bg-warning-subtle text-warning-subtle-foreground',
+  success: 'border-success-border bg-success-subtle text-success-subtle-foreground'
+}
+
+export function PrStateIcon({ pr }: { readonly pr: PullRequestStatus }) {
+  const { icon } = pullRequestStatus(pr)
+  const Icon = prIcons[icon.symbol]
+  return <Icon className={`${ICON_CLASS} lucide-custom ${prText[icon.tone]}`} />
+}
+
+export function PrStateBadge({ pr, t }: { readonly pr: PullRequestStatus; readonly t: (key: string) => string }) {
+  const { icon, labelKey } = pullRequestStatus(pr)
+  const Icon = prIcons[icon.symbol]
+  return (
+    <Badge variant="outline" className={`gap-1 ${prBadges[icon.tone]}`}>
+      <Icon className="size-3 shrink-0" />
+      {t(labelKey)}
+    </Badge>
+  )
 }
 
 export function IssueStateIcon({
@@ -214,9 +239,21 @@ export function GitHubLabelBadge({
   )
 }
 
-/**
- * GitHub user avatar with deterministic semantic color initial fallback.
- */
+function GitHubAvatarImage({ login, url }: { login: string; url: string }) {
+  const { avatar } = useGitHubPage()
+  const [image, setImage] = useState<string | null>(null)
+  useEffect(() => {
+    let current = true
+    void avatar(url).then((value) => {
+      if (current) setImage(value)
+    })
+    return () => {
+      current = false
+    }
+  }, [avatar, url])
+  return image ? <AvatarImage src={image} alt={login} className="object-cover" /> : null
+}
+
 export function SmallAvatar({
   login,
   avatarUrl,
@@ -226,19 +263,6 @@ export function SmallAvatar({
   readonly avatarUrl: string | null
   readonly size?: number
 }) {
-  if (avatarUrl) {
-    return (
-      <img
-        src={avatarUrl}
-        alt={login}
-        width={size}
-        height={size}
-        className="shrink-0 rounded-full object-cover ring-1 ring-border-subtle"
-        style={{ width: size, height: size }}
-      />
-    )
-  }
-
   let hash = 0
   for (let i = 0; i < login.length; i += 1) {
     hash = (hash + login.charCodeAt(i)) % AVATAR_TONES.length
@@ -246,12 +270,12 @@ export function SmallAvatar({
   const toneCls = AVATAR_TONES[hash] ?? AVATAR_TONES[0]
 
   return (
-    <span
-      aria-label={login}
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold uppercase ${toneCls}`}
-      style={{ width: size, height: size }}>
-      {login.slice(0, 1)}
-    </span>
+    <Avatar className="ring-1 ring-border-subtle" style={{ width: size, height: size }}>
+      {avatarUrl && <GitHubAvatarImage key={avatarUrl} login={login} url={avatarUrl} />}
+      <AvatarFallback aria-label={login} className={`border text-[9px] font-semibold uppercase ${toneCls}`}>
+        {login.slice(0, 1)}
+      </AvatarFallback>
+    </Avatar>
   )
 }
 

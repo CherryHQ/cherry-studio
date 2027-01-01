@@ -111,6 +111,12 @@ vi.mock('@cherrystudio/ui', () => ({
   Checkbox: ({ checked, onCheckedChange }: { checked?: boolean; onCheckedChange?: (checked: boolean) => void }) => (
     <input type="checkbox" checked={Boolean(checked)} onChange={(e) => onCheckedChange?.(e.target.checked)} />
   ),
+  ControlRow: ({ control, children }: { control?: ReactNode; children?: ReactNode }) => (
+    <label>
+      {control}
+      {children}
+    </label>
+  ),
   DropdownMenu: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   DropdownMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
   DropdownMenuContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
