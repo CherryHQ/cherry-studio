@@ -18,7 +18,8 @@ const settingsEntry = {
 }
 const slider = z
   .strictObject({ kind: z.literal('slider'), min: z.number(), max: z.number(), step: z.number().positive().optional() })
-  .refine(({ min, max, step = 1 }) => min + step <= max)
+  // Decimal fractions are not exact: 0.1 + 0.2 is more than 0.3.
+  .refine(({ min, max, step = 1 }) => (max - min) / step >= 1 - 1e-9)
 const field = pluginSettings.shape.schema.element
   .extend({
     ...settingsEntry,
@@ -28,7 +29,12 @@ const field = pluginSettings.shape.schema.element
     control: z.union([slider, z.strictObject({ kind: z.literal('segmented') })]).optional()
   })
   .refine(({ type, control, defaultValue, options }) => {
-    if (control?.kind === 'segmented') return type === 'select' && Boolean(options?.length)
+    if (control?.kind === 'segmented') {
+      const values = options?.map(({ value }) => value) ?? []
+      return (
+        type === 'select' && new Set(values).size === values.length && values.some((value) => value === defaultValue)
+      )
+    }
     if (control?.kind !== 'slider') return true
     return (
       type === 'number' &&
@@ -287,8 +293,10 @@ const hostRequest = z.discriminatedUnion('type', [
       .optional()
   })
 ])
+export const badgeSummaryActionRef = 'summary'
 const binding = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('page'), ref: actionRef, slot: surfaceSlot }),
+  z.strictObject({ kind: z.literal('summary'), ref: actionRef, slot: z.literal('badge') }),
   host.extend({ slot: workerSlot }),
   command.extend({ slot: workerSlot })
 ])
@@ -308,6 +316,7 @@ export const commandResult = z.discriminatedUnion('status', [
 export type SurfaceCommandResult = z.infer<typeof commandResult>
 export const surfaceResult = z.union([
   z.strictObject({ kind: z.literal('page'), token: z.uuid(), tab: surfacePageTab.optional() }),
+  z.strictObject({ kind: z.literal('summary') }),
   z.strictObject({ kind: z.literal('host'), request: hostRequest }),
   z.strictObject({ kind: z.literal('command'), result: commandResult })
 ])
@@ -327,6 +336,7 @@ export const surfaceReading = z.strictObject({
       icon: surfaceIcon.optional(),
       content: statusContent(true).optional().catch(undefined),
       actionRef: actionRef.optional(),
+      opensSummary: z.boolean().optional(),
       tone: z.enum(['success', 'warning', 'error', 'neutral'])
     })
     .optional(),

@@ -36,7 +36,7 @@ export function OverviewPluginIcon({ pluginId, icon, svgIcon }: PluginIconDescri
   return (
     <ErrorBoundary fallbackComponent={EmptySlot}>
       <PluginScopeProvider pluginId={pluginId}>
-        <PluginIcon icon={icon} svgIcon={svgIcon} className="size-3.5" strokeWidth={1.5} />
+        <PluginIcon icon={icon} svgIcon={svgIcon} className="size-3.5" />
       </PluginScopeProvider>
     </ErrorBoundary>
   )

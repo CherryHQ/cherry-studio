@@ -12,7 +12,7 @@ import { CHAT_STREAM_IDLE_TIMEOUT_MS } from '@main/ai/constants'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { AcceptedToolResults } from '@main/ai/messages/AcceptedToolResults'
 import { ProjectionSubscriptions } from '@main/ai/messages/ProjectionSubscriptions'
-import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk'
+import { classifyStreamFailure } from '@main/ai/runtime/classifyStreamFailure'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import { serializeError } from '@main/ai/utils/serializeError'
 import {
@@ -2609,7 +2609,7 @@ export class AiStreamManager extends BaseService {
           'streamText failed before stream start',
           err,
           'chat.stream.start',
-          classifyAiSdkFailure(err),
+          classifyStreamFailure(err),
           { topicId, modelId, err: chatErrorContext(err) }
         )
       }
@@ -2721,7 +2721,7 @@ export class AiStreamManager extends BaseService {
           'AI stream error',
           result.threw.error,
           'chat.stream.consume',
-          classifyAiSdkFailure(result.threw.error),
+          classifyStreamFailure(result.threw.error),
           {
             topicId,
             modelId,

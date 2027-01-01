@@ -18,7 +18,7 @@ import { MARKETPLACE_CATEGORY_KEYS, MIN_SKILL_CATEGORY_SIZE, rankMarketplaceCate
 import { MarketplaceMcp } from './MarketplaceMcp'
 import { MarketplacePlugins } from './MarketplacePlugins'
 import { MarketplaceSkills } from './MarketplaceSkills'
-import { buildMarketplaceTemplates } from './marketplaceTemplateCatalog'
+import { buildCherryAssistantEntry, buildMarketplaceTemplates } from './marketplaceTemplateCatalog'
 import { MarketplaceTemplates } from './MarketplaceTemplates'
 import { SKILL_REGISTRY_SOURCES } from './registrySkills'
 import { RegistrySkillsCatalog } from './RegistrySkillsCatalog'
@@ -73,8 +73,8 @@ export default function MarketplacePage() {
   })
   const mcp = useBuiltinMcpCatalog()
   const templates = useMemo(
-    () => buildMarketplaceTemplates(agents.items, assistants.presets, i18n.language),
-    [agents.items, assistants.presets, i18n.language]
+    () => [buildCherryAssistantEntry(t), ...buildMarketplaceTemplates(agents.items, assistants.presets, i18n.language)],
+    [agents.items, assistants.presets, i18n.language, t]
   )
   const categories = useMemo(
     () =>
