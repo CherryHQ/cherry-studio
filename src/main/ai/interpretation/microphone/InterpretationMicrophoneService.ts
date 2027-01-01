@@ -31,6 +31,7 @@ import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InputFor } from '@shared/ipc/types'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
+import type { ListeningSource, OwnVoice } from './ownVoice'
 import { SourceCapture, type SourceCaptureHost } from './SourceCapture'
 import { SourceMixer } from './SourceMixer'
 import { listeningState, type SpeechDetector } from './speechDetector'
@@ -82,6 +83,8 @@ export class InterpretationMicrophoneService extends BaseService {
     sendRequests: () => this.sendRequests(),
     stateChanged: (source) => this.handleCaptureChanged(source),
     gap: (source, sessionId, gap) => this.reportGap(source, sessionId, gap),
+    // System sound either leaves the voice out by itself, or nothing is read.
+    withoutOwnVoice: (source, chunk) => (source === 'microphone' ? (this.ownVoice?.silence(chunk) ?? chunk) : chunk),
     goesOnWithout: (source) => this.goesOnWithout(source),
     gaveUp: (sessionId) => this.handleNothingLeft(sessionId)
   }
@@ -92,6 +95,7 @@ export class InterpretationMicrophoneService extends BaseService {
   private readonly mixer = new SourceMixer()
   private readonly levels = new Map<InterpretationSoundSource, number>()
   private detector?: SpeechDetector
+  private ownVoice?: OwnVoice
   private sessionState: InterpretationSessionState = { phase: 'idle' }
   private permission: MicrophonePermission = 'unknown'
   private systemSoundPermission: InterpretationSystemSoundState['permission'] = 'unknown'
@@ -163,6 +167,24 @@ export class InterpretationMicrophoneService extends BaseService {
     this.detector = detector
     return toDisposable(() => {
       if (this.detector === detector) this.detector = undefined
+    })
+  }
+
+  /** What the session hears, as long as its engine uses any of it. */
+  getSources(sessionId: string): ListeningSource[] {
+    if (sessionId !== this.audioSessionId) return []
+    return this.sources.map((source) =>
+      source === 'microphone'
+        ? { kind: 'microphone' }
+        : { kind: 'system-sound', ownSoundLeftOut: this.ownSound === 'excluded' }
+    )
+  }
+
+  /** Lets whoever reads translations aloud keep them out of the microphone. */
+  connectOwnVoice(ownVoice: OwnVoice): Disposable {
+    this.ownVoice = ownVoice
+    return toDisposable(() => {
+      if (this.ownVoice === ownVoice) this.ownVoice = undefined
     })
   }
 
@@ -249,7 +271,9 @@ export class InterpretationMicrophoneService extends BaseService {
     const taken = capture.take({ startFrame, capturedAt, samples }, this.autoGainEnabled)
     if (!taken) return false
     const { source } = capture
-    this.levels.set(source, taken.level)
+    // Silence that was put there says nothing about the microphone, which would otherwise count as dead.
+    if (taken.silenced) this.levels.delete(source)
+    else this.levels.set(source, taken.level)
     application.get('IpcApiService').broadcast(LEVEL_EVENTS[source], Math.min(1, taken.level * 4))
 
     if (this.sources.length === 1) {
@@ -265,6 +289,8 @@ export class InterpretationMicrophoneService extends BaseService {
   private deliver(sessionId: string, chunk: SpeechPcmChunk): void {
     application.get('InterpretationSessionService').writeAudio(sessionId, chunk)
     this.detectSpeech(sessionId, chunk)
+    const untilMs = (chunk.startFrame + chunk.samples.length) / FRAMES_PER_MS
+    this.ownVoice?.heard(untilMs, this.detector?.reading.speaking ?? false)
   }
 
   private detectSpeech(sessionId: string, chunk: SpeechPcmChunk): void {
@@ -272,6 +298,8 @@ export class InterpretationMicrophoneService extends BaseService {
     const sessions = application.get('InterpretationSessionService')
     try {
       this.detector.push(chunk)
+      // Nothing was heard but silence that was put there.
+      if (this.levels.size === 0) return
       const listening = listeningState(this.detector.reading.speaking, Math.max(...this.levels.values()))
       // A computer that plays nothing is silent down to the last bit, which says nothing about a fault.
       const expected = listening === 'no-signal' && !this.levels.has('microphone') ? 'silence' : listening

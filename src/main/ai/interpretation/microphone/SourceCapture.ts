@@ -41,6 +41,8 @@ export interface SourceCaptureHost {
   sendRequests(): void
   stateChanged(source: InterpretationSoundSource): void
   gap(source: InterpretationSoundSource, sessionId: string, gap: InterpretationGap): void
+  /** The same chunk if the source did not hear the application's own voice, otherwise one with silence there. */
+  withoutOwnVoice(source: InterpretationSoundSource, chunk: SpeechPcmChunk): SpeechPcmChunk
   /** The source is gone for now. Returns whether the session goes on with another one. */
   goesOnWithout(source: InterpretationSoundSource): boolean
   /** Nothing is left to listen to. */
@@ -170,11 +172,11 @@ export class SourceCapture {
     }
   }
 
-  /** Returns the audio in session time, and its level before gain. */
+  /** Returns the audio in session time, its level before gain, and whether any of it was replaced with silence. */
   take(
     { startFrame, samples, capturedAt }: SpeechPcmChunk & { readonly capturedAt: number },
     autoGain: boolean
-  ): { readonly chunk: SpeechPcmChunk; readonly level: number } | undefined {
+  ): { readonly chunk: SpeechPcmChunk; readonly level: number; readonly silenced: boolean } | undefined {
     const { sessionId, active } = this
     if (!sessionId || !active) return undefined
     this.clearUnresponsiveTimer()
@@ -188,9 +190,14 @@ export class SourceCapture {
       this.sessionTimeAt(active, sessionId, capturedAt)
     )
     if (placed.gap) this.host.gap(this.source, sessionId, placed.gap)
+    const captured = { startFrame: placed.startFrame, samples }
+    const heard = this.host.withoutOwnVoice(this.source, captured)
+    const silenced = heard !== captured
     return {
-      chunk: { startFrame: placed.startFrame, samples: autoGain ? this.gain.process(samples) : samples },
-      level: computeRms(samples)
+      // From a silence that is not in the room, gain would learn that its hum is speech.
+      chunk: autoGain && !silenced ? { ...heard, samples: this.gain.process(heard.samples) } : heard,
+      level: computeRms(heard.samples),
+      silenced
     }
   }
 
