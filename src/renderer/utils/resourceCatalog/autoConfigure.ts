@@ -1,9 +1,6 @@
 import * as z from 'zod'
 
-import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
-import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
-import { isBuiltinSkillAllowedByTools } from '@shared/ai/builtinPluginTools'
-import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { isBuiltinSkillAllowedByTools, resolveEffectiveSkillDisabledTools } from '@shared/ai/builtinPluginTools'
 import type { AgentType } from '@shared/data/types/agent'
 import type { InstalledSkill } from '@shared/types/skill'
 import { toAvatarEmoji } from '@shared/utils/emoji'
@@ -84,16 +81,7 @@ export function filterWizardSkillsForAgent<
   disabledTools: readonly string[] = [],
   localRuntime?: { presetId?: string } | null
 ): T[] {
-  const effectiveDisabledTools = [...disabledTools]
-  if (
-    agentType === 'local' &&
-    localRuntime != null &&
-    !resolveEffectiveLocalRuntimeCapabilities(localRuntime).supportsSessionMcp
-  ) {
-    for (const tool of [COMPUTER_USE_TOOL_GROUP, BROWSER_TOOL_GROUP, 'mcp__*']) {
-      if (!effectiveDisabledTools.includes(tool)) effectiveDisabledTools.push(tool)
-    }
-  }
+  const effectiveDisabledTools = resolveEffectiveSkillDisabledTools(agentType, disabledTools, { localRuntime })
   return skills.filter((skill) => isBuiltinSkillAllowedByTools(skill, effectiveDisabledTools))
 }
 

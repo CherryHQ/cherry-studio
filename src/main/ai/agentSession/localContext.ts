@@ -11,7 +11,7 @@ import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
-import { skillService } from '@main/ai/skills/SkillService'
+import { listSessionEnabledSkillsSync, type SessionSkillOptions } from '@main/ai/skills/sessionSkills'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { mergeEnvironment } from '@main/utils/env'
@@ -154,20 +154,22 @@ export interface LocalAgentProfileSignatures {
   readonly skillSignature: string
 }
 
-function resolveEnabledSkillIds(agent: AgentEntity, override?: readonly string[]): string[] {
-  if (override) return [...override].sort()
-  return skillService
-    .listSync({ agentId: agent.id }, agent)
-    .filter((skill) => skill.isEnabled)
+export interface ComputeLocalAgentSignaturesOptions extends SessionSkillOptions {
+  readonly enabledSkillIds?: readonly string[]
+}
+
+function resolveEnabledSkillIds(agent: AgentEntity, options: ComputeLocalAgentSignaturesOptions = {}): string[] {
+  if (options.enabledSkillIds) return [...options.enabledSkillIds].sort()
+  return listSessionEnabledSkillsSync(agent, options)
     .map((skill) => skill.id)
     .sort()
 }
 
 function computeGatewayCapabilityFromAgent(
   agent: AgentEntity,
-  options: { enabledSkillIds?: readonly string[] } = {}
+  options: ComputeLocalAgentSignaturesOptions = {}
 ): { gatewayCapabilitySignature: string; skillSignature: string } {
-  const skills = resolveEnabledSkillIds(agent, options.enabledSkillIds)
+  const skills = resolveEnabledSkillIds(agent, options)
   const mcps = [...(agent.mcps ?? [])].sort().map((id) => {
     const server = mcpServerService.findByIdOrName(id)
     if (!server?.isActive) return { id, active: false }
@@ -189,9 +191,7 @@ function computeGatewayCapabilityFromAgent(
  */
 export async function computeLocalAgentSignaturesAsync(
   agent: AgentEntity | null | undefined,
-  options: {
-    enabledSkillIds?: readonly string[]
-  } = {}
+  options: ComputeLocalAgentSignaturesOptions = {}
 ): Promise<LocalAgentProfileSignatures> {
   if (agent?.type !== 'local') {
     return { launchProfileSignature: '', gatewayCapabilitySignature: '', skillSignature: '' }
@@ -217,9 +217,7 @@ export async function computeLocalAgentSignaturesAsync(
 
 export function computeLocalAgentSignaturesForAgentId(
   agentId: string,
-  options: {
-    enabledSkillIds?: readonly string[]
-  } = {}
+  options: ComputeLocalAgentSignaturesOptions = {}
 ): Promise<LocalAgentProfileSignatures> {
   return computeLocalAgentSignaturesAsync(agentService.getAgent(agentId), options)
 }

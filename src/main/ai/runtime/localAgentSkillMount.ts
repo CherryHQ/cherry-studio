@@ -17,9 +17,11 @@ import {
   type CliSkillMountAdapter,
   type SkillMountHost
 } from '@cherrystudio/agent-runtime/stdio'
+import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { agentDataDirectoryPath, unlinkNestedSymlinks } from '@main/ai/agents/agentDataDirectory'
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
+import { listSessionEnabledSkills, type SessionSkillOptions } from '@main/ai/skills/sessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { findSkillMdPath } from '@main/utils/markdownParser'
 import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
@@ -122,18 +124,21 @@ export function createSessionSkillMountHost(mountRoot: string): SkillMountHost {
   }
 }
 
-/** Resolve all globally-enabled and explicitly agent-enabled Cherry skills for a local Agent. */
-export async function resolveCustomLocalAgentSkills(agentId: string): Promise<AttachedLocalSkillDescriptor[]> {
-  const skills = await skillService.list({ agentId })
-  return skills
-    .filter((skill) => skill.isEnabled)
-    .map((skill) => ({
-      id: skill.id,
-      name: skill.name,
-      folderName: skill.folderName,
-      description: skill.description ?? '',
-      directory: skillService.getInstalledSkillDirectory(skill)
-    }))
+/** Resolve all session-eligible Cherry skills for a local Agent. */
+export async function resolveCustomLocalAgentSkills(
+  agentId: string,
+  options?: SessionSkillOptions
+): Promise<AttachedLocalSkillDescriptor[]> {
+  const agent = agentService.getAgent(agentId)
+  if (!agent) return []
+  const skills = await listSessionEnabledSkills(agent, options)
+  return skills.map((skill) => ({
+    id: skill.id,
+    name: skill.name,
+    folderName: skill.folderName,
+    description: skill.description ?? '',
+    directory: skillService.getInstalledSkillDirectory(skill)
+  }))
 }
 
 /**
@@ -265,8 +270,11 @@ export function buildLocalAgentSkillPromptAppendix(skills: readonly AttachedLoca
 }
 
 /** List Cherry-attached skills as offline `/skill:<folderName>` commands for a local Agent. */
-export async function listCustomLocalAgentSkillCommands(agentId: string): Promise<RuntimeSkillCommand[]> {
-  const skills = await resolveCustomLocalAgentSkills(agentId)
+export async function listCustomLocalAgentSkillCommands(
+  agentId: string,
+  options?: SessionSkillOptions
+): Promise<RuntimeSkillCommand[]> {
+  const skills = await resolveCustomLocalAgentSkills(agentId, options)
   const seen = new Set<string>()
   const commands: RuntimeSkillCommand[] = []
   for (const skill of skills) {

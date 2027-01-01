@@ -683,7 +683,10 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
     if (agentTaskRunService.isRunSession(this.input.sessionId) !== this.taskRunResult) return 'rebuild'
     if (this.profileSignatures) {
-      const latest = await computeLocalAgentSignaturesForAgentId(this.input.agentId)
+      const latest = await computeLocalAgentSignaturesForAgentId(this.input.agentId, {
+        sessionId: this.input.sessionId,
+        headless
+      })
       if (latest.launchProfileSignature !== this.profileSignatures.launchProfileSignature) return 'rebuild'
       // Claude mounts skills via static `--plugin-dir`, so skill changes require a rebuild (F2).
       if (latest.skillSignature !== this.profileSignatures.skillSignature) return 'rebuild'

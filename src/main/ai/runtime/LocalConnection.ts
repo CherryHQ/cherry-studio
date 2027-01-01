@@ -258,7 +258,10 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const currentGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(this.config) ?? 0
     if (currentGeneration !== this.accountGeneration) return 'rebuild'
     if (this.profileSignatures) {
-      const latest = await computeLocalAgentSignaturesForAgentId(this.agentId)
+      const latest = await computeLocalAgentSignaturesForAgentId(this.agentId, {
+        sessionId: this.sessionId,
+        headless
+      })
       if (latest.launchProfileSignature !== this.profileSignatures.launchProfileSignature) {
         return 'rebuild'
       }
@@ -272,7 +275,10 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
         // D2: Hot-refresh via tools/list_changed when an active SSE subscriber exists; otherwise rebuild.
         if (this.capabilityHost.hasGateway && this.capabilityHost.canHotReloadTools()) {
           if (skillsChanged) {
-            const latestSkills = await resolveCustomLocalAgentSkills(this.agentId)
+            const latestSkills = await resolveCustomLocalAgentSkills(this.agentId, {
+              sessionId: this.sessionId,
+              headless
+            })
             this.capabilityHost.refreshSkills(latestSkills)
           }
           await this.capabilityHost.notifyToolsChanged()

@@ -22,9 +22,7 @@ import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@m
 import { getShellEnv } from '@main/utils/shellEnv'
 import { SkillRemoteUpdateError } from '@main/utils/skillErrors'
 import { normalizeFolderKey, resolvePluginSkillFolderName, sanitizeFolderName } from '@main/utils/skillNaming'
-import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
-import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
-import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { resolveEffectiveSkillDisabledTools } from '@shared/ai/builtinPluginTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { InstalledSkill, ListSkillsQuery } from '@shared/data/api/schemas/skills'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
@@ -128,15 +126,10 @@ export class SkillService {
     const agent = agentOverride ?? agentService.getAgent(query.agentId)
     if (!agent) return skills
     const hostTools = resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
-    const effectiveDisabledTools = [...(agent.disabledTools ?? [])]
-    if (
-      agent.type === 'local' &&
-      (!agent.localRuntime || !resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsSessionMcp)
-    ) {
-      for (const tool of [COMPUTER_USE_TOOL_GROUP, BROWSER_TOOL_GROUP, 'mcp__*']) {
-        if (!effectiveDisabledTools.includes(tool)) effectiveDisabledTools.push(tool)
-      }
-    }
+    const effectiveDisabledTools = resolveEffectiveSkillDisabledTools(agent.type, agent.disabledTools, {
+      localRuntime: agent.localRuntime,
+      requireLocalRuntime: true
+    })
     return skills.filter((skill) => allowsBuiltinSkill(skill, effectiveDisabledTools, hostTools))
   }
 
