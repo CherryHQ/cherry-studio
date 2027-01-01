@@ -37,6 +37,11 @@ Other renderer surfaces, including TranslatePage and selection translation,
 reach the same `translateText` helper through `useTranslate`. They consume the
 returned text locally instead of attaching it to a chat message.
 
+Live interpretation translates in Main and has no window. An engine that only
+recognises speech asks `translateService.resolveTranslator()` once for the
+configured model, prompt and parameters, and sends each clause through
+`AiService.generateText`. It takes no part in `translate.open`.
+
 ## Ownership
 
 The responsibilities deliberately split at the renderer/Main boundary:
@@ -46,7 +51,7 @@ The responsibilities deliberately split at the renderer/Main boundary:
 | Renderer caller | Decide what the translated text means and whether to persist it |
 | `translateText` | Generate a stream ID, subscribe before opening, accumulate chunks, and bridge abort |
 | `translate.open` handler | Validate the managed-window sender and delegate to the service |
-| `translateService` | Resolve the configured model and language, build the prompt, gate the configured model parameters against that model, and open the prompt stream |
+| `translateService` | Resolve the configured model and language, build the prompt, gate the configured model parameters against that model, and open the prompt stream. `resolveTranslator` hands the same choice to a caller in Main |
 | `AiStreamManager` | Run the prompt stream and deliver chunks through `WebContentsListener` |
 
 `translateService` is a direct-import singleton because it owns no long-lived
