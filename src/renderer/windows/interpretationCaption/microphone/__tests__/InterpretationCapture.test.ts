@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { MicrophoneDevice } from '@renderer/services/voice'
 import type { InterpretationCaptureEvent } from '@shared/ai/interpretation'
@@ -6,7 +6,14 @@ import type { InterpretationCaptureEvent } from '@shared/ai/interpretation'
 import { type CaptureAudioContext, type CaptureWorkletNode, InterpretationCapture } from '../InterpretationCapture'
 
 function createHarness(deviceId: string | null = null) {
-  const tracks = [{ label: 'Built-in Mic', onended: null as (() => void) | null, stop: vi.fn() }]
+  const tracks = [
+    {
+      label: 'Built-in Mic',
+      onended: null as (() => void) | null,
+      stop: vi.fn(),
+      stats: undefined as { deliveredFrames: number } | undefined
+    }
+  ]
   const stream = { getTracks: () => tracks } as unknown as MediaStream
   const getUserMedia = vi.fn(async () => stream)
   const addModule = vi.fn(async () => undefined)
@@ -70,6 +77,43 @@ function createHarness(deviceId: string | null = null) {
 }
 
 describe('InterpretationCapture', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('reports a microphone that stops delivering without ending, and since when', async () => {
+    vi.useFakeTimers()
+    const h = createHarness('usb-1')
+    const stats = { deliveredFrames: 0 }
+    h.tracks[0].stats = stats
+    await h.capture.start()
+    for (let second = 1; second <= 10; second++) {
+      stats.deliveredFrames += 48_000
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    expect(h.events).toEqual([{ type: 'opened', device: 'Built-in Mic', deviceId: 'usb-1' }])
+
+    await vi.advanceTimersByTimeAsync(2_900)
+    expect(h.events).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(h.events.at(-1)).toEqual({ type: 'unavailable', quietMs: 3_000 })
+    expect(h.tracks[0].stop).toHaveBeenCalledOnce()
+  })
+
+  it('sends nothing before the device has delivered, because silence would pass for its return', async () => {
+    const h = createHarness('usb-1')
+    const stats = { deliveredFrames: 0 }
+    h.tracks[0].stats = stats
+    await h.capture.start()
+    const samples = new Float32Array(1_600)
+    h.port.onmessage?.({ data: { type: 'pcm', startFrame: 0, capturedAt: 5_000, samples } } as MessageEvent)
+    expect(h.port.postMessage).toHaveBeenCalledWith({ type: 'ack', frames: 1_600 })
+    expect(h.write).not.toHaveBeenCalled()
+
+    stats.deliveredFrames = 4_800
+    h.port.onmessage?.({ data: { type: 'pcm', startFrame: 1_600, capturedAt: 5_100, samples } } as MessageEvent)
+    await vi.waitFor(() => expect(h.write).toHaveBeenCalledWith({ startFrame: 1_600, capturedAt: 5_100, samples }))
+    await h.capture.close()
+  })
+
   it('requests raw mono audio without browser processing, reports opened, acks chunks, and closes when write returns false', async () => {
     const h = createHarness('usb-1')
     await h.capture.start()

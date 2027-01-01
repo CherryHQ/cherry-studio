@@ -7,6 +7,9 @@ import {
 import type { InterpretationCaptureEvent } from '@shared/ai/interpretation'
 
 const SAMPLE_RATE = 16_000
+const DELIVERY_CHECK_MS = 1_000
+/** An open microphone delivers many times a second, also in a silent room. */
+const QUIET_LIMIT_MS = 3_000
 
 interface WorkletMessage {
   readonly type: 'pcm'
@@ -41,6 +44,10 @@ export interface InterpretationCaptureDeps {
   readonly subscribeDevices?: (onChange: () => void) => () => void
 }
 
+/** Missing in TypeScript's types. The audio graph hides a track that stopped delivering: it goes on with silence. */
+const deliveredFrames = (track?: MediaStreamTrack) =>
+  (track as { readonly stats?: { readonly deliveredFrames?: number } } | undefined)?.stats?.deliveredFrames
+
 const sameDevice = (a: MicrophoneDevice | null, b: MicrophoneDevice | null) =>
   a?.deviceId === b?.deviceId && a?.label === b?.label
 
@@ -62,6 +69,7 @@ export class InterpretationCapture {
   private source?: Pick<MediaStreamAudioSourceNode, 'connect' | 'disconnect'>
   private node?: CaptureWorkletNode
   private unsubscribeDevices?: () => void
+  private deliveryCheck?: ReturnType<typeof setInterval>
   private currentDefault: MicrophoneDevice | null = null
   private sending: Promise<void> = Promise.resolve()
   private closed = false
@@ -150,6 +158,11 @@ export class InterpretationCapture {
       node.onprocessorerror = () => this.finishWith({ type: 'unavailable' })
       node.port.onmessage = ({ data }: MessageEvent<WorkletMessage>) => {
         if (this.closed || data.type !== 'pcm') return
+        // Silence from a device that has not delivered yet would pass for its return.
+        if (deliveredFrames(stream.getTracks()[0]) === 0) {
+          node.port.postMessage({ type: 'ack', frames: data.samples.length })
+          return
+        }
         this.sending = this.sending.then(async () => {
           if (this.closed) return
           try {
@@ -180,6 +193,7 @@ export class InterpretationCapture {
       // The system's own entry `default` can be any device.
       const deviceId = this.deviceId ?? this.currentDefault?.deviceId
       this.onEvent({ type: 'opened', device, ...(deviceId && deviceId !== 'default' && { deviceId }) })
+      this.checkDelivery(stream.getTracks()[0])
     } catch (error) {
       if (this.closed) return
       const reason = microphoneErrorReason(error)
@@ -192,6 +206,7 @@ export class InterpretationCapture {
     this.closed = true
     this.unsubscribeDevices?.()
     this.unsubscribeDevices = undefined
+    clearInterval(this.deliveryCheck)
     if (this.stream) {
       this.stopTracks(this.stream)
       this.stream = undefined
@@ -210,6 +225,23 @@ export class InterpretationCapture {
     this.context = undefined
     this.closing = context ? context.close().catch(() => undefined) : Promise.resolve()
     return this.closing
+  }
+
+  /** A device can stop delivering without ending its track. */
+  private checkDelivery(track?: MediaStreamTrack): void {
+    let frames = deliveredFrames(track)
+    if (frames === undefined) return
+    let deliveredAt = performance.now()
+    this.deliveryCheck = setInterval(() => {
+      const now = performance.now()
+      const delivered = deliveredFrames(track)
+      if (delivered !== frames) {
+        frames = delivered
+        deliveredAt = now
+      } else if (now - deliveredAt >= QUIET_LIMIT_MS) {
+        this.finishWith({ type: 'unavailable', quietMs: Math.round(now - deliveredAt) })
+      }
+    }, DELIVERY_CHECK_MS)
   }
 
   private async handleDeviceChange(): Promise<void> {
