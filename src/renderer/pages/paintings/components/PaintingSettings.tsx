@@ -155,6 +155,7 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
             item.key === 'outputFormat' &&
             paintingParams.background === 'transparent' &&
             (item.type === 'select' || item.type === 'sizeChips') &&
+            Array.isArray(item.options) &&
             item.options.some((option) => option.value === 'png')
           ) {
             field = { ...item, options: item.options.filter((option) => option.value !== 'jpeg') }
