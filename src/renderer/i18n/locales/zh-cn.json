@@ -2682,6 +2682,7 @@
   "interpretation.caption.notice.gap_microphone_missing": "麦克风中断过，有 {{seconds}} 秒只有电脑声音的字幕。",
   "interpretation.caption.notice.gap_not_recognized": "有一段话没有识别出来，有 {{seconds}} 秒没有字幕。",
   "interpretation.caption.notice.gap_not_translated": "有 {{seconds}} 秒的话没有翻译。",
+  "interpretation.caption.notice.gap_other": "有 {{seconds}} 秒没有字幕。",
   "interpretation.caption.notice.gap_system_sound_missing": "电脑声音中断过，有 {{seconds}} 秒只有麦克风的字幕。",
   "interpretation.caption.notice.listening": "正在听，有人说话就会出现字幕。",
   "interpretation.caption.notice.no_signal": "没有声音，请检查麦克风是否静音。",

@@ -2682,6 +2682,7 @@
   "interpretation.caption.notice.gap_microphone_missing": "The microphone cut out. {{seconds}} s have captions of the computer only.",
   "interpretation.caption.notice.gap_not_recognized": "Some speech was not recognized. {{seconds}} s have no captions.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s of speech were not translated.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s have no captions.",
   "interpretation.caption.notice.gap_system_sound_missing": "The computer's sound cut out. {{seconds}} s have captions of the microphone only.",
   "interpretation.caption.notice.listening": "Listening. Captions appear when someone speaks.",
   "interpretation.caption.notice.no_signal": "No sound is coming in. Check whether the microphone is muted.",
