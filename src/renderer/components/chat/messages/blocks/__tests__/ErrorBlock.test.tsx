@@ -413,11 +413,11 @@ describe('ErrorBlock', () => {
       mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
       mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
       mocks.translations.set('HTTP 400', enUS['error.http.400'])
-      // An older saved stream error may have the HTTP label in its text but no structured status.
+      // Build the fixture through the production serializer rather than inventing a shape: it is the
+      // code that decides what status a stream error carries, so a hand-built error can agree with the
+      // renderer while disagreeing with the app.
       const error: SerializedError = {
-        name: null,
-        message: providerMessage,
-        stack: null,
+        ...serializeError(new Error(providerMessage)),
         streamStage: 'response-stream'
       }
 
