@@ -194,6 +194,11 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     renderWithSWR(<PluginSettingsDetail pluginId={pluginId} registry={new UiPluginRegistry()} />)
     expect(await screen.findByText(/Update pending.*1\.1\.0/)).toBeVisible()
     expect(screen.getByText(/Close plugin pages/)).toBeVisible()
+    expect(screen.queryByRole('switch', { name: 'Provide context to the agent' })).not.toBeInTheDocument()
+    const permissionsToggle = screen.getByRole('button', { name: /Requested host access/ })
+    expect(permissionsToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(permissionsToggle).toHaveTextContent('0/1')
+    await user.click(permissionsToggle)
     const access = screen.getByRole('switch', { name: 'Provide context to the agent' })
     expect(access).not.toBeChecked()
     await user.click(access)
@@ -207,6 +212,83 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(ipcApi.request).toHaveBeenCalledWith('plugin.official.retry_update', { pluginId, version: '1.1.0', base })
     await waitFor(() => expect(screen.queryByText(/Update pending/)).toBeNull())
     expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.official.preview_update', expect.anything())
+  })
+
+  it('places plugin preferences and tools ahead of collapsed host permissions at the bottom', async () => {
+    const user = userEvent.setup()
+    const pluginId = 'cherry.git'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Git',
+          schema: [
+            {
+              key: 'worktree.branchPrefix',
+              type: 'string',
+              sectionKey: 'Preferences',
+              labelKey: 'Branch Prefix',
+              defaultValue: 'cherry/'
+            }
+          ]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const item = {
+      id: pluginId,
+      version: '1.2.2',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'remote',
+      display: { displayName: 'Git', developerName: 'CherryHQ' },
+      skills: [{ id: 'git-review', name: 'Git Review', relativeDir: 'git-review' }],
+      mcpServers: [
+        {
+          key: 'mcp-git',
+          name: 'git',
+          type: 'stdio',
+          command: 'git-mcp',
+          sourceFile: 'mcp.json'
+        }
+      ],
+      official: {
+        digest: 'f'.repeat(128),
+        hostAccess: ['workspace.list', 'model.generate'],
+        denied: ['model.generate']
+      }
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.settings.get') return { generation: 1, values: { 'worktree.branchPrefix': 'cherry/' } }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+
+    const preferencesHeading = await screen.findByText('Preferences')
+    const skillsHeading = screen.getByText('Skills (1)')
+    const mcpHeading = screen.getByText('MCP Servers (1)')
+    const infoHeading = screen.getByText('Information')
+    const permissionsToggle = screen.getByRole('button', { name: /Requested host access/ })
+
+    expect(permissionsToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(permissionsToggle).toHaveTextContent('1/2')
+    expect(screen.queryByRole('switch', { name: 'List workspaces' })).not.toBeInTheDocument()
+
+    expect(preferencesHeading.compareDocumentPosition(skillsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(skillsHeading.compareDocumentPosition(mcpHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(mcpHeading.compareDocumentPosition(permissionsToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(permissionsToggle.compareDocumentPosition(infoHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await user.click(permissionsToggle)
+    expect(permissionsToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('switch', { name: 'List workspaces' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Send text to your default or quick model' })).not.toBeChecked()
   })
 
   it('keeps a pending update from another window when an older read of the same version finishes late', async () => {
@@ -251,6 +333,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await act(async () => stale.resolve(current))
     expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Restart now' }))
+    expect(ipcApi.request).toHaveBeenCalledWith('app.relaunch')
   })
 
   it('shows a disabled official plugin without loading its UI or resuming a bundled setup card', async () => {

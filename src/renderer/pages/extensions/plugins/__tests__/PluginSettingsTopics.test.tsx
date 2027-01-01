@@ -79,6 +79,8 @@ const withoutTopics = () => ({
 let state: { installState: string; runtimeState: string; generation: number; revision: number }
 let declaration: () => object | undefined
 let local: boolean
+let builtin: boolean
+let official: object
 let values: Record<string, unknown>
 let readTopics: () => Promise<Record<string, { label?: string; attention?: string }>>
 
@@ -125,6 +127,8 @@ beforeEach(async () => {
   state = { installState: 'installed-enabled', runtimeState: 'active', generation: 1, revision: 1 }
   declaration = withTopics
   local = false
+  builtin = false
+  official = { digest: 'a'.repeat(128), hostAccess: ['agent.list', 'workspace.list'], denied: [] }
   values = {}
   readTopics = async () => ({
     text: { label: values.translate ? 'With translations' : 'Original only' },
@@ -133,14 +137,12 @@ beforeEach(async () => {
   request.mockImplementation(async (route: string, input: { key: string; value: unknown }) => {
     const item = () => ({
       ...summary(),
-      builtin: false,
-      source: 'remote',
+      builtin,
+      source: builtin ? 'builtin' : 'remote',
       display: { displayName: 'Reader', developerName: 'Example', license: 'MIT' },
       skills: [],
       mcpServers: [],
-      official: local
-        ? undefined
-        : { digest: 'a'.repeat(128), hostAccess: ['agent.list', 'workspace.list'], denied: [] }
+      official: local || builtin ? undefined : official
     })
     switch (route) {
       case 'plugin.list':
@@ -174,7 +176,7 @@ afterEach(() => {
 })
 
 describe('the first page', () => {
-  it("shows the plugin's own content and its topics, and leaves permissions and updates to their own page", async () => {
+  it("shows updates, the plugin's own content and its topics, and leaves permissions to their own page", async () => {
     await report()
     openAt(page)
     await heading('Reader')
@@ -183,6 +185,7 @@ describe('the first page', () => {
     expect(screen.getByRole('switch', { name: 'Reader' })).toBeChecked()
 
     const order = [
+      screen.getByRole('button', { name: 'Check for updates' }),
       await screen.findByText('Ready to read'),
       screen.getByText('Language'),
       screen.getByRole('button', { name: 'Text' }),
@@ -195,9 +198,32 @@ describe('the first page', () => {
     expect(screen.getByRole('button', { name: 'Permissions' })).toHaveAccessibleDescription('All 2 allowed')
 
     expect(screen.queryByText('Show translations')).toBeNull()
-    expect(screen.queryByRole('switch', { name: 'List agents' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Requested host access/ })).toBeNull()
     expect(menu().getByRole('button', { name: /^Plugins/ })).toBeVisible()
+  })
+
+  it('says above its topics that an update is pending, and on the Permissions row what is denied', async () => {
+    official = { ...official, denied: ['agent.list'], pending: { version: '1.3.0', timing: 'busy' } }
+    const user = userEvent.setup()
+    await report()
+    openAt(page)
+    const pending = await screen.findByText(/Update pending.*1\.3\.0/)
+    const permissions = await screen.findByRole('button', { name: 'Permissions' })
+    expect(pending.compareDocumentPosition(permissions)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(permissions).toHaveAccessibleDescription('1 not allowed')
+
+    await user.click(permissions)
+    await heading('Permissions')
+    expect(screen.queryByText(/Update pending/)).toBeNull()
+  })
+
+  it('offers no update check for a plugin that updates with Cherry Studio', async () => {
+    builtin = true
+    await report()
+    openAt(page)
+    await screen.findByRole('button', { name: 'Permissions' })
+    expect(screen.getByText('Built-in')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
   })
 
   it('explains by hover, focus and click why a topic needs attention, without opening it', async () => {
@@ -377,18 +403,20 @@ describe('a topic page', () => {
     await report({ installState: 'installed-disabled', runtimeState: 'dormant' })
     await heading('Reader')
     expect(address()).toBe(page)
-    expect(screen.getByRole('switch', { name: 'List agents' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Permissions' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Requested host access/ }))
+    expect(await screen.findByRole('switch', { name: 'List agents' })).toBeVisible()
   })
 })
 
 describe('the Permissions page', () => {
-  it('shows permissions, updates and package details, and stays open while the plugin restarts', async () => {
+  it('shows permissions and package details, and stays open while the plugin restarts', async () => {
     await report()
     const { address } = openAt(`${page}/permissions`)
     await heading('Permissions')
     const access = await screen.findByRole('switch', { name: 'List agents' })
-    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
     expect(screen.getByText('MIT')).toBeVisible()
     expect(screen.queryByText('Language')).toBeNull()
     expect(menu().getByRole('button', { name: 'Permissions' })).toHaveAttribute('aria-current', 'page')
