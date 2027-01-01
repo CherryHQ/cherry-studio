@@ -1306,9 +1306,9 @@ class ModelService {
    * by a different provider even if it passes a `UniqueModelId` that mentions
    * one. Pins for removed models are purged in the same transaction.
    */
-  reconcileForProvider(providerId: string, payload: { toAdd: CreateModelInput[]; toRemove: string[] }): Model[] {
+  reconcileForProvider(providerId: string, payload: ProviderModelReconcilePayload): Model[] {
     providerService.assertAvailable(providerId)
-    if (payload.toAdd.length === 0 && payload.toRemove.length === 0) {
+    if (payload.toAdd.length === 0 && payload.toRemove.length === 0 && !payload.ollamaVisionIds?.length) {
       return this.list({ providerId })
     }
 
@@ -1316,7 +1316,7 @@ class ModelService {
     const removalFilter = this.filterReconcileRemovals(providerId, payload.toRemove, db)
     const toRemove = removalFilter.toRemove
     const result = this.applyProviderModelReconcile(providerId, {
-      toAdd: payload.toAdd,
+      ...payload,
       toRemove
     })
     const actuallyDeleted = result.deletedIds.length
