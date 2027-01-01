@@ -15,6 +15,7 @@ import { agentDeniedToolTargets } from '../scenarios/agentDeniedToolTargets'
 import { agentFileCopyToClipboard } from '../scenarios/agentFileCopyToClipboard'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
+import { agentKnowledgeWriteDestinations } from '../scenarios/agentKnowledgeWriteDestinations'
 import { agentMemoryEditor } from '../scenarios/agentMemoryEditor'
 import { agentMemoryRecall } from '../scenarios/agentMemoryRecall'
 async function ensureAgentModel(
@@ -274,4 +275,9 @@ test(...caseDefinition('MP-219'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-222'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await scheduledTaskBoundConversation(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-233'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(12 * 60_000)
+  await agentKnowledgeWriteDestinations(app, page, testInfo)
 })

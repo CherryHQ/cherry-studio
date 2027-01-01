@@ -1259,6 +1259,46 @@ export const REGRESSION_CASES = [
     tasks: ['assistants', 'daily-1231', 'daily-20261231'],
     phase: 'assistants',
     capabilities: []
+  },
+  {
+    id: 'MP-233',
+    title:
+      'Agent tool-approval card for a knowledge-base write (kb_manage add) lists the Knowledge base destinations per item: the knowledge base root without a folder, the folder title for a folder of the base, and readable warnings for a deleted folder or a folder of another knowledge base; Deny reports the rejection and writes nothing, Allow writes under the listed folder',
+    tasks: ['agents', 'daily-0101', 'daily-20270101'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-234',
+    title:
+      'Skills install dialog explains a source without skills in its header, directs MCP-only packages to Plugins and keeps the review header for packages with a skill',
+    tasks: ['mcp-skills', 'daily-0101', 'daily-20270101'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-236',
+    title:
+      'Dragging a Notes folder over itself or its own descendants shows no drop indicator on those rows and rejects the drop with a warning toast that leaves the folder tree unchanged, while a drop onto another folder still moves it',
+    tasks: ['notes', 'daily-0101', 'daily-20270101'],
+    phase: 'notes',
+    capabilities: []
+  },
+  {
+    id: 'MP-237',
+    title:
+      'Removing an MCP server from its detail page while its activation is still connecting shows the deletion toast and returns to the server list without the Start failed dialog, while the same startup failure without a removal still opens it',
+    tasks: ['mcp-skills', 'daily-0101', 'daily-20270101'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-238',
+    title:
+      'API Key Management drawer masks saved provider keys and starts every new or edited key as a password field that only its Show key / Hide key tooltip button reveals, without changing the value or saving until Save',
+    tasks: ['settings', 'daily-0101', 'daily-20270101'],
+    phase: 'settings',
+    capabilities: []
   }
 ] as const
 
