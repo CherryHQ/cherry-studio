@@ -3,7 +3,6 @@ import { isEqual } from 'es-toolkit/compat'
 import { loggerService } from '@logger'
 import type {
   FileProcessorId,
-  FileProcessorOptionEdit,
   PreferenceUpdateOptions,
   UnifiedPreferenceKeyType,
   UnifiedPreferenceMultipleResultType,
@@ -244,10 +243,6 @@ export class PreferenceService {
       logger.error(`Pessimistic update failed for ${key}`)
       throw error
     }
-  }
-
-  public async editFileProcessorOption(processorId: FileProcessorId, edit: FileProcessorOptionEdit): Promise<void> {
-    await window.api.preference.editFileProcessorOption(processorId, edit)
   }
 
   public async resetFileProcessorOptions(processorId: FileProcessorId): Promise<void> {
