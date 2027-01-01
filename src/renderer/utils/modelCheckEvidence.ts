@@ -1,3 +1,5 @@
+import { isSensitiveKey } from '@shared/utils/redaction'
+
 /**
  * Durable model-check evidence (#18967, Spec #25690).
  *
