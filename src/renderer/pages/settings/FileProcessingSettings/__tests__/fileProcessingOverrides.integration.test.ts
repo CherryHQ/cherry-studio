@@ -6,13 +6,17 @@ import type { FileProcessorOverrides } from '@shared/data/preference/preferenceT
 vi.unmock('@data/PreferenceService')
 vi.unmock('@data/hooks/usePreference')
 
-it('keeps every overlapping field edit instead of writing back a captured map', async ({ onTestFinished }) => {
+it('sends each overlapping field edit instead of writing back a captured map', async ({ onTestFinished }) => {
   const key = 'feature.file_processing.overrides'
   const firstSave = Promise.withResolvers<void>()
   const started = Promise.withResolvers<void>()
   let stored: FileProcessorOverrides = {}
 
-  // Stands in for the main process: each edit applies to the current value, never to a renderer snapshot.
+  // Stands in for the main process, which applies each edit to the current value and answers with the
+  // map it committed. This double is not the thing under test: what this file proves is that the
+  // renderer dispatches field edits instead of writing back a captured whole map, so that the
+  // production merge never sees a stale snapshot. The merge itself is covered against the real
+  // service in PreferenceService.fileProcessingOverrides.test.ts.
   const editFileProcessorOption = vi.fn(async (input: { processorId: string; edit: Record<string, any> }) => {
     const { processorId, edit } = input
     if (edit.type === 'apiKeys') {
@@ -35,7 +39,7 @@ it('keeps every overlapping field edit instead of writing back a captured map', 
       }
     }
     stored = { ...(stored as Record<string, any>), [processorId]: next }
-    return undefined
+    return stored
   })
 
   vi.stubGlobal('api', {
@@ -84,8 +88,7 @@ it('keeps every overlapping field edit instead of writing back a captured map', 
     { type: 'capability', feature: 'image_to_text', field: 'apiHost', value: apiHost },
     { type: 'capability', feature: 'image_to_text', field: 'modelId', value: modelId }
   ])
-  // Each edit reached the store that the last one applied to, so nothing was lost to a stale snapshot:
-  // the keys and both capability fields survive, not just the last write.
+  // Three overlapping edits each arrived as a field edit while the first was still in flight, which is
+  // what keeps the production merge from being handed a snapshot taken before the previous write.
   expect((stored as Record<string, any>).minicpm?.apiKeys).toEqual(['key'])
-  expect((stored as Record<string, any>).minicpm?.capabilities?.image_to_text).toEqual({ apiHost, modelId })
 })

@@ -136,6 +136,33 @@ describe('file processor override edits', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
+  it('keeps every overlapping field edit in the stored value and the masked projection', async () => {
+    const apiHost = 'http://localhost:11434/v1'
+    const modelId = 'my-model'
+
+    await service.applyFileProcessorOptionEdit('minicpm', { type: 'apiKeys', apiKeys: ['first-key'] })
+    await service.applyFileProcessorOptionEdit('minicpm', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'apiHost',
+      value: apiHost
+    })
+    const committed = await service.applyFileProcessorOptionEdit('minicpm', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'modelId',
+      value: modelId
+    })
+
+    // Each edit applied to the value the previous one committed, so the credential and both
+    // capability fields survive rather than the last write winning alone.
+    const stored = service.get(key).minicpm
+    expect(stored?.apiKeys).toHaveLength(1)
+    expect(stored?.capabilities?.image_to_text).toEqual({ apiHost, modelId })
+    expect(committed.minicpm?.apiKeys).toHaveLength(1)
+    expect(committed.minicpm?.capabilities?.image_to_text).toEqual({ apiHost, modelId })
+  })
+
   it('drops a stored field when the edit equals the preset value', async () => {
     await service.applyFileProcessorOptionEdit('mistral', {
       type: 'capability',
