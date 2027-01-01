@@ -12,7 +12,7 @@ import { valid as semverValid } from 'semver'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isWin } from '@main/core/platform'
+import { isMac, isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
 import {
@@ -1617,14 +1617,20 @@ export class BinaryManager extends BaseService {
     return runtimeBin
   }
 
-  private async installPipxTool(args: string[], pythonPath: string, includePrerelease: boolean): Promise<void> {
+  private async installPipxTool(
+    args: string[],
+    pythonPath: string,
+    includePrerelease: boolean,
+    noBuild = false
+  ): Promise<void> {
     // mise's pipx backend shells out to uv, which honours UV_PYTHON — so mise
     // never needs a Python of its own, and none is passed to `mise use`.
-    const pythonEnv = {
+    const pythonEnv: Record<string, string> = {
       UV_PYTHON: pythonPath,
       UV_PYTHON_DOWNLOADS: 'never',
       UV_HTTP_TIMEOUT: '30',
-      UV_HTTP_RETRIES: '2'
+      UV_HTTP_RETRIES: '2',
+      ...(noBuild ? { UV_NO_BUILD: '1' } : {})
     }
     // Every attempt runs against the snapshot the decision came from: an index
     // the user chose is used as-is, since retrying elsewhere would silently pull
@@ -1650,7 +1656,8 @@ export class BinaryManager extends BaseService {
 
   private async enforcePipDependencies(
     definition: InstallableToolDefinition,
-    dependencies: readonly string[]
+    dependencies: readonly string[],
+    noBuild = false
   ): Promise<void> {
     const { stdout } = await this.runMise(['ls', '--json', definition.tool])
     const entries = this.parseMiseEntries(stdout)
@@ -1659,14 +1666,19 @@ export class BinaryManager extends BaseService {
 
     const snapshot = await this.getIsolatedEnv()
     if (!snapshot.usesDefaultChinaPipIndex) {
-      await installToolDependencies({ installPath, dependencies, env: snapshot.env })
+      await installToolDependencies({ installPath, dependencies, env: snapshot.env, noBuild })
       return
     }
 
     const failures: string[] = []
     for (const index of [...CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX]) {
       try {
-        await installToolDependencies({ installPath, dependencies, env: { ...snapshot.env, ...pipIndexEnv(index) } })
+        await installToolDependencies({
+          installPath,
+          dependencies,
+          env: { ...snapshot.env, ...pipIndexEnv(index) },
+          noBuild
+        })
         return
       } catch (error) {
         failures.push(`${new URL(index).host}: ${this.errorMessage(error)}`)
@@ -1766,10 +1778,17 @@ export class BinaryManager extends BaseService {
     ]
 
     if (pythonPath) {
-      await this.installPipxTool(useArgs, pythonPath, includePrerelease)
+      /**
+       * @quirk darwin-x64-babeldoc-no-build: Disallow sdist builds when installing BabelDOC on Intel macOS
+       * @why Latest cryptography (49+) and pymupdf (2+) dropped macOS x86_64 wheels; uv falls back to source builds that fail without OpenSSL/compilers
+       * @revisit Remove once Intel macOS support or BabelDOC's x86_64 dependency wheel compatibility is retired/resolved upstream
+       */
+      const noBuild =
+        isMac && process.arch === 'x64' && normalizeToolIdentity(definition.tool) === 'pipx:babeldoc-stream'
+      await this.installPipxTool(useArgs, pythonPath, includePrerelease, noBuild)
       await this.releaseMisePythonSelection()
       if (definition.pipDependencies?.length) {
-        await this.enforcePipDependencies(definition, definition.pipDependencies)
+        await this.enforcePipDependencies(definition, definition.pipDependencies, noBuild)
       }
     } else {
       await this.runMise(useArgs, {
