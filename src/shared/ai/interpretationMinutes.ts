@@ -110,6 +110,21 @@ export interface MinutesReceiver {
   readonly confirmed: boolean
 }
 
+/** Minutes as they were written at one time. */
+export interface MinutesVersion {
+  readonly minutes: InterpretationMinutes
+  readonly options: MinutesOptions
+  readonly writer: Pick<MinutesReceiver, 'modelName' | 'serviceName' | 'place'>
+  readonly writtenAt: number
+}
+
+/** The minutes of one session. */
+export interface SessionMinutes {
+  readonly current: MinutesVersion
+  /** What `current` took the place of. */
+  readonly previous?: MinutesVersion
+}
+
 /** Why a run did not begin. Nothing was sent. */
 export type MinutesRefusalReason =
   | 'busy'
@@ -124,6 +139,7 @@ export type MinutesRefusalReason =
   | 'transcript_empty'
   | 'transcript_not_found'
   | 'transcript_short'
+  | 'transcript_unreadable'
 
 interface MinutesRunIdentity {
   readonly sessionId: string
@@ -131,11 +147,14 @@ interface MinutesRunIdentity {
   readonly receiver: MinutesReceiver
 }
 
-/** The last run. `minutes` of one that failed or was cancelled hold the parts that were finished before. */
+/**
+ * The last run. What it wrote belongs to the session once it is done. `minutes` of one that failed or was cancelled
+ * hold the parts that were finished before.
+ */
 export type MinutesRunState =
   | { readonly phase: 'idle' }
   | (MinutesRunIdentity & { readonly phase: 'writing' | 'merging'; readonly part: number; readonly parts: number })
-  | (MinutesRunIdentity & { readonly phase: 'done'; readonly minutes: InterpretationMinutes })
+  | (MinutesRunIdentity & { readonly phase: 'done' })
   | (MinutesRunIdentity & {
       readonly phase: 'failed'
       readonly reason: MinutesErrorReason

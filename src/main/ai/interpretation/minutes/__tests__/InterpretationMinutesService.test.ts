@@ -1,5 +1,7 @@
 import '@data/services/ProviderRegistryService'
-import { resolve } from 'node:path'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path, { resolve } from 'node:path'
 import { inspect } from 'node:util'
 
 import { setupTestDatabase } from '@test-helpers/db'
@@ -14,11 +16,14 @@ import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
+import { atomicWriteFile } from '@main/utils/file'
+import type * as FileUtils from '@main/utils/file'
 import type { MinutesErrorReason, MinutesOptions, MinutesRunState } from '@shared/ai/interpretationMinutes'
 import { ENDPOINT_TYPE, type UniqueModelId } from '@shared/data/types/model'
 
 import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
+import { InterpretationTranscriptService } from '../../transcripts/InterpretationTranscriptService'
 import { InterpretationMinutesService, type StartMinutes } from '../InterpretationMinutesService'
 import { RETRY_PAUSES_MS } from '../minutesModel'
 import { museumMeeting, type SampleMeeting, workshopMeeting } from './sampleMeetings'
@@ -29,6 +34,10 @@ vi.mock('@main/ai/utils/customFetch', async (importOriginal) => ({
   ...(await importOriginal<typeof CustomFetchModule>()),
   customFetch: transport
 }))
+vi.mock('@main/utils/file', async (importOriginal) => {
+  const original = await importOriginal<typeof FileUtils>()
+  return { ...original, atomicWriteFile: vi.fn(original.atomicWriteFile) }
+})
 vi.mock('@main/services/mainWindowNavigation', () => ({ openRouteInMainWindow: vi.fn() }))
 
 const SERVICE = 'https://a.test/v1'
@@ -79,7 +88,9 @@ const disconnect = (code: string) => () => {
 
 describe('InterpretationMinutesService', () => {
   const dbh = setupTestDatabase()
+  let root: string
   let sessions: InterpretationSessionService
+  let transcripts: InterpretationTranscriptService
   let service: InterpretationMinutesService
   let engine: ManualEngine
   let states: MinutesRunState[]
@@ -114,13 +125,15 @@ describe('InterpretationMinutesService', () => {
     return state.sessionId
   }
 
-  const start = (sessionId: string, input: Partial<StartMinutes> = {}) =>
+  const start = async (sessionId: string, input: Partial<StartMinutes> = {}) =>
     service.start({ sessionId, options, receiverId: service.getReceiver().id, confirm: true, ...input })
   const ended = async () => {
     await vi.waitFor(() => expect(['done', 'failed', 'cancelled']).toContain(service.getState().phase), {
       timeout: 20_000
     })
-    return service.getState() as Extract<MinutesRunState, { phase: 'done' | 'failed' | 'cancelled' }>
+    const state = service.getState() as Extract<MinutesRunState, { phase: 'done' | 'failed' | 'cancelled' }>
+    if (state.phase !== 'done') return state
+    return { ...state, minutes: (await service.readMinutes(state.sessionId))?.current.minutes }
   }
   /** Lets the pauses between two tries pass. The answers in between are real. */
   const endedAfterPauses = async () => {
@@ -139,11 +152,11 @@ describe('InterpretationMinutesService', () => {
     BaseService.resetInstances()
     MockMainPreferenceServiceUtils.resetMocks()
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
-    vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
-      key === 'feature.provider_registry.data'
-        ? resolve('packages/provider-registry/data', filename ?? '')
-        : getPath(key, filename)
-    )
+    root = path.join(mkdtempSync(path.join(tmpdir(), 'interpretation-minutes-')), 'transcripts')
+    vi.spyOn(application, 'getPath').mockImplementation((key, filename = '') => {
+      if (key === 'feature.provider_registry.data') return resolve('packages/provider-registry/data', filename)
+      return key === 'feature.interpretation.transcripts' ? path.join(root, filename) : getPath(key, filename)
+    })
     dbh.db
       .insert(userProviderTable)
       .values(
@@ -176,29 +189,55 @@ describe('InterpretationMinutesService', () => {
     installRuntime({
       VoiceSessionService: () => ({ reserveAudio: async () => ({ dispose: vi.fn() }) }),
       AiService: () => ai,
-      InterpretationSessionService: () => sessions
+      InterpretationSessionService: () => sessions,
+      InterpretationTranscriptService: () => transcripts
+    })
+    const listeners = new Set<(value: unknown) => void>()
+    const cache = application.get('CacheService')
+    vi.spyOn(cache, 'setShared').mockImplementation((_, value) => listeners.forEach((listener) => listener(value)))
+    vi.spyOn(cache, 'subscribeSharedChange').mockImplementation((_, listener) => {
+      listeners.add(listener as (value: unknown) => void)
+      return () => listeners.delete(listener as (value: unknown) => void)
     })
     const ai = new (AiService as unknown as new () => AiService)()
-    sessions = new InterpretationSessionService()
-    await sessions._doInit()
-    engine = new ManualEngine('engine')
-    sessions.registerEngine(engine)
-    service = new InterpretationMinutesService()
-    await service._doInit()
-    service.onStateChanged((state) => states.push(state))
+    await launch()
     prefer('chat.default_model_id', WRITER)
     serve(sample)
   })
 
   afterEach(async () => {
-    await service._doStop()
-    await sessions._doStop()
+    await quit()
+    rmSync(path.dirname(root), { recursive: true, force: true })
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
+  /** Begins with empty memory, as after starting the application. */
+  async function launch() {
+    BaseService.resetInstances()
+    sessions = new InterpretationSessionService()
+    transcripts = new InterpretationTranscriptService()
+    service = new InterpretationMinutesService()
+    for (const each of [sessions, transcripts, service]) await each._doInit()
+    engine = new ManualEngine('engine')
+    sessions.registerEngine(engine)
+    service.onStateChanged((state) => states.push(state))
+  }
+
+  /** In the order in which the application stops them. */
+  async function quit() {
+    for (const each of [service, transcripts, sessions]) await each._doStop()
+  }
+
+  const agreeToKeep = (keep: 'on' | 'off') =>
+    MockMainPreferenceServiceUtils.simulateExternalPreferenceChange('feature.interpretation.transcript.keep', keep)
+  const filesOf = (sessionId: string) => {
+    const directory = path.join(root, sessionId)
+    return existsSync(directory) ? readdirSync(directory).toSorted() : []
+  }
+
   it('writes the minutes of a session with the model that the person was shown', async () => {
-    start(await hold(sample))
+    await start(await hold(sample))
     const state = await ended()
     expect(state).toMatchObject({ phase: 'done', options, receiver: { modelName: 'writer', serviceName: 'Service A' } })
     for (const section of ['decisions', 'tasks', 'questions'] as const) {
@@ -250,7 +289,7 @@ describe('InterpretationMinutesService', () => {
       prefer('chat.default_model_id', null)
       choose(model)
       expect(() => service.getReceiver()).toThrow(refusal(reason))
-      expect(() => start(sessionId, { receiverId })).toThrow(refusal(reason))
+      await expect(start(sessionId, { receiverId })).rejects.toThrow(refusal(reason))
       expect(transport).not.toHaveBeenCalled()
     })
   })
@@ -258,25 +297,25 @@ describe('InterpretationMinutesService', () => {
   describe('consent', () => {
     it('sends nothing to a service before somebody confirmed it, and asks once for each', async () => {
       const sessionId = await hold(sample)
-      expect(() => start(sessionId, { confirm: false })).toThrow(refusal('receiver_unconfirmed'))
+      await expect(start(sessionId, { confirm: false })).rejects.toThrow(refusal('receiver_unconfirmed'))
       expect(transport).not.toHaveBeenCalled()
 
-      start(sessionId)
+      await start(sessionId)
       await ended()
       expect(saved('feature.interpretation.minutes.confirmed_receivers')).toEqual([`service-a@${SERVICE}`])
       prefer('feature.interpretation.minutes.model_id', 'service-a::other')
-      start(sessionId, { confirm: false })
+      await start(sessionId, { confirm: false })
       expect((await ended()).phase).toBe('done')
     })
 
     it('asks again when the address of the service has changed', async () => {
       const sessionId = await hold(sample)
-      start(sessionId)
+      await start(sessionId)
       await ended()
       providerService.update('service-a', {
         endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://elsewhere.test/v1' } }
       })
-      expect(() => start(sessionId, { confirm: false })).toThrow(refusal('receiver_unconfirmed'))
+      await expect(start(sessionId, { confirm: false })).rejects.toThrow(refusal('receiver_unconfirmed'))
       expect(transport).toHaveBeenCalledOnce()
     })
 
@@ -294,7 +333,7 @@ describe('InterpretationMinutesService', () => {
       const sessionId = await hold(sample)
       const receiverId = service.getReceiver().id
       change()
-      expect(() => start(sessionId, { receiverId })).toThrow(refusal('receiver_changed'))
+      await expect(start(sessionId, { receiverId })).rejects.toThrow(refusal('receiver_changed'))
       expect(transport).not.toHaveBeenCalled()
       expect(saved('feature.interpretation.minutes.confirmed_receivers')).toEqual([])
     })
@@ -305,7 +344,7 @@ describe('InterpretationMinutesService', () => {
           [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://me:secret@a.test/v1?key=secret' }
         }
       })
-      start(await hold(sample))
+      await start(await hold(sample))
       expect(JSON.stringify(saved('feature.interpretation.minutes.confirmed_receivers'))).not.toContain('secret')
       expect(JSON.stringify(service.getReceiver())).not.toContain('secret')
       service.cancel()
@@ -328,21 +367,21 @@ describe('InterpretationMinutesService', () => {
       ['transcript_short', ['Hello.', 'Hello.', 'Bye.']]
     ])('refuses a session as %s', async (reason, texts) => {
       const sessionId = await hold(said(...texts))
-      expect(() => start(sessionId)).toThrow(refusal(reason))
+      await expect(start(sessionId)).rejects.toThrow(refusal(reason))
       expect(transport).not.toHaveBeenCalled()
     })
 
     it('writes the minutes of a very short session if somebody wants them anyway', async () => {
       const meeting = said('Hello.', 'We meet at the door.')
       serve(meeting, () => reply(lines({ section: 'summary', text: 'They meet at the door', sources: [2] })))
-      start(await hold(meeting), { allowShort: true })
+      await start(await hold(meeting), { allowShort: true })
       expect((await ended()).phase).toBe('done')
     })
 
     it('refuses a session that is still active, or that it does not know', async () => {
       const sessionId = await hold(sample, { end: false })
-      expect(() => start(sessionId)).toThrow(refusal('session_active'))
-      expect(() => start('another')).toThrow(refusal('transcript_not_found'))
+      await expect(start(sessionId)).rejects.toThrow(refusal('session_active'))
+      await expect(start('another')).rejects.toThrow(refusal('transcript_not_found'))
       expect(transport).not.toHaveBeenCalled()
     })
   })
@@ -358,7 +397,7 @@ describe('InterpretationMinutesService', () => {
       prefer('chat.retry.enabled', true)
       prefer('chat.retry.fallback_model_ids', [BACKUP])
       serve(sample, answer)
-      start(await hold(sample))
+      await start(await hold(sample))
       expect(await ended()).toMatchObject({ phase: 'failed', reason })
       expect(requests.map(({ url }) => url)).toEqual([`${SERVICE}/chat/completions`])
     })
@@ -373,12 +412,12 @@ describe('InterpretationMinutesService', () => {
       const sessionId = await hold(sample)
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       serve(sample, () => (requests.length < 3 ? answer() : undefined))
-      start(sessionId)
+      await start(sessionId)
       expect((await endedAfterPauses()).phase).toBe('done')
       expect(requests).toHaveLength(3)
 
       serve(sample, answer)
-      start(sessionId)
+      await start(sessionId)
       expect(await endedAfterPauses()).toMatchObject({ phase: 'failed', reason })
       expect(requests).toHaveLength(3 + 1 + RETRY_PAUSES_MS.length)
       expect(new Set(requests.map(({ url }) => url))).toEqual(new Set([`${SERVICE}/chat/completions`]))
@@ -390,14 +429,14 @@ describe('InterpretationMinutesService', () => {
           ? refuse(400, "This model's maximum context length is 4096 tokens", 'context_length_exceeded')()
           : undefined
       )
-      start(await hold(sample))
+      await start(await hold(sample))
       expect((await ended()).phase).toBe('done')
       expect(requests.map(({ kind }) => kind)).toEqual(['part', 'part', 'part', 'merge'])
     })
 
     it('asks once more after an empty answer, and then names the wrong format', async () => {
       serve(sample, () => reply(''))
-      start(await hold(sample))
+      await start(await hold(sample))
       expect(await ended()).toMatchObject({ phase: 'failed', reason: 'answer_invalid' })
       expect(requests).toHaveLength(2)
     })
@@ -414,7 +453,7 @@ describe('InterpretationMinutesService', () => {
 
     it('names the part that is written, and then only sends what is missing', async () => {
       failFrom(3, refuse(402, 'Insufficient balance'))
-      start(await hold(long))
+      await start(await hold(long))
       const failed = await ended()
       expect(failed).toMatchObject({
         phase: 'failed',
@@ -438,7 +477,7 @@ describe('InterpretationMinutesService', () => {
     it('writes everything again when another model continues', async () => {
       failFrom(2, refuse(402, 'Insufficient balance'))
       const sessionId = await hold(long)
-      start(sessionId)
+      await start(sessionId)
       await ended()
       requests.length = 0
       serve(long)
@@ -458,7 +497,7 @@ describe('InterpretationMinutesService', () => {
         // Never answers, like a service that hangs.
         return new Promise<Response>(() => signal?.addEventListener('abort', aborted))
       })
-      start(await hold(long))
+      await start(await hold(long))
       await vi.waitFor(() => expect(requests).toHaveLength(2))
       service.cancel()
       const state = await ended()
@@ -470,7 +509,7 @@ describe('InterpretationMinutesService', () => {
 
     it('can be cancelled during the pause before another try', async () => {
       failFrom(1, refuse(503, 'Service unavailable'))
-      start(await hold(long))
+      await start(await hold(long))
       await vi.waitFor(() => expect(requests).toHaveLength(1))
       service.cancel()
       expect((await ended()).phase).toBe('cancelled')
@@ -479,8 +518,8 @@ describe('InterpretationMinutesService', () => {
 
     it('refuses a second run while one is active, and a retry after a success', async () => {
       const sessionId = await hold(long)
-      start(sessionId)
-      expect(() => start(sessionId)).toThrow(refusal('busy'))
+      await start(sessionId)
+      await expect(start(sessionId)).rejects.toThrow(refusal('busy'))
       expect(() => service.retry({ receiverId: service.getReceiver().id })).toThrow(refusal('busy'))
       expect((await ended()).phase).toBe('done')
       expect(() => service.retry({ receiverId: service.getReceiver().id })).toThrow(refusal('invalid_request'))
@@ -493,7 +532,7 @@ describe('InterpretationMinutesService', () => {
       const aborted = vi.fn()
       serve(sample, (_, signal) => new Promise<Response>(() => signal?.addEventListener('abort', aborted)))
       const sessionId = await hold(sample)
-      start(sessionId)
+      await start(sessionId)
       await vi.waitFor(() => expect(requests).toHaveLength(1))
       return { sessionId, aborted }
     }
@@ -515,16 +554,184 @@ describe('InterpretationMinutesService', () => {
 
     it('deletes finished minutes together with the text', async () => {
       const sessionId = await hold(sample)
-      start(sessionId)
+      await start(sessionId)
       await ended()
       sessions.clearTranscript(sessionId)
-      expect(states.at(-1)).toEqual({ phase: 'idle' })
+      await vi.waitFor(() => expect(states.at(-1)).toEqual({ phase: 'idle' }))
+      expect(await service.readMinutes(sessionId)).toBeUndefined()
       expect(() => service.retry({ receiverId: service.getReceiver().id })).toThrow(refusal('invalid_request'))
     })
 
-    it('refuses a run while the plugin is switched off', () => {
+    it('refuses a run while the plugin is switched off', async () => {
       switchPlugin(false)
-      expect(() => start('any')).toThrow(refusal('plugin_disabled'))
+      await expect(start('any')).rejects.toThrow(refusal('plugin_disabled'))
+    })
+  })
+
+  describe('a kept transcript', () => {
+    beforeEach(() => agreeToKeep('on'))
+
+    const restart = async () => {
+      await quit()
+      await launch()
+    }
+    /** The transcript of a session from before the last start, with minutes. */
+    async function heldBefore() {
+      const sessionId = await hold(sample)
+      await restart()
+      await start(sessionId)
+      const { minutes } = await ended()
+      return { sessionId, minutes }
+    }
+    const neverAnswers = () => {
+      const aborted = vi.fn()
+      serve(sample, (_, signal) => new Promise<Response>(() => signal?.addEventListener('abort', aborted)))
+      return aborted
+    }
+
+    it('becomes minutes after a restart, and they are still there after another one', async () => {
+      const { sessionId, minutes } = await heldBefore()
+      expect(pointsOf(minutes, 'tasks')).toHaveLength(
+        sample.planted.filter(({ section }) => section === 'tasks').length
+      )
+      expect(filesOf(sessionId)).toEqual(['minutes.json', 'transcript.jsonl'])
+      if (process.platform !== 'win32')
+        expect(statSync(path.join(root, sessionId, 'minutes.json')).mode & 0o777).toBe(0o600)
+      await restart()
+      expect(await service.readMinutes(sessionId)).toEqual({
+        stored: true,
+        current: {
+          minutes,
+          options,
+          writer: { modelName: 'writer', serviceName: 'Service A', place: 'service' },
+          writtenAt: expect.any(Number)
+        }
+      })
+    })
+
+    it('keeps the minutes before, when they are written again', async () => {
+      const { sessionId, minutes } = await heldBefore()
+      await start(sessionId, { options: { ...options, without: ['tasks'] } })
+      await ended()
+      const kept = await service.readMinutes(sessionId)
+      expect(kept?.current.minutes.sections.map(({ section }) => section)).not.toContain('tasks')
+      expect(kept?.previous?.minutes).toEqual(minutes)
+      expect(kept?.previous).not.toHaveProperty('previous')
+    })
+
+    it.each<[string, (sessionId: string) => unknown]>([
+      ['it is deleted', (sessionId) => transcripts.delete(sessionId)],
+      ['all are deleted', () => transcripts.deleteAll()]
+    ])('stops the request and deletes the minutes when %s', async (_, remove) => {
+      const { sessionId } = await heldBefore()
+      const aborted = neverAnswers()
+      await start(sessionId)
+      await vi.waitFor(() => expect(requests).toHaveLength(2))
+      await remove(sessionId)
+      expect(aborted).toHaveBeenCalledOnce()
+      expect(service.getState()).toEqual({ phase: 'idle' })
+      expect(await service.readMinutes(sessionId)).toBeUndefined()
+      expect(filesOf(sessionId)).toEqual([])
+    })
+
+    it('goes on being written when the next session takes its place in memory', async () => {
+      let answer: (() => void) | undefined
+      serve(sample, () => new Promise((done) => (answer = () => done(undefined as unknown as Response))))
+      const sessionId = await hold(sample)
+      await start(sessionId)
+      await vi.waitFor(() => expect(answer).toBeDefined())
+      await hold(sample, { end: false })
+      await transcripts.list()
+      answer!()
+      expect(await ended()).toMatchObject({ phase: 'done', sessionId })
+      expect(filesOf(sessionId)).toContain('minutes.json')
+    })
+
+    it('stays with its minutes when the plugin is switched off, but the request stops', async () => {
+      const { sessionId, minutes } = await heldBefore()
+      const aborted = neverAnswers()
+      await start(sessionId)
+      await vi.waitFor(() => expect(requests).toHaveLength(2))
+      switchPlugin(false)
+      expect(aborted).toHaveBeenCalledOnce()
+      expect(service.getState()).toEqual({ phase: 'idle' })
+      expect((await service.readMinutes(sessionId))?.current.minutes).toEqual(minutes)
+    })
+
+    it('is read from the disk when the plugin was off in between', async () => {
+      const sessionId = await hold(sample)
+      switchPlugin(false)
+      switchPlugin(true)
+      await start(sessionId)
+      expect((await ended()).phase).toBe('done')
+    })
+
+    it('is written once when two runs are asked for while it is read', async () => {
+      const sessionId = await hold(sample)
+      await restart()
+      const [first, second] = await Promise.allSettled([start(sessionId), start(sessionId)])
+      expect(first.status).toBe('fulfilled')
+      expect(second).toMatchObject({ status: 'rejected', reason: { reason: 'busy' } })
+      await ended()
+      expect(requests).toHaveLength(1)
+    })
+
+    it('tells a transcript that is gone from one that cannot be read', async () => {
+      const sessionId = await hold(sample)
+      await restart()
+      writeFileSync(path.join(root, sessionId, 'transcript.jsonl'), 'damaged')
+      await expect(start(sessionId)).rejects.toThrow(refusal('transcript_unreadable'))
+      await transcripts.delete(sessionId)
+      await expect(start(sessionId)).rejects.toThrow(refusal('transcript_not_found'))
+      expect(transport).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['is damaged', '{"format":1,"current":{"minutes"'],
+      ['comes from a newer version', JSON.stringify({ format: 2, current: {} })]
+    ])('says that its minutes are unreadable when their file %s, until new ones are written', async (_, content) => {
+      const { sessionId } = await heldBefore()
+      writeFileSync(path.join(root, sessionId, 'minutes.json'), content)
+      await expect(service.readMinutes(sessionId)).rejects.toThrow('unreadable')
+      await start(sessionId)
+      await ended()
+      expect(await service.readMinutes(sessionId)).toMatchObject({ stored: true })
+      expect(await service.readMinutes(sessionId)).not.toHaveProperty('previous')
+    })
+
+    it('keeps minutes in memory when the disk is full, and stores them later', async () => {
+      const sessionId = await hold(sample)
+      await transcripts.list()
+      vi.mocked(atomicWriteFile).mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }))
+      await start(sessionId)
+      expect((await ended()).minutes).toBeDefined()
+      expect(await service.readMinutes(sessionId)).toMatchObject({ stored: false })
+      expect(filesOf(sessionId)).toEqual(['transcript.jsonl'])
+      await transcripts.retry()
+      expect(await service.readMinutes(sessionId)).toMatchObject({ stored: true })
+      expect(filesOf(sessionId)).toEqual(['minutes.json', 'transcript.jsonl'])
+    })
+  })
+
+  describe('a transcript that is not kept', () => {
+    it('leaves nothing on the disk, and its minutes go with its text', async () => {
+      const sessionId = await hold(sample)
+      await start(sessionId)
+      await ended()
+      expect(await service.readMinutes(sessionId)).toMatchObject({ stored: false })
+      expect(existsSync(root)).toBe(false)
+      await hold(sample, { end: false })
+      await vi.waitFor(async () => expect(await service.readMinutes(sessionId)).toBeUndefined())
+      expect(existsSync(root)).toBe(false)
+    })
+
+    it('gets its minutes stored as soon as it is kept after all', async () => {
+      const sessionId = await hold(sample)
+      await start(sessionId)
+      await ended()
+      agreeToKeep('on')
+      await vi.waitFor(() => expect(filesOf(sessionId)).toEqual(['minutes.json', 'transcript.jsonl']))
+      expect(await service.readMinutes(sessionId)).toMatchObject({ stored: true })
     })
   })
 
@@ -567,7 +774,7 @@ describe('InterpretationMinutesService', () => {
     ]
     for (const answer of answers) {
       serve(sample, answer)
-      start(sessionId)
+      await start(sessionId)
       await ended()
     }
     const logged = inspect(

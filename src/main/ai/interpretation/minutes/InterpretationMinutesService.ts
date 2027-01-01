@@ -3,16 +3,19 @@ import { loggerService } from '@logger'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { InterpretationPhase } from '@shared/ai/interpretation'
 import type {
+  InterpretationMinutes,
   MinutesOptions,
   MinutesReceiver,
   MinutesRunState,
   MinutesTranscript
 } from '@shared/ai/interpretationMinutes'
 
+import { TranscriptReadError } from '../transcripts/TranscriptReadError'
 import { prepareMeeting } from './meeting'
 import { minutesModel } from './minutesModel'
 import { resolveReceiver, type ResolvedReceiver } from './minutesReceiver'
 import { MinutesRefusedError } from './MinutesRefusedError'
+import { MinutesStore } from './MinutesStore'
 import { type MeetingPart, writeMinutes } from './writeMinutes'
 
 const logger = loggerService.withContext('InterpretationMinutesService')
@@ -46,35 +49,49 @@ type Run = {
 }
 
 /**
- * Writes the minutes of a session that has ended, one run at a time, and keeps the last run in memory. It alone
- * decides whether text may leave: only to the receiver that the person was shown and has agreed to.
+ * Writes the minutes of a session that has ended, one run at a time, and keeps them as long as its transcript. It
+ * alone decides whether text may leave: only to the receiver that the person was shown and has agreed to.
  */
 @Injectable('InterpretationMinutesService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['InterpretationSessionService', 'AiService'])
+@DependsOn(['InterpretationSessionService', 'InterpretationTranscriptService', 'AiService'])
 export class InterpretationMinutesService extends BaseService {
   private run?: Run
   private runState: MinutesRunState = { phase: 'idle' }
   private readonly _onStateChanged = new Emitter<MinutesRunState>()
   readonly onStateChanged: Event<MinutesRunState> = this._onStateChanged.event
+  private readonly store = new MinutesStore((sessionId) =>
+    application.get('InterpretationTranscriptService').directoryOf(sessionId)
+  )
 
   protected override onInit(): void {
-    const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(
-      sessions.onStateChanged((state) => {
+      application.get('InterpretationSessionService').onStateChanged((state) => {
         if (state.phase === 'stopped' || state.phase === 'failed') void this.startAutomatically(state.sessionId)
       })
     )
-    // Cleared, replaced by the next session, or deleted because the plugin was switched off.
     this.registerDisposable(
-      sessions.onTextDropped((sessionId) => {
-        if (this.run?.transcript.sessionId === sessionId) this.discard()
+      application.get('InterpretationTranscriptService').onDeleted((sessionIds) => {
+        if (this.runState.phase !== 'idle' && sessionIds.includes(this.runState.sessionId)) this.discard()
+        void this.store.forget(sessionIds)
+      })
+    )
+    // Kept transcripts stay then, and nobody would see that a request still runs.
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
+        if (!enabled) this.discard()
+      })
+    )
+    this.registerDisposable(
+      application.get('CacheService').subscribeSharedChange('interpretation.transcript.result', (result) => {
+        if (result && !result.problem) void this.store.storeRest()
       })
     )
   }
 
-  protected override onStop(): void {
+  protected override async onStop(): Promise<void> {
     this.discard()
+    await this.store.settled()
   }
 
   protected override onDestroy(): void {
@@ -90,10 +107,20 @@ export class InterpretationMinutesService extends BaseService {
     return this.runState
   }
 
-  /** Throws a `MinutesRefusedError` if the run does not begin. Afterwards every outcome is a state. */
-  start({ sessionId, options, allowShort, ...agreement }: StartMinutes): MinutesRunState {
+  /**
+   * Undefined if none were written. `stored` is false while they are only in memory. Rejects with an
+   * `UnreadableMinutesError`.
+   */
+  readMinutes(sessionId: string): ReturnType<MinutesStore['read']> {
+    return this.store.read(sessionId)
+  }
+
+  /** Rejects with a `MinutesRefusedError` if the run does not begin. Afterwards every outcome is a state. */
+  async start({ sessionId, options, allowShort, ...agreement }: StartMinutes): Promise<MinutesRunState> {
     this.assertFree()
-    const transcript = this.readTranscript(sessionId)
+    const transcript = await this.readTranscript(sessionId)
+    // Another run may have begun while the file was read.
+    this.assertFree()
     const { length } = prepareMeeting(transcript).sentences
     if (!length) throw new MinutesRefusedError('transcript_empty')
     if (length < SHORTEST_MEETING && !allowShort) throw new MinutesRefusedError('transcript_short')
@@ -107,7 +134,7 @@ export class InterpretationMinutesService extends BaseService {
   retry(agreement: ReceiverAgreement): MinutesRunState {
     this.assertFree()
     const { run } = this
-    if (!run || this.runState.phase === 'done') throw new MinutesRefusedError('invalid_request')
+    if (!run) throw new MinutesRefusedError('invalid_request')
     const receiver = this.agreedReceiver(agreement)
     const parts = receiver.receiver.id === run.receiver.id ? run.parts : undefined
     return this.launch(receiver, run.transcript, run.options, parts)
@@ -148,11 +175,20 @@ export class InterpretationMinutesService extends BaseService {
     }
   }
 
-  private readTranscript(sessionId: string): MinutesTranscript {
+  /** From memory if the text is still there, because it may not be kept. */
+  private async readTranscript(sessionId: string): Promise<MinutesTranscript> {
     const { state, segments, gaps } = application.get('InterpretationSessionService').getSnapshot()
-    if (state.phase === 'idle' || state.sessionId !== sessionId) throw new MinutesRefusedError('transcript_not_found')
-    if (!ENDED.includes(state.phase)) throw new MinutesRefusedError('session_active')
-    return { sessionId, segments, gaps }
+    const isLast = state.phase !== 'idle' && state.sessionId === sessionId
+    if (isLast && !ENDED.includes(state.phase)) throw new MinutesRefusedError('session_active')
+    if (isLast && segments.length) return { sessionId, segments, gaps }
+    try {
+      const transcript = await application.get('InterpretationTranscriptService').read(sessionId)
+      return { sessionId, segments: transcript.segments, gaps: transcript.gaps }
+    } catch (error) {
+      if (!(error instanceof TranscriptReadError)) throw error
+      const nothingSaid = isLast && error.reason === 'transcript_not_found'
+      throw new MinutesRefusedError(nothingSaid ? 'transcript_empty' : error.reason)
+    }
   }
 
   /** Sends nothing unless the person turned it on and has agreed to this receiver before. */
@@ -166,7 +202,7 @@ export class InterpretationMinutesService extends BaseService {
         await preferences.set('feature.interpretation.minutes.auto', false)
         return
       }
-      this.start({ sessionId, options: AUTOMATIC_OPTIONS, receiverId: receiver.id })
+      await this.start({ sessionId, options: AUTOMATIC_OPTIONS, receiverId: receiver.id })
     } catch (error) {
       if (error instanceof MinutesRefusedError) logger.info('No automatic minutes', { reason: error.reason })
       else logger.warn('Automatic minutes failed to start', error as Error)
@@ -201,7 +237,7 @@ export class InterpretationMinutesService extends BaseService {
       logger.info('Minutes ended', { parts: result.parts.length, failure, dropped: minutes?.dropped.length })
       if (failure === 'cancelled') this.publish(run, { phase: 'cancelled', minutes })
       else if (failure || !minutes) this.publish(run, { phase: 'failed', reason: failure ?? 'model_failed', minutes })
-      else this.publish(run, { phase: 'done', minutes })
+      else this.finish(run, minutes)
     } catch (error) {
       // Errors of a request can hold its text, so only the name is logged.
       logger.error('Minutes stopped unexpectedly', { name: error instanceof Error ? error.name : typeof error })
@@ -209,10 +245,23 @@ export class InterpretationMinutesService extends BaseService {
     }
   }
 
-  /** Aborts an active run and forgets what it wrote. */
+  private finish(run: Run, minutes: InterpretationMinutes): void {
+    if (this.run !== run) return
+    const { modelName, serviceName, place } = run.receiver
+    void this.store.add(minutes.sessionId, {
+      minutes,
+      options: run.options,
+      writer: { modelName, serviceName, place },
+      writtenAt: Date.now()
+    })
+    this.publish(run, { phase: 'done' })
+    this.run = undefined
+  }
+
+  /** Aborts an active run and forgets what it has not finished. */
   private discard(): void {
-    if (!this.run) return
-    this.run.controller.abort()
+    if (this.runState.phase === 'idle') return
+    this.run?.controller.abort()
     this.run = undefined
     this.runState = { phase: 'idle' }
     this._onStateChanged.fire(this.runState)

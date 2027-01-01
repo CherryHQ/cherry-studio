@@ -220,9 +220,13 @@ await window.api.ipcApi.request('ai.interpretation.session.start', {
 3. Follow `onStateChanged`. `failed` and `cancelled` can have `minutes` as well. Name their `missing` stretches, and
    offer `retry`, which sends only those.
 
-The service reads the text itself and never takes it from a caller. The run is deleted together with the text, which
-`InterpretationSessionService.onTextDropped` reports: when another session starts, when the text is cleared, and when the
-plugin is switched off.
+The service reads the text itself and never takes it from a caller: from memory while it is there, and otherwise with
+`InterpretationTranscriptService.read`. Finished minutes are read with `readMinutes`. [`MinutesStore`](minutes/MinutesStore.ts)
+keeps them, and those they replaced, as `minutes.json` in the folder of their transcript. It never creates that folder.
+Without it, minutes stay in memory until the transcript is stored or its text is gone.
+
+`InterpretationTranscriptService.onDeleted` is the only signal that a text is gone. It stops a run for it and deletes its
+minutes. Switching the plugin off stops a run as well, but leaves what is kept.
 
 Everything in [`minutes`](minutes) that writes and checks is a plain function. `writeMinutes.ts` leads through it:
 `planParts` splits, `minutesRequest` asks, `readAnswer` reads, `checkPoints` checks, `correctLines` asks once more, and
