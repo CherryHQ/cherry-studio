@@ -238,11 +238,14 @@ export async function writeFileIntoKnowledgeBaseAt(
  * setting change. Reserve its sibling slot for the full lifetime of the source.
  */
 export function needsProcessedArtifactReservation(
-  _fileProcessorId: string | null | undefined,
+  fileProcessorId: string | null | undefined,
   relativePath: string
 ): boolean {
   const ext = getFileExt(relativePath).toLowerCase()
-  return KNOWLEDGE_IMAGE_EXT_SET.has(ext) || KNOWLEDGE_FILE_PROCESSING_EXT_SET.has(ext)
+  // Images are OCR'd whether or not the base has a document processor, so their markdown slot is
+  // always reserved; a document-processor output only exists when a processor is configured.
+  if (KNOWLEDGE_IMAGE_EXT_SET.has(ext)) return true
+  return Boolean(fileProcessorId) && KNOWLEDGE_FILE_PROCESSING_EXT_SET.has(ext)
 }
 
 /**
