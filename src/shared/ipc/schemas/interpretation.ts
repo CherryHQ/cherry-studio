@@ -91,7 +91,8 @@ export const interpretationRequestSchemas = {
           deviceId: z.string().max(512).optional()
         }),
         z.strictObject({ type: z.enum(['default-changed', 'denied']) }),
-        z.strictObject({ type: z.literal('unavailable'), quietMs: z.number().int().nonnegative().optional() })
+        z.strictObject({ type: z.literal('unavailable'), quietSince: z.number().int().nonnegative().optional() }),
+        z.strictObject({ type: z.literal('closed'), frames: z.number().int().nonnegative() })
       ])
     }),
     output: z.void()

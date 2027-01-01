@@ -29,7 +29,7 @@ import type { InputFor } from '@shared/ipc/types'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
 import { AutomaticGain } from './AutomaticGain'
-import { CaptureTimeline } from './CaptureTimeline'
+import { CaptureTimeline, undeliveredGap } from './CaptureTimeline'
 import { computeRms, listeningState, type SpeechDetector } from './speechDetector'
 
 const logger = loggerService.withContext('InterpretationMicrophoneService')
@@ -40,8 +40,8 @@ const LATE_TIMER_MS = 500
 const RETRY_WINDOW_MS = 3_000
 const RETRY_INTERVAL_MS = 500
 const UNRESPONSIVE_TIMEOUT_MS = 15_000
-/** The page keeps ten seconds of waiting audio. A larger difference means that the computer's clock was changed. */
-const MAX_WAIT_MS = 11_000
+/** How long the page may take to say how much it had captured. */
+const CAPTURE_END_TIMEOUT_MS = 1_000
 const LISTENING_PHASES: readonly InterpretationPhase[] = ['running', 'reconnecting', 'switching']
 const DEVICE_PREFERENCE_KEY = 'feature.interpretation.microphone.device_id'
 const AUTO_GAIN_PREFERENCE_KEY = 'feature.interpretation.microphone.auto_gain'
@@ -50,6 +50,8 @@ type ActiveCapture = {
   readonly captureId: string
   readonly sessionId: string
   readonly deviceId: string | null
+  /** Session time at which it was asked for. Nothing of it can be older. */
+  readonly sinceMs: number
   /** The page already knows it. */
   requested?: boolean
   grant?: Disposable
@@ -85,6 +87,8 @@ export class InterpretationMicrophoneService extends BaseService {
   private listeningSessionId?: string
   private activeCapture?: ActiveCapture
   private pendingUnavailableSessionId?: string
+  /** A capture whose page has not yet said how much of it was never delivered. Without frames it is estimated. */
+  private endedCapture?: { readonly settle: (captureId?: string, capturedFrames?: number) => void }
   private retryDeadline?: number
   private stallTimer?: ReturnType<typeof setTimeout>
   private unresponsiveTimer?: ReturnType<typeof setTimeout>
@@ -113,6 +117,7 @@ export class InterpretationMicrophoneService extends BaseService {
   }
 
   protected override onStop(): void {
+    this.endedCapture?.settle()
     this.listeningSessionId = undefined
     this.pendingUnavailableSessionId = undefined
     this.retryDeadline = undefined
@@ -164,6 +169,10 @@ export class InterpretationMicrophoneService extends BaseService {
   }
 
   report(senderId: string | null, input: InputFor<'ai.interpretation.capture.report'>): void {
+    if (input.event.type === 'closed') {
+      if (senderId === this.attachedWindowId) this.endedCapture?.settle(input.captureId, input.event.frames)
+      return
+    }
     const capture = this.activeCapture
     if (!capture || !this.isActiveCaptureSender(senderId, input.captureId)) return
     const { event } = input
@@ -190,7 +199,11 @@ export class InterpretationMicrophoneService extends BaseService {
         application.get('InterpretationSessionService').failSession(capture.sessionId, 'microphone_permission')
         return
       case 'unavailable':
-        this.handleCaptureUnavailable(capture.sessionId, false, event.quietMs)
+        this.handleCaptureUnavailable(
+          capture.sessionId,
+          false,
+          event.quietSince === undefined ? undefined : this.sessionTimeAt(capture, event.quietSince)
+        )
     }
   }
 
@@ -213,8 +226,7 @@ export class InterpretationMicrophoneService extends BaseService {
     application.get('IpcApiService').broadcast('ai.interpretation.microphone.level', Math.min(1, level * 4))
 
     const sessions = application.get('InterpretationSessionService')
-    const waitedMs = Math.min(MAX_WAIT_MS, Math.max(0, Date.now() - input.capturedAt))
-    const capturedMs = Math.max(0, this.elapsedOf(capture.sessionId) - waitedMs)
+    const capturedMs = this.sessionTimeAt(capture, input.capturedAt)
     const placed = this.timeline.placeChunk(input.startFrame, input.samples.length, capturedMs)
     if (placed.gap) sessions.reportGap(capture.sessionId, placed.gap)
 
@@ -296,10 +308,7 @@ export class InterpretationMicrophoneService extends BaseService {
     this.listeningSessionId = undefined
     this.pendingUnavailableSessionId = undefined
     this.retryDeadline = undefined
-    if (endedSessionId) {
-      const gap = this.timeline.endListening(this.elapsedOf(endedSessionId))
-      if (gap) application.get('InterpretationSessionService').reportGap(endedSessionId, gap)
-    }
+    if (endedSessionId) this.endListening(endedSessionId)
     this.stopCapture(true)
   }
 
@@ -318,7 +327,8 @@ export class InterpretationMicrophoneService extends BaseService {
     const capture: ActiveCapture = {
       captureId: randomUUID(),
       sessionId,
-      deviceId: this.selectedDeviceId
+      deviceId: this.selectedDeviceId,
+      sinceMs: this.elapsedOf(sessionId)
     }
     this.activeCapture = capture
     this.device = undefined
@@ -343,10 +353,10 @@ export class InterpretationMicrophoneService extends BaseService {
     }, timeoutMs)
   }
 
-  private handleCaptureUnavailable(sessionId: string, giveUpNow: boolean, quietMs?: number): void {
+  private handleCaptureUnavailable(sessionId: string, giveUpNow: boolean, quietSinceMs?: number): void {
     if (this.listeningSessionId !== sessionId) return
     const elapsed = this.elapsedOf(sessionId)
-    this.timeline.markCaptureLost(elapsed, quietMs)
+    this.timeline.markCaptureLost(elapsed, quietSinceMs)
     this.clearTimers()
     this.releaseActiveCapture(true)
     this.device = undefined
@@ -361,10 +371,9 @@ export class InterpretationMicrophoneService extends BaseService {
         this.pendingUnavailableSessionId = sessionId
         return
       }
-      const gap = this.timeline.endListening(elapsed)
       this.listeningSessionId = undefined
+      this.endListening(sessionId)
       const sessions = application.get('InterpretationSessionService')
-      if (gap) sessions.reportGap(sessionId, gap)
       if (this.sessionState.phase === 'running' || this.sessionState.phase === 'reconnecting') {
         sessions.pause(sessionId, 'microphone-unavailable')
       }
@@ -374,6 +383,25 @@ export class InterpretationMicrophoneService extends BaseService {
     this.setCaptureState('opening')
     const delayMs = Math.min(RETRY_INTERVAL_MS, Math.max(0, this.retryDeadline - now))
     this.retryTimer = setTimeout(() => this.openCapture(sessionId), delayMs)
+  }
+
+  /** Call it before the capture is released, so that its page can still be asked. */
+  private endListening(sessionId: string): void {
+    const { gap, undelivered } = this.timeline.endListening(this.elapsedOf(sessionId))
+    const sessions = application.get('InterpretationSessionService')
+    if (gap) sessions.reportGap(sessionId, gap)
+    this.endedCapture?.settle()
+    const captureId = this.activeCapture?.captureId
+    if (!undelivered || !captureId) return
+    const settle = (id = captureId, capturedFrames?: number) => {
+      if (id !== captureId || this.endedCapture?.settle !== settle) return
+      clearTimeout(timer)
+      this.endedCapture = undefined
+      const lost = undeliveredGap(undelivered, capturedFrames)
+      if (lost) sessions.reportGap(sessionId, lost)
+    }
+    const timer = setTimeout(settle, CAPTURE_END_TIMEOUT_MS)
+    this.endedCapture = { settle }
   }
 
   private stopCapture(notifyRenderer: boolean): void {
@@ -425,6 +453,8 @@ export class InterpretationMicrophoneService extends BaseService {
   private handleWindowDestroyed(windowId: string): void {
     if (this.attachedWindowId !== windowId) return
     this.attachedWindowId = undefined
+    if (this.listeningSessionId) this.endListening(this.listeningSessionId)
+    this.endedCapture?.settle()
     this.listeningSessionId = undefined
     this.pendingUnavailableSessionId = undefined
     this.retryDeadline = undefined
@@ -479,6 +509,11 @@ export class InterpretationMicrophoneService extends BaseService {
     if (wm.getWindowType(senderId) !== WindowType.InterpretationCaption) return undefined
     const window = wm.getWindow(senderId)
     return window && !window.isDestroyed() ? window : undefined
+  }
+
+  /** Session time of a moment that the page read from the computer's clock. That clock can be changed at any time. */
+  private sessionTimeAt({ sessionId, sinceMs }: ActiveCapture, wallMs: number): number {
+    return Math.max(sinceMs, this.elapsedOf(sessionId) - Math.max(0, Date.now() - wallMs))
   }
 
   private elapsedOf(sessionId: string): number {

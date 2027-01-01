@@ -3,6 +3,33 @@ import type { InterpretationGap } from '@shared/ai/interpretation'
 const FRAMES_PER_MS = 16
 const OPEN_GAP_THRESHOLD_MS = 1_000
 
+/** Audio that may have been captured but not delivered when listening ended. The page knows how much it was. */
+export interface UndeliveredAudio {
+  /** Frames of the capture that arrived. */
+  readonly deliveredFrames: number
+  /** What the capture had reached, going by the clock. For a page that gives no answer. */
+  readonly estimatedFrames: number
+  /** More than this was captured after listening had ended, by a page that was slow to hear of it. */
+  readonly maxFrames: number
+  /** Session frame at which the audio that arrived ended. Absent when none did. */
+  readonly fromFrame?: number
+  readonly listening: { readonly fromMs: number; readonly toMs: number }
+}
+
+/** `capturedFrames` counts the whole chunks of the capture, delivered or not. */
+export function undeliveredGap(
+  { deliveredFrames, estimatedFrames, maxFrames, fromFrame, listening }: UndeliveredAudio,
+  capturedFrames = estimatedFrames
+): InterpretationGap | undefined {
+  const lostMs = Math.round((Math.min(capturedFrames, maxFrames) - deliveredFrames) / FRAMES_PER_MS)
+  if (lostMs <= 0) return undefined
+  const fromMs =
+    fromFrame === undefined
+      ? Math.max(listening.fromMs, listening.toMs - lostMs)
+      : Math.round(fromFrame / FRAMES_PER_MS)
+  return { fromMs, toMs: fromMs + lostMs, reason: 'audio-lost' }
+}
+
 /**
  * Maps capture-relative frame counters onto monotonic session frames in O(1) memory,
  * and reports missing audio as `audio-lost` gaps.
@@ -13,8 +40,7 @@ export class CaptureTimeline {
   private requireGapThreshold = false
   private captureBaseSessionFrame?: number
   private nextCaptureFrame = 0
-  /** When the latest chunk was captured, and how long a chunk is. */
-  private lastChunk?: { readonly capturedMs: number; readonly lengthMs: number }
+  private lastChunk?: { readonly capturedMs: number; readonly frames: number }
 
   reset(): void {
     this.sessionFrame = 0
@@ -33,12 +59,12 @@ export class CaptureTimeline {
     this.nextCaptureFrame = 0
   }
 
-  /** `quietMs` is the last part of what arrived, in which the device had already stopped delivering. */
-  markCaptureLost(sessionElapsedMs: number, quietMs = 0): void {
+  /** `quietSinceMs` is the session time since when the device had delivered nothing, although silence arrived. */
+  markCaptureLost(sessionElapsedMs: number, quietSinceMs = Infinity): void {
     if (this.missingFromMs === undefined) {
       this.missingFromMs =
         this.captureBaseSessionFrame !== undefined
-          ? Math.max(0, Math.round(this.sessionFrame / FRAMES_PER_MS) - quietMs)
+          ? Math.round(Math.min(this.sessionFrame / FRAMES_PER_MS, quietSinceMs))
           : Math.max(Math.round(sessionElapsedMs), Math.round(this.sessionFrame / FRAMES_PER_MS))
     }
     this.requireGapThreshold = false
@@ -52,7 +78,7 @@ export class CaptureTimeline {
     sampleCount: number,
     capturedMs: number
   ): { readonly startFrame: number; readonly gap?: InterpretationGap } {
-    this.lastChunk = { capturedMs, lengthMs: sampleCount / FRAMES_PER_MS }
+    this.lastChunk = { capturedMs, frames: sampleCount }
     return this.place(chunkStartFrame, sampleCount, capturedMs)
   }
 
@@ -101,26 +127,39 @@ export class CaptureTimeline {
     return { startFrame }
   }
 
-  /** Returns what is missing at the end, including audio that still waits in the window and is refused from now on. */
-  endListening(sessionElapsedMs: number): InterpretationGap | undefined {
-    if (this.missingFromMs === undefined && this.captureBaseSessionFrame !== undefined && this.lastChunk) {
-      // Whole chunks were captured since the latest one. A started chunk was never sent and is not counted.
-      const { capturedMs, lengthMs } = this.lastChunk
-      const waitingMs = Math.floor((sessionElapsedMs - capturedMs) / lengthMs) * lengthMs
-      if (waitingMs > 0) {
-        const heardMs = this.sessionFrame / FRAMES_PER_MS
-        this.missingFromMs = Math.round(heardMs)
-        sessionElapsedMs = heardMs + waitingMs
-      }
-    }
+  /** Returns what is missing for certain, or else what only the page can tell. */
+  endListening(sessionElapsedMs: number): {
+    readonly gap?: InterpretationGap
+    readonly undelivered?: UndeliveredAudio
+  } {
     const toMs = Math.max(Math.round(this.sessionFrame / FRAMES_PER_MS), Math.round(sessionElapsedMs))
     const gap = this.buildGap(toMs, toMs)
+    const undelivered = gap ? undefined : this.undeliveredAt(sessionElapsedMs, toMs)
     if (gap) this.sessionFrame = Math.max(this.sessionFrame, toMs * FRAMES_PER_MS)
     this.missingFromMs = undefined
     this.requireGapThreshold = false
     this.captureBaseSessionFrame = undefined
     this.nextCaptureFrame = 0
-    return gap
+    return { ...(gap && { gap }), ...(undelivered && { undelivered }) }
+  }
+
+  private undeliveredAt(sessionElapsedMs: number, toMs: number): UndeliveredAudio | undefined {
+    if (this.captureBaseSessionFrame === undefined || !this.lastChunk) {
+      if (this.missingFromMs === undefined) return undefined
+      const maxFrames = (toMs - this.missingFromMs) * FRAMES_PER_MS
+      return { deliveredFrames: 0, estimatedFrames: 0, maxFrames, listening: { fromMs: this.missingFromMs, toMs } }
+    }
+    const { capturedMs, frames } = this.lastChunk
+    const waitingChunks = Math.max(0, Math.floor(((sessionElapsedMs - capturedMs) * FRAMES_PER_MS) / frames))
+    const estimatedFrames = this.nextCaptureFrame + waitingChunks * frames
+    return {
+      deliveredFrames: this.nextCaptureFrame,
+      estimatedFrames,
+      // Chunks are not finished at even intervals, so the clock can be one behind.
+      maxFrames: estimatedFrames + frames,
+      fromFrame: this.sessionFrame,
+      listening: { fromMs: 0, toMs }
+    }
   }
 
   private buildGap(toMs: number, observedElapsedMs: number): InterpretationGap | undefined {

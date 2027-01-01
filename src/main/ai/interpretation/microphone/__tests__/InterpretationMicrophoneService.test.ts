@@ -451,7 +451,10 @@ describe('InterpretationMicrophoneService', () => {
           samples: sineChunk(0.05)
         })
       }
-      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable', quietMs: 3_000 } })
+      microphone.report(CAPTION_WINDOW_ID, {
+        captureId,
+        event: { type: 'unavailable', quietSince: Date.now() - 3_000 }
+      })
 
       await vi.advanceTimersByTimeAsync(600)
       const retry = lastRequest()!
@@ -480,7 +483,58 @@ describe('InterpretationMicrophoneService', () => {
       )
     })
 
-    it('reports every piece that still waited when the session was paused', async () => {
+    it('does not take speech for lost that arrived late while the device was already silent', async () => {
+      const { captureId } = await startRunning()
+      const startedAt = Date.now()
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
+      // The device stops after six seconds. The last half second of it is delivered late.
+      await vi.advanceTimersByTimeAsync(500)
+      for (let i = 0; i < 60; i++) {
+        await vi.advanceTimersByTimeAsync(100)
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: i * 1_600,
+          capturedAt: startedAt + (i + 1) * 100,
+          samples: sineChunk(0.05)
+        })
+      }
+      await vi.advanceTimersByTimeAsync(2_500)
+      microphone.report(CAPTION_WINDOW_ID, {
+        captureId,
+        event: { type: 'unavailable', quietSince: startedAt + 6_000 }
+      })
+      await vi.advanceTimersByTimeAsync(600)
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId: lastRequest()!.captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
+      expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 6_000, toMs: 9_500, reason: 'audio-lost' }])
+    })
+
+    it('keeps the place of audio that waited until the page had to drop some', async () => {
+      const { captureId } = await startRunning()
+      const startedAt = Date.now()
+      await vi.advanceTimersByTimeAsync(13_500)
+      // The page kept the first ten seconds and dropped what came after them.
+      for (const i of [...Array(100).keys(), 134]) {
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: i * 1_600,
+          capturedAt: startedAt + (i + 1) * 100,
+          samples: sineChunk(0.05)
+        })
+      }
+      expect(engine.run.write.mock.calls[0][0].startFrame).toBe(0)
+      expect(engine.run.write.mock.lastCall![0].startFrame).toBe(134 * 1_600)
+      expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 10_000, toMs: 13_400, reason: 'audio-lost' }])
+    })
+
+    it.each([
+      ['what the page counted', 3_200, { fromMs: 100, toMs: 200, reason: 'audio-lost' }],
+      ['an estimate if the page gives no answer', undefined, { fromMs: 100, toMs: 600, reason: 'audio-lost' }]
+    ])('reports what still waited when the session was paused: %s', async (_, frames, gap) => {
       const { sessionId, captureId } = await startRunning()
       await vi.advanceTimersByTimeAsync(100)
       microphone.write(CAPTION_WINDOW_ID, {
@@ -491,6 +545,33 @@ describe('InterpretationMicrophoneService', () => {
       })
       await vi.advanceTimersByTimeAsync(540)
       sessions.pause(sessionId)
+      const answer = { captureId, event: { type: 'closed' as const, frames: frames ?? 0 } }
+      microphone.report(OTHER_WINDOW_ID, answer)
+      microphone.report(CAPTION_WINDOW_ID, { ...answer, captureId: crypto.randomUUID() })
+      expect(sessions.getSnapshot().gaps).toEqual([])
+
+      if (frames !== undefined) microphone.report(CAPTION_WINDOW_ID, answer)
+      else await vi.advanceTimersByTimeAsync(1_000)
+      expect(sessions.getSnapshot().gaps).toEqual([gap])
+
+      // An answer that comes too late changes nothing any more.
+      await vi.advanceTimersByTimeAsync(2_000)
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'closed', frames: 9_600 } })
+      expect(sessions.getSnapshot().gaps).toEqual([gap])
+    })
+
+    it('reports what still waited when the window is closed', async () => {
+      const { captureId } = await startRunning()
+      await vi.advanceTimersByTimeAsync(100)
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
+      await vi.advanceTimersByTimeAsync(540)
+      captionWindowAlive = false
+      destroyedListener?.({ id: CAPTION_WINDOW_ID })
       expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 100, toMs: 600, reason: 'audio-lost' }])
     })
 
@@ -505,6 +586,7 @@ describe('InterpretationMicrophoneService', () => {
       })
       await vi.advanceTimersByTimeAsync(90)
       sessions.pause(sessionId)
+      await vi.advanceTimersByTimeAsync(1_000)
       expect(sessions.getSnapshot().gaps).toEqual([])
     })
 
@@ -686,8 +768,8 @@ describe('InterpretationMicrophoneService', () => {
         // Choosing another device now does not open it: the session is about to pause.
         const requestsBefore = requested.length
         MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.device_id', 'usb-mic')
-        await vi.advanceTimersByTimeAsync(1_500)
-        expect(requested).toHaveLength(requestsBefore)
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(requested.slice(requestsBefore).filter(([, request]) => request !== null)).toEqual([])
 
         if (outcome === 'done') ready.resolve()
         else engine.emit({ type: 'failed', reason: 'engine_failed' })
@@ -697,8 +779,8 @@ describe('InterpretationMicrophoneService', () => {
             ? { phase: 'paused', reason: 'microphone-unavailable' }
             : { phase: 'failed', reason: 'engine_failed' }
         )
-        expect(sessions.getSnapshot().clock.elapsedMs).toBe(5_000)
-        expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 0, toMs: 5_000, reason: 'audio-lost' }])
+        expect(sessions.getSnapshot().clock.elapsedMs).toBe(4_500)
+        expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 0, toMs: 4_500, reason: 'audio-lost' }])
       }
     )
   })

@@ -138,14 +138,17 @@ export interface InterpretationCaptureRequest {
 
 /**
  * What became of a capture. Every event but `opened` ends it: `default-changed` when the system default is another
- * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing.
+ * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing, and
+ * `closed` when the main process had asked for the end.
  */
 export type InterpretationCaptureEvent =
   /** `device` is its name and `deviceId` the physical device, if the system tells. */
   | { readonly type: 'opened'; readonly device: string; readonly deviceId?: string }
   | { readonly type: 'default-changed' | 'denied' }
-  /** `quietMs`: how long the open device had delivered nothing. What arrived in that time was not its sound. */
-  | { readonly type: 'unavailable'; readonly quietMs?: number }
+  /** `quietSince`: `Date.now()` when the open device last delivered. What arrived after it was not its sound. */
+  | { readonly type: 'unavailable'; readonly quietSince?: number }
+  /** `frames`: all that were captured in whole chunks, delivered or not. */
+  | { readonly type: 'closed'; readonly frames: number }
 
 /** Where the main process put the caption window. Sizes are in the window's CSS pixels. */
 export interface CaptionWindowPlacement {
