@@ -601,6 +601,44 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     expect(config).not.toHaveProperty('reasoningFormatType')
   })
 
+  it('starts a new endpoint revision when a customized URL is reset to the preset', () => {
+    const providerId = 'endpoint-reset-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: 'grok',
+        name: 'Probe',
+        orderKey: 'a3',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://custom.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.revision
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const customized = revision()
+    expect(customized).toEqual(expect.any(String))
+
+    // Reset: echo the preset URL, which the delta reduction drops from the stored override.
+    const presetUrl = 'https://api.x.ai/v1'
+    providerService.update(providerId, {
+      endpointConfigs: {
+        ...providerService.getByProviderId(providerId).endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: presetUrl }
+      }
+    })
+
+    const afterReset = revision()
+    // Returning to an earlier URL must start a new revision, never revive the customized one.
+    expect(afterReset).toEqual(expect.any(String))
+    expect(afterReset).not.toBe(customized)
+  })
+
   it('mints no revision for an endpoint that inherits its URL from another endpoint', () => {
     const providerId = 'endpoint-inherit-probe'
     dbh.db

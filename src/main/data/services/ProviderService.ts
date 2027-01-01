@@ -475,17 +475,17 @@ function projectEndpointConfigOverrides(
     // endpoints the registry doesn't declare — key presence marks a
     // user-configured endpoint and feeds the read-time key union.
     if (Object.keys(override).length === 0 && presetConfig && !stored) continue
-    // The revision names the endpoint configuration that actually supplies the URL. An endpoint
-    // with no URL of its own inherits another endpoint's at read time, so it carries no revision:
-    // pinning one here would claim an identity it does not own and would survive an edit to the
-    // endpoint the URL really comes from. Rotate when this endpoint's own URL changes - a
-    // redacted query credential or userinfo edit included, since those live in the URL string -
-    // and keep it across unrelated edits. A stored entry that predates revisions gains one on
-    // its first write.
-    const ownsUrl = override.baseUrl !== undefined
-    if (ownsUrl) {
-      const storedBaseUrl = stored?.baseUrl
-      override.revision = stored && storedBaseUrl === override.baseUrl ? (stored.revision ?? uuidv4()) : uuidv4()
+    // The revision names the endpoint configuration that supplies this endpoint's URL, whether the
+    // user set it or the registry declares it here. An endpoint with neither inherits another
+    // endpoint's URL at read time, so it carries no revision: pinning one would claim an identity
+    // it does not own and would survive an edit to the endpoint the URL really comes from.
+    // Rotate when that URL changes - a redacted query credential or userinfo edit included, since
+    // those live in the URL string, and a reset back to the preset too, because returning to an
+    // earlier URL must start a new revision rather than revive the old one.
+    const effectiveUrl = override.baseUrl ?? presetConfig?.baseUrl
+    if (effectiveUrl !== undefined) {
+      const storedUrl = stored ? (stored.baseUrl ?? presetConfig?.baseUrl) : undefined
+      override.revision = stored && storedUrl === effectiveUrl ? (stored.revision ?? uuidv4()) : uuidv4()
     }
     result[ep] = override
   }
