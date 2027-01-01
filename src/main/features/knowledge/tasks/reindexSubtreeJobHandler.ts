@@ -168,17 +168,21 @@ export function createReindexSubtreeJobHandler(
         const indexResetRootIds = rebuildableRoots
           .filter((root) => force || isContainerKnowledgeItem(root))
           .map((root) => root.id)
+        // A crawl owner is a leaf, so an ordinary reindex leaves its index alone and the index job
+        // reuses the unchanged chunks. Only a forced reindex drops the owner's vectors.
         const indexResetItemIds = [
-          ...knowledgeItemService
-            .getSubtreeItems(baseId, indexResetRootIds, { includeRoots: true, leafOnly: true })
-            .filter((item) => {
-              // A URL refresh rebuilds its own readable material, not its independently indexed children.
-              return !rebuildableRoots.some(
-                (root) => root.type === 'url' && root.id !== item.id && item.groupId === root.id
-              )
-            })
-            .map((item) => item.id),
-          ...rebuildableRoots.filter((root) => root.type === 'url' && root.data.crawl).map((root) => root.id)
+          ...new Set([
+            ...knowledgeItemService
+              .getSubtreeItems(baseId, indexResetRootIds, { includeRoots: true, leafOnly: true })
+              .filter((item) => {
+                // A URL refresh rebuilds its own readable material, not its independently indexed children.
+                return !rebuildableRoots.some(
+                  (root) => root.type === 'url' && root.id !== item.id && item.groupId === root.id
+                )
+              })
+              .map((item) => item.id),
+            ...rebuildableRoots.filter((root) => force && root.type === 'url' && root.data.crawl).map((root) => root.id)
+          ])
         ]
 
         await deleteKnowledgeItemVectors(base, indexResetItemIds)
