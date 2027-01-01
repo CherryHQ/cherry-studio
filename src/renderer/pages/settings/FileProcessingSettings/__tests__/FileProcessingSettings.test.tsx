@@ -391,6 +391,8 @@ describe('processing settings pages', () => {
       })
     )
     expect(Object.keys(await persistedOverrides())).toEqual(['minicpm'])
+    // The untouched model is the preset's own value, so it is not stored as an override.
+    expect((await persistedOverrides()).minicpm?.capabilities?.image_to_text).not.toHaveProperty('modelId')
     fireEvent.change(model, { target: { value: '  my-ocr  ' } })
     fireEvent.blur(model)
     await waitFor(async () =>
