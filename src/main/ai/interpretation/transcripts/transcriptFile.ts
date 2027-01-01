@@ -23,6 +23,7 @@ const segment: z.ZodType<CaptionSegment> = z.looseObject({
   speaker: z
     .looseObject({
       id: z.string(),
+      number: z.number(),
       name: z.string().optional(),
       match: z.enum(['none', 'unsure', 'matched', 'manual'])
     })

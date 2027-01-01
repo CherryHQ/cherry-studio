@@ -1,34 +1,47 @@
-import { speechSeparator } from '@main/ai/localModel'
-
-export type SpokenLanguage = 'zh' | 'en'
+import { speechSeparator, UNSPACED_SCRIPTS } from '@main/ai/localModel'
 
 /** Includes the space before the word where the language needs one. */
 export interface TimedWord {
   readonly text: string
   /** Session time. */
   readonly startMs: number
+  /** If the recogniser says so. */
+  readonly endMs?: number
 }
 
 /** A piece of the original that is worth translating. */
 export interface Clause {
   readonly text: string
   readonly startMs: number
+  /** Where its last word ends, or begins if nobody knows more. */
   readonly endMs: number
 }
 
-const SENTENCE_END = /[。！？!?.]$/
-const ANY_BREAK = /[。！？!?.，,；;：:、]$/
+const SENTENCE_END = /\p{Sentence_Terminal}$/u
+const ANY_BREAK = /\p{Terminal_Punctuation}$/u
 const WORD_ENDS = /[\p{Script=Han}\p{P}]$/u
 const SOUND = /[\p{L}\p{N}]/u
 const FILLERS = /(?<![\p{L}\p{N}])(?:u[mh]+|er+m?|hm+|mm+)(?![\p{L}\p{N}])|[嗯呃]/giu
-/** In characters for Chinese and in words for English. A single one before a full stop is too little to translate. */
-const LIMITS = { zh: { afterBreak: 6, longest: 32 }, en: { afterBreak: 5, longest: 22 } }
+const WORD = /[\p{L}\p{M}\p{N}'’]+/gu
+const SPACED_WORD = new RegExp(`(?:(?![${UNSPACED_SCRIPTS}])[\\p{L}\\p{M}'’])+`, 'gu')
+const CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu
+const LETTER = /(?=\p{L})[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu
+/** An estimate: so many letters of these scripts take as long to say as one Chinese character. */
+const LETTERS_PER_SYLLABLE = 2.5
+/** Measured with Chinese and English. A single one before a full stop is too little to translate. */
+const LIMITS = { characters: { afterBreak: 6, longest: 32 }, words: { afterBreak: 5, longest: 22 } }
 const SHORTEST_SENTENCE = 2
+/** A word can carry a time shortly before the voice that says it was heard. */
+const TURN_TOLERANCE_MS = 120
 
 const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0
 
-export function spokenLanguage(text: string): SpokenLanguage {
-  return count(text, /\p{Script=Han}/gu) > count(text, /[a-z'’]+/gi) ? 'zh' : 'en'
+/** Counts characters in scripts that put no spaces between words, and words in all others. */
+function measure(text: string) {
+  const characters = count(text, CHARACTER) + count(text, LETTER) / LETTERS_PER_SYLLABLE
+  return characters > count(text, SPACED_WORD)
+    ? { size: characters, ...LIMITS.characters }
+    : { size: count(text, WORD), ...LIMITS.words }
 }
 
 export const textOf = (words: readonly TimedWord[]) =>
@@ -44,18 +57,18 @@ export const hasContent = (words: readonly TimedWord[]) => SOUND.test(textOf(wor
 function isComplete(text: string, growing: boolean): boolean {
   // "3." may become "3.5".
   if (growing && /\d[.,]$/.test(text)) return false
-  const language = spokenLanguage(text)
-  const size = count(text, language === 'zh' ? /\p{Script=Han}/gu : /[\p{L}\p{N}'’]+/gu)
+  const { size, afterBreak, longest } = measure(text)
   return (
     (SENTENCE_END.test(text) && size >= SHORTEST_SENTENCE) ||
-    (ANY_BREAK.test(text) && size >= LIMITS[language].afterBreak) ||
-    (size >= LIMITS[language].longest && (!growing || WORD_ENDS.test(text)))
+    (ANY_BREAK.test(text) && size >= afterBreak) ||
+    (size >= longest && (!growing || WORD_ENDS.test(text)))
   )
 }
 
 function toClause(words: readonly TimedWord[]): Clause {
   const spoken = words.filter(({ text }) => SOUND.test(text))
-  return { text: textOf(words), startMs: spoken[0].startMs, endMs: spoken.at(-1)!.startMs }
+  const last = spoken.at(-1)!
+  return { text: textOf(words), startMs: spoken[0].startMs, endMs: last.endMs ?? last.startMs }
 }
 
 /** The words after the first `taken` characters. The last word taken may have grown since, if only by a mark. */
@@ -82,6 +95,10 @@ export class ClauseSplitter {
   private length = 0
   private taken = 0
   private open: readonly TimedWord[] = []
+  /** The current stretch as it was last seen. */
+  private stretch: readonly TimedWord[] = []
+  /** Session times from which someone else speaks, as far as later words can still cross them. */
+  private turns: number[] = []
 
   /** Words after the last clause. */
   get rest(): readonly TimedWord[] {
@@ -90,6 +107,7 @@ export class ClauseSplitter {
 
   /** Takes all words of a stretch, each time it has more. Returns the clauses that became complete. */
   take(words: readonly TimedWord[], stretchEnded: boolean): Clause[] {
+    this.stretch = stretchEnded ? [] : words
     const clauses: Clause[] = []
     const open = [...this.held]
     for (const word of dropCharacters(words, this.taken)) {
@@ -100,15 +118,16 @@ export class ClauseSplitter {
     let from = 0
     for (let end = 1; end <= open.length; end++) {
       const piece = open.slice(from, end)
-      if (!isComplete(textOf(piece), end === open.length && !stretchEnded)) continue
+      const growing = end === open.length && !stretchEnded
+      if (!isComplete(textOf(piece), growing) && !this.turnsBetween(open[end - 1], open[end])) continue
       if (hasContent(piece)) clauses.push(toClause(piece))
       from = end
     }
     this.open = open.slice(from)
-    if (from) {
-      this.held = []
-      this.taken = this.length - lengthOf(this.open)
-    }
+    // A turn can end a clause among the words that were held, and then nothing of the new ones is taken.
+    if (from > this.held.length) this.taken = this.length - lengthOf(this.open)
+    this.held = this.held.slice(from)
+    if (this.open.length) this.turns = this.turns.filter((atMs) => atMs > this.open[0].startMs)
     if (stretchEnded) {
       this.held = this.open
       this.length = this.taken = 0
@@ -117,11 +136,28 @@ export class ClauseSplitter {
     return clauses
   }
 
+  /** Someone else speaks from here on. The clause before ends with the last word said earlier. */
+  beginTurn(atMs: number): Clause[] {
+    this.turns.push(atMs - TURN_TOLERANCE_MS)
+    return this.take(this.stretch, false)
+  }
+
+  /** For speech that does not continue the present stretch. */
+  successor(): ClauseSplitter {
+    const next = new ClauseSplitter()
+    next.turns = this.turns
+    return next
+  }
+
   /** Nobody goes on, so the rest is a clause of its own. */
   flush(): Clause[] {
     const rest = this.open
     this.taken = this.length
     this.held = this.open = []
     return hasContent(rest) ? [toClause(rest)] : []
+  }
+
+  private turnsBetween(before: TimedWord, after?: TimedWord): boolean {
+    return after !== undefined && this.turns.some((atMs) => before.startMs < atMs && after.startMs >= atMs)
   }
 }

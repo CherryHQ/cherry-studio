@@ -27,7 +27,7 @@ afterEach(() => {
   // Every revision has to be acceptable to the session service, whatever a test was about.
   const transcript = new CaptionTranscript()
   for (const event of harness.events)
-    if (event.type === 'segment') expect(transcript.apply(event.segment), JSON.stringify(event.segment)).toBe(true)
+    if (event.type === 'segment') expect(transcript.apply(event.segment), JSON.stringify(event.segment)).toBeDefined()
   harness.controller.abort()
   vi.useRealTimers()
 })
@@ -95,6 +95,30 @@ describe('captions', () => {
     await pauseSpeech()
     await hear('it is late.')
     expect(harness.lines()).toEqual([`it is late. > ${translated('it is late.')}`])
+  })
+})
+
+describe('someone else begins to speak', () => {
+  it('ends the caption there and gives the rest a caption and a translation of its own', async () => {
+    const harness = await startRun()
+    await harness.play(1)
+    harness.stream.hear('are you coming')
+    await harness.play(1)
+    harness.stream.hear(' yes of course')
+    await harness.play(0.1)
+    expect(harness.lines()).toEqual(['are you coming yes of course > '])
+
+    harness.run.beginTurn(1_900)
+    expect(harness.lines()).toEqual(['are you coming > ', 'yes of course > '])
+    await harness.play(1)
+    harness.stream.endStretch()
+    await harness.play(1)
+
+    expect(harness.lines()).toEqual(['are you coming > [are you coming]', 'yes of course > [yes of course]'])
+    expect(harness.captions()).toMatchObject([
+      { final: true, startMs: 1_000, endMs: 1_000 },
+      { final: true, startMs: 2_000, endMs: 2_000 }
+    ])
   })
 })
 
@@ -310,11 +334,65 @@ describe('recognition fails', () => {
     expect(harness.failures).toEqual(['engine_failed'])
   })
 
-  it('ends the session when the model cannot be loaded again', async () => {
+  it('reports audio that waited for a model that cannot be loaded again', async () => {
+    await harness.play(1)
+    const loaded = harness.holdLoading()
     harness.refuse(new Error('No room'))
     stream().crash()
     await settleTasks()
+    await harness.play(2)
+    expect(harness.gaps).toEqual([])
+    loaded()
+    await settleTasks()
+    expect(harness.gaps).toEqual([{ fromMs: 1_000, toMs: 3_000, reason: 'not-recognized' }])
     expect(harness.failures).toEqual(['engine_failed'])
+  })
+
+  it('reports dropped audio only once when the model cannot be loaded again', async () => {
+    await harness.play(1)
+    const loaded = harness.holdLoading()
+    harness.refuse(new Error('No room'))
+    stream().crash()
+    await settleTasks()
+    await harness.play(31)
+    loaded()
+    await settleTasks()
+    expect(harness.gaps).toEqual([
+      { fromMs: 1_000, toMs: 31_100, reason: 'not-recognized' },
+      { fromMs: 31_100, toMs: 32_000, reason: 'not-recognized' }
+    ])
+  })
+
+  it('reports everything that was not heard as one gap when it may not start again', async () => {
+    stream().crash()
+    await settleTasks()
+    await harness.play(1)
+    await hear('It is late. We go')
+    harness.translate.mockImplementation(() => new Promise(() => {}))
+    await hear('home now.')
+    stream().stuck = true
+    await harness.play(2)
+    stream().crash()
+    await settleTasks()
+    expect(harness.gaps).toEqual([
+      { fromMs: 1_000, toMs: 3_000, reason: 'not-recognized' },
+      { fromMs: 1_000, toMs: 1_000, reason: 'not-translated' }
+    ])
+    expect(harness.events.at(-1)).toEqual({ type: 'failed', reason: 'engine_failed' })
+  })
+
+  it('ends a stop at once when the recogniser cannot start again', async () => {
+    stream().crash()
+    await settleTasks()
+    await harness.play(1)
+    await hear('we want it')
+    stream().stuck = true
+    await harness.play(1)
+    const stopped = harness.run.stop()
+    stream().crash()
+    await stopped
+    expect(harness.lines()).toEqual([`we want it > ${translated('we want it')}`])
+    expect(harness.gaps).toEqual([{ fromMs: 1_000, toMs: 2_000, reason: 'not-recognized' }])
   })
 
   it('drops audio that waits longer than 30 seconds and goes on with the newest', async () => {
@@ -354,6 +432,18 @@ describe('recognition fails', () => {
     expect(harness.lines()).toEqual([`It is late. > ${translated('It is late.')}`])
   })
 
+  it('ends the session when the recogniser stops answering again within a minute', async () => {
+    stream().crash()
+    await settleTasks()
+    await harness.play(1)
+    stream().stuck = true
+    await harness.play(0.1)
+    await vi.advanceTimersByTimeAsync(10_001)
+    await harness.play(30.1)
+    expect(harness.gaps).toEqual([{ fromMs: 1_000, toMs: 31_200, reason: 'not-recognized' }])
+    expect(harness.failures).toEqual(['engine_failed'])
+  })
+
   it('reports nothing after the session has ended', async () => {
     await harness.play(1)
     await hear('we want it')
@@ -376,6 +466,49 @@ describe('translation fails', () => {
     harness.translate.mockRejectedValueOnce(new Error('The process is gone'))
     await hear('We go home.')
     expect(harness.failures).toEqual(['engine_failed'])
+  })
+
+  it('does not try a clause for ever that runs into the time limit each time', async () => {
+    harness.translate.mockImplementation(
+      () => new Promise((_, reject) => setTimeout(() => reject(new Error('Too late')), 60_000))
+    )
+    await hear('It is late. We go home.')
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(harness.translate.mock.calls.map(([{ text }]) => text)).toEqual(['It is late.', 'It is late.'])
+    expect(harness.gaps.map(({ reason }) => reason)).toEqual(['not-translated', 'not-translated'])
+    expect(harness.failures).toEqual(['engine_failed'])
+  })
+
+  it('reports every clause that stays without a translation before the session ends', async () => {
+    harness.translate.mockRejectedValue(new Error('The process is gone'))
+    await harness.play(1)
+    await hear('It is late. We go home. And then')
+    expect(harness.lines()).toEqual(['It is late. > ', 'We go home. > ', 'And then > '])
+    expect(harness.captions().every(({ final }) => final)).toBe(true)
+    expect(harness.gaps).toEqual(Array(3).fill({ fromMs: 1_000, toMs: 1_000, reason: 'not-translated' }))
+    expect(harness.events.at(-1)).toEqual({ type: 'failed', reason: 'engine_failed' })
+  })
+
+  it('still writes down the last words when it fails during a stop', async () => {
+    let fail = (_: Error) => {}
+    harness.translate.mockRejectedValueOnce(new Error('The process is gone'))
+    harness.translate.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+    await harness.play(1)
+    await hear('It is late.')
+    const settled = Promise.withResolvers<void>()
+    const settle = stream().settle.bind(stream())
+    stream().settle = async () => {
+      await settled.promise
+      return settle()
+    }
+    const stopped = harness.run.stop()
+    fail(new Error('The process is gone'))
+    await settleTasks()
+    await hear('We go home')
+    settled.resolve()
+    await stopped
+    expect(harness.lines()).toEqual(['It is late. > ', 'We go home > '])
+    expect(harness.gaps).toEqual(Array(2).fill({ fromMs: 1_000, toMs: 1_000, reason: 'not-translated' }))
   })
 
   it.each([

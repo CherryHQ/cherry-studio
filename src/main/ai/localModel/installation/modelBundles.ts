@@ -124,6 +124,11 @@ export const LOCAL_MODEL_BUNDLES = {
     installDirKey: 'feature.translation.hy_mt3',
     runtime: { engine: 'llama-server' }
   },
+  'nemotron-3-diarization-q4': {
+    ...bundledModelAssets['nemotron-3-diarization-q4'],
+    installDirKey: 'feature.diarization.nemotron',
+    runtime: { engine: 'onnx-diarization' }
+  },
   'qwen3-tts-0.6b-customvoice-8bit': {
     ...bundledModelAssets['qwen3-tts-0.6b-customvoice-8bit'],
     installDirKey: 'feature.tts.qwen3',

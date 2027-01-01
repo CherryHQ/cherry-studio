@@ -18,7 +18,7 @@ import {
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { CONTENT_LABELS, gapText } from '@renderer/components/interpretation/captionLabels'
-import { type ListedSpeaker, speakerName } from '@renderer/components/interpretation/captionSpeakers'
+import { speakerName } from '@renderer/components/interpretation/captionSpeakers'
 import {
   type TranscriptEntry,
   type TranscriptNames,
@@ -29,13 +29,14 @@ import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import type { CaptionSpeaker } from '@shared/ai/interpretation'
 import type { InterpretationCaptionContent } from '@shared/data/preference/preferenceTypes'
 
 const logger = loggerService.withContext('LiveInterpreterTranscript')
 
 interface TranscriptProps {
   readonly entries: readonly TranscriptEntry[]
-  readonly speakers: ReadonlyMap<string, ListedSpeaker>
+  readonly speakers: ReadonlyMap<string, CaptionSpeaker>
 }
 
 function namesOf(t: TFunction, speakers: TranscriptProps['speakers']): TranscriptNames {

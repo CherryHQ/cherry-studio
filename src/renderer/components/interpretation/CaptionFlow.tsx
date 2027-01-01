@@ -11,9 +11,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@renderer/utils/style'
-import type { CaptionSegment } from '@shared/ai/interpretation'
+import type { CaptionSegment, CaptionSpeaker } from '@shared/ai/interpretation'
 
-import { type ListedSpeaker, listSpeakers, speakerName } from './captionSpeakers'
+import { listSpeakers, speakerName } from './captionSpeakers'
 import {
   advanceStage,
   type CaptionSide,
@@ -43,6 +43,11 @@ export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) 
   const speakers = useMemo(() => listSpeakers(segments), [segments])
   const { ruler, countLines, width } = useLineCounter(metrics)
   const { groups, leaving, still } = useCaptionStage(segments, metrics, countLines, `${width}`)
+  /** A finished caption stays as it is on the screen, but who said it may become known later. */
+  const speakerOf = ({ segment: { id } }: PlacedGroup) => {
+    const speaker = segments.findLast((segment) => segment.id === id)?.speaker
+    return speaker && speakers.get(speaker.id)
+  }
 
   return (
     <div
@@ -74,7 +79,7 @@ export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) 
             leaving={'leftAt' in group}
             past={group !== groups.at(-1) && group.completeAt !== undefined}
             still={still}
-            speaker={group.segment.speaker && speakers.get(group.segment.speaker.id)}
+            speaker={speakerOf(group)}
             labelled={speakers.size > 0}
             style={style}
             metrics={metrics}
@@ -90,7 +95,7 @@ interface CaptionGroupProps extends Omit<CaptionFlowProps, 'segments'> {
   readonly leaving: boolean
   readonly past: boolean
   readonly still: boolean
-  readonly speaker?: ListedSpeaker
+  readonly speaker?: CaptionSpeaker
   readonly labelled: boolean
 }
 

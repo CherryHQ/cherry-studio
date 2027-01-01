@@ -20,6 +20,7 @@ import { InterpretationCaptionWindowService } from '@main/ai/interpretation/Inte
 import { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
 import { InterpretationSpeechDetectionService } from '@main/ai/interpretation/microphone/InterpretationSpeechDetectionService'
+import { InterpretationSpeakerService } from '@main/ai/interpretation/speakers/InterpretationSpeakerService'
 import { InterpretationTranscriptService } from '@main/ai/interpretation/transcripts/InterpretationTranscriptService'
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
@@ -29,6 +30,7 @@ import { LocalModelService } from '@main/ai/localModel'
 import { OcrInferenceService } from '@main/ai/localModel'
 import { RedactionInferenceService } from '@main/ai/localModel'
 import { TranslationInferenceService } from '@main/ai/localModel'
+import { DiarizationInferenceService } from '@main/ai/localModel'
 import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { McpAppViewService } from '@main/ai/mcp/McpAppViewService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
@@ -258,6 +260,7 @@ export const services = {
   InterpretationCaptionWindowService,
   InterpretationMicrophoneService,
   InterpretationSpeechDetectionService,
+  InterpretationSpeakerService,
   InterpretationTranscriptService,
   ClaudeCodeWarmQueryManager,
   ClaudeCodeSessionStateService,
@@ -270,6 +273,7 @@ export const services = {
   RedactionInferenceService,
   LlmInferenceService,
   TranslationInferenceService,
+  DiarizationInferenceService,
   LocalModelService,
   KnowledgeService,
   KnowledgeVectorStoreService,

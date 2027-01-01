@@ -564,6 +564,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.microphone.sensitivity': PreferenceTypes.InterpretationMicrophoneSensitivity
     // target-key-definitions/complex/complex
+    'feature.interpretation.speakers.enabled': boolean
+    // target-key-definitions/complex/complex
     'feature.interpretation.transcript.keep': PreferenceTypes.InterpretationTranscriptKeeping
     // target-key-definitions/complex/complex
     'feature.local_model.chat_settings': PreferenceTypes.LocalChatModelSettings
@@ -1151,6 +1153,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.microphone.auto_gain': true,
     'feature.interpretation.microphone.device_id': null,
     'feature.interpretation.microphone.sensitivity': 'sensitive',
+    'feature.interpretation.speakers.enabled': false,
     'feature.interpretation.transcript.keep': 'ask',
     'feature.local_model.chat_settings': {  },
     'feature.local_model.download_source': 'auto',
@@ -1336,7 +1339,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 423
+ * - 总配置项: 424
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

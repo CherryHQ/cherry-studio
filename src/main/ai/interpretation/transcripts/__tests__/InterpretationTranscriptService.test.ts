@@ -324,7 +324,7 @@ describe('InterpretationTranscriptService', () => {
       fail(code)
       const id = await meet()
       expect(result()).toEqual({ sessionId: id, problem })
-      expect(sessions.getSnapshot().segments).toEqual([HELLO])
+      expect(sessions.getSnapshot().segments).toMatchObject([HELLO])
 
       await transcripts.retry()
       expect(result()).toEqual({ sessionId: id })
@@ -430,7 +430,7 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.delete(id)).rejects.toMatchObject({ reason: 'invalid_request' })
       await transcripts.deleteAll()
       expect(onDisk()).toEqual([id])
-      expect(sessions.getSnapshot().segments).toEqual([HELLO])
+      expect(sessions.getSnapshot().segments).toMatchObject([HELLO])
       expect(gone).toEqual([])
     })
 

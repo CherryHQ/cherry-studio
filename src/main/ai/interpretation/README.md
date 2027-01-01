@@ -25,6 +25,8 @@ plugin's page if the start is refused, because nobody sees an error without a wi
 2. Drop every event whose `sequence` is not above the snapshot's.
 3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript, and `cleared`
    empties the one of a session that has ended.
+4. Set the speaker of every segment that a `speaker` event names. It can come after a segment is final and after the
+   session has ended, and it changes neither text nor revision.
 
 `start` resolves in phase `starting`. Later outcomes, including a failure, arrive only as `state` events.
 Draw from the events, not from a command's response: the `running` event can arrive before the response.
@@ -82,6 +84,27 @@ that opens a panel also needs a `CaptionPanel` value, so that the window grows b
 `CaptionTranscript.tsx` lists the finished utterances and the gaps of the session; `transcript.ts` puts them in
 order and turns them into plain text. Unlike a menu it stays open while people work in other windows, and after the
 session has ended.
+
+## Speakers
+
+The [decision](../../../../.agents/notes/implemented/feature/2026-12-31-interpretation-speakers.md) explains the model,
+its limits and why no voice is stored.
+
+`speaker.number` counts speakers in the order they were first told apart and never changes, so show it as it is
+instead of counting. A caption without a `speaker` is one where nobody knows who spoke: say nothing rather than guess.
+
+`session.rename_speaker` names a speaker in all captions, also in later ones, until the text is deleted. An empty name
+takes it away. Main-process code that finds out who speaks calls `labelSpeaker(sessionId, segmentId, speakerId)`; the
+service numbers new speakers and keeps the label when the engine corrects the text.
+
+`InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
+`feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
+is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onCaption` of the session service, as anybody else can who must not hold the
+session up. `SpeakerRun` gives the sound to the model and labels a caption when one voice is clear. Labels come late and
+can be missing; after a failure none follow in that session. It also tells the engine when someone else began to speak
+(`reportTurn`), so that a caption does not hold two people. What a voice sounds like never leaves the
+[model's process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization),
+which ends with the session.
 
 ## Delete what was said
 
@@ -171,7 +194,29 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
 - Release everything when the signal aborts, and never log caption text.
 - Never make a call wait for work that can take seconds: a `stop` runs after the calls before it, and the service
   gives up on all of them together after five seconds.
+- Implement `beginTurn` if the engine cuts captions itself but cannot hear who speaks. It names a moment that is a second
+  or more in the past. Cut at the nearest word if those words are still open, and otherwise do nothing.
 - An engine whose models people can choose lists them with `listModels`.
+
+## Captions from recognised words
+
+An engine that recognises speech and has its text translated by something else uses `captions/`. Nothing in there knows
+a model, a service or a pair of languages.
+
+| File | Does |
+| --- | --- |
+| `clauses.ts` | `ClauseSplitter` cuts recognised words into clauses that are worth translating |
+| `CaptionWriter.ts` | Shows the words after the last clause, turns clauses into segments, and has them translated |
+| `TranslationQueue.ts` | Keeps the order of translations and applies what the engine decides after a failure |
+
+- Give `take()` all words of a stretch each time there are more. A cut is final, so leave out words that may still
+  change, and pass those to `show()` as `changing`. Call `flush()` where nobody goes on, and `beginTurn()` where another
+  voice began.
+- The engine says which language a clause is in, with the same tag as the `source` of a direction. Any other language is
+  shown as it is. Until the language is certain, keep the words from `take()` and show all of them as `changing`.
+- A `ClauseTranslator` makes one attempt and brings its own time limit. `afterFailure` answers `retry`, `skip` or
+  `end`, and may wait first. The queue logs nothing, because an error can repeat the text.
+- The length limits were measured with Chinese and English. Those for other scripts are estimates.
 
 ## The local engine
 
@@ -183,14 +228,15 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
 | `localModels.ts` | Reads the two preferences, says whether both models can run and are installed, and lists the choices |
 | `localEngine.ts` | Loads both models and maps their failures to reasons |
 | `RecognitionFeed.ts` | Holds audio back, gives it to the recogniser, restarts it, and accounts for what was lost |
-| `clauses.ts` | Cuts recognised words into clauses |
-| `TranslationQueue.ts` | Translates one clause after another and tries once more after a failure |
-| `LocalEngineRun.ts` | Ties these together and turns clauses into segments |
+| `spokenLanguage.ts` | Tells Chinese from English by the letters |
+| `localTranslator.ts` | Translates one clause with the local model and decides what follows a failure |
+| `LocalEngineRun.ts` | Ties these to `captions/` and ends a sentence when nobody goes on |
 
 - It needs continuous audio and no host voice detection. The recogniser brings its own, which only decides what to
   listen to. Clauses end by their text, or when no new word follows.
 - Measure every wait in the time that recognition has reached, not on a clock. A slow computer would otherwise cut
   sentences.
+- A change of voice also ends a clause, at the word nearest to it. Words of a clause that is complete already stay there.
 - A new model needs an entry in the shared model facts, not a branch here. `ai.interpretation.engine.list_models`
   then offers it, with the reasons if it does not fit. `local_model.*` installs it and reports its progress.
 - Neither a missing model nor a failure may lead to another model or to a cloud service.
