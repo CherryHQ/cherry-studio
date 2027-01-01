@@ -14,7 +14,7 @@ const FORMAT = 1
 
 // Loose objects, so that fields added later survive without a new format.
 const captionText = z.looseObject({ lang: z.string(), settled: z.string(), tentative: z.string() })
-const segment: z.ZodType<CaptionSegment> = z.looseObject({
+const segment = z.looseObject({
   id: z.string(),
   revision: z.number(),
   final: z.boolean(),
@@ -23,7 +23,8 @@ const segment: z.ZodType<CaptionSegment> = z.looseObject({
   speaker: z
     .looseObject({
       id: z.string(),
-      number: z.number(),
+      /** Missing in files from before speakers had one. */
+      number: z.number().optional(),
       name: z.string().optional(),
       match: z.enum(['none', 'unsure', 'matched', 'manual'])
     })
@@ -103,6 +104,15 @@ function linesOf({
   return lines.map((value) => `${JSON.stringify(value)}\n`).join('')
 }
 
+/** Counts speakers without a number in the order of their captions, as windows did when these files were written. */
+function numberSpeakers(segments: readonly z.infer<typeof segment>[]): CaptionSegment[] {
+  const ids = [...new Set(segments.map(({ speaker }) => speaker?.id).filter((id) => id !== undefined))]
+  return segments.map(({ speaker, ...rest }) => ({
+    ...rest,
+    ...(speaker && { speaker: { ...speaker, number: speaker.number ?? ids.indexOf(speaker.id) + 1 } })
+  }))
+}
+
 /** Throws when the line is damaged or has a newer format. */
 export function readTranscriptHead(firstLine: string): InterpretationTranscriptHead {
   const { format: _format, ...rest } = head.parse(JSON.parse(firstLine))
@@ -119,5 +129,5 @@ export function readTranscript(content: string): InterpretationTranscript {
   if (segments.length !== transcript.segmentCount || gaps.length !== transcript.gapCount) {
     throw new Error('Interpretation transcript is incomplete')
   }
-  return { ...transcript, segments, gaps }
+  return { ...transcript, segments: numberSpeakers(segments), gaps }
 }

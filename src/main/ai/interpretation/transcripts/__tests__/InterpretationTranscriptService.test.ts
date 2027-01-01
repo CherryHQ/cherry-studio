@@ -265,6 +265,69 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.read(next)).resolves.toMatchObject({ segments: [HELLO], gaps: [] })
     })
 
+    it('contains who spoke and their name when that is only known after the end, also when the next session follows at once', async () => {
+      const id = await meet(BYE)
+      broadcast.mockClear()
+      sessions.labelSpeaker(id, 'b', 'voice-1')
+      const speaker = { id: 'voice-1', number: 1, match: 'none' }
+      expect((await transcripts.read(id)).segments[0].speaker).toEqual(speaker)
+      expect(broadcast).toHaveBeenCalledWith('ai.interpretation.transcript.changed', undefined)
+
+      sessions.renameSpeaker(id, 'voice-1', 'Anna')
+      await begin()
+      expect((await transcripts.read(id)).segments[0].speaker).toEqual({ ...speaker, name: 'Anna', match: 'manual' })
+
+      sessions.reportGap(id, GAP)
+      const { segments, gaps } = await transcripts.read(id)
+      expect(segments[0].speaker).toEqual({ ...speaker, name: 'Anna', match: 'manual' })
+      expect(gaps).toEqual([GAP])
+    })
+
+    it('no longer contains a speaker whose label is taken back after the end', async () => {
+      const id = await meet(BYE)
+      sessions.labelSpeaker(id, 'b', 'voice-1')
+      sessions.labelSpeaker(id, 'b', undefined)
+      await begin()
+      expect((await transcripts.read(id)).segments[0]).not.toHaveProperty('speaker')
+    })
+
+    it('keeps the numbers of speakers, and counts them in a file from before they had one', async () => {
+      const later = (id: string, startMs: number) =>
+        segment(id, 1, [`${id}.`], { final: true, startMs, endMs: startMs + 500 })
+      const id = await meet(BYE, later('c', 4_000), later('d', 5_000))
+      sessions.labelSpeaker(id, 'd', 'voice-9')
+      for (const caption of ['b', 'c']) sessions.labelSpeaker(id, caption, 'voice-3')
+      sessions.renameSpeaker(id, 'voice-3', 'Anna')
+      await begin()
+      const speakersOf = async () => (await transcripts.read(id)).segments.map(({ speaker }) => speaker)
+      const anna = { id: 'voice-3', name: 'Anna', match: 'manual' }
+      const other = { id: 'voice-9', match: 'none' }
+      const withNumbers = (first: number, second: number) => [
+        { ...anna, number: first },
+        { ...anna, number: first },
+        { ...other, number: second }
+      ]
+      expect(await speakersOf()).toEqual(withNumbers(2, 1))
+
+      const file = path.join(root, id, 'transcript.jsonl')
+      const older = readFileSync(file, 'utf8').replaceAll(/,"number":\d+/g, '')
+      expect(older).not.toContain('"number"')
+      writeFileSync(file, older)
+      expect(await speakersOf()).toEqual(withNumbers(1, 2))
+      sessions.reportGap(id, GAP)
+      expect(await speakersOf()).toEqual(withNumbers(1, 2))
+    })
+
+    it('brings nothing back when a label or a name arrives after the text was deleted', async () => {
+      const id = await meet(BYE)
+      sessions.labelSpeaker(id, 'b', 'voice-1')
+      await transcripts.delete(id)
+      sessions.labelSpeaker(id, 'b', 'voice-2')
+      expect(() => sessions.renameSpeaker(id, 'voice-1', 'Anna')).toThrow('invalid_request')
+      await settle()
+      expect(onDisk()).toEqual([])
+    })
+
     it('leaves a damaged transcript alone when its last gap arrives', async () => {
       const id = await meet()
       const file = path.join(root, id, 'transcript.jsonl')
