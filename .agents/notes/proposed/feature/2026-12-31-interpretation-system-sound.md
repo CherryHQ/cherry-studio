@@ -17,6 +17,7 @@ In an online call with a headset, the microphone hears only the person at the co
 - `electron-builder.yml` has no `NSAudioCaptureUsageDescription`, which macOS requires for system sound.
 - The [documentation of Electron 45](https://github.com/electron/electron/blob/v45.8.2/docs/api/desktop-capturer.md#macos-versions-142-or-higher) describes system sound on macOS 14.2 and later. Without permission it delivers a track that has already ended, and no error.
 - Only the source of Electron 45.8.2 and its Chromium shows the following, and nothing of it has been run: sound can be requested without video and without a click; `restrictOwnAudio` leaves out the application's own sound; an unanswered permission question blocks all audio of the application after 60 seconds, until its audio process restarts.
+- In the same source, an opened track says in its settings whether the application's own sound is left out. The browser answers yes only if it was asked and the system can do it. It does not measure the sound.
 - In the same source, a stream that delivers nothing reaches the audio graph as silence. Arriving audio therefore does not prove that every source still works.
 
 ## Bounded context and domain model
@@ -54,6 +55,7 @@ For example, someone joins a call with a headset and chooses both. The session c
 - A session keeps the source choice it started with.
 - The gain of one source does not depend on the other.
 - A gap without a named source means that nothing was heard. Where the gaps of both sources overlap, nothing was heard either.
+- The state says that Cherry Studio's own sound is left out only after an opened source has said so. Until then it is `unknown`, which counts as not left out. Every opening renews the answer, before a session and during it.
 - Audio is neither stored nor written to logs.
 
 All other rules of the microphone decision stay as they are and apply to both sources.
@@ -64,7 +66,7 @@ All other rules of the microphone decision stay as they are and apply to both so
 | --- | --- | --- |
 | System sound is chosen in the settings | A check runs, and macOS asks if it has not asked before | None needed |
 | A check is started during a session or a dictation | It is refused, and the person is told that audio is in use. Read-aloud stops, as it does when a session starts | Finish the other one |
-| A session with system sound starts, and no check has succeeded since the application started | The same check runs while the session is `starting`, before the engine and the clock | None needed |
+| A session with system sound starts, and no check has succeeded since the application started, also where nobody has to be asked | The same check runs while the session is `starting`, before the engine and the clock | None needed |
 | System sound is denied | `failed` with reason `system_sound_permission`; no engine starts | Open the system settings, then check again |
 | Nobody answers the question for 60 seconds | The check fails without an answer, and a start fails with it. The source code suggests that no sound works in the application until its audio process restarts | Check again; if that fails, restart the application |
 | System sound is not supported | The settings say so; a start with it fails with reason `system_sound_unsupported` | Choose the microphone |
@@ -79,7 +81,8 @@ All other rules of the microphone decision stay as they are and apply to both so
 
 ## Falsifiable assumptions and revisit conditions
 
-- **A track that is still live a second after opening means that the system allows system sound.** macOS offers no documented way to ask. Revisit if a packaged build gets a live track without permission.
+- **A track that delivers frames, or is still live five seconds after opening, means that the system allows system sound.** In the source, opening returns only after the question was answered. macOS offers no documented way to ask. Revisit if a packaged build gets a live track without permission.
+- **The browser is right when it says that own sound is left out.** The packaged builds of AC13 and AC14 play a sound in Cherry Studio and look for it in the capture. Revisit if it is there.
 - **System sound delivers frames while nothing plays.** The Windows source does this on purpose; for macOS it is not confirmed. Until a packaged build confirms it, only an ended track counts as a stop of system sound, and not missing frames.
 - **The two sources stay together.** Both audio graphs run on the clock of the output device, and the browser drops or fills what a source is ahead or behind. Revisit if their distance changes by more than 200 milliseconds in an hour. A source that is opened again is placed by the session clock, which may be about a second away after three hours.
 - **Sound can be requested without video, and then needs no screen recording permission.** Revisit if macOS asks for it.
@@ -110,7 +113,7 @@ All other rules of the microphone decision stay as they are and apply to both so
 5. Compare the frames that the microphone's track has delivered once a second, and open it again when they stand still. Today a microphone that goes quiet without ending looks like silence, also without system sound.
 6. Add the capture state `lost`, the field `missing` of a gap, the pause reasons `system-sound-unavailable` and `sound-unavailable`, and the errors `system_sound_permission` and `system_sound_unsupported`.
 7. Let `VoiceSessionService` allow `display-capture` only to the window that the reservation's holder names, and answer its request with system sound and without a picture.
-8. Ask for system sound without the application's own sound. Say in the state whether the system can do that. Where it cannot, a spoken translation must not play in a session that hears system sound, because the session would interpret itself.
+8. Ask for system sound without the application's own sound. Say in the state (`ownSound`: `unknown`, `excluded` or `included`) what the opened source answered, not what was asked for. Unless it is `excluded`, a spoken translation must not play in a session that hears system sound, because the session would interpret itself.
 9. Offer other windows the state of system sound, its level, a check, and a way to the system settings. The state says whether the system supports it, what the last check found, and whether a session hears it.
 10. Let the speech detector listen to the mix. Report a missing signal only for the microphone, because a computer that plays nothing is normal.
 11. Add `NSAudioCaptureUsageDescription`.
@@ -137,9 +140,10 @@ One preference is added, and its default keeps today's behavior. No stored data 
 - AC11 — Pause, stop, a locked screen, sleep and closing the window release every source. (verification: unit, renderer)
 - AC12 — The settings offer the three choices, say what the system does not support, and recommend a headset for both. (verification: renderer)
 - AC13 — In a packaged build on macOS, the question appears, system sound arrives, Cherry Studio's own sound does not, a refusal is noticed, and a change of output is followed. (verification: packaged artifact)
-- AC14 — In a packaged build on Windows, system sound arrives and a change of output is followed. (verification: packaged artifact)
+- AC14 — In a packaged build on Windows, system sound arrives and a change of output is followed. On Windows 11 Cherry Studio's own sound does not arrive, and on Windows 10 the state says that it is included. (verification: packaged artifact)
 - AC15 — In an hour with both sources, their distance changes by less than 200 milliseconds and nothing is lost without a report. (verification: packaged artifact)
 - AC16 — A microphone that stops delivering without ending is opened again, also in a session without system sound, and the time is reported as a gap. (verification: unit, renderer)
+- AC17 — The state says that own sound is left out only after an opened source said so, and follows the answer of every later opening. (verification: unit, renderer)
 
 ## Risks
 
