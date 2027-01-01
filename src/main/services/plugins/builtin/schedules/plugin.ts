@@ -1,3 +1,4 @@
+import { SCHEDULES_PLUGIN_SKILL_TOOLS } from '@shared/ai/builtinPluginTools'
 import { CRON_TOOL_NAME, NOTIFY_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
@@ -19,10 +20,7 @@ export const schedulesPlugin = {
   id: 'builtin.schedules',
   displayName: 'Schedules',
   skills: ['cherry-schedules', 'cherry-notifications'],
-  skillTools: {
-    'cherry-schedules': [CRON_TOOL_NAME],
-    'cherry-notifications': [NOTIFY_TOOL_NAME]
-  },
+  skillTools: SCHEDULES_PLUGIN_SKILL_TOOLS,
   runtimeOnly: true,
   mcpServers: [schedulesMcp]
 } as const

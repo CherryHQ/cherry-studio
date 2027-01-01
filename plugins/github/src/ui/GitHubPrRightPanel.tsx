@@ -5,7 +5,6 @@ import {
   ExternalLink,
   GitMerge,
   Loader2,
-  MessageSquare,
   RefreshCw,
   ShieldCheck,
   Sparkles
@@ -13,9 +12,12 @@ import {
 import { Activity, useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  Badge,
   Button,
   Checkbox,
+  Composer,
+  ComposerFooter,
+  ComposerInput,
+  ComposerSubmit,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -40,10 +42,10 @@ import {
 
 import { summarizeChecks } from '../review'
 import type { ReviewModel } from '../server/pageContract'
-import type { PrMergeMethod, PullRequestCheck, PullRequestDetail, PullRequestReviewThread } from '../server/rpcContract'
+import type { PrMergeMethod, PullRequestCheck, PullRequestReviewThread } from '../server/rpcContract'
 import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
-import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
+import { CheckStateIcon, PrStateBadge } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { usePageInvalidation, useGitHubClient, usePluginTranslation, useWindow } from './pageApi'
 import { PinnedChanges } from './PinnedChanges'
@@ -68,37 +70,6 @@ const EMPTY_PR_DRAFT: PrRightPanelDraft = {
   comment: '',
   reviewBody: '',
   replyDrafts: {}
-}
-
-function PrStateBadge({
-  state,
-  isDraft,
-  t
-}: {
-  readonly state: PullRequestDetail['state']
-  readonly isDraft: boolean
-  readonly t: (key: string) => string
-}) {
-  const cls = isDraft
-    ? 'border-border bg-muted text-muted-foreground'
-    : state === 'MERGED'
-      ? MERGED_BADGE_CLASS
-      : state === 'CLOSED'
-        ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
-        : 'border-success-border bg-success-subtle text-success-subtle-foreground'
-  const label = isDraft
-    ? t('pr.state.draft')
-    : state === 'MERGED'
-      ? t('pr.state.merged')
-      : state === 'CLOSED'
-        ? t('pr.state.closed')
-        : t('inbox.state_filter.OPEN')
-  return (
-    <Badge variant="outline" className={`gap-1 ${cls}`}>
-      <PrStateIcon state={state} isDraft={isDraft} className="size-3 shrink-0" />
-      {label}
-    </Badge>
-  )
 }
 
 function TabCount({
@@ -495,7 +466,7 @@ export function GitHubPrRightPanel({
       {/* PR Header */}
       <div className="space-y-2 border-b border-border-subtle px-4 py-3">
         <div className="flex items-center gap-1.5">
-          <PrStateBadge state={detail.state} isDraft={detail.isDraft} t={t} />
+          <PrStateBadge pr={detail} t={t} />
           <span className="text-xs text-muted-foreground tabular-nums">#{detail.number}</span>
           <span className="min-w-0 truncate text-xs text-muted-foreground">@{detail.author}</span>
           <div className="ms-auto flex shrink-0 items-center gap-0.5">
@@ -563,6 +534,7 @@ export function GitHubPrRightPanel({
                 <div className="text-xs font-medium text-foreground">{t('pr.review.title')}</div>
                 <Textarea.Input
                   rows={3}
+                  size="sm"
                   disabled={!canWritePr}
                   name="review"
                   value={reviewBody}
@@ -749,25 +721,24 @@ export function GitHubPrRightPanel({
                 </div>
               )}
 
-              <div className="space-y-2 pt-1">
-                <Textarea.Input
-                  rows={2}
+              <div className="pt-1">
+                <Composer
+                  size="sm"
                   disabled={!canWritePr}
-                  value={newComment}
-                  onChange={(e) => updateActiveDraft((prev) => ({ ...prev, comment: e.target.value }))}
-                  placeholder={t('pr.overview.add_comment_placeholder')}
-                />
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={submitting || !canWritePr || !newComment.trim()}
-                    onClick={() => void handleAddComment()}>
-                    <MessageSquare className="size-3.5" />
-                    <span>{t('pr.overview.post_comment')}</span>
-                  </Button>
-                </div>
+                  canSubmit={!submitting && Boolean(newComment.trim())}
+                  onSubmit={() => void handleAddComment()}>
+                  <ComposerInput
+                    rows={2}
+                    value={newComment}
+                    onChange={(e) => updateActiveDraft((prev) => ({ ...prev, comment: e.target.value }))}
+                    placeholder={t('pr.overview.add_comment_placeholder')}
+                  />
+                  <ComposerFooter>
+                    <Tooltip content={t('pr.overview.post_comment')} asChild>
+                      <ComposerSubmit aria-label={t('pr.overview.post_comment')} />
+                    </Tooltip>
+                  </ComposerFooter>
+                </Composer>
               </div>
             </div>
           </TabsContent>

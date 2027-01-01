@@ -60,7 +60,7 @@ flowchart LR
 
 ## 兼容性与迁移
 
-首发前的官方包需改为单文档并重新构建，删除 `SurfaceDeclaration.routes`。宿主拒绝按路由命名的 HTML 和旧路由表。社区包检查、插槽 ID、Worker 授权和审批沿用现有规则。
+首发前的官方包需改为单文档并重新构建，删除 `SurfaceDeclaration.routes`。宿主拒绝按路由命名的 HTML 和旧路由表。社区包检查和插槽 ID 规则保持不变，Worker 校验遵循[插槽 Worker 契约](../architecture/2026-12-27-plugin-slot-web-worker.md)。
 
 ## 影响
 

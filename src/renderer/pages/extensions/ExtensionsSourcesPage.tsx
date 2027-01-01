@@ -114,13 +114,12 @@ export function ExtensionsSourcesPage() {
       innerClassName="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
         title={t('extensions.nav.sources')}
-        help={t('extensions.sources.description')}
         actionLayout="toolbar"
         className="mb-5 shrink-0"
         action={<ExtensionsAddMenu context="sources" />}
       />
 
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea className="extensions-page-scroll min-h-0 flex-1">
         {sources.length > 0 && (
           <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
             <SettingTitle role="heading" aria-level={2}>

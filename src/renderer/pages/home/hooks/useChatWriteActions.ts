@@ -6,7 +6,7 @@ import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import type { ChatWriteActions } from '@renderer/hooks/chat/ChatWriteContext'
 import { ipcApi } from '@renderer/ipc'
-import { getStreamBlockedMessage } from '@renderer/services/aiTransport'
+import { getStreamBlockedError } from '@renderer/services/aiTransport'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
@@ -23,7 +23,7 @@ import type {
   Message as DbMessage
 } from '@shared/data/types/message'
 import { type UniqueModelId } from '@shared/data/types/model'
-import { createClearContextPart, hasClearContextPart } from '@shared/data/types/uiParts'
+import { createClearContextPart, hasClearContextPart, withTranslationPart } from '@shared/data/types/uiParts'
 import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 
 import type { useTopicMessagesCache } from './useTopicMessagesCache'
@@ -86,6 +86,7 @@ interface Params {
   startNewContextBlocked: boolean
   assistant?: Assistant
   composerModelId?: UniqueModelId
+  composerTurnOptions?: AssistantTurnOptions
 }
 
 interface Result {
@@ -109,7 +110,8 @@ export function useChatWriteActions(params: Params): Result {
     scrollToBottom,
     startNewContextBlocked,
     assistant,
-    composerModelId
+    composerModelId,
+    composerTurnOptions
   } = params
   const {
     branchWithoutIds,
@@ -280,10 +282,13 @@ export function useChatWriteActions(params: Params): Result {
   )
 
   const handleEditMessage = useCallback<ChatWriteActions['editMessage']>(
-    async (messageId, editedParts) => {
+    async (messageId, edit) => {
       await seedOptimisticBranch((items) => {
-        const patch = (msg: BranchMessagesResponse['items'][number]['message']) =>
-          msg.id === messageId ? { ...msg, data: { ...msg.data, parts: editedParts } } : msg
+        const patch = (msg: BranchMessagesResponse['items'][number]['message']) => {
+          if (msg.id !== messageId) return msg
+          const parts = Array.isArray(edit) ? edit : withTranslationPart(msg.data.parts, edit.translation)
+          return { ...msg, data: { ...msg.data, parts } }
+        }
         return items.map((item) => ({
           ...item,
           message: patch(item.message),
@@ -291,8 +296,11 @@ export function useChatWriteActions(params: Params): Result {
         }))
       })
       try {
-        await patchMessageTrigger({ params: { id: messageId }, body: { data: { parts: editedParts } } })
-        logger.info('Edited message', { messageId, partCount: editedParts.length })
+        await patchMessageTrigger({
+          params: { id: messageId },
+          body: Array.isArray(edit) ? { data: { parts: edit } } : edit
+        })
+        logger.info('Edited message', { messageId, partCount: Array.isArray(edit) ? edit.length : undefined })
       } catch (err) {
         await rollbackBranch()
         throw err
@@ -334,7 +342,7 @@ export function useChatWriteActions(params: Params): Result {
       // Only a persisted explicit selection pins the model; sibling history cannot establish intent.
       const effectiveRegenerateModelId =
         target?.metadata?.modelSelection === 'explicit' ? retryModelId : regenerateModelId
-      const turnOptions = options?.turnOptions ?? getInheritedTurnOptions(uiMessages, target)
+      const turnOptions = options?.turnOptions ?? composerTurnOptions ?? getInheritedTurnOptions(uiMessages, target)
       const canRetryInPlace =
         isFailedAssistant &&
         parentAnchorId !== undefined &&
@@ -353,7 +361,7 @@ export function useChatWriteActions(params: Params): Result {
             mentionedModelIds: [retryModelId],
             ...turnOptionsRequestFields(turnOptions)
           })
-          if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
+          if (ack.mode === 'blocked') throw getStreamBlockedError(ack)
           await seedReservedMessages(ack.reservedMessages ?? [], {
             activeExecutions: ack.activeExecutions,
             preserveActiveNode: ack.preserveActiveNode
@@ -374,7 +382,7 @@ export function useChatWriteActions(params: Params): Result {
           mentionedModelIds: [effectiveRegenerateModelId],
           ...turnOptionsRequestFields(turnOptions)
         })
-        if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
+        if (ack.mode === 'blocked') throw getStreamBlockedError(ack)
         await seedReservedMessages(ack.reservedMessages ?? [], {
           activeExecutions: ack.activeExecutions,
           preserveActiveNode: ack.preserveActiveNode
@@ -391,7 +399,7 @@ export function useChatWriteActions(params: Params): Result {
         }
       })
     },
-    [regenerate, capabilityBody, uiMessages, seedReservedMessages, topic.id, composerModelId]
+    [regenerate, capabilityBody, uiMessages, seedReservedMessages, topic.id, composerModelId, composerTurnOptions]
   )
 
   const handleForkAndResend = useCallback<ChatWriteActions['forkAndResend']>(
@@ -456,7 +464,7 @@ export function useChatWriteActions(params: Params): Result {
       }
 
       if (ack.mode === 'blocked') {
-        throw new Error(getStreamBlockedMessage(ack))
+        throw getStreamBlockedError(ack)
       }
 
       await seedReservedMessages(ack.reservedMessages ?? [], {
@@ -504,7 +512,7 @@ export function useChatWriteActions(params: Params): Result {
       })
 
       if (ack.mode === 'blocked') {
-        throw new Error(getStreamBlockedMessage(ack))
+        throw getStreamBlockedError(ack)
       }
 
       await seedReservedMessages(ack.reservedMessages ?? [], {

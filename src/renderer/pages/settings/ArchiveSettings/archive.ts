@@ -22,9 +22,12 @@ export interface ArchiveBatchOutcome {
   failed: Array<{
     id: string
     error: string
-    reason?: 'no-longer-in-recycle-bin'
+    reason?: 'no-longer-in-recycle-bin' | 'assistant-already-active'
   }>
 }
+
+/** Restoring an archived Cherry Assistant was refused while another is active; `message` is localized. */
+export class AssistantAlreadyActiveError extends Error {}
 
 export async function runPerItem(
   items: ArchiveItem[],
@@ -38,7 +41,11 @@ export async function runPerItem(
       await mutate(item)
       succeeded.push(item.id)
     } catch (error) {
-      failed.push({ id: item.id, error: formatErrorMessage(error) })
+      failed.push(
+        error instanceof AssistantAlreadyActiveError
+          ? { id: item.id, error: error.message, reason: 'assistant-already-active' }
+          : { id: item.id, error: formatErrorMessage(error) }
+      )
     }
   }
 

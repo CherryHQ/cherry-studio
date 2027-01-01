@@ -1083,11 +1083,12 @@ class ProviderRegistryService {
     context: ReasoningProviderContext,
     presetModel: ProtoModelConfig | null,
     registryOverride: ProtoProviderModelOverride | null,
-    fallbackModelId: string
+    fallbackModelId: string,
+    modelEndpointTypes?: EndpointType[]
   ): ResolvedReasoningProfile {
     const profileProvider = this.findProfileProvider(context)
     const endpointType = resolveChatEndpointType(
-      registryOverride?.endpointTypes,
+      modelEndpointTypes?.length ? modelEndpointTypes : registryOverride?.endpointTypes,
       context.defaultChatEndpoint ?? profileProvider?.defaultChatEndpoint ?? undefined
     )
     const contract = endpointType ? registryOverride?.reasoningContracts?.[endpointType] : undefined
@@ -1262,7 +1263,8 @@ class ProviderRegistryService {
   /** Resolve registry metadata from explicit provider context without querying SQLite. */
   resolveModel(
     providerContext: ReasoningProviderContext,
-    modelId: string
+    modelId: string,
+    modelEndpointTypes?: EndpointType[]
   ): {
     providerModel?: Model
     presetModel: ProtoModelConfig | null
@@ -1298,7 +1300,13 @@ class ProviderRegistryService {
     return {
       presetModel,
       registryOverride,
-      reasoningProfile: this.resolveProfileForModelData(providerContext, presetModel, registryOverride, modelId),
+      reasoningProfile: this.resolveProfileForModelData(
+        providerContext,
+        presetModel,
+        registryOverride,
+        modelId,
+        modelEndpointTypes
+      ),
       serviceTierControl: this.resolveServiceTierControlForModelData(providerContext, registryOverride)
     }
   }

@@ -19,6 +19,8 @@ type SkillCatalogPickerProps = {
   emptyLabel: ReactNode
   portalContainer: HTMLElement | null
   disabled?: boolean
+  /** Local agents do not auto-enable builtin skills (D1); pass false so switches remain honest. */
+  lockBuiltin?: boolean
 }
 
 const skillIcon = (
@@ -38,7 +40,8 @@ export function SkillCatalogPicker({
   onSelectedIdsChange,
   emptyLabel,
   portalContainer,
-  disabled = false
+  disabled = false,
+  lockBuiltin = true
 }: SkillCatalogPickerProps) {
   const { t } = useTranslation()
   const [marketplaceOpen, setMarketplaceOpen] = useState(false)
@@ -56,11 +59,11 @@ export function SkillCatalogPicker({
           name: skill.name,
           description: skill.description,
           icon: skillIcon,
-          locked: builtin && (mode === 'create' || selected.has(skill.id)),
+          locked: lockBuiltin && builtin && (mode === 'create' || selected.has(skill.id)),
           badge: builtin ? t('library.config.dialogs.create.capability.builtin_badge') : undefined
         }
       }),
-    [availableSkills, mode, selected, t]
+    [availableSkills, lockBuiltin, mode, selected, t]
   )
   const changeSelection = (ids: string[]) => {
     if (mode === 'edit') return onSelectedIdsChange(ids)

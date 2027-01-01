@@ -220,7 +220,10 @@ export function knowledgeSearchModelOutput(
   if (output.length === 0) {
     return {
       type: 'text',
-      value: `${KB_SEARCH_NO_MATCHES_PREFIX} If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.`
+      value:
+        `${KB_SEARCH_NO_MATCHES_PREFIX} If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query. ` +
+        'Try restating the core claim in domain-neutral terms without domain-specific nouns, since embedding recall clusters by topic domain. ' +
+        'You can also try alternate access paths such as concept names, author names, or synonyms rather than one keyword set.'
     }
   }
   return { type: 'json', value: output }

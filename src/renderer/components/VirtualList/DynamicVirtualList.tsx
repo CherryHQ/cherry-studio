@@ -639,7 +639,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
                   className={
                     paintOnlyWhenStuck
                       ? cn(
-                          'bg-(--sticky-item-background) supports-[container-type:scroll-state]:bg-transparent before:pointer-events-none before:absolute before:-z-10',
+                          'bg-(--sticky-item-background) before:pointer-events-none before:absolute before:-z-10 supports-[container-type:scroll-state]:bg-transparent',
                           horizontal
                             ? 'before:inset-y-0 before:right-0 before:-left-px [@container_scroll-state(stuck:left)]:before:bg-(--sticky-item-background)'
                             : 'before:inset-x-0 before:-top-px before:bottom-0 [@container_scroll-state(stuck:top)]:before:bg-(--sticky-item-background)'

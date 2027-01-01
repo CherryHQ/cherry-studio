@@ -306,11 +306,13 @@ export default {
             const target = spec.startsWith('.') ? path.posix.join(path.posix.dirname(file), spec) : ''
             if (
               !/^packages\/plugin-sdk\/src\/(api|shared)(?:\/|$)/.test(target) &&
-              !spec.startsWith('@cherrystudio/protocol/domain/')
+              !spec.startsWith('@cherrystudio/protocol/domain/') &&
+              !spec.startsWith('@cherrystudio/protocol/plugin/')
             ) {
               context.report({
                 node: source,
-                message: 'Host API contracts may only depend on API, shared primitives and protocol domain types.'
+                message:
+                  'Host API contracts may only depend on API, shared primitives and protocol domain/plugin types.'
               })
             }
             return
