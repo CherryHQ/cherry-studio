@@ -29,6 +29,9 @@ const reasoning = (control: NonNullable<ReasoningSupport['controls']>[number]) =
     'openai-chat-completions': { support: { controls: [control] } }
   }) satisfies ProviderModelOverride['reasoningContracts']
 const effortLevels = reasoning({ kind: 'effort', values: ['none', 'low', 'high', 'xhigh'] })
+const lowMediumHigh = reasoning({ kind: 'effort', values: ['low', 'medium', 'high'] })
+// HIPS only switches thinking on or off for these models.
+const onOff = reasoning({ kind: 'toggle' })
 
 export default defineProvider({
   id: 'hips',
@@ -180,6 +183,7 @@ export default defineProvider({
       family: 'granite',
       ownedBy: 'ibm',
       capabilities: { force: ['function-call', 'reasoning'] },
+      reasoningContracts: reasoning({ kind: 'effort', values: ['none', 'low'] }),
       inputModalities: ['text'],
       outputModalities: ['text'],
       limits: { contextWindow: 131072, maxOutputTokens: 32768 },
@@ -230,6 +234,7 @@ export default defineProvider({
       modelId: 'north-mini-code-1-0',
       apiModelId: 'north-mini-code-1.0-30b',
       capabilities: { force: ['function-call', 'reasoning'] },
+      reasoningContracts: onOff,
       inputModalities: ['text'],
       limits: { contextWindow: 500000, maxOutputTokens: 32768 },
       pricing: price(0.147, 0.0147, 0.588)
@@ -238,6 +243,7 @@ export default defineProvider({
       modelId: 'nemotron-3-nano-30b-a3b',
       apiModelId: 'nvidia-nemotron-3-nano-30b-a3b',
       capabilities: { force: ['function-call', 'reasoning'] },
+      reasoningContracts: onOff,
       inputModalities: ['text'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.0588, 0.00588, 0.2352)
@@ -262,6 +268,7 @@ export default defineProvider({
       modelId: 'qwen3-5-9b',
       apiModelId: 'qwen3.5-9b',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      reasoningContracts: onOff,
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.0784, 0.00784, 0.1274)
@@ -270,6 +277,7 @@ export default defineProvider({
       modelId: 'qwen3-6-35b-a3b',
       apiModelId: 'qwen3.6-35b-a3b',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      reasoningContracts: onOff,
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.049, 0.0049, 0.686)
@@ -281,7 +289,7 @@ export default defineProvider({
       family: 'qwen',
       ownedBy: 'alibaba',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
-      reasoningContracts: reasoning({ kind: 'toggle' }),
+      reasoningContracts: onOff,
       inputModalities: ['text', 'image'],
       outputModalities: ['text'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
@@ -291,6 +299,7 @@ export default defineProvider({
       modelId: 'qwen3-8-27b',
       apiModelId: 'qwen3.8-27b',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      reasoningContracts: reasoning({ kind: 'effort', values: ['none', 'low', 'medium', 'xhigh'] }),
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.03822, 0.003822, 1.225)
@@ -317,6 +326,7 @@ export default defineProvider({
       modelId: 'claude-sonnet-5-5',
       apiModelId: 'claude-sonnet-5-5',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      reasoningContracts: reasoning({ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }),
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1000000, maxOutputTokens: 128000 },
       pricing: price(2.8, 2.8, 14, null)
@@ -325,6 +335,7 @@ export default defineProvider({
       modelId: 'gemini-carbon-latest',
       apiModelId: 'gemini-carbon-latest',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      reasoningContracts: lowMediumHigh,
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 65536 },
       pricing: price(5.6, 0.28, 28)
@@ -333,6 +344,7 @@ export default defineProvider({
       modelId: 'gemini-helium',
       apiModelId: 'gemini-helium',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      reasoningContracts: lowMediumHigh,
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 65536 },
       pricing: price(2.1, 0.105, 10.5)
@@ -340,7 +352,8 @@ export default defineProvider({
     {
       modelId: 'gemini-neon-latest',
       apiModelId: 'gemini-neon-latest',
-      capabilities: { force: ['function-call', 'image-recognition', 'structured-output'] },
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      reasoningContracts: reasoning({ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh'] }),
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 65536 },
       pricing: price(4.2, 0.21, 21)
@@ -360,9 +373,10 @@ export default defineProvider({
       name: 'DeepSeek V4.1 Flash 1214 Uncensored',
       family: 'deepseek',
       capabilities: { force: ['function-call', 'reasoning', 'structured-output'] },
+      reasoningContracts: reasoning({ kind: 'effort', values: ['none', 'low', 'high', 'max'] }),
       inputModalities: ['text'],
       limits: { contextWindow: 1048576, maxOutputTokens: 393216 },
-      pricing: price(0.315, 0.0315, 1.26)
+      pricing: price(0.315, 0.0315, 1.26, 0.315)
     },
     {
       modelId: 'huihui-qwen3-8-27b-abliterated',
@@ -370,6 +384,7 @@ export default defineProvider({
       name: 'Huihui Qwen3.8 27B abliterated',
       family: 'qwen',
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      reasoningContracts: reasoning({ kind: 'effort', values: ['none', 'low', 'medium', 'xhigh'] }),
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.09114, 0.009114, 0.64974)

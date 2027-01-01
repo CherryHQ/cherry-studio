@@ -25824,7 +25824,19 @@
           "perMillionTokens": 14
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high", "xhigh", "max"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "deepseek-v4.1-flash",
@@ -25927,6 +25939,10 @@
           "currency": "USD",
           "perMillionTokens": 0.0315
         },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.315
+        },
         "input": {
           "currency": "USD",
           "perMillionTokens": 0.315
@@ -25936,7 +25952,19 @@
           "perMillionTokens": 1.26
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "deepseek-v4-pro",
@@ -26450,7 +26478,19 @@
           "perMillionTokens": 28
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "gemini-helium",
@@ -26477,7 +26517,19 @@
           "perMillionTokens": 10.5
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "gemini-nano-banana-3",
@@ -26509,7 +26561,7 @@
     {
       "apiModelId": "gemini-neon-latest",
       "capabilities": {
-        "force": ["function-call", "image-recognition", "structured-output"]
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -26531,7 +26583,19 @@
           "perMillionTokens": 21
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "gemma-4-31b-it",
@@ -26746,7 +26810,19 @@
           "perMillionTokens": 0.147
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "huihui-qwen3.8-27b-abliterated",
@@ -26775,7 +26851,19 @@
           "perMillionTokens": 0.64974
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "medium", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "kimi-k3.1-pro",
@@ -27199,7 +27287,18 @@
           "perMillionTokens": 0.2352
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "north-mini-code-1.0-30b",
@@ -27226,7 +27325,18 @@
           "perMillionTokens": 0.588
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "p-image",
@@ -27524,7 +27634,18 @@
           "perMillionTokens": 0.1274
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "qwen3.6-35b-a3b",
@@ -27551,7 +27672,18 @@
           "perMillionTokens": 0.686
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "qwen3.6-40b-uncensor",
@@ -27620,7 +27752,19 @@
           "perMillionTokens": 1.225
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "medium", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "qwen3-embedding-0.6b",
@@ -64766,5 +64910,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "030a686b2ee00eda"
+  "version": "0daae20f7027ef65"
 }

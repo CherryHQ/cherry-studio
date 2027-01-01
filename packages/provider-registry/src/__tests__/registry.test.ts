@@ -159,6 +159,36 @@ describe('portable registry', () => {
     expect(registry.findOverride('hips', 'seedream-5-5')?.pricing).toBeUndefined()
   })
 
+  it('offers the thinking controls HIPS publishes where the model preset differs', () => {
+    const offers = createRegistry(bundledCatalog).getOverridesForProvider('hips')
+    const offer = (apiModelId: string) => offers.find((o) => o.apiModelId === apiModelId)
+    const effort = (...values: string[]) => [{ kind: 'effort', values }]
+    const onOff = [{ kind: 'toggle' }]
+
+    const expected = {
+      'claude-sonnet-5-5': effort('low', 'medium', 'high', 'xhigh', 'max'),
+      'deepseek-v4.1-flash-1214-uncensored': effort('none', 'low', 'high', 'max'),
+      'gemini-carbon-latest': effort('low', 'medium', 'high'),
+      'gemini-helium': effort('low', 'medium', 'high'),
+      'gemini-neon-latest': effort('low', 'medium', 'high', 'xhigh'),
+      'granite-4.2-8b': effort('none', 'low'),
+      'huihui-qwen3.8-27b-abliterated': effort('none', 'low', 'medium', 'xhigh'),
+      'north-mini-code-1.0-30b': onOff,
+      'nvidia-nemotron-3-nano-30b-a3b': onOff,
+      'qwen3.5-9b': onOff,
+      'qwen3.6-35b-a3b': onOff,
+      'qwen3.8-27b': effort('none', 'low', 'medium', 'xhigh')
+    }
+
+    for (const [apiModelId, controls] of Object.entries(expected)) {
+      expect(offer(apiModelId)?.capabilities?.force, apiModelId).toContain('reasoning')
+      expect(offer(apiModelId)?.reasoningContracts?.['openai-chat-completions']?.support?.controls, apiModelId).toEqual(
+        controls
+      )
+    }
+    expect(offer('deepseek-v4.1-flash-1214-uncensored')?.pricing?.cacheWrite?.perMillionTokens).toBe(0.315)
+  })
+
   it('lets no HIPS offer take over a price from the model maker', () => {
     const registry = createRegistry(bundledCatalog)
 
