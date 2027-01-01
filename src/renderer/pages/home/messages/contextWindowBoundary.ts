@@ -1,6 +1,6 @@
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
-import { applyMaxMessagesWindow, normalizeMaxMessages } from '@shared/utils/contextSettings'
+import { applyMaxMessagesWindow, isValidCompressionWindow, normalizeMaxMessages } from '@shared/utils/contextSettings'
 
 export interface ContextWindowPathRow {
   id: string
@@ -21,10 +21,13 @@ const NEXT_TURN: ContextWindowPathRow = { id: '', role: 'user', data: {} }
 export function findContextWindowBoundary(
   path: readonly ContextWindowPathRow[],
   maxMessages: number | null,
-  options: { nextTurnFillsActiveNode: boolean; precedingMessageId?: string }
+  options: { nextTurnFillsActiveNode: boolean; precedingMessageId?: string; compressWindow?: number | null }
 ): ContextWindowBoundary | null {
   const limit = normalizeMaxMessages(maxMessages)
   if (limit === null) return null
+  // With a valid compression window the rounds above the count window are summarised, not dropped, so the
+  // "not sent to the model" divider would mislabel them. Keep it off until Home can show that split.
+  if (isValidCompressionWindow(limit, options.compressWindow ?? null)) return null
 
   const lastClearIndex = path.findLastIndex((row) => hasClearContextPart(row.data.parts))
   const rows = path.slice(lastClearIndex + 1)

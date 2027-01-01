@@ -52,3 +52,11 @@ export function resolveMaxMessages(
 ): number | null {
   return assistant && 'maxMessages' in assistant ? (assistant.maxMessages ?? null) : globalMaxMessages
 }
+
+/** Same property-presence merge for the compression window: an explicit assistant `null` ("Off") beats the global. */
+export function resolveCompressWindow(
+  assistant: ContextSettingsOverride | null | undefined,
+  globalCompressWindow: number | null
+): number | null {
+  return assistant && 'compressWindow' in assistant ? (assistant.compressWindow ?? null) : globalCompressWindow
+}
