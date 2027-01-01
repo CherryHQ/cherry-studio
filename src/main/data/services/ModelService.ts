@@ -19,8 +19,15 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
-import { notifyModelsDeleted, selectSessionsUsingModelsTx } from '@data/services/modelDeletionEffects'
+import {
+  clearDeletedLocalAgentModelsTx,
+  clearDeletedModelReferencesTx,
+  createModelDeletionReferenceChanges,
+  notifyModelsDeleted,
+  selectSessionsUsingModelsTx
+} from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import {
   createCustomModel,
   inferCustomModelReasoning,
@@ -46,7 +53,7 @@ import {
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiDefaultModel
 } from '@shared/data/presets/cherryai'
-import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
+import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import type {
   EndpointType,
   Modality,
@@ -63,6 +70,7 @@ import {
   type ModelMetadataField
 } from '@shared/data/types/modelMetadata'
 import { projectModelParameterSupport } from '@shared/utils/model'
+import { isOllamaProvider } from '@shared/utils/provider'
 
 import { getModelMetadataSources, providerMetadataPatch } from './modelMetadata'
 
@@ -1310,6 +1318,7 @@ class ModelService {
     const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
     const deletedIds: string[] = []
     const affectedSessionIds: string[] = []
+    const referenceChanges = createModelDeletionReferenceChanges()
     const rows = withSqliteErrors(
       () =>
         dbService.withWriteTx((tx) => {
@@ -1325,11 +1334,11 @@ class ModelService {
               .all()
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
+              clearDeletedModelReferencesTx(tx, deletedChunkIds, referenceChanges)
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
 
@@ -1342,18 +1351,33 @@ class ModelService {
             })
           }
 
-          return tx
+          const current = tx
             .select()
             .from(userModelTable)
             .where(eq(userModelTable.providerId, providerId))
             .orderBy(asc(userModelTable.orderKey))
             .all()
+          if (!payload.ollamaVisionIds?.length) return current
+          const provider = providerService.getReasoningContextsByProviderIdsTx(tx, [providerId]).get(providerId)
+          if (!provider || !isOllamaProvider({ ...provider, presetProviderId: provider.presetProviderId ?? undefined }))
+            return current
+
+          // Merge into the transaction's snapshot. A user may have edited the row during discovery.
+          const discovered = new Set(payload.ollamaVisionIds)
+          for (const row of current) {
+            if (!discovered.has(row.id) || row.presetModelId !== null || hasExplicitInputModalities(row)) continue
+            assertCompleteCustomModelRow(row)
+            if (row.capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION)) continue
+            row.capabilities = [...row.capabilities, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+            tx.update(userModelTable).set({ capabilities: row.capabilities }).where(eq(userModelTable.id, row.id)).run()
+          }
+          return current
         }),
       createModelsSqliteHandlers(values)
     )
 
     if (deletedIds.length > 0) pinService.notifyPurged()
-    notifyModelsDeleted(deletedIds, affectedSessionIds)
+    notifyModelsDeleted(deletedIds, affectedSessionIds, referenceChanges)
     return { models: this.enrichRowsFromRegistryTx(dbService.getDb(), rows), deletedIds }
   }
 
@@ -1368,6 +1392,7 @@ class ModelService {
     assertModelNotUsedAsDefaultModel(uniqueModelId, `delete model ${uniqueModelId}`)
 
     let affectedSessionIds: string[] = []
+    const referenceChanges = createModelDeletionReferenceChanges()
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
@@ -1382,12 +1407,15 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
+          affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, [rows[0].id]))
+          clearDeletedModelReferencesTx(tx, [rows[0].id], referenceChanges)
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
+          pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted([uniqueModelId], affectedSessionIds)
+    notifyModelsDeleted([uniqueModelId], affectedSessionIds, referenceChanges)
 
     logger.info('Deleted model', { providerId, modelId })
   }
@@ -1416,6 +1444,7 @@ class ModelService {
 
     const ids = [...uniqueItems.keys()]
     let affectedSessionIds: string[] = []
+    const referenceChanges = createModelDeletionReferenceChanges()
 
     withSqliteErrors(
       () =>
@@ -1446,23 +1475,88 @@ class ModelService {
               .all()
 
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
+              clearDeletedModelReferencesTx(tx, deletedChunkIds, referenceChanges)
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
         }),
       deleteModelsSqliteHandlers(ids.length === 1 ? ids[0] : `batch(${ids.length} items)`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted(ids, affectedSessionIds)
+    notifyModelsDeleted(ids, affectedSessionIds, referenceChanges)
 
     logger.info('Bulk deleted models', {
       count: ids.length,
       providers: [...new Set([...uniqueItems.values()].map((item) => item.providerId))]
     })
+  }
+
+  private isAvailable(row: UserModelRow) {
+    return row.providerId !== LOCAL_LLM_PROVIDER_ID || this.isLocalChatAvailable(row.modelId)
+  }
+
+  isLocalChatAvailable(modelId: string): boolean {
+    return this.availableLocalModels.has(modelId)
+  }
+
+  syncLocalChatModels(models: readonly LocalLlmModel[]): boolean {
+    const next = new Set(models.map((model) => model.bundleId))
+    const changed =
+      models.length > 0 &&
+      application.get('DbService').withWriteTx((tx) => {
+        const scope = eq(userModelTable.providerId, LOCAL_LLM_PROVIDER_ID)
+        const existing = new Map(
+          tx
+            .select()
+            .from(userModelTable)
+            .where(scope)
+            .all()
+            .map((row) => [row.modelId, row])
+        )
+        const missing: NewUserModelInput[] = []
+        let updated = false
+        for (const model of models) {
+          const fields = localChatFields(model)
+          const row = existing.get(model.bundleId)
+          if (!row) {
+            missing.push({
+              id: localLlmUniqueModelId(model.bundleId),
+              providerId: LOCAL_LLM_PROVIDER_ID,
+              modelId: model.bundleId,
+              name: model.name,
+              group: model.group,
+              isEnabled: true,
+              ...fields
+            })
+          } else if (Object.entries(fields).some(([key, value]) => !isEqual(row[key as keyof UserModelRow], value))) {
+            tx.update(userModelTable).set(fields).where(eq(userModelTable.id, row.id)).run()
+            updated = true
+          }
+        }
+        insertManyWithOrderKey(tx, userModelTable, missing, { pkColumn: userModelTable.id, scope })
+        return updated || missing.length > 0
+      })
+    const membershipChanged = !isEqual(this.availableLocalModels, next)
+    this.availableLocalModels = next
+    return changed || membershipChanged
+  }
+
+  findByIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, Model> {
+    const result = new Map<string, Model>()
+    const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
+    if (ids.length === 0) return result
+
+    const rows = selectWithProviderIdentity(tx).where(inArray(userModelTable.id, ids)).all()
+    for (const model of this.enrichRowsFromRegistryTx(
+      tx,
+      rows.filter((row) => this.isAvailable(row.model)).map((row) => row.model)
+    )) {
+      result.set(model.id, model)
+    }
+    return result
   }
 }
 
