@@ -159,8 +159,22 @@ export async function renameKnowledgeFileItem(
             ...(newIndexedRelativePath && { indexedRelativePath: item.data.indexedRelativePath })
           })
         }
+      } catch (rowError) {
+        // Neither half of the compensation may replace the original failure: the caller can act on
+        // that one, and a thrown compensation error would hide both the cause and the state it left.
+        logger.error('Failed to restore the knowledge item row after a failed rename', rowError as Error, {
+          baseId,
+          itemId
+        })
       } finally {
-        await restoreFiles()
+        try {
+          await restoreFiles()
+        } catch (fileError) {
+          logger.error('Failed to restore the knowledge files after a failed rename', fileError as Error, {
+            baseId,
+            itemId
+          })
+        }
       }
       throw error
     }
