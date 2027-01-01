@@ -763,7 +763,7 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
       ) : (
         <div className="px-4">
           <div className="mb-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <div className="flex min-w-40 flex-1 items-start gap-2.5">
               <Button
                 variant="ghost"
                 size="icon-sm"
