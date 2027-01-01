@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { act, render } from '@testing-library/react'
+import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VoiceInputIcon } from '../voice-input-icon'
@@ -19,6 +20,21 @@ function setDocumentHidden(hidden: boolean) {
     get: () => hidden
   })
   document.dispatchEvent(new Event('visibilitychange'))
+}
+
+function createAnalyser() {
+  let amplitude = 0
+  return {
+    setVolume: (db: number) => {
+      amplitude = Math.SQRT2 * 10 ** (db / 20)
+    },
+    node: {
+      fftSize: 1024,
+      getFloatTimeDomainData: vi.fn((samples: Float32Array) => {
+        samples.forEach((_, index) => (samples[index] = amplitude * Math.sin(index / 5)))
+      })
+    } as unknown as AnalyserNode
+  }
 }
 
 describe('VoiceInputIcon', () => {
@@ -54,6 +70,21 @@ describe('VoiceInputIcon', () => {
     window.requestAnimationFrame = requestAnimationFrameSpy
     window.cancelAnimationFrame = cancelAnimationFrameSpy
   })
+
+  let now = 0
+  function runFrames(count: number) {
+    for (let index = 0; index < count; index++) {
+      now += 16
+      const callbacks = [...rafCallbacks.values()]
+      rafCallbacks.clear()
+      callbacks.forEach((callback) => callback(now))
+    }
+  }
+
+  // Motion writes attributes on its own frame loop, which uses the original requestAnimationFrame.
+  const paint = () => new Promise((resolve) => originalRaf(() => originalRaf(resolve)))
+  const middleBar = (container: HTMLElement) =>
+    parseFloat(container.querySelector('rect')?.getAttribute('height') ?? '')
 
   afterEach(() => {
     window.requestAnimationFrame = originalRaf
@@ -134,6 +165,109 @@ describe('VoiceInputIcon', () => {
 
     unmount()
     expect(mediaListeners.size).toBe(0)
+  })
+
+  it('raises the bars with the voice and keeps them low for silence and background noise', async () => {
+    const analyser = createAnalyser()
+    const { container } = render(<VoiceInputIcon listening analyser={analyser.node} />)
+    const heightAt = async (db: number) => {
+      analyser.setVolume(db)
+      runFrames(80)
+      await paint()
+      return middleBar(container)
+    }
+
+    expect(await heightAt(-Infinity)).toBeLessThan(6.5)
+    expect(await heightAt(-58)).toBeLessThan(6.5)
+    expect(await heightAt(-42)).toBeGreaterThan(7)
+    expect(await heightAt(-20)).toBeGreaterThan(10.5)
+    expect(await heightAt(-Infinity)).toBeLessThan(6.5)
+    expect(container.querySelectorAll('rect, g > path:nth-of-type(n + 3)')).toHaveLength(5)
+  })
+
+  it('reads the volume without rendering again, and only while listening and visible', async () => {
+    const analyser = createAnalyser()
+    const onRender = vi.fn()
+    const tree = (listening: boolean) => (
+      <Profiler id="icon" onRender={onRender}>
+        <VoiceInputIcon listening={listening} analyser={analyser.node} />
+      </Profiler>
+    )
+    const { rerender } = render(tree(true))
+    onRender.mockClear()
+    const read = vi.mocked(analyser.node.getFloatTimeDomainData)
+
+    analyser.setVolume(-20)
+    await act(async () => runFrames(60))
+    expect(read.mock.calls.length).toBeGreaterThan(50)
+    expect(onRender).not.toHaveBeenCalled()
+
+    read.mockClear()
+    setDocumentHidden(true)
+    runFrames(10)
+    expect(read).not.toHaveBeenCalled()
+
+    setDocumentHidden(false)
+    runFrames(10)
+    expect(read).toHaveBeenCalled()
+
+    rerender(tree(false))
+    read.mockClear()
+    runFrames(10)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('keeps the bars low and still, whatever the volume, when motion is reduced', async () => {
+    prefersReducedMotion = true
+    const analyser = createAnalyser()
+    analyser.setVolume(-20)
+    const { container } = render(<VoiceInputIcon listening analyser={analyser.node} />)
+    await paint()
+
+    expect(middleBar(container)).toBeLessThan(6.5)
+    expect(requestAnimationFrameSpy).not.toHaveBeenCalled()
+    expect(analyser.node.getFloatTimeDomainData).not.toHaveBeenCalled()
+  })
+
+  it('unfolds the wave from the middle line after the spinner, without showing the microphone again', async () => {
+    const { container, rerender } = render(<VoiceInputIcon />)
+    const svg = container.querySelector('svg')
+    const microphoneOpacity = () => Number(container.querySelector('g > path')?.getAttribute('opacity'))
+    const capsuleWidth = () => parseFloat(container.querySelector('rect')?.getAttribute('width') ?? '')
+    await paint()
+    expect(microphoneOpacity()).toBe(1)
+
+    rerender(<VoiceInputIcon busy />)
+    await paint()
+    expect(svg).toHaveAttribute('data-state', 'busy')
+    expect(container.querySelector('g')).toHaveAttribute('visibility', 'hidden')
+
+    rerender(<VoiceInputIcon listening />)
+    expect(container.querySelector('svg')).toBe(svg)
+    expect(container.querySelector('g')).not.toHaveAttribute('visibility')
+    const widths = [capsuleWidth()]
+    const heights = [middleBar(container)]
+    for (let frame = 0; frame < 30; frame++) {
+      expect(microphoneOpacity()).toBe(0)
+      await paint()
+      widths.push(capsuleWidth())
+      heights.push(middleBar(container))
+    }
+    expect(widths[0]).toBeGreaterThan(1)
+    expect(widths[0]).toBeLessThan(3)
+    expect(widths.at(-1)).toBeLessThan(0.1)
+    expect(new Set(widths).size).toBeGreaterThan(5)
+    // In silence the line settles straight into a low bar.
+    expect(Math.max(...heights)).toBe(heights[0])
+    expect(heights.at(-1)).toBeLessThan(6.5)
+  })
+
+  it('returns to the microphone at once when the spinner ends without a recording', async () => {
+    const { container, rerender } = render(<VoiceInputIcon busy />)
+    rerender(<VoiceInputIcon />)
+    await paint()
+    expect(container.querySelector('rect')).toHaveAttribute('width', '6px')
+    expect(container.querySelector('g > path')).toHaveAttribute('opacity', '1')
   })
 
   it('forwards custom size, strokeWidth, and className', () => {

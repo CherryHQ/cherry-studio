@@ -295,36 +295,39 @@ describe('dictationTool', () => {
     expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
-  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', () => {
+  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', async () => {
+    const analyser = { fftSize: 32, getFloatTimeDomainData: vi.fn() } as unknown as AnalyserNode
     const rendered = renderRuntime()
 
     act(() => {
       mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
       mocks.listener?.()
     })
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
+    const icon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(icon).toHaveAttribute('data-state', 'idle')
 
     act(() => {
       mocks.snapshot = { phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }
       mocks.listener?.()
     })
     expect(latestLauncher(rendered)?.description).toBe(enUS['settings.voice.dictation.phase.preparing'])
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
 
     act(() => {
       mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
       mocks.listener?.()
     })
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
 
     act(() => {
-      mocks.snapshot = { phase: 'recording', elapsedMs: 0, recoveryAvailable: false }
+      mocks.snapshot = { phase: 'recording', analyser, elapsedMs: 0, recoveryAvailable: false }
       mocks.listener?.()
     })
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
-    expect(document.querySelector('.lucide-loader-circle')).toBeNull()
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'listening')
+    await vi.waitFor(() => expect(analyser.getFloatTimeDomainData).toHaveBeenCalled())
   })
 
   it.each([

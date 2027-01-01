@@ -155,11 +155,12 @@ const InputBar = ({
           data-active={isActive || undefined}
           disabled={dictation.phase === 'idle' ? loading : dictation.phase === 'starting'}
           onClick={dictation.phase === 'recording' ? () => void dictationService.stop() : startDictation}>
-          {isBusy ? (
-            <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
-          ) : (
-            <VoiceInputIcon listening={dictation.phase === 'recording'} className="size-4" />
-          )}
+          <VoiceInputIcon
+            busy={isBusy}
+            listening={dictation.phase === 'recording'}
+            analyser={dictation.analyser}
+            className="size-4"
+          />
         </Button>
       )}
       {enabled && isBusy && !isActive && (

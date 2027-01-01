@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { Copy, LoaderCircle, Mic, RotateCcw, Settings, Square, Trash2, Undo2, X } from 'lucide-react'
+import { Copy, Mic, RotateCcw, Settings, Square, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 
 import { VoiceInputIcon } from '@cherrystudio/ui'
@@ -84,7 +84,7 @@ export function useDictationLauncher(t: TFunction) {
     dictationService.getSnapshot,
     dictationService.getSnapshot
   )
-  const { elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable } = snapshot
+  const { analyser, elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable } = snapshot
   const busy = useDictationBusy(snapshot)
 
   const launcher = useMemo<ComposerToolLauncher>(() => {
@@ -109,15 +109,14 @@ export function useDictationLauncher(t: TFunction) {
               : retryAvailable
                 ? t('settings.voice.action.retry')
                 : t('chat.input.dictation.action.start')
-    const icon = busy ? (
-      <LoaderCircle className="motion-safe:animate-spin" />
-    ) : phase === 'failed' && retryAvailable ? (
-      <RotateCcw />
-    ) : phase === 'recovery' ? (
-      <Undo2 />
-    ) : (
-      <VoiceInputIcon listening={phase === 'recording'} />
-    )
+    const icon =
+      phase === 'failed' && retryAvailable ? (
+        <RotateCcw />
+      ) : phase === 'recovery' ? (
+        <Undo2 />
+      ) : (
+        <VoiceInputIcon busy={busy} listening={phase === 'recording'} analyser={analyser} />
+      )
     const submenu: ComposerToolLauncher[] = []
 
     if (phase === 'recording') {
@@ -242,7 +241,7 @@ export function useDictationLauncher(t: TFunction) {
         }
       }
     }
-  }, [enabled, busy, elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable, t])
+  }, [analyser, enabled, busy, elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable, t])
 
   return { launcher, snapshot }
 }

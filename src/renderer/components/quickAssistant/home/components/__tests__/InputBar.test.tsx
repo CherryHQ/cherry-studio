@@ -25,6 +25,7 @@ const voice = vi.hoisted(() => ({
     elapsedMs: number
     recoveryAvailable: boolean
     preparing?: true
+    analyser?: AnalyserNode
     retryAvailable?: true
     error?: string
   },
@@ -354,7 +355,8 @@ describe('InputBar', () => {
     expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
-  it('goes from the microphone to a spinner to the wave in the same button when speech files have to be prepared', () => {
+  it('goes from the microphone to a spinner to the wave in the same button when speech files have to be prepared', async () => {
+    const analyser = { fftSize: 32, getFloatTimeDomainData: vi.fn() } as unknown as AnalyserNode
     render(
       <InputBar
         text=""
@@ -368,22 +370,24 @@ describe('InputBar', () => {
 
     act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
+    const icon = document.querySelector('[data-slot="voice-input-icon"]')
     const button = screen.getByRole('button', { name: 'Dictate' })
 
     act(() => emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }))
     expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')?.closest('button')).toBe(button)
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
     expect(screen.getByRole('button', { name: 'Cancel dictation' })).toBeEnabled()
 
     act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')?.closest('button')).toBe(button)
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
 
-    act(() => emitSnapshot({ phase: 'recording', elapsedMs: 0, recoveryAvailable: false }))
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
-    expect(document.querySelector('[data-slot="voice-input-icon"]')?.closest('button')).toBe(button)
-    expect(document.querySelector('.lucide-loader-circle')).toBeNull()
+    act(() => emitSnapshot({ phase: 'recording', analyser, elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'listening')
+    expect(icon?.closest('button')).toBe(button)
+    await vi.waitFor(() => expect(analyser.getFloatTimeDomainData).toHaveBeenCalled())
   })
 
   it('shows stable configuration recovery without choosing a fallback', async () => {

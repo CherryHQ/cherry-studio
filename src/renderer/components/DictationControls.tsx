@@ -122,11 +122,12 @@ export function DictationControls({
             data-active={isActive || undefined}
             disabled={snapshot.phase === 'idle' ? disabled : snapshot.phase === 'starting'}
             onClick={snapshot.phase === 'recording' ? () => run(() => dictationService.stop()) : start}>
-            {isBusy ? (
-              <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
-            ) : (
-              <VoiceInputIcon listening={snapshot.phase === 'recording'} className="size-4" />
-            )}
+            <VoiceInputIcon
+              busy={isBusy}
+              listening={snapshot.phase === 'recording'}
+              analyser={snapshot.analyser}
+              className="size-4"
+            />
           </Button>
         </NormalTooltip>
       )}
