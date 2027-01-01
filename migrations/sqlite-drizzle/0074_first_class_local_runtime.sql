@@ -111,8 +111,16 @@ CREATE TABLE `__new_agent_provider_binding` (
 );
 --> statement-breakpoint
 INSERT INTO `__new_agent_provider_binding`("agent_id", "runtime_id", "enabled", "model")
-SELECT b.`agent_id`, lr.`id`, b.`enabled`, b.`model`
+SELECT
+	b.`agent_id`,
+	lr.`id`,
+	CASE
+		WHEN json_valid(a.`configuration`) AND coalesce(json_extract(a.`configuration`, '$.local_profile'), 0) = 1 THEN b.`enabled`
+		ELSE 1
+	END,
+	b.`model`
 FROM `agent_provider_binding` b
+INNER JOIN `agent` a ON a.`id` = b.`agent_id`
 INNER JOIN `local_runtime` lr ON lr.`current_provider_id` = b.`provider_id`;--> statement-breakpoint
 DROP TABLE `agent_provider_binding`;--> statement-breakpoint
 ALTER TABLE `__new_agent_provider_binding` RENAME TO `agent_provider_binding`;--> statement-breakpoint

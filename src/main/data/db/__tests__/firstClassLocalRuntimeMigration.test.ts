@@ -20,26 +20,34 @@ describe('0074_first_class_local_runtime migration', () => {
         ('prov-claude', 'claude', NULL, NULL, NULL, NULL, NULL, 200, 201),
         ('prov-custom-active', NULL, '/usr/local/bin/my-acp', '["--serve"]', NULL, 'enc-custom', NULL, 300, 301),
         ('prov-custom-archived', NULL, '/usr/local/bin/old-acp', NULL, NULL, NULL, NULL, 400, 401),
+        ('prov-custom-disabled-active', NULL, '/usr/local/bin/disabled-acp', NULL, NULL, NULL, NULL, 450, 451),
+        ('prov-custom-disabled-archived', NULL, '/usr/local/bin/disabled-archived-acp', NULL, NULL, NULL, NULL, 460, 461),
         ('prov-purged-preset', 'codex', NULL, NULL, NULL, NULL, NULL, 500, 501);
 
       INSERT INTO agent (id, type, name, description, instructions, disabled_tools, configuration, order_key, created_at, updated_at, deleted_at)
       VALUES
         ('agent-agy-base', 'local', 'Google Antigravity', '', '', '[]', '{}', 'a0', 100, 101, NULL),
         ('agent-agy-custom', 'local', 'Agy Coder', 'Coding', 'Be concise', '[]', '{"local_profile":true,"avatar":"🚀"}', 'a1', 102, 103, NULL),
+        ('agent-agy-custom-disabled', 'local', 'Agy Disabled Profile', '', '', '[]', '{"local_profile":true}', 'a1b', 104, 105, NULL),
         ('agent-claude-archived', 'local', 'Claude Code', '', '', '[]', '{}', 'a2', 200, 201, 250),
         ('agent-custom-base', 'local', 'My ACP', '', '', '[]', '{}', 'a3', 300, 301, NULL),
         ('agent-custom-profile', 'local', 'My ACP Helper', '', '', '[]', '{"local_profile":true}', 'a4', 302, 303, NULL),
         ('agent-custom-archived-base', 'local', 'Old ACP', '', '', '[]', '{}', 'a5', 400, 401, 450),
+        ('agent-custom-disabled-base', 'local', 'Saved Draft ACP', '', '', '[]', '{}', 'a5b', 450, 451, NULL),
+        ('agent-custom-disabled-archived-base', 'local', 'Archived Draft ACP', '', '', '[]', '{}', 'a5c', 460, 461, 465),
         ('agent-codex-orphan-profile', 'local', 'Codex Custom', '', '', '[]', '{"local_profile":true}', 'a6', 502, 503, NULL);
 
       INSERT INTO agent_provider_binding (agent_id, provider_id, enabled, browser_control, model)
       VALUES
         ('agent-agy-base', 'prov-agy', 1, 'inherit', '{"kind":"native","modelId":"gemini-3-pro"}'),
         ('agent-agy-custom', 'prov-agy', 1, 'readonly', '{"kind":"native-default"}'),
+        ('agent-agy-custom-disabled', 'prov-agy', 0, 'inherit', '{"kind":"native-default"}'),
         ('agent-claude-archived', 'prov-claude', 1, 'inherit', '{"kind":"native-default"}'),
         ('agent-custom-base', 'prov-custom-active', 1, 'disabled', '{"kind":"native-default"}'),
         ('agent-custom-profile', 'prov-custom-active', 1, 'readonly', '{"kind":"native-default"}'),
         ('agent-custom-archived-base', 'prov-custom-archived', 1, 'disabled', '{"kind":"native-default"}'),
+        ('agent-custom-disabled-base', 'prov-custom-disabled-active', 0, 'disabled', '{"kind":"native-default"}'),
+        ('agent-custom-disabled-archived-base', 'prov-custom-disabled-archived', 0, 'disabled', '{"kind":"native-default"}'),
         ('agent-codex-orphan-profile', 'prov-purged-preset', 1, 'inherit', '{"kind":"native-default"}');
 
       INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at)
@@ -99,6 +107,24 @@ describe('0074_first_class_local_runtime migration', () => {
         deleted_at: null
       },
       {
+        id: 'agent-custom-disabled-base',
+        name: 'Saved Draft ACP',
+        preset_id: null,
+        current_provider_id: 'prov-custom-disabled-active',
+        enabled: 0,
+        default_model: '{"kind":"native-default"}',
+        deleted_at: null
+      },
+      {
+        id: 'agent-custom-disabled-archived-base',
+        name: 'Archived Draft ACP',
+        preset_id: null,
+        current_provider_id: 'prov-custom-disabled-archived',
+        enabled: 0,
+        default_model: '{"kind":"native-default"}',
+        deleted_at: null
+      },
+      {
         id: 'prov-purged-preset',
         name: 'codex',
         preset_id: 'codex',
@@ -127,6 +153,12 @@ describe('0074_first_class_local_runtime migration', () => {
         model: '{"kind":"native-default"}'
       },
       {
+        agent_id: 'agent-agy-custom-disabled',
+        runtime_id: 'prov-agy',
+        enabled: 0,
+        model: '{"kind":"native-default"}'
+      },
+      {
         agent_id: 'agent-claude-archived',
         runtime_id: 'prov-claude',
         enabled: 1,
@@ -147,6 +179,18 @@ describe('0074_first_class_local_runtime migration', () => {
       {
         agent_id: 'agent-custom-base',
         runtime_id: 'agent-custom-base',
+        enabled: 1,
+        model: '{"kind":"native-default"}'
+      },
+      {
+        agent_id: 'agent-custom-disabled-archived-base',
+        runtime_id: 'agent-custom-disabled-archived-base',
+        enabled: 1,
+        model: '{"kind":"native-default"}'
+      },
+      {
+        agent_id: 'agent-custom-disabled-base',
+        runtime_id: 'agent-custom-disabled-base',
         enabled: 1,
         model: '{"kind":"native-default"}'
       },
@@ -227,5 +271,37 @@ describe('0074_first_class_local_runtime migration', () => {
       enabled: true,
       executableOverride: '/usr/local/bin/old-acp'
     })
+
+    // Legacy unarchived and archived runtime owners saved before first enable (binding.enabled = 0)
+    // transfer disablement to local_runtime.enabled while keeping their own binding enabled,
+    // so enabling the migrated runtime makes the original agent immediately runnable without creating a replacement.
+    expect(agentProviderService.getBinding('agent-custom-disabled-base')?.enabled).toBe(false)
+    agentService.updateLocalRuntime('agent-custom-disabled-base', { settings: { enabled: true } })
+    expect(agentProviderService.getBinding('agent-custom-disabled-base')).toMatchObject({
+      runtimeId: 'agent-custom-disabled-base',
+      providerId: 'prov-custom-disabled-active',
+      enabled: true,
+      executableOverride: '/usr/local/bin/disabled-acp'
+    })
+    expect(agentProviderService.listBoundAgentIds('agent-custom-disabled-base')).toEqual(['agent-custom-disabled-base'])
+
+    expect(agentProviderService.getBinding('agent-custom-disabled-archived-base')?.enabled).toBe(false)
+    expect(agentService.restoreAgent('agent-custom-disabled-archived-base')).toMatchObject({
+      id: 'agent-custom-disabled-archived-base',
+      deletedAt: undefined
+    })
+    agentService.updateLocalRuntime('agent-custom-disabled-archived-base', { settings: { enabled: true } })
+    expect(agentProviderService.getBinding('agent-custom-disabled-archived-base')).toMatchObject({
+      runtimeId: 'agent-custom-disabled-archived-base',
+      providerId: 'prov-custom-disabled-archived',
+      enabled: true,
+      executableOverride: '/usr/local/bin/disabled-archived-acp'
+    })
+    expect(agentProviderService.listBoundAgentIds('agent-custom-disabled-archived-base')).toEqual([
+      'agent-custom-disabled-archived-base'
+    ])
+
+    // Genuine custom-profile binding preferences (local_profile = true, enabled = 0) are preserved.
+    expect(agentProviderService.getBinding('agent-agy-custom-disabled')?.enabled).toBe(false)
   })
 })
