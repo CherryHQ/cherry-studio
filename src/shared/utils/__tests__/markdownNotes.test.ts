@@ -62,22 +62,22 @@ describe('decodeMarkdownNote', () => {
 })
 
 describe('resolveMarkdownImportFolderPaths', () => {
-  it('separates colliding .NET and _.NET siblings deterministically regardless of input order', () => {
-    expect(resolveMarkdownImportFolderPaths([['.NET'], ['_.NET'], ['Other']])).toEqual([
+  it('separates colliding .NET and _.NET siblings deterministically regardless of input order', async () => {
+    expect(await resolveMarkdownImportFolderPaths([['.NET'], ['_.NET'], ['Other']])).toEqual([
       ['_.NET1'],
       ['_.NET'],
       ['Other']
     ])
-    expect(resolveMarkdownImportFolderPaths([['_.NET'], ['.NET'], ['Other']])).toEqual([
+    expect(await resolveMarkdownImportFolderPaths([['_.NET'], ['.NET'], ['Other']])).toEqual([
       ['_.NET'],
       ['_.NET1'],
       ['Other']
     ])
   })
 
-  it('preserves shared parent mapping for nested files and avoids case-insensitive collisions', () => {
+  it('preserves shared parent mapping for nested files and avoids case-insensitive collisions', async () => {
     expect(
-      resolveMarkdownImportFolderPaths([
+      await resolveMarkdownImportFolderPaths([
         ['bundle', '.NET', 'sub'],
         ['bundle', '.NET', 'other'],
         ['bundle', '_.NET', 'sub'],
@@ -91,14 +91,22 @@ describe('resolveMarkdownImportFolderPaths', () => {
     ])
   })
 
-  it('clamps 255-byte dot-prefixed segments and deduplicates colliding truncated siblings within the byte limit', () => {
+  it('reserves generated names across Unicode spellings without rewriting the chosen names', async () => {
+    expect(await resolveMarkdownImportFolderPaths([['.Cafe\u0301'], ['.Café'], ['_.CAFÉ1']])).toEqual([
+      ['_.Cafe\u0301'],
+      ['_.Café2'],
+      ['_.CAFÉ1']
+    ])
+  })
+
+  it('clamps 255-byte dot-prefixed segments and deduplicates colliding truncated siblings within the byte limit', async () => {
     const encoder = new TextEncoder()
     const a = `.${'a'.repeat(253)}x`
     const b = `.${'a'.repeat(253)}y`
     const emoji = `.${'😀'.repeat(63)}z` // 1 + 252 + 1 = 254 UTF-8 bytes; prefixed becomes 255 bytes
     const emojiOverflow = `.${'😀'.repeat(63)}zz` // 255 UTF-8 bytes; prefixed overflows to 256 bytes
 
-    const resolved = resolveMarkdownImportFolderPaths([[a], [b], [emoji], [emojiOverflow]])
+    const resolved = await resolveMarkdownImportFolderPaths([[a], [b], [emoji], [emojiOverflow]])
     const names = resolved.map((segments) => segments[0])
 
     expect(new Set(names).size).toBe(4)
@@ -109,10 +117,9 @@ describe('resolveMarkdownImportFolderPaths', () => {
     }
   })
 
-  it('avoids merging transformed dot-prefixed folders into pre-existing target folders while preserving unchanged folders', () => {
-    const occupied = new Set(['_.NET', 'Other'])
-    const resolved = resolveMarkdownImportFolderPaths([['.NET'], ['Other']], {
-      isTargetOccupied: (_parent, candidate) => occupied.has(candidate)
+  it('avoids merging transformed dot-prefixed folders into pre-existing target folders while preserving unchanged folders', async () => {
+    const resolved = await resolveMarkdownImportFolderPaths([['.NET'], ['Other']], {
+      listTargetNames: async () => ['_.NET', 'Other']
     })
     expect(resolved).toEqual([['_.NET1'], ['Other']])
   })

@@ -429,6 +429,43 @@ describe('FileStorage', () => {
     }
   })
 
+  it.each([
+    {
+      operation: 'clamping',
+      dot: `.${'a'.repeat(248)}éx中`,
+      siblings: [`_.${'a'.repeat(248)}e\u0301x`, 'Other'],
+      expected: `_.${'a'.repeat(248)}éx1`
+    },
+    {
+      operation: 'suffix allocation',
+      dot: '.Café',
+      siblings: ['_.Café', '_.Cafe\u03011'],
+      expected: '_.Café2'
+    }
+  ])('keeps Unicode-equivalent siblings physically separate after $operation', async ({ dot, siblings, expected }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-unicode-'))
+    try {
+      const sources = [dot, ...siblings].map((name) => {
+        const dir = path.join(root, 'bundle', name)
+        fs.mkdirSync(dir, { recursive: true })
+        const note = path.join(dir, 'note.md')
+        fs.writeFileSync(note, name)
+        return note
+      })
+      const target = path.join(root, 'notes')
+      const result = await fileStorage.batchUploadMarkdownFiles(event, sources, target)
+
+      expect(result).toEqual({ fileCount: 3, folderCount: 5, failedFiles: 0, skippedFiles: 0 })
+      const parent = path.join(target, path.basename(root), 'bundle')
+      expect(fs.readdirSync(parent)).toHaveLength(3)
+      for (const name of [expected, ...siblings]) {
+        expect(fs.readFileSync(path.join(parent, name, 'note.md'), 'utf8')).toBe(name === expected ? dot : name)
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('imports a 255-byte dot-prefixed directory alongside a regular note without ENAMETOOLONG', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-255-'))
     try {

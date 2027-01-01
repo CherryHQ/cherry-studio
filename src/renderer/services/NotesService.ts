@@ -379,8 +379,14 @@ async function uploadNotesLegacy(
     }
   }
 
-  const resolvedFolderLists = resolveMarkdownImportFolderPaths(
-    markdownEntries.map(({ file }) => rawImportFolderParts(file))
+  const resolvedFolderLists = await resolveMarkdownImportFolderPaths(
+    markdownEntries.map(({ file }) => rawImportFolderParts(file)),
+    {
+      listTargetNames: (parentSegments) => {
+        const parent = parentSegments.reduce(joinPath, basePath)
+        return ipcApi.request('file.list_note_import_entries', AbsoluteFilePathSchema.parse(parent))
+      }
+    }
   )
   const folders = collectFolders(resolvedFolderLists, basePath)
   const { createdFolders, failedFolders } = await createFolders(folders)

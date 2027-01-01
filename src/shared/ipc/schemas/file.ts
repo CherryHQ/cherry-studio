@@ -265,6 +265,7 @@ export const fileRequestSchemas = {
   'file.get_clipboard_status': defineRoute({ input: FileHandleSchema, output: clipboardCopyStatusSchema }),
   'file.copy_to_clipboard': defineRoute({ input: FileHandleSchema, output: z.void() }),
   'file.has_exact_entry': defineRoute({ input: AbsoluteFilePathSchema, output: z.boolean() }),
+  'file.list_note_import_entries': defineRoute({ input: AbsoluteFilePathSchema, output: z.array(z.string()) }),
   'file.validate_notes_directory': defineRoute({ input: AbsoluteFilePathSchema, output: z.boolean() }),
 
   // DirectoryTreeBuilder primitive. `create` returns the snapshot with its revision;

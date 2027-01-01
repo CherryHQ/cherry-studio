@@ -1,4 +1,4 @@
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as FileFailureModule from '@main/services/file/failureFacts'
 import type * as FileDispatchModule from '@main/services/file/internal/dispatch'
+import type * as NotesDirectoryModule from '@main/services/notesDirectory'
 import type * as FileUtilsModule from '@main/utils/file'
 import type { InputFor } from '@shared/ipc/types'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -47,7 +48,10 @@ const {
   writeIfUnchangedByPathMock: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
-vi.mock('@main/services/notesDirectory', () => ({ validateNotesDirectory: validateNotesDirectoryMock }))
+vi.mock('@main/services/notesDirectory', async (importOriginal) => ({
+  ...(await importOriginal<typeof NotesDirectoryModule>()),
+  validateNotesDirectory: validateNotesDirectoryMock
+}))
 vi.mock('@main/services/FileStorage', () => ({
   fileStorage: { extractText: extractTextMock, save: saveFileMock }
 }))
@@ -621,6 +625,22 @@ describe('fileHandlers', () => {
       if (process.platform === 'win32') await symlink(dir, join(dir, 'Linked.md'), 'junction')
       else await symlink(join(dir, 'Existing.md'), join(dir, 'Linked.md'))
       await expect(hasEntry('Linked.md')).resolves.toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('lists ignored files and directories for import and treats missing parents as empty', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'note-entries-'))
+    try {
+      const parent = join(dir, 'Bundle') as AbsoluteFilePath
+      const list = () => fileHandlers['file.list_note_import_entries'](parent, ctx)
+      await expect(list()).resolves.toEqual([])
+      await mkdir(parent)
+      await writeFile(join(parent, '.gitignore'), '*.md')
+      await writeFile(join(parent, 'Existing.md'), 'Original')
+      await mkdir(join(parent, 'build'))
+      expect(await list()).toEqual(expect.arrayContaining(['Existing.md', 'build']))
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

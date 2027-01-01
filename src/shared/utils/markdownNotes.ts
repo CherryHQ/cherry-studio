@@ -1,4 +1,4 @@
-import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
+import { FILE_NAME_MAX_LENGTH, foldPathSegment } from '@shared/utils/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export const markdownNoteExtensions = ['.md', '.markdown']
@@ -72,12 +72,8 @@ function appendSegmentSuffix(baseName: string, suffix: string, maxBytes: number)
 export interface ResolveMarkdownImportFolderPathsOptions {
   /** Maximum UTF-8 byte / UTF-16 code unit length for each resolved directory segment. */
   maxSegmentBytes?: number
-  /**
-   * Optional predicate indicating that a renamed target directory already exists on disk.
-   * Only consulted for transformed segments (e.g. `.NET` -> `_.NET`) so unchanged folders
-   * keep merging into existing directories with the same name.
-   */
-  isTargetOccupied?: (parentSegments: readonly string[], candidate: string) => boolean
+  /** List existing file and folder names once per parent with transformed children. */
+  listTargetNames?: (parentSegments: readonly string[]) => Promise<string[]>
 }
 
 interface FolderPlanNode {
@@ -94,12 +90,11 @@ interface FolderPlanNode {
  * clamped to fit within `maxSegmentBytes`) are deterministically deduplicated so distinct
  * source directories are never merged into one target directory.
  */
-export function resolveMarkdownImportFolderPaths(
+export async function resolveMarkdownImportFolderPaths(
   folderSegmentLists: readonly (readonly string[])[],
   options: ResolveMarkdownImportFolderPathsOptions = {}
-): string[][] {
+): Promise<string[][]> {
   const maxSegmentBytes = options.maxSegmentBytes ?? FILE_NAME_MAX_LENGTH
-  const isTargetOccupied = options.isTargetOccupied
   const root: FolderPlanNode = { resolvedSegments: [], children: new Map() }
 
   for (const segments of folderSegmentLists) {
@@ -129,11 +124,17 @@ export function resolveMarkdownImportFolderPaths(
       }
     }
 
-    const reservedLower = new Set<string>()
+    const reserved = new Set<string>()
     for (const [rawSegment, child] of unchanged) {
       child.resolvedSegments = [...node.resolvedSegments, rawSegment]
-      reservedLower.add(rawSegment.toLowerCase())
+      reserved.add(foldPathSegment(rawSegment))
       queue.push(child)
+    }
+
+    if (transformed.length === 0) continue
+    if (options.listTargetNames) {
+      const existing = await options.listTargetNames(node.resolvedSegments)
+      for (const name of existing) reserved.add(foldPathSegment(name))
     }
 
     transformed.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -143,10 +144,10 @@ export function resolveMarkdownImportFolderPaths(
       while (true) {
         const suffix = counter === 0 ? '' : String(counter)
         const candidate = appendSegmentSuffix(baseName, suffix, maxSegmentBytes)
-        const key = candidate.toLowerCase()
-        if (!reservedLower.has(key) && !isTargetOccupied?.(node.resolvedSegments, candidate)) {
+        const key = foldPathSegment(candidate)
+        if (!reserved.has(key)) {
           chosen = candidate
-          reservedLower.add(key)
+          reserved.add(key)
           break
         }
         counter += 1

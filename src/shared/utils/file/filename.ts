@@ -70,6 +70,14 @@ export type ValidateFileNameResult = { valid: true } | { valid: false; error: st
 export const FILE_NAME_MAX_LENGTH = 255
 
 /**
+ * Compare path segments across hosts without changing their on-disk spelling.
+ * Use locale-independent lowercasing so the same names collide in every locale.
+ */
+export function foldPathSegment(segment: string): string {
+  return segment.normalize('NFC').toLowerCase()
+}
+
+/**
  * Characters Windows forbids anywhere in a filename. Includes both separators.
  *
  * Deliberately excludes the control range, which Windows also forbids: this

@@ -27,6 +27,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
+import { listNoteImportEntries } from '@main/services/notesDirectory'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
@@ -524,11 +525,10 @@ class FileStorage {
         }
       }
 
-      const resolvedFolderLists = resolveMarkdownImportFolderPaths(
+      const resolvedFolderLists = await resolveMarkdownImportFolderPaths(
         preparedEntries.map((entry) => entry.folderParts),
         {
-          isTargetOccupied: (parentSegments, candidate) =>
-            fs.existsSync(path.join(basePath, ...parentSegments, candidate))
+          listTargetNames: (parentSegments) => listNoteImportEntries(path.join(basePath, ...parentSegments))
         }
       )
 

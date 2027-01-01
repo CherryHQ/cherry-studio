@@ -10,6 +10,8 @@ import path from 'node:path'
 import { isMac, isWin } from '@main/core/platform'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
+export { foldPathSegment } from '@shared/utils/file'
+
 const notImplemented = (op: string): never => {
   throw new Error(`@main/utils/file/path.${op}: not implemented (deferred to Phase 2)`)
 }
@@ -69,18 +71,6 @@ export function isSameOrInside(candidate: string, container: string): boolean {
  */
 export function isOutsidePath(relativePath: string): boolean {
   return relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)
-}
-
-/**
- * Key under which case- and normalization-insensitive filesystems (Windows, default macOS volumes)
- * treat two path segments as one name. Unlike `isPathInside`, it folds on every host, so a check
- * built on it gives the same answer on every platform.
- *
- * `toLowerCase` (not `toLocaleLowerCase`) to keep this free of locale surprises such as tr-TR's
- * I→ı.
- */
-export function foldPathSegment(segment: string): string {
-  return segment.normalize('NFC').toLowerCase()
 }
 
 /**
