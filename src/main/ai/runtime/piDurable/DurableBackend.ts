@@ -20,13 +20,12 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
-import { type Model, parseUniqueModelId } from '@shared/data/types/model'
+import type { Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
@@ -37,23 +36,7 @@ import { prepareDurableDesktop } from './durableDesktop'
 import { readDurableRequest } from './durableRequest'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { createPiBehaviorHost } from './piBehaviorHost'
-import { resolvePiCompactionSettings } from './piCompactionSettings'
 import { projectFollowupEdit } from './recoverDurableReplies'
-
-/**
- * Size a child conversation's compaction budgets from its own model. The configuration a child
- * inherits is sized for the root's model, so a large-window root would hand a smaller-window child
- * a reserve far above what that child's own window needs and make it summarize prematurely.
- * Falls back to the inherited budgets when the child's model metadata is unavailable.
- */
-function childCompaction(modelKey: string): { reserveTokens: number; keepRecentTokens } | undefined {
-  try {
-    const { providerId, modelId } = parseUniqueModelId(modelKey)
-    return resolvePiCompactionSettings(modelService.getByKey(providerId, modelId))
-  } catch {
-    return undefined
-  }
-}
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
 type Behavior = Awaited<ReturnType<typeof createPiBehaviorHost>>
@@ -185,11 +168,10 @@ export class DurableBackend {
             const host = owner.forThread(parent.id)
             owner.nativeRoots.set(thread.id, host.context.id)
             const binding = await host.behavior.configureChild({ thread, modelKey })
-            const compaction = childCompaction(modelKey)
             return {
               ...host.desktop.agentConfig,
               model: { provider: binding.model.provider, modelId: binding.model.id },
-              ...(compaction && { compaction })
+              compaction: binding.compaction
             }
           }
         },

@@ -17,6 +17,7 @@ import { getRawModelId } from '@shared/utils/model'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
+import { resolvePiCompactionSettings } from './piCompactionSettings'
 import { PI_TRANSPORT } from './PiMessageMetadata'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
@@ -45,9 +46,12 @@ const verdictSchema = z.object({ verdict: z.enum(['met', 'not_met', 'impossible'
 const approvalId = () => `behavior:${randomUUID()}`
 
 /** Desktop services for one root's behavior tree; no tool loop or policy decisions live here. */
+/** The compaction budgets a conversation runs with, sized from its own model. */
+export type PiCompactionPolicy = ReturnType<typeof resolvePiCompactionSettings>
+
 export async function createPiBehaviorHost(options: HostOptions): Promise<{
   host: HostPorts
-  configureChild(child: { thread: Thread; modelKey: string }): Promise<Binding>
+  configureChild(child: { thread: Thread; modelKey: string }): Promise<Binding & { compaction: PiCompactionPolicy }>
 }> {
   const { DEFAULT_MAX_BACKGROUND } = await import('@cherrystudio/agent-behavior')
   const { input, approval, binding } = options
@@ -154,7 +158,8 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
         bindings.set(modelKey, child)
       }
       threads.set(thread.id, modelKey)
-      return child
+      // The child's budgets come from the model it selected, not from the root it was spawned under.
+      return { ...child, compaction: resolvePiCompactionSettings(model) }
     }
   }
 }

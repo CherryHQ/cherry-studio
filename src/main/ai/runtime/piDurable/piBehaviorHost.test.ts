@@ -1,5 +1,6 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
+import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { callKeyOf } from '@cherrystudio/agent-behavior'
@@ -12,6 +13,7 @@ import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { AgentRuntimeEvent } from '../types'
 import { createPiBehaviorHost, createPiInteractionPorts } from './piBehaviorHost'
+import { resolvePiCompactionSettings } from './piCompactionSettings'
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
@@ -172,6 +174,18 @@ describe('Pi behavior host model lookup', () => {
       throw new Error('Catalog should already be cached')
     }
     expect((await configureChild({ thread: child, modelKey: openRouterKey })).model.id).toBe('router::sonnet')
+  })
+
+  it('sizes a child compaction policy from the child model rather than the root', async () => {
+    dbh.db.update(userModelTable).set({ contextWindow: 32_768 }).where(eq(userModelTable.id, 'router::sonnet')).run()
+    const restored = await createHost()
+    const { compaction } = await restored.configureChild({ thread: child, modelKey: openRouterKey })
+    const childModel = modelService.getByKey('router', 'sonnet')
+    expect(compaction).toEqual(resolvePiCompactionSettings(childModel))
+    // The root keeps the larger window: inheriting its policy would retain a bigger tail than the child can hold.
+    expect(compaction.keepRecentTokens).toBeLessThan(
+      resolvePiCompactionSettings(modelService.getByKey('anthropic', 'sonnet')).keepRecentTokens
+    )
   })
 })
 
