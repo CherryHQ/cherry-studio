@@ -1,21 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { MicrophoneDevice } from '@renderer/services/voice'
-import type { InterpretationCaptureEvent } from '@shared/ai/interpretation'
+import type { InterpretationCaptureEvent, InterpretationSoundSource } from '@shared/ai/interpretation'
 
 import { type CaptureAudioContext, type CaptureWorkletNode, InterpretationCapture } from '../InterpretationCapture'
 
-function createHarness(deviceId: string | null = null) {
+function createHarness(deviceId: string | null = null, from: InterpretationSoundSource = 'microphone') {
   const tracks = [
     {
       label: 'Built-in Mic',
+      getSettings: () => ({ restrictOwnAudio: true }),
       onended: null as (() => void) | null,
       stop: vi.fn(),
+      readyState: 'live' as MediaStreamTrackState,
       stats: undefined as { deliveredFrames: number } | undefined
     }
   ]
-  const stream = { getTracks: () => tracks } as unknown as MediaStream
+  const stream = { getTracks: () => tracks, getAudioTracks: () => tracks } as unknown as MediaStream
   const getUserMedia = vi.fn(async () => stream)
+  const getDisplayMedia = vi.fn(async () => stream)
   const addModule = vi.fn(async () => undefined)
   const suspend = vi.fn(async () => undefined)
   const resume = vi.fn(async () => undefined)
@@ -52,22 +55,28 @@ function createHarness(deviceId: string | null = null) {
     onDeviceChange = undefined
   })
   const events: InterpretationCaptureEvent[] = []
-  const write = vi.fn<ConstructorParameters<typeof InterpretationCapture>[2]>(async () => true)
-  const capture = new InterpretationCapture('cap-1', deviceId, write, (event) => events.push(event), {
-    mediaDevices: { getUserMedia },
-    createAudioContext: () => context,
-    createWorkletNode: () => node,
-    loadProcessorUrl: async () => 'blob:processor',
-    resolveDefaultMicrophone: async () => currentDefault,
-    subscribeDevices: (listener) => {
-      onDeviceChange = listener
-      return unsubscribe
+  const write = vi.fn<ConstructorParameters<typeof InterpretationCapture>[1]>(async () => true)
+  const capture = new InterpretationCapture(
+    { captureId: 'cap-1', source: from, deviceId },
+    write,
+    (event) => events.push(event),
+    {
+      mediaDevices: { getUserMedia, getDisplayMedia },
+      createAudioContext: () => context,
+      createWorkletNode: () => node,
+      loadProcessorUrl: async () => 'blob:processor',
+      resolveDefaultDevice: async () => currentDefault,
+      subscribeDevices: (listener) => {
+        onDeviceChange = listener
+        return unsubscribe
+      }
     }
-  })
+  )
   return {
     capture,
     tracks,
     getUserMedia,
+    getDisplayMedia,
     node,
     port,
     worklet,
@@ -189,6 +198,55 @@ describe('InterpretationCapture', () => {
     await vi.waitFor(() => expect(h.closeContext).toHaveBeenCalledOnce())
     expect(h.port.close).toHaveBeenCalledOnce()
     expect(h.events.slice(1)).toEqual([{ type: 'closed', frames: 4_800 }])
+  })
+
+  describe('system sound', () => {
+    it('asks for sound without a picture and without this application, and opens again on another output', async () => {
+      const h = createHarness(null, 'system')
+      await h.capture.start()
+      expect(h.getUserMedia).not.toHaveBeenCalled()
+      expect(h.getDisplayMedia).toHaveBeenCalledWith({
+        audio: {
+          restrictOwnAudio: true,
+          autoGainControl: false,
+          noiseSuppression: false,
+          echoCancellation: false
+        },
+        video: false
+      })
+      expect(h.events[0]).toMatchObject({ type: 'opened', ownSoundExcluded: true })
+
+      h.setDefault({ deviceId: 'headset', label: 'Headset' })
+      h.fireDeviceChange()
+      await vi.waitFor(() => expect(h.events.at(-1)).toEqual({ type: 'default-changed' }))
+    })
+
+    it('takes a track that ended before it was heard for a missing permission, and one that ended later for a loss', async () => {
+      const refused = createHarness(null, 'system')
+      refused.tracks[0].readyState = 'ended'
+      refused.tracks[0].stats = { deliveredFrames: 0 }
+      await refused.capture.start()
+      expect(refused.events).toEqual([{ type: 'denied' }])
+
+      const lost = createHarness(null, 'system')
+      lost.tracks[0].stats = { deliveredFrames: 48_000 }
+      await lost.capture.start()
+      lost.tracks[0].readyState = 'ended'
+      lost.tracks[0].onended?.()
+      await vi.waitFor(() => expect(lost.events.at(-1)).toEqual({ type: 'unavailable' }))
+    })
+
+    it('does not take a computer that plays nothing for a loss', async () => {
+      vi.useFakeTimers()
+      const h = createHarness(null, 'system')
+      h.tracks[0].stats = { deliveredFrames: 0 }
+      await h.capture.start()
+      const samples = new Float32Array(1_600)
+      h.port.onmessage?.({ data: { type: 'pcm', startFrame: 0, capturedAt: 5_000, samples } } as MessageEvent)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(h.write).toHaveBeenCalledWith({ startFrame: 0, capturedAt: 5_000, samples })
+      expect(h.events).toHaveLength(1)
+    })
   })
 
   it('omits deviceId when following the system default and reports default-changed only when default changes', async () => {

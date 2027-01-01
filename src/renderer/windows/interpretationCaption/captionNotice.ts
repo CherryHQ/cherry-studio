@@ -1,7 +1,8 @@
 import type {
   InterpretationGap,
   InterpretationListeningState,
-  InterpretationPauseReason
+  InterpretationPauseReason,
+  InterpretationSoundSource
 } from '@shared/ai/interpretation'
 
 import type { CaptionSession } from './captionSession'
@@ -16,11 +17,16 @@ export type CaptionNotice =
   | { readonly type: 'quiet'; readonly heard: Exclude<InterpretationListeningState, 'speech'> }
   | { readonly type: 'paused'; readonly reason: InterpretationPauseReason }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
+  | { readonly type: 'lost'; readonly source: InterpretationSoundSource }
 
-/** `now` may lag behind the session: nothing that needs time to pass has then passed. */
+/**
+ * `now` may lag behind the session: nothing that needs time to pass has then passed. `lost` stays on the screen until
+ * the source is back, because the captions alone would look complete.
+ */
 export function captionNotice(
   { state, segments, listening, quietSince, lastGap }: CaptionSession,
-  now: number
+  now: number,
+  lost?: InterpretationSoundSource
 ): { readonly notice?: CaptionNotice; readonly changesAt?: number } {
   switch (state.phase) {
     case 'starting':
@@ -31,6 +37,7 @@ export function captionNotice(
     case 'paused':
       return { notice: { type: 'paused', reason: state.reason } }
     case 'running': {
+      if (lost) return { notice: { type: 'lost', source: lost } }
       if (lastGap && now < lastGap.at + GAP_NOTICE_MS) {
         return { notice: { type: 'gap', gap: lastGap.gap }, changesAt: lastGap.at + GAP_NOTICE_MS }
       }

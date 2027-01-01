@@ -14,6 +14,7 @@ import { CaptionNoticeBar, useCaptionMessage } from './CaptionNoticeBar'
 import { type CaptionSession, useCaptionSession } from './captionSession'
 import { captionMetrics, captionStyle } from './captionStyle'
 import { type CaptionPanel, CaptionToolbar } from './CaptionToolbar'
+import { useLostSource } from './microphone/useLostSource'
 import { useCaptionLook } from './useCaptionLook'
 import { useCaptionPlacement } from './useCaptionPlacement'
 import { useToolbarVisible } from './useToolbarVisible'
@@ -54,7 +55,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const toolbar = useToolbarVisible()
   const move = useWindowMove()
   const [refusal, setRefusal] = useRefusal()
-  const message = useCaptionMessage(session, refusal)
+  const message = useCaptionMessage(session, refusal, useLostSource())
 
   // The focused button went away with the toolbar.
   useEffect(() => {
@@ -115,8 +116,14 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
               const input = { engineId: state.engine.id, directions: [...state.directions] }
               void ipcApi.request('ai.interpretation.session.start', input).catch(refuse)
             }}
-            onOpenMicrophoneSettings={() =>
-              void ipcApi.request('ai.interpretation.microphone.open_settings').catch(ignore)
+            onOpenPermission={(missing) =>
+              void ipcApi
+                .request(
+                  missing === 'microphone_permission'
+                    ? 'ai.interpretation.microphone.open_settings'
+                    : 'ai.interpretation.system_sound.open_settings'
+                )
+                .catch(ignore)
             }
             onClose={() => void ipcApi.request('window.close')}
           />

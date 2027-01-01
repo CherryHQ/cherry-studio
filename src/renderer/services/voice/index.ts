@@ -36,7 +36,15 @@ export type { AutoReadCompletion, AutoReadResult } from './AutoReadService'
 export {
   enumerateMicrophones,
   getSystemDefaultMicrophone,
+  getSystemDefaultOutput,
   microphoneErrorReason,
   subscribeMicrophoneChanges
 } from './microphoneDevices'
 export type { MicrophoneDevice } from './microphoneDevices'
+export {
+  answerSystemSoundCheck,
+  checkSystemSound,
+  deliveredFrames,
+  isOwnSoundExcluded,
+  openSystemSound
+} from './systemSound'
