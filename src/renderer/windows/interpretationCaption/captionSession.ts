@@ -15,9 +15,13 @@ export interface CaptionSession extends InterpretationSnapshot {
   readonly clockAt: number
   /** Since when voice detection has heard no speech. */
   readonly quietSince?: number
-  /** The last gap that is long enough to tell. */
-  readonly lastGap?: { readonly gap: InterpretationGap; readonly at: number }
+  /** The last gap that is long enough to tell, and the session time at which it was known. */
+  readonly lastGap?: { readonly gap: InterpretationGap; readonly atMs: number }
 }
+
+/** The session time at a moment of this window. Pauses are left out. */
+export const elapsedAt = ({ clock, clockAt }: Pick<CaptionSession, 'clock' | 'clockAt'>, now: number) =>
+  clock.elapsedMs + (clock.running ? Math.max(0, now - clockAt) : 0)
 
 const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
 
@@ -28,7 +32,7 @@ export function openCaptionSession(snapshot: InterpretationSnapshot, now: number
     ...snapshot,
     clockAt: now,
     ...(quiet && { quietSince: now }),
-    ...(gap && { lastGap: { gap, at: now - (snapshot.clock.elapsedMs - gap.toMs) } })
+    ...(gap && { lastGap: { gap, atMs: gap.toMs } })
   }
 }
 
@@ -70,7 +74,7 @@ export function applyCaptionEvent(
       return {
         ...next,
         gaps: [...session.gaps, event.gap],
-        ...(isToldGap(event.gap) && { lastGap: { gap: event.gap, at: now } })
+        ...(isToldGap(event.gap) && { lastGap: { gap: event.gap, atMs: elapsedAt(session, now) } })
       }
   }
 }
