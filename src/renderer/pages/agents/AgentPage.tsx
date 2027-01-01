@@ -514,7 +514,7 @@ const AgentPage = () => {
       // Pending defaults mean the user already asked for a new session.
       const latestSession = pendingSessionDefaults ? null : await loadLatestSession(agentId)
       if (requestId !== ownerFallbackRequestIdRef.current) return
-      const session = latestSession ?? (await resolveEmptySession(agentId, pendingSessionDefaults?.workspace))
+      const session = latestSession ?? (await resolveEmptySession(agentId, pendingSessionDefaults ?? undefined))
       if (requestId !== ownerFallbackRequestIdRef.current) return
       activateSession(session, agentId)
     } catch (err) {
