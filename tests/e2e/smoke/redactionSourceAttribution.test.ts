@@ -215,8 +215,11 @@ test('Redaction overview spans the hero card and audit rows attribute the source
   })
 
   await test.step('audit search matches the local preset name for a custom-named agent', async () => {
+    const rows = content.locator('button:has(time)')
+    await expect(rows, 'All seeded audit rows should be listed before searching').toHaveCount(4)
     const search = content.getByRole('searchbox', { name: copy.searchPlaceholder, exact: true })
     await search.fill('OpenCode')
+    await expect(rows, 'Only the two opencode-preset rows should remain after searching the preset name').toHaveCount(2)
     await expect(content.getByTitle('Release Helper (OpenCode)', { exact: true })).toBeVisible()
     await expect(content.getByTitle('OpenCode', { exact: true })).toBeVisible()
     await expect(content.getByTitle('Agent', { exact: true })).toHaveCount(0)
