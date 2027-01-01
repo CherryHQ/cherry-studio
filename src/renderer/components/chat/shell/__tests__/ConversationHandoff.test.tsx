@@ -171,12 +171,14 @@ describe('ConversationHandoff', () => {
   })
   it('settles a generation interrupted by a dormant tab when Activity reconnects', async () => {
     const pending = Promise.withResolvers<string>()
-    vi.mocked(ipcApi.request).mockReturnValueOnce(pending.promise as never)
+    vi.mocked(ipcApi.request).mockReturnValueOnce(pending.promise)
     function Harness() {
       const [visible, setVisible] = useState(true)
       return (
         <>
-          <button onClick={() => setVisible((current) => !current)}>toggle</button>
+          <button type="button" onClick={() => setVisible((current) => !current)}>
+            toggle
+          </button>
           <Activity mode={visible ? 'visible' : 'hidden'}>
             <ConversationHandoff sessionId="dormant-topic" modelId={modelId} hasMessages />
           </Activity>
