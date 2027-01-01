@@ -62,7 +62,7 @@ interface MockAiApi {
 interface MockListeners {
   chunk: Array<(data: { topicId: string; chunk: unknown }) => void>
   done: Array<(data: { topicId: string; status: 'success' | 'paused' }) => void>
-  error: Array<(data: { topicId: string; error?: { name?: string; message?: string } }) => void>
+  error: Array<(data: { topicId: string; executionId?: string; error?: { name?: string; message?: string } }) => void>
 }
 
 function createMocks(): {
@@ -319,6 +319,22 @@ describe('translateText (main-driven streaming)', () => {
       await expect(promise).rejects.not.toHaveProperty('i18nKey')
       await expect(promise).rejects.not.toHaveProperty('finishReason')
       expect(mockListeners).toEqual({ chunk: [], done: [], error: [] })
+    })
+
+    it.each([
+      ['the model that ran', { name: 'AI_APICallError', message: 'Unauthorized' }, 'openai-oidc'],
+      [
+        'the fallback model that failed',
+        { name: 'AI_APICallError', message: 'Unauthorized', providerId: 'openai' },
+        'openai'
+      ]
+    ])('attributes the failure to the provider of %s', async (_case, error, providerId) => {
+      const promise = translateText('source', TARGET)
+      await waitForOpen(mockRequest)
+      const topicId = lastStreamId(mockRequest)
+      for (const cb of [...mockListeners.error]) cb({ topicId, executionId: 'openai-oidc::gpt-5', error })
+
+      await expect(promise).rejects.toMatchObject({ message: 'Unauthorized', providerId })
     })
 
     it('preserves AbortError name so callers can classify user-initiated cancels', async () => {

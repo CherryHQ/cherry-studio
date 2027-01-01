@@ -2,6 +2,7 @@ import { t } from 'i18next'
 import { v4 as uuid } from 'uuid'
 
 import { ipcApi } from '@renderer/ipc'
+import { getFailedProviderId } from '@shared/ai/executionIdentity'
 import { isTranslateLangCode, type TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -81,7 +82,7 @@ export const translateText = async (
     )
 
     unsubscribers.push(
-      ipcApi.on('ai.stream.error', ({ topicId, error }) => {
+      ipcApi.on('ai.stream.error', ({ topicId, executionId, error }) => {
         if (topicId !== streamId) return
         cleanup()
         // Preserve error.name (e.g. 'AbortError') so downstream
@@ -94,6 +95,8 @@ export const translateText = async (
         if (error?.name) err.name = error.name
         if (error?.i18nKey) Object.assign(err, { i18nKey: error.i18nKey })
         if (error?.finishReason) Object.assign(err, { finishReason: error.finishReason })
+        const providerId = getFailedProviderId(error, executionId)
+        if (providerId) Object.assign(err, { providerId })
         reject(err)
       })
     )

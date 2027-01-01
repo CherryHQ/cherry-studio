@@ -8,6 +8,7 @@ import {
   messageProjectionService,
   streamDispatchService
 } from '@renderer/services/aiTransport'
+import { getFailedProviderId } from '@shared/ai/executionIdentity'
 import type { AiChatRequestBody, AiStreamOpenRequest } from '@shared/ai/transport'
 
 export function useStreamCommands(topicId: string, onError?: (error: Error) => void) {
@@ -102,7 +103,8 @@ export function useProjectedStream(topicId: string, onError?: (error: Error) => 
       const part = message?.parts.find((item) => item.type === 'data-error')
       if (part?.type !== 'data-error') continue
       const failure = new Error(part.data.message ?? 'Stream error')
-      errorHandler.current?.(failure)
+      const providerId = getFailedProviderId(part.data, execution.executionId)
+      errorHandler.current?.(providerId ? Object.assign(failure, { providerId }) : failure)
     }
   }, [view, errorHandler])
 

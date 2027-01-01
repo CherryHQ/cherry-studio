@@ -36,4 +36,13 @@ describe('getSelectionActionErrorMessage', () => {
       `Sign in to ${name} again in Model Providers, then retry.`
     )
   })
+
+  it.each([
+    ['openai-oidc', 'error.diagnosis.auth_sign_in'],
+    ['openai', 'error.diagnosis.auth']
+  ] as const)('explains a 401 from %s in terms of how it authenticates', (providerId, key) => {
+    const error = Object.assign(new Error('Unauthorized'), { name: 'AI_APICallError', providerId })
+
+    expect(getSelectionActionErrorMessage(error, (messageKey) => messageKey)).toBe(key)
+  })
 })
