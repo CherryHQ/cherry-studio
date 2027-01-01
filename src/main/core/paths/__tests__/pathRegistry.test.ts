@@ -453,6 +453,14 @@ describe('buildPathRegistry', () => {
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
   })
 
+  it('keeps transcripts where no backup of the profile finds them, without creating the folder on lookup', () => {
+    const registry = buildPathRegistry()
+    const folder = registry['feature.interpretation.transcripts']
+    expect(folder.startsWith(registry['cherry.home'])).toBe(true)
+    expect(folder.startsWith(registry['app.userdata'])).toBe(false)
+    expect(shouldAutoEnsure('feature.interpretation.transcripts')).toBe(false)
+  })
+
   it('keeps disposable workspace icons in the profile cache without creating it on lookup', () => {
     expect(buildPathRegistry()['feature.agents.workspace_icon_cache']).toBe(
       path.join('/mock/userData', 'Cache', 'WorkspaceIcons')
