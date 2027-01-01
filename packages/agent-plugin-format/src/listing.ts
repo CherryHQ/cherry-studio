@@ -34,7 +34,7 @@ export function readChangelog(bytes: Uint8Array, expectedVersion?: string): Plug
   const entries: PluginChangelogEntry[] = []
   let currentVersion: string | undefined
   let lines: string[] = []
-  let inFence = false
+  let fence: string | undefined
 
   const flush = () => {
     if (!currentVersion) return
@@ -44,10 +44,16 @@ export function readChangelog(bytes: Uint8Array, expectedVersion?: string): Plug
   }
 
   for (const line of text.split('\n')) {
-    if (/^ {0,3}(```|~~~)/.test(line)) {
-      inFence = !inFence
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    if (marker) {
+      const [, run, suffix] = marker
+      if (fence) {
+        if (run[0] === fence[0] && run.length >= fence.length && /^[ \t]*$/.test(suffix)) fence = undefined
+      } else if (run[0] !== '`' || !suffix.includes('`')) {
+        fence = run
+      }
     }
-    const heading = !inFence ? line.match(/^##[ \t]+([^\n]+?)[ \t]*$/) : null
+    const heading = !fence ? line.match(/^##[ \t]+([^\n]+?)[ \t]*$/) : null
     if (heading) {
       flush()
       const version = heading[1].trim()
