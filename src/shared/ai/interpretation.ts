@@ -141,7 +141,8 @@ export interface InterpretationCaptureRequest {
  * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing.
  */
 export type InterpretationCaptureEvent =
-  | { readonly type: 'opened'; readonly device: string }
+  /** `device` is its name and `deviceId` the physical device, if the system tells. */
+  | { readonly type: 'opened'; readonly device: string; readonly deviceId?: string }
   | { readonly type: 'default-changed' | 'unavailable' | 'denied' }
 
 /** Where the main process put the caption window. Sizes are in the window's CSS pixels. */

@@ -85,7 +85,11 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.capture.report': defineRoute({
     input: capture.extend({
       event: z.discriminatedUnion('type', [
-        z.strictObject({ type: z.literal('opened'), device: z.string().max(512) }),
+        z.strictObject({
+          type: z.literal('opened'),
+          device: z.string().max(512),
+          deviceId: z.string().max(512).optional()
+        }),
         z.strictObject({ type: z.enum(['default-changed', 'unavailable', 'denied']) })
       ])
     }),
@@ -95,6 +99,8 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.capture.write': defineRoute({
     input: capture.extend({
       startFrame: z.number().int().nonnegative(),
+      /** `Date.now()` when its last frame was captured. */
+      capturedAt: z.number().int().nonnegative(),
       samples: z
         .instanceof(Float32Array)
         .refine((samples) => samples.length === CAPTURE_CHUNK_FRAMES && samples.every(Number.isFinite))

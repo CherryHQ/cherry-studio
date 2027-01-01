@@ -40,6 +40,8 @@ const LATE_TIMER_MS = 500
 const RETRY_WINDOW_MS = 3_000
 const RETRY_INTERVAL_MS = 500
 const UNRESPONSIVE_TIMEOUT_MS = 15_000
+/** The page keeps ten seconds of waiting audio. A larger difference means that the computer's clock was changed. */
+const MAX_WAIT_MS = 11_000
 const LISTENING_PHASES: readonly InterpretationPhase[] = ['running', 'reconnecting', 'switching']
 const DEVICE_PREFERENCE_KEY = 'feature.interpretation.microphone.device_id'
 const AUTO_GAIN_PREFERENCE_KEY = 'feature.interpretation.microphone.auto_gain'
@@ -63,9 +65,7 @@ type ActiveCapture = {
   'InterpretationSessionService',
   'InterpretationCaptionWindowService',
   'VoiceSessionService',
-  'WindowManager',
-  'PreferenceService',
-  'IpcApiService'
+  'WindowManager'
 ])
 export class InterpretationMicrophoneService extends BaseService {
   private readonly timeline = new CaptureTimeline()
@@ -76,7 +76,7 @@ export class InterpretationMicrophoneService extends BaseService {
   private captureStatus: InterpretationMicrophoneState['capture'] = 'off'
   private device?: string
   /** The microphone that the current gain was learned on. */
-  private gainDevice?: string
+  private gainDeviceId?: string
   private selectedDeviceId: string | null = null
   private autoGainEnabled = true
   private attachedWindowId?: string
@@ -170,8 +170,10 @@ export class InterpretationMicrophoneService extends BaseService {
     switch (event.type) {
       case 'opened':
         this.clearUnresponsiveTimer()
-        if (event.device !== this.gainDevice) this.gain.reset()
-        this.device = this.gainDevice = event.device
+        // Names are not unique. Without an ID it could be any device.
+        if (event.deviceId === undefined || event.deviceId !== this.gainDeviceId) this.gain.reset()
+        this.gainDeviceId = event.deviceId
+        this.device = event.device
         this.setCaptureState('on')
         this.armStallTimer(capture.sessionId)
         return
@@ -211,8 +213,9 @@ export class InterpretationMicrophoneService extends BaseService {
     application.get('IpcApiService').broadcast('ai.interpretation.microphone.level', Math.min(1, level * 4))
 
     const sessions = application.get('InterpretationSessionService')
-    const elapsed = this.elapsedOf(capture.sessionId)
-    const placed = this.timeline.placeChunk(input.startFrame, input.samples.length, elapsed)
+    const waitedMs = Math.min(MAX_WAIT_MS, Math.max(0, Date.now() - input.capturedAt))
+    const capturedMs = Math.max(0, this.elapsedOf(capture.sessionId) - waitedMs)
+    const placed = this.timeline.placeChunk(input.startFrame, input.samples.length, capturedMs)
     if (placed.gap) sessions.reportGap(capture.sessionId, placed.gap)
 
     const samples = this.autoGainEnabled ? this.gain.process(input.samples) : input.samples
@@ -351,15 +354,18 @@ export class InterpretationMicrophoneService extends BaseService {
     const now = Date.now()
     this.retryDeadline ??= now + RETRY_WINDOW_MS
     if (giveUpNow || now >= this.retryDeadline) {
-      const gap = this.timeline.endListening(elapsed)
-      this.listeningSessionId = undefined
       this.retryDeadline = undefined
       this.setCaptureState('off')
+      if (this.sessionState.phase === 'switching') {
+        // The clock runs on until the change is done, and all of that time is missing.
+        this.pendingUnavailableSessionId = sessionId
+        return
+      }
+      const gap = this.timeline.endListening(elapsed)
+      this.listeningSessionId = undefined
       const sessions = application.get('InterpretationSessionService')
       if (gap) sessions.reportGap(sessionId, gap)
-      if (this.sessionState.phase === 'switching') {
-        this.pendingUnavailableSessionId = sessionId
-      } else if (this.sessionState.phase === 'running' || this.sessionState.phase === 'reconnecting') {
+      if (this.sessionState.phase === 'running' || this.sessionState.phase === 'reconnecting') {
         sessions.pause(sessionId, 'microphone-unavailable')
       }
       return
@@ -404,7 +410,7 @@ export class InterpretationMicrophoneService extends BaseService {
   private handleDevicePreferenceChange(deviceId: string | null): void {
     if (deviceId === this.selectedDeviceId) return
     this.selectedDeviceId = deviceId
-    if (!this.listeningSessionId) return
+    if (!this.listeningSessionId || this.pendingUnavailableSessionId) return
     this.timeline.markCaptureLost(this.elapsedOf(this.listeningSessionId))
     this.retryDeadline = undefined
     this.openCapture(this.listeningSessionId)

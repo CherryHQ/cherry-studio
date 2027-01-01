@@ -79,7 +79,7 @@ describe('CaptureTimeline', () => {
     expect(timeline.placeChunk(0, 1_600, 10_200).startFrame).toBe(10_100 * 16)
   })
 
-  it('does not take the usual delay or a slow device clock for lost audio', () => {
+  it('does not take a started chunk or a slow device clock for lost audio', () => {
     const timeline = new CaptureTimeline()
     timeline.beginListening(0)
     // Three hours on a device clock that is 200 ppm slow: over two seconds behind at the end.
@@ -89,6 +89,6 @@ describe('CaptureTimeline', () => {
       elapsedMs = (i + 1) * 100.02 + (i % 7) * 10
       timeline.placeChunk(i * 1_600, 1_600, elapsedMs)
     }
-    expect(timeline.endListening(elapsedMs + 100)).toBeUndefined()
+    expect(timeline.endListening(elapsedMs + 99)).toBeUndefined()
   })
 })

@@ -204,12 +204,21 @@ describe('InterpretationMicrophoneService', () => {
       const { captureId } = await startRunning()
       expect(microphone.attach(OTHER_WINDOW_ID)).toBeNull()
       expect(microphone.attach(null)).toBeNull()
-      expect(microphone.write(OTHER_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.1) })).toBe(false)
+      expect(
+        microphone.write(OTHER_WINDOW_ID, { captureId, startFrame: 0, capturedAt: Date.now(), samples: sineChunk(0.1) })
+      ).toBe(false)
 
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'default-changed' } })
       const nextCaptureId = lastRequest()!.captureId
       expect(nextCaptureId).not.toBe(captureId)
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.1) })).toBe(false)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 0,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.1)
+        })
+      ).toBe(false)
       expect(engine.run.write).not.toHaveBeenCalled()
       expect(grants[0].disposed).toBe(true)
       expect(grants[1].disposed).toBe(false)
@@ -222,33 +231,55 @@ describe('InterpretationMicrophoneService', () => {
 
       const quiet = sineChunk(0.01)
       const requestsBefore = requested.length
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: quiet })).toBe(true)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, capturedAt: Date.now(), samples: quiet })
+      ).toBe(true)
       expect(levels.at(-1)).toBeGreaterThan(0)
       expect(levels.at(-1)).toBeLessThan(0.1)
 
       MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.auto_gain', false)
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: quiet })).toBe(true)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, capturedAt: Date.now(), samples: quiet })
+      ).toBe(true)
       expect(requested).toHaveLength(requestsBefore)
       expect(sessions.getSnapshot().gaps).toEqual([])
       expect(engine.run.write.mock.calls[1][0].samples).toBe(quiet)
     })
 
-    it('does not carry the gain of one microphone over to another', async () => {
+    it('keeps the gain of the same microphone, and does not carry it over to another one with the same name', async () => {
       const { captureId } = await startRunning()
-      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Room Mic' } })
+      microphone.report(CAPTION_WINDOW_ID, {
+        captureId,
+        event: { type: 'opened', device: 'USB Mic', deviceId: 'first' }
+      })
       const peakOf = (samples: Float32Array) => samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0)
       const lastPeak = () => peakOf(engine.run.write.mock.lastCall![0].samples)
       const faint = sineChunk(0.0005)
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: faint })
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, capturedAt: Date.now(), samples: faint })
       for (let i = 1; i <= 10; i++) {
-        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: i * 1_600, samples: sineChunk(0.01) })
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: i * 1_600,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.01)
+        })
       }
       expect(lastPeak()).toBeGreaterThan(0.03)
 
+      microphone.report(CAPTION_WINDOW_ID, {
+        captureId,
+        event: { type: 'opened', device: 'USB Mic', deviceId: 'first' }
+      })
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 17_600, capturedAt: Date.now(), samples: faint })
+      expect(lastPeak()).toBeGreaterThan(0.001)
+
       MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.device_id', 'usb-mic')
       const next = lastRequest()!.captureId
-      microphone.report(CAPTION_WINDOW_ID, { captureId: next, event: { type: 'opened', device: 'USB Mic' } })
-      microphone.write(CAPTION_WINDOW_ID, { captureId: next, startFrame: 0, samples: faint })
+      microphone.report(CAPTION_WINDOW_ID, {
+        captureId: next,
+        event: { type: 'opened', device: 'USB Mic', deviceId: 'second' }
+      })
+      microphone.write(CAPTION_WINDOW_ID, { captureId: next, startFrame: 0, capturedAt: Date.now(), samples: faint })
       expect(lastPeak()).toBeLessThan(0.001)
     })
 
@@ -256,7 +287,14 @@ describe('InterpretationMicrophoneService', () => {
       const { captureId } = await startRunning()
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Built-in' } })
       await vi.advanceTimersByTimeAsync(100)
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })).toBe(true)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 0,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      ).toBe(true)
 
       await vi.advanceTimersByTimeAsync(500)
       MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.device_id', 'usb-mic')
@@ -266,7 +304,12 @@ describe('InterpretationMicrophoneService', () => {
 
       await vi.advanceTimersByTimeAsync(100)
       expect(
-        microphone.write(CAPTION_WINDOW_ID, { captureId: switched.captureId, startFrame: 0, samples: sineChunk(0.05) })
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId: switched.captureId,
+          startFrame: 0,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
       ).toBe(true)
       expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 100, toMs: 600, reason: 'audio-lost' }])
 
@@ -289,7 +332,12 @@ describe('InterpretationMicrophoneService', () => {
       for (let i = 0; i < totalChunks; i++) {
         if (i % 10_000 === 0) vi.advanceTimersByTime(0)
         expect(
-          microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: i * CAPTURE_CHUNK_FRAMES, samples: silence })
+          microphone.write(CAPTION_WINDOW_ID, {
+            captureId,
+            startFrame: i * CAPTURE_CHUNK_FRAMES,
+            capturedAt: Date.now(),
+            samples: silence
+          })
         ).toBe(true)
       }
       expect(delivered).toBe(totalChunks * CAPTURE_CHUNK_FRAMES)
@@ -363,7 +411,14 @@ describe('InterpretationMicrophoneService', () => {
     it('treats three seconds without audio data as unavailable and recovers when the device returns', async () => {
       const { captureId } = await startRunning()
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })).toBe(true)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 0,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      ).toBe(true)
 
       await vi.advanceTimersByTimeAsync(3_000)
       expect(grants[0].disposed).toBe(true)
@@ -373,27 +428,92 @@ describe('InterpretationMicrophoneService', () => {
 
       microphone.report(CAPTION_WINDOW_ID, { captureId: retry.captureId, event: { type: 'opened', device: 'Mic' } })
       expect(
-        microphone.write(CAPTION_WINDOW_ID, { captureId: retry.captureId, startFrame: 0, samples: sineChunk(0.05) })
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId: retry.captureId,
+          startFrame: 0,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
       ).toBe(true)
       expect(state().phase).toBe('running')
       expect(sessions.getSnapshot().gaps).toHaveLength(1)
     })
 
+    it('places the first audio where it was captured, however long it waited', async () => {
+      const { captureId } = await startRunning()
+      const startedAt = Date.now()
+      await vi.advanceTimersByTimeAsync(1_500)
+      for (let i = 0; i < 20; i++) {
+        if (i >= 15) await vi.advanceTimersByTimeAsync(100)
+        const capturedAt = startedAt + (i + 1) * 100
+        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: i * 1_600, capturedAt, samples: sineChunk(0.05) })
+      }
+      expect(sessions.getSnapshot().gaps).toEqual([])
+      expect(engine.run.write.mock.calls.map(([{ startFrame }]) => startFrame / 1_600)).toEqual(
+        Array.from({ length: 20 }, (_, i) => i)
+      )
+    })
+
+    it('reports every piece that still waited when the session was paused', async () => {
+      const { sessionId, captureId } = await startRunning()
+      await vi.advanceTimersByTimeAsync(100)
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
+      await vi.advanceTimersByTimeAsync(540)
+      sessions.pause(sessionId)
+      expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 100, toMs: 600, reason: 'audio-lost' }])
+    })
+
+    it('reports nothing when only a started piece is lost with a pause', async () => {
+      const { sessionId, captureId } = await startRunning()
+      await vi.advanceTimersByTimeAsync(100)
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
+      await vi.advanceTimersByTimeAsync(90)
+      sessions.pause(sessionId)
+      expect(sessions.getSnapshot().gaps).toEqual([])
+    })
+
     it('keeps the capture when this process was blocked and the audio still waits', async () => {
       const { captureId } = await startRunning()
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
       const requestsBefore = requested.length
 
       // Blocked for five seconds: the timer is overdue before any waiting audio can be read.
       vi.setSystemTime(Date.now() + 5_000)
       await vi.advanceTimersByTimeAsync(3_000)
       expect(requested).toHaveLength(requestsBefore)
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.05) })).toBe(true)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 1_600,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      ).toBe(true)
 
       await vi.advanceTimersByTimeAsync(3_000)
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 3_200, samples: sineChunk(0.05) })).toBe(
-        false
-      )
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 3_200,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      ).toBe(false)
     })
 
     it('pauses after 15 seconds if the caption window stops answering', async () => {
@@ -474,7 +594,12 @@ describe('InterpretationMicrophoneService', () => {
       const { captureId } = await startRunning()
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
       await vi.advanceTimersByTimeAsync(100)
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable' } })
       await vi.advanceTimersByTimeAsync(400)
 
@@ -486,43 +611,70 @@ describe('InterpretationMicrophoneService', () => {
     it('begins a new capture with a gap when the page of the caption window loads again', async () => {
       const { captureId } = await startRunning()
       await vi.advanceTimersByTimeAsync(100)
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
 
       await vi.advanceTimersByTimeAsync(900)
       const reloaded = microphone.attach(CAPTION_WINDOW_ID)
       expect(reloaded?.captureId).not.toBe(captureId)
       expect(reloaded).toEqual(lastRequest())
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.05) })).toBe(
-        false
-      )
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 1_600,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      ).toBe(false)
 
       await vi.advanceTimersByTimeAsync(200)
       microphone.write(CAPTION_WINDOW_ID, {
         captureId: reloaded!.captureId,
         startFrame: 0,
+        capturedAt: Date.now(),
         samples: sineChunk(0.05)
       })
       expect(engine.run.write.mock.lastCall![0].startFrame).toBe(1_100 * 16)
       expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 100, toMs: 1_100, reason: 'audio-lost' }])
     })
 
-    it('pauses after a direction switch finishes if the microphone became unavailable mid-switch', async () => {
-      const { sessionId, captureId } = await startRunning()
-      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
+    it.each(['done', 'failed'])(
+      'reports all of an outage that outlasts a direction change which is %s',
+      async (outcome) => {
+        const { sessionId, captureId } = await startRunning()
+        microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
 
-      const ready = Promise.withResolvers<void>()
-      engine.run.setDirections = vi.fn(() => ready.promise)
-      await sessions.setDirections(sessionId, [{ source: 'zh', target: 'en' }])
-      expect(state().phase).toBe('switching')
+        const ready = Promise.withResolvers<void>()
+        engine.run.setDirections = vi.fn(() => ready.promise)
+        await sessions.setDirections(sessionId, [{ source: 'zh', target: 'en' }])
+        expect(state().phase).toBe('switching')
 
-      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable' } })
-      await vi.advanceTimersByTimeAsync(3_500)
-      expect(state().phase).toBe('switching')
+        microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable' } })
+        await vi.advanceTimersByTimeAsync(3_500)
+        expect(state().phase).toBe('switching')
 
-      ready.resolve()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(state()).toMatchObject({ phase: 'paused', reason: 'microphone-unavailable' })
-    })
+        // Choosing another device now does not open it: the session is about to pause.
+        const requestsBefore = requested.length
+        MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.device_id', 'usb-mic')
+        await vi.advanceTimersByTimeAsync(1_500)
+        expect(requested).toHaveLength(requestsBefore)
+
+        if (outcome === 'done') ready.resolve()
+        else engine.emit({ type: 'failed', reason: 'engine_failed' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(state()).toMatchObject(
+          outcome === 'done'
+            ? { phase: 'paused', reason: 'microphone-unavailable' }
+            : { phase: 'failed', reason: 'engine_failed' }
+        )
+        expect(sessions.getSnapshot().clock.elapsedMs).toBe(5_000)
+        expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 0, toMs: 5_000, reason: 'audio-lost' }])
+      }
+    )
   })
 
   describe('speech detector', () => {
@@ -537,7 +689,7 @@ describe('InterpretationMicrophoneService', () => {
       const { captureId } = await startRunning()
       let startFrame = 0
       const hear = (samples: Float32Array<ArrayBuffer>) => {
-        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame, samples })
+        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame, capturedAt: Date.now(), samples })
         startFrame += CAPTURE_CHUNK_FRAMES
         return listening()
       }
@@ -562,10 +714,16 @@ describe('InterpretationMicrophoneService', () => {
       const detector = new ManualDetector()
       microphone.connectSpeechDetector(detector)
       const { captureId } = await startRunning()
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
       microphone.write(CAPTION_WINDOW_ID, {
         captureId,
         startFrame: 4_800,
+        capturedAt: Date.now(),
         samples: new Float32Array(CAPTURE_CHUNK_FRAMES)
       })
       expect(engine.run.write).toHaveBeenCalledTimes(2)
@@ -580,8 +738,22 @@ describe('InterpretationMicrophoneService', () => {
       })
       microphone.connectSpeechDetector(detector)
 
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })).toBe(true)
-      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.05) })).toBe(true)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 0,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      ).toBe(true)
+      expect(
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: 1_600,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      ).toBe(true)
       expect(engine.run.write).toHaveBeenCalledTimes(2)
       expect(detector.push).toHaveBeenCalledOnce()
       expect(state()).toMatchObject({ phase: 'running', sessionId })
@@ -592,13 +764,23 @@ describe('InterpretationMicrophoneService', () => {
       const { captureId } = await startRunning()
       const detector = new ManualDetector()
       microphone.connectSpeechDetector(detector)
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.001) })
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.001)
+      })
       expect(listening()).toBe('silence')
 
       detector.push.mockImplementation(() => {
         throw new Error('broken')
       })
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.1) })
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: 1_600,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.1)
+      })
       expect(listening()).toBe('speech')
     })
   })
