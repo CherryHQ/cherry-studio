@@ -8427,6 +8427,7 @@
   "translate.settings.model_placeholder": "번역 모델 선택",
   "translate.settings.preview": "Markdown 미리보기",
   "translate.settings.scroll_sync": "스크롤 동기화 설정",
+  "translate.settings.selection_toolbar": "텍스트 선택 도구 모음에 번역 표시",
   "translate.settings.title": "번역 설정",
   "translate.source_language": "원문 언어",
   "translate.stop": "번역 중지",

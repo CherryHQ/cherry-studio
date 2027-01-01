@@ -313,6 +313,8 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
 
   return (
     <TextSelectionToolbar
+      getSelectedText={(selection) => extractSelectedText(selection)}
+      onCopyText={handleCopy}
       onCopy={(selection) => handleCopy(extractSelectedText(selection))}
       onQuote={(selection) => handleQuote(getQuoteText(selection), getSourceMessageId(selection.getRangeAt(0)))}
       onSaveToNotes={(selection) => void handleSaveToNotes(getQuoteText(selection))}
