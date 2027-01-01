@@ -457,22 +457,64 @@ describe('CaptionWindow', () => {
     })
 
     it('makes room before a menu opens, and gives it back after it has closed', async () => {
-      let place = (_: unknown) => {}
+      const answers: ((placement: object) => void)[] = []
       await open(snapshot('running'))
       const [strip] = strips()
       captionIpc.answer(
         'ai.interpretation.caption_window.set_layout',
-        () => new Promise((resolve) => (place = resolve))
+        () => new Promise((resolve) => answers.push(resolve))
       )
+      const placeAll = () =>
+        act(async () =>
+          answers
+            .splice(0)
+            .forEach((answer, index, all) =>
+              answer({ stripSide: 'above', stripHeight: strips().at(index - all.length), maxCaptionHeight: 500 })
+            )
+        )
+      await userEvent.hover(button('Text to show'))
+      await placeAll()
       await userEvent.click(button('Text to show'))
-      expect(strips().at(-1)).toBeGreaterThan(strip)
+      const roomForMenu = strips().at(-1)!
+      expect(roomForMenu).toBeGreaterThan(strip)
+      // The room for a tooltip is not enough for a menu.
       expect(screen.queryByRole('menu')).not.toBeInTheDocument()
 
-      await act(async () => place({ stripSide: 'above', stripHeight: strips().at(-1), maxCaptionHeight: 500 }))
+      await placeAll()
       expect(screen.getByRole('menu')).toBeVisible()
       await userEvent.keyboard('{Escape}')
-      await waitFor(() => expect(strips().at(-1)).toBe(strip))
+      await waitFor(() => expect(strips().at(-1)).toBeLessThan(roomForMenu))
       expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    })
+
+    it('explains a button with a tooltip on hover and keyboard focus, and makes room for it first', async () => {
+      const { user } = await openWithTimers(snapshot('running'))
+      const [strip] = strips()
+      expect(strips()).toEqual([strip])
+      await user.hover(button('Stop'))
+      expect(strips().at(-1)).toBeGreaterThan(strip)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(600))
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Stop')
+
+      await user.unhover(button('Stop'))
+      await user.keyboard('{Tab}')
+      expect(document.activeElement).toHaveAccessibleName()
+      await user.keyboard('{Tab}')
+      expect(button('Pause')).toHaveFocus()
+      await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Pause'))
+      expect(toolbar()!.querySelector('[title]')).toBeNull()
+    })
+
+    it('gives the room for tooltips back when the toolbar hides', async () => {
+      const { user } = await openWithTimers(snapshot('running'))
+      const [strip] = strips()
+      await user.hover(button('Stop'))
+      await introductionOver()
+      expect(strips().at(-1)).toBeGreaterThan(strip)
+      await user.pointer({ target: document.body })
+      expect(toolbar()).not.toBeInTheDocument()
+      expect(strips().at(-1)).toBe(strip)
     })
 
     it('closes a menu when another window takes over', async () => {
@@ -483,40 +525,89 @@ describe('CaptionWindow', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     })
 
-    it('offers the languages of this engine, two-way ones first, and changes them in the session', async () => {
-      const directions = [
+    describe('languages', () => {
+      const field = (name: string) => screen.findByRole('combobox', { name })
+      const choose = async (user: typeof userEvent, name: string, language: string) => {
+        await user.click(await field(name))
+        await user.click(await screen.findByRole('option', { name: language }))
+      }
+      const requested = () =>
+        captionIpc
+          .requestsTo('ai.interpretation.session.set_directions')
+          .map((input) => (input as { directions: { source: string; target: string }[] }).directions)
+          .map((directions) => directions.map(({ source, target }) => `${source}>${target}`).join(' '))
+      const both = [
         { source: 'zh', target: 'en' },
         { source: 'en', target: 'zh' }
       ]
-      await open(snapshot('running', { state: { directions } }))
-      await userEvent.click(button('Languages: Chinese ⇄ English'))
-      const options = await screen.findAllByRole('menuitemradio')
-      expect(options.map((option) => option.textContent)).toEqual([
-        'English ⇄ Chinese',
-        'English → Chinese',
-        'Japanese → Chinese',
-        'Chinese → English'
-      ])
-      // The same two directions, whichever comes first.
-      expect(options.map((option) => option.ariaChecked)).toEqual(['true', 'false', 'false', 'false'])
 
-      await userEvent.click(options[2])
-      expect(captionIpc.requestsTo('ai.interpretation.session.set_directions')).toEqual([
-        { sessionId: SESSION, directions: [{ source: 'ja', target: 'zh' }] }
-      ])
-    })
+      it('offers each language of this engine once per side', async () => {
+        await open(snapshot('running'))
+        await userEvent.click(button('Languages: English → Chinese'))
+        await userEvent.click(await field('Spoken language'))
+        expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+          'English',
+          'Japanese',
+          'Chinese'
+        ])
+        await userEvent.keyboard('{Escape}')
+        await userEvent.click(await field('Translate into'))
+        expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+          'Chinese',
+          'English'
+        ])
+      })
 
-    it('keeps the focus on the language button during the change, without another choice', async () => {
-      const { user } = await openWithTimers(snapshot('running'))
-      await user.tab()
-      await user.tab()
-      await user.keyboard('{ArrowRight}{ArrowRight}{Enter}')
-      await user.click(await screen.findByRole('menuitemradio', { name: 'Japanese → Chinese' }))
-      await send({ type: 'state', state: stateOf('switching'), clock: CLOCK })
-      expect(button(/^Languages/)).toHaveFocus()
+      it('changes one language of the session and keeps the other', async () => {
+        await open(snapshot('running'))
+        await userEvent.click(button(/^Languages/))
+        await choose(userEvent, 'Spoken language', 'Japanese')
+        expect(captionIpc.requestsTo('ai.interpretation.session.set_directions')).toEqual([
+          { sessionId: SESSION, directions: [{ source: 'ja', target: 'zh' }] }
+        ])
+      })
 
-      await user.keyboard('{Enter}')
-      for (const option of await screen.findAllByRole('menuitemradio')) expect(option).toHaveAttribute('data-disabled')
+      it('swaps the two languages, but only when the engine can', async () => {
+        await open(snapshot('running'))
+        await userEvent.click(button(/^Languages/))
+        await userEvent.click(await screen.findByRole('button', { name: 'Swap' }))
+        expect(requested()).toEqual(['zh>en'])
+
+        const directions = [{ source: 'ja', target: 'zh' }]
+        await send({ type: 'state', state: stateOf('running', { directions }), clock: CLOCK })
+        expect(screen.getByRole('button', { name: 'Swap' })).toBeDisabled()
+        expect(screen.getByRole('switch', { name: 'Both directions' })).toBeDisabled()
+      })
+
+      it('turns the second direction on and off', async () => {
+        await open(snapshot('running'))
+        await userEvent.click(button(/^Languages/))
+        const twoWay = await screen.findByRole('switch', { name: 'Both directions' })
+        expect(twoWay).not.toBeChecked()
+        await userEvent.click(twoWay)
+        await send({ type: 'state', state: stateOf('running', { directions: both }), clock: CLOCK })
+        expect(twoWay).toBeChecked()
+        expect(button('Languages: Chinese ⇄ English')).toBeVisible()
+        // Either language may be spoken, so there is nothing to swap.
+        expect(screen.queryByRole('button', { name: 'Swap' })).not.toBeInTheDocument()
+        await userEvent.click(twoWay)
+        expect(requested()).toEqual(['en>zh zh>en', 'zh>en'])
+      })
+
+      it('keeps the menu and the focus during the change, without another choice', async () => {
+        await open(snapshot('running'))
+        await userEvent.click(button(/^Languages/))
+        const swap = await screen.findByRole('button', { name: 'Swap' })
+        await userEvent.click(swap)
+        await send({ type: 'state', state: stateOf('switching'), clock: CLOCK })
+        expect(swap).toHaveFocus()
+
+        await userEvent.click(swap)
+        await userEvent.click(screen.getByRole('switch', { name: 'Both directions' }))
+        await userEvent.click(await field('Spoken language'))
+        for (const option of await screen.findAllByRole('option')) expect(option).toHaveAttribute('data-disabled')
+        expect(requested()).toEqual(['zh>en'])
+      })
     })
 
     it('says why the languages did not change', async () => {
@@ -525,7 +616,7 @@ describe('CaptionWindow', () => {
         throw new IpcError(interpretationErrorCodes.language_unsupported, 'no')
       })
       await user.click(button(/^Languages/))
-      await user.click(await screen.findByRole('menuitemradio', { name: 'Japanese → Chinese' }))
+      await user.click(await screen.findByRole('button', { name: 'Swap' }))
       expect(status()).toBe(i18n.t('interpretation.error.language_unsupported'))
       expect(groups()).toEqual(['Hi'])
       await act(() => vi.advanceTimersByTimeAsync(6_100))
