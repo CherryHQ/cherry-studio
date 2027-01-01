@@ -142,10 +142,16 @@ export class KnowledgeBaseAdminService {
 
     const sources = knowledgeItemService.getRootItemsByBaseId(sourceBase.id)
     const folderIds = sources.filter((item) => item.type === 'directory').map((item) => item.id)
+    // Captured children of an opt-in URL owner are restored with their owner below, so they must not
+    // also be lifted to the new base's root here or they are counted twice when one is missing.
+    const crawlOwnerIds = new Set(
+      sources.filter((item) => item.type === 'url' && item.data.crawl).map((item) => item.id)
+    )
     // A rescan only recreates disk entries. Restore independent documents at the new base's root
     // because folder IDs are assigned later by the background scan, which may never run.
     for (const item of knowledgeItemService.getSubtreeItems(sourceBase.id, folderIds)) {
-      if (item.status !== 'deleting' && isIndependentDirectoryDocument(item)) sources.push(item)
+      if (item.status === 'deleting' || crawlOwnerIds.has(item.groupId ?? '')) continue
+      if (isIndependentDirectoryDocument(item)) sources.push(item)
     }
 
     // Skip only confirmed missing sources. An unverifiable source still gets a restore attempt.
