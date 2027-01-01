@@ -105,6 +105,112 @@ describe('inlineHandoffGuard (AC5)', () => {
     expect(defanged).not.toContain('/\u2060next')
   })
 
+  it('preserves /private and arbitrary single-segment absolute paths while defanging known and runtime-declared commands', () => {
+    const raw = [
+      'Working directory is /private, "/private", `/private`, (/private)',
+      'Other single-segment dirs: /data, "/data", `/scratch`, /build, /app, /work',
+      'Existing root dirs: /tmp, /etc, /home, /workspace, /var',
+      'Multi-segment and dotted: /Users/dev/project, /usr/bin/node, /my.app/config.yaml',
+      'URL: https://example.com/compact/guide',
+      'Windows: C:\\Users\\dev\\private',
+      'plain text without slashes',
+      'Commands: /compact, /clear, /review, "/compact", `/review`'
+    ].join('\n')
+
+    const defanged = defangInlineSlashCommands(raw)
+    expect(defanged).toContain('/private, "/private", `/private`, (/private)')
+    expect(defanged).toContain('/data, "/data", `/scratch`, /build, /app, /work')
+    expect(defanged).toContain('/tmp, /etc, /home, /workspace, /var')
+    expect(defanged).toContain('/Users/dev/project, /usr/bin/node, /my.app/config.yaml')
+    expect(defanged).toContain('https://example.com/compact/guide')
+    expect(defanged).toContain('C:\\Users\\dev\\private')
+    expect(defanged).toContain('plain text without slashes')
+    expect(defanged).toContain('/\u2060compact')
+    expect(defanged).toContain('/\u2060clear')
+    expect(defanged).toContain('/\u2060review')
+    expect(defanged).toContain('"/\u2060compact"')
+    expect(defanged).toContain('`/\u2060review`')
+    expect(defanged).not.toContain('/\u2060private')
+    expect(defanged).not.toContain('/\u2060data')
+    expect(defanged).not.toContain('/\u2060scratch')
+    expect(defanged).not.toContain('/\u2060build')
+    expect(defanged).not.toContain('/\u2060app')
+    expect(defanged).not.toContain('/\u2060work')
+    expect(defanged).not.toContain('/\u2060tmp')
+
+    const withDeclared = defangInlineSlashCommands(
+      'Run /custom-cmd on /private, /tmp, /data; also /compact and /review',
+      new Set(['custom-cmd', 'private', 'tmp'])
+    )
+    expect(withDeclared).toContain('/\u2060custom-cmd')
+    expect(withDeclared).toContain('/private')
+    expect(withDeclared).toContain('/tmp')
+    expect(withDeclared).toContain('/data')
+    expect(withDeclared).toContain('/\u2060compact')
+    expect(withDeclared).toContain('/\u2060review')
+    expect(withDeclared).not.toContain('/\u2060private')
+    expect(withDeclared).not.toContain('/\u2060tmp')
+    expect(withDeclared).not.toContain('/\u2060data')
+
+    const historyWithFile: CherryMessagePart[] = [
+      {
+        type: 'text',
+        text: 'History:\n{"role":"user","parts":[{"type":"text","text":"cwd=/private /data /tmp /compact /review /custom-cmd"}]}'
+      },
+      { type: 'file', url: 'file:///private/tmp/a.txt', mediaType: 'text/plain', filename: 'a.txt' }
+    ]
+    const sanitizedWithDeclared = sanitizeInlineHandoffParts(historyWithFile, new Set(['custom-cmd']))
+    const sanitizedText = (sanitizedWithDeclared[0] as { text: string }).text
+    expect(sanitizedText).toContain('/private')
+    expect(sanitizedText).toContain('/data')
+    expect(sanitizedText).toContain('/tmp')
+    expect(sanitizedText).not.toContain('/\u2060private')
+    expect(sanitizedText).not.toContain('/\u2060data')
+    expect(sanitizedText).not.toContain('/\u2060tmp')
+    expect(sanitizedText).toContain('/\u2060compact')
+    expect(sanitizedText).toContain('/\u2060review')
+    expect(sanitizedText).toContain('/\u2060custom-cmd')
+    expect(sanitizedWithDeclared[1]).toEqual(historyWithFile[1])
+
+    const pathsOnlyPart: CherryMessagePart = { type: 'text', text: 'Use /private and /data' }
+    expect(sanitizeInlineHandoffParts([pathsOnlyPart])[0]).toBe(pathsOnlyPart)
+
+    const coldLocalContext: CherryMessagePart[] = [
+      {
+        type: 'text',
+        text: 'Previous history:\n{"role":"user","parts":[{"type":"text","text":"Use /private and /data after /compact and /review"}]}'
+      }
+    ]
+    const coldGuarded = applyInlineHandoffGuard(
+      [{ type: 'text', text: 'Read files in the working directory mentioned earlier' }],
+      coldLocalContext,
+      { supportedCommands: new Set() }
+    )
+    expect(coldGuarded.suppressed).toBe(false)
+    expect(coldGuarded.placement).toBe('prepend')
+    const coldText = (coldGuarded.context![0] as { text: string }).text
+    expect(coldText).toContain('/private')
+    expect(coldText).toContain('/data')
+    expect(coldText).not.toContain('/\u2060private')
+    expect(coldText).not.toContain('/\u2060data')
+    expect(coldText).toContain('/\u2060compact')
+    expect(coldText).toContain('/\u2060review')
+
+    const declaredGuarded = applyInlineHandoffGuard(
+      [{ type: 'text', text: 'Continue' }],
+      [{ type: 'text', text: 'Run /custom-cmd on /private and /data' }],
+      { supportedCommands: new Set(['custom-cmd']) }
+    )
+    const declaredText = (declaredGuarded.context![0] as { text: string }).text
+    expect(declaredText).toContain('/\u2060custom-cmd')
+    expect(declaredText).toContain('/private')
+    expect(declaredText).toContain('/data')
+    expect(declaredText).not.toContain('/\u2060private')
+    expect(declaredText).not.toContain('/\u2060data')
+
+    expect(classifyInlineSlashCommand([{ type: 'text', text: '/private is the working directory' }])).toBe('none')
+  })
+
   it('classifies maintenance vs prompt slash commands using supportedCommands, arguments, and attachments', () => {
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/compact' }])).toBe('maintenance')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '  /CLEAR  ' }])).toBe('maintenance')
