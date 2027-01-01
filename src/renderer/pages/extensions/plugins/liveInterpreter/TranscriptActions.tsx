@@ -27,10 +27,11 @@ import {
 import { transcriptMarkdown, transcriptSubtitles } from '@renderer/components/interpretation/transcriptExport'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
-import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { CaptionSpeaker } from '@shared/ai/interpretation'
 import type { InterpretationCaptionContent } from '@shared/data/preference/preferenceTypes'
+
+import { saveTextFile } from './saveTextFile'
 
 const logger = loggerService.withContext('LiveInterpreterTranscript')
 
@@ -104,8 +105,7 @@ export function ExportTranscript({ startedAt, entries, speakers }: ExportTranscr
 
   const saveFile = async (format: Format) => {
     try {
-      const file = { name: `${fileName}.${format}`, content: write[format]() }
-      if (await ipcApi.request('file.save_text', file)) toast.success(t('message.save.success.title'))
+      if (await saveTextFile(`${fileName}.${format}`, write[format]())) toast.success(t('message.save.success.title'))
     } catch (error) {
       logger.error('Failed to export the transcript', error as Error)
       toast.error(t('interpretation.settings.transcript.export_failed'))
