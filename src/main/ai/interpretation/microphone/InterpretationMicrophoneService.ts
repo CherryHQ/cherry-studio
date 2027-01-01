@@ -233,8 +233,8 @@ export class InterpretationMicrophoneService extends BaseService {
     const level = computeRms(heard.samples)
     application.get('IpcApiService').broadcast('ai.interpretation.microphone.level', Math.min(1, level * 4))
 
-    // Gain would learn from a silence that is not in the room.
-    const samples = this.autoGainEnabled && level > 0 ? this.gain.process(heard.samples) : heard.samples
+    // From a silence that is not in the room, gain would learn that its hum is speech.
+    const samples = this.autoGainEnabled && heard === captured ? this.gain.process(heard.samples) : heard.samples
     const chunk = { startFrame: placed.startFrame, samples }
     sessions.writeAudio(capture.sessionId, chunk)
     this.detectSpeech(capture.sessionId, chunk, level, heard !== captured)
