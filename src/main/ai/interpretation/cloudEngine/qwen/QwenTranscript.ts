@@ -61,7 +61,7 @@ export class QwenTranscript {
         return
       case 'conversation.item.created':
         if (event.item.role === 'assistant' && event.previous_item_id) {
-          if (this.over.has(event.previous_item_id)) return this.ignore(event.item.id)
+          if (this.over.has(event.previous_item_id)) return this.forget(event.item.id)
           this.translate(event.item.id, { originalId: event.previous_item_id })
         }
         return
@@ -105,11 +105,15 @@ export class QwenTranscript {
       translationState: translationState === 'open' ? 'failed' : translationState
     })
     for (const [itemId, { originalId }] of this.translations) {
-      if (originalId !== id) continue
-      this.translations.delete(itemId)
-      this.ignore(itemId)
-      for (const [responseId, answer] of this.responses) if (answer === itemId) this.responses.delete(responseId)
+      if (originalId === id) this.forget(itemId)
     }
+  }
+
+  /** Drops a translation that nobody waits for any more, with all that has arrived of it. */
+  private forget(itemId: string): void {
+    this.translations.delete(itemId)
+    for (const [responseId, answer] of this.responses) if (answer === itemId) this.responses.delete(responseId)
+    this.ignore(itemId)
   }
 
   private ignore(id: string): void {
