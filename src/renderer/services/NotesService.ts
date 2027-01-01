@@ -398,7 +398,12 @@ async function uploadNotesLegacy(
   const readyEntries: Array<{ file: File; sourceIndex: number; dir: string; name: string }> = []
   for (let i = 0; i < markdownEntries.length; i++) {
     const { file, sourceIndex } = markdownEntries[i]
-    const target = resolveFileTarget(file, basePath, resolvedFolderLists[i])
+    const segments = resolvedFolderLists[i]
+    if (!segments) {
+      failedFiles += 1
+      continue
+    }
+    const target = resolveFileTarget(file, basePath, segments)
     if (hasFailedAncestorPath(target.dir, failedFolders)) {
       failedFiles += 1
       logger.error('Skipping uploaded file because target folder creation failed:', {
@@ -497,10 +502,11 @@ function rawImportFolderParts(file: File): string[] {
   return (file.webkitRelativePath || '').split('/').slice(0, -1).filter(Boolean)
 }
 
-function collectFolders(resolvedFolderLists: readonly (readonly string[])[], basePath: string): Set<string> {
+function collectFolders(resolvedFolderLists: readonly (readonly string[] | null)[], basePath: string): Set<string> {
   const folders = new Set<string>()
 
   for (const segments of resolvedFolderLists) {
+    if (!segments) continue
     let current = basePath
     for (const part of segments) {
       current = `${current}/${part}`

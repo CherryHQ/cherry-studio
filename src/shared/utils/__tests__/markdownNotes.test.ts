@@ -97,6 +97,33 @@ describe('resolveMarkdownImportFolderPaths', () => {
       ['_.Café2'],
       ['_.CAFÉ1']
     ])
+    expect(await resolveMarkdownImportFolderPaths([['.aΣ'], ['_.aσ'], ['_.aς1'], ['.ſK'], ['_.sk']])).toEqual([
+      ['_.aΣ2'],
+      ['_.aσ'],
+      ['_.aς1'],
+      ['_.ſK1'],
+      ['_.sk']
+    ])
+  })
+
+  it('fails only transformed subtrees that depend on an unreadable destination parent', async () => {
+    const resolved = await resolveMarkdownImportFolderPaths(
+      [
+        ['Restricted', '.NET'],
+        ['Restricted', '.NET', 'deep'],
+        ['Restricted', '.Other'],
+        ['Restricted', 'literal'],
+        ['Healthy', '.NET'],
+        []
+      ],
+      {
+        listTargetNames: async ([parent]) => {
+          if (parent === 'Restricted') throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+          return ['_.NET']
+        }
+      }
+    )
+    expect(resolved).toEqual([null, null, null, ['Restricted', 'literal'], ['Healthy', '_.NET1'], []])
   })
 
   it('clamps 255-byte dot-prefixed segments and deduplicates colliding truncated siblings within the byte limit', async () => {
@@ -107,7 +134,7 @@ describe('resolveMarkdownImportFolderPaths', () => {
     const emojiOverflow = `.${'😀'.repeat(63)}zz` // 255 UTF-8 bytes; prefixed overflows to 256 bytes
 
     const resolved = await resolveMarkdownImportFolderPaths([[a], [b], [emoji], [emojiOverflow]])
-    const names = resolved.map((segments) => segments[0])
+    const names = resolved.map((segments) => segments![0])
 
     expect(new Set(names).size).toBe(4)
     for (const name of names) {

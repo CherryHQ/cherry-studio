@@ -16,6 +16,7 @@ export async function listNoteImportEntries(parent: string): Promise<string[]> {
     // Planning precedes mkdir. A missing or non-directory parent cannot have children.
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return []
+    logger.warn('Failed to list a destination folder during note import', error as Error, { parent })
     throw error
   }
 }

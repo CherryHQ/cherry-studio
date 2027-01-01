@@ -621,6 +621,33 @@ describe('uploadNotes', () => {
     }
   )
 
+  it('skips transformed subtrees before mkdir when the destination listing fails in fallback uploads', async () => {
+    mocks.request.mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: vi.fn()
+    }
+    vi.stubGlobal('api', { file })
+    const inputs = [
+      makeRelFile('Bundle/Restricted/.NET/0.md', 'Blocked'),
+      makeRelFile('Bundle/Healthy/sub/1.md', 'Healthy'),
+      makeRelFile('Bundle/Restricted/.NET/deep/2.md', 'Also blocked'),
+      makeRelFile('Bundle/Restricted/.NET/skip.txt', 'Skipped')
+    ]
+    const { uploadNotes } = await import('../NotesService')
+
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      totalFiles: 4,
+      fileCount: 1,
+      failedFiles: 2,
+      skippedFiles: 1,
+      folderCount: 3
+    })
+    expect(file.mkdir).not.toHaveBeenCalledWith(expect.stringContaining('/Restricted'))
+    expect(file.write).toHaveBeenCalledExactlyOnceWith('/notes/Bundle/Healthy/sub/1.md', 'Healthy')
+  })
+
   it('continues importing remaining notes in fallback uploads when one directory fails to create', async () => {
     const saved = new Map<string, string>()
     const file = {

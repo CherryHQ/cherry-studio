@@ -77,7 +77,7 @@ export interface ResolveMarkdownImportFolderPathsOptions {
 }
 
 interface FolderPlanNode {
-  resolvedSegments: string[]
+  resolvedSegments: string[] | null
   children: Map<string, FolderPlanNode>
 }
 
@@ -89,29 +89,31 @@ interface FolderPlanNode {
  * transformed sibling names (e.g. `.NET` -> `_.NET`, or 255-byte dot-prefixed folders
  * clamped to fit within `maxSegmentBytes`) are deterministically deduplicated so distinct
  * source directories are never merged into one target directory.
+ * A null result marks a source path whose transformed ancestor could not be planned.
  */
 export async function resolveMarkdownImportFolderPaths(
   folderSegmentLists: readonly (readonly string[])[],
   options: ResolveMarkdownImportFolderPathsOptions = {}
-): Promise<string[][]> {
+): Promise<(string[] | null)[]> {
   const maxSegmentBytes = options.maxSegmentBytes ?? FILE_NAME_MAX_LENGTH
-  const root: FolderPlanNode = { resolvedSegments: [], children: new Map() }
+  const root: FolderPlanNode = { resolvedSegments: null, children: new Map() }
 
   for (const segments of folderSegmentLists) {
     let current = root
     for (const rawSegment of segments) {
       let next = current.children.get(rawSegment)
       if (!next) {
-        next = { resolvedSegments: [], children: new Map() }
+        next = { resolvedSegments: null, children: new Map() }
         current.children.set(rawSegment, next)
       }
       current = next
     }
   }
 
-  const queue: FolderPlanNode[] = [root]
+  const queue: Array<[FolderPlanNode, string[]]> = [[root, []]]
   while (queue.length > 0) {
-    const node = queue.shift()!
+    const [node, parentSegments] = queue.shift()!
+    node.resolvedSegments = parentSegments
     const unchanged: Array<[string, FolderPlanNode]> = []
     const transformed: Array<[string, FolderPlanNode, string]> = []
 
@@ -126,14 +128,19 @@ export async function resolveMarkdownImportFolderPaths(
 
     const reserved = new Set<string>()
     for (const [rawSegment, child] of unchanged) {
-      child.resolvedSegments = [...node.resolvedSegments, rawSegment]
       reserved.add(foldPathSegment(rawSegment))
-      queue.push(child)
+      queue.push([child, [...parentSegments, rawSegment]])
     }
 
     if (transformed.length === 0) continue
     if (options.listTargetNames) {
-      const existing = await options.listTargetNames(node.resolvedSegments)
+      let existing: string[]
+      try {
+        existing = await options.listTargetNames(parentSegments)
+      } catch {
+        // Unchanged siblings are already queued. Leave transformed subtrees unresolved to avoid guessing a free name.
+        continue
+      }
       for (const name of existing) reserved.add(foldPathSegment(name))
     }
 
@@ -152,8 +159,7 @@ export async function resolveMarkdownImportFolderPaths(
         }
         counter += 1
       }
-      child.resolvedSegments = [...node.resolvedSegments, chosen]
-      queue.push(child)
+      queue.push([child, [...parentSegments, chosen]])
     }
   }
 

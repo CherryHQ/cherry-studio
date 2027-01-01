@@ -537,8 +537,13 @@ class FileStorage {
 
       for (let i = 0; i < preparedEntries.length; i++) {
         const entry = preparedEntries[i]
+        const segments = resolvedFolderLists[i]
+        if (!segments) {
+          failedFiles += 1
+          continue
+        }
         let targetDir = basePath
-        for (const segment of resolvedFolderLists[i]) {
+        for (const segment of segments) {
           targetDir = path.join(targetDir, segment)
           foldersSet.add(targetDir)
         }

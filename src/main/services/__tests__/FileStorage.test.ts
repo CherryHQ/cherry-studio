@@ -429,7 +429,18 @@ describe('FileStorage', () => {
     }
   })
 
+  const sigmaPrefix = 'a'.repeat(251)
+  const sigmaSource = `.${sigmaPrefix}Σx`
+  const sigmaLiteral = `_.${sigmaPrefix}σ`
+  const sigmaTarget = `_.${sigmaPrefix}1`
+
   it.each([
+    {
+      operation: 'clamping to a trailing sigma',
+      dot: sigmaSource,
+      siblings: [sigmaLiteral, 'Other'],
+      expected: sigmaTarget
+    },
     {
       operation: 'clamping',
       dot: `.${'a'.repeat(248)}éx中`,
@@ -456,11 +467,37 @@ describe('FileStorage', () => {
       const result = await fileStorage.batchUploadMarkdownFiles(event, sources, target)
 
       expect(result).toEqual({ fileCount: 3, folderCount: 5, failedFiles: 0, skippedFiles: 0 })
+      const entries = fs.readdirSync(target, { recursive: true, withFileTypes: true })
+      expect(entries.filter((entry) => entry.isDirectory())).toHaveLength(result.folderCount)
       const parent = path.join(target, path.basename(root), 'bundle')
       expect(fs.readdirSync(parent)).toHaveLength(3)
       for (const name of [expected, ...siblings]) {
         expect(fs.readFileSync(path.join(parent, name, 'note.md'), 'utf8')).toBe(name === expected ? dot : name)
       }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a clamped final sigma separate from an existing destination folder', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-existing-'))
+    try {
+      const source = path.join(root, 'bundle', sigmaSource, 'new.md')
+      const target = path.join(root, 'notes')
+      const parent = path.join(target, path.basename(root), 'bundle')
+      const existing = path.join(parent, sigmaLiteral)
+      fs.mkdirSync(path.dirname(source), { recursive: true })
+      fs.writeFileSync(source, 'Imported')
+      fs.mkdirSync(existing, { recursive: true })
+      fs.writeFileSync(path.join(existing, 'original.md'), 'Original')
+
+      const result = await fileStorage.batchUploadMarkdownFiles(event, [source], target)
+
+      expect(result).toEqual({ fileCount: 1, folderCount: 3, failedFiles: 0, skippedFiles: 0 })
+      const entries = fs.readdirSync(target, { recursive: true, withFileTypes: true })
+      expect(entries.filter((entry) => entry.isDirectory())).toHaveLength(result.folderCount + 1)
+      expect(fs.readdirSync(existing)).toEqual(['original.md'])
+      expect(fs.readFileSync(path.join(parent, sigmaTarget, 'new.md'), 'utf8')).toBe('Imported')
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
@@ -488,6 +525,39 @@ describe('FileStorage', () => {
         '# long dot folder',
         '# regular folder'
       ])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('counts affected notes and imports healthy siblings when a writable destination cannot be listed', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-permissions-'))
+    const target = path.join(root, 'notes')
+    const restricted = path.join(target, 'Bundle', 'Restricted')
+    try {
+      const sources = ['Restricted/.NET/0.md', 'Healthy/sub/1.md', 'Restricted/.NET/2.md'].map((relative) => {
+        const source = path.join(root, 'Bundle', relative)
+        fs.mkdirSync(path.dirname(source), { recursive: true })
+        fs.writeFileSync(source, relative)
+        return source
+      })
+      fs.mkdirSync(path.join(restricted, '_.NET'), { recursive: true })
+      const canRestrict = process.platform !== 'win32' && process.getuid?.() !== 0
+      if (canRestrict) {
+        fs.chmodSync(restricted, 0o300)
+      } else {
+        vi.spyOn(fs.promises, 'readdir').mockRejectedValueOnce(
+          Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+        )
+      }
+      try {
+        const result = await fileStorage.batchUploadMarkdownFiles(event, sources, target)
+        expect(result).toEqual({ fileCount: 1, folderCount: 3, failedFiles: 2, skippedFiles: 0 })
+      } finally {
+        if (canRestrict) fs.chmodSync(restricted, 0o700)
+      }
+      expect(fs.readdirSync(restricted, { recursive: true })).toEqual(['_.NET'])
+      expect(fs.readFileSync(path.join(target, 'Bundle', 'Healthy', 'sub', '1.md'), 'utf8')).toBe('Healthy/sub/1.md')
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
