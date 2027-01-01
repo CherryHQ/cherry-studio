@@ -1774,6 +1774,9 @@ export class BinaryManager extends BaseService {
     if (pythonPath) {
       await this.installPipxTool(useArgs, pythonPath, includePrerelease)
       await this.releaseMisePythonSelection()
+      // The tool itself is installed at this point: enforcing its pip dependencies is installation
+      // work, so a failure there must not be reported as a download failure.
+      this.setInstallStage(definition.name, 'installing')
       if (definition.pipDependencies?.length) {
         await this.enforcePipDependencies(definition, definition.pipDependencies)
       }
