@@ -336,6 +336,18 @@ describe('buildPathRegistry', () => {
     )
   })
 
+  it('registers the bundled Silero VAD weights without auto-creating them', () => {
+    const registry = buildPathRegistry()
+
+    expect(registry['feature.voice.activity_model_file']).toBe(
+      path.join('/mock/app', 'resources', 'voice', 'silero-vad', 'silero_vad_16k.safetensors')
+    )
+    expect(shouldAutoEnsure('feature.voice.activity_model_file')).toBe(false)
+
+    getAppPathMock.mockReturnValue(path.resolve(import.meta.dirname, '../../../../..'))
+    expect(statSync(buildPathRegistry()['feature.voice.activity_model_file']).isFile()).toBe(true)
+  })
+
   it('keeps Dia and Comet profiles separate from Chrome without creating external directories', () => {
     const registry = buildPathRegistry()
     expect(registry['external.browser.dia']).toBe(path.join(os.homedir(), 'Library/Application Support/Dia/User Data'))
