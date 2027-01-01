@@ -159,6 +159,19 @@ describe('caption stage', () => {
     ])
   })
 
+  it('keeps the original of an older group that never got a translation', () => {
+    const layout = { ...LAYOUT, height: 70 }
+    const [untranslated, b, c] = [done('a', 'a', ''), done('b'), say('c', 'c')]
+    let stage = advanceStage(openStage([], layout, 0), [untranslated], layout, 0)
+    stage = advanceStage(stage, [untranslated, b], layout, 100)
+    stage = advanceStage(stage, [untranslated, b, c], layout, 600)
+    expect(stage.groups).toMatchObject([
+      { segment: { id: 'a' }, lines: { source: 1 } },
+      { segment: { id: 'b' }, lines: { source: 0, translation: 1 } },
+      { segment: { id: 'c' }, lines: { source: 1 } }
+    ])
+  })
+
   it('takes no more originals off than it has to', () => {
     const layout = { ...LAYOUT, height: 70 }
     const [a, b, c] = [done('a'), done('b'), say('c', 'c')]

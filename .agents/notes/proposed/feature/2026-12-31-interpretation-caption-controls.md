@@ -13,7 +13,7 @@ They also cannot set the captions up the way they need them. Both languages are 
 ## Current behavior and evidence
 
 - The [caption window decision](2026-12-30-interpretation-caption-window.md) owns the window, its tie to the session, the toolbar and the six existing caption preferences. It left settings and the transcript out; this note adds them. Everything it decided stays valid except one assumption, that the strip beside the captions may block clicks: the transcript makes that empty area too large.
-- `InterpretationSessionService` keeps the latest revision of every utterance and every gap until the next session starts, and the snapshot carries them. The caption window already holds the whole text.
+- `InterpretationSessionService` keeps the latest revision of every utterance and every gap until the next session starts, and the snapshot carries them. The caption window already holds the whole text. To the [session decision](2026-12-30-live-interpretation-session.md), this note adds two more ways in which the text goes: someone clears it, or the plugin is switched off.
 - An engine lists the directions it supports. The toolbar turns that list into combinations, so an engine with ten languages would offer more than a hundred entries.
 - The window is only as large as the captions and the strip beside them. Everything drawn beyond that is cut off, so menus make the window grow before they open. Tooltips use the `title` attribute instead.
 - On macOS and Windows, Electron can hand clicks to the application behind a window and still report the pointer to it (`setIgnoreMouseEvents` with `forward`). Linux has no such report.
