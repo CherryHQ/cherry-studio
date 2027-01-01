@@ -17,6 +17,7 @@ import {
   resolveWorkflowTasks,
   selectCases,
   supportsPlatform,
+  TASK_IDS,
   TASK_SELECTIONS
 } from '../cases'
 
@@ -186,7 +187,7 @@ describe('regression execution plan', () => {
   })
 
   it.each([
-    ['notes', ['N-01', 'MP-11', 'MP-74', 'MP-75', 'MP-76', 'MP-77', 'MP-78', 'MP-79', 'MP-195']],
+    ['notes', ['N-01', 'MP-11', 'MP-74', 'MP-75', 'MP-76', 'MP-77', 'MP-78', 'MP-79', 'MP-195', 'MP-236']],
     [
       'knowledge',
       ['K-01', 'MP-59', 'MP-60', 'MP-61', 'MP-62', 'MP-63', 'MP-64', 'MP-65', 'MP-66', 'MP-67', 'MP-176', 'MP-178']
@@ -227,6 +228,15 @@ describe('regression execution plan', () => {
 
   it('keeps execution order out of selectable task names', () => {
     for (const task of TASK_SELECTIONS) expect(task).not.toMatch(/^\d/)
+  })
+
+  it('keeps task identifiers in kebab-case so module selections stay addressable', () => {
+    for (const task of TASK_IDS) expect(task).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  })
+
+  it('registers the daily regression batch under its established module tasks', () => {
+    expect(selectCases('chat-core').map(({ id }) => id)).toEqual(expect.arrayContaining(['MP-228', 'MP-231']))
+    expect(selectCases('mcp-skills').map(({ id }) => id)).toEqual(expect.arrayContaining(['MP-230']))
   })
 
   it('prepares the MCP server package for both the module and focused MCP tasks', () => {

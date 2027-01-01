@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
+import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
@@ -14,6 +15,7 @@ import {
   resolveBuiltinAssistantAgent
 } from '../../../../scripts/e2e/regression/builtinAgents'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
+import en from '../../../../src/renderer/i18n/locales/en-us.json'
 import type { RegressionApp } from '../RegressionApp'
 import { selectConversationListOption, selectSidebarApp } from './navigation'
 import { revealVirtualized } from './virtualList'
@@ -189,6 +191,25 @@ export async function selectAgentWorkspace(app: RegressionApp, page: Page): Prom
     chooseNativeFile(app.record.platform, app.paths, app.paths.workspace)
   }
   await expect(page.getByRole('button', { name: app.workspaceName, exact: true })).toBeVisible({ timeout: 30_000 })
+}
+
+/**
+ * Binds an already registered project to the open task through the composer's project trigger. Unlike
+ * `selectAgentWorkspace`, which waits for the pre-rename "No work directory" trigger, this picks the
+ * registered project by id and never opens the native file chooser.
+ */
+export async function selectRegisteredProject(
+  page: Page,
+  workspace: Pick<AgentWorkspaceEntity, 'id' | 'name'>
+): Promise<void> {
+  const view = page.locator('[data-ui~="agent.view"]:visible').first()
+  const trigger = view
+    .getByRole('button', { name: en['agent.session.workspace_selector.no_project'], exact: true })
+    .or(view.getByRole('button', { name: workspace.name, exact: true }))
+    .last()
+  await trigger.click()
+  await page.locator(`[data-option-id="${workspace.id}"]`).click()
+  await expect(view.getByRole('button', { name: workspace.name, exact: true }).last()).toBeVisible()
 }
 
 export async function runAgentFileTask(

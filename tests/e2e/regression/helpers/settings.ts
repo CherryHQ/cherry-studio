@@ -9,15 +9,25 @@ export async function openUsage(page: Page): Promise<void> {
   else await openSettingsSection(page, 'Usage')
 }
 
-async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
+async function openExtensionSection(page: Page, section: 'MCP' | 'Skills' | 'Plugins'): Promise<Locator> {
   const extensions = page.locator('[data-ui~="extensions.view"]:visible')
-  const buttonName = section === 'MCP' ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/ : /^Skills \d+$/
+  const buttonName =
+    section === 'MCP'
+      ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/
+      : section === 'Skills'
+        ? /^Skills \d+$/
+        : /^Plugins \d+$/
   await extensions
     .getByRole('complementary', { name: 'Extensions', exact: true })
     .getByRole('button', { name: buttonName })
     .click()
   await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
-  await expect(extensions.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+  // The Plugins page installs packages through its own button; the other sections use a generic Add menu.
+  const primaryAction = extensions.getByRole('button', {
+    name: section === 'Plugins' ? 'Install Plugin' : 'Add',
+    exact: true
+  })
+  await expect(primaryAction).toBeVisible()
   return extensions
 }
 
@@ -37,6 +47,11 @@ export async function openMcpServers(page: Page): Promise<Locator> {
 export async function openSkillsLibrary(page: Page): Promise<Locator> {
   await openMarketplace(page)
   return openExtensionSection(page, 'Skills')
+}
+
+export async function openPluginsLibrary(page: Page): Promise<Locator> {
+  await openMarketplace(page)
+  return openExtensionSection(page, 'Plugins')
 }
 
 export async function closeOpenSettingsDrawer(page: Page): Promise<void> {

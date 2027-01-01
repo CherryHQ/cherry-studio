@@ -20,10 +20,15 @@ import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { openMcpServers, openSkillsLibrary } from '../helpers/settings'
 import { mcpEventPauseReasonLocalization } from '../scenarios/mcpEventPauseReasonLocalization'
+import { mcpEventResumeExpired } from '../scenarios/mcpEventResumeExpired'
 import { mcpImportAtomicBatch } from '../scenarios/mcpImportAtomicBatch'
 import { mcpImportDialogLongErrors } from '../scenarios/mcpImportDialogLongErrors'
+import { mcpImportInFileDuplicate } from '../scenarios/mcpImportInFileDuplicate'
 import { mcpImportTrustWorkingDirectory } from '../scenarios/mcpImportTrustWorkingDirectory'
+import { mcpRemoveDuringStartup } from '../scenarios/mcpRemoveDuringStartup'
+import { pluginDescriptionOverflow } from '../scenarios/pluginDescriptionOverflow'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
+import { skillInstallMissingSkillsHeader } from '../scenarios/skillInstallMissingSkillsHeader'
 import { toolSettings } from '../scenarios/toolSettings'
 
 async function openSkillsPanel(page: Parameters<typeof selectSidebarApp>[0]): Promise<void> {
@@ -358,4 +363,24 @@ test(...caseDefinition('MP-192'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-206'), async ({ app, mainWindow: page }, testInfo) => {
   await mcpEventPauseReasonLocalization(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-215'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpEventResumeExpired(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-216'), async ({ app, mainWindow: page }, testInfo) => {
+  await pluginDescriptionOverflow(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-230'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpImportInFileDuplicate(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-234'), async ({ app, mainWindow: page }, testInfo) => {
+  await skillInstallMissingSkillsHeader(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-237'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpRemoveDuringStartup(app, page, testInfo)
 })

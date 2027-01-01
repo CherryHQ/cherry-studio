@@ -1101,6 +1101,204 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1227', 'daily-20261227'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-213',
+    title: 'Scheduled task run lists group runs by actual local start day with one header per day, newest first',
+    tasks: ['agents', 'daily-1228', 'daily-20261228'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-215',
+    title:
+      'Resume of an MCP event trigger whose ttl has passed is refused with the expired warning and the record stays paused across reopening and restart, while an unexpired paused trigger still resumes',
+    tasks: ['mcp-skills', 'daily-1228', 'daily-20261228'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-216',
+    title:
+      'Plugin detail description with an unbroken URL shows Expand, reveals the full wrapped selectable text and collapses again while a fitting description shows no control',
+    tasks: ['mcp-skills', 'daily-1228', 'daily-20261228'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-214',
+    title:
+      'Agent workbench Bash output view keeps no action bar or footer buttons: Copy, Attach, Find, Run in background and Stop live in the header More menu without cursor settings, Find focuses its input, and completed commands lose the Agent badge',
+    tasks: ['agents', 'daily-1228', 'daily-20261228'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-212',
+    title:
+      'Agent prompt prediction shows the next prompt after a reply, fills the draft from the Tab badge click or the Tab key without sending, restores it after the draft is cleared or the task is reopened, dismisses it with Escape for that reply, and stops once Settings → General turns Prompt prediction off',
+    tasks: ['agents', 'daily-1228', 'daily-20261228'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-217',
+    title:
+      'Agent right-pane terminal keeps its last output after the shell exits with a Terminal ended status and a New terminal button that opens an inputtable shell in the same dock while the ended tab stays, and no stale rejected-input warning remains',
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-218',
+    title:
+      'Denied Agent Write and Bash tool rows keep the Denied decision and show the requested target: the file name as plain text without its contents or the full command as the preview title',
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-219',
+    title:
+      'Agent workbench keyboard close of the active tab focuses the remaining New tab trigger so the next Delete closes it as well, and a pointer close does not move focus to the active tab',
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-220',
+    title:
+      'A provider API key with a character outside U+0000–U+00FF shows a readable request header error in chat instead of a generic error or only the raw ByteString exception',
+    tasks: ['chat-core', 'daily-1229', 'daily-20261229'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-222',
+    title:
+      "The scheduled task form shows its Session picker only for Use existing session, lists just the chosen Agent's own conversations, binds the saved task to the chosen conversation and its project, and lets the user change projects after choosing Create one on the first run",
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-223',
+    title:
+      'Edit Model price fields keep an incomplete numeric draft (1e- or a lone minus) on ArrowUp and ArrowDown instead of stepping onto the zero lower bound or from zero, restore the pre-edit price on blur without saving a guessed one, and still step an empty field onto the zero lower bound',
+    tasks: ['settings', 'daily-1230', 'daily-20261230'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-224',
+    title: 'Markdown export and copy keep nested code fences verbatim and only process the citations outside them',
+    tasks: ['chat-core', 'daily-1230', 'daily-20261230'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-225',
+    title:
+      'A quota rejection that arrives with HTTP 400 shows only the quota diagnosis and recovery in the chat error card without the generic HTTP 400 request troubleshooting, while a plain bad request with the same status keeps that advice',
+    tasks: ['chat-core', 'daily-1230', 'daily-20261230'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-226',
+    title:
+      'DashScope moderation HTTP 400 (code or type data_inspection_failed, the inappropriate-content sentence, or a data:-prefixed gateway frame) shows the content-filter diagnosis with the provider explanation and no HTTP 400 request advice or settings recovery, while an ordinary validation 400 keeps them',
+    tasks: ['chat-core', 'daily-1230', 'daily-20261230'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-227',
+    title:
+      'Local Agents lists the built-in CodeBuddy runtime as WorkBuddy Code, keeps a user-defined name, maps the saved legacy default names and labels its CLI config files with the new name',
+    tasks: ['settings', 'daily-1230', 'daily-20261230'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-228',
+    title:
+      'A streamed provider error whose message text starts with Error code: 400 but carries no structured status shows the HTTP 400 request diagnosis with Go to Settings and the provider text instead of the generic error, while an embedded or non-HTTP code (mid-sentence, 400ms, exited with code 429, 4000) keeps the generic diagnosis',
+    tasks: ['chat-core', 'daily-1231', 'daily-20261231'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-230',
+    title:
+      'MCP JSON import deduplicates a configuration repeated inside one batch and imports it once, and still rejects a whole batch that repeats an installed server',
+    tasks: ['mcp-skills', 'daily-1231', 'daily-20261231'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-231',
+    title:
+      "An HTTP 400 whose current error is an ordinary parameter validation rejection keeps the bad-request diagnosis, HTTP 400 advice and settings recovery even when the same data:-prefixed SSE frame, gateway envelope or JSON body carries a previous attempt's moderation code or sentence, while a frame whose current error is the moderation rejection still shows the content-filter diagnosis",
+    tasks: ['chat-core', 'daily-1231', 'daily-20261231'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-232',
+    title:
+      'Cleared secondary provider endpoint no longer offers Set as default, keeps the default chat host as its placeholder and saves without an empty host, while an account-managed endpoint without a host stays selectable',
+    tasks: ['settings', 'daily-1231', 'daily-20261231'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-229',
+    title:
+      'Avatar picker popover in the assistant editor stays inside the viewport at the minimum window height, scrolls internally to its color row, and keeps unselected color swatches outlined while the selected one keeps only its ring',
+    tasks: ['assistants', 'daily-1231', 'daily-20261231'],
+    phase: 'assistants',
+    capabilities: []
+  },
+  {
+    id: 'MP-233',
+    title:
+      'Agent tool-approval card for a knowledge-base write (kb_manage add) lists the Knowledge base destinations per item: the knowledge base root without a folder, the folder title for a folder of the base, and readable warnings for a deleted folder or a folder of another knowledge base; Deny reports the rejection and writes nothing, Allow writes under the listed folder',
+    tasks: ['agents', 'daily-0101', 'daily-20270101'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-234',
+    title:
+      'Skills install dialog explains a source without skills in its header, directs MCP-only packages to Plugins and keeps the review header for packages with a skill',
+    tasks: ['mcp-skills', 'daily-0101', 'daily-20270101'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-236',
+    title:
+      'Dragging a Notes folder over itself or its own descendants shows no drop indicator on those rows and rejects the drop with a warning toast that leaves the folder tree unchanged, while a drop onto another folder still moves it',
+    tasks: ['notes', 'daily-0101', 'daily-20270101'],
+    phase: 'notes',
+    capabilities: []
+  },
+  {
+    id: 'MP-237',
+    title:
+      'Removing an MCP server from its detail page while its activation is still connecting shows the deletion toast and returns to the server list without the Start failed dialog, while the same startup failure without a removal still opens it',
+    tasks: ['mcp-skills', 'daily-0101', 'daily-20270101'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-238',
+    title:
+      'API Key Management drawer masks saved provider keys and starts every new or edited key as a password field that only its Show key / Hide key tooltip button reveals, without changing the value or saving until Save',
+    tasks: ['settings', 'daily-0101', 'daily-20270101'],
+    phase: 'settings',
+    capabilities: []
   }
 ] as const
 
