@@ -7869,6 +7869,7 @@
   "settings.shortcuts.empty": "Nu există comenzi rapide disponibile în acest grup",
   "settings.shortcuts.exit_fullscreen": "Ieși din ecran complet",
   "settings.shortcuts.focus_input": "Focalizează câmpul de introducere",
+  "settings.shortcuts.interpretation_focus": "Mută focalizarea tastaturii pe subtitrări",
   "settings.shortcuts.interpretation_pause": "Întrerupe sau reia interpretarea",
   "settings.shortcuts.interpretation_toggle": "Pornește sau oprește interpretarea",
   "settings.shortcuts.new_topic": "Subiect nou",

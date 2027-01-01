@@ -7863,6 +7863,7 @@
   "settings.shortcuts.empty": "이 그룹에 사용 가능한 단축키가 없습니다",
   "settings.shortcuts.exit_fullscreen": "전체 화면 종료",
   "settings.shortcuts.focus_input": "입력란으로 포커스 이동",
+  "settings.shortcuts.interpretation_focus": "키보드 포커스를 자막으로 이동",
   "settings.shortcuts.interpretation_pause": "통역 일시 중지 또는 계속",
   "settings.shortcuts.interpretation_toggle": "통역 시작 또는 중지",
   "settings.shortcuts.new_topic": "새 대화",

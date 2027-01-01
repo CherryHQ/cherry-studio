@@ -7864,6 +7864,7 @@
   "settings.shortcuts.empty": "No hay accesos directos disponibles en este grupo",
   "settings.shortcuts.exit_fullscreen": "Salir de pantalla completa",
   "settings.shortcuts.focus_input": "Enfocar el campo de entrada",
+  "settings.shortcuts.interpretation_focus": "Llevar el foco del teclado a los subtítulos",
   "settings.shortcuts.interpretation_pause": "Pausar o reanudar la interpretación",
   "settings.shortcuts.interpretation_toggle": "Iniciar o detener la interpretación",
   "settings.shortcuts.new_topic": "Nuevo tema",

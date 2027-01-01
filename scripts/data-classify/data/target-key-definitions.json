@@ -1139,6 +1139,16 @@
       "description": "Command shortcut: selection.capture_text (unified command system)"
     },
     {
+      "targetKey": "shortcut.interpretation.focus",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: interpretation.focus (unified command system)"
+    },
+    {
       "targetKey": "shortcut.interpretation.pause",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {

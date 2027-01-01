@@ -823,6 +823,24 @@ describe('CaptionWindow', () => {
       expect(toolbar()).not.toBeInTheDocument()
     })
 
+    it('shows itself when a shortcut brings the keyboard to the captions', async () => {
+      const { user } = await openWithTimers(snapshot('running'))
+      await introductionOver()
+      const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+      await act(async () => captionIpc.emit('ai.interpretation.caption_window.focused', undefined))
+      expect(captions()).not.toHaveFocus()
+
+      // The window gets the focus later than the message.
+      hasFocus.mockRestore()
+      act(() => void window.dispatchEvent(new Event('focus')))
+      expect(captions()).toHaveFocus()
+      expect(toolbar()).toBeVisible()
+
+      await user.click(button('Stop'))
+      await act(async () => captionIpc.emit('ai.interpretation.caption_window.focused', undefined))
+      expect(captions()).toHaveFocus()
+    })
+
     it('leaves the state in words when it hides', async () => {
       await openWithTimers(snapshot('reconnecting'))
       await introductionOver()

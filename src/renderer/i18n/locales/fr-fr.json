@@ -7864,6 +7864,7 @@
   "settings.shortcuts.empty": "Aucun raccourci n’est disponible dans ce groupe",
   "settings.shortcuts.exit_fullscreen": "Quitter le plein écran",
   "settings.shortcuts.focus_input": "Activer le champ de saisie",
+  "settings.shortcuts.interpretation_focus": "Placer le focus clavier sur les sous-titres",
   "settings.shortcuts.interpretation_pause": "Mettre en pause ou reprendre l’interprétation",
   "settings.shortcuts.interpretation_toggle": "Démarrer ou arrêter l’interprétation",
   "settings.shortcuts.new_topic": "Nouveau sujet",

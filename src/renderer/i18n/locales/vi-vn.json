@@ -7863,6 +7863,7 @@
   "settings.shortcuts.empty": "Không có phím tắt nào khả dụng trong nhóm này",
   "settings.shortcuts.exit_fullscreen": "Thoát toàn màn hình",
   "settings.shortcuts.focus_input": "Tập trung vào ô nhập",
+  "settings.shortcuts.interpretation_focus": "Chuyển tiêu điểm bàn phím đến phụ đề",
   "settings.shortcuts.interpretation_pause": "Tạm dừng hoặc tiếp tục phiên dịch",
   "settings.shortcuts.interpretation_toggle": "Bắt đầu hoặc dừng phiên dịch",
   "settings.shortcuts.new_topic": "Chủ đề mới",

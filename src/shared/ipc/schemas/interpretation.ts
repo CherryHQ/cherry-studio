@@ -171,6 +171,8 @@ export type InterpretationEventSchemas = {
   'ai.interpretation.caption_window.place_changed': CaptionPlace
   /** Sent to the caption window after it moved or a display changed. */
   'ai.interpretation.caption_window.placed': CaptionWindowPlacement
+  /** Sent to the caption window when the keyboard was brought to it. */
+  'ai.interpretation.caption_window.focused': void
   'ai.interpretation.microphone.state_changed': InterpretationMicrophoneState
   /** From 0 to 1, before gain, ten times a second while the microphone is on. */
   'ai.interpretation.microphone.level': number

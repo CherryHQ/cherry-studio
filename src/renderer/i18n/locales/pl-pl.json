@@ -7985,6 +7985,7 @@
   "settings.shortcuts.empty": "W tej grupie nie ma dostępnych skrótów",
   "settings.shortcuts.exit_fullscreen": "Opuść tryb pełnoekranowy",
   "settings.shortcuts.focus_input": "Przejdź do pola wprowadzania",
+  "settings.shortcuts.interpretation_focus": "Przenieś fokus klawiatury na napisy",
   "settings.shortcuts.interpretation_pause": "Wstrzymaj lub wznów tłumaczenie",
   "settings.shortcuts.interpretation_toggle": "Rozpocznij lub zakończ tłumaczenie",
   "settings.shortcuts.new_topic": "Nowy temat",

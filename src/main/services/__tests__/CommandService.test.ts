@@ -122,7 +122,8 @@ describe('CommandService', () => {
   it.each([
     ['screenshot.capture', 'feature.screenshot.enabled'],
     ['interpretation.toggle', 'feature.interpretation.enabled'],
-    ['interpretation.pause', 'feature.interpretation.enabled']
+    ['interpretation.pause', 'feature.interpretation.enabled'],
+    ['interpretation.focus', 'feature.interpretation.enabled']
   ] as const)('gates %s on the feature preference through the command context', (command, preference) => {
     service.registerHandler(command, vi.fn())
 

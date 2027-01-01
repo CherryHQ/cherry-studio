@@ -363,6 +363,19 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'interpretation.focus',
+    titleKey: 'settings.shortcuts.interpretation_focus',
+    categoryKey: 'settings.shortcuts.feature.interpretation',
+    scope: 'main',
+    enablement: 'feature.interpretation.enabled',
+    keybinding: {
+      defaultBinding: [],
+      global: true,
+      when: 'feature.interpretation.enabled',
+      supportedPlatforms: ['darwin', 'win32', 'linux']
+    }
+  }),
+  defineCommand({
     id: 'topic.clear_messages',
     titleKey: 'chat.topics.clear.title',
     categoryKey: 'settings.shortcuts.topic',

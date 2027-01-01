@@ -7864,6 +7864,7 @@
   "settings.shortcuts.empty": "Nenhum atalho está disponível neste grupo",
   "settings.shortcuts.exit_fullscreen": "Sair do ecrã cheia",
   "settings.shortcuts.focus_input": "Focar o campo de entrada",
+  "settings.shortcuts.interpretation_focus": "Mover o foco do teclado para as legendas",
   "settings.shortcuts.interpretation_pause": "Pausar ou retomar a interpretação",
   "settings.shortcuts.interpretation_toggle": "Iniciar ou parar a interpretação",
   "settings.shortcuts.new_topic": "Novo tópico",

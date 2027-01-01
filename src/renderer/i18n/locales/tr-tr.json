@@ -7863,6 +7863,7 @@
   "settings.shortcuts.empty": "Bu grupta kullanılabilir kısayol yok",
   "settings.shortcuts.exit_fullscreen": "Tam Ekrandan Çık",
   "settings.shortcuts.focus_input": "Giriş alanına odaklan",
+  "settings.shortcuts.interpretation_focus": "Klavye odağını altyazılara taşı",
   "settings.shortcuts.interpretation_pause": "Çeviriyi duraklat veya sürdür",
   "settings.shortcuts.interpretation_toggle": "Çeviriyi başlat veya durdur",
   "settings.shortcuts.new_topic": "Yeni Konuşma",

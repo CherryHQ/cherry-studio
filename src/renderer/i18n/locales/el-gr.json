@@ -7863,6 +7863,7 @@
   "settings.shortcuts.empty": "Δεν υπάρχουν διαθέσιμες συντομεύσεις σε αυτήν την ομάδα",
   "settings.shortcuts.exit_fullscreen": "Έξοδος από πλήρη οθόνη",
   "settings.shortcuts.focus_input": "Εστίαση στο πεδίο εισαγωγής",
+  "settings.shortcuts.interpretation_focus": "Μετακίνηση της εστίασης πληκτρολογίου στους υπότιτλους",
   "settings.shortcuts.interpretation_pause": "Παύση ή συνέχιση διερμηνείας",
   "settings.shortcuts.interpretation_toggle": "Έναρξη ή διακοπή διερμηνείας",
   "settings.shortcuts.new_topic": "Νέο θέμα",

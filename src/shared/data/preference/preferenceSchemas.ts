@@ -796,6 +796,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'shortcut.chat.model.select': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
+    'shortcut.interpretation.focus': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
     'shortcut.interpretation.pause': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.interpretation.toggle': PreferenceTypes.PreferenceShortcutType
@@ -1267,6 +1269,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'shortcut.chat.message.quote_selection': { binding: ['CommandOrControl', 'Shift', 'Y'], enabled: true },
     'shortcut.chat.message.search': { binding: ['CommandOrControl', 'F'], enabled: true },
     'shortcut.chat.model.select': { binding: ['CommandOrControl', 'Shift', 'M'], enabled: true },
+    'shortcut.interpretation.focus': { binding: [], enabled: false },
     'shortcut.interpretation.pause': { binding: [], enabled: false },
     'shortcut.interpretation.toggle': { binding: [], enabled: false },
     'shortcut.quick_assistant.toggle': { binding: ['CommandOrControl', 'E'], enabled: false },
@@ -1336,7 +1339,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 423
+ * - 总配置项: 424
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

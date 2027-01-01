@@ -7863,6 +7863,7 @@
   "settings.shortcuts.empty": "No shortcuts are available in this group",
   "settings.shortcuts.exit_fullscreen": "Exit Fullscreen",
   "settings.shortcuts.focus_input": "Focus Input",
+  "settings.shortcuts.interpretation_focus": "Move keyboard focus to the captions",
   "settings.shortcuts.interpretation_pause": "Pause or resume interpretation",
   "settings.shortcuts.interpretation_toggle": "Start or stop interpretation",
   "settings.shortcuts.new_topic": "New Conversation",

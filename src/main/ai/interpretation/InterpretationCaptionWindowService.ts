@@ -185,6 +185,14 @@ export class InterpretationCaptionWindowService extends BaseService {
     return this.tellPlace()
   }
 
+  /** Brings the keyboard from any application to the captions. */
+  takeFocus(): void {
+    const { view } = this
+    if (!view?.window.isVisible()) return
+    view.window.focus()
+    application.get('IpcApiService').send(view.id, 'ai.interpretation.caption_window.focused', undefined)
+  }
+
   passClicks(senderId: string | null, pass: InputFor<'ai.interpretation.caption_window.pass_clicks'>): void {
     this.viewOf(senderId)?.window.setIgnoreMouseEvents(pass, { forward: true })
   }
