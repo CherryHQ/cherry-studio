@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,6 +30,7 @@ import { aiHandlers } from '@main/ipc/handlers/ai'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
+import * as agentDataDirectory from '../agentDataDirectory'
 import { AgentLifecycleService, AgentSessionArchiveBusyError } from '../AgentLifecycleService'
 import { sweepAgentOrphans } from '../agentOrphanSweep'
 import * as workspaceArchive from '../agentWorkspaceStorage'
@@ -1297,6 +1299,34 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(await readFile(path.join(distinct, 'keep.txt'), 'utf8')).toBe('distinct user directory')
     }
   )
+
+  it.each([
+    ['5f0c1f3a-8a53-4c8e-9a57-2f6d1b7e4c90', true],
+    ['cherry-support', false]
+  ])('logs whether the orphan sweep reclaims the data directory left behind by %s', async (id, reclaimed) => {
+    dbh.db
+      .insert(agentTable)
+      .values({ id, name: 'Removed', type: 'claude-code', instructions: '', orderKey: 'a1' })
+      .run()
+    const directory = path.join(root, id)
+    const memory = path.join(directory, 'FACT.md')
+    await mkdir(directory)
+    await writeFile(memory, 'remembered')
+    vi.spyOn(agentDataDirectory, 'removeAgentDataDirectory').mockRejectedValueOnce(new Error('directory in use'))
+    mockMainLoggerService.warn.mockClear()
+
+    await lifecycle.deleteActiveAgentPermanently(id, true)
+
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ agentId: id, retriedByOrphanSweep: reclaimed })
+    )
+    const stale = new Date(Date.now() - 3_600_000)
+    await utimes(memory, stale, stale)
+    await utimes(directory, stale, stale)
+    await sweepAgentOrphans()
+    expect(existsSync(memory)).toBe(!reclaimed)
+  })
 
   it('preserves claimed archives in the orphan sweep and reclaims them after their rows disappear', async () => {
     await lifecycle.archiveSessions(['system'])

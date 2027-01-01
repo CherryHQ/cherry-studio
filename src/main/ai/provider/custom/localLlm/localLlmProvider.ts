@@ -16,6 +16,7 @@ import { type FetchFunction, generateId } from '@ai-sdk/provider-utils'
 import { application } from '@application'
 import { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED, resolveLocalLlmModel } from '@main/ai/localModel'
 import { t } from '@main/i18n'
+import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import { LOCAL_LLM_PROVIDER_ID, localLlmProgressKey, type LocalLlmModel } from '@shared/data/presets/localLlm'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
@@ -142,10 +143,22 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
       return warnings.length ? { ...result, warnings: [...warnings, ...result.warnings] } : result
     } catch (error) {
       const code = (error as { code?: unknown }).code
-      if (code !== LLM_CONTEXT_OVERFLOW && code !== LLM_OFFLOAD_FAILED) throw error
+      if (code === LLM_CONTEXT_OVERFLOW) {
+        // Structured overflow lets recovery layers act while keeping retries off for blind resends.
+        throw new ProviderContextOverflowError({
+          message: (error as Error).message,
+          url: LOCAL_LLM_PROVIDER_ID,
+          requestBodyValues: {},
+          statusCode: 400,
+          isRetryable: false,
+          data: { error: { code: 'context_length_exceeded' } },
+          cause: error
+        })
+      }
+      if (code !== LLM_OFFLOAD_FAILED) throw error
       // A 400 the same prompt can never pass, so retry layers and the agent gateway give up at once.
       throw new APICallError({
-        message: code === LLM_OFFLOAD_FAILED ? t('local_model.errors.offload') : (error as Error).message,
+        message: t('local_model.errors.offload'),
         url: LOCAL_LLM_PROVIDER_ID,
         requestBodyValues: {},
         statusCode: 400,
