@@ -2081,6 +2081,20 @@
       "defaultValue": 100,
       "status": "classified",
       "description": "Opacity of the text in the interpretation captions, in percent"
+    },
+    {
+      "targetKey": "feature.interpretation.local.recognition_model",
+      "type": "string",
+      "defaultValue": "local-voice::x-asr-zh-en",
+      "status": "classified",
+      "description": "Speech recognition model of the local interpretation engine. It stays when the model is deleted"
+    },
+    {
+      "targetKey": "feature.interpretation.local.translation_model",
+      "type": "string",
+      "defaultValue": "hy-mt3-1.8b-q4_k_m",
+      "status": "classified",
+      "description": "Translation model of the local interpretation engine. It stays when the model is deleted"
     }
   ]
 }

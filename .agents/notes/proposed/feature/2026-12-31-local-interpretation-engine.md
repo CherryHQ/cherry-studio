@@ -80,7 +80,7 @@ The engine needs no separate speech detector. It expects continuous sound. The r
 | The recogniser falls 30 s behind | The waiting audio is dropped as a `not-recognized` gap. If it has not answered for 10 s, it counts as failed. | Automatic |
 | A translation fails | It is tried once more, which loads the model again if its process is gone | Automatic |
 | More than ten clauses wait for a translation, or a clause is too long | The oldest ones keep their original only, with a `not-translated` gap | Automatic |
-| The same model fails twice within a minute | `failed` with a reason. The captions stay. | Start again |
+| The same model fails twice within a minute, or the same clause twice | What was not recognised or translated becomes a gap, then `failed` with a reason. The captions stay. | Start again |
 | Stop | Everything heard is recognised and translated. What is not ready after 4.5 s becomes a gap, because the service waits for five. | None needed |
 | The session ends in any way | Both models are released at once | None needed |
 
@@ -99,7 +99,7 @@ A stretch in which voice detection heard something but the recogniser wrote noth
 - **Cut at every pause.** Simplest, and what voice detection suggests. In the trial it cut most stretches in the middle of a sentence, and half sentences are what the translator gets wrong.
 - **Wait for a sentence mark only.** Speakers who hesitate would wait for a long time, and the recogniser often leaves the last mark out.
 - **Use the shared speech detector for cutting.** It would be a second opinion on the same sound, with settings that nobody measured together with this recogniser.
-- **Wait for the engine's work in `pause` and `setDirections`.** The service lets a stop wait for them and ends the session after five seconds, so a slow recogniser could hide what is missing. Both return at once, and the work keeps its order.
+- **Wait for the engine's work in `pause` and `setDirections`.** The service lets a stop wait for them and ends the session after five seconds, so a slow recogniser could hide what is missing. Both return at once, and the work keeps its order, so the contract lets an engine resolve before the open segment is settled.
 - **Measure waiting on a clock.** On a slow computer the recogniser lags behind, and sentences would be cut because text is late, not because the speaker stopped.
 - **Translate while a sentence is still open.** The translation would appear sooner and then change. The recogniser is stable but the translation of half a sentence is not.
 - **Replay the last seconds after a failure.** It could recover some words, but might write others twice. A reported gap is honest and simple.
@@ -121,7 +121,7 @@ Two preferences are added, nothing is renamed. Dictation with X-ASR keeps its se
 
 - AC1 — Speech in either language, or in both during one session, becomes captions: the original grows while someone speaks and its translation follows clause by clause. (verification: unit)
 - AC2 — The engine says that a model is missing, being installed or unsuitable, or that memory is short, and never offers another engine or model instead. (verification: unit)
-- AC3 — An unfinished sentence is joined with speech that begins within 0.8 seconds after its last word was written and translated on its own otherwise, whether or not voice detection notices the pause. (verification: unit)
+- AC3 — An unfinished sentence is joined with the words that follow in time and translated on its own otherwise. In silence they have 0.8 seconds after its last word was written. While voice detection keeps hearing something they have 2 seconds after that word, and when it hears something again, 2 seconds from then. (verification: unit)
 - AC4 — The look-back and the threshold can be set for each stream, and no sound is recognised twice. (verification: unit)
 - AC5 — Sound that is not recognised and clauses that are not translated are reported as gaps, and waiting audio and clauses are limited. (verification: unit)
 - AC6 — A model that fails is loaded again once, no sound that arrives meanwhile is lost, and what the failed process had not answered is reported; a second failure within a minute ends the session with a reason. (verification: unit)

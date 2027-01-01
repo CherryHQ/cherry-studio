@@ -45,7 +45,7 @@ export interface RecognizedWord {
 
 /** How speech is found in the sound. What suits a voice near the microphone may miss one across the room. */
 export interface SpeechDetection {
-  /** From 0 to 1. A lower value notices quieter speech and fewer pauses. */
+  /** From 0.01 to below 1. A lower value notices quieter speech and fewer pauses. */
   threshold?: number
   /** Audio kept from before speech was noticed, so that the first syllable is not cut off. */
   lookbackSeconds?: number
