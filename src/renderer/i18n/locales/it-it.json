@@ -2889,6 +2889,7 @@
   "interpretation.settings.system_sound_macos": "L’audio del computer richiede macOS 14.2 o versioni successive.",
   "interpretation.settings.system_sound_own_included": "Si sente anche l’audio di Cherry Studio, per esempio durante la lettura ad alta voce.",
   "interpretation.settings.system_sound_unchecked": "Il permesso viene verificato all’avvio dell’interpretazione",
+  "interpretation.settings.system_sound_unopened": "Impossibile aprire l’audio del computer. Controlla che siano collegati altoparlanti o cuffie.",
   "interpretation.settings.text": "Testo",
   "interpretation.settings.topic_captions": "Sottotitoli",
   "interpretation.settings.topic_general": "Generale",

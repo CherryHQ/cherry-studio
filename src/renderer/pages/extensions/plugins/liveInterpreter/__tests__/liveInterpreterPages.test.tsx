@@ -17,13 +17,15 @@ import {
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
+import { testInterpretationMicrophone } from '@renderer/services/interpretation'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
-import { VoiceDomainError, voiceService } from '@renderer/services/voice'
+import { VoiceDomainError } from '@renderer/services/voice'
 import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import {
   type CaptionPlace,
   type CaptionSpeaker,
+  type InterpretationMicrophoneTestSound,
   LIVE_INTERPRETER_PLUGIN_ID,
   type SpokenTranslationState
 } from '@shared/ai/interpretation'
@@ -59,6 +61,14 @@ const providers = vi.hoisted(() => {
   }
   return store
 })
+vi.mock('@renderer/services/interpretation', () => ({ testInterpretationMicrophone: vi.fn() }))
+const platform = vi.hoisted(() => ({ isMac: false }))
+vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  get isMac() {
+    return platform.isMac
+  }
+}))
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useMutation: () => ({ trigger: vi.fn() }),
   useQuery: (path: string) => {
@@ -192,6 +202,8 @@ beforeEach(async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
   await i18n.changeLanguage('en-US')
   enabled = true
+  platform.isMac = false
+  vi.mocked(testInterpretationMicrophone).mockReset()
   engines = [LOCAL, CLOUD]
   models = []
   diskFreeBytes = 9000 * MB
@@ -714,6 +726,14 @@ describe('the local models', () => {
   })
 })
 
+/** A test that hears one sound and then goes on until it is stopped. */
+const microphoneTest = (sound: InterpretationMicrophoneTestSound) =>
+  vi.mocked(testInterpretationMicrophone).mockImplementation(async (signal, _id, onReady, onSound) => {
+    onReady()
+    onSound(sound)
+    await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+  })
+
 describe('sound', () => {
   const device = (name: string) => screen.findByRole('radio', { name })
   const heard = (level: number) => act(async () => captionIpc.emit('ai.interpretation.microphone.level', level))
@@ -769,16 +789,12 @@ describe('sound', () => {
 
   it('tests the chosen microphone until another one is chosen', async () => {
     storedPreferences.values = { 'feature.interpretation.microphone.device_id': 'headset' }
-    const test = vi.spyOn(voiceService, 'testMicrophone').mockImplementation(async (signal, _id, onReady, onLevel) => {
-      onReady([])
-      onLevel(35)
-      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
-    })
+    const test = microphoneTest({ level: 0.35 })
     openAt(SOUND)
     await userEvent.click(await button('Test microphone'))
     expect(test.mock.calls[0][1]).toBe('headset')
     expect(await screen.findByRole('meter')).toHaveAttribute('aria-valuenow', '35')
-    // A test has no detector, so it does not claim to know speech.
+    // Without a detector, the picture does not claim to know speech.
     expect(screen.queryByText('Other sounds')).toBeNull()
 
     await userEvent.click(await device('Built-in microphone'))
@@ -787,8 +803,20 @@ describe('sound', () => {
     expect(screen.queryByRole('meter')).toBeNull()
   })
 
+  it('shows in a test what counts as speech, and goes on with another sensitivity', async () => {
+    const test = microphoneTest({ level: 0.35, listening: 'speech' })
+    openAt(SOUND)
+    await userEvent.click(await button('Test microphone'))
+    expect(await screen.findByText('Other sounds')).toBeVisible()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Noise-resistant' }))
+    await waitFor(() => expect(read('feature.interpretation.microphone.sensitivity')).toBe('noise-resistant'))
+    expect(test.mock.calls[0][0].aborted).toBe(false)
+    expect(await button('Stop test')).toBeVisible()
+  })
+
   it('says why a test cannot listen', async () => {
-    vi.spyOn(voiceService, 'testMicrophone').mockRejectedValue(new VoiceDomainError('busy'))
+    vi.mocked(testInterpretationMicrophone).mockRejectedValue(new VoiceDomainError('busy'))
     openAt(SOUND)
     await userEvent.click(await button('Test microphone'))
     expect(await screen.findByRole('alert')).toHaveTextContent('Another recording or interpretation')
@@ -810,6 +838,7 @@ describe('the sound source', () => {
   let allowed: boolean
 
   beforeEach(() => {
+    platform.isMac = true
     system = { supported: true, permission: 'unknown', capture: 'off', ownSound: 'unknown' }
     allowed = true
     captionIpc.answer('ai.interpretation.system_sound.get_state', () => system)
@@ -884,7 +913,27 @@ describe('the sound source', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('says that the sound could not be opened where no permission is asked for, and tries again', async () => {
+    platform.isMac = false
+    system = { ...system, permission: 'granted' }
+    allowed = false
+    captionIpc.answer('ai.interpretation.system_sound.finish_check', (input) => {
+      const { allowed: opened } = input as { allowed: boolean }
+      return (system = { ...system, permission: opened ? 'granted' : 'unknown', ownSound: 'excluded' })
+    })
+    openAt(SOUND)
+    await userEvent.click(await source('Computer sound'))
+    expect(await screen.findByRole('alert')).toHaveTextContent("The computer's sound could not be opened.")
+    expect(screen.queryByRole('button', { name: 'Open system settings' })).toBeNull()
+
+    allowed = true
+    await userEvent.click(await button('Retry'))
+    expect(await screen.findByText("The system allows recording the computer's sound")).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('says what this computer cannot do', async () => {
+    platform.isMac = false
     system = { ...system, supported: false }
     openAt(SOUND)
     expect(await source('Computer sound')).toBeDisabled()
@@ -912,8 +961,8 @@ describe('the sound source', () => {
 
   it('frees the microphone from a test before it checks', async () => {
     let free = false
-    vi.spyOn(voiceService, 'testMicrophone').mockImplementation(async (signal, _id, onReady) => {
-      onReady([])
+    vi.mocked(testInterpretationMicrophone).mockImplementation(async (signal, _id, onReady) => {
+      onReady()
       await new Promise<void>((resolve) => signal.addEventListener('abort', () => setTimeout(resolve, 20)))
       free = true
     })

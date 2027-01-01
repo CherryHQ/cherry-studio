@@ -2889,6 +2889,7 @@
   "interpretation.settings.system_sound_macos": "Ο ήχος του υπολογιστή απαιτεί macOS 14.2 ή νεότερο.",
   "interpretation.settings.system_sound_own_included": "Ακούγεται και ο ήχος του ίδιου του Cherry Studio, για παράδειγμα όταν διαβάζει φωναχτά.",
   "interpretation.settings.system_sound_unchecked": "Η άδεια ελέγχεται όταν ξεκινά η διερμηνεία",
+  "interpretation.settings.system_sound_unopened": "Δεν ήταν δυνατό το άνοιγμα του ήχου του υπολογιστή. Ελέγξτε αν είναι συνδεδεμένα ηχεία ή ακουστικά.",
   "interpretation.settings.text": "Κείμενο",
   "interpretation.settings.topic_captions": "Υπότιτλοι",
   "interpretation.settings.topic_general": "Γενικά",

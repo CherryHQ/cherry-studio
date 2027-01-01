@@ -2931,6 +2931,7 @@
   "interpretation.settings.system_sound_macos": "Для звука компьютера нужна macOS 14.2 или новее.",
   "interpretation.settings.system_sound_own_included": "Звук самого Cherry Studio тоже слышен, например при чтении вслух.",
   "interpretation.settings.system_sound_unchecked": "Разрешение проверяется при запуске перевода",
+  "interpretation.settings.system_sound_unopened": "Не удалось открыть звук компьютера. Проверьте, подключены ли колонки или наушники.",
   "interpretation.settings.text": "Текст",
   "interpretation.settings.topic_captions": "Субтитры",
   "interpretation.settings.topic_general": "Общие",

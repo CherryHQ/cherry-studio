@@ -2889,6 +2889,7 @@
   "interpretation.settings.system_sound_macos": "เสียงของคอมพิวเตอร์ต้องใช้ macOS 14.2 ขึ้นไป",
   "interpretation.settings.system_sound_own_included": "จะได้ยินเสียงของ Cherry Studio เองด้วย เช่น เมื่ออ่านออกเสียง",
   "interpretation.settings.system_sound_unchecked": "ระบบจะตรวจสอบสิทธิ์เมื่อเริ่มล่าม",
+  "interpretation.settings.system_sound_unopened": "เปิดเสียงของคอมพิวเตอร์ไม่ได้ โปรดตรวจสอบว่าเชื่อมต่อลำโพงหรือหูฟังอยู่",
   "interpretation.settings.text": "ข้อความ",
   "interpretation.settings.topic_captions": "คำบรรยาย",
   "interpretation.settings.topic_general": "ทั่วไป",

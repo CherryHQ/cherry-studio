@@ -2889,6 +2889,7 @@
   "interpretation.settings.system_sound_macos": "コンピューターの音声には macOS 14.2 以降が必要です。",
   "interpretation.settings.system_sound_own_included": "読み上げなど、Cherry Studio 自身の音も拾われます。",
   "interpretation.settings.system_sound_unchecked": "権限は通訳の開始時に確認されます",
+  "interpretation.settings.system_sound_unopened": "コンピューターの音声を開けません。スピーカーまたはヘッドホンが接続されているか確認してください。",
   "interpretation.settings.text": "テキスト",
   "interpretation.settings.topic_captions": "字幕",
   "interpretation.settings.topic_general": "一般",

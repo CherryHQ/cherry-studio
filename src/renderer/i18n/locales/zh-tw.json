@@ -2889,6 +2889,7 @@
   "interpretation.settings.system_sound_macos": "電腦聲音需要 macOS 14.2 或更新版本。",
   "interpretation.settings.system_sound_own_included": "Cherry Studio 自己播放的聲音也會被聽到，例如朗讀。",
   "interpretation.settings.system_sound_unchecked": "開始同步口譯時會檢查權限",
+  "interpretation.settings.system_sound_unopened": "無法開啟電腦聲音。請檢查喇叭或耳機是否已連接。",
   "interpretation.settings.text": "文字",
   "interpretation.settings.topic_captions": "字幕",
   "interpretation.settings.topic_general": "一般",

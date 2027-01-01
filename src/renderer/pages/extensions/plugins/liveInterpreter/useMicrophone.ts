@@ -4,13 +4,13 @@ import useSWR from 'swr'
 import { loggerService } from '@logger'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { testInterpretationMicrophone } from '@renderer/services/interpretation'
 import {
   enumerateMicrophones,
   getSystemDefaultMicrophone,
   type MicrophoneDevice,
   subscribeMicrophoneChanges,
-  VoiceDomainError,
-  voiceService
+  VoiceDomainError
 } from '@renderer/services/voice'
 import type { InterpretationListeningState } from '@shared/ai/interpretation'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
@@ -58,7 +58,7 @@ export interface SoundLevel {
   readonly id: number
   /** From 0 to 1. */
   readonly level: number
-  /** What the detector made of it. Absent in a test, which only measures. */
+  /** What the speech detector made of it. Absent where there is none. */
   readonly heard?: InterpretationListeningState
 }
 
@@ -111,13 +111,13 @@ export function useSoundLevels({ deviceId, usesMicrophone, systemOn }: LevelSour
     setError(undefined)
     setLevels([])
     try {
-      await voiceService.testMicrophone(
+      await testInterpretationMicrophone(
         signal,
         deviceId,
         () => setTesting('running'),
-        (percent) => {
-          setMicrophone(percent / 100)
-          add(percent / 100)
+        ({ level, listening }) => {
+          setMicrophone(level)
+          add(level, listening)
         }
       )
     } catch (failure) {

@@ -172,7 +172,6 @@ function Device({ level, ...option }: DeviceProps) {
   )
 }
 
-/** A test has no detector, so its levels say nothing about speech. */
 const HEARD_COLORS = {
   speech: 'bg-success',
   noise: 'bg-warning',

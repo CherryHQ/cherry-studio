@@ -2889,6 +2889,7 @@
   "interpretation.settings.system_sound_macos": "컴퓨터 소리를 사용하려면 macOS 14.2 이상이 필요합니다.",
   "interpretation.settings.system_sound_own_included": "소리 내어 읽기처럼 Cherry Studio 자체의 소리도 들립니다.",
   "interpretation.settings.system_sound_unchecked": "통역을 시작할 때 권한을 확인합니다",
+  "interpretation.settings.system_sound_unopened": "컴퓨터 소리를 열 수 없습니다. 스피커나 헤드폰이 연결되어 있는지 확인하세요.",
   "interpretation.settings.text": "텍스트",
   "interpretation.settings.topic_captions": "자막",
   "interpretation.settings.topic_general": "일반",
