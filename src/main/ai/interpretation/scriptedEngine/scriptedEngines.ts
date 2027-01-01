@@ -1,11 +1,7 @@
-import type {
-  CaptionSegment,
-  CaptionText,
-  InterpretationDirection,
-  InterpretationEngineLocation
-} from '@shared/ai/interpretation'
+import type { CaptionText, InterpretationDirection, InterpretationEngineLocation } from '@shared/ai/interpretation'
 
 import type {
+  EngineSegment,
   InterpretationEngine,
   InterpretationEngineEvent,
   InterpretationEngineRequest,
@@ -47,7 +43,7 @@ class ScriptedRun implements InterpretationEngineRun {
   private disconnectedAt?: number
   private timer?: ReturnType<typeof setTimeout>
   private listening?: InterpretationEngineEvent
-  private readonly open = new Map<string, CaptionSegment>()
+  private readonly open = new Map<string, EngineSegment>()
   private readonly settledEarly = new Set<string>()
   private directions: readonly InterpretationDirection[]
 

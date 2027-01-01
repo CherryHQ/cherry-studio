@@ -27,7 +27,7 @@ afterEach(() => {
   // Every revision has to be acceptable to the session service, whatever a test was about.
   const transcript = new CaptionTranscript()
   for (const event of harness.events)
-    if (event.type === 'segment') expect(transcript.apply(event.segment), JSON.stringify(event.segment)).toBe(true)
+    if (event.type === 'segment') expect(transcript.apply(event.segment), JSON.stringify(event.segment)).toBeDefined()
   harness.controller.abort()
   vi.useRealTimers()
 })

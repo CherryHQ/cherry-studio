@@ -268,6 +268,23 @@ export class InterpretationSessionService extends BaseService {
   }
 
   /**
+   * Says who speaks in a caption, for whoever listens besides the engine. It may come after the caption was shown
+   * and after the session ended, and later revisions keep it. Ignored once that caption is gone.
+   */
+  labelSpeaker(sessionId: string, segmentId: string, speakerId: string): void {
+    if (!this.holdsTranscript(sessionId)) return
+    const change = this.transcript.label(segmentId, speakerId)
+    if (change) this.publish(sessionId, { type: 'speaker', ...change })
+  }
+
+  /** Names a speaker in all captions, earlier and later ones. An empty name takes it away again. */
+  renameSpeaker(sessionId: string, speakerId: string, name: string): void {
+    const change = this.holdsTranscript(sessionId) ? this.transcript.rename(speakerId, name) : undefined
+    if (!change) throw new InterpretationRuntimeError('invalid_request')
+    this.publish(sessionId, { type: 'speaker', ...change })
+  }
+
+  /**
    * Deletes what was said in the session that ended last; how and when it ended stays. Rejects for any other
    * session, so it can delete neither text that is still being written nor that of a newer session.
    */
@@ -402,8 +419,9 @@ export class InterpretationSessionService extends BaseService {
         // A restarted engine counts from the beginning again.
         const { index } = session.run
         const segment = index ? { ...event.segment, id: `run-${index}:${event.segment.id}` } : event.segment
-        if (this.transcript.apply(segment)) {
-          this.publish(session.id, { type: 'segment', segment })
+        const published = this.transcript.apply(segment)
+        if (published) {
+          this.publish(session.id, { type: 'segment', segment: published })
         } else {
           logger.debug('Ignored a caption revision', { sessionId: session.id, revision: segment.revision })
         }
@@ -534,6 +552,11 @@ export class InterpretationSessionService extends BaseService {
     } catch {
       throw new InterpretationRuntimeError('busy')
     }
+  }
+
+  /** Also true for the session that ended last. */
+  private holdsTranscript(sessionId: string): boolean {
+    return this.sessionState.phase !== 'idle' && this.sessionState.sessionId === sessionId
   }
 
   private requireSession(sessionId: string): Session {

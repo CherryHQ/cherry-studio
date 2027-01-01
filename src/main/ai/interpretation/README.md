@@ -15,6 +15,8 @@ Shared types are in `src/shared/ai/interpretation.ts`, routes in
 2. Drop every event whose `sequence` is not above the snapshot's.
 3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript, and `cleared`
    empties the one of a session that has ended.
+4. Set the speaker of every segment that a `speaker` event names. It can come after a segment is final and after the
+   session has ended, and it changes neither text nor revision.
 
 `start` resolves in phase `starting`. Later outcomes, including a failure, arrive only as `state` events.
 Draw from the events, not from a command's response: the `running` event can arrive before the response.
@@ -65,6 +67,15 @@ that opens a panel also needs a `CaptionPanel` value, so that the window grows b
 `CaptionTranscript.tsx` lists the finished utterances and the gaps of the session; `transcript.ts` puts them in
 order and turns them into plain text. Unlike a menu it stays open while people work in other windows, and after the
 session has ended.
+
+## Speakers
+
+`speaker.number` counts speakers in the order they were first told apart and never changes, so show it as it is
+instead of counting. A caption without a `speaker` is one where nobody knows who spoke: say nothing rather than guess.
+
+`session.rename_speaker` names a speaker in all captions, also in later ones, until the text is deleted. An empty name
+takes it away. Main-process code that finds out who speaks calls `labelSpeaker(sessionId, segmentId, speakerId)`; the
+service numbers new speakers and keeps the label when the engine corrects the text.
 
 ## Delete what was said
 

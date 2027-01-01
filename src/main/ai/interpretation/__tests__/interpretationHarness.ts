@@ -4,9 +4,10 @@ import { defaultServiceInstances } from '@test-mocks/main/application'
 import { type Mocked, vi } from 'vitest'
 
 import { application } from '@application'
-import type { CaptionSegment, InterpretationSessionEvent } from '@shared/ai/interpretation'
+import type { InterpretationSessionEvent } from '@shared/ai/interpretation'
 
 import type {
+  EngineSegment,
   InterpretationEngine,
   InterpretationEngineEvent,
   InterpretationEngineRequest,
@@ -101,8 +102,8 @@ export function segment(
   {
     translation = ['', ''],
     ...rest
-  }: Partial<Omit<CaptionSegment, 'translation'>> & { translation?: [string, string?] } = {}
-): CaptionSegment {
+  }: Partial<Omit<EngineSegment, 'translation'>> & { translation?: [string, string?] } = {}
+): EngineSegment {
   return {
     id,
     revision,
