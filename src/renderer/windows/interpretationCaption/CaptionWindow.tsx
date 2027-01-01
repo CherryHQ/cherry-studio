@@ -29,7 +29,7 @@ const logger = loggerService.withContext('InterpretationCaption')
 
 const STRIP_HEIGHT = 48
 /** Room for the largest menu, beyond the strip. */
-const PANEL_ROOM = 344
+const PANEL_ROOM = 356
 /** Room for a tooltip of two lines. */
 const TOOLTIP_ROOM = 56
 /** A closing menu still fades. */

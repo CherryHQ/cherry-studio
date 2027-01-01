@@ -2686,6 +2686,7 @@
   "interpretation.caption.style.background_opacity": "배경 불투명도",
   "interpretation.caption.style.larger": "글자 크게",
   "interpretation.caption.style.lines": "줄 수",
+  "interpretation.caption.style.more": "추가 설정",
   "interpretation.caption.style.preset": "배경",
   "interpretation.caption.style.preset_clear": "없음",
   "interpretation.caption.style.preset_dark": "어둡게",
