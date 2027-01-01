@@ -487,18 +487,18 @@ function projectEndpointConfigOverrides(
     if (presetProviderId === null && stored?.adapterFamily !== undefined) {
       override.adapterFamily = stored.adapterFamily
     }
-    // Drop entries fully covered by the registry; keep empty entries for
-    // endpoints the registry doesn't declare — key presence marks a
-    // user-configured endpoint and feeds the read-time key union.
-    if (Object.keys(override).length === 0 && presetConfig && !stored) continue
-    // The revision names the endpoint configuration that supplies this endpoint's URL, whether the
-    // user set it or the registry declares it here. An endpoint with neither inherits another
-    // endpoint's URL at read time, so it carries no revision: pinning one would claim an identity
-    // it does not own and would survive an edit to the endpoint the URL really comes from.
-    // Rotate when that URL changes - a redacted query credential or userinfo edit included, since
-    // those live in the URL string, and a reset back to the preset too, because returning to an
-    // earlier URL must start a new revision rather than revive the old one.
+    // An endpoint the registry does not declare and that has no override or stored row has
+    // nothing to keep; every other endpoint carries a revision below, so it stays in the row.
     const effectiveUrl = override.baseUrl ?? presetConfig?.baseUrl
+    if (Object.keys(override).length === 0 && !presetConfig && !stored) continue
+    // The revision names the endpoint configuration that supplies this endpoint's URL, whether the
+    // user set it or the registry declares it here - a pristine registry endpoint is still an
+    // authoritative configuration, so it gets one too, on its first write. An endpoint with
+    // neither inherits another endpoint's URL at read time, so it carries no revision: pinning one
+    // would claim an identity it does not own and would survive an edit to the endpoint the URL
+    // really comes from. Rotate when that URL changes - a redacted query credential or userinfo
+    // edit included, since those live in the URL string, and a reset back to the preset too,
+    // because returning to an earlier URL must start a new revision rather than revive the old one.
     if (effectiveUrl !== undefined) {
       const storedUrl = stored ? (stored.baseUrl ?? presetConfig?.baseUrl) : undefined
       override.revision = stored && storedUrl === effectiveUrl ? (stored.revision ?? uuidv4()) : uuidv4()
