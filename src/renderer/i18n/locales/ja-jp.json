@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "インストール済み",
   "interpretation.settings.model_recognition": "認識",
   "interpretation.settings.model_translation": "翻訳",
+  "interpretation.settings.model_version": "バージョン {{version}}",
   "interpretation.settings.move_captions": "字幕を移動",
   "interpretation.settings.needs_connection": "接続が必要",
   "interpretation.settings.network": "ネットワーク",

@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "Instalado",
   "interpretation.settings.model_recognition": "Reconhecimento",
   "interpretation.settings.model_translation": "Tradução",
+  "interpretation.settings.model_version": "Versão {{version}}",
   "interpretation.settings.move_captions": "Mover as legendas",
   "interpretation.settings.needs_connection": "Precisa de ligação",
   "interpretation.settings.network": "Internet",

@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "설치됨",
   "interpretation.settings.model_recognition": "인식",
   "interpretation.settings.model_translation": "번역",
+  "interpretation.settings.model_version": "버전 {{version}}",
   "interpretation.settings.move_captions": "자막 이동",
   "interpretation.settings.needs_connection": "인터넷 연결 필요",
   "interpretation.settings.network": "네트워크",

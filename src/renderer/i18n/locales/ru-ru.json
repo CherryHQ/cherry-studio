@@ -2817,6 +2817,7 @@
   "interpretation.settings.model_installed": "Установлено",
   "interpretation.settings.model_recognition": "Распознавание",
   "interpretation.settings.model_translation": "Перевод",
+  "interpretation.settings.model_version": "Версия {{version}}",
   "interpretation.settings.move_captions": "Переместить субтитры",
   "interpretation.settings.needs_connection": "Нужно подключение",
   "interpretation.settings.network": "Интернет",
