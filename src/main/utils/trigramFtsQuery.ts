@@ -76,6 +76,7 @@ const INDIC_SCRIPTS = [
   'Sinhala'
 ]
 const INDIC_CLASS = `[${INDIC_SCRIPTS.map((script) => String.raw`\p{Script=${script}}`).join('')}]`
+const INDIC_PATTERN = new RegExp(INDIC_CLASS, 'u')
 const INDIC_MARK_PATTERN = String.raw`(?=${INDIC_CLASS})\p{M}`
 /** ZWNJ/ZWJ (U+200C/U+200D) inside an Indic word, where they shape a consonant cluster. */
 const INDIC_JOINER_PATTERN = String.raw`(?<=${INDIC_CLASS})[\u200C\u200D](?=${INDIC_CLASS})`
@@ -95,6 +96,37 @@ const FTS_TOKEN_REGEX = new RegExp(
 export function extractFtsTokens(query: string): string[] {
   return query.match(FTS_TOKEN_REGEX) ?? []
 }
+
+/**
+ * Indic letters that NFC takes apart (Unicode's composition exclusions, e.g. Hindi 「ड़」 and
+ * Bengali 「য়」), keyed by their parts. Many keyboards still type the single letter.
+ */
+const NFC_SPLIT_LETTERS = new Map<string, string>()
+for (let code = 0x0900; code <= 0x0dff; code += 1) {
+  const letter = String.fromCodePoint(code)
+  const parts = letter.normalize('NFC')
+  if (parts !== letter) NFC_SPLIT_LETTERS.set(parts, letter)
+}
+
+/**
+ * The ways Unicode allows an Indic word to be stored: as typed, composed (NFC) or decomposed
+ * (NFD), and each of those with the letters NFC takes apart kept single. They look the same, but
+ * the index holds the document's own code points, so a search has to try each. A word that
+ * encodes two vowel signs, or two such letters, differently is only found as typed. Words of
+ * other scripts have one spelling here.
+ */
+export function ftsTermSpellings(term: string): string[] {
+  if (!INDIC_PATTERN.test(term)) return [term]
+  const forms = [term.normalize('NFC'), term.normalize('NFD')]
+  const withSingleLetters = forms.map((form) =>
+    [...NFC_SPLIT_LETTERS].reduce((text, [parts, letter]) => text.replaceAll(parts, letter), form)
+  )
+  return [...new Set([term, ...forms, ...withSingleLetters])]
+}
+
+/** True when every spelling of the word is long enough for the trigram index. */
+const isIndexable = (word: string): boolean =>
+  ftsTermSpellings(word).every((spelling) => charCount(spelling) >= TRIGRAM_MIN_TOKEN_LENGTH)
 
 /**
  * Split the query's tokens into the units MATCH can quote: space-delimited runs
@@ -135,12 +167,15 @@ function splitQuery(query: string): { words: string[]; trigrams: string[] } {
 
 /**
  * The distinct trigram-indexable terms a free-text query contributes to MATCH —
- * whole words first, then trigram windows, capped at {@link MAX_MATCH_TERMS}.
+ * whole words first, then trigram windows, capped at {@link MAX_MATCH_TERMS}. The words' other
+ * {@link ftsTermSpellings} come last, so they never push out a term of the query itself; in a
+ * query of dozens of Indic words the last ones are then searched only as typed.
  * Empty when nothing in the query can be indexed.
  */
 export function extractMatchTerms(query: string): string[] {
   const { words, trigrams } = splitQuery(query)
-  const distinct = [...new Set([...words.filter((word) => charCount(word) >= TRIGRAM_MIN_TOKEN_LENGTH), ...trigrams])]
+  const indexable = words.filter(isIndexable)
+  const distinct = [...new Set([...indexable, ...trigrams, ...indexable.flatMap(ftsTermSpellings)])]
   if (distinct.length > MAX_MATCH_TERMS) {
     logger.warn('Trigram FTS query exceeds the MATCH term cap; shedding the tail', {
       terms: distinct.length,
@@ -151,11 +186,11 @@ export function extractMatchTerms(query: string): string[] {
 }
 
 /**
- * The distinct terms of 1–2 characters, which produce no trigram. MATCH can never
- * see them, and at 2 characters they are often the query's content words — dropping
+ * The distinct terms of 1–2 characters, which produce no trigram (an Indic word counts by its
+ * shortest {@link ftsTermSpellings}). MATCH can never see them, and at 2 characters they are often the query's content words — dropping
  * 「系统」 from 「系统 architecture」 would silently turn the query into a bare
  * `MATCH "architecture"`. Callers can AND a `LIKE '%term%'` filter per short term
- * onto the MATCH query instead ({@link toFtsLikePattern}), relaxed when the filters
+ * onto the MATCH query instead ({@link toFtsLikePatterns}), relaxed when the filters
  * leave no candidate at all.
  *
  * Two sharp edges the relaxation does not cover: 1-character terms ("a", 「的」) are
@@ -166,7 +201,7 @@ export function extractMatchTerms(query: string): string[] {
  */
 export function extractShortTerms(query: string): string[] {
   const { words } = splitQuery(query)
-  return [...new Set(words.filter((word) => charCount(word) < TRIGRAM_MIN_TOKEN_LENGTH))]
+  return [...new Set(words.filter((word) => !isIndexable(word)))]
 }
 
 /**
@@ -193,7 +228,7 @@ export function needsLikeFallback(query: string): boolean {
   if (words.length === 0 && trigrams.length === 0) {
     return false
   }
-  return trigrams.length === 0 && !words.some((word) => charCount(word) >= TRIGRAM_MIN_TOKEN_LENGTH)
+  return trigrams.length === 0 && !words.some(isIndexable)
 }
 
 /**
@@ -203,4 +238,9 @@ export function needsLikeFallback(query: string): boolean {
 export function toFtsLikePattern(token: string): string {
   const escaped = token.replace(/[\\%_]/g, (ch) => `\\${ch}`)
   return `%${escaped}%`
+}
+
+/** One {@link toFtsLikePattern} per spelling of `token`; a row matches the token if any of them matches. */
+export function toFtsLikePatterns(token: string): string[] {
+  return ftsTermSpellings(token).map(toFtsLikePattern)
 }

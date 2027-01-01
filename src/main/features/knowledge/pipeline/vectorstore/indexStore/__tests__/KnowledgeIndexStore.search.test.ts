@@ -234,6 +234,24 @@ describe('KnowledgeIndexStore.search', () => {
     expect(matches.map((m) => m.materialId)).toEqual(['m1'])
   })
 
+  it.each([
+    ['a Bengali word', 'নোট', ''],
+    ['a short Bengali word', 'কো', ''],
+    ['a short Bengali word beside a longer one', 'কো', ' report'],
+    ['a Tamil word with two such vowels', 'கொள்கோ', ''],
+    ['a Sinhala word', 'කෝපි', '']
+  ])('bm25 mode finds %s whichever way its marks are encoded', (_name, word, rest) => {
+    const text = `${word}${rest}`
+    indexMaterial('m1', 'a.md', text.normalize('NFC'), [1, 0, 0])
+    indexMaterial('m2', 'b.md', `${text.normalize('NFD')} ।`, [0, 1, 0])
+    indexMaterial('m3', 'c.md', `ন ট ক${rest}`, [0, 0, 1])
+
+    for (const form of ['NFC', 'NFD']) {
+      const matches = store.search({ queryText: text.normalize(form), mode: 'bm25', topK: 10 })
+      expect(matches.map((m) => m.materialId).sort()).toEqual(['m1', 'm2'])
+    }
+  })
+
   it('bm25 mode does not match a Sinhala word that only shares the part after a joiner', async () => {
     const austria = 'ඔස්ට්\u200Dරියාව'
     indexMaterial('m1', 'a.md', austria, [1, 0, 0])

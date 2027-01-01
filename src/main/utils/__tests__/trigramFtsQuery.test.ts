@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   extractMatchTerms,
   extractShortTerms,
+  ftsTermSpellings,
   needsLikeFallback,
   toFtsLikePattern,
+  toFtsLikePatterns,
   toFtsMatchQuery
 } from '../trigramFtsQuery'
 
@@ -33,7 +35,7 @@ describe('extractMatchTerms', () => {
 
   it('keeps Indic words whole across their vowel signs and viramas', () => {
     expect(extractMatchTerms('छुट्टी नीति')).toEqual(['छुट्टी', 'नीति'])
-    expect(extractMatchTerms('விடுமுறை கொள்கை')).toEqual(['விடுமுறை', 'கொள்கை'])
+    expect(extractMatchTerms('விடுமுறை கொள்கை')).toEqual(['விடுமுறை', ...ftsTermSpellings('கொள்கை')])
   })
 
   it('keeps the joiners inside Indic words, and only there', () => {
@@ -44,6 +46,20 @@ describe('extractMatchTerms', () => {
     // A trailing joiner is dropped, and Persian still splits at its word-internal ZWNJ.
     expect(extractMatchTerms('അവന്\u200D')).toEqual(['അവന്'])
     expect(extractMatchTerms('کتاب\u200Cخانه')).toEqual(['کتاب', 'خانه'])
+  })
+
+  it('keeps every word of a long Indic query ahead of the other spellings', () => {
+    const words = Array.from({ length: 40 }, (_, index) => `\u09A8\u09CB\u099F${index}`)
+    const terms = extractMatchTerms(words.join(' '))
+    expect(terms).toHaveLength(64)
+    expect(terms.slice(0, 40)).toEqual(words)
+  })
+
+  it('searches an Indic word in each of its equivalent spellings', () => {
+    const composed = '\u09A8\u09CB\u099F' // নোট with one vowel sign
+    const decomposed = '\u09A8\u09C7\u09BE\u099F' // নোট with its two halves
+    expect(extractMatchTerms(composed)).toEqual([composed, decomposed])
+    expect(extractMatchTerms(decomposed)).toEqual([decomposed, composed])
   })
 
   it('leaves the splitting of space-less and optionally vocalized scripts unchanged', () => {
@@ -167,5 +183,39 @@ describe('toFtsLikePattern', () => {
   it('defensively escapes % and the escape char itself even though tokens cannot contain them', () => {
     expect(toFtsLikePattern('a%b')).toBe('%a\\%b%')
     expect(toFtsLikePattern('a\\b')).toBe('%a\\\\b%')
+  })
+})
+
+describe('ftsTermSpellings', () => {
+  it('varies vowel signs and single letters independently', () => {
+    const word = '\u09AC\u09DC\u09CB' // বড়ো
+    const spellings = ftsTermSpellings(word)
+    expect(spellings).toHaveLength(4)
+    expect(spellings).toContain('\u09AC\u09DC\u09C7\u09BE')
+    expect(new Set(spellings.map((spelling) => spelling.normalize('NFC'))).size).toBe(1)
+  })
+
+  it('covers the single letters NFC takes apart', () => {
+    const single = '\u092C\u095C\u093E' // बड़ा
+    const parts = '\u092C\u0921\u093C\u093E'
+    expect(ftsTermSpellings(single)).toEqual([single, parts])
+    expect(ftsTermSpellings(parts)).toEqual([parts, single])
+  })
+
+  it('leaves words of other scripts as typed', () => {
+    for (const word of ['café', 'cafe\u0301', '한국어'.normalize('NFD'), 'データ', '报销']) {
+      expect(ftsTermSpellings(word)).toEqual([word])
+    }
+  })
+
+  it('treats a word as short when any spelling is too short for the index', () => {
+    const composed = '\u0995\u09CB' // কো: 2 code points, 3 when decomposed
+    const decomposed = '\u0995\u09C7\u09BE'
+    for (const word of [composed, decomposed]) {
+      expect(needsLikeFallback(word)).toBe(true)
+      expect(extractMatchTerms(word)).toEqual([])
+      expect(extractShortTerms(word)).toEqual([word])
+      expect(toFtsLikePatterns(word).sort()).toEqual([`%${composed}%`, `%${decomposed}%`].sort())
+    }
   })
 })
