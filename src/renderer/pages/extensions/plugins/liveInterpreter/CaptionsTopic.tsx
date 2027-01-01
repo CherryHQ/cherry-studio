@@ -107,7 +107,7 @@ export function CaptionsTopic() {
             onPreview={setDraft}
             onPlace={(change) => void save(change)}
           />
-          <div className="mt-3 flex items-center justify-between gap-3">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <p aria-live="polite" className="text-xs text-muted-foreground">
               {placeName}
             </p>

@@ -60,7 +60,7 @@ export function LanguagesPanel({ setup: { engine }, session: { pair, active, cha
 
   return (
     <section aria-labelledby={titleId} className={PANEL}>
-      <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
+      <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h2 id={titleId} className="text-sm font-medium">
           {t('interpretation.settings.languages')}
         </h2>
