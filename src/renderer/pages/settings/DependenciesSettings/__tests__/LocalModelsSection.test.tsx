@@ -2207,6 +2207,19 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.download', expect.anything())
   })
 
+  it('does not offer the offline import on a chat model whose first download failed', async () => {
+    const chat = 'qwen3.5-4b-q4_k_m'
+    publishLocalModelStatus(chat, { status: 'error', percent: 0, errorCode: 'download_failed' })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list' ? { host: HOST, models: [listedChat(chat)] } : null
+    )
+    renderSection()
+    const card = await openModel(listedChat(chat).display.name)
+    expect(
+      within(card).queryByRole('button', { name: 'settings.dependencies.localModels.importRuntime' })
+    ).not.toBeInTheDocument()
+  })
+
   it('reports a failed import on the card', async () => {
     mockRoutes((route) => {
       if (route === 'file.select_folder') return '/offline/runtime'

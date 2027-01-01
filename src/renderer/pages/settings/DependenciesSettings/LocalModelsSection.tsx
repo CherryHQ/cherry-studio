@@ -556,7 +556,15 @@ const ModelRow = memo(function ModelRow({
     )
     // A model whose runtime is missing, damaged or still downloading is exactly the case the offline
     // import exists for, so the action has to stay reachable beside the notice's own action.
-    if (!ready && notice !== 'importFailed' && notice !== 'modelUnavailable' && notice !== 'insufficientDisk') {
+    // Chat bundles have no install record before their first download completes, so an offline import
+    // cannot succeed for them; keep the action to the bundles it can actually repair.
+    if (
+      !ready &&
+      !isChat &&
+      notice !== 'importFailed' &&
+      notice !== 'modelUnavailable' &&
+      notice !== 'insufficientDisk'
+    ) {
       action = (
         <div className="flex items-center gap-1.5">
           {action}
