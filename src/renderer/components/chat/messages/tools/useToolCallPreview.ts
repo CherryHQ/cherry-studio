@@ -35,7 +35,11 @@ export function useToolOutputReference(response: unknown, toolCallId?: string): 
 export function useToolCallPreview(view: ToolCallView, enabled = true) {
   const rawOutput = getToolCallRawOutput(view)
   const deferredOutput = useToolOutputReference(rawOutput, view.identity.toolCallId)
-  const { output, generation } = useToolResult(enabled ? deferredOutput?.$deferredToolResult : undefined, 'preview')
+  const { output, state, generation } = useToolResult(
+    enabled ? deferredOutput?.$deferredToolResult : undefined,
+    'preview'
+  )
+  const previewTruncated = state.status === 'ready' && state.purpose === 'preview' && state.truncated
 
   const previewView = useMemo(() => {
     if (!enabled || !deferredOutput) return view
@@ -85,5 +89,5 @@ export function useToolCallPreview(view: ToolCallView, enabled = true) {
     return { ...view, execution: nextExecution }
   }, [deferredOutput, enabled, output, view])
 
-  return { view: previewView, deferredOutput, generation }
+  return { view: previewView, deferredOutput, previewTruncated, generation }
 }

@@ -254,4 +254,67 @@ describe('mcpResultMedia', () => {
     expect(isMcpMediaResultPart(svgRead)).toBe(false)
     expect(isInlineResultToolPart(svgRead)).toBe(false)
   })
+
+  it('extracts projected cherry-media tool-result blob URLs and drops inline base64 payloads when preview is truncated', () => {
+    const projectedOutput = {
+      content: [
+        { type: 'text', text: 'Truncated text excerpt...' },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/t/m/c/blob/0',
+          name: 'audio',
+          mimeType: 'audio/wav',
+          annotations: { audience: ['user'] }
+        },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/t/m/c/blob/1',
+          name: 'demo.mp4',
+          mimeType: 'video/mp4'
+        },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/t/m/c/blob/2',
+          name: 'report.pdf',
+          mimeType: 'application/pdf'
+        },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/t/m/c/0',
+          name: 'image',
+          mimeType: 'image/svg+xml'
+        },
+        // Unprojected inline base64 payloads must be rejected when truncated: true so corrupted bytes never render.
+        { type: 'audio', data: 'TRUNCATED_WAV', mimeType: 'audio/wav' },
+        {
+          type: 'resource',
+          resource: { uri: 'file:///tmp/cut.pdf', mimeType: 'application/pdf', blob: 'TRUNCATED_PDF' }
+        }
+      ]
+    }
+
+    const extracted = extractMcpResultMedia(projectedOutput, { truncated: true })
+    expect(extracted.audios).toEqual([
+      { url: 'cherry-media://tool-result/t/m/c/blob/0', mimeType: 'audio/wav', audience: 'user' }
+    ])
+    expect(extracted.videos).toEqual([
+      { url: 'cherry-media://tool-result/t/m/c/blob/1', mimeType: 'video/mp4', name: 'demo.mp4', audience: 'default' }
+    ])
+    expect(extracted.resources).toEqual([
+      {
+        uri: 'cherry-media://tool-result/t/m/c/blob/2',
+        url: 'cherry-media://tool-result/t/m/c/blob/2',
+        mimeType: 'application/pdf',
+        filename: 'report.pdf',
+        audience: 'default'
+      },
+      {
+        uri: 'cherry-media://tool-result/t/m/c/0',
+        url: 'cherry-media://tool-result/t/m/c/0',
+        mimeType: 'image/svg+xml',
+        filename: 'resource.svg',
+        audience: 'default'
+      }
+    ])
+  })
 })

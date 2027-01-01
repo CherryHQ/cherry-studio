@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { readToolResultImage } from '@main/ai/messages/toolResultImageResources'
+import { readToolResultBlob, readToolResultImage } from '@main/ai/messages/toolResultImageResources'
 import type * as ToolResultImageResources from '@main/ai/messages/toolResultImageResources'
 import { BaseService } from '@main/core/lifecycle'
 
@@ -24,7 +24,8 @@ vi.mock('electron', () => ({
 
 vi.mock('@main/ai/messages/toolResultImageResources', async (importOriginal) => ({
   ...(await importOriginal<typeof ToolResultImageResources>()),
-  readToolResultImage: vi.fn()
+  readToolResultImage: vi.fn(),
+  readToolResultBlob: vi.fn()
 }))
 
 import { MediaProtocolService } from '../MediaProtocolService'
@@ -84,6 +85,24 @@ describe('MediaProtocolService', () => {
     vi.mocked(readToolResultImage).mockResolvedValue(undefined)
     expect((await handler(new Request(uri))).status).toBe(404)
     expect((await handler(new Request('cherry-media://tool-result/topic/message/call/-1'))).status).toBe(400)
+  })
+
+  it('serves tool-result audio blobs with byte ranges and downgrades script-capable MIME types to octet-stream', async () => {
+    const audioUri = 'cherry-media://tool-result/topic%3A1/message%2F1/call/blob/0'
+    vi.mocked(readToolResultBlob).mockResolvedValue({ data: Buffer.from([10, 11, 12, 13, 14]), mimeType: 'audio/wav' })
+    const ranged = await handler(new Request(audioUri, { headers: { Range: 'bytes=1-3' } }))
+    expect(ranged.status).toBe(206)
+    expect(ranged.headers.get('Content-Type')).toBe('audio/wav')
+    expect(ranged.headers.get('Accept-Ranges')).toBe('bytes')
+    expect(ranged.headers.get('Content-Range')).toBe('bytes 1-3/5')
+    expect([...new Uint8Array(await ranged.arrayBuffer())]).toEqual([11, 12, 13])
+
+    const svgUri = 'cherry-media://tool-result/topic%3A1/message%2F1/call/blob/1'
+    vi.mocked(readToolResultBlob).mockResolvedValue({ data: Buffer.from('<svg/>'), mimeType: 'image/svg+xml' })
+    const svgResp = await handler(new Request(svgUri))
+    expect(svgResp.status).toBe(200)
+    expect(svgResp.headers.get('Content-Type')).toBe('application/octet-stream')
+    expect(svgResp.headers.get('X-Content-Type-Options')).toBe('nosniff')
   })
 
   it('denies tool image reads from untrusted or missing renderer provenance', () => {

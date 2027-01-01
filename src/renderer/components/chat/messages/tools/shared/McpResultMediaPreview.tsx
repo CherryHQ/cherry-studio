@@ -53,9 +53,9 @@ export function McpResultMediaPreview({ media, className }: { media: ExtractedMc
       ))}
 
       {media.audios.map((audio, index) => (
-        <div key={`${index}:${audio.mimeType}`} className="min-w-0">
+        <div key={`${index}:${audio.url ?? audio.mimeType}`} className="min-w-0">
           <Suspense fallback={null}>
-            <LazyToolAudioBlock data={audio.data} mimeType={audio.mimeType} />
+            <LazyToolAudioBlock data={audio.data} url={audio.url} mimeType={audio.mimeType} />
           </Suspense>
         </div>
       ))}
@@ -84,6 +84,12 @@ export function McpResultMediaPreview({ media, className }: { media: ExtractedMc
       {media.resources.map((resource, index) => {
         const filePath = tryFileUrlToPath(resource.uri)
         const label = resource.filename ?? resource.uri
+        const downloadHref =
+          resource.url !== undefined
+            ? resource.url
+            : resource.blob !== undefined
+              ? `data:application/octet-stream;base64,${resource.blob}`
+              : undefined
         return (
           <div
             key={`${index}:${resource.uri}`}
@@ -99,11 +105,11 @@ export function McpResultMediaPreview({ media, className }: { media: ExtractedMc
                 )}
                 {resource.mimeType ? <span className="text-xs text-muted-foreground">{resource.mimeType}</span> : null}
               </div>
-              {resource.blob !== undefined ? (
+              {downloadHref !== undefined ? (
                 <a
                   className="shrink-0 text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
                   download={resource.filename ?? 'resource'}
-                  href={`data:application/octet-stream;base64,${resource.blob}`}>
+                  href={downloadHref}>
                   {t('common.download')}
                 </a>
               ) : null}

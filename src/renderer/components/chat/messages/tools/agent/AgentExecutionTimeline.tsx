@@ -43,7 +43,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     shouldPreviewDeferredReadImage(originalView) ||
     shouldPreviewDeferredToolMedia(originalView)
 
-  const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
+  const { view, deferredOutput, previewTruncated } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view
   const preview = getToolCallRawOutput(view)
   // The bounded text preview may drop entire pages. The citation skeleton retains their identities.
@@ -131,6 +131,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
         toolName={webFetch ? AgentToolsType.WebFetch : identity.displayName}
         input={effectiveInput}
         output={rawOutput as ToolOutput | undefined}
+        outputTruncated={previewTruncated}
         canonicalTool={canonical}
         isStreaming={isLoading}
         status={effectiveStatus}

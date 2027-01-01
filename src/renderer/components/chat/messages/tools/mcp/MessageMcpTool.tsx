@@ -160,7 +160,10 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
 }
 
 const MessageMcpTool: FC<Props> = ({ view: originalView, responseText }) => {
-  const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreviewDeferredToolMedia(originalView))
+  const { view, deferredOutput, previewTruncated } = useToolCallPreview(
+    originalView,
+    shouldPreviewDeferredToolMedia(originalView)
+  )
   const rawOutput = getToolCallRawOutput(view)
   const [copiedMap, setCopiedMap] = useState<Record<string, boolean>>({})
   const { t } = useTranslation()
@@ -214,8 +217,8 @@ const MessageMcpTool: FC<Props> = ({ view: originalView, responseText }) => {
     [isDone, isError, rawOutput]
   )
   const inlineMedia = useMemo(
-    () => (isDone ? extractMcpResultMedia(rawOutput, { hasError: isError }) : undefined),
-    [isDone, isError, rawOutput]
+    () => (isDone ? extractMcpResultMedia(rawOutput, { hasError: isError, truncated: previewTruncated }) : undefined),
+    [isDone, isError, previewTruncated, rawOutput]
   )
   const promotedMedia = useMemo(
     () => (inlineMedia ? filterPromotedMcpResultMedia(inlineMedia) : undefined),
@@ -508,8 +511,9 @@ function DeferredMcpMedia({
   resultRef: DeferredToolResultRef
   promotedMediaShown?: boolean
 }) {
-  const { output } = useToolResult(resultRef, 'preview')
-  const media = useMemo(() => extractMcpResultMedia(output), [output])
+  const { output, state } = useToolResult(resultRef, 'preview')
+  const truncated = state.status === 'ready' && state.purpose === 'preview' && state.truncated
+  const media = useMemo(() => extractMcpResultMedia(output, { truncated }), [output, truncated])
   const visibleMedia = useMemo(
     () => (promotedMediaShown ? filterRemainingMcpResultMedia(media) : media),
     [media, promotedMediaShown]

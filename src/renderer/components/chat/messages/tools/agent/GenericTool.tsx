@@ -45,6 +45,7 @@ const PI_TOOL_CATEGORIES = new Map<string, GenericToolCall['category']>(
 type GenericToolProps = {
   tool: GenericToolCall
   output?: unknown
+  outputTruncated?: boolean
   toolCallId?: string
 }
 
@@ -415,7 +416,12 @@ function GenericToolHeader({
   )
 }
 
-export function presentGenericTool({ tool, output, toolCallId }: GenericToolProps): ResolvedAgentToolPresentation {
+export function presentGenericTool({
+  tool,
+  output,
+  outputTruncated,
+  toolCallId
+}: GenericToolProps): ResolvedAgentToolPresentation {
   const command = extractCommand(tool.args)
   const effectiveOutput = output ?? tool.output
   const labelText = getHeaderTitle(tool)
@@ -428,7 +434,7 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
   const blocks = tool.blocks ?? []
   const hasBlocks = blocks.length > 0
   const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
-  const media = !hasContentBlock ? extractMcpResultMedia(effectiveOutput) : undefined
+  const media = !hasContentBlock ? extractMcpResultMedia(effectiveOutput, { truncated: outputTruncated }) : undefined
   const hasAnyMedia = media !== undefined && hasMcpResultMedia(media)
   const promotedMedia = media ? filterPromotedMcpResultMedia(media) : undefined
   const bodyMedia = media ? filterRemainingMcpResultMedia(media) : undefined

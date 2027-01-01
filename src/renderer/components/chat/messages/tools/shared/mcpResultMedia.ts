@@ -39,7 +39,8 @@ export interface McpResultImageItem {
 }
 
 export interface McpResultAudioItem {
-  readonly data: string
+  readonly data?: string
+  readonly url?: string
   readonly mimeType: string
   readonly audience: McpMediaAudience
 }
@@ -54,6 +55,7 @@ export interface McpResultVideoItem {
 
 export interface McpResultResourceItem {
   readonly uri: string
+  readonly url?: string
   readonly mimeType?: string
   readonly text?: string
   readonly blob?: string
@@ -163,7 +165,10 @@ function isVideoLink(uri: string, mimeType?: string): boolean {
 }
 
 /** Extract images, audio, video, embedded resources, resource links, and clean text from any MCP tool result. */
-export function extractMcpResultMedia(output: unknown, options?: { hasError?: boolean }): ExtractedMcpResultMedia {
+export function extractMcpResultMedia(
+  output: unknown,
+  options?: { hasError?: boolean; truncated?: boolean }
+): ExtractedMcpResultMedia {
   if (
     options?.hasError ||
     output == null ||
@@ -174,6 +179,7 @@ export function extractMcpResultMedia(output: unknown, options?: { hasError?: bo
   ) {
     return EMPTY_MEDIA
   }
+  const allowInlineBase64 = options?.truncated !== true
 
   let items: unknown[] | undefined
   if (Array.isArray(output)) {
@@ -203,6 +209,7 @@ export function extractMcpResultMedia(output: unknown, options?: { hasError?: bo
     }
 
     if (item.type === 'image') {
+      if (!allowInlineBase64) continue
       let data: string | undefined
       let rawMime: unknown
       if (typeof item.data === 'string') {
@@ -230,6 +237,7 @@ export function extractMcpResultMedia(output: unknown, options?: { hasError?: bo
     }
 
     if (item.type === 'audio' && typeof item.data === 'string') {
+      if (!allowInlineBase64) continue
       const data = item.data.trim()
       const mimeType = normalizeMimeType(item.mimeType)
       if (data && mimeType) {
@@ -245,6 +253,7 @@ export function extractMcpResultMedia(output: unknown, options?: { hasError?: bo
       const filename = filenameFromUri(uri, mimeType)
       const audience = extractBlockAudience(item, res)
       if (typeof res.blob === 'string' && res.blob.trim()) {
+        if (!allowInlineBase64) continue
         const blob = res.blob.trim()
         const safeImageMime = normalizeSafeImageMimeType(mimeType)
         if (safeImageMime) {
@@ -264,11 +273,21 @@ export function extractMcpResultMedia(output: unknown, options?: { hasError?: bo
       const mimeType = normalizeMimeType(item.mimeType)
       const safeImageMime = normalizeSafeImageMimeType(mimeType)
       const audience = extractBlockAudience(item)
-      if (item.uri.startsWith(TOOL_RESULT_MEDIA_PREFIX) && safeImageMime) {
-        images.push({ src: item.uri, audience })
+      const label = typeof item.title === 'string' && item.title.trim() ? item.title : item.name
+      if (item.uri.startsWith(TOOL_RESULT_MEDIA_PREFIX)) {
+        if (safeImageMime) {
+          images.push({ src: item.uri, audience })
+        } else if (mimeType?.startsWith('audio/')) {
+          audios.push({ url: item.uri, mimeType, audience })
+        } else if (mimeType?.startsWith('video/')) {
+          videos.push({ url: item.uri, mimeType, name: label, audience })
+        } else {
+          const subtype = mimeType?.split('/')[1]?.split('+')[0]
+          const filename = label && label !== 'image' ? label : subtype ? `resource.${subtype}` : 'resource'
+          resources.push({ uri: item.uri, url: item.uri, mimeType, filename, audience })
+        }
         continue
       }
-      const label = typeof item.title === 'string' && item.title.trim() ? item.title : item.name
       if (isVideoLink(item.uri, mimeType)) {
         const filePath = tryFileUrlToPath(item.uri)
         if (filePath) {

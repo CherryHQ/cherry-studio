@@ -172,16 +172,18 @@ function CodemodeBody({
 export function CodemodeTool({
   input,
   output,
-  hasError
+  hasError,
+  outputTruncated
 }: {
   input?: unknown
   output?: unknown
   hasError?: boolean
+  outputTruncated?: boolean
 }): ResolvedAgentToolPresentation {
   const args = isPlainRecord(input) ? input : undefined
   const code = typeof args?.code === 'string' ? args.code : ''
   const description = nonEmptyString(args?.description)
-  const media = extractMcpResultMedia(output, { hasError })
+  const media = extractMcpResultMedia(output, { hasError, truncated: outputTruncated })
   const promotedMedia = filterPromotedMcpResultMedia(media)
   const bodyMedia = filterRemainingMcpResultMedia(media)
   const parsed = parseCodemodeOutput(output, media)

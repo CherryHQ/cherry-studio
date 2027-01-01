@@ -102,7 +102,13 @@ function CanonicalFallbackLabel({ label }: { label: string }) {
 /** Pure canonical tool presentation lookup (must not invoke React hooks). */
 export function resolveCanonicalToolPresentation(
   canonical: CanonicalToolCall,
-  options: { output?: unknown; hasError?: boolean; toolCallId?: string; status?: ToolStatus } = {}
+  options: {
+    output?: unknown
+    hasError?: boolean
+    outputTruncated?: boolean
+    toolCallId?: string
+    status?: ToolStatus
+  } = {}
 ): ResolvedAgentToolPresentation {
   const effectiveOutput = options.output ?? canonical.output
   switch (canonical.kind) {
@@ -310,18 +316,29 @@ export function resolveCanonicalToolPresentation(
       return presentGenericTool({
         tool: canonical,
         output: effectiveOutput,
+        outputTruncated: options.outputTruncated,
         toolCallId: options.toolCallId
       })
     case 'custom':
       if (canonical.customType === 'pi:codemode') {
-        return CodemodeTool({ input: canonical.payload, output: effectiveOutput, hasError: options.hasError })
+        return CodemodeTool({
+          input: canonical.payload,
+          output: effectiveOutput,
+          hasError: options.hasError,
+          outputTruncated: options.outputTruncated
+        })
       }
       if (canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.META) {
         const payload = canonical.payload
         if (isPlainRecord(payload)) {
           const metaToolName = typeof payload.toolName === 'string' ? payload.toolName : undefined
           if (isCodemodeToolName(metaToolName)) {
-            return CodemodeTool({ input: payload.input, output: effectiveOutput, hasError: options.hasError })
+            return CodemodeTool({
+              input: payload.input,
+              output: effectiveOutput,
+              hasError: options.hasError,
+              outputTruncated: options.outputTruncated
+            })
           }
         }
       }
@@ -344,6 +361,7 @@ export function resolveCanonicalToolPresentation(
       return presentGenericTool({
         tool: canonical.fallback,
         output: effectiveOutput,
+        outputTruncated: options.outputTruncated,
         toolCallId: options.toolCallId
       })
   }

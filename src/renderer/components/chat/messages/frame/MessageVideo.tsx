@@ -62,7 +62,7 @@ const MessageVideo: FC<Props> = ({ url, filePath, videoPath, startTime }) => {
       return renderLocalVideo()
     }
 
-    if (url && isHttpUrl(url)) {
+    if (url && (isHttpUrl(url) || url.startsWith('cherry-media://'))) {
       return (
         <ReactPlayer
           style={{

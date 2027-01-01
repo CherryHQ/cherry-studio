@@ -607,8 +607,10 @@ describe('deferred plan outcomes', () => {
           mimeType: 'image/png'
         },
         {
-          type: 'resource',
-          resource: { uri: 'memory://report.pdf', mimeType: 'application/pdf', text: '' }
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/blob/0`,
+          name: 'report.pdf',
+          mimeType: 'application/pdf'
         }
       ],
       structuredContent: structuredSentinel

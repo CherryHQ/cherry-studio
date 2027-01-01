@@ -31,10 +31,11 @@ interface Props {
 }
 
 const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
-  const { view: preview, deferredOutput } = useToolCallPreview(
-    originalView,
-    shouldPreviewDeferredToolMedia(originalView)
-  )
+  const {
+    view: preview,
+    deferredOutput,
+    previewTruncated
+  } = useToolCallPreview(originalView, shouldPreviewDeferredToolMedia(originalView))
   const { id, execution } = preview
   const previewOutput = getToolCallRawOutput(preview)
   const compactPreview = use(CompactLivePreviewContext)
@@ -50,7 +51,10 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
   const isDone = execution.phase === 'done'
   const isError = execution.phase === 'error'
   const hasError = isToolCallError(preview)
-  const media = useMemo(() => extractMcpResultMedia(previewOutput, { hasError }), [previewOutput, hasError])
+  const media = useMemo(
+    () => extractMcpResultMedia(previewOutput, { hasError, truncated: previewTruncated }),
+    [previewOutput, hasError, previewTruncated]
+  )
   const promotedMedia = useMemo(() => filterPromotedMcpResultMedia(media), [media])
   const bodyMedia = useMemo(() => filterRemainingMcpResultMedia(media), [media])
   const showPromotedMedia = !compactPreview && hasMcpResultMedia(promotedMedia)

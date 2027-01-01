@@ -166,6 +166,7 @@ type AgentToolCallCardProps = {
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
+  outputTruncated?: boolean
   canonicalTool?: CanonicalToolCall
   isStreaming?: boolean
   status?: ToolStatus
@@ -183,6 +184,7 @@ export function AgentToolCallCard({
   toolName,
   input,
   output: rawOutput,
+  outputTruncated = false,
   canonicalTool,
   isStreaming = false,
   status,
@@ -265,11 +267,12 @@ export function AgentToolCallCard({
                 ? resolveCanonicalToolPresentation(canonicalTool, {
                     output,
                     hasError,
+                    outputTruncated,
                     toolCallId,
                     status: displayStatus ?? status
                   })
                 : isCodemodeToolName(toolName)
-                  ? CodemodeTool({ input, output, hasError })
+                  ? CodemodeTool({ input, output, hasError, outputTruncated })
                   : isValidAgentToolsType(toolName)
                     ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
                     : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })

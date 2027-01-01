@@ -65,7 +65,9 @@ function useDeferredFilmstripMedia(refs: readonly DeferredToolResultRef[], showA
     for (const ref of activeRefs) {
       const state = snapshots[deferredRefKey(ref)]
       if (!state || state.status !== 'ready' || state.purpose === 'text-range') continue
-      const media = filterFilmstripMcpResultMedia(extractMcpResultMedia(state.output))
+      const media = filterFilmstripMcpResultMedia(
+        extractMcpResultMedia(state.output, { truncated: state.purpose === 'preview' && state.truncated })
+      )
       for (const img of media.images) images.push(img.src)
       audios.push(...media.audios)
       videos.push(...media.videos)
@@ -189,9 +191,9 @@ export const ProcessGroupMediaStrip = React.memo(function ProcessGroupMediaStrip
             </button>
           ) : null}
           {visibleAudios.map((audio, index) => (
-            <div key={`${index}:${audio.mimeType}`} className="min-w-0">
+            <div key={`${index}:${audio.url ?? audio.mimeType}`} className="min-w-0">
               <Suspense fallback={null}>
-                <LazyToolAudioBlock data={audio.data} mimeType={audio.mimeType} />
+                <LazyToolAudioBlock data={audio.data} url={audio.url} mimeType={audio.mimeType} />
               </Suspense>
             </div>
           ))}

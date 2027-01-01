@@ -11,6 +11,58 @@ import { CHERRY_MEDIA_SCHEME, MEDIA_KINDS, type MediaEntry, type MediaKind } fro
 
 const logger = loggerService.withContext('MediaProtocolService')
 
+const UNSAFE_INLINE_TOOL_MIME_TYPES = new Set([
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript'
+])
+
+function buildBinaryResponse(
+  request: Request,
+  rawData: Buffer,
+  rawMimeType: string,
+  options: { readonly enableRange: boolean; readonly sanitizeScriptMime?: boolean }
+): Response {
+  const normalizedMime = rawMimeType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  const isUnsafe = options.sanitizeScriptMime && UNSAFE_INLINE_TOOL_MIME_TYPES.has(normalizedMime)
+  const headers = new Headers({
+    'Content-Type': isUnsafe ? 'application/octet-stream' : rawMimeType,
+    'Content-Length': String(rawData.length),
+    'Cache-Control': 'no-store'
+  })
+  if (isUnsafe) {
+    headers.set('X-Content-Type-Options', 'nosniff')
+  }
+  let data = rawData
+  let status = 200
+  if (options.enableRange) {
+    headers.set('Accept-Ranges', 'bytes')
+    const range = request.headers.get('Range')
+    if (range && request.method === 'GET') {
+      const ranges = parseRange(data.length, range, { combine: true })
+      if (ranges === -1) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${data.length}`,
+            'Cache-Control': 'no-store'
+          }
+        })
+      }
+      if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
+        const { start, end } = ranges[0]
+        headers.set('Content-Range', `bytes ${start}-${end}/${data.length}`)
+        data = data.subarray(start, end + 1)
+        headers.set('Content-Length', String(data.length))
+        status = 206
+      }
+    }
+  }
+  return new Response(request.method === 'HEAD' ? null : new Uint8Array(data), { status, headers })
+}
+
 /**
  * Serves in-memory binary media to renderer processes over `cherry-media://`.
  *
@@ -91,18 +143,25 @@ export class MediaProtocolService extends BaseService {
     const url = new URL(request.url)
     const kind = url.hostname
     if (kind === 'tool-result') {
-      const { parseToolResultImageUrl, readToolResultImage } =
+      const { parseToolResultBlobUrl, parseToolResultImageUrl, readToolResultBlob, readToolResultImage } =
         await import('@main/ai/messages/toolResultImageResources')
-      const identity = parseToolResultImageUrl(url)
-      if (!identity) return new Response('Invalid tool result image', { status: 400 })
-      const image = await readToolResultImage(identity, identity.imageIndex)
-      if (!image) return new Response('Not found', { status: 404 })
-      return new Response(request.method === 'HEAD' ? null : new Uint8Array(image.data), {
-        headers: {
-          'Content-Type': image.mimeType,
-          'Content-Length': String(image.data.length),
-          'Cache-Control': 'no-store'
-        }
+      const imageIdentity = parseToolResultImageUrl(url)
+      if (imageIdentity) {
+        const image = await readToolResultImage(imageIdentity, imageIdentity.imageIndex)
+        if (!image) return new Response('Not found', { status: 404 })
+        return buildBinaryResponse(request, image.data, image.mimeType, {
+          enableRange: false,
+          sanitizeScriptMime: true
+        })
+      }
+      const blobIdentity = parseToolResultBlobUrl(url)
+      if (!blobIdentity) return new Response('Invalid tool result media', { status: 400 })
+      const blob = await readToolResultBlob(blobIdentity, blobIdentity.blobIndex)
+      if (!blob) return new Response('Not found', { status: 404 })
+      const enableRange = blob.mimeType.startsWith('audio/') || blob.mimeType.startsWith('video/')
+      return buildBinaryResponse(request, blob.data, blob.mimeType, {
+        enableRange,
+        sanitizeScriptMime: true
       })
     }
 
@@ -121,36 +180,6 @@ export class MediaProtocolService extends BaseService {
       return new Response('Not found', { status: 404 })
     }
 
-    const headers = new Headers({
-      'Content-Type': entry.mimeType,
-      'Content-Length': String(entry.data.length),
-      'Cache-Control': 'no-store'
-    })
-    let data = entry.data
-    let status = 200
-    if (kind === 'audio') {
-      headers.set('Accept-Ranges', 'bytes')
-      const range = request.headers.get('Range')
-      if (range && request.method === 'GET') {
-        const ranges = parseRange(data.length, range, { combine: true })
-        if (ranges === -1) {
-          return new Response(null, {
-            status: 416,
-            headers: {
-              'Content-Range': `bytes */${data.length}`,
-              'Cache-Control': 'no-store'
-            }
-          })
-        }
-        if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
-          const { start, end } = ranges[0]
-          headers.set('Content-Range', `bytes ${start}-${end}/${data.length}`)
-          data = data.subarray(start, end + 1)
-          headers.set('Content-Length', String(data.length))
-          status = 206
-        }
-      }
-    }
-    return new Response(request.method === 'HEAD' ? null : new Uint8Array(data), { status, headers })
+    return buildBinaryResponse(request, entry.data, entry.mimeType, { enableRange: kind === 'audio' })
   }
 }
