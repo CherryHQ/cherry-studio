@@ -65,7 +65,7 @@ import {
 } from './compaction'
 import { splitCompressionWindow } from './compressionWindow'
 import type { MainContinueConversationRequest, MainDispatchRequest, MainSteerContinuationRequest } from './dispatch'
-import { omitEmptyPausedTurns } from './emptyPausedTurns'
+import { omitEmptyPausedTurns, trimStoppedTail } from './emptyPausedTurns'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from './modelResolution'
 
 const logger = loggerService.withContext('PersistentChatContextProvider')
@@ -1016,9 +1016,9 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       ? splitCompressionWindow(boundedPath, contextSettings.maxMessages, contextSettings.compressWindow)
       : null
     const compressionWindow = compressionSplit && {
-      window: omitEmptyPausedTurns(compressionSplit.window).map((m) => this.toRow(m)),
-      middle: omitEmptyPausedTurns(compressionSplit.middle).map((m) => this.toRow(m)),
-      recent: omitEmptyPausedTurns(compressionSplit.recent).map((m) => this.toRow(m))
+      window: trimStoppedTail(compressionSplit.window).map((m) => this.toRow(m)),
+      middle: trimStoppedTail(compressionSplit.middle).map((m) => this.toRow(m)),
+      recent: trimStoppedTail(compressionSplit.recent).map((m) => this.toRow(m))
     }
     if (compressionWindow) {
       const fallback = () => ({
