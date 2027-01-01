@@ -243,7 +243,14 @@ export const EndpointConfigOverrideSchema = z.object({
   /** User-owned base URL override for this endpoint type's API */
   baseUrl: z.string().optional(),
   /** User-owned dialect overrides — the only way a custom provider states its deviations */
-  dialect: EndpointDialectSchema.optional()
+  dialect: EndpointDialectSchema.optional(),
+  /**
+   * Durable opaque revision of this endpoint configuration, rotated whenever the effective base
+   * URL changes - including an edit that only touches a redacted query credential or userinfo -
+   * and kept across unrelated edits. Never derived from the URL or its secrets: model-check
+   * evidence compares it to decide whether a past result still describes the current endpoint.
+   */
+  revision: z.string().optional()
 })
 
 export type EndpointConfigOverride = z.infer<typeof EndpointConfigOverrideSchema>
