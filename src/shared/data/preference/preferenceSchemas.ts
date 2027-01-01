@@ -572,6 +572,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.minutes.model_id': string | null
     // target-key-definitions/complex/complex
+    'feature.interpretation.minutes.options': PreferenceTypes.InterpretationMinutesOptions
+    // target-key-definitions/complex/complex
     'feature.interpretation.speakers.enabled': boolean
     // target-key-definitions/complex/complex
     'feature.interpretation.spoken.catch_up': boolean
@@ -1179,6 +1181,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.minutes.auto': false,
     'feature.interpretation.minutes.confirmed_receivers': [],
     'feature.interpretation.minutes.model_id': null,
+    'feature.interpretation.minutes.options': { template: 'general', without: [], language: null, request: '' },
     'feature.interpretation.speakers.enabled': false,
     'feature.interpretation.spoken.catch_up': true,
     'feature.interpretation.spoken.device_id': null,
@@ -1372,7 +1375,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 435
+ * - 总配置项: 436
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

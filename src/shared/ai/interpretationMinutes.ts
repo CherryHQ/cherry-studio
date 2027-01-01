@@ -13,8 +13,12 @@ export const MINUTES_TEMPLATE_SECTIONS = {
 } as const satisfies Record<string, readonly MinutesSection[]>
 export type MinutesTemplate = keyof typeof MINUTES_TEMPLATE_SECTIONS
 
-/** In characters. */
+/** In characters, for the person's own request and for each change. */
 export const MINUTES_REQUEST_MAX_LENGTH = 400
+/** Later ones take the place of the oldest. */
+export const MINUTES_CHANGES_MAX = 10
+/** Shorter meetings are quicker to read than their minutes, so those are written only if the person insists. */
+export const MINUTES_MIN_SENTENCES = 4
 
 export interface MinutesOptions {
   readonly template: MinutesTemplate
@@ -24,6 +28,8 @@ export interface MinutesOptions {
   readonly language: string | null
   /** The person's own request. Only the template `custom` uses it. */
   readonly request?: string
+  /** What the person wanted to be different from the minutes before, in their own words and one after another. */
+  readonly changes?: readonly string[]
 }
 
 /** What minutes need of a session that has ended. */
@@ -115,8 +121,18 @@ export interface MinutesVersion {
   readonly minutes: InterpretationMinutes
   readonly options: MinutesOptions
   readonly writer: Pick<MinutesReceiver, 'modelName' | 'serviceName' | 'place'>
+  /** In milliseconds since the epoch. Tells the versions of a session apart. */
   readonly writtenAt: number
+  /** Somebody changed them by hand since. */
+  readonly edited?: true
 }
+
+/** A change by hand to one point. Null empties a field. */
+export type MinutesPointEdit =
+  | { readonly text: MinutesText }
+  | { readonly owner: MinutesText | null }
+  | { readonly due: string | null }
+  | { readonly deleted: true }
 
 /** The minutes of one session. */
 export interface SessionMinutes {
@@ -125,10 +141,19 @@ export interface SessionMinutes {
   readonly previous?: MinutesVersion
 }
 
-/** Why a run did not begin. Nothing was sent. */
+/** As windows get them. */
+export interface KeptMinutes extends SessionMinutes {
+  /** False while they are only in memory, where they end with the text of their session. */
+  readonly stored: boolean
+}
+
+/** Why something was not done. Nothing was sent. */
 export type MinutesRefusalReason =
   | 'busy'
   | 'invalid_request'
+  | 'minutes_not_found'
+  | 'minutes_replaced'
+  | 'minutes_unreadable'
   | 'model_cannot_chat'
   | 'model_disabled'
   | 'model_required'

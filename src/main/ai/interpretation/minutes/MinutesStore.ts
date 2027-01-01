@@ -1,26 +1,19 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
 import { atomicWriteFile } from '@main/utils/file'
-import type { MinutesVersion, SessionMinutes } from '@shared/ai/interpretationMinutes'
+import type { KeptMinutes, MinutesVersion, SessionMinutes } from '@shared/ai/interpretationMinutes'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { readMinutesFile, writeMinutesFile } from './minutesFile'
+import { MinutesRefusedError } from './MinutesRefusedError'
 
 const logger = loggerService.withContext('InterpretationMinutesStore')
 
 const FILE_NAME = 'minutes.json'
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
-
-/** The file is there, and nobody can tell what it says. */
-export class UnreadableMinutesError extends Error {
-  constructor() {
-    super('Interpretation minutes are unreadable')
-    this.name = 'UnreadableMinutesError'
-  }
-}
 
 /**
  * Keeps minutes beside the transcript that they were made from. Without the folder of a transcript they stay in
@@ -33,8 +26,8 @@ export class MinutesStore {
 
   constructor(private readonly directoryOf: (sessionId: string) => AbsoluteFilePath) {}
 
-  /** Rejects with an `UnreadableMinutesError`. */
-  read(sessionId: string): Promise<(SessionMinutes & { readonly stored: boolean }) | undefined> {
+  /** Undefined if there are none. Rejects with `minutes_unreadable`. */
+  read(sessionId: string): Promise<KeptMinutes | undefined> {
     return this.enqueue(async () => {
       const minutes = await this.load(sessionId)
       return minutes && { ...minutes, stored: !this.inMemory.has(sessionId) }
@@ -46,6 +39,22 @@ export class MinutesStore {
     return this.enqueue(async () => {
       const before = await this.load(sessionId).catch(() => undefined)
       await this.save(sessionId, { current, ...(before && { previous: before.current }) })
+    })
+  }
+
+  /** Rejects if there is nothing to change, or if `change` does. */
+  change(sessionId: string, change: (minutes: SessionMinutes) => SessionMinutes): Promise<void> {
+    return this.enqueue(async () => {
+      const minutes = await this.load(sessionId)
+      if (!minutes) throw new MinutesRefusedError('minutes_not_found')
+      await this.save(sessionId, change(minutes))
+    })
+  }
+
+  delete(sessionId: string): Promise<void> {
+    return this.enqueue(async () => {
+      this.inMemory.delete(sessionId)
+      await rm(this.fileOf(sessionId), { force: true })
     })
   }
 
@@ -74,7 +83,7 @@ export class MinutesStore {
       if (isMissing(error)) return undefined
       // Without the message, which can quote the minutes.
       logger.warn('Minutes are unreadable', { sessionId, error: (error as Error).name })
-      throw new UnreadableMinutesError()
+      throw new MinutesRefusedError('minutes_unreadable')
     }
   }
 

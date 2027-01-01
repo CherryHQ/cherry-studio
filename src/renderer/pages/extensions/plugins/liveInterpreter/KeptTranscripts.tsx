@@ -130,6 +130,8 @@ export function KeptTranscript({ head, onClose, onDeleted }: OpenProps) {
       details={detailsOf(head)}
       sessionId={head.sessionId}
       startedAt={head.startedAt}
+      durationMs={head.durationMs}
+      recognizedHere={head.engine.kind === 'local'}
       text={transcript}
       empty={failed ? t('interpretation.settings.transcript.unreadable') : undefined}
       onDeleted={onDeleted}

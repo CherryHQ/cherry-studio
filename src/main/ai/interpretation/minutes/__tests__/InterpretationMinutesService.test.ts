@@ -18,7 +18,13 @@ import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { atomicWriteFile } from '@main/utils/file'
 import type * as FileUtils from '@main/utils/file'
-import type { MinutesErrorReason, MinutesOptions, MinutesRunState } from '@shared/ai/interpretationMinutes'
+import type {
+  InterpretationMinutes,
+  MinutesErrorReason,
+  MinutesOptions,
+  MinutesPointEdit,
+  MinutesRunState
+} from '@shared/ai/interpretationMinutes'
 import { ENDPOINT_TYPE, type UniqueModelId } from '@shared/data/types/model'
 
 import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin } from '../../__tests__/interpretationHarness'
@@ -94,6 +100,7 @@ describe('InterpretationMinutesService', () => {
   let service: InterpretationMinutesService
   let engine: ManualEngine
   let states: MinutesRunState[]
+  const broadcast = vi.fn()
   const requests: (ReadRequest & { url: string; model: string; raw: string })[] = []
 
   const prefer = MockMainPreferenceServiceUtils.setPreferenceValue
@@ -190,6 +197,7 @@ describe('InterpretationMinutesService', () => {
       VoiceSessionService: () => ({ reserveAudio: async () => ({ dispose: vi.fn() }) }),
       AiService: () => ai,
       InterpretationSessionService: () => sessions,
+      IpcApiService: () => ({ send: vi.fn(), broadcastToType: vi.fn(), broadcast }),
       InterpretationTranscriptService: () => transcripts
     })
     const listeners = new Set<(value: unknown) => void>()
@@ -741,6 +749,139 @@ describe('InterpretationMinutesService', () => {
     })
   })
 
+  describe('changing minutes', () => {
+    /** Minutes that are kept, with what the page would name. */
+    async function written() {
+      agreeToKeep('on')
+      const sessionId = await hold(sample)
+      await start(sessionId)
+      await ended()
+      const read = async () => (await service.readMinutes(sessionId))!
+      const { current } = await read()
+      const edit = (pointId: string, change: MinutesPointEdit, writtenAt = current.writtenAt) =>
+        service.editPoint(sessionId, writtenAt, pointId, change)
+      const tasks = async () => pointsOf((await read()).current.minutes, 'tasks')
+      return { sessionId, current, read, edit, tasks }
+    }
+
+    it('changes the text, the owner and the date of a task by hand, and keeps that on the disk', async () => {
+      const { sessionId, edit, read, tasks } = await written()
+      const before = await tasks()
+      const task = before.find(({ owner, due }) => owner && due)!
+      await edit(task.id, { text: ['Order the chairs, says ', { speakerId: 'voice-b' }] })
+      await edit(task.id, { owner: ['Kim'] })
+      await edit(task.id, { due: null })
+      const { due: _, ...rest } = task
+      const expected = { ...rest, text: ['Order the chairs, says ', { speakerId: 'voice-b' }], owner: ['Kim'] }
+      expect(await tasks()).toEqual(before.map((point) => (point.id === task.id ? expected : point)))
+      await edit(task.id, { owner: null })
+      expect((await tasks()).find(({ id }) => id === task.id)).not.toHaveProperty('owner')
+      await quit()
+      await launch()
+      expect((await service.readMinutes(sessionId))?.current).toMatchObject({ edited: true })
+      expect((await read()).stored).toBe(true)
+    })
+
+    it('deletes one point and leaves the names of the others', async () => {
+      const { edit, tasks } = await written()
+      const before = await tasks()
+      await edit(before[0].id, { deleted: true })
+      expect(await tasks()).toEqual(before.slice(1))
+      await expect(edit(before[0].id, { deleted: true })).rejects.toThrow(refusal('invalid_request'))
+    })
+
+    it('gives an owner or a date only to a task', async () => {
+      const { edit, current, read } = await written()
+      const [{ id }] = pointsOf(current.minutes, 'decisions')
+      await expect(edit(id, { owner: ['Kim'] })).rejects.toThrow(refusal('invalid_request'))
+      await expect(edit(id, { due: 'today' })).rejects.toThrow(refusal('invalid_request'))
+      expect((await read()).current).toEqual(current)
+    })
+
+    it('does not change another version than the one that the person sees', async () => {
+      const { sessionId, edit, current, tasks } = await written()
+      await start(sessionId)
+      await ended()
+      const before = await tasks()
+      await expect(edit(before[0].id, { deleted: true }, current.writtenAt - 1)).rejects.toThrow(
+        refusal('minutes_replaced')
+      )
+      expect(await tasks()).toEqual(before)
+    })
+
+    it('goes back to the minutes before with all changes by hand, and forward again', async () => {
+      const { sessionId, edit, current, read } = await written()
+      await edit(pointsOf(current.minutes, 'decisions')[0].id, { text: ['Mine'] })
+      const edited = (await read()).current
+      await expect(service.restorePrevious(sessionId)).rejects.toThrow(refusal('minutes_not_found'))
+      await start(sessionId)
+      await ended()
+      const { writtenAt } = (await read()).current
+      await edit(pointsOf(current.minutes, 'decisions')[0].id, { text: ['Mine again'] }, writtenAt)
+      const { current: second } = await read()
+      await service.restorePrevious(sessionId)
+      expect(await read()).toEqual({ stored: true, current: edited, previous: second })
+      await service.restorePrevious(sessionId)
+      expect(await read()).toEqual({ stored: true, current: second, previous: edited })
+    })
+
+    it('deletes both versions, and a run that would bring them back', async () => {
+      const { sessionId } = await written()
+      const aborted = vi.fn()
+      serve(sample, (_, signal) => new Promise<Response>(() => signal?.addEventListener('abort', aborted)))
+      await start(sessionId)
+      await vi.waitFor(() => expect(requests).toHaveLength(2))
+      await service.deleteMinutes(sessionId)
+      expect(aborted).toHaveBeenCalledOnce()
+      expect(service.getState()).toEqual({ phase: 'idle' })
+      expect(await service.readMinutes(sessionId)).toBeUndefined()
+      expect(filesOf(sessionId)).toEqual(['transcript.jsonl'])
+    })
+
+    it('sends the minutes with what should be different, also when it is tried again', async () => {
+      const { sessionId, read } = await written()
+      const changes = { ...options, changes: ['Shorter'] }
+      serve(sample, refuse(402, 'Insufficient balance'))
+      await start(sessionId, { options: changes })
+      await ended()
+      serve(sample)
+      service.retry({ receiverId: service.getReceiver().id })
+      await ended()
+      for (const { raw, earlier } of requests.slice(1)) {
+        expect(raw).toContain('Shorter')
+        expect(earlier.length).toBeGreaterThan(5)
+      }
+      expect(requests).toHaveLength(3)
+      expect((await read()).current.options).toEqual(changes)
+    })
+
+    it('refuses to change minutes that do not exist', async () => {
+      const sessionId = await hold(sample)
+      await expect(start(sessionId, { options: { ...options, changes: ['Shorter'] } })).rejects.toThrow(
+        refusal('minutes_not_found')
+      )
+      await expect(service.editPoint(sessionId, 1, 'tasks-1', { deleted: true })).rejects.toThrow(
+        refusal('minutes_not_found')
+      )
+      expect(transport).not.toHaveBeenCalled()
+    })
+
+    it('tells windows about every change, without any text', async () => {
+      const { sessionId, edit, current } = await written()
+      const [{ id }] = pointsOf(current.minutes, 'decisions')
+      const changes = [
+        () => edit(id, { text: ['Mine'] }),
+        () => service.deleteMinutes(sessionId),
+        () => transcripts.delete(sessionId)
+      ]
+      for (const change of changes) {
+        broadcast.mockClear()
+        await change()
+        await vi.waitFor(() => expect(broadcast).toHaveBeenCalledWith('ai.interpretation.minutes.changed', undefined))
+      }
+    })
+  })
+
   describe('a transcript that is not kept', () => {
     it('leaves nothing on the disk, and its minutes go with its text', async () => {
       const sessionId = await hold(sample)
@@ -751,6 +892,16 @@ describe('InterpretationMinutesService', () => {
       await hold(sample, { end: false })
       await vi.waitFor(async () => expect(await service.readMinutes(sessionId)).toBeUndefined())
       expect(existsSync(root)).toBe(false)
+    })
+
+    it('keeps its text when somebody deletes only the minutes', async () => {
+      const sessionId = await hold(sample)
+      await start(sessionId)
+      await ended()
+      await service.deleteMinutes(sessionId)
+      expect(await service.readMinutes(sessionId)).toBeUndefined()
+      await start(sessionId)
+      expect(await ended()).toMatchObject({ phase: 'done' })
     })
 
     it('gets its minutes stored as soon as it is kept after all', async () => {
@@ -775,8 +926,35 @@ describe('InterpretationMinutesService', () => {
     it('writes when a session ends if the receiver was confirmed', async () => {
       prefer('feature.interpretation.minutes.confirmed_receivers', [`service-a@${SERVICE}`])
       prefer('feature.interpretation.minutes.auto', true)
+      const chosen: MinutesOptions = { template: 'class', without: ['questions'], language: 'en-US', request: '' }
+      prefer('feature.interpretation.minutes.options', chosen)
       await hold(sample)
-      expect(await ended()).toMatchObject({ phase: 'done', options: { template: 'general', language: null } })
+      const { options: used, minutes } = (await ended()) as { options: MinutesOptions; minutes: InterpretationMinutes }
+      expect(used).toEqual(chosen)
+      expect(minutes.sections.map(({ section }) => section)).toEqual(['summary', 'topics', 'tasks'])
+    })
+
+    it('can only be allowed for the receiver that the person was shown and agreed to', async () => {
+      const allow = (receiverId: string, confirm?: boolean) => service.allowAutomatic({ receiverId, confirm })
+      const { id } = service.getReceiver()
+      await expect(allow('another', true)).rejects.toThrow(refusal('receiver_changed'))
+      await expect(allow(id)).rejects.toThrow(refusal('receiver_unconfirmed'))
+      expect(saved('feature.interpretation.minutes.auto')).toBe(false)
+      await allow(id, true)
+      expect(saved('feature.interpretation.minutes.auto')).toBe(true)
+      expect(saved('feature.interpretation.minutes.confirmed_receivers')).toEqual([`service-a@${SERVICE}`])
+    })
+
+    it.each([
+      ['feature.interpretation.minutes.model_id', 'another model of the service', 'service-a::other', true],
+      ['feature.interpretation.minutes.model_id', 'another service', BACKUP, false],
+      ['chat.default_model_id', 'another service', BACKUP, false],
+      ['chat.default_model_id', 'no model', null, true]
+    ] as const)('with %s as %s is allowed afterwards: %s %s', async (key, _, model, stays) => {
+      await service.allowAutomatic({ receiverId: service.getReceiver().id, confirm: true })
+      MockMainPreferenceServiceUtils.simulateExternalPreferenceChange(key, model)
+      await new Promise((done) => setTimeout(done, 5))
+      expect(saved('feature.interpretation.minutes.auto')).toBe(stays)
     })
 
     it('sends nothing and turns itself off if nobody agreed to the receiver', async () => {

@@ -13,6 +13,10 @@ import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { isActive } from './interpreterSetup'
 import { usePairName } from './LanguagePairPicker'
+import { useMinutesOptions } from './minutes/MinutesChoices'
+import { refusalText } from './minutes/minutesProblems'
+import { TEMPLATE_LABELS } from './minutes/minutesText'
+import { useMinutesReceiver } from './minutes/useMinutes'
 import { useProblemText } from './problemText'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { useInterpreterSetup } from './useInterpreterSetup'
@@ -51,6 +55,9 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   }
   const [spoken] = usePreference('feature.interpretation.spoken.enabled')
   const spokenProblem = useSpokenState()?.problem?.reason
+  const [{ template }] = useMinutesOptions()
+  const [automatic] = usePreference('feature.interpretation.minutes.auto')
+  const minutes = useMinutesReceiver()
 
   const installing = problem === 'model_installing'
   const place = (info: InterpretationEngineInfo) => {
@@ -89,6 +96,11 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
           : keptCount
             ? t('interpretation.settings.transcript.kept_count', { count: keptCount })
             : t('interpretation.settings.transcript.none')
+    },
+    minutes: {
+      label: [t(TEMPLATE_LABELS[template]), minutes?.receiver?.modelName].filter(Boolean).join(' · '),
+      // Nobody misses a model before they ask for minutes.
+      ...(automatic && minutes?.problem && { attention: refusalText(t, minutes.problem) })
     },
     general: {
       ...(toggle.enabled && toggle.binding.length > 0 && { label: formatShortcutDisplay(toggle.binding, isMac) })

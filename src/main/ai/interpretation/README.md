@@ -354,7 +354,8 @@ await window.api.ipcApi.request('ai.interpretation.session.start', {
 
 `InterpretationMinutesService` turns the text of a session that has ended into minutes. The
 [minutes Spec](../../../../.agents/notes/proposed/feature/2026-12-31-smart-minutes.md) owns the rules. Types are in
-`src/shared/ai/interpretationMinutes.ts`. There are no routes yet; they come with the page.
+`src/shared/ai/interpretationMinutes.ts`. Windows follow these steps through the `ai.interpretation.minutes.*` routes, and
+ask again after `ai.interpretation.minutes.changed`, which carries nothing.
 
 1. Show `getReceiver()` before the first run: the model, the service, its address, and whether the text leaves this
    computer.
@@ -368,8 +369,19 @@ The service reads the text itself and never takes it from a caller: from memory 
 keeps them, and those they replaced, as `minutes.json` in the folder of their transcript. It never creates that folder.
 Without it, minutes stay in memory until the transcript is stored or its text is gone.
 
+`editPoint` changes one point of the version that the person sees, and refuses with `minutes_replaced` if there is a newer
+one. To have minutes written differently, call `start` with the person's words in `options.changes`. The model then also
+gets the minutes before, and every point is checked against the text again. `restorePrevious` swaps the two versions.
+
+Automatic minutes are off until `allowAutomatic` is called with a receiver that the person has agreed to. They turn off
+by themselves when the text would go to a service that nobody has agreed to.
+
 `InterpretationTranscriptService.onDeleted` is the only signal that a text is gone. It stops a run for it and deletes its
 minutes. Switching the plugin off stops a run as well, but leaves what is kept.
+
+The page is in `src/renderer/pages/extensions/plugins/liveInterpreter/minutes`: `MinutesPanel` beside a transcript that has
+ended, and `MinutesTopic` for the settings. Only `withConsent` sends `confirm`. Call it from a button or a question that
+names the service, and from nowhere else. Like transcripts, minutes stay out of every cache, so that deleting them is enough.
 
 Everything in [`minutes`](minutes) that writes and checks is a plain function. `writeMinutes.ts` leads through it:
 `planParts` splits, `minutesRequest` asks, `readAnswer` reads, `checkPoints` checks, `correctLines` asks once more, and

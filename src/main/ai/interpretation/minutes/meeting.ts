@@ -1,5 +1,5 @@
 import type { CaptionSegment } from '@shared/ai/interpretation'
-import type { MinutesSource, MinutesTranscript } from '@shared/ai/interpretationMinutes'
+import type { MinutesSource, MinutesText, MinutesTranscript } from '@shared/ai/interpretationMinutes'
 
 import { canReadValues } from './spokenValues'
 
@@ -36,6 +36,12 @@ export interface Meeting {
   /** BCP 47 tag. Absent if nothing was said. */
   readonly mainLanguage?: string
 }
+
+/** As the model writes it. */
+export const withLabels = (text: MinutesText, { speakers }: Meeting) =>
+  text
+    .map((part) => (typeof part === 'string' ? part : speakers.find(({ id }) => id === part.speakerId)?.label))
+    .join('')
 
 const fullText = ({ settled, tentative }: CaptionSegment['source']) => (settled + tentative).replace(/\s+/g, ' ').trim()
 
