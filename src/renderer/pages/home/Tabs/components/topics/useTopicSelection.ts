@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react'
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { restoreRecycleBinItems, showRecycleBinBatchUndo } from '@renderer/services/recycleBinFeedback'
+import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
 import { findLatestActive } from '@renderer/utils/resourceEntity'
 import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/errors/trash'
@@ -19,7 +20,7 @@ export interface TopicSelectionDeps {
   restoreTopic: (id: string) => Promise<unknown>
   setActiveTopic: (topic: Topic) => void
   t: TFunction
-  topicsRef: { current: Topic[] }
+  topicsRef: { current: readonly Topic[] }
 }
 
 /**
@@ -27,6 +28,7 @@ export interface TopicSelectionDeps {
  * inside its renderer perf budget.
  */
 export function useTopicSelection(deps: TopicSelectionDeps) {
+  const bulkArchivingTopicsRef = useRef(false)
   const [isTopicSelectionMode, setIsTopicSelectionMode] = useState(false)
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set())
   const [isBulkArchivingTopics, setIsBulkArchivingTopics] = useState(false)
@@ -65,7 +67,7 @@ export function useTopicSelection(deps: TopicSelectionDeps) {
     setIsBulkArchivingTopics(true)
     const topicIds = topicsToArchive.map((topic) => topic.id)
     const topicIdSet = new Set(topicIds)
-    const activeTopicId = deps.activeTopicIdRef.current
+    const activeTopicId = deps.activeTopicIdRef.current ?? null
     const replacement = topicIdSet.has(activeTopicId)
       ? findLatestActive(deps.topicsRef.current.filter((topic) => !topicIdSet.has(topic.id)))
       : undefined

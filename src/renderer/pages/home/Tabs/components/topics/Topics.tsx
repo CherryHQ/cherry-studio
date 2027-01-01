@@ -373,7 +373,6 @@ export function Topics({
   const listRef = useRef<HTMLDivElement>(null)
   const [deletingAssistantGroupId, setDeletingAssistantGroupId] = useState<string | null>(null)
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
-  const bulkArchivingTopicsRef = useRef(false)
   const deletingAssistantGroupIdRef = useRef<string | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
   const editDialogTriggerRef = useRef<HTMLButtonElement | null>(null)
