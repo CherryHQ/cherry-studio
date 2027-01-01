@@ -28,6 +28,7 @@ describe('local interpretation engine', () => {
   let sessions: AbortSignal[]
   const recognize = vi.fn()
   const openSession = vi.fn()
+  const translate = vi.fn<TranslationSession['translate']>()
 
   beforeEach(async () => {
     BaseService.resetInstances()
@@ -41,9 +42,10 @@ describe('local interpretation engine', () => {
       streams.push(stream)
       return stream
     })
+    translate.mockReset().mockImplementation(async ({ text }) => translated(text))
     openSession.mockReset().mockImplementation(async (_model: string, signal: AbortSignal) => {
       sessions.push(signal)
-      return { translate: async ({ text }) => translated(text), close: async () => {} } satisfies TranslationSession
+      return { translate, close: async () => {} } satisfies TranslationSession
     })
     runtime = installRuntime({
       VoiceSessionService: () => ({ reserveAudio: async () => ({ dispose: () => {} }) }),
@@ -109,6 +111,24 @@ describe('local interpretation engine', () => {
     ])
     expect(state()).toMatchObject({ phase: 'stopped' })
     expect([streams[0].signal.aborted, sessions[0].aborted]).toEqual([true, true])
+  })
+
+  it.each([
+    ['runs', 'failed'],
+    ['stops', 'stopped']
+  ])('leaves no caption open and says what is missing when translation fails while a session %s', async (_, phase) => {
+    const id = await running()
+    service.writeAudio(id, { startFrame: 0, samples: new Float32Array(1_600) })
+    await settleTasks()
+    translate.mockRejectedValue(new Error('The process is gone'))
+    streams[0].hear(phase === 'stopped' ? 'We should go home' : 'We should go home.')
+    if (phase === 'stopped') await service.stop(id)
+    await settleTasks()
+    expect(service.getSnapshot()).toMatchObject({
+      state: { phase },
+      segments: [{ final: true, source: { settled: expect.stringContaining('We should go home') } }],
+      gaps: [{ fromMs: 100, toMs: 100, reason: 'not-translated' }]
+    })
   })
 
   it.each<[Install, Install, status: string, reason: string]>([
