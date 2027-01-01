@@ -39,7 +39,7 @@ import { SessionClock } from './SessionClock'
 
 const logger = loggerService.withContext('InterpretationSessionService')
 
-const STOP_TIMEOUT_MS = 5_000
+const SETTLE_TIMEOUT_MS = 5_000
 const FRAMES_PER_MS = 16
 const WORKING_PHASES: readonly InterpretationPhase[] = ['starting', 'running', 'switching', 'reconnecting', 'stopping']
 const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, InterpretationErrorReason> = {
@@ -77,6 +77,17 @@ type EventBody = InterpretationSessionEvent extends infer Event
     ? Omit<Event, 'sequence' | 'sessionId'>
     : never
   : never
+
+/** Whether an engine did its work in the time it has to settle a segment. */
+async function inTime(work: Promise<void>): Promise<boolean> {
+  const timeout = Promise.withResolvers<boolean>()
+  const timer = setTimeout(() => timeout.resolve(false), SETTLE_TIMEOUT_MS)
+  try {
+    return await Promise.race([work.then(() => true), timeout.promise])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 const newRun = (index: number): Run => ({ index, controller: new AbortController(), paused: false })
 
@@ -315,14 +326,19 @@ export class InterpretationSessionService extends BaseService {
     const superseded = () => this.session !== session || this.sessionState.phase !== 'switching'
     const { run } = session
     try {
+      let switched = false
       if (run.controls!.setDirections) {
-        await this.command(session, (controls) => controls.setDirections!(session.directions))
+        switched = await inTime(this.command(session, (controls) => controls.setDirections!(session.directions)))
       } else {
         await this.finish(session)
-        if (superseded()) return
-        run.controller.abort()
+      }
+      if (superseded()) return
+      if (!switched) {
+        // Replaced before it is aborted, so that nothing it still reports or rejects reaches the session.
         session.run = newRun(run.index + 1)
+        session.commands = Promise.resolve()
         session.connected = true
+        run.controller.abort()
         await this.startRun(session)
       }
       if (!superseded()) this.listen(session)
@@ -396,9 +412,11 @@ export class InterpretationSessionService extends BaseService {
   }
 
   private command(session: Session, work: (controls: InterpretationEngineRun) => Promise<void>): Promise<void> {
-    const { controls } = session.run
-    session.commands = session.commands.then(() => work(controls!))
-    session.commands.catch((error: unknown) => this.fail(session, error))
+    const { run } = session
+    session.commands = session.commands.then(() => work(run.controls!))
+    session.commands.catch((error: unknown) => {
+      if (session.run === run) this.fail(session, error)
+    })
     return session.commands
   }
 
@@ -413,11 +431,7 @@ export class InterpretationSessionService extends BaseService {
   private finish(session: Session): Promise<void> {
     const { run } = session
     const settle = async () => {
-      const settled = session.commands.then(() => run.controls!.stop()).then(() => true)
-      const timeout = Promise.withResolvers<boolean>()
-      const timer = setTimeout(() => timeout.resolve(false), STOP_TIMEOUT_MS)
-      const finished = await Promise.race([settled, timeout.promise]).catch(() => false)
-      clearTimeout(timer)
+      const finished = await inTime(session.commands.then(() => run.controls!.stop())).catch(() => false)
       if (!finished) {
         logger.warn('Interpretation engine did not finish its last segment', {
           sessionId: session.id,
