@@ -80,7 +80,7 @@ export const CaptionNoticeBar: FC<CaptionNoticeBarProps> = ({ session, onResume 
 }
 
 function useCaptionNotice(session: CaptionSession): CaptionNotice | undefined {
-  const [now, setNow] = useState(0)
+  const [now, setNow] = useState(() => performance.now())
   const { notice, changesAt } = captionNotice(session, now)
 
   useEffect(() => {
