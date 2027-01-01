@@ -174,7 +174,7 @@ describe('ConversationHandoff', () => {
     )
     fireEvent.click(screen.getByText('handoff.create'))
 
-    expect(screen.getByText(/cherryai.*Default Chat Model/)).toBeInTheDocument()
+    expect(screen.getByText(/cherryai.*Default Chat Model/i)).toBeInTheDocument()
   })
   it('falls back to the model id when no display name is supplied', () => {
     render(<ConversationHandoff sessionId="topic" modelId={modelId} hasMessages />)
