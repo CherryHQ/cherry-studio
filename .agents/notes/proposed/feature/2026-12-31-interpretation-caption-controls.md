@@ -35,7 +35,7 @@ For example, someone chooses yellow for the translation and white for the backgr
 
 | Concern | Owner | Boundary |
 | --- | --- | --- |
-| Text of the session | `InterpretationSessionService` | In memory, until the next session starts |
+| Text of the session | `InterpretationSessionService` | Only in memory, until the next session starts or the application quits |
 | Showing and copying the transcript | The caption window's renderer | Reads the session it already follows; no new route |
 | Choosing a pair | The toolbar | Sends directions the engine lists, with the existing `set_directions` |
 | The look | Preference | Written by the caption window and by the captions page of the plugin |
@@ -59,6 +59,8 @@ For example, someone chooses yellow for the translation and white for the backgr
 | Another session starts | The transcript begins empty | None needed |
 | New sentences arrive while someone reads further up | The list does not move | Scroll to the end to follow again |
 | The window loses focus | The transcript stays open; menus close | None needed |
+| The caption window is closed | The session ends. Its text stays in memory, where the transcript page of the plugin can show and copy it | Start another session or quit to delete it |
+| The plugin is switched off | The session ends, and its text cannot be seen. It stays in memory and can be read again once the plugin is on | Quit to delete it |
 | Copying fails | The button says so; the text can still be selected | Copy again |
 | A language is chosen that the other one cannot be combined with | The other side changes to a language the engine supports with it | Choose another one |
 | The display has too little room beside the captions | The panel becomes smaller and scrolls; a tooltip may appear over the captions | Move the captions |
@@ -76,6 +78,7 @@ For example, someone chooses yellow for the translation and white for the backgr
 
 - **A separate window for the transcript.** It could be larger, but would cover more of the meeting, and people would have to arrange two windows.
 - **Open the transcript as a menu.** Menus close when the window loses focus, and people take notes in another application while they read.
+- **Delete the text when the caption window closes.** Nobody else could read it afterwards. But people end a meeting by closing the window and then want to copy the text, and an accidental close would delete all of it.
 - **Show unfinished sentences in the transcript.** They are already on the screen below it, and a list that rewrites its last entry is hard to read.
 - **Keep one list of combinations.** Every language added to an engine adds several entries for each language already there.
 - **All style settings in the small panel.** Nothing would need a page, but settings people choose once would hide the few they change during a meeting.
@@ -112,7 +115,7 @@ New preferences have defaults that give the look of today, so nothing is migrate
 - AC1 — Every toolbar button explains itself with Cherry's tooltip on hover and on keyboard focus, and the window has room for it beside the toolbar. (verification: renderer)
 - AC2 — The two languages are chosen separately; the swap button reverses a one-way pair; choosing the other side's language swaps the two; both directions are offered only when the engine supports both. (verification: renderer)
 - AC3 — A choice never requests directions the engine does not list: the other side changes to a supported language instead. (verification: renderer)
-- AC4 — The transcript shows every finished utterance with its time, its speaker when known, the original and the translation, and every gap at its time, during the session and after it. (verification: renderer)
+- AC4 — The transcript shows every finished utterance with its time, its speaker when known, the original and the translation, and every gap of one second or longer at its time, during the session and after it. (verification: renderer)
 - AC5 — The transcript follows new entries at its end, stays where it is while someone reads further up, and stays open when the window loses focus. (verification: renderer)
 - AC6 — Copying puts the whole transcript on the clipboard as plain text and says whether it worked. (verification: renderer)
 - AC7 — Font, colours, edge and lines apply to open captions at once, and a stored value that is not valid falls back to a readable one. (verification: renderer)
@@ -122,7 +125,8 @@ New preferences have defaults that give the look of today, so nothing is migrate
 - AC11 — In the running application, tooltips and the transcript do not move the captions, and changes on the captions page show in them. (verification: Electron)
 - AC12 — On macOS and Windows, clicks beside the toolbar and the transcript reach the application behind, and clicks on anything visible stay in the window. On Linux the window is as wide as the open transcript. (verification: renderer, Electron)
 - AC13 — A font counts as installed under any name a system lists it by, and none is marked when the list cannot be read. (verification: renderer)
+- AC14 — Closing the caption window ends the session and keeps its text: the snapshot still has it, and the next session starts without it. (verification: unit)
 
 ## Risks
 
-Making room for a tooltip resizes a transparent window more often than opening a menu does; if a system shows a stretched frame, the room has to stay for as long as the toolbar shows. People can choose colours that are readable but tiring. An outline that appears by itself may surprise someone who chose none. Until the captions page of the plugin offers them, font, colours and edge cannot be chosen anywhere. Windows stops reporting the pointer while a window with administrator rights is in front, so until another window is, clicks may still pass through a part of the caption window that has become visible. The transcript is lost when the next session starts, so people who expect it to be kept have to copy it first.
+Making room for a tooltip resizes a transparent window more often than opening a menu does; if a system shows a stretched frame, the room has to stay for as long as the toolbar shows. People can choose colours that are readable but tiring. An outline that appears by itself may surprise someone who chose none. Until the captions page of the plugin offers them, font, colours and edge cannot be chosen anywhere. Windows stops reporting the pointer while a window with administrator rights is in front, so until another window is, clicks may still pass through a part of the caption window that has become visible. The transcript is lost when the next session starts, so people who expect it to be kept have to copy it first. Until then or until the application quits, anyone who uses the computer can read what was said, also after the caption window has been closed; there is no button that deletes it.
