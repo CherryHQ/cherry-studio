@@ -102,6 +102,10 @@ function ensureBuiltinPresetTx(
  * Holds no in-memory snapshot or business policy; callers pass declarative preset records.
  */
 export class PluginService {
+  exists(id: string): boolean {
+    return this.existsTx(application.get('DbService').getDb(), id)
+  }
+
   existsTx(tx: DbOrTx, id: string): boolean {
     return !!tx.select({ id: pluginTable.id }).from(pluginTable).where(eq(pluginTable.id, id)).get()
   }
@@ -111,6 +115,22 @@ export class PluginService {
       tx.select({ source: pluginTable.source }).from(pluginTable).where(eq(pluginTable.id, id)).get()?.source ===
       'builtin'
     )
+  }
+
+  isBuiltinEnabledTx(tx: DbOrTx, id: string): boolean {
+    const row = tx
+      .select({ source: pluginTable.source, enabled: pluginTable.enabled })
+      .from(pluginTable)
+      .where(eq(pluginTable.id, id))
+      .get()
+    return row?.source === 'builtin' && row.enabled === true
+  }
+
+  disableExistingBuiltinTx(tx: DbOrTx, id: string): void {
+    tx.update(pluginTable)
+      .set({ enabled: false })
+      .where(and(eq(pluginTable.id, id), eq(pluginTable.source, 'builtin'), eq(pluginTable.enabled, true)))
+      .run()
   }
 
   readBuiltinStates(ids: readonly string[]): Map<string, BuiltinPluginDbState> {

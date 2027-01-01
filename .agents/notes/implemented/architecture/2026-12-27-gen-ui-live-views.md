@@ -49,9 +49,9 @@ flowchart TD
   Server -->|approved button contents| Host
   Host --> Check
   Check --> UI[Cherry controls via GenUiRenderer]
-  UI -->|local click| Local[Host checks current event]
-  Local -->|event ID| Root
-  UI -->|business click| Select[Host validates current selection]
+  UI -->|local click or field edit| Local[Host checks current event]
+  Local -->|event ID and edited value if present| Root
+  UI -->|bound action| Select[Host validates current binding]
   UI -->|chat message| Reply[Chat checks submission]
 ```
 
@@ -105,7 +105,8 @@ A Worker can [regroup approved content](2026-12-30-gen-ui-layout-composition.md)
 | Author input | Accepted representation and effect |
 | --- | --- |
 | `onClick` | The Worker sends the button ID and an `eventId` in the transient table. The button has no business reference or message. A real activation sends only the scoped event back to the Worker. React may commit another frame. |
-| `actionRef` | The ID, accessible label and exact reference must match one bound button in the current slot fallback. The host restores omitted content and accepts regrouping only when it preserves every approved leaf in order. Only a user activation enters `plugin.surface.select`. Main resolves the target. |
+| `onChange` | The native control supplies a string or a list of checked values to the current field handler. Only a bound submission sends approved values to main. |
+| `actionRef` | The ID, accessible label and exact reference must match one bound button in the current slot fallback. The host restores omitted content and accepts regrouping only when it preserves every approved leaf in order. Only a user activation enters `plugin.surface.invoke`. Main resolves the target. |
 | `message` | Chat validates fields and submits a user message. Plugin frames reject this effect. Chat rejects plugin references and event tables. |
 
 Scope each frame and event to `mountId`, `revision` and a monotonically increasing `frame` within that revision. Derive ownership from the channel. On a user gesture the host checks that the frame is still displayed. The Worker also checks the event against its current handler table before invoking the closure.
@@ -114,7 +115,9 @@ For a local button, the host checks the table entry, allocates a private referen
 
 ## Compatibility and migration
 
-Keep the current server JSX import source for static documents and fallback. Opt into the Worker entry only for a view that needs custom interaction. Existing fields, tabs and sorting keep their current owners. The first new callback is `Button.onClick`. Controlled field callbacks, general server commands and model-authored programs are outside this change. Do not serialize the transient frame into history or extend the model tool schema.
+[Plugin slot interactions](2026-12-31-plugin-slot-interactions.md) defines controlled edits and bound form submissions. The host keeps user edits through pending frames and fallback. Portable chat documents retain their original behavior.
+
+Use the server JSX import source for static documents and fallbacks. Opt into a Worker for custom interaction. Keep transient events out of history and the model tool schema.
 
 ## Consequences
 

@@ -133,6 +133,33 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps Markdown Registry opt-in, sends no credentials and prompts before a file or draft is sent', () => {
+    const server = preset(BuiltinMcpServerNames.markdownregistry)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://markdownregistry.com/mcp/registry',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'markdownregistry', isActive: true }
+    for (const tool of ['trace_file', 'check_writing']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'find_files',
+      'file_history',
+      'what_changed',
+      'get_file',
+      'check_installed',
+      'skill_files',
+      'check_folder',
+      'listing_cost'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({

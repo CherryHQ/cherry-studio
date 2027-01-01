@@ -74,7 +74,7 @@ describe('classifyKnowledgeItemRestoreSource', () => {
     probeKnowledgeSourcePathMock.mockResolvedValue('missing')
 
     await expect(classifyKnowledgeItemRestoreSource('kb-1', createItem('directory'))).resolves.toBe('missing')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs', 'directory')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
   })
 
@@ -126,7 +126,7 @@ describe('classifyKnowledgeItemReacquireSource', () => {
     probeKnowledgeSourcePathMock.mockResolvedValue('missing')
 
     await expect(classifyKnowledgeItemReacquireSource(createItem('file'))).resolves.toBe('missing')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md', 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
   })
 
@@ -141,13 +141,13 @@ describe('classifyKnowledgeItemReacquireSource', () => {
     }
 
     await expect(classifyKnowledgeItemReacquireSource(file)).resolves.toBe('rebuildable')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md', 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
   })
 
   it('checks a directory against its original folder path', async () => {
     await expect(classifyKnowledgeItemReacquireSource(createItem('directory'))).resolves.toBe('rebuildable')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs', 'directory')
   })
 
   it('treats note and url items as always rebuildable without touching disk', async () => {

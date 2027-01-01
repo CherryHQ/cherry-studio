@@ -80,6 +80,7 @@ import {
 } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import { getAgentModelFallbackSnapshot } from '@renderer/utils/agent'
+import { getAgentColorStyle } from '@renderer/utils/agentColor'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
 import {
@@ -129,7 +130,7 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -166,9 +167,11 @@ type SessionsBaseProps = {
   agentIdFilter?: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
+  manageAgentsActive?: boolean
   onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
+  onManageAgents?: () => void
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onCreateSession?: (
     defaults: CreateAgentSessionDefaults
@@ -214,9 +217,11 @@ const Sessions = ({
   agentIdFilter,
   dataEnabled = true,
   historyRecordsActive,
+  manageAgentsActive,
   onActiveAgentDeleted,
   onAddAgent,
   onOpenHistoryRecords,
+  onManageAgents,
   onSetPanePosition,
   onCreateSession,
   onShowMissingAgentSelection,
@@ -1038,19 +1043,14 @@ const Sessions = ({
       if (permanent && agentPermanentDeleteLockRef.current) return
 
       const agent = agentById.get(agentId)
-      if (
-        permanent &&
-        (!agent ||
-          isProtectedBuiltinAgentRole(agent.configuration?.builtin_role) ||
-          agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)
-      ) {
+      if (permanent && (!agent || agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)) {
         return
       }
 
       const performDelete = async (deleteSessions: boolean) => {
         if (permanent) {
           const liveAgent = agentByIdRef.current.get(agentId)
-          if (!liveAgent || isProtectedBuiltinAgentRole(liveAgent.configuration?.builtin_role)) {
+          if (!liveAgent) {
             await refreshAgentResources()
             throw new Error(t('recycle_bin.delete.stale'))
           }
@@ -1215,6 +1215,7 @@ const Sessions = ({
           await permanentDeletePopup.show({
             kind: 'owner',
             type: 'agent',
+            builtinRole: agent?.configuration?.builtin_role,
             name: agent?.name || t('common.unnamed'),
             action: performDelete
           })
@@ -1224,7 +1225,11 @@ const Sessions = ({
         return
       }
 
-      await deleteConversationOwnerPopup.show({ type: 'agent', action: performDelete })
+      await deleteConversationOwnerPopup.show({
+        type: 'agent',
+        builtinRole: agent?.configuration?.builtin_role,
+        action: performDelete
+      })
     },
     [
       agentById,
@@ -1258,8 +1263,7 @@ const Sessions = ({
     (agentId: string | undefined) => {
       if (!agentId || deletingAgentId !== null || agentPermanentDeleteLockRef.current) return false
       const agent = agentById.get(agentId)
-      if (!agent || isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)) return false
-      return true
+      return !!agent
     },
     [agentById, deletingAgentId]
   )
@@ -1755,10 +1759,9 @@ const Sessions = ({
           {canManageAgentGroup && agentGroupId && (
             <AgentGroupMoreMenu
               agentId={agentGroupId}
-              isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
+              isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
               assistantIconType={assistantIconType}
               deleteAgentDisabled={deletingAgentId !== null}
-              deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
               pinDisabled={isAgentPinActionDisabled}
               pinned={agentPinnedIdSet.has(agentGroupId)}
               onArchiveSessions={handleArchiveSessions}
@@ -1929,6 +1932,17 @@ const Sessions = ({
       : 'entity'
   }, [])
 
+  // A factory memoized once per display mode, not another callback in this component's cluster:
+  // the group header style depends only on the mode and the module-scope colour helpers.
+  const getGroupHeaderStyle = useMemo(() => {
+    if (displayMode !== 'agent') return undefined
+    return (group: ResourceListGroup) => {
+      if (group.id === SESSION_PINNED_GROUP_ID || group.id === SESSION_UNKNOWN_AGENT_GROUP_ID) return undefined
+      const agentId = getAgentIdFromSessionGroupId(group.id)
+      return agentId ? getAgentColorStyle(agentId) : undefined
+    }
+  }, [displayMode])
+
   const isGroupHeaderIconVisible = useCallback(
     (group: ResourceListGroup) => {
       if (group.id === SESSION_PINNED_GROUP_ID || isSessionCustomGroupId(group.id)) return false
@@ -1989,10 +2003,9 @@ const Sessions = ({
 
         const actionContext: AgentGroupActionContext = {
           agentId,
-          isLocalAgent: !!agentById.get(agentId)?.localRuntime,
+          isLocalAgent: isBaseLocalAgent(agentById.get(agentId)),
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
-          deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
           onArchiveSessions: handleArchiveSessions,
           onDeleteAgent: handleDeleteAgent,
           onPermanentDeleteAgent: isAgentGroupPermanentDeleteEligible(agentId) ? handlePermanentDeleteAgent : undefined,
@@ -2111,7 +2124,7 @@ const Sessions = ({
       presentation={presentation}
       items={visibleGroupedSessions}
       status={listStatus}
-      selectedId={historyRecordsActive ? null : activeSessionId}
+      selectedId={historyRecordsActive || manageAgentsActive ? null : activeSessionId}
       groupBy={sessionGroupByForDisplay}
       groupSeeds={sessionGroupSeeds}
       sectionBy={sessionSectionBy}
@@ -2130,6 +2143,7 @@ const Sessions = ({
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}
       getGroupHeaderTooltip={getGroupHeaderTooltip}
       getGroupHeaderKind={getGroupHeaderKind}
+      getGroupHeaderStyle={getGroupHeaderStyle}
       groupHeaderClickBehavior={getGroupHeaderClickBehavior}
       dragCapabilities={{
         groups: (displayMode === 'agent' ? agentDragReady : workdirDragReady) || customGroupDragReady,
@@ -2188,10 +2202,12 @@ const Sessions = ({
               actions={
                 <SessionListOptionsMenu
                   historyRecordsActive={historyRecordsActive}
+                  manageAgentsActive={manageAgentsActive}
                   mode={displayMode}
                   onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
                   onCreateGroup={() => handleOpenCreateGroupDialog()}
                   onOpenHistoryRecords={onOpenHistoryRecords}
+                  onManageAgents={onManageAgents}
                   sectionIds={
                     displayMode === 'agent'
                       ? [

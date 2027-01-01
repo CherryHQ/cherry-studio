@@ -1,26 +1,25 @@
 name: Publish official plugin
 
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
-    paths: ["plugins/*/plugin.json"]
+    paths:
+      - plugins/*/plugin.json
+      - packages/agent-plugin-format/src/distribution.json
+      - .github/workflows/plugin-release.yml
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        options: [renew, revoke, floor, bootstrap]
+        options: [renew, revoke, floor, bootstrap, recover]
         required: true
-        description: Renew expiry, revoke a digest, raise the version floor or create the first catalog entry
+        description: Renew, revoke, raise the floor, bootstrap or recover a published version PR
       plugin_id:
         type: string
         description: Manifest ID for bootstrap, revoke or floor (for example, cherry.github)
       value:
         type: string
-        description: npm SHA-512 integrity for revoke or published version for floor
-      approvals:
-        type: string
-        description: On renew only, replace all reviewed archive approvals with this JSON array (blank preserves, [] clears)
+        description: npm integrity for revoke, published version for floor or full merge SHA for recover
 
 permissions:
   contents: read
@@ -33,30 +32,40 @@ env:
   BOOTSTRAP: ${{ inputs.operation == 'bootstrap' }}
 
 jobs:
-  approve:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' && github.ref_protected
-    environment: official-plugin-npm
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Catalog maintenance approved for $GITHUB_SHA"
-
   build:
-    needs: approve
     if: >-
-      !cancelled() && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && ((github.event_name == 'pull_request' && github.event.pull_request.merged &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'changeset-release/main' && github.sha == github.event.pull_request.merge_commit_sha) ||
-      (inputs.operation == 'bootstrap' && needs.approve.result == 'success'))
+      github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && ((github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.operation == 'bootstrap' || inputs.operation == 'recover')))
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
+      source: ${{ steps.source.outputs.sha }}
       plugins: ${{ steps.targets.outputs.plugins }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
+      schema-state: ${{ steps.schemas.outputs.state }}
+      schema-artifact: ${{ steps.snapshot.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the version PR that introduced this commit on main
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALUE: ${{ inputs.value }}
+        run: |
+          sha=$(bash scripts/official-plugins/publish.sh source)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: inputs.operation == 'recover'
+        with:
+          ref: ${{ steps.source.outputs.sha }}
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
@@ -64,29 +73,53 @@ jobs:
         id: targets
         env:
           PLUGIN_ID: ${{ inputs.plugin_id }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
-          if [[ $BOOTSTRAP == true ]]; then
+          if [[ -z $SOURCE_SHA ]]; then
+            plugins='[]'
+          elif [[ $BOOTSTRAP == true ]]; then
             plugins=$(jq -cn '[env.PLUGIN_ID]')
           else
             plugins=$(node --import tsx scripts/official-plugins/release.ts targets)
           fi
           echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
-      - name: Verify public schemas and catalog state before publishing to npm
+      - name: Verify public schemas or stage a missing tag on main
+        id: schemas
+        run: |
+          pnpm plugin:schemas "$RUNNER_TEMP/schemas"
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            state=$(bash scripts/official-plugins/publish.sh schema-state)
+          else
+            # Recovery checks out the original release, which may predate schema-state.
+            bash scripts/official-plugins/publish.sh verify-schemas
+            state=verified
+          fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - name: Reproduce a new snapshot and validate both examples
+        if: steps.schemas.outputs.state == 'missing'
+        run: bash scripts/official-plugins/publish.sh reproduce-schemas
+      - uses: actions/upload-artifact@v7
+        id: snapshot
+        if: steps.schemas.outputs.state == 'missing'
+        with:
+          name: official-plugin-schemas
+          path: ${{ runner.temp }}/schemas
+          if-no-files-found: error
+          overwrite: true
+      - name: Verify catalog state before publishing to npm
         if: steps.targets.outputs.plugins != '[]'
         env:
           ACTION: append
-        run: |
-          pnpm plugin:schemas "$RUNNER_TEMP/schemas"
-          bash scripts/official-plugins/publish.sh verify-schemas
-          bash scripts/official-plugins/publish.sh prepare
-      - name: Build each plugin twice and compare independent archives
+        run: bash scripts/official-plugins/publish.sh prepare
+      - name: Build and pack each plugin archive
         if: steps.targets.outputs.plugins != '[]'
         env:
           PLUGINS: ${{ steps.targets.outputs.plugins }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           mkdir "$RUNNER_TEMP/unsigned"
           jq -r '.[]' <<< "$PLUGINS" | while IFS= read -r id; do
-            node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned/$id"
+            GITHUB_SHA="$SOURCE_SHA" node --import tsx scripts/official-plugins/reproduce.ts --once "$id" "$RUNNER_TEMP/unsigned/$id"
           done
       - uses: actions/upload-artifact@v7
         id: upload
@@ -97,19 +130,45 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  schemas:
+    needs: build
+    if: >-
+      !cancelled() && github.event_name == 'push' && needs.build.result == 'success' &&
+      needs.build.outputs.schema-state == 'missing'
+    environment: official-plugin-catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.schema-artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/schemas
+      - name: Create the immutable schema tag and verify its public files
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh schemas
+
   npm:
     permissions:
       contents: read
       id-token: write
-    needs: build
+    needs: [build, schemas]
     if: >-
-      !cancelled() && needs.build.result == 'success' && needs.build.outputs.plugins != '[]'
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.plugins != '[]' &&
+      (needs.build.outputs.schema-state == 'verified' || needs.schemas.result == 'success')
     strategy:
       fail-fast: false
       matrix:
         plugin: ${{ fromJSON(needs.build.outputs.plugins) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      PLUGIN_ID: ${{ matrix.plugin }}
+      PLUGIN_SOURCE_SHA: ${{ needs.build.outputs.source }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,26 +189,28 @@ jobs:
       - name: Check the catalog key against the host pin
         run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Publish the verified archive to npm
+        if: inputs.operation != 'recover'
         env:
-          PLUGIN_ID: ${{ matrix.plugin }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
+      - name: Require an identical public npm archive for recovery
+        if: inputs.operation == 'recover'
+        run: bash scripts/official-plugins/publish.sh verify-npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
 
   publish:
-    needs: [approve, build, npm]
+    needs: [build, npm]
     if: >-
       !cancelled() && (needs.npm.result == 'success' ||
-      (needs.approve.result == 'success' && inputs.operation != 'bootstrap'))
-    strategy:
-      max-parallel: 1
-      fail-fast: false
-      matrix:
-        plugin: ${{ fromJSON(needs.build.outputs.plugins || '[""]') }}
+      (github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      contains(fromJSON('["renew","revoke","floor"]'), inputs.operation)))
     environment: official-plugin-catalog
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      PLUGIN_ID: ${{ matrix.plugin || inputs.plugin_id }}
+      PLUGINS: ${{ needs.build.outputs.plugins }}
+      PLUGIN_ID: ${{ inputs.plugin_id }}
+      PLUGIN_SOURCE_SHA: ${{ needs.build.outputs.source }}
       ACTION: ${{ needs.npm.result == 'success' && 'append' || inputs.operation }}
     steps:
       - uses: actions/checkout@v7
@@ -176,7 +237,6 @@ jobs:
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
           VALUE: ${{ inputs.value }}
-          PLUGIN_APPROVALS: ${{ inputs.approvals }}
         run: bash scripts/official-plugins/publish.sh sign
       - name: Fast-forward catalog and verify the public snapshot
         env:

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { VaultLockedError } from '@data/vault/VaultService'
+import { InternalMcpGatewayRegistry } from '@main/ai/mcp/gateway/InternalMcpGatewayRegistry'
 import { BaseService } from '@main/core/lifecycle'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
@@ -280,7 +281,11 @@ describe('ApiGatewayService internal gateway', () => {
 
     expect(mockStart).toHaveBeenCalledTimes(3)
     expect(vi.mocked(ApiGateway).mock.calls).toEqual(
-      Array.from({ length: 3 }, () => [{ host: '127.0.0.1', port: 0 }, 'internal'])
+      Array.from({ length: 3 }, () => [
+        { host: '127.0.0.1', port: 0 },
+        'internal',
+        expect.any(InternalMcpGatewayRegistry)
+      ])
     )
     expect(scoped.baseUrl).toBe(internal.baseUrl)
     expect(service.getInternalGatewayOrigin()).toBe(internal.baseUrl)
@@ -344,7 +349,11 @@ describe('ApiGatewayService internal gateway', () => {
     const scoped = await service.createScopedCredential(CHAT_SCOPE)
 
     expect(vi.mocked(ApiGateway)).toHaveBeenCalledOnce()
-    expect(vi.mocked(ApiGateway)).toHaveBeenCalledWith({ host: '127.0.0.1', port: 0 }, 'internal')
+    expect(vi.mocked(ApiGateway)).toHaveBeenCalledWith(
+      { host: '127.0.0.1', port: 0 },
+      'internal',
+      expect.any(InternalMcpGatewayRegistry)
+    )
     expect(scoped.baseUrl).toBe(internal.baseUrl)
     expect(service.getInternalGatewayOrigin()).toBe(internal.baseUrl)
     expect(service.isActivated).toBe(false)
@@ -382,7 +391,10 @@ describe('ApiGatewayService internal gateway', () => {
 
     expect(first.apiKey).not.toBe(second.apiKey)
     expect(service.getCredentialScope(headers(first.apiKey))).toEqual(CHAT_SCOPE)
-    expect(service.getCredentialScope(headers(second.apiKey))?.model).toBe('cherryai-subscription:qwen3.8-flash')
+    const secondScope = service.getCredentialScope(headers(second.apiKey))
+    expect(secondScope && secondScope.kind !== 'mcp-session' ? secondScope.model : undefined).toBe(
+      'cherryai-subscription:qwen3.8-flash'
+    )
     expect(service.getCredentialScope(headers(internal.apiKey))).toBeUndefined()
 
     first.dispose()
@@ -401,7 +413,8 @@ describe('ApiGatewayService internal gateway', () => {
     const model = 'cherryai-subscription:qwen3.8-flash'
     expect(first.setModel(model)).toBe(true)
     expect(service.getCredentialScope(headers)).toEqual({ ...scope, model })
-    expect(service.getCredentialScope(new Headers({ 'x-api-key': second.apiKey }))?.model).toBe(scope.model)
+    const secondScope = service.getCredentialScope(new Headers({ 'x-api-key': second.apiKey }))
+    expect(secondScope && secondScope.kind !== 'mcp-session' ? secondScope.model : undefined).toBe(scope.model)
     first.dispose()
     expect(first.setModel(scope.model)).toBe(false)
     expect(service.getCredentialScope(headers)).toBeUndefined()

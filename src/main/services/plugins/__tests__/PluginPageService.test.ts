@@ -81,6 +81,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
     },
     '<p>my page</p>',
     undefined,
+    undefined,
     allows
   )
   const registry = new PluginRegistryService()

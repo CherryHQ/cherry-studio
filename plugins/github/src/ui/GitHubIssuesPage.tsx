@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   ArrowDownUp,
-  ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -12,7 +11,6 @@ import {
   Layers,
   LayoutList,
   Link2,
-  Loader2,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -28,6 +26,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   Button,
+  Composer,
+  ComposerInput,
+  ComposerSubmit,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -47,7 +48,6 @@ import {
   type ResizablePanelHandle,
   ScrollArea,
   Separator,
-  Textarea,
   Tooltip
 } from '@cherrystudio/ui'
 
@@ -62,7 +62,7 @@ import type {
   AccountIssueStateFilter,
   GhAuthStatus
 } from '../server/rpcContract'
-import { IssueDetailGhost } from './GitHubDetailGhosts'
+import { GitHubListGhost, IssueDetailGhost } from './GitHubDetailGhosts'
 import {
   FilterCountBadge,
   formatRelativeTime,
@@ -906,10 +906,7 @@ export function GitHubIssuesPage() {
           )}
 
           {loadingList && !issueList ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              <span>{t('common.loading')}</span>
-            </div>
+            <GitHubListGhost t={t} />
           ) : listError && (issueList?.items.length ?? 0) === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
               <AlertTriangle className="size-8 text-warning" />
@@ -1259,8 +1256,12 @@ export function GitHubIssuesPage() {
           </ScrollArea>
 
           <div className="shrink-0 border-t border-border-subtle bg-background px-6 py-3">
-            <div className="mx-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-composer-surface p-2.5 transition-colors focus-within:border-ring">
-              <Textarea.Input
+            <Composer
+              layout="inline"
+              className="mx-auto max-w-4xl"
+              canSubmit={!submitting && Boolean(activeCommentDraft.trim())}
+              onSubmit={() => void handleAddComment()}>
+              <ComposerInput
                 rows={2}
                 value={activeCommentDraft}
                 onChange={(e) => {
@@ -1269,24 +1270,9 @@ export function GitHubIssuesPage() {
                   setCommentDraftsByKey((prev) => ({ ...prev, [targetKey]: val }))
                 }}
                 placeholder={t('issues.comment_placeholder')}
-                className="min-h-11 min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-xs shadow-none focus-visible:ring-0"
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    e.preventDefault()
-                    void handleAddComment()
-                  }
-                }}
               />
-              <Button
-                type="button"
-                size="icon"
-                disabled={submitting || !activeCommentDraft.trim()}
-                aria-label={t('pr.overview.post_comment')}
-                className="size-8 shrink-0 rounded-full"
-                onClick={() => void handleAddComment()}>
-                <ArrowUp className="size-4" />
-              </Button>
-            </div>
+              <ComposerSubmit aria-label={t('pr.overview.post_comment')} />
+            </Composer>
           </div>
         </div>
       )}

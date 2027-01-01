@@ -16,8 +16,7 @@ import {
 import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
 import type { AgentWorkspaceInlineStatusProps } from '@renderer/utils/agentPluginSlots'
 
-import { useWorkspaceBranch } from './useWorkspaceBranch'
-import type { ChangeEvent } from './vcsChangesEvents'
+import { useWorkspaceBranch, type ChangeEvent } from './useWorkspaceBranch'
 import { VcsRefPicker } from './VcsRefPickerPopover'
 
 type PendingDirtySwitch = Extract<VcsSwitchPlan, { action: 'confirm' }> & {

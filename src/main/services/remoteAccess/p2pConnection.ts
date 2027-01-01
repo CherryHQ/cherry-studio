@@ -15,7 +15,7 @@ export async function answerP2p(
   accept: (stream: P2pDataStream) => void,
   fail: (error: unknown) => void
 ) {
-  const { RTCPeerConnection } = await import('node-datachannel/polyfill')
+  const { RTCPeerConnection } = await import('@webrtc-node/webrtc')
   signal.throwIfAborted()
   const native = new RTCPeerConnection({ iceServers: [{ urls: stun }] })
   const peer = native as unknown as P2pPeer
