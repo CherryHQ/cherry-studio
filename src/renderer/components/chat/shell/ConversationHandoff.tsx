@@ -228,7 +228,7 @@ function ConversationHandoffSession({
             // A single-model handoff has no picker, so name the model that will receive the
             // transcript before the user generates anything.
             <p className="text-xs text-muted-foreground">
-              {`${t('handoff.model')}: ${modelProviderId ? `${getProviderDisplayNameById(modelProviderId)} · ` : ''}${modelName ?? modelId}`}
+              {`${t('handoff.model')}: ${modelProviderId ? `${getProviderDisplayNameById(modelProviderId) || modelProviderId} · ` : ''}${modelName ?? modelId}`}
             </p>
           ) : null}
           {needsModelChoice && modelCandidates ? (
