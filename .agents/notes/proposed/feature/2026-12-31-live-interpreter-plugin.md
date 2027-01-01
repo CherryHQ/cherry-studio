@@ -88,7 +88,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 
 ### Plugin and switch
 
-`cherry.live-interpreter` joins the built-in catalog without skills or MCP servers. Its switch is the preference `feature.interpretation.enabled`, the same mechanism that browser use and computer use have. It is off by default. While it is off, the plugin's page says so and offers to turn it on.
+`cherry.live-interpreter` joins the built-in catalog without skills or MCP servers. Its switch is the preference `feature.interpretation.enabled`, the same mechanism that browser use and computer use have. It is off by default. While it is off, the plugin's page says so and offers to turn it on. The page shows no version, as the list of plugins does for every built-in plugin, because these update together with Cherry.
 
 `InterpretationSessionService.start` refuses with the new reason `plugin_disabled`. It checks again after each wait before the session begins. Both services follow the preference: the session service ends the session and the window service closes the window.
 
