@@ -1549,7 +1549,12 @@ export class AgentSessionRuntimeService extends BaseService {
       existing.interactionWindowId = undefined
       existing.messageSnapshot = messageSnapshot
       existing.branchHead = input.assistantMessageId
-      this.applyRuntimeStateEvent(existing, { type: 'begin-turn', turn, clearQueue: true })
+      this.applyRuntimeStateEvent(existing, {
+        type: 'begin-turn',
+        turn,
+        clearQueue: true,
+        holdForBackgroundResults: turn.headless === true
+      })
 
       return {
         listeners: [
@@ -1573,7 +1578,7 @@ export class AgentSessionRuntimeService extends BaseService {
       agentType: input.agentType,
       modelId: input.modelId,
       messageSnapshot,
-      runtimeState: createAgentSessionRuntimeState(turn),
+      runtimeState: createAgentSessionRuntimeState(turn, { holdForBackgroundResults: turn.headless === true }),
       pendingInputs: existing?.pendingInputs
     }
     this.entries.set(input.sessionId, entry)
@@ -1659,7 +1664,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const deferred = execution.kind === 'autonomous-turn' ? execution.deferred?.turn : undefined
     if (deferred && ids.includes(deferred.userMessage.id)) {
       if (followUp) this.awaitFollowedOutcome(entry)
-      this.applyRuntimeStateEvent(entry, { type: 'run-placed', turn: deferred })
+      this.applyRuntimeStateEvent(entry, {
+        type: 'run-placed',
+        turn: deferred,
+        holdForBackgroundResults: deferred.headless === true
+      })
       return true
     }
     const owned = new Set(getAgentSessionRuntimeTurns(entry.runtimeState).flatMap((turn) => turn.taskIds))
@@ -1687,7 +1696,11 @@ export class AgentSessionRuntimeService extends BaseService {
     if (turn && followUp) this.awaitFollowedOutcome(entry)
     if (turn) {
       void this.notifyTurnBefore(entry, turn, 'already-running')
-      this.applyRuntimeStateEvent(entry, { type: 'run-placed', turn })
+      this.applyRuntimeStateEvent(entry, {
+        type: 'run-placed',
+        turn,
+        holdForBackgroundResults: turn.headless === true
+      })
     }
     return turn !== undefined
   }
@@ -4055,12 +4068,16 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry, connection)
     const connectionLoop = this.runConnectionLoop(entry, connection).finally(() => {
       if (this.isCurrentEntry(entry) && this.currentConnection(entry) === connection && !entry.closing) {
+        const hadBackgroundWork = hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
         void this.closeRuntimeConnection(connection, entry)
         this.resetConnectionRuntimeState(entry, connection, { preserveContextUsage: true })
         this.applyRuntimeStateEvent(entry, { type: 'connection-disconnected', connection })
         this.publishRuntimeControls(entry)
         entry.connectionGeneration = undefined
         if (entry.secondaryContextId) this.secondaryRoots.delete(entry.secondaryContextId)
+        if (hadBackgroundWork && !this.getSessionBusyState(entry.sessionId, { scope: 'foreground' }).busy) {
+          this._onRuntimeIdle.fire({ sessionId: entry.sessionId })
+        }
       }
       if (entry.stopping?.connection === connection) entry.stopping.confirmed()
       if (entry.connectionLoop === connectionLoop) entry.connectionLoop = undefined
@@ -5497,6 +5514,7 @@ export class AgentSessionRuntimeService extends BaseService {
     connection = this.currentConnection(entry)
   ): void {
     if (!this.isCurrentEntry(entry) || (connection && this.currentConnection(entry) !== connection)) return
+    const wasActive = hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
     const turn = this.currentTurn(entry)
     this.applyRuntimeStateEvent(entry, {
       type: 'connection-occupancy',
@@ -5509,7 +5527,10 @@ export class AgentSessionRuntimeService extends BaseService {
     if (active) {
       this.clearIdleTimer(entry)
     } else {
-      if (!this.getSessionBusyState(entry.sessionId, { scope: 'foreground' }).busy) this.refreshIdleTimer(entry)
+      if (!this.getSessionBusyState(entry.sessionId, { scope: 'foreground' }).busy) {
+        this.refreshIdleTimer(entry)
+        if (wasActive) this._onRuntimeIdle.fire({ sessionId: entry.sessionId })
+      }
     }
   }
 
@@ -5645,7 +5666,8 @@ export class AgentSessionRuntimeService extends BaseService {
       deferCurrentTurn:
         source !== undefined &&
         (this.isTurnLive(entry, source) ||
-          getAgentSessionRuntimeReply(entry.runtimeState, source)?.delivery.kind === 'awaiting-persistence')
+          getAgentSessionRuntimeReply(entry.runtimeState, source)?.delivery.kind === 'awaiting-persistence'),
+      holdForBackgroundResults: turn.headless === true
     })
   }
 
@@ -6710,7 +6732,12 @@ export class AgentSessionRuntimeService extends BaseService {
       trustedNotifyChannels: pending.trustedNotifyChannels
     })
     this.applyRuntimeStateEvent(entry, { type: 'dequeue-turn' })
-    this.applyRuntimeStateEvent(entry, { type: 'begin-turn', turn, reserved: true })
+    this.applyRuntimeStateEvent(entry, {
+      type: 'begin-turn',
+      turn,
+      reserved: true,
+      holdForBackgroundResults: turn.headless === true
+    })
     if (!liveAgent || !effectiveModel) {
       this.applyRuntimeStateEvent(entry, { type: 'clear-queue' })
       this.applyRuntimeStateEvent(entry, {

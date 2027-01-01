@@ -395,6 +395,8 @@ Electron 验证还发现一条既有持久化旁路：手动压缩的完成标�
 
 ### 12. 产品回复行为清单（2026-11-06）
 
+> 部分取代（2027-01-01）：对于交互式 turn（`headless !== true`），前台完成现在会立即结清回复，不再因后台子智能体运行而把输入框保持在 Pause 态；后台占用继续保持连接存活，`AgentBackgroundTaskSegment` 提供单任务停止入口，后台结果通知通过 `startBackgroundContinuationTurn()` 复用既有回复。headless turn 继续保留下方记录的保持等待契约。详见 [2027-01-01-interactive-background-subagent-settlement.md](../bug-fix/2027-01-01-interactive-background-subagent-settlement.md)。
+
 本节记录本轮确认的产品要求：属于当前请求、需要回传结果的后台子智能体尚未完成时，输入框保留停止入口，后续父线程进展与汇总沿用原助手消息。它限定在没有新用户输入或 steer 等回复切换边界的同一次产品回复内。原生前台轮结束、后台资源存活、产品回复完成是三个不同事实；此次整理不代表修复或验收已经完成。
 
 沿用同一助手消息的是父线程的进展与汇总。子线程完整输出仍由各自投影与历史持有，不直接拼入父线程正文。

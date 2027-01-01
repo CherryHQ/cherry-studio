@@ -544,9 +544,17 @@ runtime turn, while a confirmed context switch saves a boundary and its native b
 Cherry skips the command text in conversation messages and composer input recall.
 
 Background notification generations whose native source calls belong to an unfinished reply resume
-that reply and keep its assistant message ID. Main records intermediate native success but holds
-product completion while that reply has undrained results. Empty display task lists and connection
-release do not settle it; confirmed result drainage, ordered content and final persistence do.
+that reply and keep its assistant message ID. For **headless** replies (`holdForBackgroundResults: true`),
+Main records intermediate native success but holds product completion while that reply has undrained
+results; empty display task lists and connection release do not settle it, whereas confirmed result
+drainage, ordered content and final persistence do. For **interactive** replies
+(`holdForBackgroundResults: false`), foreground completion settles the reply immediately so the
+composer stays usable while background subagents keep running; connection occupancy retains the
+native owner, `AgentBackgroundTaskSegment` exposes per-task stop controls, and later background
+notifications append to an existing assistant reply via `startBackgroundContinuationTurn()`.
+Cross-session headless deliveries check `scope: 'runtime'` (which includes background occupancy) and
+resume when `onRuntimeIdle` fires after background work releases or the connection disconnects,
+avoiding a rebuild wait that would re-lock an interactive session.
 Before terminal persistence begins, an error or pause replaces held intermediate success;
 later success cannot erase that failure or pause. Events after settlement cannot reopen the reply.
 The model still chooses foreground/background through the native tool arguments. A resident command
@@ -1475,8 +1483,9 @@ reclamation remaps each retired extension by its un-namespaced base name so isol
 
 Children use the same independent projection/archive and `ai.projection.*` transport.
 Background occupancy retains the native owner. Attributed background-result facts keep the owning
-Main reply open through child reports and parent summarization; notifications without a new input
-boundary append to that same reply. A continuation uses its current triggering call, not the child's
+**headless** Main reply open through child reports and parent summarization, while interactive
+replies settle on foreground completion and append later background notifications to the existing
+reply without a new input boundary. A continuation uses its current triggering call, not the child's
 immutable creation call. Historical input snapshots update saved facts without reassigning old responses.
 `durable.observe` carries content, input outcomes, background-result facts and foreground completion
 from the same native commit revision. Within a run it sends message and input changes; snapshots arrive

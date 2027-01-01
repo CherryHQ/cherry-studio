@@ -61,6 +61,7 @@ export interface AgentSessionRuntimeReply<TTurn> {
   buffer: AgentControlChunk[]
   terminal?: AgentSessionTerminalOutcome
   pendingResultToolCallIds: readonly string[] | undefined
+  holdForBackgroundResults: boolean
   deliveryFailure?: { error: SerializedError }
 }
 
@@ -84,11 +85,16 @@ export interface AgentSessionRuntimeState<TTurn, TPendingTurn> {
 }
 
 export type AgentSessionRuntimeStateEvent<TTurn, TPendingTurn> =
-  | { type: 'begin-turn'; turn: TTurn; clearQueue?: boolean; reserved?: boolean }
+  | { type: 'begin-turn'; turn: TTurn; clearQueue?: boolean; reserved?: boolean; holdForBackgroundResults?: boolean }
   | { type: 'queue-turn'; turn: TPendingTurn }
   | { type: 'dequeue-turn' | 'clear-queue' }
-  | { type: 'run-placed'; turn: TTurn }
-  | { type: 'autonomous-turn-started'; turn: TTurn; deferCurrentTurn: boolean }
+  | { type: 'run-placed'; turn: TTurn; holdForBackgroundResults?: boolean }
+  | {
+      type: 'autonomous-turn-started'
+      turn: TTurn
+      deferCurrentTurn: boolean
+      holdForBackgroundResults?: boolean
+    }
   | { type: 'autonomous-turn-finished' | 'background-reply-resumed' }
   | {
       type:
@@ -142,16 +148,31 @@ export interface AgentSessionRuntimeTransition<TTurn, TPendingTurn> {
 function reply<TTurn>(
   turn: TTurn,
   delivery: 'reserved' | 'attaching' = 'reserved',
-  admission: AgentSessionRuntimeAdmissionPhase = 'admitted'
+  admission: AgentSessionRuntimeAdmissionPhase = 'admitted',
+  holdForBackgroundResults = false
 ): AgentSessionRuntimeReply<TTurn> {
-  return { turn, delivery: { kind: delivery }, admission, buffer: [], pendingResultToolCallIds: [] }
+  return {
+    turn,
+    delivery: { kind: delivery },
+    admission,
+    buffer: [],
+    pendingResultToolCallIds: [],
+    holdForBackgroundResults
+  }
+}
+
+function isReplyHeldByBackground<TTurn>(current: AgentSessionRuntimeReply<TTurn>): boolean {
+  return current.holdForBackgroundResults && current.pendingResultToolCallIds?.length !== 0
 }
 
 export function createAgentSessionRuntimeState<TTurn, TPendingTurn>(
-  turn?: TTurn
+  turn?: TTurn,
+  options?: { holdForBackgroundResults?: boolean }
 ): AgentSessionRuntimeState<TTurn, TPendingTurn> {
   return {
-    execution: turn ? { kind: 'turn', reply: reply(turn, 'attaching', 'pending') } : { kind: 'idle' },
+    execution: turn
+      ? { kind: 'turn', reply: reply(turn, 'attaching', 'pending', options?.holdForBackgroundResults === true) }
+      : { kind: 'idle' },
     queue: [],
     launch: { kind: 'idle' },
     connection: { kind: 'disconnected' }
@@ -266,7 +287,15 @@ function reduce<TTurn, TPendingTurn>(
       return {
         state: {
           ...state,
-          execution: { kind: 'turn', reply: reply(event.turn, event.reserved ? 'reserved' : 'attaching', 'pending') },
+          execution: {
+            kind: 'turn',
+            reply: reply(
+              event.turn,
+              event.reserved ? 'reserved' : 'attaching',
+              'pending',
+              event.holdForBackgroundResults === true
+            )
+          },
           queue: event.clearQueue ? [] : state.queue
         },
         effects: []
@@ -288,7 +317,9 @@ function reduce<TTurn, TPendingTurn>(
       )
         return invalid(state, event)
       const successor =
-        execution.kind === 'autonomous-turn' && execution.deferred ? execution.deferred : reply(event.turn)
+        execution.kind === 'autonomous-turn' && execution.deferred
+          ? execution.deferred
+          : reply(event.turn, 'reserved', 'admitted', event.holdForBackgroundResults === true)
       if (execution.kind === 'idle')
         return { state: { ...state, execution: { kind: 'turn', reply: successor } }, effects: [] }
       const source = execution.reply
@@ -336,7 +367,12 @@ function reduce<TTurn, TPendingTurn>(
       return {
         state: {
           ...state,
-          execution: { kind: 'autonomous-turn', reply: reply(event.turn), deferred, ownership: 'active' }
+          execution: {
+            kind: 'autonomous-turn',
+            reply: reply(event.turn, 'reserved', 'admitted', event.holdForBackgroundResults === true),
+            deferred,
+            ownership: 'active'
+          }
         },
         effects: deferred?.delivery.kind === 'suspending' ? [{ type: 'suspend-turn', turn: deferred.turn }] : []
       }
@@ -413,8 +449,9 @@ function reduce<TTurn, TPendingTurn>(
       const current = getAgentSessionRuntimeReply(state, event.turn)
       if (!current || current.delivery.kind === 'settled' || current.delivery.kind === 'awaiting-persistence')
         return { state, effects: [] }
-      const updated = replaceReply(state, { ...current, pendingResultToolCallIds: event.toolCallIds })
-      return event.toolCallIds?.length === 0 && current.terminal
+      const nextReply = { ...current, pendingResultToolCallIds: event.toolCallIds }
+      const updated = replaceReply(state, nextReply)
+      return isReplyHeldByBackground(current) && !isReplyHeldByBackground(nextReply) && current.terminal
         ? transitionAgentSessionRuntime(updated, {
             type: 'runtime-terminal',
             turn: event.turn,
@@ -438,7 +475,7 @@ function reduce<TTurn, TPendingTurn>(
           effects: []
         }
       }
-      const held = terminal.status === 'success' && current.pendingResultToolCallIds?.length !== 0
+      const held = terminal.status === 'success' && isReplyHeldByBackground(current)
       const settle = current.delivery.kind === 'open' && !held
       return {
         state: replaceReply(state, {
@@ -460,7 +497,7 @@ function reduce<TTurn, TPendingTurn>(
     case 'flush-transition': {
       const current = getAgentSessionRuntimeReply(state, event.turn)
       if (current?.delivery.kind !== 'open') return { state, effects: [] }
-      const held = current.terminal?.status === 'success' && current.pendingResultToolCallIds?.length !== 0
+      const held = current.terminal?.status === 'success' && isReplyHeldByBackground(current)
       const terminal =
         !held && current.terminal
           ? current.deliveryFailure
@@ -749,6 +786,6 @@ export function isAgentSessionRuntimeAwaitingBackground<TTurn, TPendingTurn>(
     (state.execution.kind === 'turn' || state.execution.kind === 'autonomous-turn') &&
     ['open', 'attaching', 'unopened'].includes(state.execution.reply.delivery.kind) &&
     state.execution.reply.terminal?.status === 'success' &&
-    state.execution.reply.pendingResultToolCallIds?.length !== 0
+    isReplyHeldByBackground(state.execution.reply)
   )
 }

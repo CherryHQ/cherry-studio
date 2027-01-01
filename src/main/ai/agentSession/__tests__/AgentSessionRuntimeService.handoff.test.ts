@@ -115,6 +115,8 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   const starts: StartRuntimeTurnInput[] = []
   const failures: unknown[] = []
   const sent: string[] = []
+  const steered: string[] = []
+  const stoppedTasks: string[] = []
   const closeGate = Promise.withResolvers<void>()
   let blockClose = false
   let blockTrace = false
@@ -159,11 +161,18 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
       send: async (input) => {
         sent.push(input.message.id)
       },
+      stopTask: async (taskId) => {
+        stoppedTasks.push(taskId)
+        return true
+      },
       ...(opts.redirect && {
         threadInput: {
           steer: {
             whenIdle: 'reject',
-            submit: async ({ inputId }) => ({ status: 'acknowledged', inputId, facts: ['accepted', 'queued'] })
+            submit: async ({ inputId }) => {
+              steered.push(inputId)
+              return { status: 'acknowledged', inputId, facts: ['accepted', 'queued'] }
+            }
           }
         }
       }),
@@ -317,6 +326,8 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
     starts,
     failures,
     sent,
+    steered,
+    stoppedTasks,
     open,
     openB,
     closeGate,
@@ -559,10 +570,264 @@ it.each(['before-admission', 'after-admission'] as const)(
   }
 )
 
+// Interactive replies settle on foreground completion so users can keep chatting while background subagents run.
+it('settles interactive reply with running background subagent, allows normal send and steer, and writes back cleanly', async () => {
+  const f = await fixture({ redirect: true })
+  const finishFirst = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated deployment', ['spawn-a'])
+  await f.emit({ type: 'response-start', responseId: 'launch-response' })
+  f.record('launch-response')
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a'] } })
+  await f.emit({ type: 'turn-complete' })
+  await finishFirst()
+
+  expect(f.service.getSessionBusyState('root', { scope: 'foreground' })).toEqual({ busy: false })
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  for (const scope of ['runtime', 'idle', 'archive'] as const) {
+    expect(f.service.getSessionBusyState('root', { scope })).toEqual({ busy: true, reason: 'background_work' })
+  }
+
+  const user2 = messages.saveMessage({
+    sessionId: 'root',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Check status' }] } }
+  })
+  const reply2 = messages.saveMessage({
+    sessionId: 'root',
+    message: { role: 'assistant', status: 'pending', data: { parts: [] }, messageSnapshot: snapshot }
+  })
+  const handle2 = f.service.beginTurn({
+    sessionId: 'root',
+    topicId: 'agent-session:root',
+    agentId: 'agent',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: reply2.id,
+    userMessage: user2,
+    messageSnapshot: snapshot
+  })
+  const finishSecond = f.open({
+    request: {
+      conversation: { id: 'root', topicId: 'agent-session:root' },
+      trigger: 'submit-message',
+      messageId: reply2.id,
+      runtime: { kind: 'agent-session', sessionId: 'root', turnId: handle2.turnId }
+    },
+    abortController: handle2.abortController,
+    listeners: handle2.listeners
+  })
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id, user2.id]))
+  expect(f.service.getSessionBusyState('root', { scope: 'foreground' })).toEqual({
+    busy: true,
+    reason: 'foreground_busy'
+  })
+
+  const steerUser = messages.saveMessage({
+    sessionId: 'root',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Also check logs' }] } }
+  })
+  f.service.enqueueUserMessage('root', steerUser, { followUp: false })
+  await vi.waitFor(() => expect(f.steered).toEqual([steerUser.id]))
+
+  await f.project('second-answer', 'Still deploying')
+  await f.emit({ type: 'response-start', responseId: 'second-response' })
+  f.record('second-response')
+  await f.emit({ type: 'turn-complete' })
+  await finishSecond()
+
+  expect(f.service.getSessionBusyState('root', { scope: 'foreground' })).toEqual({ busy: false })
+  expect(f.service.getSessionBusyState('root', { scope: 'runtime' })).toEqual({
+    busy: true,
+    reason: 'background_work'
+  })
+
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['spawn-a']
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  expect(f.starts[0].request.messageId).toBe(reply2.id)
+  const finishWake = f.open(f.starts[0])
+  await f.project('deploy-done', 'Deployment finished')
+  await f.emit({ type: 'response-start', responseId: 'deploy-summary-response' })
+  f.record('deploy-summary-response')
+  f.record('deploy-summary-response')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: [] } })
+  await f.emit({ type: 'background-work-state', active: false })
+  await finishWake()
+
+  const text = (id: string) =>
+    messages
+      .getSessionMessage('root', id)
+      .data.parts?.filter((part) => part.type === 'text')
+      .map((part) => part.text)
+  expect(text(f.replyB.id)).toEqual(['Delegated deployment'])
+  expect(text(reply2.id)).toEqual(['Still deploying', 'Deployment finished'])
+  expect(
+    dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .all()
+      .filter((row) => row.role === 'assistant')
+      .map((row) => row.id)
+      .sort()
+  ).toEqual([f.replyB.id, reply2.id].sort())
+  const charges = dbh.db.select().from(aiUsageRecordTable).all()
+  expect(charges.map((row) => row.requestId).sort()).toEqual([
+    'deploy-summary-response',
+    'launch-response',
+    'second-response'
+  ])
+  expect(f.sent).toEqual([f.user.id, user2.id])
+  for (const scope of ['foreground', 'runtime', 'idle', 'archive'] as const) {
+    expect(f.service.getSessionBusyState('root', { scope })).toEqual({ busy: false })
+  }
+})
+
+it('settles interactive reply and writes back staggered background subagents into the original reply', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a', 'spawn-b'])
+  await f.emit({ type: 'response-start', responseId: 'launch-response' })
+  f.record('launch-response')
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a', 'spawn-b'] } })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  expect(f.service.getSessionBusyState('root', { scope: 'runtime' })).toEqual({
+    busy: true,
+    reason: 'background_work'
+  })
+
+  for (const [index, call] of ['spawn-a', 'spawn-b'].entries()) {
+    await f.emit({
+      type: 'autonomous-turn-state',
+      state: 'started',
+      origin: { kind: 'background-work' },
+      sourceToolCallIds: [call]
+    })
+    await vi.waitFor(() => expect(f.starts).toHaveLength(index + 1))
+    expect(f.starts[index].request.messageId).toBe(f.replyB.id)
+    const finishWake = f.open(f.starts[index])
+    await f.project(`summary-${index}`, index === 0 ? 'First reviewer finished' : 'Final summary')
+    await f.emit({ type: 'response-start', responseId: `summary-response-${index}` })
+    f.record(`summary-response-${index}`)
+    f.record(`summary-response-${index}`)
+    await f.emit({ type: 'turn-complete' })
+    await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+    await f.emit({
+      type: 'background-results',
+      result: { status: 'confirmed', value: index === 0 ? ['spawn-b'] : [] }
+    })
+    await finishWake()
+    if (index === 0) {
+      expect(f.service.isSessionBusy('root')).toBe(false)
+      expect(f.service.getSessionBusyState('root', { scope: 'runtime' })).toEqual({
+        busy: true,
+        reason: 'background_work'
+      })
+    }
+  }
+  await f.emit({ type: 'background-work-state', active: false })
+
+  const replies = dbh.db
+    .select()
+    .from(agentSessionMessageTable)
+    .all()
+    .filter((row) => row.role === 'assistant')
+  expect(replies.map((row) => row.id)).toEqual([f.replyB.id])
+  expect(
+    messages
+      .getSessionMessage('root', f.replyB.id)
+      .data.parts?.filter((part) => part.type === 'text')
+      .map((part) => part.text)
+  ).toEqual(['Delegated review', 'First reviewer finished', 'Final summary'])
+  const charges = dbh.db.select().from(aiUsageRecordTable).all()
+  expect(charges.map((charge) => charge.requestId).sort()).toEqual([
+    'launch-response',
+    'summary-response-0',
+    'summary-response-1'
+  ])
+  expect(charges.every((charge) => charge.messageId === f.replyB.id)).toBe(true)
+  expect(f.sent).toEqual([f.user.id])
+  for (const scope of ['foreground', 'runtime', 'idle', 'archive'] as const) {
+    expect(f.service.getSessionBusyState('root', { scope })).toEqual({ busy: false })
+  }
+})
+
+it('recovers idle/archive readiness and notifies idle listeners when a background subagent is stopped', async () => {
+  const f = await fixture()
+  const onIdle = vi.fn()
+  f.service.onRuntimeIdle(onIdle)
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated task', ['spawn-a'])
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a'] } })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  expect(f.service.getSessionBusyState('root', { scope: 'idle' })).toEqual({ busy: true, reason: 'background_work' })
+  expect(f.service.getSessionBusyState('root', { scope: 'archive' })).toEqual({ busy: true, reason: 'background_work' })
+  onIdle.mockClear()
+
+  await expect(f.service.stopBackgroundTask('root', 'task-a')).resolves.toBe(true)
+  expect(f.stoppedTasks).toEqual(['task-a'])
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: [] } })
+  await f.emit({ type: 'background-tasks', tasks: [] })
+  await f.emit({ type: 'background-work-state', active: false })
+
+  for (const scope of ['foreground', 'runtime', 'idle', 'archive'] as const) {
+    expect(f.service.getSessionBusyState('root', { scope })).toEqual({ busy: false })
+  }
+  expect(onIdle).toHaveBeenCalledWith({ sessionId: 'root' })
+
+  const user2 = messages.saveMessage({
+    sessionId: 'root',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Next turn' }] } }
+  })
+  const reply2 = messages.saveMessage({
+    sessionId: 'root',
+    message: { role: 'assistant', status: 'pending', data: { parts: [] }, messageSnapshot: snapshot }
+  })
+  const handle2 = f.service.beginTurn({
+    sessionId: 'root',
+    topicId: 'agent-session:root',
+    agentId: 'agent',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: reply2.id,
+    userMessage: user2,
+    messageSnapshot: snapshot
+  })
+  f.open({
+    request: {
+      conversation: { id: 'root', topicId: 'agent-session:root' },
+      trigger: 'submit-message',
+      messageId: reply2.id,
+      runtime: { kind: 'agent-session', sessionId: 'root', turnId: handle2.turnId }
+    },
+    abortController: handle2.abortController,
+    listeners: handle2.listeners
+  })
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id, user2.id]))
+  await f.service.stopSession('root', 'user-requested')
+  expect(f.service.isSessionBusy('root')).toBe(false)
+})
+
 it.each([false, true])(
   'persists launch, progress and final background summaries in one reply (resident command: %s)',
   async (commandRemains) => {
-    const f = await fixture()
+    const f = await fixture({ headless: true })
     const finish = f.openB()
     await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
     await f.project('launch', 'Delegated review', ['spawn-a', 'spawn-b'])
@@ -623,7 +888,7 @@ it.each([false, true])(
 it.each([undefined, ['previous-call'], ['current-call', 'previous-call']])(
   'keeps a notification with sources %j in the existing admitted reply',
   async (sourceToolCallIds) => {
-    const f = await fixture()
+    const f = await fixture({ headless: true })
     const finish = f.openB()
     await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
     await f.project('current-launch', 'CURRENT_LAUNCH', ['current-call'])

@@ -318,7 +318,7 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (
         manager.hasLiveStream(topicId) ||
-        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'runtime' }).busy ||
         this.hasRunnableComposerFollowups(message.sessionId)
       ) {
         outcome = 'blocked'
@@ -367,7 +367,7 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (
         manager.hasLiveStream(topicId) ||
-        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'runtime' }).busy ||
         this.hasRunnableComposerFollowups(message.sessionId)
       ) {
         outcome = 'blocked'
@@ -378,7 +378,7 @@ export class AgentSessionDeliveryService extends BaseService {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
         if (
-          runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+          runtime.getSessionBusyState(message.sessionId, { scope: 'runtime' }).busy ||
           this.hasRunnableComposerFollowups(message.sessionId)
         ) {
           outcome = 'blocked'
@@ -395,7 +395,7 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (
         manager.hasLiveStream(topicId) ||
-        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'runtime' }).busy ||
         this.hasRunnableComposerFollowups(message.sessionId)
       ) {
         outcome = 'blocked'
