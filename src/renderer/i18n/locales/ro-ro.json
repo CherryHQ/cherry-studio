@@ -6505,6 +6505,7 @@
   "settings.mcp.builtinServers": "Servere integrate",
   "settings.mcp.builtinServersDescriptions.automatio": "Un agent AI pentru automatizare, programare și cercetare. Necesită un cont Automatio (gratuit la început). Apelurile de instrumente consumă credite.",
   "settings.mcp.builtinServersDescriptions.brave_search": "O implementare de server MCP care integrează API-ul Brave Search, oferind funcționalități de căutare web și locală. Necesită configurarea variabilei de mediu BRAVE_API_KEY",
+  "settings.mcp.builtinServersDescriptions.brewser": "Un browser pe care îl găzduiești și îl folosești cu agentul tău. Preia controlul pentru autentificare sau plată. Brewser trebuie să ruleze.",
   "settings.mcp.builtinServersDescriptions.browser": "Navighează folosind instantanee ale paginilor, apasă și introdu text în elemente, schimbă filele și gestionează dialogurile. Rulează implicit în fundal.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "Server MCP CloudBase pentru baze de date, funcții cloud, stocare de obiecte, găzduire statică și implementări. Necesită autentificare cu un cont CloudBase",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "Server DiDi MCP care oferă servicii de ride-hailing, inclusiv căutare pe hartă, estimare preț, gestionare comenzi și urmărire șofer. Disponibil doar în China continentală. Necesită configurarea variabilei de mediu DIDI_API_KEY",
