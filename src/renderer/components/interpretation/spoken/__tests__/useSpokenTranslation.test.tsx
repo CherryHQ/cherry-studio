@@ -1,9 +1,8 @@
-import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { Activity, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { captionIpc } from '@renderer/components/interpretation/__tests__/captionFixtures'
+import { captionIpc, storedPreferences } from '@renderer/components/interpretation/__tests__/captionFixtures'
 
 import { fakeAudio } from './fakeAudio'
 
@@ -12,6 +11,10 @@ vi.mock(
   async () => (await import('@renderer/components/interpretation/__tests__/captionFixtures')).captionIpc.module
 )
 
+vi.unmock('@data/PreferenceService')
+vi.unmock('@data/hooks/usePreference')
+
+const { preferenceService } = await import('@data/PreferenceService')
 const { useSpokenTranslation } = await import('../useSpokenTranslation')
 
 const DEVICE = 'feature.interpretation.spoken.device_id'
@@ -38,9 +41,9 @@ describe('useSpokenTranslation', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     captionIpc.reset()
-    MockUsePreferenceUtils.resetMocks()
-    MockUsePreferenceUtils.setPreferenceValue(DEVICE, null)
-    MockUsePreferenceUtils.setPreferenceValue(VOLUME, 80)
+    vi.stubGlobal('api', { preference: storedPreferences.api })
+    storedPreferences.values = {}
+    preferenceService.clearCache()
     fakeAudio.install()
   })
 
@@ -92,11 +95,10 @@ describe('useSpokenTranslation', () => {
   })
 
   it('follows the volume while it plays', async () => {
-    const { rerender } = await open()
+    await open()
     await read('one')
 
-    MockUsePreferenceUtils.setPreferenceValue(VOLUME, 20)
-    rerender()
+    await act(() => preferenceService.set(VOLUME, 20))
 
     expect(fakeAudio.heard()[0].gain).toBe(0.2)
   })
@@ -136,7 +138,7 @@ describe('useSpokenTranslation', () => {
   it('reports a missing device, plays nowhere else, and returns to it', async () => {
     const all = fakeAudio.devices
     fakeAudio.devices = all.slice(0, 2)
-    MockUsePreferenceUtils.setPreferenceValue(DEVICE, 'headset')
+    storedPreferences.values = { [DEVICE]: 'headset' }
     await open()
     await read('one')
     expect(reports()).toEqual([{ type: 'output', deviceId: null }])
@@ -147,6 +149,23 @@ describe('useSpokenTranslation', () => {
     await read('two')
     expect(reports()[1]).toEqual({ type: 'output', deviceId: 'headset' })
     expect(fakeAudio.heard()[0].sinkId).toBe('headset')
+  })
+
+  it('names no other device while the chosen one is still being looked up', async () => {
+    storedPreferences.values = { [DEVICE]: 'headset' }
+    const arrival = Promise.withResolvers<void>()
+    const { get } = storedPreferences.api
+    const late: typeof get = async (key) => {
+      await arrival.promise
+      return get(key)
+    }
+    vi.stubGlobal('api', { preference: { ...storedPreferences.api, get: late } })
+    await open()
+    expect(reports()).toEqual([])
+
+    arrival.resolve()
+    await settle()
+    expect(reports()).toEqual([{ type: 'output', deviceId: 'headset' }])
   })
 
   it('reports a sentence that could not be played', async () => {
