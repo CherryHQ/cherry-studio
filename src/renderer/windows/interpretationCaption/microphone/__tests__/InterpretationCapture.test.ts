@@ -3,9 +3,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MicrophoneDevice } from '@renderer/services/voice'
 import type { InterpretationCaptureEvent, InterpretationSoundSource } from '@shared/ai/interpretation'
 
-import { type CaptureAudioContext, type CaptureWorkletNode, InterpretationCapture } from '../InterpretationCapture'
+import {
+  type CaptureAudioContext,
+  type CaptureWorkletNode,
+  InterpretationCapture,
+  type InterpretationCaptureDeps
+} from '../InterpretationCapture'
 
-function createHarness(deviceId: string | null = null, from: InterpretationSoundSource = 'microphone') {
+function createHarness(
+  deviceId: string | null = null,
+  from: InterpretationSoundSource = 'microphone',
+  deps: InterpretationCaptureDeps = {}
+) {
   const tracks = [
     {
       label: 'Built-in Mic',
@@ -69,11 +78,13 @@ function createHarness(deviceId: string | null = null, from: InterpretationSound
       subscribeDevices: (listener) => {
         onDeviceChange = listener
         return unsubscribe
-      }
+      },
+      ...deps
     }
   )
   return {
     capture,
+    stream,
     tracks,
     getUserMedia,
     getDisplayMedia,
@@ -92,7 +103,10 @@ function createHarness(deviceId: string | null = null, from: InterpretationSound
 }
 
 describe('InterpretationCapture', () => {
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   it('reports a microphone that stops delivering without ending, and since when', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
@@ -219,6 +233,46 @@ describe('InterpretationCapture', () => {
       h.setDefault({ deviceId: 'headset', label: 'Headset' })
       h.fireDeviceChange()
       await vi.waitFor(() => expect(h.events.at(-1)).toEqual({ type: 'default-changed' }))
+    })
+
+    // Loudspeakers and the headphone socket of one computer share a group.
+    const SOCKET = { kind: 'audiooutput', deviceId: 'socket', groupId: 'built-in', label: 'Headphones' }
+    const SPEAKERS = { kind: 'audiooutput', deviceId: 'speakers', groupId: 'built-in', label: 'Speakers' }
+    const USB = { kind: 'audiooutput', deviceId: 'usb', groupId: 'usb', label: 'USB Headset' }
+    const byDefault = (label: string) => ({ kind: 'audiooutput', deviceId: 'default', groupId: 'built-in', label })
+
+    it.each([
+      ['whose names tell them apart', 'Default - Speakers', 'Default - Headphones'],
+      ['that only the name of the default tells apart', 'Internal output', 'Line out']
+    ])('opens again on a switch between two outputs of one group %s', async (_, before, after) => {
+      let devices: object[] = [byDefault(before), SOCKET, SPEAKERS]
+      vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => devices } })
+      const h = createHarness(null, 'system', { resolveDefaultDevice: undefined })
+      await h.capture.start()
+
+      // Another device that is plugged in changes nothing.
+      devices = [...devices, USB]
+      h.fireDeviceChange()
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(h.events.map(({ type }) => type)).toEqual(['opened'])
+
+      devices = [byDefault(after), SOCKET, SPEAKERS, USB]
+      h.fireDeviceChange()
+      await vi.waitFor(() => expect(h.events.at(-1)).toEqual({ type: 'default-changed' }))
+    })
+
+    it('stays open when the system starts to name its outputs', async () => {
+      let devices: object[] = [{ kind: 'audiooutput', deviceId: '', groupId: '', label: '' }]
+      vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => devices } })
+      const h = createHarness(null, 'system', { resolveDefaultDevice: undefined })
+      h.getDisplayMedia.mockImplementationOnce(async () => {
+        devices = [byDefault('Default - Speakers'), SOCKET, SPEAKERS]
+        return h.stream
+      })
+      await h.capture.start()
+      h.fireDeviceChange()
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(h.events.map(({ type }) => type)).toEqual(['opened'])
     })
 
     it('takes a track that ended before it was heard for a missing permission, and one that ended later for a loss', async () => {
