@@ -808,6 +808,9 @@ function CustomProviderEndpointFields({
           </div>
           <Switch
             size="xs"
+            // Every text endpoint renders this switch, so the accessible name carries the endpoint
+            // label: a screen reader must be able to tell the chat switch from the responses one.
+            aria-label={`${t('settings.provider.create_custom.endpoint_fields.complete_path.label')} (${t(CUSTOM_PROVIDER_ENDPOINT_LABEL_KEYS[endpointType])})`}
             checked={isCompletePath}
             onCheckedChange={(checked) => onCompletePathChange(endpointType, checked)}
           />

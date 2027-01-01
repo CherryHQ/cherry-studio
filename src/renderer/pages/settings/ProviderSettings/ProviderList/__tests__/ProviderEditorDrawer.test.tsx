@@ -1,5 +1,5 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
@@ -447,8 +447,10 @@ describe('ProviderEditorDrawer', () => {
       target: { value: 'https://api.example.com/v1/chat/completions' }
     })
 
-    const chatEndpointInput = screen.getByLabelText('settings.provider.more_endpoints.openai_chat')
-    const completePathSwitch = within(chatEndpointInput.parentElement?.parentElement as HTMLElement).getByRole('switch')
+    const completePathSwitch = screen.getByRole('switch', { name: /complete_path\.label.*openai_chat/ })
+    for (const control of screen.getAllByRole('switch')) {
+      expect(control.getAttribute('aria-label') ?? '').not.toBe('')
+    }
     expect(completePathSwitch).not.toBeChecked()
     fireEvent.click(completePathSwitch)
     expect(completePathSwitch).toBeChecked()
