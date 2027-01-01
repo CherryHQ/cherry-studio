@@ -2,9 +2,11 @@ import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
+import { resolveNativeFileSupport } from '../../params/nativeFileSupport'
 import type { RetryPolicy } from '../retryPolicy'
 
 const getByProviderId = vi.fn()
@@ -26,6 +28,7 @@ vi.mock('../../params/buildAgentParams', () => ({
   buildAgentParams: (...a: unknown[]) => buildAgentParams(...a)
 }))
 
+const { modelRouterRegistry } = await import('@main/ai/routing')
 const { buildFallbackModels } = await import('../buildFallbackModels')
 
 const usagePlugin = { name: 'usage' }
@@ -76,6 +79,14 @@ const baseArgs = {
 describe('buildFallbackModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => sessionId,
+      route: async () => {
+        throw new Error('unused')
+      }
+    })
     getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic' }))
     resolveLanguageModel.mockImplementation(async (_pid, _settings, modelId) => ({ modelId, _resolved: true }))
   })
@@ -151,6 +162,7 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
+    expect(fallback).toMatchObject({ providerId: 'anthropic', modelId: 'claude-x' })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })
@@ -391,6 +403,99 @@ describe('buildFallbackModels', () => {
     expect(await resolveSupported()).not.toBeNull()
   })
 
+  it.each([
+    ['openai-chat', 'audio/ogg', 512, false],
+    ['openai-chat', 'audio/wav', 512, true],
+    ['openai-responses', 'audio/ogg', 512, true],
+    ['openai-responses', 'audio/x-flac', 512, false],
+    ['openai-responses', 'audio/aac', 512, false],
+    ['openai-responses', 'audio/wav', 50 * 1024 * 1024 + 1, false]
+  ] as const)('checks %s support for replayed %s', async (audioInputPolicy, mediaType, encodedBytes, supported) => {
+    getByKey.mockReturnValue(makeModel({ capabilities: [AUDIO] }))
+    stubBuildAgentParams('gpt-audio')
+    buildAgentParams.mockResolvedValue({
+      ...(await buildAgentParams()),
+      nativeFileSupport: { ...ALL_NATIVE_SUPPORT, audioInputPolicy }
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini',
+      requiredNativeFileSupport: {
+        ...NO_NATIVE_SUPPORT,
+        audio: true,
+        audioInputs: [{ mediaType, encodedBytes, role: 'user' }]
+      },
+      retryPolicy: policy(['openai::gpt-audio'])
+    })
+    expect((await resolve()) !== null).toBe(supported)
+  })
+
+  it.each(['openai-chat', 'openai-responses'] as const)(
+    'skips %s fallback when assistant audio is replayed alongside user audio',
+    async (audioInputPolicy) => {
+      getByKey.mockReturnValue(makeModel({ capabilities: [AUDIO] }))
+      stubBuildAgentParams('gpt-audio')
+      buildAgentParams.mockResolvedValue({
+        ...(await buildAgentParams()),
+        nativeFileSupport: { ...ALL_NATIVE_SUPPORT, audioInputPolicy }
+      })
+      const [resolve] = buildFallbackModels({
+        ...baseArgs,
+        primaryUniqueModelId: 'google::gemini',
+        requiredNativeFileSupport: {
+          ...NO_NATIVE_SUPPORT,
+          audio: true,
+          audioInputs: [
+            { mediaType: 'audio/wav', encodedBytes: 512, role: 'user' },
+            { mediaType: 'audio/wav', encodedBytes: 512, role: 'assistant' }
+          ]
+        },
+        retryPolicy: policy(['openai::gpt-audio'])
+      })
+      expect(await resolve()).toBeNull()
+      expect(resolveLanguageModel).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['openrouter', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'assistant', 'audio/wav', false],
+    ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'assistant', 'audio/wav', false],
+    ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'user', 'audio/ogg', false],
+    ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'user', 'audio/wav', true],
+    ['openrouter', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'user', 'audio/wav', true],
+    ['google', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'assistant', 'audio/wav', true],
+    ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'assistant', 'audio/wav', true]
+  ] as const)('checks %s %s replay of %s %s', async (id, endpointType, role, mediaType, supported) => {
+    const provider = makeProvider({ id })
+    const model = makeModel({ capabilities: [AUDIO] })
+    getByProviderId.mockReturnValue(provider)
+    getByKey.mockReturnValue(model)
+    const nativeFileSupport = resolveNativeFileSupport(provider, model, {
+      aiSdkProviderId: id,
+      runtimeProviderId: id,
+      endpointType
+    })
+    stubBuildAgentParams('audio')
+    buildAgentParams.mockResolvedValue({
+      ...(await buildAgentParams()),
+      nativeFileSupport
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::primary',
+      requiredNativeFileSupport: {
+        ...NO_NATIVE_SUPPORT,
+        audio: true,
+        audioInputs: [
+          { mediaType: 'audio/wav', encodedBytes: 512, role: 'user' },
+          { mediaType, encodedBytes: 512, role }
+        ]
+      },
+      retryPolicy: policy([id + '::audio'])
+    })
+    expect((await resolve()) !== null).toBe(supported)
+  })
+
   it('gates native PDF support after resolving fallback provider parameters', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::pdf', providerId: 'anthropic' }))
     stubBuildAgentParams('pdf-model')
@@ -433,6 +538,16 @@ describe('buildFallbackModels', () => {
       retryPolicy: policy(['anthropic::fallback'])
     })
     await expect(resolveAbort()).rejects.toBe(abort)
+  })
+
+  it('skips Cherry Cloud Auto, which has no model of its own to call', () => {
+    expect(
+      buildFallbackModels({
+        ...baseArgs,
+        primaryUniqueModelId: 'openai::gpt-4',
+        retryPolicy: policy([CHERRY_CLOUD_AUTO_MODEL_ID])
+      })
+    ).toEqual([])
   })
 
   it('drops invalid, active, and duplicate fallback ids deterministically', () => {

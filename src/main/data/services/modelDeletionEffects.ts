@@ -1,10 +1,32 @@
 import { and, inArray, isNotNull, sql } from 'drizzle-orm'
 
+import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { DbType } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { getDataService } from '@data/services/dataServiceRegistry'
+import { loggerService } from '@logger'
 
+const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
+const CLEARABLE_MODEL_PREFERENCE_KEYS = [
+  'chat.context_settings.compress.model_id',
+  'feature.paintings.default_model_id'
+] as const
+
+export type ClearableModelPreferenceKey = (typeof CLEARABLE_MODEL_PREFERENCE_KEYS)[number]
+
+/** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate). */
+export function getUserDefaultModelIds(): Set<string> {
+  const preferenceService = application.get('PreferenceService')
+  const ids = [
+    preferenceService.get('chat.default_model_id'),
+    preferenceService.get('feature.quick_assistant.model_id'),
+    preferenceService.get('feature.translate.model_id')
+  ].filter((id): id is string => typeof id === 'string' && id.length > 0)
+  return new Set(ids)
+}
 
 /**
  * Sessions whose override points at one of `uniqueModelIds`. Read before the delete: `ON DELETE SET NULL`
@@ -26,16 +48,17 @@ export function selectSessionsUsingModelsTx(tx: Pick<DbType, 'select'>, uniqueMo
 }
 
 /**
- * Clear per-session Local Agent Cherry Gateway overrides pointing at deleted models.
- * `local_model` is a JSON column without a foreign key, so deletion would otherwise strand sessions.
+ * Local Agent defaults and session overrides both store gateway model IDs in JSON without foreign keys.
+ * Clear both in the deletion transaction and return the sessions whose overrides changed.
  */
-export function clearSessionsUsingLocalModelsTx(
+export function clearDeletedLocalAgentModelsTx(
   tx: Pick<DbType, 'update'>,
   uniqueModelIds: readonly string[]
 ): string[] {
   const sessionIds: string[] = []
   for (let i = 0; i < uniqueModelIds.length; i += SQLITE_INARRAY_CHUNK) {
     const chunk = uniqueModelIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+    agentProviderService.clearGatewayModelsTx(tx, chunk)
     for (const row of tx
       .update(agentSessionTable)
       .set({ localModel: null })
@@ -55,9 +78,54 @@ export function clearSessionsUsingLocalModelsTx(
   return sessionIds
 }
 
-/** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
-export function notifyModelsDeleted(uniqueModelIds: readonly string[], sessionIds: readonly string[]): void {
+export interface ModelDeletionReferenceChanges {
+  assistantIds: string[]
+  clearedPreferenceKeys: Set<ClearableModelPreferenceKey>
+}
+
+export function createModelDeletionReferenceChanges(): ModelDeletionReferenceChanges {
+  return {
+    assistantIds: [],
+    clearedPreferenceKeys: new Set()
+  }
+}
+
+/** Collect changes across deletion batches and publish them only after the transaction commits. */
+export function clearDeletedModelReferencesTx(
+  tx: Pick<DbType, 'select' | 'update'>,
+  uniqueModelIds: readonly string[],
+  changes: ModelDeletionReferenceChanges
+): void {
   if (uniqueModelIds.length === 0) return
+  changes.assistantIds.push(...getDataService('AssistantService').clearCompressionModelOverridesTx(tx, uniqueModelIds))
+
+  const clearedKeys = application
+    .get('PreferenceService')
+    .clearMatchingDefaultValuesTx(tx, CLEARABLE_MODEL_PREFERENCE_KEYS, uniqueModelIds)
+
+  for (const key of clearedKeys) {
+    changes.clearedPreferenceKeys.add(key)
+  }
+}
+
+/** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
+export function notifyModelsDeleted(
+  uniqueModelIds: readonly string[],
+  sessionIds: readonly string[],
+  referenceChanges: ModelDeletionReferenceChanges
+): void {
+  if (uniqueModelIds.length === 0) return
+  if (referenceChanges.clearedPreferenceKeys.size > 0) {
+    const preferenceService = application.get('PreferenceService')
+    for (const key of referenceChanges.clearedPreferenceKeys) {
+      void Promise.resolve(preferenceService.syncCommittedValue?.(key, null)).catch((error) => {
+        logger.warn('Failed to sync cleared model preference after model deletion', {
+          key,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      })
+    }
+  }
   const uniqueSessionIds = [...new Set(sessionIds)]
   notifyDataApiDataChange([
     { endpoint: '/models', kind: 'membership', entityIds: [...uniqueModelIds] },
@@ -66,4 +134,5 @@ export function notifyModelsDeleted(uniqueModelIds: readonly string[], sessionId
       : [])
   ])
   notifyDataApiDataChange([{ endpoint: '/agents', kind: 'projection' }, { endpoint: '/agents/:agentId' }])
+  getDataService('AssistantService').notifyReadModelChange(referenceChanges.assistantIds, 'projection')
 }

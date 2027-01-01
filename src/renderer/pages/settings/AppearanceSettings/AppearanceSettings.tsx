@@ -29,6 +29,7 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTimer } from '@renderer/hooks/useTimer'
 import useUserTheme from '@renderer/hooks/useUserTheme'
@@ -78,6 +79,20 @@ type ThemePreviewOption = {
 const defaultFontPreviewFamily = 'Ubuntu, -apple-system, system-ui, Arial, sans-serif'
 const fontComboboxClassName = 'h-8 rounded-md border-border bg-transparent pl-3 pr-8 text-sm dark:bg-input/30'
 const logger = loggerService.withContext('AppearanceSettings')
+
+function FontOption({ option }: { option: ComboboxOption }) {
+  const [labelRef, labelOverflows] = useTextOverflow<HTMLDivElement>(option.label)
+  return (
+    <Tooltip title={option.label} placement="left" delay={500} isOpen={labelOverflows ? undefined : false} asChild>
+      <div
+        ref={labelRef}
+        className="w-full min-w-0 truncate"
+        style={{ fontFamily: option.value || defaultFontPreviewFamily }}>
+        {option.label}
+      </div>
+    </Tooltip>
+  )
+}
 
 export async function confirmMenuPresentationModeChange({
   currentMode,
@@ -283,17 +298,7 @@ const AppearanceSettings: FC = () => {
     [fontList, t]
   )
 
-  const renderFontOption = useCallback((option: ComboboxOption) => {
-    const fontFamily = option.value || defaultFontPreviewFamily
-
-    return (
-      <Tooltip title={option.label} placement="left" delay={500} fullWidthTrigger>
-        <div className="w-full min-w-0 truncate" style={{ fontFamily }}>
-          {option.label}
-        </div>
-      </Tooltip>
-    )
-  }, [])
+  const renderFontOption = useCallback((option: ComboboxOption) => <FontOption option={option} />, [])
 
   const handleFontComboboxChange = useCallback((value: string | string[], onChange: (font: string) => void) => {
     onChange(Array.isArray(value) ? '' : value)
@@ -362,38 +367,32 @@ const AppearanceSettings: FC = () => {
           <SettingRowTitle>{t('settings.zoom.title')}</SettingRowTitle>
           <ZoomButtonGroup>
             {!isDefaultZoom && (
-              <Tooltip content={t('preview.reset')} delay={800}>
-                <Button
-                  onClick={() => handleZoomFactor(0, true)}
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t('preview.reset')}
-                  className="size-8 text-muted-foreground">
-                  <ResetIcon size="14" />
-                </Button>
-              </Tooltip>
+              <Button
+                onClick={() => handleZoomFactor(0, true)}
+                variant="ghost"
+                size="icon"
+                aria-label={t('preview.reset')}
+                className="size-8 text-muted-foreground">
+                <ResetIcon size="14" />
+              </Button>
             )}
-            <Tooltip content={t('preview.zoom_out')} delay={800}>
-              <Button
-                onClick={() => handleZoomFactor(-0.1)}
-                variant="ghost"
-                size="icon"
-                aria-label={t('preview.zoom_out')}
-                className="size-8 text-muted-foreground">
-                <Minus size="14" />
-              </Button>
-            </Tooltip>
+            <Button
+              onClick={() => handleZoomFactor(-0.1)}
+              variant="ghost"
+              size="icon"
+              aria-label={t('preview.zoom_out')}
+              className="size-8 text-muted-foreground">
+              <Minus size="14" />
+            </Button>
             <ZoomValue>{Math.round(currentZoom * 100)}%</ZoomValue>
-            <Tooltip content={t('preview.zoom_in')} delay={800}>
-              <Button
-                onClick={() => handleZoomFactor(0.1)}
-                variant="ghost"
-                size="icon"
-                aria-label={t('preview.zoom_in')}
-                className="size-8 text-muted-foreground">
-                <Plus size="14" />
-              </Button>
-            </Tooltip>
+            <Button
+              onClick={() => handleZoomFactor(0.1)}
+              variant="ghost"
+              size="icon"
+              aria-label={t('preview.zoom_in')}
+              className="size-8 text-muted-foreground">
+              <Plus size="14" />
+            </Button>
           </ZoomButtonGroup>
         </SettingRow>
         {isMac && (

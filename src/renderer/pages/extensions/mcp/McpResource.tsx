@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -11,7 +12,6 @@ import {
   Flex
 } from '@cherrystudio/ui'
 import { formatFileSize } from '@renderer/utils/file'
-import type { McpResource } from '@shared/types/mcp'
 
 import { McpDetailItem, McpDetailList } from './McpDetailList'
 import McpResourcePreview from './McpResourcePreview'

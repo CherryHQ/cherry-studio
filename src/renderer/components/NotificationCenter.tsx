@@ -112,7 +112,7 @@ function NotificationItem({
           aria-label={task ? undefined : record.title}
           aria-describedby={record.readAt === null ? unreadDescriptionId : undefined}
           aria-expanded={expandable ? expanded : undefined}
-          className="block h-auto w-full min-w-0 whitespace-normal px-2 py-2 text-left group-hover:bg-accent group-focus-within:bg-accent"
+          className="block h-auto w-full min-w-0 px-2 py-2 text-left whitespace-normal group-focus-within:bg-accent group-hover:bg-accent"
           disabled={activating}
           onClick={() => void activate()}>
           <span
@@ -163,7 +163,7 @@ function NotificationItem({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="absolute top-3 right-1 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground focus-visible:text-foreground"
+          className="absolute top-3 right-1 text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-foreground focus-visible:text-foreground"
           aria-label={t('notification.center.dismiss')}
           disabled={dismissing}
           onClick={() =>
@@ -326,7 +326,7 @@ export function NotificationCenterButton({
         center.toggle(drawerSide)
         onRequestClose?.()
       }}>
-      <Bell className="!text-muted-foreground size-4" aria-hidden="true" />
+      <Bell className="size-4 !text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1 text-left">{t('settings.notification.title')}</span>
       {center.hasUnread && (
         <span className="size-1.5 shrink-0 rounded-full bg-destructive">
@@ -342,7 +342,13 @@ export function NotificationCenterButton({
   )
 }
 
-export function NotificationCenterProvider({ children }: { children: ReactNode }) {
+export function NotificationCenterProvider({
+  children,
+  hasTabBar = true
+}: {
+  children: ReactNode
+  hasTabBar?: boolean
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [side, setSide] = useState<DrawerSide>('left')
@@ -392,10 +398,10 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
         data-notification-viewport
         className="pointer-events-none fixed z-50 overflow-hidden rounded-[12px]"
         style={{
-          left: 'var(--notification-left, 0px)',
-          top: 'var(--app-top-chrome-height)',
-          bottom: '6px',
-          right: '6px'
+          left: hasTabBar ? 'var(--notification-left, 0px)' : 0,
+          top: hasTabBar ? 'var(--app-top-chrome-height)' : 0,
+          bottom: hasTabBar ? '6px' : 0,
+          right: hasTabBar ? '6px' : 0
         }}
       />
       <Drawer open={open} onOpenChange={changeOpen} direction={side} modal={false}>
@@ -411,7 +417,7 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
             width: 'min(384px, 100%)',
             maxWidth: 'none'
           }}
-          className="pointer-events-auto absolute overflow-hidden rounded-[12px] border-[0.5px] border-border bg-popover text-popover-foreground shadow-lg motion-reduce:transition-none motion-reduce:animate-none"
+          className="pointer-events-auto absolute overflow-hidden rounded-[12px] border-[0.5px] border-border bg-popover text-popover-foreground shadow-lg motion-reduce:animate-none motion-reduce:transition-none"
           onEscapeKeyDown={() => {
             returnFocus.current = true
           }}
@@ -426,8 +432,11 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
               returnFocus.current = false
             }
           }}>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 pt-4 pr-3 pb-2 pl-5">
-            <DrawerTitle className="mr-auto min-w-0 text-base leading-6 font-semibold wrap-anywhere">
+          <div
+            className={`flex shrink-0 items-center gap-2 ${hasTabBar ? 'px-6 pt-3 pb-1' : 'h-(--app-top-chrome-height) px-4'}`}
+            style={!hasTabBar && side === 'left' ? { paddingLeft: 'max(16px, env(titlebar-area-x, 0px))' } : undefined}>
+            <DrawerTitle
+              className={`mr-auto min-w-0 wrap-anywhere ${hasTabBar ? 'text-base leading-6 font-semibold' : 'text-sm font-medium'}`}>
               {t('notification.center.title')}
             </DrawerTitle>
             <Button

@@ -66,7 +66,7 @@ function getTaskTitle(record: Record<string, unknown>): string | undefined {
     }
     const title = asTaskString(value)
     if (!title) continue
-    if (key === 'subject' && typeof value === 'string' && /^\d+$/.test(title)) return title
+    if (key === 'subject' && typeof value === 'string') return title
     if (!isOrdinalTaskTitle(title)) return title
   }
   return undefined
@@ -263,6 +263,10 @@ function applyTaskLedgerPart(
   }
 
   if (toolName === 'TaskCreate') {
+    const inputRecord = isPlainRecord(input) ? input : {}
+    if (part.state === 'input-available' && !getTaskTitle(inputRecord) && !getTaskActiveText(inputRecord)) {
+      return 'ignored'
+    }
     const currentPlanCompleted = taskMap.size > 0 && taskMap.values().every((task) => task.status === 'completed')
     const startsFreshPlan =
       currentPlanCompleted || (state.planMessageId !== undefined && state.planMessageId !== messageId)
@@ -279,7 +283,6 @@ function applyTaskLedgerPart(
     }
 
     if (taskMap.size === 0) state.currentPlanTaskIds ??= new Set()
-    const inputRecord = isPlainRecord(input) ? input : {}
     const outputRecord = isPlainRecord(output) ? output : {}
     const outputTask = isPlainRecord(outputRecord.task) ? outputRecord.task : undefined
     const outputTextId =
@@ -300,7 +303,8 @@ function applyTaskLedgerPart(
 
   if (toolName === 'TaskUpdate') {
     const inputRecord = isPlainRecord(input) ? input : {}
-    const id = getTaskId(inputRecord) ?? (isPlainRecord(output) ? getTaskId(output) : undefined) ?? fallbackId
+    const explicitId = getTaskId(inputRecord) ?? (isPlainRecord(output) ? getTaskId(output) : undefined)
+    const id = explicitId ?? fallbackId
     const taskStatus = inputRecord.status ?? (isPlainRecord(output) ? output.status : undefined)
     if (isDeletedTaskStatus(taskStatus)) {
       if (part.state !== 'output-available') return 'ignored'
@@ -310,13 +314,16 @@ function applyTaskLedgerPart(
       state.currentPlanTaskIds?.delete(id)
       return 'applied'
     }
-    state.planMessageId ??= messageId
     const existing = taskMap.get(id)
     const status = normalizeTaskStatus(inputRecord.status)
+    const explicitTitle = getTaskTitle(inputRecord)
+    const explicitActiveText = getTaskActiveText(inputRecord)
+    if (!status && !explicitTitle && !explicitActiveText) return 'ignored'
+    state.planMessageId ??= messageId
     // Description and spinner text can supply a missing title, but they do not rename a task.
     const titleSource = existing?.content ? { subject: inputRecord.subject, task: inputRecord.task } : inputRecord
     const content = getTaskTitle(titleSource) ?? existing?.content
-    const activeForm = getTaskActiveText(inputRecord) ?? existing?.activeForm
+    const activeForm = explicitActiveText ?? existing?.activeForm
     taskMap.set(id, {
       id,
       content,
@@ -350,13 +357,14 @@ function applyTaskLedgerPart(
         state.currentPlanTaskIds?.delete(id)
         continue
       }
-      const content = getTaskTitle(task)
+      const existing = taskMap.get(id)
+      const content = getTaskTitle(task) ?? existing?.content
       if (!content && isOrdinalTaskTitle(id)) continue
       if (state.currentPlanTaskIds && !state.currentPlanTaskIds.has(id)) continue
       taskMap.set(id, {
         id,
         content,
-        status: normalizeTaskStatus(task.status) ?? 'pending'
+        status: normalizeTaskStatus(task.status) ?? existing?.status ?? 'pending'
       })
     }
     for (const id of taskMap.keys()) {

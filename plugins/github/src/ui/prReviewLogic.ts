@@ -1,5 +1,7 @@
+import { type ChecksSummary, hasMergeConflicts, summarizeChecks } from '../review'
 import type {
   AccountPullRequestDetail,
+  PullRequestDetail,
   PrDiffSide,
   PrReactionContent,
   PrReactionGroup,
@@ -28,45 +30,13 @@ export function groupChecks(checks: readonly PullRequestCheck[]): GroupedChecks 
   return { attention, running, completed }
 }
 
-export interface ChecksSummary {
-  readonly failed: number
-  readonly pending: number
-  readonly passed: number
-  readonly skipped: number
-  readonly total: number
-  readonly overallState: 'NONE' | 'FAILURE' | 'PENDING' | 'SUCCESS'
-}
-
-/** Counts checks by actionable outcome, keeping SKIPPED/NEUTRAL separate from passed runs. */
-export function summarizeChecks(
-  checks: readonly PullRequestCheck[],
-  summary?: AccountPullRequestDetail['checksSummary']
-): ChecksSummary {
-  if (summary && (summary.truncated || summary.total > checks.length)) {
-    const { failed, pending, passed, total, state } = summary
-    return {
-      failed,
-      pending,
-      passed,
-      total,
-      skipped: Math.max(0, total - failed - pending - passed),
-      overallState: state
-    }
-  }
-  let failed = 0
-  let pending = 0
-  let passed = 0
-  let skipped = 0
-  for (const check of checks) {
-    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') failed += 1
-    else if (check.normalizedState === 'PENDING') pending += 1
-    else if (check.normalizedState === 'SUCCESS') passed += 1
-    else skipped += 1
-  }
-  const total = checks.length
-  const overallState: ChecksSummary['overallState'] =
-    total === 0 ? 'NONE' : failed > 0 ? 'FAILURE' : pending > 0 ? 'PENDING' : 'SUCCESS'
-  return { failed, pending, passed, skipped, total, overallState }
+export const CHECK_STATE_LABEL_KEYS: Record<PullRequestCheck['normalizedState'], string> = {
+  FAILURE: 'pr.checks.state.failure',
+  CANCELLED: 'pr.checks.state.cancelled',
+  PENDING: 'pr.checks.state.pending',
+  SUCCESS: 'pr.checks.state.success',
+  SKIPPED: 'pr.checks.state.skipped',
+  NEUTRAL: 'pr.checks.state.neutral'
 }
 
 /** Formats elapsed runtime between ISO timestamps; ignores inverted timestamps GitHub emits on skipped runs. */
@@ -110,14 +80,13 @@ function workflowGroupRank(summary: ChecksSummary, skippedOnly: boolean): number
 
 /** Groups checks by workflow name, sorting failing and running groups/jobs first and skipped workflows last. */
 export function groupChecksByWorkflow(checks: readonly PullRequestCheck[]): readonly WorkflowCheckGroup[] {
-  const buckets = new Map<string, { readonly workflowName: string | null; readonly items: PullRequestCheck[] }>()
+  const buckets = new Map<string | null, { readonly workflowName: string | null; readonly items: PullRequestCheck[] }>()
   for (const check of checks) {
     const workflowName = check.workflowName?.trim() || null
-    const bucketKey = workflowName ?? '__other__'
-    let bucket = buckets.get(bucketKey)
+    let bucket = buckets.get(workflowName)
     if (!bucket) {
       bucket = { workflowName, items: [] }
-      buckets.set(bucketKey, bucket)
+      buckets.set(workflowName, bucket)
     }
     bucket.items.push(check)
   }
@@ -146,6 +115,43 @@ export function groupChecksByWorkflow(checks: readonly PullRequestCheck[]): read
   })
 
   return groups
+}
+
+export type MergeBlockKind = 'draft' | 'conflicts' | 'status' | 'no_methods'
+
+export interface MergeBlockState {
+  readonly kind: MergeBlockKind
+  readonly reasonKey: string
+  readonly bypassable: boolean
+}
+
+type MergeRequirementDetail = Pick<
+  PullRequestDetail,
+  'isDraft' | 'mergeable' | 'mergeStateStatus' | 'allowedMergeMethods' | 'viewerIsAdmin'
+>
+
+/** Hard blockers cannot be bypassed; branch-protection requirements can be attempted by admins. */
+export function resolveMergeBlock(detail: MergeRequirementDetail): MergeBlockState | null {
+  if (detail.isDraft) {
+    return { kind: 'draft', reasonKey: 'pr.merge.blocked_draft', bypassable: false }
+  }
+  if (hasMergeConflicts(detail)) {
+    return { kind: 'conflicts', reasonKey: 'pr.merge.blocked_conflicts', bypassable: false }
+  }
+  if (detail.mergeStateStatus === 'BLOCKED') {
+    return { kind: 'status', reasonKey: 'pr.merge.blocked_status', bypassable: true }
+  }
+  if (detail.allowedMergeMethods && detail.allowedMergeMethods.length === 0) {
+    return { kind: 'no_methods', reasonKey: 'pr.merge.blocked_no_methods', bypassable: false }
+  }
+  return null
+}
+
+export function canBypassMergeRequirements(detail: MergeRequirementDetail): boolean {
+  if (!detail.viewerIsAdmin) return false
+  const block = resolveMergeBlock(detail)
+  if (block) return block.bypassable
+  return detail.mergeStateStatus === 'BEHIND'
 }
 
 export type PrPrimaryAction =
@@ -177,7 +183,7 @@ export function resolvePrimaryAction(
   if (detail.state === 'CLOSED') return 'closed'
   if (detail.isDraft) return 'ready'
   if (detail.autoMerge) return 'auto-merge-armed'
-  if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') return 'conflicts'
+  if (hasMergeConflicts(detail)) return 'conflicts'
   const checksRunning = detail.checksSummary
     ? detail.checksSummary.pending > 0 || detail.checksSummary.state === 'PENDING'
     : detail.checks.some((check) => check.normalizedState === 'PENDING')

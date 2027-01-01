@@ -6,6 +6,7 @@ import type { DynamicToolUIPart } from 'ai'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   CodexRestoreError,
+  CodexThreadReloadRequired,
   CodexSession,
   type CodexSessionEvent,
   type CodexSubagentStatus,
@@ -15,31 +16,123 @@ import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import {
   getCanonicalToolDisplayTitle,
+  patchCanonicalTerminalDelta,
   stripCanonicalToolOutput,
-  type CanonicalToolCall
+  type CanonicalToolCall,
+  type ToolTerminalDelta
 } from '@cherrystudio/agent-runtime/tools'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
+import { CHERRY_GATEWAY_SERVER_NAME } from '@main/ai/mcp/gateway/types'
+import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
+import {
+  AGENT_PROXY_BYPASS_KEYS,
+  AGENT_PROXY_ENDPOINT_KEYS,
+  getActiveAgentProxyValues,
+  mergeAgentLoopbackProxyBypass
+} from '@main/services/proxy/agentProxyEnvironment'
+import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
-import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentProfileSignatures, LocalLaunchTarget } from '../../agentSession/localContext'
 import { CODEX_PROVIDER } from '../cli/launchBinding'
+import { desktopRuntimePool } from '../desktopRuntimePool'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
+import {
+  IDENTITY_RESYNC_SENTINEL,
+  isHostBrowserControlAllowed,
+  isHostBrowserControlReadOnly
+} from '../LocalSessionCapabilityHost'
+import { buildStdioHttpMcpShimConfig } from '../stdioHttpMcpShim'
 import type { AgentRuntimeUserInput, AgentRuntimeInput, AgentRuntimeConnectInput, RuntimeSlashCommand } from '../types'
 import { resolveCodexLaunch } from './codexLaunch'
 import { codexProcessHost } from './processHost'
 
-const browserTokenEnv = 'CHERRY_BROWSER_MCP_TOKEN'
+const gatewayTokenEnv = 'CHERRY_MCP_GATEWAY_TOKEN'
+const STDIO_SHIM_TOKEN_ENV = 'CHERRY_MCP_TOKEN'
+const PROXY_ALL_NORMALIZED_KEYS = new Set(
+  [...AGENT_PROXY_ENDPOINT_KEYS, ...AGENT_PROXY_BYPASS_KEYS].map((k) => k.toLowerCase())
+)
+
+function collectProcessProxyEnv(platform: NodeJS.Platform): Record<string, string> {
+  if (platform !== 'win32') return getProxyEnvironment()
+  const collected: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === 'string' && value.trim() !== '' && PROXY_ALL_NORMALIZED_KEYS.has(key.toLowerCase())) {
+      collected[key] = value
+    }
+  }
+  return collected
+}
+
+export function prepareCodexGatewayProxy(
+  launchEnv: Readonly<Record<string, string>>,
+  platform: NodeJS.Platform = process.platform
+): { env: Record<string, string>; useStdioFallback: boolean } {
+  const processProxyEnv = collectProcessProxyEnv(platform)
+  const launchNormalizedKeys =
+    platform === 'win32' ? new Set(Object.keys(launchEnv).map((key) => key.toLowerCase())) : undefined
+
+  // Explicit keys in launchEnv (including empty-string clears like ALL_PROXY: '') take precedence.
+  const effectiveEnv: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(processProxyEnv)) {
+    const overridden =
+      platform === 'win32' ? launchNormalizedKeys!.has(key.toLowerCase()) : Object.hasOwn(launchEnv, key)
+    if (!overridden) effectiveEnv[key] = value
+  }
+  for (const [key, value] of Object.entries(launchEnv)) {
+    effectiveEnv[key] = value
+  }
+
+  const hasAnyProxy = getActiveAgentProxyValues(effectiveEnv, AGENT_PROXY_ENDPOINT_KEYS, { platform }).length > 0
+  const socksProxies = getActiveAgentProxyValues(effectiveEnv, ['SOCKS_PROXY', 'socks_proxy'], { platform })
+  const allProxies = getActiveAgentProxyValues(effectiveEnv, ['ALL_PROXY', 'all_proxy'], { platform })
+  const httpProxies = getActiveAgentProxyValues(effectiveEnv, ['HTTP_PROXY', 'http_proxy'], { platform })
+  // Cherry's buildNodeProxyEnvironment sets ALL_PROXY alongside HTTP_PROXY for plain HTTP proxies.
+  // Only fall back to the proxy-cleared stdio shim for SOCKS proxies or bare ALL_PROXY without HTTP_PROXY.
+  const useStdioFallback =
+    socksProxies.length > 0 ||
+    allProxies.some((value) => /^socks/i.test(value.trim())) ||
+    (allProxies.length > 0 && httpProxies.length === 0)
+
+  const env: Record<string, string> = { ...launchEnv }
+  if (hasAnyProxy) {
+    const merged = mergeAgentLoopbackProxyBypass(effectiveEnv, { platform })
+    if (typeof merged.NO_PROXY === 'string') env.NO_PROXY = merged.NO_PROXY
+    if (typeof merged.no_proxy === 'string') env.no_proxy = merged.no_proxy
+  }
+  return { env, useStdioFallback }
+}
+
+function buildCodexStdioShimConfig(url: string, token: string | undefined, approvedTools: readonly string[]) {
+  const shim = buildStdioHttpMcpShimConfig(url, token, { useScriptFile: true })
+  return {
+    name: CHERRY_GATEWAY_SERVER_NAME,
+    command: shim.command,
+    args: shim.args,
+    env: Object.fromEntries(shim.env.map(({ name, value }) => [name, value])),
+    ...(token === undefined ? { envVars: [STDIO_SHIM_TOKEN_ENV] } : {}),
+    approvedTools
+  }
+}
+
+export interface CodexConnectionOptions {
+  systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  knowledgeBaseIds?: readonly string[]
+  attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+  useSkillBridge?: boolean
+  profileSignatures?: LocalAgentProfileSignatures
+}
 
 type CodexToolState = {
   name: string
@@ -79,7 +172,7 @@ function truncateText(text: string | undefined, max = 96): string | undefined {
   if (!text) return undefined
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
-  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+  return collapsed.length > max ? `${collapsed.slice(0, clampSurrogateBoundary(collapsed, max - 1))}…` : collapsed
 }
 
 function mapCodexSubagentTaskStatus(status: CodexSubagentStatus): AgentTaskEventPartData['status'] {
@@ -107,11 +200,25 @@ function buildCodexCanonicalTool(
   itemId: string,
   name: string,
   rawInput: unknown,
-  options?: { output?: unknown; failed?: boolean; complete?: boolean; liveOutput?: string }
+  options?: {
+    output?: unknown
+    failed?: boolean
+    complete?: boolean
+    liveOutput?: string
+    resolveGatewayToolDisplayInfo?: (
+      wireName: string
+    ) => { readonly serverName?: string; readonly toolName?: string; readonly displayName?: string } | undefined
+  }
 ): CanonicalToolCall | undefined {
   return (
-    projectBuiltinToolCall(name, rawInput, options?.output) ?? projectCodexToolCall(itemId, name, rawInput, options)
+    projectBuiltinToolCall(name, rawInput, options?.output, {
+      resolveGatewayToolDisplayInfo: options?.resolveGatewayToolDisplayInfo
+    }) ?? projectCodexToolCall(itemId, name, rawInput, options)
   )
+}
+
+function appendedOutput(itemId: string, append: string): ToolTerminalDelta {
+  return { toolCallId: itemId, terminalId: itemId, drop: 0, append, truncated: false }
 }
 
 function buildDynamicToolPart(
@@ -162,6 +269,8 @@ function buildDynamicToolPart(
   }
 }
 
+const acquireCodex = desktopRuntimePool<{ pool: ReturnType<typeof CodexSession.launchPool>; retire(): void }>()
+
 export class CodexSessionHost extends LocalConnection {
   private readonly textItems = new Map<
     string,
@@ -183,12 +292,110 @@ export class CodexSessionHost extends LocalConnection {
   private branchHead?: string
   private commandHead?: string
   private planPart?: number
+  private releasePool?: () => Promise<void>
   private session?: CodexSession
-  private browser?: LocalAgentBrowserLease
   private modelBinding?: { dispose(): Promise<void> }
+  private readonly identityTurns: Array<{ readonly turnId: string; readonly hash: string }> = []
+  private readonly skillsTurns: Array<{ readonly turnId: string; readonly hash: string }> = []
+  private readonly approvedGatewayToolNames = new Set<string>()
+  private startedFreshThread = false
+  private lastRevertedKey?: string
+  private readonly options: CodexConnectionOptions
+
+  constructor(
+    sessionId: string,
+    agentId: string,
+    config: LocalAgentRuntime,
+    target: LocalLaunchTarget,
+    headless = false,
+    options: CodexConnectionOptions = {}
+  ) {
+    super(sessionId, agentId, config, target, headless, options.profileSignatures)
+    this.options = options
+    this.configureSkillsWithPersistence(options.attachedSkills, Boolean(options.useSkillBridge))
+  }
+
+  private resolveGatewayToolDisplayInfo = (wireName: string) =>
+    this.capabilityHost.lease?.resolveToolDisplayInfo(wireName)
+
+  protected override async onGatewayToolsHotReloaded(): Promise<'current' | 'rebuild'> {
+    const lease = this.capabilityHost.lease
+    if (!lease) return 'current'
+    const latest = await lease.listApprovedToolNames()
+    return latest.some((name) => !this.approvedGatewayToolNames.has(name)) ? 'rebuild' : 'current'
+  }
 
   override get localSessionInfo(): LocalAgentSessionInfo {
     return this.session?.info ?? super.localSessionInfo
+  }
+
+  private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
+    const gatewayLease = this.capabilityHost.lease
+    const approvedTools = gatewayLease ? await gatewayLease.listApprovedToolNames() : []
+    this.approvedGatewayToolNames.clear()
+    for (const toolName of approvedTools) this.approvedGatewayToolNames.add(toolName)
+    const proxy = gatewayLease ? prepareCodexGatewayProxy(launch.env) : undefined
+    const effectiveLaunch = proxy ? { ...launch, env: proxy.env } : launch
+    const isolated = Boolean(
+      this.headless || this.modelBinding || this.config.executableOverride || launch.executableOverride
+    )
+    const mcp =
+      gatewayLease &&
+      (proxy?.useStdioFallback
+        ? buildCodexStdioShimConfig(gatewayLease.url, isolated ? undefined : gatewayLease.token, approvedTools)
+        : {
+            name: CHERRY_GATEWAY_SERVER_NAME,
+            url: gatewayLease.url,
+            approvedTools
+          })
+    if (isolated) {
+      if (!gatewayLease || !mcp) return CodexSession.launch(effectiveLaunch, options, host)
+      if ('command' in mcp) {
+        return CodexSession.launch(
+          { ...effectiveLaunch, env: { ...effectiveLaunch.env, [STDIO_SHIM_TOKEN_ENV]: gatewayLease.token } },
+          { ...options, mcp },
+          host
+        )
+      }
+      return CodexSession.launch(
+        { ...effectiveLaunch, env: { ...effectiveLaunch.env, [gatewayTokenEnv]: gatewayLease.token } },
+        { ...options, mcp: { ...mcp, tokenEnv: gatewayTokenEnv } },
+        host
+      )
+    }
+    const threadMcp =
+      gatewayLease && mcp ? ('command' in mcp ? mcp : { ...mcp, headers: { ...gatewayLease.headers } }) : undefined
+    const lease = await acquireCodex({ agentId: this.agentId, launch: effectiveLaunch }, async (retire) => ({
+      resource: {
+        pool: CodexSession.launchPool(effectiveLaunch, { headless: false, placement: 'shared' }, codexProcessHost),
+        retire
+      },
+      // Codex owns the server lease for each open thread.
+      close: async () => {}
+    }))
+    this.releasePool = lease.release
+    try {
+      return await lease.resource.pool.open(
+        { ...options, threadMcp },
+        {
+          ...host,
+          emit: (event) => {
+            if (event.type === 'disconnected') {
+              lease.resource.retire()
+              void lease.release()
+            }
+            host.emit(event)
+          }
+        }
+      )
+    } catch (error) {
+      await lease.release()
+      if (error instanceof CodexThreadReloadRequired) {
+        options.signal.throwIfAborted()
+        return CodexSession.launch(effectiveLaunch, { ...options, threadMcp }, host)
+      }
+      throw error
+    }
   }
 
   async start(cwd: string, restore?: CodexThreadRestore | string, branchHead?: string): Promise<this> {
@@ -198,47 +405,55 @@ export class CodexSessionHost extends LocalConnection {
       const { modelBinding, ...launch } = await resolveCodexLaunch(this.config, cwd, signal, 'chat', this.sessionId)
       this.modelBinding = modelBinding
       signal.throwIfAborted()
-      const env = { ...launch.env }
-      const browser = await acquireLocalAgentBrowserLease({
+      await this.capabilityHost.acquireGateway({
         sessionId: this.sessionId,
         agentId: this.agentId,
-        config: this.config,
         headless: this.headless,
         signal,
-        isReadOnly: () => selectedPermissionMode(this.localSessionInfo.mode) === 'plan'
+        turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
+        permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode),
+        selectedKnowledgeBaseIds: this.options.knowledgeBaseIds,
+        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
+        isBrowserReadOnly: () =>
+          isHostBrowserControlReadOnly(this.config, selectedPermissionMode(this.localSessionInfo.mode)),
+        attachedSkills: this.options.attachedSkills,
+        includeSkillBridge: Boolean(this.options.useSkillBridge),
+        capabilityTier: 'on-demand'
       })
-      if (signal.aborted) {
-        await browser?.dispose()
-        signal.throwIfAborted()
-      }
-      this.browser = browser
-      if (this.browser) env[browserTokenEnv] = this.browser.token
-      this.session = await CodexSession.launch(
-        { ...launch, env },
+      const developerInstructions =
+        typeof this.options.systemPrompt === 'string' ? this.options.systemPrompt : this.options.systemPrompt?.text
+      this.session = await this.launch(
+        launch,
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
           model: modelBinding?.model ?? this.config.nativeModel,
           ...(modelBinding && { modelProvider: CODEX_PROVIDER }),
+          ...(developerInstructions?.trim() && { developerInstructions }),
           headless: this.headless,
           signal,
           // A task run ends with a schema-checked result instead of free text.
           ...(agentTaskRunService.isRunSession(this.sessionId) && {
             outputSchema: TASK_RUN_RESULT_JSON_SCHEMA
-          }),
-          mcp: this.browser && {
-            name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
-            url: this.browser.url,
-            tokenEnv: browserTokenEnv,
-            approvedTools: ['js', 'reset']
-          }
+          })
         },
         {
           ...codexProcessHost,
           approve: async ({ itemId, title, input, options }, approvalSignal) => {
-            const toolName = resolveCodexApprovalToolName(title, input, this.codexTools.get(itemId)?.name)
-            const canonicalTool = buildCodexCanonicalTool(itemId, toolName, input)
+            const tracked = this.codexTools.get(itemId)
+            const toolName = resolveCodexApprovalToolName(title, input, tracked?.name)
+            const requested = buildCodexCanonicalTool(itemId, toolName, input, {
+              resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
+            })
+            // The approval replaces the whole card, and later chunks only append to it.
+            const canonicalTool =
+              requested && tracked?.liveOutput
+                ? (patchCanonicalTerminalDelta(requested, appendedOutput(itemId, tracked.liveOutput)) ?? requested)
+                : requested
             const decision = await this.approve(itemId, title, input, approvalSignal, {
-              approval: { options },
+              approval: {
+                options,
+                ...((title === 'Codex: Command' || title === 'Codex: File change') && { denialDelivery: 'steer' })
+              },
               ...(canonicalTool && { canonicalTool })
             })
             const optionId = decision.updatedInput?.localPermissionOption
@@ -275,6 +490,10 @@ export class CodexSessionHost extends LocalConnection {
         }
       )
       signal.throwIfAborted()
+      this.identityTurns.length = 0
+      this.skillsTurns.length = 0
+      this.lastRevertedKey = undefined
+      this.startedFreshThread = !this.injectedIdentityHash && !this.capabilityHost.currentDeliveredIdentityHash
       this.publishResumeToken(this.session.id)
       return this
     } catch (error) {
@@ -290,16 +509,33 @@ export class CodexSessionHost extends LocalConnection {
         if (this.session) this.events.push({ type: 'local-session-info', info: this.session.info })
         return
       case 'thread-changed':
+        this.lastRevertedKey = undefined
+        this.identityTurns.length = 0
+        this.skillsTurns.length = 0
+        this.startedFreshThread = !event.preservesHistory
         if (this.commandHead) {
           try {
-            this.branchHead = this.switchLocalContext(this.commandHead, event.threadId)
+            this.branchHead = this.switchLocalContext(this.commandHead, event.threadId, {
+              preservesHistory: event.preservesHistory
+            })
           } catch (error) {
             void this.close()
             throw error
           }
           return
         }
-        return this.publishResumeToken(event.threadId)
+        return this.publishResumeToken(event.threadId, { preservesHistory: event.preservesHistory })
+      case 'thread-reverted': {
+        if (event.beforeTurnId) {
+          const revertKey = `${event.threadId}:${event.beforeTurnId}`
+          if (this.lastRevertedKey === revertKey) return
+          this.lastRevertedKey = revertKey
+        } else {
+          this.lastRevertedKey = undefined
+        }
+        this.handleThreadReverted(event.beforeTurnId)
+        return
+      }
       case 'goal-status': {
         const contextId = this.contextId
         if (!contextId) return
@@ -367,8 +603,12 @@ export class CodexSessionHost extends LocalConnection {
         return this.content(event.text)
       case 'tool': {
         const rawInput = isPlainRecord(event.input) ? event.input : {}
-        this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput: '' })
-        const canonicalTool = buildCodexCanonicalTool(event.itemId, event.name, event.input)
+        // Completion repeats this event, and its result can omit the output that already streamed.
+        const liveOutput = this.codexTools.get(event.itemId)?.liveOutput ?? ''
+        this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput })
+        const canonicalTool = buildCodexCanonicalTool(event.itemId, event.name, event.input, {
+          resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
+        })
         return this.tool(
           event.itemId,
           event.name,
@@ -390,18 +630,15 @@ export class CodexSessionHost extends LocalConnection {
           return
         }
         toolState.liveOutput += event.delta
-        const canonicalTool = buildCodexCanonicalTool(event.itemId, toolState.name, toolState.rawInput, {
-          liveOutput: toolState.liveOutput
+        const slot = this.tools.get(event.itemId)
+        if (!slot) return
+        this.events.push({
+          type: 'local-tool-terminal',
+          contextId: slot.source.contextId,
+          itemId: slot.source.ref.id,
+          part: slot.part,
+          delta: appendedOutput(event.itemId, event.delta)
         })
-        if (canonicalTool) {
-          this.tool(
-            event.itemId,
-            toolState.name,
-            toolState.rawInput,
-            true,
-            buildCherryProviderMetadata({ canonicalTool })
-          )
-        }
         return
       }
       case 'tool-result': {
@@ -433,7 +670,8 @@ export class CodexSessionHost extends LocalConnection {
           output: event.output,
           failed: event.failed,
           complete: true,
-          liveOutput: toolState.liveOutput
+          liveOutput: toolState.liveOutput,
+          resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
         })
         if (canonicalTool) {
           const resultOutput = canonicalTool.output ?? event.output
@@ -487,7 +725,7 @@ export class CodexSessionHost extends LocalConnection {
           model: model || null,
           usage: event.usage,
           reportedAt: Date.now(),
-          correlation: 'unknown'
+          correlation: this.modelBinding ? 'gateway' : 'unknown'
         })
         if (summary.success) this.events.push({ type: 'local-turn-usage', summary: summary.data })
         const { modelContextWindow, turnId, inputTokens } = event.lastRequest
@@ -528,7 +766,8 @@ export class CodexSessionHost extends LocalConnection {
       output: options?.output,
       failed: options?.failed,
       complete: options?.complete,
-      liveOutput: state.liveOutput
+      liveOutput: state.liveOutput,
+      resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
     })
     return buildDynamicToolPart(itemId, state.name, state.rawInput, canonicalTool, {
       output: options?.output,
@@ -551,7 +790,8 @@ export class CodexSessionHost extends LocalConnection {
     }
     for (const [itemId, detached] of this.detachedTools) {
       const canonical = buildCodexCanonicalTool(itemId, detached.state.name, detached.state.rawInput, {
-        liveOutput: detached.state.liveOutput
+        liveOutput: detached.state.liveOutput,
+        resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
       })
       const command =
         isPlainRecord(detached.state.rawInput) && typeof detached.state.rawInput.command === 'string'
@@ -888,7 +1128,8 @@ export class CodexSessionHost extends LocalConnection {
     const canonicalTool = buildCodexCanonicalTool(scopedId, type, item, {
       output: complete ? item : undefined,
       failed,
-      complete
+      complete,
+      resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
     })
     if (!canonicalTool) return
     this.closeSubagentFlowContent(flow)
@@ -956,7 +1197,10 @@ export class CodexSessionHost extends LocalConnection {
     return {
       steer: {
         whenIdle: 'reject',
-        submit: ({ inputId, ...input }) => session.steer(inputId, () => localContent(input, session.info.images))
+        submit: async ({ inputId, ...input }) => {
+          const expanded = await this.capabilityHost.expandPrompt(input.message)
+          return session.steer(inputId, () => localContent({ ...input, message: expanded }, session.info.images))
+        }
       }
     }
   }
@@ -987,13 +1231,36 @@ export class CodexSessionHost extends LocalConnection {
   }
   async send(input: AgentRuntimeUserInput) {
     const session = this.connected
-    const content = await localContent(input, session.info.images)
+    const [expanded, identityUpdate] = await Promise.all([
+      this.capabilityHost.expandPrompt(input.message),
+      this.capabilityHost.prepareTurnIdentityUpdate()
+    ])
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
+    const prefixBlocks = [identityUpdate?.block, skillsUpdate?.block]
+      .filter((text): text is string => Boolean(text))
+      .map((text) => ({ type: 'text' as const, text }))
+    const baseContent = await localContent({ ...input, message: expanded }, session.info.images)
     this.clearSubagentState()
     this.codexTools.clear()
     this.begin(input)
     this.branchHead = input.message.id
+    this.lastRevertedKey = undefined
     try {
-      await session.send(content, input.message.id)
+      await session.send(baseContent, input.message.id, {
+        ...(prefixBlocks.length > 0 && {
+          prefixContent: prefixBlocks,
+          onPrefixPlaced: (turnId) => {
+            if (identityUpdate) {
+              identityUpdate.commit()
+              this.identityTurns.push({ turnId, hash: identityUpdate.hash })
+            }
+            if (skillsUpdate) {
+              skillsUpdate.commit()
+              this.skillsTurns.push({ turnId, hash: skillsUpdate.hash })
+            }
+          }
+        })
+      })
     } catch (error) {
       this.finish(error)
     }
@@ -1021,13 +1288,52 @@ export class CodexSessionHost extends LocalConnection {
     void this.session?.interrupt().catch(() => {})
     if (this.active) await this.waitForTurn()
     await this.session?.close()
+    await this.releasePool?.()
     this.clearSubagentState(true)
   }
+  private handleThreadReverted(beforeTurnId?: string): void {
+    const currentIdentityHash = this.capabilityHost.currentDeliveredIdentityHash ?? this.injectedIdentityHash
+    if (currentIdentityHash) {
+      const revertIndex = beforeTurnId ? this.identityTurns.findIndex((entry) => entry.turnId === beforeTurnId) : -1
+      let nextHash: string | undefined
+      if (revertIndex >= 0) {
+        this.identityTurns.splice(revertIndex)
+        const surviving = this.identityTurns.at(-1)
+        nextHash = surviving ? surviving.hash : this.startedFreshThread ? undefined : IDENTITY_RESYNC_SENTINEL
+      } else {
+        this.identityTurns.length = 0
+        this.startedFreshThread = false
+        nextHash = IDENTITY_RESYNC_SENTINEL
+      }
+      this.capabilityHost.syncIdentityState(nextHash)
+      this.setPersistedIdentityHash(nextHash)
+    }
+    const currentSkillsHash = this.capabilityHost.currentDeliveredSkillsHash ?? this.injectedSkillsHash
+    if (currentSkillsHash) {
+      const revertIndex = beforeTurnId ? this.skillsTurns.findIndex((entry) => entry.turnId === beforeTurnId) : -1
+      let nextHash: string | undefined
+      if (revertIndex >= 0) {
+        this.skillsTurns.splice(revertIndex)
+        const surviving = this.skillsTurns.at(-1)
+        nextHash = surviving ? surviving.hash : this.startedFreshThread ? undefined : IDENTITY_RESYNC_SENTINEL
+      } else {
+        this.skillsTurns.length = 0
+        this.startedFreshThread = false
+        nextHash = IDENTITY_RESYNC_SENTINEL
+      }
+      this.capabilityHost.syncSkillsState(nextHash)
+      this.setPersistedSkillsHash(nextHash)
+    }
+  }
+
   protected override dispose() {
+    this.identityTurns.length = 0
+    this.skillsTurns.length = 0
+    this.approvedGatewayToolNames.clear()
+    this.lastRevertedKey = undefined
     this.clearSubagentState(true)
     this.codexTools.clear()
-    void this.browser?.dispose().catch(() => {})
-    this.browser = undefined
+    void this.capabilityHost.dispose().catch(() => {})
     void this.modelBinding?.dispose().catch(() => {})
     this.modelBinding = undefined
     super.dispose()

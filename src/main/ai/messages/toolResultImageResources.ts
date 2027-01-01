@@ -50,7 +50,7 @@ export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex
   const resolved = resolveToolResultRead(ref)
   if (!resolved) return undefined
   const { live, messageId } = resolved
-  const result = live.found ? live : await findPersistedToolOutput(topicId, messageId, toolCallId)
+  const result = live.found ? live : await findPersistedToolOutput(topicId, messageId, toolCallId, true, ref.partId)
   if (!result.found) return undefined
   const output = isPersistedToolOutput(result.output) ? await resolvePersistedToolOutput(result.output) : result.output
 
@@ -64,7 +64,9 @@ export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex
   })
   if (!image) return undefined
   if (image.type === 'image') {
-    return { data: Buffer.from(image.data, 'base64'), mimeType: image.mimeType }
+    const base64 = 'source' in image ? image.source.data : image.data
+    const mimeType = 'source' in image ? image.source.media_type : image.mimeType
+    return { data: Buffer.from(base64, 'base64'), mimeType }
   }
   try {
     const entry = fileEntryService.findById(image.fileEntryId)

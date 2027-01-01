@@ -3,9 +3,10 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { isChatCompletionBody, LLMock } from '@copilotkit/aimock'
+import { isChatCompletionBody } from '@copilotkit/aimock'
 import { escapeRegExp } from 'es-toolkit'
 
+import { startAimockServer } from '../../../tests/helpers/ai/aimockServer'
 import { AIMOCK_VERSION } from './mockProvider'
 import { addModelFixtures } from './modelFixtures'
 import { getRunPaths } from './paths'
@@ -14,7 +15,7 @@ async function main() {
   const paths = getRunPaths(process.argv[2])
   const token = process.argv[3]
   const platform = process.argv[4]
-  const mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
+  const mock = await startAimockServer()
   const catalog = JSON.parse(readFileSync(fileURLToPath(new URL('./mock-fixtures/chat.json', import.meta.url)), 'utf8'))
   for (const fixture of catalog.fixtures) {
     const prompt = escapeRegExp(fixture.match.userMessage)
@@ -30,8 +31,7 @@ async function main() {
       : new RegExp(`^${prompt}$`)
     mock.addFixture({ match: { userMessage }, response: fixture.response, ...fixture.opts })
   }
-  addModelFixtures(mock)
-  await mock.start()
+  addModelFixtures(mock.mock)
   const stop = () => {
     const entries = mock.journal.getAll()
     const unmatched = entries.filter((entry) => !entry.response.fixture || entry.response.status >= 400)

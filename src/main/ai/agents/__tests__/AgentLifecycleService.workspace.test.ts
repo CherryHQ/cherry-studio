@@ -15,6 +15,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
+import { BuiltinAgentAlreadyActiveError } from '@data/services/AgentService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -60,6 +61,10 @@ vi.mock('@application', async () => {
       retryWorkspaceCleanup: vi.fn(),
       cancelSessionForks: async () => {},
       recoverSessionForks: async () => {},
+      getSessionBusyState: (sessionId: string, options?: { scope?: string }) =>
+        options?.scope === 'archive' && mocks.busyForArchive(sessionId)
+          ? { busy: true as const, reason: 'foreground_busy' as const }
+          : { busy: false as const },
       isSessionBusy: () => false,
       isSessionBusyForArchive: mocks.busyForArchive,
       closeSession: mocks.closeSession,
@@ -216,6 +221,27 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     mocks.enqueueTx.mockClear()
   }
 
+  it('reuses a placeholder without closing restored sessions or removing their workspace files', async () => {
+    const terminal = vi.mocked(application.get('TerminalService').closeConversation)
+    terminal.mockClear()
+    dbh.db.update(agentSessionTable).set({ name: '', updatedAt: 100 }).where(eq(agentSessionTable.id, 'system')).run()
+    agentSessionService.update('system', { completed: true })
+    dbh.db.update(agentWorkspaceTable).set({ type: 'system' }).where(eq(agentWorkspaceTable.id, 'user')).run()
+    dbh.db.update(agentSessionTable).set({ name: '', updatedAt: 300 }).where(eq(agentSessionTable.id, 'user')).run()
+    agentSessionService.update('system', { completed: false })
+
+    const result = await lifecycle.reuseOrCreateSession({ agentId: 'agent', workspace: { type: 'system' } })
+
+    expect(result).toMatchObject({ session: { id: 'user' }, created: false, deletedDuplicateSessionIds: [] })
+    for (const id of ['system', 'user']) {
+      expect(agentSessionService.getById(id)).toMatchObject({ id, completedAt: null, workspaceId: id })
+      expect(await readFile(path.join(root, '2026-10-12', id, 'output.txt'), 'utf8')).toBe(`${id} output`)
+    }
+    expect(terminal).not.toHaveBeenCalled()
+    expect(mocks.closeSession).not.toHaveBeenCalled()
+    expect(mocks.closeSessionForArchive).not.toHaveBeenCalled()
+  })
+
   it('retains workspace files while terminal scope cleanup remains unconfirmed', async () => {
     const terminal = vi.mocked(application.get('TerminalService').closeConversation)
     terminal.mockResolvedValue([{ cleanup: 'unconfirmed' } as Awaited<ReturnType<typeof terminal>>[number]])
@@ -249,12 +275,25 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       agentTaskConversationService.linkTx(tx, task.id, reported)
     })
 
-    await lifecycle.deleteTaskWithSessions(task.id, { deleteConversations: asked })
+    const sessionUpdates: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const sub = agentSessionService.onSessionUpdated((event) => sessionUpdates.push(event))
+    try {
+      await lifecycle.deleteTaskWithSessions(task.id, { deleteConversations: asked })
+    } finally {
+      sub.dispose()
+    }
 
     expect(jobScheduleService.getById(task.id)).toBeNull()
     const archived = agentSessionService.listByCursor({ inTrash: true }).items.map((s) => s.id)
     expect(archived.sort()).toEqual(asked ? [bound, reported].sort() : [])
     expect(agentSessionService.getById(unrelated).deletedAt).toBeUndefined()
+    // Retained linked conversations emit metadata-only updates so subscribers clear stale linkedSource.
+    if (asked) {
+      expect(sessionUpdates).toEqual([])
+    } else {
+      expect(sessionUpdates.map((e) => e.sessionId).sort()).toEqual([bound, reported].sort())
+      expect(sessionUpdates.every((e) => e.messagesChanged === false)).toBe(true)
+    }
   })
 
   describe('deleting a task with its related conversations', () => {
@@ -436,6 +475,29 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(existsSync(workspacePath(root, type))).toBe(type === 'user')
     }
   )
+
+  // Catches a refusal that comes only from the write, after the archived files were already unpacked.
+  it('leaves the archived files packed when another Agent already holds the built-in role', async () => {
+    const configuration = { builtin_role: 'assistant' }
+    dbh.db.update(agentTable).set({ configuration }).where(eq(agentTable.id, 'agent')).run()
+    await lifecycle.archiveAgent('agent', { archiveSessions: true })
+    await flushArchiveJobs()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'active', name: 'Active', type: 'claude-code', instructions: '', orderKey: 'a1', configuration })
+      .run()
+    const archive = `${workspacePath(root, 'system')}.tar.gz`
+    const packed = await readFile(archive)
+    const rows = () => [dbh.db.select().from(agentTable).all(), dbh.db.select().from(agentSessionTable).all()]
+    const before = rows()
+
+    await expect(lifecycle.restoreAgent('agent')).rejects.toBeInstanceOf(BuiltinAgentAlreadyActiveError)
+
+    expect(rows()).toEqual(before)
+    expect(await readFile(archive)).toEqual(packed)
+    expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    expect(application.get('TerminalService').prepareReopenConversation).not.toHaveBeenCalled()
+  })
 
   it('restores the shared workspace once and restores child history with the agent', async () => {
     const childIds = ['system', 'user'].map(createChild)

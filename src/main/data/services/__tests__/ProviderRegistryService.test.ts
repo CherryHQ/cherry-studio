@@ -10,6 +10,7 @@ import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
@@ -717,6 +718,18 @@ describe('ProviderRegistryService', () => {
       expect(models[0].apiModelId).toBe('custom-model')
       expect(models[1].name).toBe('Qwen1.5 1.8b Chat')
       expect(models[1].apiModelId).toBe('qwen1.5-1.8b-chat')
+    })
+
+    it('treats Object.prototype-named id tokens as literal model name parts', () => {
+      setupRegistryData()
+
+      const [constructorModel, protoModel] = providerRegistryService.resolveModels('openai', [
+        'constructor-model',
+        '__proto__-v1'
+      ])
+
+      expect(constructorModel.name).toBe('Constructor Model')
+      expect(protoModel.name).toBe('__proto__ V1')
     })
 
     it('does not infer controls when a preset model fails the reasoning membership gate', () => {
@@ -1571,6 +1584,105 @@ describe('ProviderRegistryService', () => {
         'openai-chat-completions'
       )
       expect(profile.support?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+    })
+  })
+
+  describe('custom Anthropic adaptive model defaultEffort backfill', () => {
+    const loadRealCatalog = () => {
+      const readGeneratedRegistry = <T>(filename: string): T =>
+        JSON.parse(
+          readFileSync(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url), 'utf8')
+        ) as T
+      mockReadModels.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readModelRegistry>>('models.json'))
+      mockReadProviderModels.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderModelRegistry>>('provider-models.json')
+      )
+      mockReadProviders.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderRegistry>>('providers.json')
+      )
+    }
+
+    it('backfills catalog defaultEffort and wireDialect for a custom claude-fable-5-2 row without faking user preference', () => {
+      loadRealCatalog()
+      const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+      const customModel = {
+        ...createCustomModel('custom-anthropic', 'claude-fable-5-2', REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire),
+        capabilities: ['reasoning', 'function-call'] as ('reasoning' | 'function-call')[],
+        endpointTypes: ['anthropic-messages'] as 'anthropic-messages'[],
+        reasoning: {
+          controls: [{ kind: 'effort' as const, values: [...efforts] }],
+          selectableEfforts: [...efforts]
+        }
+      }
+      expect(customModel.presetModelId).toBeUndefined()
+      expect(customModel.userDefaultReasoningEffort).toBeUndefined()
+
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'custom-anthropic', presetProviderId: null, defaultChatEndpoint: 'anthropic-messages' },
+        customModel,
+        'anthropic-messages'
+      )
+
+      expect(profile.wireDialect).toBe('adaptive-always')
+      expect(profile.wire).toBe(REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire)
+      expect(profile.support?.defaultEffort).toBe('high')
+      expect(customModel.userDefaultReasoningEffort).toBeUndefined()
+
+      const invocationModel = {
+        ...customModel,
+        reasoning: projectRuntimeReasoning(profile.support!, profile.wire)
+      }
+      expect(
+        encodeReasoningInvocation(
+          resolveReasoningInvocation({
+            selection: 'default',
+            model: invocationModel,
+            profile: profile.wire
+          })
+        )
+      ).toEqual({
+        thinking: { type: 'adaptive', display: 'summarized' },
+        effort: 'high'
+      })
+    })
+
+    it('omits the default mode for custom claude-fable-5-2-fast lacking catalog defaultEffort', () => {
+      loadRealCatalog()
+      const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+      const fastModel = {
+        ...createCustomModel(
+          'custom-anthropic',
+          'claude-fable-5-2-fast',
+          REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire
+        ),
+        capabilities: ['reasoning', 'function-call'] as ('reasoning' | 'function-call')[],
+        endpointTypes: ['anthropic-messages'] as 'anthropic-messages'[],
+        reasoning: {
+          controls: [{ kind: 'effort' as const, values: [...efforts] }],
+          selectableEfforts: [...efforts]
+        }
+      }
+
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'custom-anthropic', presetProviderId: null, defaultChatEndpoint: 'anthropic-messages' },
+        fastModel,
+        'anthropic-messages'
+      )
+
+      expect(profile.wireDialect).toBe('adaptive-always')
+      expect(profile.support?.defaultEffort).toBeUndefined()
+
+      const invocationModel = {
+        ...fastModel,
+        reasoning: projectRuntimeReasoning(profile.support!, profile.wire)
+      }
+      const invocation = resolveReasoningInvocation({
+        selection: 'default',
+        model: invocationModel,
+        profile: profile.wire
+      })
+      expect(invocation).toEqual({ kind: 'omit', selection: 'default', emissions: [] })
+      expect(encodeReasoningInvocation(invocation)).toEqual({})
     })
   })
 })

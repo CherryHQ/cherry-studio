@@ -44,9 +44,7 @@ test('manually added StepFun preview exposes low, medium and high reasoning effo
   await expect(selector).toBeHidden()
   await composer.getByRole('button', { name: 'Response settings', exact: true }).click()
 
-  // Since #27155 the compact composer exposes reasoning effort as a segmented
-  // radiogroup instead of the full-size effort slider.
-  const effort = mainWindow.getByRole('radiogroup', { name: 'Effort', exact: true })
+  const effort = mainWindow.getByRole('radiogroup', { name: 'Reasoning effort', exact: true })
   await expect(effort).toBeVisible()
   const low = effort.getByRole('radio', { name: 'Low', exact: true })
   const medium = effort.getByRole('radio', { name: 'Medium', exact: true })
@@ -54,12 +52,12 @@ test('manually added StepFun preview exposes low, medium and high reasoning effo
   await expect(low).toBeVisible()
   await expect(medium).toBeVisible()
   await expect(high).toBeVisible()
-  await high.click()
+  await high.locator('xpath=ancestor::label[1]').click()
   await expect(high).toHaveAttribute('aria-checked', 'true')
-  await medium.click()
+  await medium.locator('xpath=ancestor::label[1]').click()
   await expect(medium).toHaveAttribute('aria-checked', 'true')
   await expect(high).toHaveAttribute('aria-checked', 'false')
-  await low.click()
+  await low.locator('xpath=ancestor::label[1]').click()
   await expect(low).toHaveAttribute('aria-checked', 'true')
   await expect(medium).toHaveAttribute('aria-checked', 'false')
 

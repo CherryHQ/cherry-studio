@@ -22,7 +22,8 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-  Label
+  Label,
+  ScrollArea
 } from '@cherrystudio/ui'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
@@ -36,6 +37,7 @@ import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
 import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
+import { getPluginDisplayName } from '@renderer/utils/pluginDisplay'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
@@ -152,13 +154,11 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
     const trimmedInput = inputValue.trim()
     const parsedJson = parseJSON(trimmedInput)
     if (parsedJson === null) {
-      logger.error('Failed to parse json.', { input: trimmedInput })
       return { serversToAdd: null, error: t('settings.mcp.addServer.importFrom.invalid') }
     }
 
     const { data: validConfig, error } = safeValidateMcpConfig(parsedJson)
     if (error) {
-      logger.error('Failed to validate json.', { parsedJson, error })
       return { serversToAdd: null, error: formatZodError(error, t('settings.mcp.addServer.importFrom.invalid')) }
     }
 
@@ -252,7 +252,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             )
           }
 
-          toast.success(t('settings.plugins.installSuccess', { name: installed.display.displayName }))
+          toast.success(t('settings.plugins.installSuccess', { name: getPluginDisplayName(installed, t) }))
           form.reset({ serverConfig: '' })
           setPackageFile(null)
           setPendingUpgradePreview(null)
@@ -354,7 +354,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
 
   return (
     <Dialog open={visible} onOpenChange={(next) => !next && handleClose()}>
-      <DialogContent closeOnOverlayClick={false} className="sm:max-w-150">
+      <DialogContent closeOnOverlayClick={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-150">
         <DialogHeader>
           <DialogTitle>
             {importMethod === 'mcpb'
@@ -364,111 +364,112 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                 : t('settings.mcp.addServer.importFrom.json')}
           </DialogTitle>
         </DialogHeader>
-        {importMethod === 'json' ? (
-          <Form {...form}>
-            <form
-              onSubmit={form.handleSubmit((values) => handleOk(values))}
-              className="flex flex-col gap-4"
-              id="add-mcp-server-form">
-              <FormField
-                control={form.control}
-                name="serverConfig"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('settings.mcp.addServer.importFrom.tooltip')}</FormLabel>
-                    <FormControl>
-                      <LazyCodeEditor
-                        fontSize={fontSize - 1}
-                        value={field.value}
-                        placeholder={initialJsonExample}
-                        language="json"
-                        onChange={(newContent) => field.onChange(newContent)}
-                        height="60vh"
-                        expanded={false}
-                        wrapped
-                        options={{
-                          lint: true,
-                          lineNumbers: true,
-                          foldGutter: true,
-                          highlightActiveLine: true,
-                          keymap: true
-                        }}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </form>
-          </Form>
-        ) : pendingUpgradePreview ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate text-sm font-semibold text-foreground">
-                {pendingUpgradePreview.display.displayName}
-              </span>
-              <span className="text-xs text-muted-foreground tabular-nums">v{pendingUpgradePreview.version}</span>
-              <Badge
-                variant="secondary"
-                className="border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                {t('settings.plugins.upgradeBadge', {
-                  version: pendingUpgradePreview.existingVersion ?? '0.0.0'
-                })}
-              </Badge>
-            </div>
-            <Alert
-              type="warning"
-              showIcon
-              description={t('settings.mcp.addServer.importFrom.upgradeConfirmDescription', {
-                name: pendingUpgradePreview.display.displayName,
-                pluginId: pendingUpgradePreview.pluginId,
-                existingVersion: pendingUpgradePreview.existingVersion ?? '0.0.0',
-                version: pendingUpgradePreview.version
-              })}
-            />
-            {packageError && <Alert type="error" showIcon description={packageError} />}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            <Label>
-              {t(
-                importMethod === 'mcpb'
-                  ? 'settings.mcp.addServer.importFrom.mcpbFile'
-                  : 'settings.mcp.addServer.importFrom.dxtFile'
-              )}
-            </Label>
-            <Dropzone
-              accept={{ 'application/octet-stream': [importMethod === 'mcpb' ? '.mcpb' : '.dxt'] }}
-              maxFiles={1}
-              src={packageFile ? [packageFile] : undefined}
-              onDrop={(files) => {
-                void cancelUpgradePreview(pendingUpgradePreview)
-                setPendingUpgradePreview(null)
-                setPackageError(null)
-                setPackageFile(files[0] ?? null)
-              }}>
-              <div className="flex flex-col items-center gap-1 text-sm">
-                <ImportIcon className="size-5 text-muted-foreground" />
-                <span>
-                  {packageFile?.name ??
-                    t(
-                      importMethod === 'mcpb'
-                        ? 'settings.mcp.addServer.importFrom.selectMcpbFile'
-                        : 'settings.mcp.addServer.importFrom.selectDxtFile'
-                    )}
+        <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0">
+          {importMethod === 'json' ? (
+            <Form {...form}>
+              <form
+                onSubmit={form.handleSubmit((values) => handleOk(values))}
+                className="flex flex-col gap-4"
+                id="add-mcp-server-form">
+                <FormField
+                  control={form.control}
+                  name="serverConfig"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('settings.mcp.addServer.importFrom.tooltip')}</FormLabel>
+                      <FormControl>
+                        <LazyCodeEditor
+                          fontSize={fontSize - 1}
+                          value={field.value}
+                          placeholder={initialJsonExample}
+                          language="json"
+                          onChange={(newContent) => field.onChange(newContent)}
+                          height="60vh"
+                          expanded={false}
+                          wrapped
+                          options={{
+                            lint: true,
+                            lineNumbers: true,
+                            foldGutter: true,
+                            highlightActiveLine: true,
+                            keymap: true
+                          }}
+                        />
+                      </FormControl>
+                      <FormMessage className="wrap-anywhere whitespace-pre-line" />
+                    </FormItem>
+                  )}
+                />
+              </form>
+            </Form>
+          ) : pendingUpgradePreview ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {pendingUpgradePreview.display.displayName || pendingUpgradePreview.pluginId}
                 </span>
+                <span className="text-xs text-muted-foreground tabular-nums">v{pendingUpgradePreview.version}</span>
+                <Badge
+                  variant="secondary"
+                  className="border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                  {t('settings.plugins.upgradeBadge', {
+                    version: pendingUpgradePreview.existingVersion ?? '0.0.0'
+                  })}
+                </Badge>
               </div>
-            </Dropzone>
-            <p className="text-sm text-muted-foreground">
-              {t(
-                importMethod === 'mcpb'
-                  ? 'settings.mcp.addServer.importFrom.mcpbHelp'
-                  : 'settings.mcp.addServer.importFrom.dxtHelp'
-              )}
-            </p>
-            {packageError && <Alert type="error" showIcon description={packageError} />}
-          </div>
-        )}
+              <Alert
+                type="warning"
+                showIcon
+                description={t('settings.mcp.addServer.importFrom.upgradeConfirmDescription', {
+                  name: pendingUpgradePreview.display.displayName || pendingUpgradePreview.pluginId,
+                  existingVersion: pendingUpgradePreview.existingVersion ?? '0.0.0',
+                  version: pendingUpgradePreview.version
+                })}
+              />
+              {packageError && <Alert type="error" showIcon description={packageError} />}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Label>
+                {t(
+                  importMethod === 'mcpb'
+                    ? 'settings.mcp.addServer.importFrom.mcpbFile'
+                    : 'settings.mcp.addServer.importFrom.dxtFile'
+                )}
+              </Label>
+              <Dropzone
+                accept={{ 'application/octet-stream': [importMethod === 'mcpb' ? '.mcpb' : '.dxt'] }}
+                maxFiles={1}
+                src={packageFile ? [packageFile] : undefined}
+                onDrop={(files) => {
+                  void cancelUpgradePreview(pendingUpgradePreview)
+                  setPendingUpgradePreview(null)
+                  setPackageError(null)
+                  setPackageFile(files[0] ?? null)
+                }}>
+                <div className="flex flex-col items-center gap-1 text-sm">
+                  <ImportIcon className="size-5 text-muted-foreground" />
+                  <span>
+                    {packageFile?.name ??
+                      t(
+                        importMethod === 'mcpb'
+                          ? 'settings.mcp.addServer.importFrom.selectMcpbFile'
+                          : 'settings.mcp.addServer.importFrom.selectDxtFile'
+                      )}
+                  </span>
+                </div>
+              </Dropzone>
+              <p className="text-sm text-muted-foreground">
+                {t(
+                  importMethod === 'mcpb'
+                    ? 'settings.mcp.addServer.importFrom.mcpbHelp'
+                    : 'settings.mcp.addServer.importFrom.dxtHelp'
+                )}
+              </p>
+              {packageError && <Alert type="error" showIcon description={packageError} />}
+            </div>
+          )}
+        </ScrollArea>
         <DialogFooter>
           {pendingUpgradePreview && (
             <Button variant="ghost" className="mr-auto" disabled={loading} onClick={handleBackFromUpgradePreview}>

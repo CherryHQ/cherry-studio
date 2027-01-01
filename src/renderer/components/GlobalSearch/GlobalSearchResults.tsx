@@ -68,8 +68,8 @@ const MESSAGE_ROLE_LABEL_KEYS: Record<AgentSessionMessageSearchRole, string> = {
   user: 'globalSearch.messageSearch.roles.user'
 }
 
-function getGroupLabelKey(groupId: GlobalSearchGroupId) {
-  return GROUP_LABEL_KEYS[groupId]
+function getGroupLabelKey(groupId: GlobalSearchGroupId, minimal: boolean) {
+  return minimal && groupId === 'session' ? 'globalSearch.groups.conversation' : GROUP_LABEL_KEYS[groupId]
 }
 
 function getResultTypeLabelKey(type: EntitySearchItem['type']) {
@@ -96,14 +96,20 @@ function getResultSubtitle(result: EntitySearchItem, t: (key: string) => string)
   return result.subtitle ?? t(getResultTypeLabelKey(result.type))
 }
 
-export function GlobalSearchGroupHeader({ group }: { group: GlobalSearchPanelGroup }) {
+export function GlobalSearchGroupHeader({
+  group,
+  minimal = false
+}: {
+  group: GlobalSearchPanelGroup
+  minimal?: boolean
+}) {
   const { t } = useTranslation()
 
   return (
     <div
       role="presentation"
-      className="text-muted-foreground flex h-7 items-center gap-1.5 px-4 pt-1 text-xs font-medium">
-      <span>{t(getGroupLabelKey(group.id))}</span>
+      className="flex h-7 items-center gap-1.5 px-4 pt-1 text-xs font-medium text-muted-foreground">
+      <span>{t(getGroupLabelKey(group.id, minimal))}</span>
       <span>·</span>
       <span>{group.total ?? group.items.length}</span>
     </div>
@@ -215,7 +221,7 @@ export function GlobalSearchRow({
       {emoji ? (
         <AvatarGlyph emoji={emoji} size={28} className="bg-background-subtle" />
       ) : (
-        <span className="text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg bg-background-subtle">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-background-subtle text-muted-foreground">
           <Icon className="size-4" />
         </span>
       )}
@@ -224,7 +230,7 @@ export function GlobalSearchRow({
           <HighlightText text={title || t('common.unnamed')} keyword={query} />
         </span>
         {subtitle && (
-          <span className="text-muted-foreground block truncate text-xs leading-4">
+          <span className="block truncate text-xs leading-4 text-muted-foreground">
             <HighlightText text={subtitle} keyword={query} />
           </span>
         )}
@@ -232,7 +238,7 @@ export function GlobalSearchRow({
       {topicId && <GlobalSearchTopicContext key={topicId} topicId={topicId} />}
       {sessionId && <GlobalSearchSessionContext key={sessionId} sessionId={sessionId} />}
       {timestampLabel && (
-        <span className="text-muted-foreground ml-2 shrink-0 text-xs leading-4" title={displayTimestamp}>
+        <span className="ml-2 shrink-0 text-xs leading-4 text-muted-foreground" title={displayTimestamp}>
           {timestampLabel}
         </span>
       )}
@@ -244,17 +250,19 @@ type GlobalMessageSearchInset = 'default' | 'nested'
 
 export function GlobalMessageSearchGroupHeader({
   group,
+  minimal = false,
   inset = 'default'
 }: {
   group: GlobalMessageSearchPanelGroup
+  minimal?: boolean
   inset?: GlobalMessageSearchInset
 }) {
   const { t } = useTranslation()
-  const Icon = group.sourceType === 'topic' ? MessageSquare : MousePointerClick
-  const sourceLabelKey =
-    group.sourceType === 'topic'
-      ? 'globalSearch.messageSearch.sources.topic'
-      : 'globalSearch.messageSearch.sources.session'
+  const conversation = minimal || group.sourceType === 'topic'
+  const Icon = conversation ? MessageSquare : MousePointerClick
+  const sourceLabelKey = conversation
+    ? 'globalSearch.messageSearch.sources.topic'
+    : 'globalSearch.messageSearch.sources.session'
 
   return (
     <div
@@ -266,7 +274,7 @@ export function GlobalMessageSearchGroupHeader({
       <span className="min-w-0 flex-1 truncate font-semibold text-foreground">
         {group.title || t('common.unnamed')}
       </span>
-      <span className="text-muted-foreground ml-2 flex h-5 shrink-0 items-center gap-1 rounded-[6px] bg-muted/40 px-1.5 text-xs font-medium">
+      <span className="ml-2 flex h-5 shrink-0 items-center gap-1 rounded-[6px] bg-muted/40 px-1.5 text-xs font-medium text-muted-foreground">
         <span>{t(sourceLabelKey)}</span>
         <span>·</span>
         <span>{group.total}</span>
@@ -352,7 +360,7 @@ export function GlobalMessageSearchRow({
           : 'hover:bg-resource-list-row-hover'
       )}>
       <span className="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">
-        <span className="text-muted-foreground font-medium">{actorLabel}</span>
+        <span className="font-medium text-muted-foreground">{actorLabel}</span>
         <span className="text-muted-foreground">: </span>
         <HighlightText text={item.result.snippet} keyword={query} />
       </span>
@@ -360,7 +368,7 @@ export function GlobalMessageSearchRow({
         <span
           className="relative ml-2 flex h-7 min-w-19 shrink-0 items-center justify-end"
           title={item.result.createdAt}>
-          <span className="text-muted-foreground text-xs leading-4 whitespace-nowrap transition-opacity group-focus-within:opacity-0 group-hover:opacity-0">
+          <span className="text-xs leading-4 whitespace-nowrap text-muted-foreground transition-opacity group-focus-within:opacity-0 group-hover:opacity-0">
             {updatedAtLabel}
           </span>
           <button
@@ -370,7 +378,7 @@ export function GlobalMessageSearchRow({
             tabIndex={isJumpActionVisible ? 0 : -1}
             title={jumpLabel}
             onClick={handleJumpClick}
-            className="text-muted-foreground pointer-events-none absolute right-0 flex size-7 items-center justify-center rounded-[7px] opacity-0 transition-[background-color,color,opacity] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent hover:text-foreground">
+            className="pointer-events-none absolute right-0 flex size-7 items-center justify-center rounded-[7px] text-muted-foreground opacity-0 transition-[background-color,color,opacity] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent hover:text-foreground">
             <ArrowRight className="size-4" />
           </button>
         </span>
@@ -381,12 +389,12 @@ export function GlobalMessageSearchRow({
 
 export function GlobalSearchRecentHint({ label, offset }: { label: string; offset: number }) {
   return (
-    <div className="text-muted-foreground pointer-events-none absolute right-4 left-4 text-sm" style={{ top: offset }}>
+    <div className="pointer-events-none absolute right-4 left-4 text-sm text-muted-foreground" style={{ top: offset }}>
       {label}
     </div>
   )
 }
 
 export function GlobalSearchState({ label }: { label: string }) {
-  return <div className="text-muted-foreground flex h-full items-center justify-center text-sm">{label}</div>
+  return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{label}</div>
 }

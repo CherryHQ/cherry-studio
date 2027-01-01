@@ -44,7 +44,7 @@ Decided per file part in `prepareChatMessages`
 | office (`docx/xlsx/pptx/odf`) | — | extracted text, inline (capped) |
 | text / code | — | decoded text, inline (capped) |
 | no extension, or an unrecognized extension | — | decoded text when the bytes are text; otherwise unsupported note |
-| audio | model and resolved endpoint are audio-capable | native audio part (inline) |
+| audio | model and resolved endpoint support the format | native audio part (inline) |
 | audio | otherwise | short note ("can't process audio") |
 | video | model and resolved endpoint are video-capable | native video part (inline) |
 | video | otherwise | short note ("can't process video") |
@@ -53,7 +53,11 @@ Decided per file part in `prepareChatMessages`
 - **Native** → the file part is left in place and materialized as a `data:` URL
   by `materializeNativeFilePart` (`src/main/ai/messages/fileProcessor.ts`), which
   also normalizes the `mediaType` to the on-disk MIME. The provider gets the real
-  file as a user-message part. For GPT-6.3 Astra on the OpenAI Responses adapter,
+  file as a user-message part. Routes using the OpenAI SDK's Chat Completions
+  converter accept MP3 and WAV. Chat excludes other audio formats from new
+  attachments and replaces them with an omission note when replaying history.
+  Retry skips a Chat Completions fallback if it cannot send the primary model's audio.
+  For GPT-6.3 Astra on the OpenAI Responses adapter,
   audio is sent as native audio. Video is uploaded to the configured provider's
   Files API and sent as a server video reference with the native `video_read` tool.
   Uploads reuse the request credentials and transport, are deduplicated within
@@ -87,13 +91,16 @@ Decided per file part in `prepareChatMessages`
   image edge is below their minimum. For CherryIN requests, the serving model's
   `cherryin-image-compression` request middleware
   (`src/main/ai/runtime/aiSdk/params/features/cherryInImageCompression.ts`)
-  compresses inline user-message images right before dispatch (`full` mode for
-  standard chat, downscaling long edges above 2000 px while protecting short
-  edges >= 768 px up to 4096 px on tall screenshots, skipping downscales that
-  would breach the 15 px minimum edge floor, and re-encoding opaque images >=
-  64 KiB or alpha images >= 128 KiB as JPEG q82 only when strictly smaller;
-  `preserve-geometry` mode for caller-owned/gateway contexts so coordinate-based
-  screenshots keep exact pixel dimensions). Placing compression on the serving
+  compresses inline user-message images right before dispatch. Standard chat
+  uses `full` mode to downscale long edges above 2000 px while protecting short
+  edges >= 768 px up to 4096 px on tall screenshots. It skips downscales that
+  would breach the 15 px minimum edge. Caller-owned and gateway contexts use
+  `preserve-geometry` mode to keep exact pixel dimensions.
+  Resized images use JPEG q82 for fully opaque images and PNG level 9 for images
+  with any transparency. Without resizing, the middleware only re-encodes
+  opaque images >= 64 KiB and transparent PNGs >= 128 KiB, using the same
+  formats. Both modes keep the original unless the replacement base64 is
+  strictly shorter. Placing compression on the serving
   model's middleware keeps the upstream prompt untouched so cross-provider
   fallbacks never inherit compressed bytes from CherryIN, while a CherryIN
   fallback still compresses on its own attempt. Animated GIF/WebP inputs and

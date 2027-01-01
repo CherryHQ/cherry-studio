@@ -15,7 +15,7 @@ const getTextItems = (value: unknown): TextOutputItem[] => {
   return value.filter(isTextOutputItem)
 }
 
-const toOutputText = (output: unknown): string => {
+export const toOutputText = (output: unknown): string => {
   if (output === undefined || output === null || output === '') return ''
   if (typeof output === 'string') return output
 

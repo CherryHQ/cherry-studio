@@ -48,12 +48,15 @@ export function findCaseOnlyStemCollisions(files: readonly string[]): string[][]
     const basename = slash < 0 ? file : file.slice(slash + 1)
     const { extension, stem } = splitExtension(basename)
     if (!TYPESCRIPT_RESOLVABLE_EXTENSIONS.has(extension)) continue
-    const key = `${directory}/${stem.toLowerCase()}`
+    const key = `${directory.toLowerCase()}/${stem.toLowerCase()}`
     const group = groups.get(key)
     if (group) group.push(file)
     else groups.set(key, [file])
   }
-  return [...groups.values()].filter((group) => new Set(group.map(stemOf)).size > 1)
+  return [...groups.values()].filter(
+    (group) =>
+      new Set(group.map(stemOf)).size > 1 || new Set(group.map((file) => file.toLowerCase())).size < new Set(group).size
+  )
 }
 
 function main(): void {

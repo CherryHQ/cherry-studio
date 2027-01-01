@@ -116,8 +116,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       closeOnOverlayClick?: boolean
       closeLabel?: string
     }) => {
-      void closeOnOverlayClick
-      void closeLabel
       return React.createElement(tag, props, children)
     }
 
@@ -457,6 +455,26 @@ describe('ChannelsSettings', () => {
     })
   })
 
+  it('explicitly clears the masked Feishu encryption key', async () => {
+    const user = userEvent.setup()
+    const config = {
+      app_id: 'app-id',
+      app_secret: '••••••••',
+      encrypt_key: '••••••••',
+      verification_token: '',
+      domain: 'lark',
+      allowed_chat_ids: []
+    }
+    channelMocks.channels = [{ ...channelMocks.channels[0], type: 'feishu', config }]
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS['settings.vault.clear'] + ' ' + enUS['agent.channels.feishu.encryptKey']
+      })
+    )
+    expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', { configPatch: { encrypt_key: null } })
+  })
   it('saves Feishu mention-only changes and renders reloaded values', async () => {
     const user = userEvent.setup()
     const config = {
@@ -633,6 +651,27 @@ describe('ChannelsSettings', () => {
 
     expect(screen.getByText(enUS['agent.settings.tooling.permissionMode.acceptEdits.title'])).toBeInTheDocument()
     expect(screen.queryByText(enUS['agent.settings.tooling.permissionMode.plan.title'])).not.toBeInTheDocument()
+  })
+
+  // The user learns who can run commands at the moment of binding, before the new mode is read back.
+  it('says who can have Cherry Assistant run commands while it is the selected Agent', async () => {
+    agentMocks.agents.push(
+      { id: 'agent-2', name: 'Helper', type: 'pi-durable', configuration: { builtin_role: 'assistant' } },
+      { id: 'agent-3', name: 'Support', type: 'pi-durable', configuration: { builtin_role: 'support' } }
+    )
+    const user = userEvent.setup()
+    render(<ChannelsSettings />)
+    await selectChannelAction(user, 'Telegram channel', enUS['common.edit'])
+    await screen.findByDisplayValue('Telegram channel')
+    const notice = () => screen.queryByText(enUS['agent.channels.security.assistantCommandsAnyone'])
+    expect(notice()).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Helper' }))
+    expect(channelMocks.updateChannel).toHaveBeenCalledWith('channel-1', { agentId: 'agent-2' })
+    expect(notice()).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Support' }))
+    expect(notice()).not.toBeInTheDocument()
   })
 
   it('sends null permissionMode when clearing an existing override to inherit', async () => {

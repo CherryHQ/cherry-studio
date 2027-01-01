@@ -392,13 +392,13 @@ describe('bashOutcomeHook', () => {
     expect(result.hookSpecificOutput?.additionalContext).toBeUndefined()
   })
 
-  it('breaks the run when an assistant-files MCP tool mutates the workspace', async () => {
+  it('breaks the run when a files MCP tool mutates the workspace', async () => {
     for (let i = 0; i < BASH_NO_PROGRESS_THRESHOLD; i++) {
       await fire(bashSuccess({ stdout: 'error TS2322' }))
     }
     await fire({
       hook_event_name: 'PostToolUse',
-      tool_name: 'mcp__assistant-files__save_attachment',
+      tool_name: 'mcp__files__save_attachment',
       tool_input: {},
       tool_response: {},
       tool_use_id: 'tu-4'

@@ -123,7 +123,7 @@ function DetailRow({ label, value, wrap = false }: { label: ReactNode; value?: R
   return (
     <div className="grid grid-cols-[6.75rem_minmax(0,1fr)] gap-3 text-xs leading-5">
       <dt className="truncate text-muted-foreground">{label}</dt>
-      <dd className={cn('min-w-0 text-foreground', wrap ? 'whitespace-normal break-words' : 'truncate')}>{value}</dd>
+      <dd className={cn('min-w-0 text-foreground', wrap ? 'break-words whitespace-normal' : 'truncate')}>{value}</dd>
     </div>
   )
 }
@@ -173,8 +173,8 @@ export function ModelSelectorDetailCardContent({
   const metadataBody = (
     <>
       <div className="min-w-0 space-y-1">
-        <div className="break-words text-sm font-medium text-foreground">{name}</div>
-        {hasDescription ? <div className="text-muted-foreground text-xs">{description}</div> : null}
+        <div className="text-sm font-medium break-words text-foreground">{name}</div>
+        {hasDescription ? <div className="text-xs text-muted-foreground">{description}</div> : null}
       </div>
 
       <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
@@ -204,10 +204,10 @@ export function ModelSelectorDetailCardContent({
           </dl>
           {webSearchState === 'external' ? (
             <div className="space-y-1">
-              <p className="text-muted-foreground text-xs">{t('models.detail.web_search_external_hint')}</p>
+              <p className="text-xs text-muted-foreground">{t('models.detail.web_search_external_hint')}</p>
               <button
                 type="button"
-                className="text-primary text-xs hover:underline"
+                className="text-xs text-primary hover:underline"
                 onClick={(event) => {
                   event.stopPropagation()
                   onNavigateToWebSearchSettings?.()
@@ -229,7 +229,7 @@ export function ModelSelectorDetailCardContent({
 
       {hasCapabilityDetails ? (
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
-          <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} />
+          <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} wrap />
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
           <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} wrap />
           <DetailRow label={t('agent.speed.label')} value={fastModeDetail} />
@@ -247,6 +247,7 @@ export function ModelSelectorDetailCardContent({
 
 export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   item,
+  disabled,
   provider,
   portalContainer,
   description,
@@ -255,6 +256,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   children
 }: {
   item: ModelSelectorModelItem
+  disabled?: boolean
   provider: Provider
   portalContainer?: HoverCardPortalContainer | null
   description?: ReactNode
@@ -273,6 +275,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   )
   return (
     <ModelSelectorHoverCard
+      disabled={disabled}
       portalContainer={portalContainer}
       content={
         <ModelSelectorDetailCardContent
@@ -292,14 +295,17 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
 })
 
 export function ModelSelectorHoverCard({
+  disabled,
   children,
   portalContainer,
   content
 }: {
+  disabled?: boolean
   children: ReactNode
   portalContainer?: HoverCardPortalContainer | null
   content: ReactNode
 }) {
+  const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLElement | null>(null)
   const [side, setSide] = useState<HorizontalHoverCardSide>('right')
   const align = getDetailCardAlign()
@@ -315,8 +321,19 @@ export function ModelSelectorHoverCard({
     setSide(getDetailCardSide(triggerRef.current))
   }, [])
 
+  // Clear an already open card so ending the drag cannot reopen it.
+  if (disabled && open) setOpen(false)
+
   return (
-    <HoverCard openDelay={DETAIL_CARD_OPEN_DELAY} closeDelay={100} onOpenChange={(open) => open && updateSide()}>
+    <HoverCard
+      open={open}
+      openDelay={DETAIL_CARD_OPEN_DELAY}
+      closeDelay={100}
+      onOpenChange={(next) => {
+        if (disabled) return
+        if (next) updateSide()
+        setOpen(next)
+      }}>
       <HoverCardTrigger asChild ref={setTriggerElement}>
         {children}
       </HoverCardTrigger>

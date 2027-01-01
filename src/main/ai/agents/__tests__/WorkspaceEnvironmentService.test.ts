@@ -20,6 +20,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -30,6 +31,8 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import { AgentLifecycleService } from '../AgentLifecycleService'
 import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
@@ -80,6 +83,11 @@ describe('WorkspaceEnvironmentService', () => {
       inspectRelease: vi.fn(async () => ({ risks, options: [{ id: 'keep', labelKey: 'k', defaultChecked: true }] })),
       release: vi.fn(async () => {})
     }
+    dbh.db
+      .insert(pluginTable)
+      .values({ id: 'fixture.copy', source: 'local', enabled: true })
+      .onConflictDoNothing()
+      .run()
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.copy',
@@ -257,6 +265,14 @@ describe('WorkspaceEnvironmentService', () => {
     expect(envRows()).toEqual([])
     expect(dbh.db.select().from(agentSessionTable).all()).toEqual([])
     expect(dbh.db.select().from(pluginEntityStateTable).all()).toEqual([])
+  })
+
+  it('surfaces failed cleanup when binding the new environment fails', async () => {
+    vi.mocked(provisioner.rollback).mockRejectedValueOnce(new Error('busy'))
+    await expect(create({ agentId: 'missing-agent' })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.ROLLBACK_FAILED
+    })
+    expect(envRows()).toEqual([])
   })
 
   // Catches leaked directories when the commit transaction fails (e.g. missing agent).
@@ -653,6 +669,7 @@ describe('WorkspaceEnvironmentService', () => {
       closeSession: vi.fn(async () => {}),
       closeSessionForArchive: vi.fn(async () => {}),
       recoverSessionForks: vi.fn(async () => {}),
+      getSessionBusyState: vi.fn(() => ({ busy: false })),
       isSessionBusyForArchive: vi.fn(() => false)
     })
 
@@ -704,6 +721,7 @@ describe('WorkspaceEnvironmentService', () => {
       closeSession: vi.fn(async () => {}),
       closeSessionForArchive: vi.fn(async () => {}),
       recoverSessionForks: vi.fn(async () => {}),
+      getSessionBusyState: vi.fn(() => ({ busy: false })),
       isSessionBusyForArchive: vi.fn(() => false)
     })
 
@@ -1045,5 +1063,69 @@ describe('WorkspaceEnvironmentService', () => {
     expect(rolledBackWithLiveHandles).toBe(true)
     expect(lifecycleProvisioner.rollback).toHaveBeenCalledTimes(1)
     expect(envRows()).toEqual([])
+  })
+
+  it('resolves a provisioner-provided project default for new sessions', async () => {
+    provisioner.getSessionDefault = vi.fn(async () => ({ label: 'default-worktree' }))
+    provisioner.setSessionDefault = vi.fn(async () => {})
+    expect(await service.getWorkspaceDefault(workspaceId)).toEqual({
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      labelKey: 'copy.label',
+      options: { label: 'default-worktree' }
+    })
+    await service.setWorkspaceDefault(workspaceId, {
+      kind: 'provision',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'remembered' }
+    })
+    expect(provisioner.setSessionDefault).toHaveBeenLastCalledWith(
+      {
+        workspaceId,
+        parentPath: '/tmp/env-parent',
+        options: { label: 'remembered' }
+      },
+      expect.anything()
+    )
+    await service.setWorkspaceDefault(workspaceId, { kind: 'current' })
+    expect(provisioner.setSessionDefault).toHaveBeenLastCalledWith(
+      { workspaceId, parentPath: '/tmp/env-parent', options: null },
+      expect.anything()
+    )
+
+    provisioner.getSessionDefault = vi.fn(async () => null)
+    expect(await service.getWorkspaceDefault(workspaceId)).toBeNull()
+  })
+
+  it('refuses workspace environments and skips provisioners for system workspaces', async () => {
+    const systemSession = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'System task',
+      workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+    })
+    expect(systemSession.workspaceId).toBeTruthy()
+    const systemWorkspaceId = systemSession.workspaceId
+
+    vi.mocked(provisioner.isApplicable).mockClear()
+    vi.mocked(provisioner.provision).mockClear()
+
+    expect(await service.listProvisioners(systemWorkspaceId)).toEqual([])
+    expect(provisioner.isApplicable).not.toHaveBeenCalled()
+
+    expect(service.listByWorkspace(systemWorkspaceId).environments).toEqual([])
+
+    await expect(
+      service.createSession({
+        operationId: 'op-system-blocked',
+        agentId: 'agent-1',
+        name: 'Blocked worktree',
+        workspaceId: systemWorkspaceId,
+        pluginId: 'fixture.copy',
+        provisionerId: 'copy',
+        options: { label: 'wt' }
+      })
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
+    expect(provisioner.provision).not.toHaveBeenCalled()
   })
 })

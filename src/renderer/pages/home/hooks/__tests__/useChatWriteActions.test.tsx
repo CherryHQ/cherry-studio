@@ -22,7 +22,12 @@ vi.mock('@renderer/services/messageUiStateCache', () => ({
 }))
 
 import type { Topic } from '@renderer/types/topic'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
+import { SetActiveNodeSchema } from '@shared/data/api/schemas/topics'
+import type { AssistantTurnOptions, Message } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { useChatWriteActions } from '../useChatWriteActions'
 
@@ -60,17 +65,18 @@ function renderActions(
   cache = makeCache(),
   activeNodeId = uiMessages.at(-1)?.id ?? null,
   startNewContextBlocked = false,
-  stop: () => Promise<void> = vi.fn(async () => {})
+  stop: () => Promise<void> = vi.fn(async () => {}),
+  topic = { id: 't1' } as Topic
 ) {
   const scrollToBottom = vi.fn()
   const regenerate = vi.fn<Parameters<typeof useChatWriteActions>[0]['regenerate']>(async () => {})
   const seedReservedMessages = vi.fn(async () => {})
   const { result, rerender } = renderHook(
-    ({ composerModelId }) =>
+    ({ composerModelId, composerTurnOptions, messages = uiMessages, activeId = activeNodeId }) =>
       useChatWriteActions({
-        topic: { id: 't1' } as Topic,
-        uiMessages,
-        activeNodeId,
+        topic,
+        uiMessages: messages,
+        activeNodeId: activeId,
         regenerate,
         stop,
         refresh: vi.fn(async () => {}),
@@ -78,14 +84,27 @@ function renderActions(
         seedReservedMessages,
         scrollToBottom,
         startNewContextBlocked,
-        composerModelId
+        composerModelId,
+        composerTurnOptions
       }),
-    { initialProps: { composerModelId: undefined as UniqueModelId | undefined } }
+    {
+      initialProps: {
+        composerModelId: undefined as UniqueModelId | undefined,
+        composerTurnOptions: undefined as AssistantTurnOptions | undefined,
+        messages: undefined as ReturnType<typeof uiMsg>[] | undefined,
+        activeId: undefined as string | null | undefined
+      }
+    }
   )
   return {
     actions: result.current.actions,
     result,
-    rerender,
+    rerender: rerender as (props: {
+      composerModelId: UniqueModelId | undefined
+      composerTurnOptions?: AssistantTurnOptions
+      messages?: ReturnType<typeof uiMsg>[]
+      activeId?: string | null
+    }) => void,
     cache,
     scrollToBottom,
     regenerate,
@@ -399,6 +418,21 @@ describe('useChatWriteActions — first-turn delete', () => {
 describe('useChatWriteActions — edit message', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('applies streamed translations to the latest cached reply without sending its source back', async () => {
+    const { actions, cache } = renderActions([uiMsg('m1', 'assistant', 'u1')])
+    const translation = { content: 'Translated', targetLanguage: 'en-us' }
+    await actions.editMessage('m1', { translation })
+
+    const edited = { type: 'text', text: 'Saved edit' }
+    const message = { id: 'm1', data: { parts: [edited] } } as Message
+    const patch = vi.mocked(cache.seedOptimisticBranch).mock.calls[0][0]
+    expect(patch([{ message }])[0].message.data.parts).toEqual([
+      edited,
+      { type: 'data-translation', data: translation }
+    ])
+    expect(cache.patchMessageTrigger).toHaveBeenCalledWith({ params: { id: 'm1' }, body: { translation } })
+  })
+
   it('optimistically patches branch messages and persists edited parts', async () => {
     const editedParts = [{ type: 'text', text: 'edited' }]
     const { actions, cache } = renderActions([uiMsg('m1', 'user', 'vroot')])
@@ -492,6 +526,114 @@ describe('useChatWriteActions — regenerate', () => {
     })
   })
 
+  it.each(['provider::model-a', 'provider::model-b'] as const)(
+    'uses composer turn options instead of the persisted snapshot when regenerating with %s',
+    async (composerModelId) => {
+      const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+      assistantMessage.metadata.modelId = 'provider::model-a'
+      assistantMessage.metadata.turnOptions = { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+      assistantMessage.parts = [{ type: 'text', text: 'answer' }]
+      streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+      const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage])
+      rerender({
+        composerModelId,
+        composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+      })
+
+      await result.current.actions.regenerate('a1')
+
+      expect(regenerate).not.toHaveBeenCalled()
+      expect(streamOpen).toHaveBeenCalledWith({
+        trigger: 'regenerate-message',
+        topicId: 't1',
+        parentAnchorId: 'u1',
+        appendToLiveGroupMessageId: 'a1',
+        mentionedModelIds: [composerModelId],
+        reasoningEffort: 'high',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+    }
+  )
+
+  it('uses composer turn options including explicit fastMode false when retrying a failed assistant in place', async () => {
+    const failedAssistant = uiMsg('a1', 'assistant', 'u1', false, 'error')
+    failedAssistant.metadata.modelId = 'provider::model-a'
+    failedAssistant.metadata.turnOptions = { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+    failedAssistant.parts = [{ type: 'data-error', data: { message: 'failed' } }]
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), failedAssistant])
+    rerender({
+      composerModelId: 'provider::model-a',
+      composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+    })
+
+    await result.current.actions.regenerate('a1')
+
+    expect(regenerate).not.toHaveBeenCalled()
+    expect(streamOpen).toHaveBeenCalledWith({
+      trigger: 'regenerate-message',
+      topicId: 't1',
+      parentAnchorId: 'u1',
+      retryMessageId: 'a1',
+      mentionedModelIds: ['provider::model-a'],
+      reasoningEffort: 'high',
+      serviceTier: 'standard',
+      fastMode: false
+    })
+  })
+
+  it('uses composer turn options on the fallback regenerate branch for a user message', async () => {
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.isActiveBranch = true
+    assistantMessage.metadata.turnOptions = { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage])
+    rerender({
+      composerModelId: undefined,
+      composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+    })
+
+    await result.current.actions.regenerate('u1')
+
+    expect(streamOpen).not.toHaveBeenCalled()
+    expect(regenerate).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        parentAnchorId: 'u1',
+        reasoningEffort: 'high',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+    })
+  })
+
+  it('prefers explicit options.turnOptions over composer turn options when regenerating', async () => {
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.modelId = 'provider::model-a'
+    assistantMessage.parts = [{ type: 'text', text: 'answer' }]
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage])
+    rerender({
+      composerModelId: 'provider::model-a',
+      composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+    })
+
+    await result.current.actions.regenerate('a1', {
+      turnOptions: { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+    })
+
+    expect(regenerate).not.toHaveBeenCalled()
+    expect(streamOpen).toHaveBeenCalledWith({
+      trigger: 'regenerate-message',
+      topicId: 't1',
+      parentAnchorId: 'u1',
+      appendToLiveGroupMessageId: 'a1',
+      mentionedModelIds: ['provider::model-a'],
+      reasoningEffort: 'low',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+  })
+
   it('uses the selected composer model when regenerating from a user message', async () => {
     const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot')])
     rerender({ composerModelId: 'provider::model-b' })
@@ -506,6 +648,23 @@ describe('useChatWriteActions — regenerate', () => {
         })
       })
     )
+  })
+
+  it('ignores a second click during a paused reply retry and allows another attempt after failure', async () => {
+    const paused = uiMsg('a1', 'assistant', 'u1', false, 'paused')
+    paused.metadata.modelId = 'provider::model-a'
+    const { actions } = renderActions([uiMsg('u1', 'user', 'vroot'), paused])
+    const pending = Promise.withResolvers<void>()
+    streamOpen.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ reservedMessages: [] })
+
+    const first = actions.regenerate('a1')
+    const duplicate = actions.regenerate('a1')
+    expect(streamOpen).toHaveBeenCalledTimes(1)
+    pending.reject(new Error('offline'))
+    await expect(first).rejects.toThrow('offline')
+    await duplicate
+    await actions.regenerate('a1')
+    expect(streamOpen).toHaveBeenCalledTimes(2)
   })
 
   it('retries a failed assistant in place through Main and seeds the fresh attempt identity', async () => {
@@ -792,6 +951,28 @@ describe('useChatWriteActions — fork and resend', () => {
     streamOpen.mockReset()
   })
 
+  it('exposes the live direct-reply model ids for a user message', () => {
+    const user = uiMsg('u1', 'user', 'vroot')
+    const firstAssistant = uiMsg('a1', 'assistant', 'u1')
+    firstAssistant.metadata.modelId = 'provider::model-a'
+    const secondAssistant = uiMsg('a2', 'assistant', 'u1')
+    secondAssistant.metadata.modelId = 'provider::model-b'
+    const { result, rerender } = renderActions([user, firstAssistant, secondAssistant])
+
+    expect(new Set(result.current.actions.getDirectAssistantModelIds!('u1'))).toEqual(
+      new Set(['provider::model-a', 'provider::model-b'])
+    )
+    expect(result.current.actions.getDirectAssistantModelIds!('no-replies')).toEqual([])
+
+    rerender({ composerModelId: undefined, messages: [user, firstAssistant], activeId: 'a1' })
+    expect(result.current.actions.getDirectAssistantModelIds!('u1')).toEqual(['provider::model-a'])
+
+    rerender({ composerModelId: undefined, messages: [user, firstAssistant, secondAssistant], activeId: 'a2' })
+    expect(new Set(result.current.actions.getDirectAssistantModelIds!('u1'))).toEqual(
+      new Set(['provider::model-a', 'provider::model-b'])
+    )
+  })
+
   function createForkedUser() {
     return {
       id: 'forked-user',
@@ -848,6 +1029,42 @@ describe('useChatWriteActions — fork and resend', () => {
         fastMode: true
       })
     )
+  })
+
+  // Catches a single inherited model overriding the linked assistant default.
+  it('omits the single direct model when the topic has an assistant', async () => {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce(createForkedUser() as never)
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.modelId = 'provider::model-a'
+    const { actions } = renderActions(
+      [uiMsg('u1', 'user', 'vroot'), assistantMessage],
+      cache,
+      undefined,
+      false,
+      undefined,
+      { id: 't1', assistantId: 'assistant-1' } as Topic
+    )
+
+    await actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }] as any)
+
+    expect(streamOpen).toHaveBeenCalledOnce()
+    expect(streamOpen.mock.calls[0][0]).not.toHaveProperty('mentionedModelIds')
+  })
+
+  // Catches losing the single direct model when no assistant can provide a default.
+  it('includes the single direct model when the topic has no assistant', async () => {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce(createForkedUser() as never)
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.modelId = 'provider::model-a'
+    const { actions } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage], cache)
+
+    await actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }] as any)
+
+    expect(streamOpen).toHaveBeenCalledWith(expect.objectContaining({ mentionedModelIds: ['provider::model-a'] }))
   })
 
   it('rejects edit-and-resend when stream open is blocked', async () => {
@@ -985,5 +1202,34 @@ describe.each([
     finalSeed.reject(error)
     await rejection
     expect(scrollToBottom).not.toHaveBeenCalled()
+  })
+})
+
+describe('useChatWriteActions — forkAndResend disabled-provider rollback', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('rolls back the orphaned sibling and restores activeNodeId when ai.stream.open rejects with PROVIDER_DISABLED', async () => {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce({
+      id: 'forked-user',
+      parentId: 'vroot',
+      siblingsGroupId: 1,
+      status: 'success',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    } as never)
+    const harness = renderActions([uiMsg('u1', 'user', 'vroot'), uiMsg('a1', 'assistant', 'u1')], cache, 'a1')
+    const error = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, 'Provider disabled', {
+      reason: aiStreamAdmissionReasons.PROVIDER_DISABLED
+    })
+    streamOpen.mockRejectedValueOnce(error)
+
+    await expect(harness.actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }])).rejects.toBe(error)
+
+    expect(cache.deleteMessageTrigger).toHaveBeenCalledWith({ params: { id: 'forked-user' } })
+    expect(cache.setActiveNodeTrigger).toHaveBeenCalledWith({ params: { id: 't1' }, body: { nodeId: 'a1' } })
+    const setActiveNodeBody = vi.mocked(cache.setActiveNodeTrigger).mock.calls[0]?.[0]?.body
+    expect(SetActiveNodeSchema.parse(setActiveNodeBody)).toEqual({ nodeId: 'a1' })
   })
 })

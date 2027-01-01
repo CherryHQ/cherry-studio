@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,12 +20,14 @@ import { NotificationCenterProvider } from '@renderer/components/NotificationCen
 import { ResourceViewSourceProvider } from '@renderer/components/ResourceViewSourceProvider'
 import { getSidebarLayout } from '@renderer/components/Sidebar'
 import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
-import { useTabs } from '@renderer/hooks/tab'
+import { type Tab, useTabs } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useMinimalSettingsParent } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { useNumberShortcutHints } from '@renderer/hooks/useNumberShortcutHints'
 import { ipcApi } from '@renderer/ipc'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { TAB_NUMBER_COMMANDS } from '@renderer/utils/numberShortcuts'
 import { isMac } from '@renderer/utils/platform'
 import { getDefaultRouteTitle, isPageTitledRoute } from '@renderer/utils/routeTitle'
@@ -39,13 +42,20 @@ import { useWorkspaceNavigationHistory } from './useWorkspaceNavigationHistory'
 const isCompactMinWidthRoute = (url?: string): boolean =>
   !!url && (url.startsWith('/app/chat') || url.startsWith('/app/agents') || url.startsWith('/app/scheduled-tasks'))
 
-export const AppShell = () => (
-  <NotificationCenterProvider>
-    <AppShellContent />
+export const AppShell = (props: Parameters<typeof AppShellContent>[0]) => (
+  <NotificationCenterProvider hasTabBar={!props.minimalMode}>
+    <AppShellContent {...props} />
   </NotificationCenterProvider>
 )
 
-const AppShellContent = () => {
+const AppShellContent = ({
+  minimalMode,
+  minimalToolbar
+}: {
+  minimalMode?: { isHome: boolean; returnHome: () => void; homeTabId?: string }
+  minimalToolbar?: (detachTab: (id: string) => void, goBack: () => void) => ReactNode
+}) => {
+  const isMinimal = !!minimalMode
   const { t } = useTranslation()
   const [isTabStyleConnected] = usePreference('ui.tabs.connected')
   const isMacTransparentWindow = useMacTransparentWindow()
@@ -89,26 +99,34 @@ const AppShellContent = () => {
     openTab
   } = tabsApi
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeTabId), [activeTabId, tabs])
-  const canCycleTabs = tabs.length > 1 && !!activeTab
+  const canCycleTabs = !isMinimal && tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
+  const hasSolidMinimalBackground = isMinimal && (minimalMode.isHome || isSettingsTabActive)
+  const minimalPageBackground = minimalMode?.isHome
+    ? 'bg-sidebar'
+    : isSettingsTabActive
+      ? 'bg-(--shell-background-solid)'
+      : 'bg-background'
+  const settingsParent = useMinimalSettingsParent(isMinimal ? activeTab?.url : undefined)
   const [sidebarWidth] = usePersistCache('ui.sidebar.width')
-  const trackWorkspaceNavigation = !isMac && !isSettingsTabActive
-  const showWorkspaceNavigation = trackWorkspaceNavigation && getSidebarLayout(sidebarWidth) !== 'hidden'
+  const trackWorkspaceNavigation = !isMinimal && !isMac && !isSettingsTabActive
+  const showWorkspaceNavigation =
+    isTabStyleConnected && trackWorkspaceNavigation && getSidebarLayout(sidebarWidth) !== 'hidden'
   const { navigation: workspaceNavigation, replaceEntry } = useWorkspaceNavigationHistory({
     activeTab: trackWorkspaceNavigation ? activeTab : undefined,
     tabs,
     setActiveTab,
     updateTab
   })
-  const previousWorkspaceTabIdRef = useRef<string | undefined>(undefined)
+  const previousWorkspaceTabRef = useRef<typeof activeTab>(undefined)
   if (activeTab && !isSettingsTabActive) {
-    previousWorkspaceTabIdRef.current = activeTab.id
-  } else if (isSettingsTabActive && !previousWorkspaceTabIdRef.current) {
-    previousWorkspaceTabIdRef.current = tabs.reduce<(typeof tabs)[number] | undefined>((latest, tab) => {
+    previousWorkspaceTabRef.current = activeTab
+  } else if (isSettingsTabActive && !previousWorkspaceTabRef.current) {
+    previousWorkspaceTabRef.current = tabs.reduce<Tab | undefined>((latest, tab) => {
       if (isSettingsPath(tab.url)) return latest
       return !latest || (tab.lastAccessTime ?? 0) > (latest.lastAccessTime ?? 0) ? tab : latest
-    }, undefined)?.id
+    }, undefined)
   }
   const tabBarTabs = useMemo(
     () => (isSettingsTabActive && activeTab ? [activeTab] : tabs),
@@ -117,25 +135,47 @@ const AppShellContent = () => {
   const isFullscreen = useNativeFullscreen()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
   const reserveLeadingWindowControls = !isFullscreen && (isMac || hasLeadingWindowControls)
+  const reserveSidebarTitleBar = reserveLeadingWindowControls || (!isMac && isTabStyleConnected)
   const handleCloseTab = useCallback(
     (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id)
       if (isSettingsPath(tab?.url)) {
-        closeTabs([id], previousWorkspaceTabIdRef.current)
+        const previous = previousWorkspaceTabRef.current
+        if (previous?.id === id && !tab?.isPinned) {
+          const { url, title, icon, iconFallback, metadata } = previous
+          updateTab(id, { url, title, icon, iconFallback, metadata })
+        } else {
+          closeTabs([id], previous?.id)
+        }
         return
       }
       closeTab(id)
     },
-    [closeTab, closeTabs, tabs]
+    [closeTab, closeTabs, tabs, updateTab]
   )
 
   const handleDetachTab = useCallback(
     (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id)
-      detachTab(id, isSettingsPath(tab?.url) ? previousWorkspaceTabIdRef.current : undefined)
+      const survivor = isSettingsPath(tab?.url) ? previousWorkspaceTabRef.current?.id : undefined
+      detachTab(id, minimalMode?.homeTabId ?? survivor)
     },
-    [detachTab, tabs]
+    [detachTab, minimalMode?.homeTabId, tabs]
   )
+  const handleMinimalBack = useCallback(() => {
+    if (isSettingsTabActive) {
+      if (settingsParent) {
+        openSettingsTab(settingsParent)
+        return
+      }
+      const previousTabId = previousWorkspaceTabRef.current?.id
+      if (previousTabId && tabs.some((tab) => tab.id === previousTabId && !isSettingsPath(tab.url))) {
+        setActiveTab(previousTabId)
+        return
+      }
+    }
+    minimalMode?.returnHome()
+  }, [isSettingsTabActive, minimalMode, setActiveTab, settingsParent, tabs])
 
   const handleOpenGlobalSearch = useCallback(() => {
     if (isSettingsTabActive) return
@@ -157,13 +197,17 @@ const AppShellContent = () => {
   )
 
   const handleCloseActiveTab = useCallback(() => {
+    if (isMinimal) {
+      if (!minimalMode?.isHome) handleMinimalBack()
+      return
+    }
     if (!activeTabId) return
     if (isMac && tabs.length === 1) {
       void ipcApi.request('window.close')
       return
     }
     handleCloseTab(activeTabId)
-  }, [activeTabId, handleCloseTab, tabs.length])
+  }, [activeTabId, handleCloseTab, handleMinimalBack, isMinimal, minimalMode, tabs.length])
 
   const commandRuntime = useCommandRuntime()
   const tabCommandHints = useNumberShortcutHints(TAB_NUMBER_COMMANDS)
@@ -177,6 +221,7 @@ const AppShellContent = () => {
       .map((tab, index) => [tab.id, tabCommandHints.get(TAB_NUMBER_COMMANDS[index])])
   )
   useEffect(() => {
+    if (isMinimal) return
     const disposers = TAB_NUMBER_COMMANDS.map((command, index) => {
       const tab = orderedTabs[index]
       return commandRuntime.registerHandler(
@@ -188,7 +233,7 @@ const AppShellContent = () => {
       )
     })
     return () => disposers.forEach((dispose) => dispose())
-  }, [commandRuntime, setActiveTab, orderedTabs])
+  }, [commandRuntime, isMinimal, setActiveTab, orderedTabs])
 
   useCommandHandler('app.search', handleOpenGlobalSearch, { allowInKeyboardLayer: true })
   useCommandHandler('tab.close', handleCloseActiveTab, { enabled: canCloseTab, allowInKeyboardLayer: true })
@@ -278,34 +323,39 @@ const AppShellContent = () => {
   )
 
   const contentArea = (
-    <>
-      <div
-        className={cn(
-          'flex min-h-0 min-w-0 flex-1 flex-col pr-(--shell-content-inset) pb-(--shell-content-inset)',
+    <div
+      className={cn(
+        'flex min-h-0 min-w-0 flex-1 flex-col',
+        !isMinimal && [
+          'shell-content-area pr-(--shell-content-inset) pb-(--shell-content-inset)',
           isSettingsTabActive && 'pl-(--shell-content-inset)'
+        ]
+      )}>
+      <main
+        data-ui="app.content"
+        className={cn(
+          'relative min-h-0 flex-1 overflow-hidden',
+          isMinimal ? minimalPageBackground : 'rounded-[12px] border-[0.5px] border-border bg-(--shell-content-surface)'
         )}>
-        <main
-          data-ui="app.content"
-          className="relative min-h-0 flex-1 overflow-hidden rounded-[12px] border-[0.5px] border-border bg-(--shell-content-surface)">
-          {/* Route Tabs: Only render non-dormant tabs */}
-          <ResourceViewSourceProvider>
-            {tabs
-              .filter((t) => t.type === 'route' && !t.isDormant)
-              .map((tab) => (
-                <TabRouter
-                  key={tab.id}
-                  tab={tab}
-                  isActive={tab.id === activeTabId}
-                  onUrlChange={(url, options) => handleUrlChange(tab.id, url, options?.replace)}
-                />
-              ))}
-          </ResourceViewSourceProvider>
+        {/* Route Tabs: Only render non-dormant tabs */}
+        <ResourceViewSourceProvider>
+          {tabs
+            .filter((t) => t.type === 'route' && !t.isDormant)
+            .map((tab) => (
+              <TabRouter
+                key={tab.id}
+                tab={tab}
+                isActive={tab.id === activeTabId}
+                preload={tab.id === minimalMode?.homeTabId}
+                onUrlChange={(url, options) => handleUrlChange(tab.id, url, options?.replace)}
+              />
+            ))}
+        </ResourceViewSourceProvider>
 
-          {/* MiniApp keep-alive WebView pool — global, shared across modes */}
-          <MiniAppTabsPool />
-        </main>
-      </div>
-    </>
+        {/* MiniApp keep-alive WebView pool — global, shared across modes */}
+        <MiniAppTabsPool />
+      </main>
+    </div>
   )
 
   useEffect(() => {
@@ -314,7 +364,7 @@ const AppShellContent = () => {
 
   const contentColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {tabBar}
+      {isMinimal ? minimalToolbar?.(handleDetachTab, handleMinimalBack) : tabBar}
       {contentArea}
     </div>
   )
@@ -322,14 +372,18 @@ const AppShellContent = () => {
   return (
     <div
       data-ui="app.shell"
-      data-connected-tabs={isTabStyleConnected || undefined}
+      data-connected-tabs={(!isMinimal && isTabStyleConnected) || undefined}
       data-workspace-navigation={showWorkspaceNavigation || undefined}
       className={cn(
         'relative flex h-screen w-screen flex-row overflow-hidden text-foreground',
         showWorkspaceNavigation &&
           reserveLeadingWindowControls &&
           '[--workspace-navigation-offset:env(titlebar-area-x,0px)]',
-        isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
+        isMacTransparentWindow && !hasSolidMinimalBackground
+          ? 'bg-transparent'
+          : isMinimal
+            ? 'bg-sidebar'
+            : 'shell-navigation-surface'
       )}>
       {reserveLeadingWindowControls && (
         <div
@@ -364,9 +418,9 @@ const AppShellContent = () => {
           </Button>
         </div>
       )}
-      {!isSettingsTabActive && (
+      {!isMinimal && !isSettingsTabActive && (
         <div className="flex h-full min-h-0 shrink-0 flex-col [&>#app-sidebar]:min-h-0 [&>#app-sidebar]:flex-1">
-          {(!isMac || reserveLeadingWindowControls) && (
+          {reserveSidebarTitleBar && (
             <div
               aria-hidden="true"
               data-testid={reserveLeadingWindowControls ? 'macos-traffic-light-spacer' : undefined}
@@ -379,7 +433,7 @@ const AppShellContent = () => {
               )}
             </div>
           )}
-          <Sidebar isFullscreen={isFullscreen} />
+          <Sidebar isFullscreen={isFullscreen} alignContentWithTabs={!isMac && !reserveSidebarTitleBar} />
         </div>
       )}
       {contentColumn}

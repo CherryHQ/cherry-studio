@@ -20,7 +20,6 @@ export interface AgentGroupActionContext {
   agentId: string
   isLocalAgent: boolean
   assistantIconType: AssistantIconType
-  deleteSessionsOnly?: boolean
   deleteAgentDisabled?: boolean
   onEdit: (agentId: string) => void
   onConnectIm: (agentId: string) => void
@@ -30,7 +29,7 @@ export interface AgentGroupActionContext {
   permanentDeleteShortcut?: string
   onSetAgentIconType: (iconType: AssistantIconType) => void | Promise<void>
   onTogglePin: (agentId: string) => void | Promise<void>
-  onToggleSidebar: (agentId: string) => void
+  onToggleSidebar?: (agentId: string) => void
   pinDisabled?: boolean
   pinned: boolean
   sidebarPinned: boolean
@@ -51,7 +50,7 @@ const handlers: Record<string, (context: AgentGroupActionContext) => void | Prom
   },
   'agent-group.connect-im': ({ agentId, onConnectIm }) => onConnectIm(agentId),
   'agent-group.toggle-pin': ({ agentId, onTogglePin }) => onTogglePin(agentId),
-  'agent-group.toggle-sidebar': ({ agentId, onToggleSidebar }) => onToggleSidebar(agentId),
+  'agent-group.toggle-sidebar': ({ agentId, onToggleSidebar }) => onToggleSidebar?.(agentId),
   'agent-group.archive-sessions': ({ agentId, onArchiveSessions }) => onArchiveSessions(agentId),
   'agent-group.archive-agent': ({ agentId, onDeleteAgent }) => onDeleteAgent(agentId),
   'agent-group.delete-agent-permanently': ({ agentId, onPermanentDeleteAgent }) => onPermanentDeleteAgent?.(agentId)
@@ -115,8 +114,7 @@ const items: ActionDescriptor<AgentGroupActionContext>[] = [
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.archive-agent',
     commandId: 'agent-group.archive-agent',
-    availability: ({ deleteAgentDisabled, deleteSessionsOnly }) => ({
-      visible: !deleteSessionsOnly,
+    availability: ({ deleteAgentDisabled }) => ({
       enabled: !deleteAgentDisabled
     }),
     label: ({ t }) => t('common.archive'),

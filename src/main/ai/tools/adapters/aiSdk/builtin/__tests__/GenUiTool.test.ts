@@ -1,5 +1,8 @@
+import { setupAiPipeline } from '@test-helpers/ai'
 import type { ToolExecutionOptions } from 'ai'
 import { describe, expect, it } from 'vitest'
+
+import tasks from '@cherrystudio/gen-ui-protocol/fixtures/tasks.json'
 
 import { createGenUiToolEntry } from '../GenUiTool'
 
@@ -46,5 +49,44 @@ describe('render_ui (Assistant)', () => {
       type: 'text',
       value: expect.stringContaining('The UI is now visible to the user.')
     })
+  })
+})
+
+describe('Assistant rich table correction', () => {
+  const ai = setupAiPipeline({ wireTap: true })
+
+  it('returns actionable feedback before saving the corrected reading in the chat message', async () => {
+    const modelId = 'rich-table'
+    const corrected = {
+      elements: tasks.elements.map((node) =>
+        node.type === 'Button' ? { ...node, props: { label: node.props.label, message: node.props.label } } : node
+      )
+    }
+    const replies = [tasks, corrected]
+    ai.on({ model: modelId }, () => {
+      const input = replies.shift()
+      return input
+        ? { toolCalls: [{ id: replies.length ? 'bad' : 'good', name: 'render_ui', arguments: JSON.stringify(input) }] }
+        : { content: 'Done' }
+    })
+    const run = await ai.stream({ modelId, tools: { render_ui: tool }, prompt: 'Show my task checks' })
+    expect(run.error).toBeUndefined()
+    expect(run.threw).toBeUndefined()
+    expect(ai.wireRequests[0].body.tools).toContainEqual(expect.objectContaining({ name: 'render_ui' }))
+    expect(JSON.stringify(ai.wireRequests[1].body.input)).toMatch(
+      /call render_ui again:[\s\S]*buildAction[\s\S]*message/
+    )
+    expect(run.result.finalMessage?.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'tool-render_ui', toolCallId: 'bad', state: 'output-error' }),
+        expect.objectContaining({
+          type: 'tool-render_ui',
+          toolCallId: 'good',
+          state: 'output-available',
+          input: corrected,
+          output: { rendered: true }
+        })
+      ])
+    )
   })
 })

@@ -3,7 +3,6 @@ import type { ReactNode, RefObject } from 'react'
 import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { actionCommandIds, useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
@@ -205,7 +204,7 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
   const empty = useMemo(
     () =>
       emptyFallback ?? (
-        <div className="text-muted-foreground mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words">
+        <div className="mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words text-muted-foreground">
           {t(variant === 'agent' ? 'selector.agent.empty_text' : 'selector.assistant.empty_text')}
         </div>
       ),
@@ -374,16 +373,14 @@ function ResourceEntityRow<T extends ResourceEntityRailItem, C>({
         // row), which would otherwise select the entity when a menu action (e.g. edit) is picked.
         <ResourceList.ItemActions onClick={(event) => event.stopPropagation()}>
           {hasVisibleMenuActions && (
-            <Tooltip title={t('common.more')} delay={500}>
-              <CommandPopupMenu {...binding} align="end" side="bottom">
-                <ResourceList.GroupHeaderActionButton
-                  type="button"
-                  aria-label={t('common.more')}
-                  onClick={(event) => event.stopPropagation()}>
-                  <MoreHorizontal className="block" />
-                </ResourceList.GroupHeaderActionButton>
-              </CommandPopupMenu>
-            </Tooltip>
+            <CommandPopupMenu {...binding} align="end" side="bottom">
+              <ResourceList.GroupHeaderActionButton
+                type="button"
+                aria-label={t('common.more')}
+                onClick={(event) => event.stopPropagation()}>
+                <MoreHorizontal className="block" />
+              </ResourceList.GroupHeaderActionButton>
+            </CommandPopupMenu>
           )}
           {item.trailingAction}
         </ResourceList.ItemActions>

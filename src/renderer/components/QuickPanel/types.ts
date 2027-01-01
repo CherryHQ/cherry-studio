@@ -31,6 +31,8 @@ export interface QuickPanelInputAdapter {
   captureReplaceRange?: () => { from: number; to: number } | null
   /** Replaces a range from this adapter's `captureReplaceRange`; coordinates are not portable between adapters. */
   replaceRange?: (range: { from: number; to: number }, text: string) => boolean
+  /** Shows an unfinished dictation transcript at the caret without changing the text; `null` clears it. */
+  setDictationPreview?: (preview: { text: string; provisionalStart: number } | null) => boolean
   /**
    * Inserts at the cursor unless `position` is `start`. By default `${name}` markers become editable
    * prompt-variable chips (quick phrases rely on it). Pass `tokenizeVariables: false` for text from a source that
@@ -92,6 +94,8 @@ export type QuickPanelOpenOptions = {
   footerTitle?: string
   /** default: [] */
   list: QuickPanelListItem[]
+  /** More search results may arrive with the next list update. */
+  isLoading?: boolean
   /** Compact actions rendered in the panel footer, outside search and result scrolling. */
   footerActions?: QuickPanelFooterAction[]
   /** default: 0 */
@@ -182,9 +186,10 @@ export interface QuickPanelContextType {
   readonly open: (options: QuickPanelOpenOptions) => void
   readonly close: (action?: QuickPanelCloseAction, searchText?: string) => void
   readonly updateItemSelection: (targetItem: QuickPanelListItem, isSelected: boolean) => void
-  readonly updateList: (newList: QuickPanelListItem[]) => void
+  readonly updateList: (newList: QuickPanelListItem[], options?: { isLoading?: boolean }) => void
   readonly updateFooterActions: (actions: QuickPanelFooterAction[]) => void
   readonly isVisible: boolean
+  readonly isLoading: boolean
   readonly symbol: string
   readonly list: QuickPanelListItem[]
   readonly footerActions?: QuickPanelFooterAction[]

@@ -12,7 +12,7 @@ import { createMcpServersSequentially } from '@renderer/utils/mcpServerDraft'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
-import { isPluginManagedSkill, isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
+import { isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
 
 import { AddCustomMcpDialog, type CustomMcpDialogTab } from './AddCustomMcpDialog'
 import { AddSubscriptionDialog } from './AddSubscriptionDialog'
@@ -36,15 +36,6 @@ export interface ExtensionsCustomMcpOptions {
 
 export interface ExtensionsAddSourceOptions {
   returnFocusTo?: HTMLElement | null
-  fallbackFocusTo?: HTMLElement | null
-}
-
-export interface RecentExtensionItem {
-  id: string
-  entityId: string
-  kind: 'plugin' | 'skill' | 'mcp'
-  name: string
-  timestamp: number
 }
 
 export type PluginsCatalogStatus = 'loading' | 'ready' | 'error'
@@ -62,7 +53,6 @@ export interface ExtensionsContextValue {
     skills: number
     mcp: number
   }
-  recentInstalls: readonly RecentExtensionItem[]
   openInstallPackage: (opts?: ExtensionsInstallPackageOptions) => void
   openAddCustomMcp: (opts?: ExtensionsCustomMcpOptions) => void
   openCreateSkill: () => void
@@ -95,11 +85,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
 
-  const addSourceFocusRef = useRef<{
-    primary: HTMLElement | null
-    fallback: HTMLElement | null
-    added: boolean
-  } | null>(null)
+  const addSourceFocusRef = useRef<HTMLElement | null>(null)
 
   const refreshPluginsCatalog = useCallback(async () => {
     const requestId = ++catalogRequestIdRef.current
@@ -173,55 +159,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     [truePlugins.length, skills.length, nonBrowserMcpServers.length]
   )
 
-  const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
-    const items: RecentExtensionItem[] = []
-
-    for (const plugin of truePlugins) {
-      if (plugin.builtin) continue
-      const timestamp = plugin.installedAt ?? plugin.updatedAt ?? 0
-      if (timestamp <= 0) continue
-      items.push({
-        id: `plugin:${plugin.id}`,
-        entityId: plugin.id,
-        kind: 'plugin',
-        name: plugin.display?.displayName ?? plugin.id,
-        timestamp
-      })
-    }
-
-    for (const skill of skills) {
-      if (
-        skill.source === 'builtin' ||
-        isPluginManagedSkill(skill, { standaloneWrapperIds: standaloneSkillWrapperIds })
-      )
-        continue
-      const timestamp = Date.parse(skill.createdAt) || 0
-      if (timestamp <= 0) continue
-      items.push({
-        id: `skill:${skill.id}`,
-        entityId: skill.id,
-        kind: 'skill',
-        name: skill.name,
-        timestamp
-      })
-    }
-
-    for (const server of nonBrowserMcpServers) {
-      if (server.installSource === 'builtin' || server.sourcePluginId) continue
-      const timestamp = server.installedAt ?? (server.createdAt ? Date.parse(server.createdAt) || 0 : 0)
-      if (timestamp <= 0) continue
-      items.push({
-        id: `mcp:${server.id}`,
-        entityId: server.id,
-        kind: 'mcp',
-        name: server.name,
-        timestamp
-      })
-    }
-
-    return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5)
-  }, [nonBrowserMcpServers, skills, standaloneSkillWrapperIds, truePlugins])
-
   const openInstallPackage = useCallback((opts: ExtensionsInstallPackageOptions = {}) => {
     setInstallDialogOpts(opts)
     setInstallDialogOpen(true)
@@ -245,30 +182,17 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     void navigate({ to: '/app/marketplace/scan' })
   }, [navigate])
 
-  const openAddSource = useCallback(({ returnFocusTo, fallbackFocusTo }: ExtensionsAddSourceOptions = {}) => {
+  const openAddSource = useCallback(({ returnFocusTo }: ExtensionsAddSourceOptions = {}) => {
     const active = document.activeElement
-    addSourceFocusRef.current = {
-      primary:
-        returnFocusTo instanceof HTMLElement
-          ? returnFocusTo
-          : active instanceof HTMLElement && active !== document.body
-            ? active
-            : null,
-      fallback: fallbackFocusTo instanceof HTMLElement ? fallbackFocusTo : null,
-      added: false
-    }
+    addSourceFocusRef.current =
+      returnFocusTo ?? (active instanceof HTMLElement && active !== document.body ? active : null)
     setAddSourceOpen(true)
   }, [])
 
   const returnAddSourceFocus = useCallback(() => {
-    const focus = addSourceFocusRef.current
+    const trigger = addSourceFocusRef.current
     addSourceFocusRef.current = null
-    if (!focus) return
-
-    // The empty-state action can disappear after the dialog has already closed.
-    const { primary, fallback, added } = focus
-    if (fallback?.isConnected && (added || !primary?.isConnected)) fallback.focus()
-    else if (primary?.isConnected) primary.focus()
+    if (trigger?.isConnected) trigger.focus()
   }, [])
 
   const openSkillMarketplaceDialog = useCallback(() => {
@@ -290,7 +214,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
-      recentInstalls,
       openInstallPackage,
       openAddCustomMcp,
       openCreateSkill,
@@ -307,7 +230,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
-      recentInstalls,
       openInstallPackage,
       openAddCustomMcp,
       openCreateSkill,
@@ -363,7 +285,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         open={addSourceOpen}
         onClose={() => setAddSourceOpen(false)}
         onAdded={() => {
-          if (addSourceFocusRef.current) addSourceFocusRef.current.added = true
           setAddSourceOpen(false)
           toast.success(t('extensions.sources.added_success'))
         }}

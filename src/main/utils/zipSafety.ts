@@ -35,7 +35,7 @@ export function assertZipEntriesWithin(entryNames: string[], baseDir: string): v
  * @throws Error naming the two colliding paths
  */
 export function assertNoFoldedPathCollisions(paths: readonly string[], subject = 'Archive'): void {
-  type PathNode = { part: string; children: Map<string, PathNode> }
+  type PathNode = { part: string; children: Map<string, PathNode>; entryPath?: string }
   const root = new Map<string, PathNode>()
 
   // One node per directory level: an entry name can nest tens of thousands of levels deep, so
@@ -43,6 +43,7 @@ export function assertNoFoldedPathCollisions(paths: readonly string[], subject =
   for (const entryPath of paths) {
     const parts = entryPath.split('/').filter(Boolean)
     let level = root
+    let leaf: PathNode | undefined
     for (const [index, part] of parts.entries()) {
       const key = foldPathSegment(part)
       let node = level.get(key)
@@ -56,8 +57,15 @@ export function assertNoFoldedPathCollisions(paths: readonly string[], subject =
           `${subject} contains paths that collide once case and Unicode are normalized (${previous}, ${current}).`
         )
       }
+      leaf = node
       level = node.children
     }
+    if (leaf?.entryPath !== undefined) {
+      throw new Error(
+        `${subject} contains paths that collide once case and Unicode are normalized (${leaf.entryPath}, ${entryPath}).`
+      )
+    }
+    if (leaf) leaf.entryPath = entryPath
   }
 }
 
@@ -87,7 +95,21 @@ export async function extractSafeZip(
   const zip = new StreamZip.async({ file: zipFilePath })
 
   try {
-    const entries = Object.values(await zip.entries())
+    const storedEntries = await zip.entries()
+    const entries = Object.values(storedEntries)
+    // node-stream-zip keys entries on a plain object, so a root `__proto__` entry replaces the
+    // object's prototype instead of becoming an own key.
+    const prototypeEntry: unknown = Object.getPrototypeOf(storedEntries)
+    if (
+      prototypeEntry !== null &&
+      prototypeEntry !== Object.prototype &&
+      typeof (prototypeEntry as StreamZip.ZipEntry).name === 'string'
+    ) {
+      entries.push(prototypeEntry as StreamZip.ZipEntry)
+    }
+    if (entries.length !== (await zip.entriesCount)) {
+      throw new Error(`${label} archive contains duplicate entry names`)
+    }
     const entryNames = entries.map((entry) => entry.name)
     assertZipEntriesWithin(entryNames, destDir)
     assertNoFoldedPathCollisions(entryNames, label)

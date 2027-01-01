@@ -32,6 +32,7 @@ export function createPythonServer(): McpServer {
   server.registerTool(
     'python_execute',
     {
+      title: 'Run Python',
       description:
         'Run Python 3.12 in Pyodide. Declare dependencies with PEP 723 script metadata (a # /// script block).',
       inputSchema: PythonExecuteArgsSchema

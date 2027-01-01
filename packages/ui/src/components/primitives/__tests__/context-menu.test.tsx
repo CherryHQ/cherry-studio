@@ -8,6 +8,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuItemContent,
   ContextMenuSub,
   ContextMenuSubContent,
   ContextMenuSubTrigger,
@@ -182,8 +183,7 @@ describe('ContextMenu primitive', () => {
 
     it('clears the opening pointerup guard when the opening release happens outside the menu content', () => {
       let openingPointerUpListener: ((event: Event) => void) | null = null
-      const addEventListener = vi.spyOn(window, 'addEventListener').mockImplementation(((type, listener, options) => {
-        void options
+      const addEventListener = vi.spyOn(window, 'addEventListener').mockImplementation(((type, listener, _options) => {
         if (type === 'pointerup' && typeof listener === 'function') {
           openingPointerUpListener = listener as (event: Event) => void
         }
@@ -289,6 +289,61 @@ describe('ContextMenu primitive', () => {
 
       expect(screen.getByText('Delete').closest('[data-slot="context-menu-content"]')).toHaveClass('z-[80]')
       expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass('z-[80]')
+    })
+
+    it('disables pointer events while closed so exit animations cannot intercept clicks (#31509)', () => {
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button">Trigger</button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem>Delete</ContextMenuItem>
+            <ContextMenuSub open>
+              <ContextMenuSubTrigger>More</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuItem>Sub item</ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+
+      openMenu(screen.getByText('Trigger'))
+
+      // Regression contract for #31509: closed-state pointer hit suppression during the fade-out animation.
+      expect(screen.getByText('Delete').closest('[data-slot="context-menu-content"]')).toHaveClass(
+        'data-[state=closed]:pointer-events-none'
+      )
+      expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass(
+        'data-[state=closed]:pointer-events-none'
+      )
+    })
+  })
+
+  describe('item shortcuts', () => {
+    it('renders the shortcut as a keycap chip that markdown kbd rules cannot restyle', () => {
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button">Trigger</button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem>
+              <ContextMenuItemContent shortcut="⌘⇧Backspace">Delete permanently</ContextMenuItemContent>
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+
+      openMenu(screen.getByText('Trigger'))
+
+      // `.markdown kbd` lives in the last cascade layer, so a portaled menu inside markdown content
+      // would let it override the chip utilities; the shortcut must not be a `kbd` element.
+      const shortcut = screen.getByText('⌘⇧Backspace')
+      expect(shortcut).toHaveAttribute('data-slot', 'context-menu-shortcut')
+      expect(shortcut.tagName).not.toBe('KBD')
+      expect(shortcut).toHaveClass('bg-muted')
     })
   })
 

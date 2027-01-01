@@ -75,11 +75,12 @@ beforeAll(() => {
 const FETCH = '@cherry/fetch'
 const ENABLE_ALL = 'library.config.agent.section.tools.skills_enable_all'
 
-function Harness() {
+function Harness({ kind = 'agent' }: { kind?: 'agent' | 'assistant' }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   return (
     <>
       <McpCapabilityList
+        kind={kind}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         emptyLabel="No MCP servers"
@@ -101,6 +102,21 @@ describe('McpCapabilityList', () => {
     installPreset.mockReset()
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/mcp-servers/install-preset', installPreset)
     toastError.mockReset()
+  })
+
+  it('reserves the hosted server switch for Agents while keeping ordinary MCP options', () => {
+    mcp.servers.push({
+      id: 'review',
+      name: 'GitHub review',
+      type: 'inMemory',
+      sourcePluginId: 'cherry.github',
+      isActive: true
+    })
+    const { rerender } = render(<Harness kind="agent" />)
+    expect(screen.getByRole('switch', { name: 'GitHub review' })).not.toBeChecked()
+    rerender(<Harness kind="assistant" />)
+    expect(screen.queryByRole('switch', { name: 'GitHub review' })).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'GitHub' })).toBeInTheDocument()
   })
 
   it('offers featured servers that need no configuration, never ones that do', () => {

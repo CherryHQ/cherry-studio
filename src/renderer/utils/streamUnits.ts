@@ -1,6 +1,6 @@
 export type RevealUnit = 'letter' | 'word' | 'phrase'
 export const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-export const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]/u
+const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]/u
 const closing = /^[，。、；：！？…）】」』》”’.,;:!?]+/u
 const technical = /(?:https?:\/\/|www\.|\b\d+(?:[.,]\d+)+|\b[\w-]+\.[\w-]+)\S*/gu
 export const phraseBoundary = /[,.;:!?،؛؟，。；：！？、\n]/u

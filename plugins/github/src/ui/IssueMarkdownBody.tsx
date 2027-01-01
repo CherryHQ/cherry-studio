@@ -82,7 +82,6 @@ function parseOptionalInt(value: unknown): number | undefined {
 
 function omitHastNode<T extends { node?: unknown }>(props: T): Omit<T, 'node'> {
   const { node, ...rest } = props
-  void node
   return rest
 }
 

@@ -1,12 +1,13 @@
 import { getToastUtilities, type ToastLabels } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import { getCherryCloudErrorPresentation } from '@renderer/utils/cherryCloudErrorPresentation'
-import { isAbortError, providerErrorText } from '@renderer/utils/error'
+import { isAbortError } from '@renderer/utils/error'
 import { classifyError, type ErrorCategory } from '@renderer/utils/errorClassifier'
 import {
   type ErrorToastAction,
   type ErrorToastPresentation,
   errorToastPresentations,
+  LocalizedToastError,
   serializeToastError
 } from '@renderer/utils/errorToast'
 import type { Provider } from '@shared/data/types/provider'
@@ -26,7 +27,6 @@ import { openExternalWebsite } from './website'
  */
 const resolveToastLabels = (): Partial<ToastLabels> => ({
   close: i18n.t('common.close'),
-  details: i18n.t('error.diagnosis.view_details'),
   error: i18n.t('common.error'),
   errorDescription: i18n.t('error.unknown'),
   loading: i18n.t('common.loading'),
@@ -37,6 +37,11 @@ const notifications = getToastUtilities(resolveToastLabels)
 
 export interface ErrorToastContext {
   key?: string
+  /**
+   * Names the failed operation; the localized diagnosis then becomes the description. Without it, an
+   * unclassified error is titled generically and its raw text stays in details.
+   */
+  title?: string
   category?: ErrorCategory
   provider?: Pick<Provider, 'id' | 'name' | 'websites'>
   modelName?: string
@@ -47,6 +52,7 @@ export interface ErrorToastContext {
 }
 
 function errorFromException(error: unknown, context: ErrorToastContext = {}): string {
+  if (error instanceof LocalizedToastError) return errorFromException(error.cause, { ...context, title: error.message })
   const serialized = serializeToastError(error)
   const classification = classifyError(serialized, context.provider?.id)
   const category = context.category ?? classification.category
@@ -56,7 +62,6 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
   const presentation: ErrorToastPresentation =
     planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
-  const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
   const configure = provider
@@ -80,27 +85,42 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
   const run = actionKind ? actions[actionKind] : undefined
+  // Raw error text never titles a toast; it stays reachable through the detail (cause).
+  const diagnosis = outputLimit
+    ? i18n.t('error.output_token_limit_reached')
+    : planQuota
+      ? i18n.t('models.detail.quota_insufficient_for_request')
+      : category === 'unknown'
+        ? undefined
+        : i18n.t(diagnosisKey)
+  const title = context.title ?? diagnosis ?? i18n.t('toast.error.unexpected')
+  const operationDiagnosis = context.title !== undefined ? (diagnosis ?? i18n.t(diagnosisKey)) : undefined
   let running = false
-  const key = notifications[presentation.type]({
+  const config = {
     key: context.key,
-    title: outputLimit
-      ? i18n.t('error.output_token_limit_reached')
-      : planQuota
-        ? i18n.t('models.detail.quota_insufficient_for_request')
-        : category === 'unknown'
-          ? details || i18n.t('error.unknown')
-          : i18n.t(diagnosisKey),
-    description:
-      [
-        context.mcpServer?.name ?? provider?.name,
-        context.modelName,
-        category === 'rate_limit' && context.retryAfterSeconds !== undefined
-          ? i18n.t('toast.error.retry_after', { seconds: context.retryAfterSeconds })
-          : undefined
-      ]
-        .filter(Boolean)
-        .join(' · ') || undefined,
-    details: category === 'unknown' && !outputLimit ? undefined : details,
+    title,
+    // Plan-quota text is Cherry's own localized wording (plan name, when it resets), not provider text.
+    description: planQuota
+      ? [operationDiagnosis, cloudPresentation.text].filter(Boolean).join(' · ') || undefined
+      : [
+          operationDiagnosis,
+          context.mcpServer?.name ?? provider?.name,
+          context.modelName,
+          category === 'rate_limit' && context.retryAfterSeconds !== undefined
+            ? i18n.t('toast.error.retry_after', { seconds: context.retryAfterSeconds })
+            : undefined,
+          category === 'unknown' && !context.title && !outputLimit ? i18n.t('toast.error.interrupted') : undefined
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
+    cause: error,
+    data: {
+      ...(context.mcpServer ? { source: 'mcp' } : provider ? { source: 'provider' } : {}),
+      operation: `toast.${category}`,
+      localizedErrorMessage: title,
+      ...(provider ? { providerId: provider.id } : {}),
+      ...(context.mcpServer ? { recordId: context.mcpServer.id } : {})
+    },
     action:
       run && actionKind
         ? {
@@ -129,6 +149,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
                     ...context,
                     key,
                     category: undefined,
+                    title: undefined,
                     actions: tracksCompletion ? context.actions : {}
                   })
               } finally {
@@ -137,8 +158,17 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
             }
           }
         : undefined
-  })
+  }
+  const key = notifications[presentation.type](config)
   return key
+}
+
+/** An error toast that must not open another error-detail dialog. */
+export function toastInlineError(message: string): string {
+  return notifications.error({
+    title: message,
+    data: { suppressDetail: true }
+  })
 }
 
 export const toast = { ...notifications, errorFromException }

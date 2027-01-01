@@ -7,6 +7,7 @@
  * - Message CRUD operations
  */
 
+import { application } from '@application'
 import { messageService } from '@data/services/MessageService'
 import { projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import {
@@ -73,7 +74,9 @@ export const messageHandlers: HandlersFor<MessageSchemas> = {
     },
 
     DELETE: async ({ params }) => {
-      return messageService.clearTopicMessages(params.topicId)
+      const streamManager = application.getExisting('AiStreamManager')
+      if (!streamManager) return messageService.clearTopicMessages(params.topicId)
+      return streamManager.abortAndClearTopic(params.topicId, () => messageService.clearTopicMessages(params.topicId))
     }
   },
 
@@ -91,7 +94,7 @@ export const messageHandlers: HandlersFor<MessageSchemas> = {
 
     PATCH: async ({ params, body }) => {
       const parsed = UpdateMessageSchema.parse(body)
-      return messageService.update(params.id, parsed)
+      return projectChatMessageForRenderer(messageService.update(params.id, parsed))
     },
 
     DELETE: async ({ params, query }) => {

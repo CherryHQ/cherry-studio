@@ -1,5 +1,8 @@
+import mime from 'mime'
+
 import { isHiddenPart } from '@renderer/components/chat/messages/blocks/messagePartLayouts'
 import i18n from '@renderer/i18n/resolver'
+import { getFileExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
   composerFileTokenIdFromSourceId,
@@ -148,7 +151,7 @@ export function replaceEditedMessageParts(
   if (!span) return editedParts
 
   const isKept = (part: CherryMessagePart) =>
-    part.type !== 'file' && part.type !== 'data-translation' && !isDroppedOnEdit(part)
+    part.type !== 'file' && part.type !== 'data-translation' && part.type !== 'data-handoff' && !isDroppedOnEdit(part)
   const prefix = originalParts.slice(0, span.start).filter(isKept)
   const suffix = originalParts.slice(span.end + 1).filter(isKept)
   const hiddenInsideSpan = originalParts
@@ -219,13 +222,13 @@ function readFileTokenPayload(payload: unknown): ComposerMessageTokenPayload | u
   return typeof payload === 'object' && payload !== null ? payload : undefined
 }
 
-function getFileExtension(value: string | undefined, mediaType: string | undefined) {
-  const source = value ?? ''
-  const fileName = source.split(/[\\/]/).pop() ?? source
-  const extension = fileName.includes('.') ? `.${fileName.split('.').pop()}` : ''
-  if (extension !== '.') return extension.toLowerCase()
-  if (mediaType?.startsWith('image/')) return `.${mediaType.slice('image/'.length)}`
-  return ''
+function getAttachmentExtension(name: string, urlPath: string, mediaType: string | undefined) {
+  for (const source of [name, urlPath]) {
+    const extension = getFileExtension(source)
+    if (extension && extension !== '.') return extension
+  }
+  const extension = mediaType && mime.getExtension(mediaType)
+  return extension ? `.${extension}` : ''
 }
 
 function createEditableAttachment(
@@ -237,24 +240,22 @@ function createEditableAttachment(
   const url = part.url
   if (!url) return null
 
+  const urlPath = url.split(/[?#]/, 1)[0]
   const name =
     tokenPayload?.origin_name ||
     tokenPayload?.name ||
     part.filename ||
-    url.split(/[\\/]/).pop() ||
+    urlPath.split(/[\\/]/).pop() ||
     `attachment-${index + 1}`
-  const ext = tokenPayload?.ext || getFileExtension(name || url, part.mediaType)
+  const ext = tokenPayload?.ext || getAttachmentExtension(name, urlPath, part.mediaType)
   const type = part.mediaType?.startsWith('image/') ? FILE_TYPE.IMAGE : (tokenPayload?.type ?? getFileTypeByExt(ext))
 
   return {
     fileTokenSourceId,
     name,
     origin_name: name,
-    // The stored part carries a `file://` URL, not a filesystem path. Leave the
-    // path absent rather than smuggling a URL through a path-typed field: the
-    // edit flow re-sends the original part verbatim, so nothing downstream
-    // needs it.
-    path: undefined,
+    // A stopped message can return to the ordinary draft without an editing session to supply the original file.
+    prePublishedPart: part,
     previewUrl: url,
     size: tokenPayload?.size ?? 0,
     ext,

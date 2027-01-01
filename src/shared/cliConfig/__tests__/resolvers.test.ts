@@ -86,6 +86,19 @@ describe('resolveGeminiBaseUrl', () => {
     expect(resolveGeminiBaseUrl(provider({ id: 'noendpoint' }))).toBe('')
   })
 
+  it('does not treat inherited object property names as aggregator ids', () => {
+    expect(resolveGeminiBaseUrl(provider({ id: 'constructor' }))).toBe('')
+    expect(
+      resolveGeminiBaseUrl(
+        provider({
+          id: 'toString',
+          defaultChatEndpoint: 'openai-chat-completions',
+          endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://custom.example.com/v1' } }
+        })
+      )
+    ).toBe('https://custom.example.com/v1')
+  })
+
   // The synthetic gateway provider declares no google endpoint (adding one would flip
   // OpenCode+gateway to the google dialect), so gemini reads its shared bare host —
   // @google/genai appends /v1beta itself.

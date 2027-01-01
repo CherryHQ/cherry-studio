@@ -27,9 +27,12 @@ import {
   HelpTooltip
 } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { FeishuChannelConfig, FeishuDomain } from '@renderer/types/agent'
 import { cn } from '@renderer/utils/style'
+import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
+import { channelField } from '@shared/utils/vault'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import type { ChannelFormProps } from './channelTypes'
@@ -78,13 +81,25 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   const idsKey = chatIdsConfig.configKey ?? 'allowed_chat_ids'
 
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? '']))
+    Object.fromEntries(
+      fields.map((f) => [
+        f.key,
+        isCredentialPlaceholder(String(cfg[f.key] ?? '')) ? '' : ((cfg[f.key] as string) ?? '')
+      ])
+    )
   )
   const savedChatIds = ((cfg[idsKey] as string[]) ?? []).join(', ')
   const [chatIds, setChatIds] = useState(savedChatIds)
 
   useEffect(() => {
-    setFieldValues(Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? ''])))
+    setFieldValues(
+      Object.fromEntries(
+        fields.map((f) => [
+          f.key,
+          isCredentialPlaceholder(String(cfg[f.key] ?? '')) ? '' : ((cfg[f.key] as string) ?? '')
+        ])
+      )
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(fields.map(({ key }) => [key, cfg[key]]))])
 
@@ -93,10 +108,13 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   }, [savedChatIds])
 
   const saveField = useCallback(
-    (key: string, value: string) => {
-      const trimmed = value.trim()
+    (key: string, value: string | null) => {
+      const trimmed = value === null ? null : value.trim()
+      if (trimmed === '' && isCredentialPlaceholder(String(cfg[key] ?? ''))) return
       if (trimmed !== ((cfg[key] as string) ?? '')) {
-        onConfigChange(patchConfig ? { configPatch: { [key]: trimmed } } : { config: { ...cfg, [key]: trimmed } })
+        onConfigChange(
+          patchConfig || trimmed === null ? { configPatch: { [key]: trimmed } } : { config: { ...cfg, [key]: trimmed } }
+        )
       }
     },
     [cfg, onConfigChange, patchConfig]
@@ -117,7 +135,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
       <div className="grid grid-cols-2 gap-3">
         {fields.map((field) => (
           <div key={field.key} className={field.span === 2 ? 'col-span-2' : ''}>
-            <Label htmlFor={`${fieldIdPrefix}-${field.key}`} className="mb-1 block font-normal text-xs">
+            <Label htmlFor={`${fieldIdPrefix}-${field.key}`} className="mb-1 block text-xs font-normal">
               {field.label}
             </Label>
             <Input
@@ -126,15 +144,35 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
               value={fieldValues[field.key] ?? ''}
               onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
               onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
-              placeholder={field.placeholder}
               className="h-8 text-sm"
+              placeholder={
+                isCredentialPlaceholder(String(cfg[field.key] ?? '')) ? String(cfg[field.key]) : field.placeholder
+              }
             />
+            {field.secret && (
+              <Button
+                type="button"
+                className="h-8"
+                variant="outline"
+                aria-label={t('settings.vault.clearField', { label: field.label })}
+                disabled={!cfg[field.key] && !fieldValues[field.key]}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setFieldValues((prev) => ({ ...prev, [field.key]: '' }))
+                  saveField(field.key, null)
+                }}>
+                {t('settings.vault.clear')}
+              </Button>
+            )}
+            {isCredentialPlaceholder(String(cfg[field.key] ?? '')) && (
+              <VaultSecretActions key={channel.id} address={channelField(channel.id, field.key)} />
+            )}
           </div>
         ))}
         {extraContent}
         <div className="col-span-2">
           <div className="mb-1 flex items-center gap-1.5">
-            <Label htmlFor={chatIdsInputId} className="font-normal text-xs">
+            <Label htmlFor={chatIdsInputId} className="text-xs font-normal">
               {chatIdsConfig.label}
             </Label>
             <HelpTooltip content={chatIdsConfig.hint} />
@@ -170,8 +208,8 @@ const ChannelQrPendingNotice: FC<{ title: string }> = ({ title }) => {
         <QrCode className="size-5" />
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="font-medium text-foreground text-sm">{title}</span>
-        <span className="text-muted-foreground text-xs">{t('agent.channels.qrAfterCreate')}</span>
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="text-xs text-muted-foreground">{t('agent.channels.qrAfterCreate')}</span>
       </div>
     </div>
   )
@@ -206,7 +244,7 @@ const FeishuDomainSelector: FC<ChannelFormProps> = ({ channel, onConfigChange })
   const cfg = channel.config
   return (
     <div>
-      <Label className="mb-1 block font-normal text-xs">{t('agent.channels.feishu.domain')}</Label>
+      <Label className="mb-1 block text-xs font-normal">{t('agent.channels.feishu.domain')}</Label>
       <Select
         value={(cfg.domain as FeishuDomain) ?? 'feishu'}
         onValueChange={(value) => onConfigChange({ configPatch: { domain: value } })}>
@@ -356,7 +394,7 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
               />
               <div className="flex flex-col gap-0.5">
                 <span className="text-sm">{t('agent.channels.feishu.mentionOnlyLabel')}</span>
-                <span className="text-muted-foreground text-xs">{t('agent.channels.feishu.mentionOnlyHint')}</span>
+                <span className="text-xs text-muted-foreground">{t('agent.channels.feishu.mentionOnlyHint')}</span>
               </div>
             </div>
             <FeishuDomainSelector channel={channel} onConfigChange={onConfigChange} />
@@ -462,7 +500,7 @@ export const QQForm: FC<ChannelFormProps> = (props) => {
           />
           <div className="flex flex-col gap-0.5">
             <span className="text-sm">{t('agent.channels.qq.mentionOnlyLabel')}</span>
-            <span className="text-muted-foreground text-xs">{t('agent.channels.qq.mentionOnlyHint')}</span>
+            <span className="text-xs text-muted-foreground">{t('agent.channels.qq.mentionOnlyHint')}</span>
           </div>
         </div>
       }

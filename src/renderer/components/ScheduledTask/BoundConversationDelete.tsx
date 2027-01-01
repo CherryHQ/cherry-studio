@@ -5,22 +5,18 @@ import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 
 const NAME_CLASS = 'mx-0.5 font-semibold'
-const listFormat = (language: string) => new Intl.ListFormat(language, { type: 'conjunction' })
+
+// Keep the translation's name slot empty so Trans never parses user text as markup.
+function LiteralName({ text }: { text: string }) {
+  return <strong className={NAME_CLASS}>{text}</strong>
+}
 
 // Bolding the joined list also bolded its "and", so several tasks read as one name.
 function TaskNameList({ names }: { names: readonly string[] }) {
   const { i18n } = useTranslation()
-  return listFormat(i18n.language)
+  return new Intl.ListFormat(i18n.language, { type: 'conjunction' })
     .formatToParts(names)
-    .map((part, index) =>
-      part.type === 'element' ? (
-        <strong key={index} className={NAME_CLASS}>
-          {part.value}
-        </strong>
-      ) : (
-        part.value
-      )
-    )
+    .map((part, index) => (part.type === 'element' ? <LiteralName key={index} text={part.value} /> : part.value))
 }
 
 /** Offers to delete the scheduled tasks bound to a conversation together with it. */
@@ -35,20 +31,20 @@ export function BoundTaskDeleteOption({
   disabled?: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const checkboxId = useId()
   const several = taskNames.length > 1
   return (
     <div className="space-y-2">
-      <p className="text-muted-foreground text-xs">
+      <p className="text-xs text-muted-foreground">
         <Trans
           i18nKey={
             several
               ? 'scheduledTasks.conversation.delete.descriptionMultiple'
               : 'scheduledTasks.conversation.delete.description'
           }
-          values={{ name: several ? listFormat(i18n.language).format(taskNames) : taskNames[0] }}
-          components={{ name: several ? <TaskNameList names={taskNames} /> : <strong className={NAME_CLASS} /> }}
+          values={{ name: '' }}
+          components={{ name: <TaskNameList key="name" names={taskNames} /> }}
         />
       </p>
       <ControlRow
@@ -66,7 +62,7 @@ export function BoundTaskDeleteOption({
         </Label>
       </ControlRow>
       {checked && (
-        <p className="pl-6 text-muted-foreground text-xs">
+        <p className="pl-6 text-xs text-muted-foreground">
           {t(several ? 'scheduledTasks.conversation.delete.tasksHint' : 'scheduledTasks.conversation.delete.taskHint')}
         </p>
       )}
@@ -94,8 +90,8 @@ function BoundConversationArchiveDialog({
       title={
         <Trans
           i18nKey="scheduledTasks.conversation.delete.archiveTitle"
-          values={{ name: conversationName }}
-          components={{ name: <strong className="mx-0.5 font-semibold" /> }}
+          values={{ name: '' }}
+          components={{ name: <LiteralName key="name" text={conversationName} /> }}
         />
       }
       content={<BoundTaskDeleteOption taskNames={taskNames} checked={deleteTask} onCheckedChange={setDeleteTask} />}

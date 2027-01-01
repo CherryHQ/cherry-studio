@@ -324,9 +324,22 @@ it('matches the complete fixture prompt and rejects added unreviewed instruction
 })
 
 it.each(['CherryStudio Neptune 27182 TRANSLATION_MARKER', 'Cherry regression PDF: PDF_TRANSLATION_MARKER_314159'])(
-  'matches the translation envelope for %s',
+  'distinguishes language detection from translation for %s',
   async (source) => {
     const record = await startMockProvider(paths)
+    const detection = await fetch(`http://127.0.0.1:${record.port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'mock-chat',
+        messages: [
+          { role: 'system', content: 'Detect the language in the user message.' },
+          { role: 'user', content: source }
+        ]
+      })
+    })
+    expect(detection.status).toBe(200)
+    expect((await detection.json()).choices[0].message.content).toBe('en-us')
     const response = await fetch(`http://127.0.0.1:${record.port}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

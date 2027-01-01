@@ -149,6 +149,27 @@ describe('resolveCommandKeybinding', () => {
 })
 
 describe('resolveCommandByKeybinding', () => {
+  it.each(['win32', 'darwin', 'linux'] as const)(
+    'reserves editable input for typing instead of creating topics on %s',
+    (platform) => {
+      for (const preference of [undefined, { binding: ['CommandOrControl', 'U'], enabled: true }] as const) {
+        const binding = preference?.binding ?? (['CommandOrControl', 'N'] as const)
+        for (const context of [{ 'input.focused': true }, { 'input.focused': false }, {}]) {
+          const options = { platform, context }
+          const resolved = resolveCommandKeybinding({ ...options, command: 'topic.create', preference })
+          const command = resolveCommandByKeybinding({
+            ...options,
+            binding,
+            preferences: { 'topic.create': preference }
+          })
+
+          expect(resolved?.binding).toEqual(context['input.focused'] ? undefined : binding)
+          expect(command).toBe(context['input.focused'] ? undefined : 'topic.create')
+        }
+      }
+    }
+  )
+
   it('does not resolve disabled, cleared, unsupported, or unavailable commands', () => {
     expect(
       resolveCommandByKeybinding({
@@ -213,8 +234,7 @@ describe('findKeybindingConflicts', () => {
       findKeybindingConflicts({
         command: 'topic.create',
         preference: { binding: ['CommandOrControl', 'N'], enabled: true },
-        preferences: { 'app.search': { binding: ['CommandOrControl', 'N'], enabled: true } },
-        rules: [testRule('topic.create'), testRule('app.search')]
+        preferences: { 'app.search': { binding: ['CommandOrControl', 'N'], enabled: true } }
       })
     ).toEqual([
       expect.objectContaining({

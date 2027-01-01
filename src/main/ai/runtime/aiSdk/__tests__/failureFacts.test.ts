@@ -114,6 +114,37 @@ describe('AI SDK failure classification', () => {
     }
   })
 
+  it.each([413, '413'])('keeps a streamed payload rejection with code %j out of telemetry', (code) => {
+    const failure = classifyAiSdkFailure({ code, message: 'Request body exceeds the provider maximum size' })
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'payload' })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it('keeps a streamed provider overload event out of telemetry', () => {
+    const failure = classifyAiSdkFailure({
+      code: 'server_busy',
+      message:
+        '服务器繁忙，请稍后重试。如果持续出现，请联系客服并提供请求 ID。The server is busy. Please try again later. If this keeps happening, contact support with the request ID.'
+    })
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'server' })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it('does not let a local plain-object failure inherit provider classification from its message', () => {
+    const failure = classifyAiSdkFailure({
+      errorSource: 'local',
+      message: 'The server is busy. Please try again later.'
+    })
+    expect(shouldReportFailure(failure)).toBe(true)
+  })
+
+  it('does not suppress application errors or treat a conflicting provider code as the HTTP status', () => {
+    const event = { code: 413, message: 'Unexpected failure' }
+    for (const error of [{ ...event, errorSource: 'local' }, { ...event, statusCode: 400 }, { code: 413 }]) {
+      expect(shouldReportFailure(classifyAiSdkFailure(error))).toBe(true)
+    }
+  })
+
   it('retains invalid requests and response parsing failures for investigation', () => {
     const badRequest = new APICallError({
       message: 'Malformed request',

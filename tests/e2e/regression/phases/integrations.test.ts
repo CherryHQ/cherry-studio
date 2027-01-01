@@ -10,15 +10,15 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import type { Message } from '../../../../src/shared/data/types/message'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
 import { builtinAssistantAgent, startNewAgentTask } from '../helpers/agents'
+import { openAssistantEditor } from '../helpers/assistants'
 import { sendChatMarker } from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
-import { closeSettings, openMcpServers, openSettingsSection } from '../helpers/settings'
+import { openMcpServers, openSkillsLibrary } from '../helpers/settings'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
 import { toolSettings } from '../scenarios/toolSettings'
 
@@ -42,7 +42,7 @@ async function openSkillsPanel(page: Parameters<typeof selectSidebarApp>[0]): Pr
 }
 
 test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) => {
-  await openMcpServers(page)
+  const management = await openMcpServers(page)
   const servers = await page.evaluate(() =>
     window.api.dataApi.request({
       id: 'regression-mcp-servers',
@@ -54,22 +54,25 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
   expect(servers.status).toBe(200)
   const existing = (servers.data as McpServerSchemas['/mcp-servers']['GET']['response']).items
   if (!existing.some(({ name }) => name === 'everything')) {
-    await page.getByRole('button', { name: 'Add', exact: true }).click()
-    await page.getByText('Quick Create', { exact: true }).click()
-    await page.locator('input[name="name"]').fill('everything')
-    await page.getByLabel('Command*').fill('npx')
-    await page.getByLabel('Arguments').last().fill('-y\n@modelcontextprotocol/server-everything@1.0.0')
-    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await management.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^Add custom MCP server\b/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add custom MCP server', exact: true })
+    await dialog.locator('input[name="name"]').fill('everything')
+    await dialog.getByLabel('Command*').fill('npx')
+    await dialog.getByLabel('Arguments').fill('-y\n@modelcontextprotocol/server-everything@1.0.0')
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
+  } else {
+    await management.locator('[data-slot="mcp-server-row"]').getByText('everything', { exact: true }).click()
   }
-  await page.locator('[data-ui~="settings.content"]:visible').getByText('everything', { exact: true }).first().click()
-  const enabled = page.getByRole('switch').first()
+  await expect(management.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
+  const enabled = management.getByRole('switch').first()
   if ((await enabled.getAttribute('aria-checked')) !== 'true') await enabled.click()
   await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 2 * 60_000 })
   await page.getByRole('radio', { name: /Tools/ }).click()
   await expect(page.getByText('get-sum', { exact: true })).toBeVisible()
   await expect(page.getByText('echo', { exact: true })).toBeVisible()
-  await closeSettings(page)
+  await selectSidebarApp(page, 'Chat')
 
   const originalNaming = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
   const model = await startMockChatServer()
@@ -159,8 +162,7 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
     const expand = group.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
     await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
-    await page.getByRole('button', { name: `Edit Assistant: ${assistantName}`, exact: true }).click()
-    const assistantSettings = page.getByRole('dialog', { name: 'Edit Assistant', exact: true })
+    const assistantSettings = await openAssistantEditor(page, assistantName)
     await assistantSettings.getByRole('radio', { name: 'Manual', exact: true }).click()
     await assistantSettings.getByRole('button', { name: /^MCP servers:/ }).click()
     const mcp = page.getByRole('dialog', { name: 'MCP servers', exact: true })
@@ -233,9 +235,10 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
 
     page = await app.restart('authenticated')
     await dismissOnboarding(page)
-    await openMcpServers(page)
-    await page.locator('[data-ui~="settings.content"]:visible').getByText('everything', { exact: true }).first().click()
-    const restartedEnabled = page.getByRole('switch').first()
+    const restartedManagement = await openMcpServers(page)
+    await restartedManagement.locator('[data-slot="mcp-server-row"]').getByText('everything', { exact: true }).click()
+    await expect(restartedManagement.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
+    const restartedEnabled = restartedManagement.getByRole('switch').first()
     if ((await restartedEnabled.getAttribute('aria-checked')) !== 'true') await restartedEnabled.click()
     await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 2 * 60_000 })
     const screenshot = testInfo.outputPath('MCP-01 reconnected.png')
@@ -267,19 +270,18 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
   const providerId = await ensureCustomChatProvider(app, page)
-  // The installed resource card and the import dialog result list both render the skill name, so the
-  // installed state is keyed on the card heading alone.
-  const installedSkill = page.getByRole('heading', { name: 'cherry-regression-fixture', exact: true })
-  await openSettingsSection(page, 'Skills')
+  const library = await openSkillsLibrary(page)
+  const installedSkill = library.getByRole('heading', { name: 'cherry-regression-fixture', exact: true })
   if (!(await installedSkill.isVisible().catch(() => false))) {
-    await page.getByRole('button', { name: /^(Add|Add Skill)$/ }).click()
-    await page.getByText('Local import', { exact: true }).click()
-    const importDialog = page.getByRole('dialog').filter({
-      has: page.getByRole('heading', { name: 'Import skill', exact: true })
-    })
-    await importDialog.getByRole('button', { name: 'Install from directory', exact: true }).click()
-    await page.waitForTimeout(1_000)
-    chooseNativeFile(app.record.platform, app.paths, join(app.paths.fixtures, 'cherry-regression-fixture'))
+    await library.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^Install from link or file\b/ }).click()
+    const importDialog = page.getByTestId('install-extension-dialog')
+    await importDialog.getByRole('tab', { name: 'Local Folder', exact: true }).click()
+    await importDialog
+      .getByRole('textbox', { name: 'Local Folder', exact: true })
+      .fill(join(app.paths.fixtures, 'cherry-regression-fixture'))
+    await importDialog.getByRole('button', { name: 'Preview', exact: true }).click()
+    await importDialog.getByRole('button', { name: 'Install', exact: true }).click()
     await expect(importDialog).toBeHidden({ timeout: 60_000 })
   }
   await expect(installedSkill).toBeVisible()
@@ -297,7 +299,7 @@ test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
   const agentView = page.locator('[data-ui~="agent.view"]:visible')
   await agentView
     .getByRole('button', { name: 'Select Model', exact: true })
-    .or(agentView.locator('button:has(span[title*=" | "])'))
+    .or(agentView.locator('button[data-composer-model-picker], button:has(span[title*=" | "])'))
     .first()
     .click()
   await selectVisibleModel(page, app.config.customProvider.chatModel, providerId)

@@ -5,10 +5,10 @@ import path from 'node:path'
 import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 import { type McpResourceReadOutput } from '@shared/ai/builtinTools'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpResource } from '@shared/types/mcp'
 
 const listResources = vi.fn<(serverId: string) => Promise<McpResource[]>>()
 const listResourceTemplates = vi.fn()
@@ -145,7 +145,9 @@ describe('mcp_resource_list', () => {
   })
 
   it('skips a server whose tools are disabled server-wide by the source policy', async () => {
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { enabled: false } } })]
+    })
     getConnectedServerCapabilities.mockReturnValue({ resources: {} })
 
     const result = (await callExecute(listEntry, {}, { assistant: makeAssistant() })) as { resources: unknown[] }
@@ -208,6 +210,7 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -230,6 +233,7 @@ describe('mcp_resource_read', () => {
     )) as { text: string }
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -263,6 +267,19 @@ describe('mcp_resource_read', () => {
 
     expect(result.error).toContain('s2')
     expect(getResource).not.toHaveBeenCalled()
+  })
+
+  it('reads server text without treating a server field as a local file reference', async () => {
+    const resource = makeResource('s1', 'docs://guide')
+    listResources.mockResolvedValue([resource])
+    getResource.mockResolvedValue({
+      contents: [
+        { ...resource, text: 'Published guide', blobRef: { fileEntryId: 'local', mimeType: 'text/plain', bytes: 4 } }
+      ]
+    })
+    const result = await callExecute(readEntry, { serverId: 's1', uri: resource.uri }, { assistant: makeAssistant() })
+    expect(result).toMatchObject({ text: 'Published guide' })
+    expect(result).not.toHaveProperty('blobs')
   })
 
   it('caps a page at the request tool-output cap and reports the continuation', async () => {
@@ -305,6 +322,7 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's1',
       uri: 'x://a',
       signal: abortSignal,
@@ -498,17 +516,33 @@ describe('mcp_resource_read', () => {
     })
   })
 
+  it('does not read after the server switches to manual approval during discovery', async () => {
+    listServers.mockReturnValue({ items: [makeServer('s1')] })
+    listResources.mockImplementationOnce(async () => {
+      listServers.mockReturnValue({
+        items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+      })
+      return [makeResource('s1', 'docs://file')]
+    })
+    await expect(
+      callExecute(readEntry, { serverId: 's1', uri: 'docs://file' }, { assistant: makeAssistant() })
+    ).resolves.toHaveProperty('error')
+    expect(getResource).not.toHaveBeenCalled()
+  })
+
   it('prompts for approval when the addressed server is wildcard-gated, and not otherwise', async () => {
     listServers.mockReturnValue({ items: [makeServer('s1')] })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(false)
 
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+    })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(true)
   })
 
   it('does not let one gated server force approval for reads from another', async () => {
     listServers.mockReturnValue({
-      items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] }), makeServer('s2')]
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } }), makeServer('s2')]
     })
 
     expect(await callNeedsApproval({ serverId: 's2' }, { assistant: makeAssistant() })).toBe(false)

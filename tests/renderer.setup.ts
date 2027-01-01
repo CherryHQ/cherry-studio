@@ -177,6 +177,8 @@ vi.mock('@cherrystudio/ui', async () => {
   const { withManagerProbe } = await import('./__mocks__/dndDriver')
   const { ErrorBoundary, ErrorDetails, ErrorFallback } =
     await import('@cherrystudio/ui/components/primitives/error-boundary')
+  const { DEFAULT_ICON_STROKE_WIDTH, Icon, ICON_SIZES, iconVariants } =
+    await import('@cherrystudio/ui/components/primitives/icon')
   const { formatErrorDetails } = await import('@cherrystudio/ui/utils/error-details')
   const { useImagePreviewTransform } =
     await import('@cherrystudio/ui/components/composites/image-preview/use-image-preview-transform')
@@ -204,6 +206,10 @@ vi.mock('@cherrystudio/ui', async () => {
     })
   }
   return {
+    DEFAULT_ICON_STROKE_WIDTH,
+    Icon,
+    ICON_SIZES,
+    iconVariants,
     KeyboardLayerProvider,
     ErrorBoundary,
     ErrorDetails,
@@ -221,6 +227,7 @@ vi.mock('@cherrystudio/ui', async () => {
     withFullMarkdown: (plugins) => plugins ?? [],
     defaultMarkdownPlugins: [],
     useMarkdownBlockContext: () => ({ content: '' }),
+    useMarkdownCodeFenceIncomplete: () => undefined,
     createSlugger: () => ({ slug: (value) => String(value ?? '') }),
     extractTextFromNode: () => '',
     BUTTON_HANDLE_DRAG_SENSORS,
@@ -244,6 +251,8 @@ vi.mock('@cherrystudio/ui', async () => {
       )
     },
     NormalTooltip: ({ children }) => children,
+    WarnTooltip: ({ content }: { content?: React.ReactNode }) =>
+      React.createElement('span', { 'data-testid': 'warn-tooltip' }, content),
     Button: ({ children, onPress, disabled, isDisabled, loading, startContent, asChild, ...props }) => {
       const buttonProps = { ...props, onClick: onPress ?? props.onClick, disabled: disabled || isDisabled || loading }
       if (asChild && React.isValidElement(children)) {
@@ -1035,10 +1044,10 @@ vi.mock('@cherrystudio/ui', async () => {
           ? React.createElement('button', { type: 'button', onClick: onSecondary }, secondaryLabel)
           : null
       ),
-    Alert: ({ children, message, description, action, icon, showIcon, type, ...props }) =>
+    Alert: ({ children, message, description, action, icon, showIcon, type, role, ...props }) =>
       React.createElement(
         'div',
-        { ...props, role: 'alert', 'data-testid': 'alert', 'data-type': type },
+        { ...props, role: role ?? 'alert', 'data-testid': 'alert', 'data-type': type },
         showIcon ? icon : null,
         message,
         description,
@@ -1107,6 +1116,16 @@ vi.mock('@cherrystudio/ui', async () => {
     InputGroupButton: ({ children, variant, size, ...props }) =>
       React.createElement('button', { ...props, type: 'button' }, children),
     InputGroupText: ({ children, ...props }) => React.createElement('span', props, children),
+    // Color picker composites — inert shells; tests needing real color input use the actual module
+    ColorPicker: ({ children, value: _value, defaultValue: _defaultValue, onChange: _onChange, ...props }) =>
+      React.createElement('div', { ...props, 'data-testid': 'color-picker' }, children),
+    ColorPickerSelection: (props) => React.createElement('div', props),
+    ColorPickerHue: (props) => React.createElement('div', props),
+    ColorPickerAlpha: (props) => React.createElement('div', props),
+    ColorPickerEyeDropper: ({ size: _size, variant: _variant, ...props }) =>
+      React.createElement('button', { ...props, type: 'button' }),
+    ColorPickerOutput: (props) => React.createElement('div', props),
+    ColorPickerFormat: ({ labels: _labels, ...props }) => React.createElement('div', props),
     // Popover primitives — Radix-style trigger / content split
     Popover: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'popover' }, children),
     PopoverTrigger: ({ children, ...props }) =>

@@ -1,21 +1,22 @@
+import type { TFunction } from 'i18next'
+
 import type { AssistantCatalogPreset } from '@renderer/hooks/useAssistantCatalogPresets'
 import type { AgentCatalogPreset, MarketplaceTemplate } from '@renderer/types/marketplace'
+import { tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
-import { groupTranslations } from './marketplaceGroupTranslations'
+import { canonicalGroup } from './marketplaceGroupTranslations'
 
-const canonicalGroupMap = new Map<string, string>()
-for (const [key, labels] of Object.entries(groupTranslations)) {
-  canonicalGroupMap.set(key, key)
-  for (const label of Object.values(labels)) {
-    if (!canonicalGroupMap.has(label)) {
-      canonicalGroupMap.set(label, key)
-    }
+export function buildCherryAssistantEntry(t: TFunction): MarketplaceTemplate {
+  return {
+    id: 'builtin:cherry-assistant',
+    name: t('agent.builtin.cherry_assistant.name'),
+    description: t('agent.builtin.cherry_assistant.description'),
+    avatar: tagCherryIpAvatar('cloud'),
+    prompt: '',
+    groups: [canonicalGroup('General')],
+    isCherryAssistant: true
   }
-}
-
-function canonicalGroup(group: string): string {
-  return canonicalGroupMap.get(group) ?? group
 }
 
 export function buildMarketplaceTemplates(

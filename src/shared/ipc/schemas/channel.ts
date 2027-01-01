@@ -77,6 +77,5 @@ export type ChannelEventSchemas = {
     url: string
     status: ChannelQrStatus
     appId?: string
-    appSecret?: string
   }
 }

@@ -384,13 +384,11 @@ const HeaderNavbar = ({
           </Tooltip>
         )}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <Tooltip title={t('common.more')} delay={800}>
-            <DropdownMenuTrigger asChild>
-              <BaseNavbarIcon className="[&_svg]:size-4.5" aria-label={t('common.more')}>
-                <MoreHorizontal size={18} />
-              </BaseNavbarIcon>
-            </DropdownMenuTrigger>
-          </Tooltip>
+          <DropdownMenuTrigger asChild>
+            <BaseNavbarIcon className="[&_svg]:size-4.5" aria-label={t('common.more')}>
+              <MoreHorizontal size={18} />
+            </BaseNavbarIcon>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
             {menuItems.map(renderMenuItem)}
           </DropdownMenuContent>

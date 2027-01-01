@@ -1,6 +1,28 @@
 import type { Readable, Writable } from 'node:stream'
 
+export {
+  spawnAgentChild,
+  spawnLocalAgentStdio,
+  stopLocalAgentProcess,
+  terminateProcessTree,
+  waitForProcessExit
+} from './process'
 export { runCliLogin } from './cliLogin'
+export {
+  FallbackSystemPromptTracker,
+  planFallbackSystemPrompt,
+  type PlannedFallbackSystemPrompt
+} from './fallbackSystemPrompt'
+export {
+  computeMountedSkillsDigest,
+  type AttachedSkillDescriptor,
+  type CliSkillMountAdapter,
+  type CliSkillMountContext,
+  type CliSkillMountResult,
+  type SkillMountHost,
+  type SkillMountLaunchOverlay,
+  type SkillMountOverlayLink
+} from './skillMount'
 
 export interface LaunchSpec {
   readonly executable: string

@@ -14,8 +14,10 @@ const projectRoot = path.resolve(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 const builderRequire = createRequire(require.resolve('electron-builder'))
 const { FileMatcher } = builderRequire('app-builder-lib/out/fileMatcher')
+const { detectUnpackedDirs } = builderRequire('app-builder-lib/out/asar/unpackDetector')
 const config = parse(readFileSync(path.join(projectRoot, 'electron-builder.yml'), 'utf8')) as {
   files: string[]
+  asarUnpack: string[]
   mac: { asarUnpack: string[] }
   extraResources: { from: string; to: string; filter?: string[] }[]
 }
@@ -29,6 +31,34 @@ function includesFile(filename: string, patterns = config.files, source = projec
 }
 
 describe('packaged dependency contents', () => {
+  it('keeps QuickJS WebAssembly extensions packed while unpacking real native libraries', () => {
+    const quickjsRoot = path.dirname(require.resolve('quickjs-wasi/package.json'))
+    const wasmExtension = require.resolve('quickjs-wasi/url.so')
+    const nativeRoot = path.join(projectRoot, 'node_modules', 'native-example')
+    const nativeLibrary = path.join(nativeRoot, 'library.so')
+    const unpacked = new Set<string>()
+    const metadata = new Map([
+      [
+        wasmExtension,
+        Object.assign(statSync(wasmExtension), {
+          moduleName: 'quickjs-wasi',
+          moduleRootPath: quickjsRoot
+        })
+      ],
+      [
+        nativeLibrary,
+        Object.assign(statSync(wasmExtension), {
+          moduleName: 'native-example',
+          moduleRootPath: nativeRoot
+        })
+      ]
+    ])
+
+    detectUnpackedDirs({ files: [wasmExtension, nativeLibrary], metadata }, unpacked)
+
+    expect(unpacked).toEqual(new Set([nativeRoot]))
+  })
+
   it('ships a single local OpenCV WASM that initializes offline across architecture passes', ({ onTestFinished }) => {
     const files = [{ from: '.', to: '.', filter: config.files }]
     const packager = { projectDir: tmpdir(), config: { files }, info: { disposeOnBuildFinish: onTestFinished } }
@@ -281,12 +311,13 @@ describe('packaged dependency contents', () => {
       }
       const pty = `${modules}/node-pty`
       for (const file of ['package.json', 'lib/index.js']) {
-        expect(includesFile(`${pty}/${file}`, patterns), `${pty}/${file}`).toBe(platform !== 'linux')
+        expect(includesFile(`${pty}/${file}`, patterns), `${pty}/${file}`).toBe(true)
       }
-      if (platform === 'linux') {
-        for (const file of ['build/Release/pty.node', 'build/Debug/pty.node']) {
-          expect(includesFile(`${pty}/${file}`, patterns), `${pty}/${file}`).toBe(false)
-        }
+      for (const file of ['build/Release/pty.node', 'build/Debug/pty.node']) {
+        expect(includesFile(`${pty}/${file}`, patterns), `${pty}/${file}`).toBe(false)
+      }
+      if (platform === 'linux' && modules === 'node_modules') {
+        expect(includesFile(`${pty}/prebuilds/linux-${arch}/pty.node`, config.asarUnpack)).toBe(true)
       }
       for (const targetArch of ['arm64', 'x64']) {
         const shutdown = `${modules}/@paymoapp/electron-shutdown-handler/prebuilds/win32-${targetArch}/@paymoapp+electron-shutdown-handler.node`
@@ -295,8 +326,9 @@ describe('packaged dependency contents', () => {
       for (const targetPlatform of ['darwin', 'linux', 'win32']) {
         for (const targetArch of ['arm64', 'x64']) {
           const matchesTarget = targetPlatform === platform && targetArch === arch
-          const ptyPrebuild = `${pty}/prebuilds/${targetPlatform}-${targetArch}/pty.node`
-          expect(includesFile(ptyPrebuild, patterns), ptyPrebuild).toBe(platform !== 'linux' && matchesTarget)
+          const binding = targetPlatform === 'win32' ? 'conpty.node' : 'pty.node'
+          const ptyPrebuild = `${pty}/prebuilds/${targetPlatform}-${targetArch}/${binding}`
+          expect(includesFile(ptyPrebuild, patterns), ptyPrebuild).toBe(matchesTarget)
           for (const file of [
             `${modules}/@koromix/koffi-${targetPlatform}-${targetArch}/package.json`,
             `${modules}/@koromix/koffi-${targetPlatform}-${targetArch}/${targetPlatform}_${targetArch}/koffi.node`,
@@ -424,6 +456,44 @@ describe('packaged dependency contents', () => {
     for (const file of ['resources/builtin-agents/icon.png']) {
       expect(includesFile(file), file).toBe(true)
     }
+  })
+
+  it.each([
+    ['darwin', 'arm64'],
+    ['darwin', 'x64'],
+    ['linux', 'arm64'],
+    ['linux', 'x64'],
+    ['win32', 'arm64'],
+    ['win32', 'x64']
+  ])('keeps only the %s %s WebRTC addon unpacked without wrapper sources', (platform, arch) => {
+    const patterns = [...config.files, ...getNativeModuleFilters(platform, arch)]
+    const allTargets = [
+      'darwin-arm64',
+      'darwin-x64',
+      'linux-arm64-glibc',
+      'linux-arm64-musl',
+      'linux-x64-glibc',
+      'linux-x64-musl',
+      'win32-arm64',
+      'win32-x64'
+    ]
+    const expectedTargets =
+      platform === 'linux' ? [`${platform}-${arch}-glibc`, `${platform}-${arch}-musl`] : [`${platform}-${arch}`]
+    for (const modules of ['node_modules', 'node_modules/consumer/node_modules']) {
+      for (const file of ['package.json', 'dist/index.js']) {
+        expect(includesFile(`${modules}/@webrtc-node/webrtc/${file}`, patterns), file).toBe(true)
+      }
+      expect(includesFile(`${modules}/@webrtc-node/webrtc/src/native/addon.cc`, patterns)).toBe(false)
+      for (const target of allTargets) {
+        const pkg = `${modules}/@webrtc-node/webrtc-${target}`
+        for (const file of ['package.json', 'webrtc_node.node']) {
+          expect(includesFile(`${pkg}/${file}`, patterns), `${pkg}/${file}`).toBe(expectedTargets.includes(target))
+        }
+      }
+    }
+    const unpackedPkg = `node_modules/@webrtc-node/webrtc-${expectedTargets[0]}`
+    expect(includesFile(`${unpackedPkg}/package.json`, config.asarUnpack)).toBe(true)
+    expect(includesFile(`${unpackedPkg}/webrtc_node.node`, config.asarUnpack)).toBe(true)
   })
 
   it('keeps the files each trimmed package loads at runtime', () => {

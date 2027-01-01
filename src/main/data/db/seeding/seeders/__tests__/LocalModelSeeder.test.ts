@@ -10,6 +10,7 @@ import {
   LOCAL_EMBEDDING_PROVIDER_ID,
   LOCAL_EMBEDDING_UNIQUE_MODEL_ID
 } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 
 describe('LocalModelSeeder', () => {
@@ -72,5 +73,15 @@ describe('LocalModelSeeder', () => {
       .from(userModelTable)
       .where(eq(userModelTable.providerId, LOCAL_EMBEDDING_PROVIDER_ID))
     expect(models).toHaveLength(1)
+  })
+
+  it('seeds the chat provider without creating uninstalled model rows', () => {
+    new LocalModelSeeder().run(dbh.db)
+    expect(
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, LOCAL_LLM_PROVIDER_ID)).get()
+    ).toBeDefined()
+    expect(
+      dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, LOCAL_LLM_PROVIDER_ID)).all()
+    ).toEqual([])
   })
 })

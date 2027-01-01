@@ -18,8 +18,8 @@ import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { getWebSearchProviderIconRef } from '@renderer/utils/webSearchProviderMeta'
-import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { Model } from '@shared/data/types/model'
+import { resolveSearchEndpointType } from '@shared/utils/endpointResolution'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import { resolveWebToolRoutes, type WebToolUnavailableReason } from '@shared/utils/provider'
 import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
@@ -101,9 +101,7 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
           clientSearchAvailable,
           clientFetchAvailable,
           modelToolsPreferred,
-          endpointType:
-            model.endpointTypes?.[0] ??
-            (modelProvider ? resolveGatewayChatRoute(modelProvider, model)?.endpointType : undefined),
+          endpointType: modelProvider ? resolveSearchEndpointType(modelProvider, model) : undefined,
           hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled',
           reasoningEffort: assistant.settings.reasoning_effort
         })
@@ -184,7 +182,7 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
               })
             : t('chat.input.web_search.route.client', { provider: effectiveSearchProvider.name })
         : undefined
-  const tooltipTitle = disabledReason ?? routeHint ?? ariaLabel
+  const tooltipTitle = disabledReason ?? routeHint ?? false
 
   const icon = useMemo(
     () => <WebSearchProviderIcon iconRef={providerIconRef} providerName={activeProviderName} />,
@@ -200,8 +198,7 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
         description: '',
         searchAliases: getQuickPanelSearchAliases(t, 'chat.input.web_search.label', ['search']),
         icon,
-        // The pinned toolbar and the quick panel render this launcher, not the button below, and
-        // they fall back to `label` without it — so the serving side has to travel here too.
+        // Pass false when there is no routing or availability detail to show.
         tooltip: tooltipTitle,
         active: enableWebSearch,
         disabled: isDisabled,

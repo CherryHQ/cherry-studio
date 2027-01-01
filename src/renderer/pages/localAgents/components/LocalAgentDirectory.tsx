@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Download,
+  Ellipsis,
   GripVertical,
   Loader2,
   MessageSquare,
@@ -23,6 +24,12 @@ import { gt, valid } from 'semver'
 
 import {
   Badge,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   ReorderableList,
   Button,
   ScrollArea,
@@ -34,6 +41,7 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
@@ -41,6 +49,7 @@ import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentUpgradeControl } from '@renderer/components/localAgent/AgentUpgradeControl'
 import { LocalAgentModelList } from '@renderer/components/localAgent/LocalAgentModelList'
 import { modelSettingsDetailClasses } from '@renderer/components/modelSettingsStyles'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
@@ -61,6 +70,7 @@ import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversation
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
+import { isBaseLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
 import {
   getLocalAgentCliToolId,
   getLocalAgentProtocol,
@@ -92,10 +102,12 @@ const installErrorKeys = {
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  incompatible_runtime: 'local_agents.install_error.incompatible_runtime',
+  package_resolution: 'local_agents.install_error.package_resolution',
   failed: 'local_agents.install_error.failed',
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
-} as const
+} as const satisfies Record<Extract<LocalAgentInstallResult, { ok: false }>['reason'], string>
 
 const uninstallErrorKeys = {
   busy: 'local_agents.uninstall_error.busy',
@@ -120,6 +132,7 @@ const DEFAULT_AGENT_ORDER = new Map(
     'qwen',
     'cline',
     'kilo',
+    'mimocode',
     'omp',
     'minimax',
     'antigravity-acp',
@@ -176,6 +189,8 @@ export function LocalAgentDirectory({
   const { t } = useTranslation()
   const closeConversationTabs = useCloseConversationTabs()
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
+  const [autoUpdate, setAutoUpdate] = usePreference('feature.code_cli.auto_update')
+  const sharedInstallingAgents = useSharedCacheValue('feature.local_agent.installing')
   const { agents, refetch } = useAgents({ includeDisabledLocal: true })
   const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
     query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
@@ -264,10 +279,11 @@ export function LocalAgentDirectory({
   useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
     if (phase === 'ready') void refresh()
   })
-  const localAgents = [
+  const allAgents = [
     ...agents,
     ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
-  ].filter((a) => a.type === 'local')
+  ]
+  const localAgents = allAgents.filter((a) => isBaseLocalAgent(a))
   const getPriority = (entry: { id: string; agent?: AgentEntity; preset?: LocalAgentPreset }) =>
     !entry.agent?.deletedAt && entry.agent?.localRuntime?.enabled
       ? 2
@@ -296,7 +312,17 @@ export function LocalAgentDirectory({
   )
   const listedEntries = entries.filter(({ preset, agent }) => preset || !agent?.deletedAt)
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
-  const entry = entries.find((e) => e.id === selected || e.agent?.id === selected)
+  const selectedAgent = allAgents.find((a) => a.id === selected)
+  const baseOwner =
+    selectedAgent && !isBaseLocalAgent(selectedAgent)
+      ? resolveBaseLocalRuntimeAgent(localAgents, selectedAgent.localRuntime)
+      : undefined
+  const effectiveSelected = baseOwner?.localRuntime?.presetId ?? baseOwner?.id ?? selected
+  const entry = entries.find((e) => e.id === effectiveSelected || e.agent?.id === effectiveSelected)
+  const sharedInstallEntry =
+    entry?.preset && entry.preset.protocol !== 'cursor' && !entry.agent?.localRuntime?.executableOverride
+      ? sharedInstallingAgents?.[entry.preset.id]
+      : undefined
   const cliTool = entry?.preset ? getLocalAgentCliToolId(entry.preset.id) : undefined
   const syncRequestedSelection = useEffectEvent((id: string) => {
     if (id !== selected && id !== entry?.id && id !== entry?.agent?.id) setPendingSelection(id)
@@ -360,29 +386,47 @@ export function LocalAgentDirectory({
                 }
               }}
             />
-            <InputGroupAddon align="inline-end" className="gap-0 pr-1">
+            <InputGroupAddon align="inline-end" className="gap-0">
               {query && (
-                <Tooltip content={t('common.clear')}>
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t('common.clear')}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setQuery('')}>
-                    <X className="lucide-custom size-3 text-muted-foreground" />
-                  </InputGroupButton>
-                </Tooltip>
-              )}
-              <Tooltip content={t('local_agents.detect')}>
                 <InputGroupButton
                   size="icon-xs"
-                  aria-label={t('local_agents.detect')}
-                  disabled={detecting}
-                  onClick={() => void refresh(true)}>
-                  <RefreshCw
-                    className={cn('lucide-custom size-3.5 text-muted-foreground', detecting && 'animate-spin')}
-                  />
+                  aria-label={t('common.clear')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setQuery('')}>
+                  <X className="lucide-custom size-3 text-muted-foreground" />
                 </InputGroupButton>
-              </Tooltip>
+              )}
+              <DropdownMenu modal={false}>
+                <Tooltip content={t('common.more')} asChild>
+                  <DropdownMenuTrigger asChild>
+                    <InputGroupButton size="icon-xs" className={workspaceToolClassName} aria-label={t('common.more')}>
+                      <Ellipsis className="size-4" />
+                    </InputGroupButton>
+                  </DropdownMenuTrigger>
+                </Tooltip>
+                <DropdownMenuContent align="end" sideOffset={8} className="min-w-40">
+                  <DropdownMenuItem
+                    className="gap-2.5"
+                    disabled={detecting}
+                    aria-busy={detecting}
+                    onSelect={() => void refresh(true)}>
+                    <RefreshCw className={cn(detecting && 'animate-spin')} />
+                    {t('local_agents.detect')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem
+                    checked={autoUpdate}
+                    aria-description={t('local_agents.auto_update_hint')}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(checked) => {
+                      void setAutoUpdate(checked).catch((error) => {
+                        toast.error(formatErrorMessage(error))
+                      })
+                    }}>
+                    {t('local_agents.auto_update')}
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </InputGroupAddon>
           </InputGroup>
         </div>
@@ -487,11 +531,11 @@ export function LocalAgentDirectory({
                           <span className="min-w-0 truncate text-[13px] leading-5">{e.name}</span>
                         </span>
                         {unavailable ? (
-                          <Tooltip content={status} asChild>
+                          <OverflowTooltip content={status} asChild>
                             <span className="ml-1 max-w-[45%] shrink-0 truncate text-xs font-normal text-foreground-tertiary">
                               {status}
                             </span>
-                          </Tooltip>
+                          </OverflowTooltip>
                         ) : (
                           enabled &&
                           !hasMenu && (
@@ -560,7 +604,7 @@ export function LocalAgentDirectory({
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t('common.no_results')}</p>
           )}
         </ScrollArea>
-        <div className="shrink-0 px-2 pb-2">
+        <div className="shrink-0 border-t-[0.5px] border-border p-2">
           <Button
             variant="outline"
             size="sm"
@@ -574,8 +618,8 @@ export function LocalAgentDirectory({
       <main data-ui="code.content" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {entry || selected === 'custom-new'
           ? renderDetails({
-              installing: installingAgents.has(entry?.preset?.id ?? ''),
-              upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? ''),
+              installing: installingAgents.has(entry?.preset?.id ?? '') || sharedInstallEntry !== undefined,
+              upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? '') ?? sharedInstallEntry?.targetVersion,
               onInstall: installAgent,
               cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? ''),
               pendingSelection:
@@ -684,8 +728,12 @@ export function LocalAgentDetails({
     !modelList && available && initial.enabled,
     agent
   )
-  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
-  const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
+  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [], undefined, {
+    profileEnv: agent?.configuration?.env_vars
+  })
+  const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath, {
+    autoUpgrade: true
+  })
   const currentVersion = valid(version?.current)
   const latestVersion = valid(version?.latest)
   const updateVersion =
@@ -1178,6 +1226,7 @@ export function LocalAgentDetails({
                     latestVersion={updateVersion}
                     upgrading={upgradeTargetVersion !== undefined}
                     disabled={busy}
+                    upgradeHint={version?.upgradeHint}
                     onUpgrade={
                       version?.canUpgrade || upgradeTargetVersion !== undefined
                         ? () => void install(version?.latest)
@@ -1262,7 +1311,7 @@ export function LocalAgentDetails({
                           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(0, splitIndex)}
                           </span>
-                          <span className="shrink-0 max-w-full overflow-hidden text-ellipsis whitespace-pre">
+                          <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(splitIndex)}
                           </span>
                         </span>

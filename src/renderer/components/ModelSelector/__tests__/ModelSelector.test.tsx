@@ -1,25 +1,23 @@
 import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode, Ref } from 'react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, type Ref, createContext, use, useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
 import type * as ModelTags from '@renderer/components/tags/Model'
 import { CommandRuntimeContext, type CommandHandler } from '@renderer/hooks/command'
 import { toast } from '@renderer/services/toast'
 import type * as ModelUtils from '@renderer/utils/model'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import type { SelectorShellBottomAction, SelectorShellProps } from '../../SelectorShell'
 import { MODEL_SELECTOR_TAGS } from '../filters'
 import { ModelSelector } from '../ModelSelector'
 import type { FlatListItem, ModelSelectorModelItem, UseModelSelectorDataResult } from '../types'
 import type * as ModelSelectorData from '../useModelSelectorData'
 
 const mocks = vi.hoisted(() => ({
-  bottomActions: [] as SelectorShellBottomAction[],
   loggerError: vi.fn(),
   openSettingsTab: vi.fn(),
   shellEvents: [] as string[],
@@ -109,69 +107,90 @@ vi.mock('@renderer/components/VirtualList', async () => {
   }
 })
 
-vi.mock('@renderer/components/SelectorShell', () => ({
-  SelectorShell: ({
-    trigger,
-    open,
+const TestSelectorContext = createContext<{ open: boolean; onOpenChange?: (open: boolean) => void }>({
+  open: false
+})
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof CherryStudioUi>()
+  const RootStub = ({
+    open = false,
     onOpenChange,
-    search,
-    searchEnd,
-    filterContent,
-    multiSelect,
-    bottomAction,
-    children,
-    'data-testid': dataTestId
-  }: SelectorShellProps) => {
+    children
+  }: {
+    open?: boolean
+    onOpenChange?: (open: boolean) => void
+    children: ReactNode
+  }) => {
     useEffect(() => {
       mocks.shellEvents.push('mount')
       return () => {
         mocks.shellEvents.push('unmount')
       }
     }, [])
-
-    const actions = Array.isArray(bottomAction) ? bottomAction : bottomAction ? [bottomAction] : []
-    mocks.bottomActions = actions
-    const content = typeof children === 'function' ? children({ availableListHeight: undefined }) : children
-
+    return <TestSelectorContext value={{ open, onOpenChange }}>{children}</TestSelectorContext>
+  }
+  const ContentStub = ({ children, 'data-testid': dataTestId }: { children: ReactNode; 'data-testid'?: string }) => {
+    const { open, onOpenChange } = use(TestSelectorContext)
+    if (!open) return null
     return (
-      <>
-        {trigger}
-        {open ? (
-          <div data-testid={dataTestId}>
-            {search ? (
-              <input
-                aria-label={search.placeholder}
-                aria-activedescendant={search.activeDescendant}
-                aria-controls={search.ariaControls}
-                value={search.value}
-                onChange={(event) => search.onChange(event.target.value)}
-                onKeyDown={search.onKeyDown}
-              />
-            ) : null}
-            {searchEnd}
-            {filterContent}
-            {multiSelect ? (
-              <button
-                type="button"
-                role="switch"
-                aria-label={multiSelect.ariaLabel ?? String(multiSelect.label)}
-                aria-checked={multiSelect.checked}
-                onClick={() => multiSelect.onCheckedChange(!multiSelect.checked)}
-              />
-            ) : null}
-            {content}
-            {actions.map((action) => (
-              <button type="button" key={String(action.label)} disabled={action.disabled} onClick={action.onClick}>
-                {action.label}
-              </button>
-            ))}
-            <button type="button" aria-label="close selector" onClick={() => onOpenChange(false)} />
-          </div>
-        ) : null}
-      </>
+      <div data-testid={dataTestId}>
+        {children}
+        <button type="button" aria-label="close selector" onClick={() => onOpenChange?.(false)} />
+      </div>
     )
   }
-}))
+
+  return {
+    ...actual,
+    Tooltip: ({ children, content }: { children?: ReactNode; content?: ReactNode }) => (
+      <div data-testid="tooltip" data-title={typeof content === 'string' ? content : undefined}>
+        {children}
+      </div>
+    ),
+    Selector: {
+      ...actual.Selector,
+      Root: RootStub,
+      DialogRoot: RootStub,
+      Trigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+      Content: ContentStub,
+      DialogContent: ContentStub,
+      Search: ({
+        value,
+        onChange,
+        placeholder,
+        ariaControls,
+        activeDescendant,
+        onKeyDown,
+        children
+      }: {
+        value: string
+        onChange: (value: string) => void
+        placeholder?: string
+        ariaControls?: string
+        activeDescendant?: string
+        onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>
+        children?: ReactNode
+      }) => (
+        <div>
+          <input
+            aria-label={placeholder}
+            aria-activedescendant={activeDescendant}
+            aria-controls={ariaControls}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          {children}
+        </div>
+      ),
+      Filter: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+      Body: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+      Footer: ({ children }: { children: ReactNode }) => <div>{children}</div>
+    },
+    useSelectorLayout: () => ({ availableListHeight: undefined, portalContainer: null, contentElement: null })
+  }
+})
 
 vi.mock('../useModelSelectorData', () => ({
   useModelSelectorData: (...args: unknown[]) => mocks.useModelSelectorData(...args)
@@ -237,6 +256,8 @@ function makeData(overrides: Partial<UseModelSelectorDataResult> = {}): UseModel
     getModelPresentation: () => ({ tags: [] }),
     isLoading: false,
     isPinActionDisabled: false,
+    canReorderPinned: false,
+    reorderPinnedModel: vi.fn(),
     listItems,
     modelItems: [firstItem, secondItem],
     pinnedIds: [],
@@ -263,7 +284,6 @@ function makeData(overrides: Partial<UseModelSelectorDataResult> = {}): UseModel
 describe('ModelSelector', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.bottomActions = []
     mocks.shellEvents = []
     mocks.virtualize = false
     mocks.useModelSelectorData.mockReturnValue(makeData())
@@ -514,7 +534,7 @@ describe('ModelSelector', () => {
       />
     )
 
-    await user.click(screen.getByRole('switch', { name: 'models.multi_select.label' }))
+    await user.click(screen.getByTestId('model-selector-multi-select-switch'))
 
     expect(onMultiSelectModeChange).toHaveBeenCalledWith(false)
     expect(onSelect).toHaveBeenCalledWith([firstId])
@@ -686,5 +706,29 @@ describe('ModelSelector', () => {
     expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
     expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
     expect(within(toggleButton).getByText('1')).toBeInTheDocument()
+  })
+
+  it('keeps external web-search rows limited to the pin action without a misleading settings button', () => {
+    const externalSearchItem = makeModelItem('openai::gpt-4o-mini')
+    externalSearchItem.model = {
+      ...externalSearchItem.model,
+      name: 'GPT-4o Mini',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [externalSearchItem],
+        modelItems: [externalSearchItem],
+        selectableModelsById: new Map([[externalSearchItem.modelId, externalSearchItem.model]])
+      })
+    )
+
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
+
+    const row = screen.getByRole('option', { name: /GPT-4o Mini/ }).closest<HTMLElement>('[data-model-selector-row]')!
+    expect(within(row).getByRole('button', { name: 'models.action.pin' })).toBeInTheDocument()
+    expect(
+      within(row).queryByRole('button', { name: 'models.detail.web_search_open_settings' })
+    ).not.toBeInTheDocument()
   })
 })

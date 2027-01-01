@@ -308,7 +308,7 @@ function readSession(file: string, id: string, signal: AbortSignal) {
           result.downgradedParts++
         } else if (block.type === 'file') {
           const reference =
-            typeof block.url === 'string' && !block.url.startsWith('data:')
+            typeof block.url === 'string' && !/^data:/i.test(block.url)
               ? block.url
               : typeof block.filename === 'string'
                 ? block.filename
@@ -327,7 +327,7 @@ function readSession(file: string, id: string, signal: AbortSignal) {
             type: 'text',
             text:
               '[Historical attachment] ' +
-              (typeof reference === 'string' && !reference.startsWith('data:') ? reference : '')
+              (typeof reference === 'string' && !/^data:/i.test(reference) ? reference : '')
           })
           result.downgradedParts++
         }

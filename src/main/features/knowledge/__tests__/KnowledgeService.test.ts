@@ -65,6 +65,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock,
   fsLstatMock,
   fsStatMock,
+  deleteMaterialsMock,
   listMaterialUnitsMock,
   storeSearchMock,
   getMaterialByRelativePathMock,
@@ -111,6 +112,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
   fsLstatMock: vi.fn(),
   fsStatMock: vi.fn(),
+  deleteMaterialsMock: vi.fn(),
   listMaterialUnitsMock: vi.fn(),
   storeSearchMock: vi.fn(),
   getMaterialByRelativePathMock: vi.fn(),
@@ -139,6 +141,7 @@ vi.mock('@application', async () => {
     },
     KnowledgeVectorStoreService: {
       getIndexStore: getIndexStoreMock,
+      getIndexStoreIfExists: getIndexStoreMock,
       deleteStore: deleteStoreMock
     },
     AiService: {
@@ -480,11 +483,13 @@ describe('KnowledgeService', () => {
     getJobMock.mockResolvedValue(null)
     listMock.mockResolvedValue([])
     getIndexStoreMock.mockReturnValue({
+      deleteMaterials: deleteMaterialsMock,
       search: storeSearchMock,
       listMaterialUnits: listMaterialUnitsMock,
       getMaterialByRelativePath: getMaterialByRelativePathMock,
       readMaterialContent: readMaterialContentMock
     })
+    deleteMaterialsMock.mockResolvedValue(undefined)
     listMaterialUnitsMock.mockReturnValue([])
     storeSearchMock.mockResolvedValue([])
     getMaterialByRelativePathMock.mockResolvedValue(null)
@@ -789,7 +794,7 @@ describe('KnowledgeService', () => {
     expect(knowledgeBaseCreateMock).toHaveBeenCalledWith(expect.objectContaining({ threshold: 0.42 }))
   })
 
-  it('skips a root item whose source is gone and restores the rest (partial restore)', async () => {
+  it('skips roots missing a required copy and restores the rest (partial restore)', async () => {
     // M4: a failed base often holds an item whose source no longer exists — a v1-migrated directory
     // child has a virtual path with no raw/ file, and a deleted file has no material to copy. Because
     // addItems is atomic, one such item used to abort the whole restore. Restore now probes each root
@@ -802,10 +807,22 @@ describe('KnowledgeService', () => {
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
       createNoteItem('keep-note', 'source-kb'),
-      createFileItem('gone-file', 'source-kb', resolvePath('/docs/gone.pdf'))
+      createFileItem('gone-file', 'source-kb', resolvePath('/docs/gone.pdf')),
+      createFileItem(
+        'processed',
+        'source-kb',
+        resolvePath('/docs/report.pdf'),
+        'completed',
+        'report.md' as PosixRelativeFilePath
+      ),
+      {
+        ...createNoteItem('captured', 'source-kb'),
+        type: 'url',
+        data: { source: 'https://example.com', url: 'https://example.com', relativePath: 'page.md' }
+      }
     ])
-    // The file's material is gone; a note never probes the filesystem (always rebuildable).
-    probeKnowledgeFileMock.mockResolvedValue('missing')
+    // Only the processed Markdown survives. Restore also needs its PDF and the captured URL needs its snapshot.
+    probeKnowledgeFileMock.mockImplementation(async (_baseId, path) => (path === 'report.md' ? 'readable' : 'missing'))
 
     await expect(
       service.restoreBase({
@@ -814,11 +831,10 @@ describe('KnowledgeService', () => {
         embeddingModelId: 'provider::new',
         dimensions: 6
       })
-    ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 1 })
+    ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 3 })
 
-    // The note is restored into the new base; the missing-source file is skipped, not restored.
     expect(createdItemBaseIds.get('keep-note')).toBe('restored-kb')
-    expect(createdItemBaseIds.has(resolvePath('/docs/gone.pdf'))).toBe(false)
+    expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
   })
 
   it('keeps an unverifiable source during restore instead of skipping it (restore is not reindex)', async () => {
@@ -961,7 +977,7 @@ describe('KnowledgeService', () => {
     })
 
     // The source base never received the bytes, so the original is what gets probed and copied.
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original)
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original, 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
     expect(copyFileIntoKnowledgeBaseAtMock.mock.calls).toEqual([['restored-kb', original, 'report.pdf']])
   })
@@ -1656,6 +1672,7 @@ describe('KnowledgeService', () => {
     ).ingestionService
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
+    expect(deleteMaterialsMock).toHaveBeenCalledWith(['file-1'])
     expect(knowledgeItemClearIndexedRelativePathMock).toHaveBeenCalledWith('file-1')
     // Nothing reserves source.md once the pin is gone, so its bytes must go too or a later
     // import of that name collides with an orphan.
@@ -1695,7 +1712,9 @@ describe('KnowledgeService', () => {
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
     // The processor rewrites source.md in place, so the pin still describes the refreshed file;
-    // clearing it here would strand the check handler's availability guard on a live artifact.
+    // clearing it here would strand the check handler's availability guard on a live artifact,
+    // and its stored vectors must remain available for reuse.
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(knowledgeItemClearIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2507,14 +2526,16 @@ describe('KnowledgeService', () => {
         expect(result.matches).toHaveLength(2)
       })
 
-      it('binds anchors to each line', async () => {
+      it('binds anchors to both CRLF and LF lines without shifting document offsets', async () => {
         const service = new KnowledgeService()
-        arrangeReadable('alpha\nbeta\ngamma')
+        const text = 'alpha\r\nbeta\r\nbeta\ngamma'
+        arrangeReadable(text)
 
         const result = await service.grepConcept('kb-1', CONCEPT_ID, { pattern: '^beta$' })
 
-        expect(result.totalMatches).toBe(1)
-        expect(result.matches[0].line).toBe(2)
+        expect(result.totalMatches).toBe(2)
+        expect(result.matches.map((match) => match.line)).toEqual([2, 3])
+        expect(result.matches.map((match) => text.slice(match.charStart, match.charEnd))).toEqual(['beta', 'beta'])
       })
 
       it('drops matches past the per-line length cap', async () => {

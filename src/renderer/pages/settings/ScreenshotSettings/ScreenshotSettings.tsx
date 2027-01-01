@@ -21,7 +21,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
-import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY } from '@shared/data/presets/localModel'
+import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 import { commandShortcutPreferenceKey } from '@shared/utils/command'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
@@ -71,7 +71,7 @@ const ScreenshotSettings: FC = () => {
   const [screenshotEnabled, setScreenshotEnabled] = usePreference('feature.screenshot.enabled')
   const [autoOcr, setAutoOcr] = usePreference('feature.screenshot.auto_ocr')
   const [captureBinding] = usePreference('shortcut.screenshot.capture')
-  const ocrModel = useLocalModel(DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.ocr)
+  const ocrModel = useLocalModel(DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.ocr)
 
   const captureShortcut = formatShortcutDisplay(captureBinding.binding, isMac)
   const captureShortcutEnabled = captureBinding.enabled

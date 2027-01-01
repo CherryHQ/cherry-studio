@@ -7,6 +7,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { serializeError } from '@main/ai/utils/serializeError'
 import { t } from '@main/i18n'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
@@ -229,6 +230,17 @@ describe('localContent and acpContent', () => {
       ).rejects.toThrow(t('agent.session.attachment.image_unsupported'))
     })
 
+    it('serializes unreadable inline images as local attachment failures', async () => {
+      const result = localContent(
+        userInput([{ type: 'file', filename: 'image.png', mediaType: 'image/png', url: 'data:image/png;base64,AAA' }]),
+        true
+      )
+      await expect(result.catch(serializeError)).resolves.toMatchObject({
+        errorSource: 'local',
+        message: t('agent.session.attachment.unavailable', { name: 'image.png' })
+      })
+    })
+
     it('rejects missing files and directories', async () => {
       const missing = path.join(cwd, 'missing.txt')
       await expect(
@@ -248,7 +260,7 @@ describe('localContent and acpContent', () => {
       ).rejects.toThrow('dir')
     })
 
-    it('skips data-knowledge-scope and prepends input.context', async () => {
+    it('skips data-knowledge-scope and keeps usable history when an earlier file is gone', async () => {
       const ctxPath = path.join(cwd, 'ctx.txt')
       await writeFile(ctxPath, 'context')
 
@@ -260,6 +272,12 @@ describe('localContent and acpContent', () => {
           ],
           [
             { type: 'text', text: 'Prior turn' },
+            {
+              type: 'file',
+              mediaType: 'text/plain',
+              url: pathToFileURL(path.join(cwd, 'notes.txt')).href,
+              filename: 'notes.txt'
+            },
             { type: 'file', mediaType: 'text/plain', url: pathToFileURL(ctxPath).href, filename: 'ctx.txt' }
           ]
         ),
@@ -270,7 +288,7 @@ describe('localContent and acpContent', () => {
         {
           type: 'text',
           text:
-            `Prior turn\nCurrent question\n\n` +
+            `Prior turn\nUnavailable historical attachment: "notes.txt"\nCurrent question\n\n` +
             `Attached files (read them with your tools using these absolute paths):\n- "ctx.txt": ${ctxPath}`
         }
       ])
@@ -278,6 +296,20 @@ describe('localContent and acpContent', () => {
   })
 
   describe('acpContent', () => {
+    it('tolerates unavailable media only in history, even when the same file is attached again', async () => {
+      const file = {
+        type: 'file' as const,
+        mediaType: 'image/png',
+        filename: 'old.png',
+        url: pathToFileURL(path.join(cwd, 'old.png')).href
+      }
+      const capabilities = { image: true, audio: false, embeddedContext: false }
+      await expect(acpContent(userInput([{ type: 'text', text: 'Continue' }], [file]), capabilities)).resolves.toEqual([
+        { type: 'text', text: 'Unavailable historical attachment: "old.png"\nContinue' }
+      ])
+      await expect(acpContent(userInput([file], [file]), { ...capabilities, image: false })).rejects.toThrow('old.png')
+    })
+
     it('sends Attached files path and image block with file:// uri when image capability is enabled', async () => {
       const imagePath = path.join(cwd, 'diagram.png')
       await writeFile(imagePath, pngBytes)

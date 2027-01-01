@@ -296,6 +296,31 @@ describe('OpenAiMessageConverter', () => {
     expect(converter.extractStreamOptions(params({ tool_choice: 'none' })).toolChoice).toBe('none')
   })
 
+  it.each(['auto', 'required'] as const)('limits %s tool selection to the allowed Chat functions', (mode) => {
+    const tools = ['clock', 'weather', 'forecast'].map((name) => ({ type: 'function' as const, function: { name } }))
+    const request = params({
+      tools,
+      tool_choice: { type: 'allowed_tools', allowed_tools: { mode, tools: [tools[1], tools[2], tools[1]] } }
+    })
+
+    expect(converter.extractStreamOptions(request)).toMatchObject({
+      toolChoice: mode,
+      activeTools: ['weather', 'forecast']
+    })
+  })
+
+  it('rejects an unusable Chat allowlist instead of offering unrelated functions', () => {
+    const request = params({
+      tools: [{ type: 'function', function: { name: 'clock' } }],
+      tool_choice: {
+        type: 'allowed_tools',
+        allowed_tools: { mode: 'required', tools: [{ type: 'function', function: { name: ' ' } }] }
+      }
+    })
+
+    expect(() => converter.extractStreamOptions(request)).toThrow(UnsupportedFunctionalityError)
+  })
+
   it.each(['', null])('replays a zero-arg tool call with arguments %j as an empty input object', (args) => {
     const messages = converter.toUIMessages(
       params({

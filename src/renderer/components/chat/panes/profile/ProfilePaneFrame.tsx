@@ -25,14 +25,16 @@ export function ProfilePaneFrame({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 px-2.5 [-webkit-app-region:no-drag]">
+      <div
+        data-right-pane-header
+        className="flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 px-2.5 [-webkit-app-region:no-drag]">
         {onBack ? (
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={onBack}
-            className="h-8 min-w-0 gap-1 px-1.5 font-medium text-foreground text-sm">
+            className="h-8 min-w-0 gap-1 px-1.5 text-sm font-medium text-foreground">
             <ChevronLeft className="size-4 shrink-0" />
             <span className="truncate">{title}</span>
           </Button>

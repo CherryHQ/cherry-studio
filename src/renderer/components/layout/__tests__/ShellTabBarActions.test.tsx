@@ -83,7 +83,8 @@ vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({ useCherryCloudSubscribeR
 vi.mock('../../UserAccountPanel', () => ({ UserAccountPanel: () => <div>Account actions</div> }))
 vi.mock('../HelpMenu', () => ({ HelpMenu: () => null }))
 
-import { AppUpdateButton, ShellTabBarActions } from '../ShellTabBarActions'
+import { AppUpdateButton } from '../AppUpdateButton'
+import { ShellTabBarActions } from '../ShellTabBarActions'
 
 afterEach(() => {
   cleanup()

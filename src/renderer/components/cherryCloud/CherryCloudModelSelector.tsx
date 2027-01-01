@@ -20,6 +20,7 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { getModelLogoRef } from '@renderer/utils/model'
 import {
+  CHERRY_CLOUD_AUTO_MODEL_ID,
   CHERRY_CLOUD_PROVIDER_ID,
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiProviderId
@@ -146,10 +147,13 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
         }
       }
       // A subscribed plan model ends its row with the plan's name, where a free model shows Free.
+      // Auto is in no plan's model list, so a paid Auto takes the plan's name whenever plan rows show it.
       if (
         activePaid &&
         model.providerId === CHERRY_CLOUD_PROVIDER_ID &&
-        activePlanModelIds.has(parseUniqueModelId(model.id).modelId) &&
+        (model.id === CHERRY_CLOUD_AUTO_MODEL_ID
+          ? activePlanModelIds.size > 0
+          : activePlanModelIds.has(parseUniqueModelId(model.id).modelId)) &&
         !presentation.tags.includes('free')
       ) {
         return {
@@ -261,7 +265,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
                 size="icon-sm"
                 aria-label={pinLabel}
                 aria-pressed={isCherryAIPinned}
-                className="size-4 shrink-0 p-0 text-muted-foreground opacity-0 transition hover:opacity-100! focus-visible:opacity-100! group-hover:opacity-60 [&>svg]:translate-y-[1.5px]"
+                className="size-4 shrink-0 p-0 text-muted-foreground opacity-0 transition group-hover:opacity-60 hover:opacity-100! focus-visible:opacity-100! [&>svg]:translate-y-[1.5px]"
                 onClick={() => setCherryAIPinned((pinned) => !pinned)}>
                 <Pin className={cn('block size-3', isCherryAIPinned && '-rotate-45')} />
               </Button>
@@ -270,7 +274,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           // The header names the plan only when no row can: its models are unknown or not yet active.
           trailing:
             paidPlan && activePlanModelIds.size === 0 ? (
-              <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
+              <span className="truncate rounded-full border border-border px-1.5 text-[10px] leading-4 font-medium text-foreground">
                 {paidPlan.plan.display_name}
               </span>
             ) : paidPlan || signedOut ? null : (

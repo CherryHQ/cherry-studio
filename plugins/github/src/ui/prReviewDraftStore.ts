@@ -57,6 +57,13 @@ export const reviewDraftStore = {
   setSummary(prKey: string, summary: string): void {
     update(prKey, (d) => ({ ...d, summary }))
   },
+  clearSubmitted(prKey: string, submitted: PrReviewDraft): void {
+    const submittedIds = new Set(submitted.comments.map((comment) => comment.id))
+    update(prKey, (draft) => ({
+      summary: draft.summary === submitted.summary ? '' : draft.summary,
+      comments: draft.comments.filter((comment) => !submittedIds.has(comment.id))
+    }))
+  },
   clear(prKey: string): void {
     update(prKey, () => EMPTY_DRAFT)
   },

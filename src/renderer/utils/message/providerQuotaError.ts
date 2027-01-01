@@ -24,10 +24,15 @@ export function endsWithProviderQuotaError(
   }
 
   const { messageSnapshot, modelId } = latest.metadata ?? {}
+  const executionFailure = error.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
+  const failureProviderId = executionFailure?.failure?.context?.providerId
   const providerId =
+    (typeof error.providerId === 'string' && error.providerId ? error.providerId : undefined) ??
     messageSnapshot?.model?.provider ??
     (isUniqueModelId(modelId) ? parseUniqueModelId(modelId).providerId : undefined) ??
-    (typeof error.providerId === 'string' ? error.providerId : undefined)
+    (typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined)
   if (!providerId || isManagedCherryCloudModel(providerId)) return false
   return classifyError(error, providerId).category === 'quota'
 }

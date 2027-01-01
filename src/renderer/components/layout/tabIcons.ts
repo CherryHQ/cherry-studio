@@ -1,4 +1,5 @@
 import {
+  Activity,
   Blocks,
   Bot,
   Code,
@@ -18,13 +19,13 @@ import {
   Sparkles
 } from 'lucide-react'
 
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { SIDEBAR_ICON_COMPONENTS } from '@renderer/components/app/sidebarIcons'
 import { createPluginIconComponent } from '@renderer/components/plugins/PluginIcon'
 import { parsePluginPagePathname } from '@renderer/components/plugins/pluginPageRoute'
 import type { Tab } from '@renderer/hooks/tab'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 
 export type IconComponent = React.FC<{ size?: number; strokeWidth?: number; className?: string }>
 
@@ -36,12 +37,14 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/agents': MousePointerClick,
   '/app/scheduled-tasks': Clock,
   '/app/paintings': Palette,
-  '/app/marketplace': Blocks,
+  '/app/marketplace': SIDEBAR_ICON_COMPONENTS.marketplace,
   '/app/translate': Languages,
   '/app/mini-app': LayoutGrid,
   '/app/launchpad': Rocket,
   '/app/api-gateway': SIDEBAR_ICON_COMPONENTS.api_gateway,
-  '/app/usage': SIDEBAR_ICON_COMPONENTS.usage,
+  '/app/phone-remote': SIDEBAR_ICON_COMPONENTS.phone_remote,
+  '/app/usage': Activity,
+  '/app/archive': SIDEBAR_ICON_COMPONENTS.archive,
   '/app/knowledge': FileSearch,
   '/app/file-preview': ScanSearch,
   '/app/files': Folder,

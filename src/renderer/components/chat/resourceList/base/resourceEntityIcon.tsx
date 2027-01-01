@@ -1,17 +1,20 @@
 import type { TFunction } from 'i18next'
-import { Bot, Check } from 'lucide-react'
+import { Bot, Check, Monitor } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
+import type { CherryIpState } from '@cherrystudio/cherry-avatar'
 import { EmojiIcon } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
-import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
 
 import { buildResolvedResourceEntityMenuAction } from './resourceEntityActions'
 
@@ -78,37 +81,70 @@ export function renderAssistantEntityIcon(
   )
 }
 
+type AgentEntityIconAgent =
+  | (Partial<Pick<AgentEntity, 'id' | 'avatarSrc' | 'configuration' | 'localRuntime' | 'modelName'>> & {
+      model?: string | null
+    })
+  | undefined
+
+export interface AgentEntityIconOptions {
+  cherryState?: CherryIpState
+  animated?: boolean
+}
+
+/** Whether the resolved trailing icon is a Cherry IP avatar that can render state animation. */
+export function supportsAgentAvatarState(
+  iconType: AssistantIconType,
+  agent: AgentEntityIconAgent,
+  fallbackModelId?: string | null
+) {
+  if (iconType === 'none' || !agent || isBaseLocalAgent(agent)) return false
+
+  const modelAvatarModel = buildModelAvatarModel(agent.model ?? fallbackModelId, agent.modelName)
+  if (iconType === 'model' && modelAvatarModel) return false
+
+  if (agent.avatarSrc) return Boolean(parseCherryIpAvatarSpec(agent.avatarSrc))
+  const agentEmoji = getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)
+  return Boolean(parseCherryIpAvatarSpec(agentEmoji))
+}
+
 /**
  * @param size - Rendered icon size; the sidebar renders smaller rows than the rails.
  */
 export function renderAgentEntityIcon(
   iconType: AssistantIconType,
-  agent:
-    | (Partial<Pick<AgentEntity, 'avatarSrc' | 'configuration' | 'localRuntime' | 'modelName'>> & {
-        model?: string | null
-      })
-    | undefined,
+  agent: AgentEntityIconAgent,
   fallbackModelId?: string | null,
-  size: number = RESOURCE_ICON_SIZE
+  size: number = RESOURCE_ICON_SIZE,
+  options?: AgentEntityIconOptions
 ) {
   if (iconType === 'none') return undefined
 
-  if (agent?.localRuntime) return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
+  if (isBaseLocalAgent(agent) && agent?.localRuntime)
+    return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
 
   const modelAvatarModel = buildModelAvatarModel(agent?.model ?? fallbackModelId, agent?.modelName)
   if (iconType === 'model' && modelAvatarModel) return <ModelAvatar model={modelAvatarModel} size={size} />
 
-  const agentEmoji = getAgentAvatarFromConfiguration(agent?.configuration) || DEFAULT_ASSISTANT_EMOJI
+  const agentEmoji = getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)
 
   return (
     <AssistantAvatarImage
       src={agent?.avatarSrc}
       alt=""
       size={size}
-      animated={false}
+      cherryState={options?.cherryState}
+      animated={options?.animated ?? false}
       className="rounded-full object-cover"
       fallback={<EmojiIcon emoji={agentEmoji} size={size} />}
     />
+  )
+}
+
+export function LocalAgentBadge() {
+  const { t } = useTranslation()
+  return (
+    <Monitor size={12} className="shrink-0 text-foreground-tertiary" role="img" aria-label={t('local_agents.badge')} />
   )
 }
 

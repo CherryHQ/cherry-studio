@@ -1,10 +1,13 @@
 import * as z from 'zod'
 
 import {
+  createResourcePool,
+  type PlacementRequest,
   formatRuntimeCommand,
   runtimeId,
   type InputId,
   type OperationResult,
+  type RuntimeCapabilities,
   type RuntimeCommandInvocation,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
@@ -45,7 +48,8 @@ export { codexCommandCatalog } from './commands'
 type ItemText = { itemId: string; phase?: string; kind: 'agentMessage' | 'plan' }
 export type CodexSubagentStatus = 'running' | 'completed' | 'failed' | 'interrupted'
 export type CodexSessionEvent =
-  | { type: 'thread-changed'; threadId: string }
+  | { type: 'thread-changed'; threadId: string; preservesHistory?: boolean }
+  | { type: 'thread-reverted'; threadId: string; beforeTurnId?: string }
   | { type: 'goal-status'; goal: CodexThreadGoal | null }
   | { type: 'text'; text: string }
   | (ItemText & ({ type: 'text-open' } | { type: 'text-append' | 'text-finish'; text: string }))
@@ -98,6 +102,7 @@ type ActiveTurn = {
   commandFeedback?: CommandFeedback
   interruptRequested?: boolean
   steers?: Map<InputId, { dispatched: boolean; settle(result: SubmitResult): void }>
+  pendingPrefix?: { inputId?: string; onPlaced: (turnId: string) => void }
   manualCompaction?: {
     settle(result: OperationResult<void>): void
     itemId?: string
@@ -159,6 +164,7 @@ function mapCollabAgentStatus(status: unknown): CodexSubagentStatus {
 }
 
 export class CodexSession {
+  private closing = false
   private readonly requests = new Map<string | number, AbortController>()
   private readonly childThreads = new Map<string, ChildThreadState>()
   private readonly detachedCommands = new Map<string, Record<string, unknown>>()
@@ -168,6 +174,8 @@ export class CodexSession {
   private effortOverride?: string
   private controls = new CodexControls()
   private controlDiscovery?: Promise<void>
+  private pendingLocalRevert?: { readonly threadId: string; readonly beforeTurnId: string; notificationSeen: boolean }
+  private pendingLocalRevertAck?: { readonly threadId: string; readonly beforeTurnId: string }
   private commandsObserved = false
   private readonly skills: CodexSkills
   private constructor(
@@ -175,7 +183,9 @@ export class CodexSession {
     private readonly options: SessionOptions,
     private readonly thread: OpenThread,
     private readonly host: Omit<SessionHost, 'connect'>,
-    private readonly closeTransport: CodexAppServerConnection['close']
+    private readonly closeTransport: CodexAppServerConnection['close'],
+    private readonly assertAvailable: (id: string) => void,
+    private readonly shared: boolean
   ) {
     this.skills = new CodexSkills(client, options.cwd)
   }
@@ -191,47 +201,129 @@ export class CodexSession {
     )
   }
 
-  static async open(options: SessionOptions, host: SessionHost) {
-    let session: CodexSession | undefined
-    const transport = new AbortController()
-    const signal = AbortSignal.any([options.signal, transport.signal])
-    signal.throwIfAborted()
-    const server = host.connect(chatArgs(options), {
-      requests: codexRequestHandlers(async (call, apply) => {
-        if (!session) throw new CodexRequestError('Thread is not bound', -32602)
-        return session.handleRequest(call, apply)
-      }),
-      onNotification: (call) => session?.notify(call),
-      onDisconnect: (error) => {
-        transport.abort(error)
-        session?.finish(error)
-        host.emit({ type: 'disconnected', error })
-      }
+  static launchPool(
+    launch: CodexLaunch,
+    options: Pick<SessionOptions, 'headless' | 'mcp'> & { placement?: PlacementRequest },
+    host: CodexProcessHost
+  ) {
+    return CodexSession.createPool({
+      ...options,
+      cwd: launch.cwd,
+      connect: (args, handlers) => launchCodexAppServer(launch, host, handlers, args)
     })
-    const close = () => {
-      transport.abort()
-      return server.close()
-    }
-    const cancel = () => void close().catch(() => {})
-    options.signal.addEventListener('abort', cancel, { once: true })
-    if (options.signal.aborted) cancel()
-    try {
-      const client = await server.ready
-      signal.throwIfAborted()
-      const scope = { ...options, signal }
-      await openThread(client, scope, (thread) => {
-        if (session && session.id === thread.id) Object.assign(session.thread, thread)
-        else session = new CodexSession(client, scope, thread, host, close)
+  }
+
+  static async open(options: SessionOptions, host: SessionHost) {
+    return CodexSession.createPool({
+      cwd: options.cwd,
+      headless: options.headless,
+      mcp: options.mcp,
+      mcps: options.mcps,
+      connect: (args, handlers) => host.connect(args, handlers)
+    }).open(options, host)
+  }
+
+  /** Scope a pool to one installation, environment, workspace and MCP configuration. */
+  static createPool(
+    config: Pick<SessionOptions, 'cwd' | 'headless' | 'mcp' | 'mcps'> &
+      Pick<SessionHost, 'connect'> & { placement?: PlacementRequest }
+  ) {
+    const { cwd, headless } = config
+    const mcp = config.mcp && { ...config.mcp, approvedTools: [...config.mcp.approvedTools] }
+    const mcps = config.mcps?.map((entry) => ({ ...entry, approvedTools: [...entry.approvedTools] }))
+    const fixed = { cwd, headless, mcp, mcps }
+    const shared = config.placement === 'shared'
+    function start() {
+      const sessions = new Set<CodexSession>()
+      const transport = new AbortController()
+      function owner(id: unknown) {
+        if (typeof id !== 'string') return
+        for (const session of sessions) if (session.id === id) return session
+      }
+      const server = config.connect(chatArgs(fixed), {
+        requests: codexRequestHandlers(async (call, apply) => {
+          const session = owner(call.params.threadId)
+          if (!session) throw new CodexRequestError('Thread is not bound', -32602)
+          return session.handleRequest(call, apply)
+        }),
+        onNotification(call) {
+          const id = call.params.threadId
+          const target = owner(id)
+          if (target) return target.notify(call)
+          for (const session of sessions) {
+            if (!shared || call.method === 'skills/changed' || (typeof id === 'string' && session.childThreads.has(id)))
+              session.notify(call)
+          }
+        },
+        onDisconnect(error) {
+          transport.abort(error)
+          for (const session of sessions) {
+            session.finish(error)
+            session.host.emit({ type: 'disconnected', error })
+          }
+        }
       })
-      signal.throwIfAborted()
-      if (!session) throw new Error('Codex did not bind a thread')
-      void session.loadControls()
-      return session
-    } catch (error) {
-      await server.close().catch(() => {})
-      throw error
-    } finally {
-      options.signal.removeEventListener('abort', cancel)
+      // The caller may cancel before its acquisition resumes.
+      void server.ready.catch(() => {})
+      return {
+        ownership: 'owned' as const,
+        resource: { server, sessions, owner, signal: transport.signal, hasThreadMcp: false },
+        close: () => server.close()
+      }
+    }
+    const pool = createResourcePool(config.placement ?? 'auto', 'isolated', { shared: start, isolated: start })
+    return {
+      placement: pool.placement,
+      async open(options: Omit<SessionOptions, keyof typeof fixed>, host: Omit<SessionHost, 'connect'>) {
+        options.signal.throwIfAborted()
+        const lease = await pool.acquire()
+        const { server, sessions, owner, signal: disconnected } = lease.resource
+        let session: CodexSession | undefined
+        const lifetime = new AbortController()
+        const signal = AbortSignal.any([options.signal, lifetime.signal, disconnected])
+        const close = () => {
+          if (session) sessions.delete(session)
+          lifetime.abort()
+          return lease.release()
+        }
+        const cancelled = Promise.withResolvers<never>()
+        const cancel = () => cancelled.reject(signal.reason)
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          signal.throwIfAborted()
+          const client = await Promise.race([server.ready, cancelled.promise])
+          if (options.threadMcp || options.threadMcps?.length) lease.resource.hasThreadMcp = true
+          const scope = { ...options, ...fixed, signal, checkLoadedThread: shared && lease.resource.hasThreadMcp }
+          function assertAvailable(id: string) {
+            const current = owner(id)
+            if (current && current !== session) throw new Error('Codex thread already bound')
+          }
+          if (options.restore) assertAvailable(options.restore.threadId)
+          await Promise.race([
+            openThread(client, scope, (thread) => {
+              signal.throwIfAborted()
+              assertAvailable(thread.id)
+              if (session?.id === thread.id) {
+                Object.assign(session.thread, thread)
+                return
+              }
+              if (session) sessions.delete(session)
+              session = new CodexSession(client, scope, thread, host, close, assertAvailable, shared)
+              sessions.add(session)
+            }),
+            cancelled.promise
+          ])
+          signal.throwIfAborted()
+          if (!session) throw new Error('Codex did not bind a thread')
+          void session.loadControls()
+          return session
+        } catch (error) {
+          await close().catch(() => {})
+          throw error
+        } finally {
+          signal.removeEventListener('abort', cancel)
+        }
+      }
     }
   }
 
@@ -246,9 +338,18 @@ export class CodexSession {
     }
   }
 
-  close() {
+  async close() {
+    this.closing = true
+    // A shared backend survives detachment. Keep routing pending approvals until settlement.
+    if (this.shared && this.turn) {
+      const { signal } = this.turn.controller
+      if (!signal.aborted)
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+    }
     this.clearChildThreads()
     this.detachedCommands.clear()
+    this.pendingLocalRevert = undefined
+    this.pendingLocalRevertAck = undefined
     this.finish(undefined, 'stop', false)
     return this.closeTransport()
   }
@@ -320,7 +421,8 @@ export class CodexSession {
     return this.info
   }
   private requireIdle() {
-    if (this.options.signal.aborted || this.turn) throw new Error('Codex session is unavailable or busy')
+    if (this.closing || this.options.signal.aborted || this.turn)
+      throw new Error('Codex session is unavailable or busy')
   }
 
   private async handleRequest<T>(call: CodexIncomingRequest, apply: (scope: RequestScope) => Promise<T>) {
@@ -378,6 +480,27 @@ export class CodexSession {
     if (method === 'serverRequest/resolved') {
       if (params.threadId === this.id && (typeof params.requestId === 'string' || typeof params.requestId === 'number'))
         this.requests.get(params.requestId)?.abort()
+      return
+    }
+    if (method === 'thread/reverted') {
+      if (params.threadId === this.id) {
+        const beforeTurnId = typeof params.beforeTurnId === 'string' ? params.beforeTurnId : undefined
+        if (
+          this.pendingLocalRevert?.threadId === this.id &&
+          (!beforeTurnId || beforeTurnId === this.pendingLocalRevert.beforeTurnId)
+        ) {
+          this.pendingLocalRevert.notificationSeen = true
+          return
+        }
+        if (
+          this.pendingLocalRevertAck?.threadId === this.id &&
+          (!beforeTurnId || beforeTurnId === this.pendingLocalRevertAck.beforeTurnId)
+        ) {
+          this.pendingLocalRevertAck = undefined
+          return
+        }
+        this.host.emit({ type: 'thread-reverted', threadId: this.id, ...(beforeTurnId && { beforeTurnId }) })
+      }
       return
     }
     if (method === 'turn/started' && params.threadId === this.id) {
@@ -469,19 +592,26 @@ export class CodexSession {
       case 'item/completed': {
         const item = nativeItem.parse(params.item)
         const complete = method === 'item/completed'
-        if (
-          item.type === 'userMessage' &&
-          !complete &&
-          params.turnId === turn.id &&
-          typeof item.clientId === 'string'
-        ) {
-          const inputId = runtimeId<'input'>(item.clientId)
-          const receipt = turn.steers?.get(inputId)
-          if (receipt?.dispatched) {
-            turn.steers?.delete(inputId)
-            this.host.emit({ type: 'steer-boundary', inputIds: [inputId] })
-            receipt.settle({ status: 'acknowledged', inputId, facts: ['accepted', 'placed'] })
-            return
+        if (item.type === 'userMessage' && params.turnId === turn.id && typeof turn.id === 'string') {
+          if (
+            turn.pendingPrefix &&
+            (turn.pendingPrefix.inputId === undefined
+              ? item.clientId == null
+              : item.clientId === turn.pendingPrefix.inputId)
+          ) {
+            const { onPlaced } = turn.pendingPrefix
+            turn.pendingPrefix = undefined
+            onPlaced(turn.id)
+          }
+          if (!complete && typeof item.clientId === 'string') {
+            const inputId = runtimeId<'input'>(item.clientId)
+            const receipt = turn.steers?.get(inputId)
+            if (receipt?.dispatched) {
+              turn.steers?.delete(inputId)
+              this.host.emit({ type: 'steer-boundary', inputIds: [inputId] })
+              receipt.settle({ status: 'acknowledged', inputId, facts: ['accepted', 'placed'] })
+              return
+            }
           }
         }
         if (item.type === 'agentMessage' || item.type === 'plan') {
@@ -517,14 +647,14 @@ export class CodexSession {
           item.status === 'failed' ||
           item.status === 'declined' ||
           (item.type === 'dynamicToolCall' && item.success === false)
-        const mcp = this.options.mcp
-        if (
-          mcp &&
-          item.type === 'mcpToolCall' &&
-          item.server === mcp.name &&
-          typeof item.tool === 'string' &&
-          mcp.approvedTools.includes(item.tool)
-        ) {
+        const allMcps = [
+          ...(this.options.threadMcp ? [this.options.threadMcp] : []),
+          ...(this.options.threadMcps ?? []),
+          ...(this.options.mcp ? [this.options.mcp] : []),
+          ...(this.options.mcps ?? [])
+        ]
+        const mcp = item.type === 'mcpToolCall' ? allMcps.find((entry) => entry.name === item.server) : undefined
+        if (mcp && item.type === 'mcpToolCall' && item.server === mcp.name && typeof item.tool === 'string') {
           const input =
             item.arguments && typeof item.arguments === 'object' && !Array.isArray(item.arguments) ? item.arguments : {}
           this.host.emit({ type: 'tool', itemId: item.id, name: `mcp__${mcp.name}__${item.tool}`, input })
@@ -834,10 +964,12 @@ export class CodexSession {
     if (turn.nativeStarted) this.host.emit({ type: 'native-finish' })
   }
 
-  private switchThread(turn: ActiveTurn, threadId: string, text: string) {
+  private switchThread(turn: ActiveTurn, threadId: string, text: string, preservesHistory = false) {
     turn.controller.signal.throwIfAborted()
+    this.assertAvailable(threadId)
     this.clearChildThreads()
     this.detachedCommands.clear()
+    this.pendingLocalRevertAck = undefined
     this.thread.id = threadId
     this.thread.collaboration = undefined
     const collaboration = this.controls.collaboration
@@ -845,7 +977,7 @@ export class CodexSession {
     this.controls.collaboration = collaboration
     this.controlDiscovery = undefined
     this.lastUsage = undefined
-    this.host.emit({ type: 'thread-changed', threadId })
+    this.host.emit({ type: 'thread-changed', threadId, ...(preservesHistory ? { preservesHistory: true } : {}) })
     if (turn.commandFeedback) turn.commandFeedback.text = text
     else this.host.emit({ type: 'text', text })
     this.finish()
@@ -930,7 +1062,7 @@ export class CodexSession {
   }
 
   async compact(): Promise<OperationResult<void>> {
-    if (this.turn || this.options.signal.aborted || this.options.headless)
+    if (this.closing || this.turn || this.options.signal.aborted || this.options.headless)
       return {
         status: 'rejected',
         error: { operation: 'compact', code: 'unavailable', message: 'Codex is unavailable or busy' }
@@ -1018,12 +1150,23 @@ export class CodexSession {
     return feedback.text
   }
 
-  async send(content: readonly Content[], inputId?: string) {
-    await this.dispatch(content, inputId)
+  async send(
+    content: readonly Content[],
+    inputId?: string,
+    options?: { prefixContent?: readonly Content[]; onPrefixPlaced?: (turnId: string) => void }
+  ) {
+    await this.dispatch(content, inputId, undefined, options?.prefixContent, options?.onPrefixPlaced)
   }
 
-  private async dispatch(content: readonly Content[], inputId?: string, commandFeedback?: CommandFeedback) {
+  private async dispatch(
+    content: readonly Content[],
+    inputId?: string,
+    commandFeedback?: CommandFeedback,
+    prefixContent?: readonly Content[],
+    onPrefixPlaced?: (turnId: string) => void
+  ) {
     this.requireIdle()
+    this.pendingLocalRevertAck = undefined
     const turn: ActiveTurn = {
       controller: new AbortController(),
       compacting: false,
@@ -1074,9 +1217,13 @@ export class CodexSession {
       const input =
         promptText === undefined ? content.map(toNativeInput) : [toNativeInput({ type: 'text', text: promptText })]
       if (skillInput) input.unshift(skillInput)
+      if (prefixContent?.length) input.unshift(...prefixContent.map(toNativeInput))
       if (this.controls.collaboration) {
         await this.loadControls()
         if (this.turn !== turn) return
+      }
+      if (prefixContent?.length && onPrefixPlaced) {
+        turn.pendingPrefix = { inputId, onPlaced: onPrefixPlaced }
       }
       turn.expectsStart = true
       const effort = this.thread.info.thoughtLevel?.currentValue
@@ -1100,7 +1247,9 @@ export class CodexSession {
           ...(this.options.outputSchema !== undefined &&
             !commandFeedback && { outputSchema: this.options.outputSchema })
         },
-        ({ turn: native }) => this.bindTurn(turn, native.id)
+        ({ turn: native }) => {
+          this.bindTurn(turn, native.id)
+        }
       )
     } catch (error) {
       if (this.turn === turn) this.finish(error instanceof Error ? error : new Error(String(error)))
@@ -1113,6 +1262,7 @@ export class CodexSession {
       name: 'clear',
       aliases: ['new'],
       description: 'Start a new conversation with empty context',
+      requiresIdle: true,
       async run(session, turn) {
         await session.client.request('thread/start', session.thread.params, ({ thread }) =>
           session.switchThread(turn, thread.id, 'Started a new conversation with empty context.')
@@ -1245,8 +1395,14 @@ export class CodexSession {
         try {
           await session.client.request(
             'thread/fork',
-            { threadId: session.id, ...(session.client.atLeast(145) && { excludeTurns: true }) },
-            ({ thread }) => session.switchThread(turn, thread.id, `Forked into thread ${thread.id}.`)
+            {
+              threadId: session.id,
+              ...((session.options.threadMcp || session.options.threadMcps?.length) && {
+                config: session.thread.params.config
+              }),
+              ...(session.client.atLeast(145) && { excludeTurns: true })
+            },
+            ({ thread }) => session.switchThread(turn, thread.id, `Forked into thread ${thread.id}.`, true)
           )
           void session.refreshControlsAfterSwitch()
           return { running: true }
@@ -1274,7 +1430,24 @@ export class CodexSession {
         session.options.signal.throwIfAborted()
         if (session.id !== threadId || last.status === 'inProgress')
           throw new Error('Cannot undo an active or changed thread')
-        await session.client.request('thread/revert', { threadId, beforeTurnId: last.id })
+        session.pendingLocalRevertAck = undefined
+        const localRevert = { threadId, beforeTurnId: last.id, notificationSeen: false }
+        session.pendingLocalRevert = localRevert
+        try {
+          await session.client.request('thread/revert', { threadId, beforeTurnId: last.id }, () => {
+            if (session.pendingLocalRevert === localRevert) session.pendingLocalRevert = undefined
+            if (!localRevert.notificationSeen) {
+              session.pendingLocalRevertAck = { threadId, beforeTurnId: last.id }
+            }
+            session.host.emit({ type: 'thread-reverted', threadId, beforeTurnId: last.id })
+          })
+        } catch (error) {
+          if (session.pendingLocalRevert === localRevert) session.pendingLocalRevert = undefined
+          if (localRevert.notificationSeen) {
+            session.host.emit({ type: 'thread-reverted', threadId })
+          }
+          throw error
+        }
         turn.controller.signal.throwIfAborted()
         return 'Reverted the last turn.'
       }
@@ -1303,13 +1476,14 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, submitAsMessage }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, requiresIdle, submitAsMessage }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
         ...(subcommands && { subcommands: [...subcommands] }),
         ...(goalStatus && { goalStatus }),
+        ...(requiresIdle && { requiresIdle }),
         ...(submitAsMessage && { submitAsMessage }),
         builtin: true
       }))
@@ -1345,8 +1519,12 @@ export class CodexSession {
       steer.settle(endedSteer(turn, inputId))
     }
     if (turn.id) {
-      // An interrupt can finish the turn and close stdio before cancelled approvals reach the server.
-      if (this.options.signal.aborted) await this.client.flushServerReplies()
+      /**
+       * @quirk codex-approval-cancel-before-interrupt: Flush pending approval cancellation replies to stdio before turn/interrupt
+       * @why Codex App Server can finish an interrupted turn and trigger process exit before async server-request cancellation replies are written
+       * @revisit When Codex App Server drains outstanding server-request responses before acknowledging turn/interrupt
+       */
+      if (this.options.signal.aborted) await this.client.flushServerReplies(this.shared ? this.id : undefined)
       if (this.turn === turn) await this.client.request('turn/interrupt', { threadId: this.id, turnId: turn.id })
     }
   }
@@ -1362,10 +1540,20 @@ function endedSteer(turn: ActiveTurn, inputId: InputId): SubmitResult {
     : rejectedSteer(inputId, 'turn-ended', 'The original Codex turn ended')
 }
 
+export const codexRuntimeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['http', 'stdio'],
+  resumeSemantics: { mcpServersMode: 'replace' }
+}
+
 export const listCodexBuiltinCommands = CodexSession.listBuiltinCommands
 export type { CodexCommand } from './commands'
 
-export { CodexRestoreError, describeCodexModel, type CodexThreadRestore } from './configuration'
+export {
+  CodexThreadReloadRequired,
+  CodexRestoreError,
+  describeCodexModel,
+  type CodexThreadRestore
+} from './configuration'
 
 function toNativeInput(part: Content): CodexRequestParams['turn/start']['input'][number] {
   return part.type === 'image'

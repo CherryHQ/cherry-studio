@@ -69,6 +69,8 @@ setters.
 
 ## Update Strategies
 
+Sensitive preferences always wait for Main to commit. Main decrypts saved fields for runtime use and returns masked values for renderer reads, write responses and broadcasts. Keep new input in the editor until the write succeeds. Never put it in the shared renderer cache.
+
 Renderer writes are optimistic by default:
 
 1. Update the local cache and notify React.

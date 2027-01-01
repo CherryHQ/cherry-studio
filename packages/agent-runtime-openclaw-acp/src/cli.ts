@@ -11,5 +11,7 @@ export const openClawCli = {
   executable: 'openclaw',
   args: ['acp'],
   npmPackage: 'openclaw',
+  supportsSessionMcp: false,
+  skillMount: { mode: 'none' },
   helpUrl: 'https://docs.openclaw.ai/cli/acp'
 } as const satisfies AcpCliPreset

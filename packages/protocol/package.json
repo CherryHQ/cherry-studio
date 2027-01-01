@@ -14,9 +14,25 @@
       "types": "./src/domain/entity.ts",
       "default": "./src/domain/entity.ts"
     },
+    "./domain/mcp": {
+      "types": "./src/domain/mcp.ts",
+      "default": "./src/domain/mcp.ts"
+    },
+    "./plugin/event": {
+      "types": "./src/plugin/event.ts",
+      "default": "./src/plugin/event.ts"
+    },
+    "./plugin/surfaces": {
+      "types": "./src/plugin/surfaces.ts",
+      "default": "./src/plugin/surfaces.ts"
+    },
     "./ui/diff": {
       "types": "./src/ui/diff.ts",
       "default": "./src/ui/diff.ts"
+    },
+    "./domain/version-control": {
+      "types": "./src/domain/versionControl.ts",
+      "default": "./src/domain/versionControl.ts"
     },
     "./ui/right-panel": {
       "types": "./src/ui/rightPanel.ts",
@@ -33,11 +49,12 @@
   },
   "scripts": {
     "test": "pnpm --workspace-root test:protocol",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/protocol/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/protocol/tsconfig.json"
   },
   "devDependencies": {
-    "@typescript/native": "npm:typescript@7.1.1-rc",
-    "typescript": "7.1.1-rc",
+    "@modelcontextprotocol/core": "2.6.0",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   }
 }
