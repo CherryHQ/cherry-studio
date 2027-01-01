@@ -19,6 +19,7 @@ import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueServ
 import { InterpretationCaptionWindowService } from '@main/ai/interpretation/InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
+import { InterpretationSpeechDetectionService } from '@main/ai/interpretation/microphone/InterpretationSpeechDetectionService'
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
 import { EmbeddingInferenceService } from '@main/ai/localModel'
@@ -254,6 +255,7 @@ export const services = {
   InterpretationSessionService,
   InterpretationCaptionWindowService,
   InterpretationMicrophoneService,
+  InterpretationSpeechDetectionService,
   ClaudeCodeWarmQueryManager,
   ClaudeCodeSessionStateService,
   AiStreamManager,
