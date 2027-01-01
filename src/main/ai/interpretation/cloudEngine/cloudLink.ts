@@ -1,3 +1,4 @@
+import type { InterpretationDirection } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
 /** Why a service does not work for us. Only the first two can pass without somebody doing something. */
@@ -66,7 +67,26 @@ export interface CloudLink {
  * Resolves when the service is ready for sound, and rejects with a `CloudLinkError`. An open link has to notice
  * within seconds when the service no longer answers.
  */
-export type OpenLink = (target: string, listener: LinkListener, signal: AbortSignal) => Promise<CloudLink>
+export type OpenLink = (
+  directions: readonly InterpretationDirection[],
+  listener: LinkListener,
+  signal: AbortSignal
+) => Promise<CloudLink>
+
+export interface CloudService {
+  /**
+   * Whether a link also translates. It then serves a single direction. Otherwise one link hears everybody, and its
+   * utterances have `words`.
+   */
+  readonly translates: boolean
+  readonly open: OpenLink
+}
+
+export const textOf = (words: readonly UtteranceWord[]): string =>
+  words
+    .map(({ text }) => text)
+    .join('')
+    .trim()
 
 export const isDone = ({ originalState, translationState }: Utterance): boolean =>
   originalState !== 'open' && translationState !== 'open'

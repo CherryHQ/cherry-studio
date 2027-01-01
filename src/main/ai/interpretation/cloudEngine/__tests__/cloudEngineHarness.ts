@@ -56,8 +56,11 @@ export class LiveSession {
           if (event.type === 'segment' && !this.transcript.apply(event.segment)) this.dropped++
         }
       },
-      (target, listener, signal) =>
-        openQwenLink({ url: `${service.url}/api-ws/v1/realtime?model=test`, key }, target, listener, signal)
+      {
+        translates: true,
+        open: ([{ target }], ...rest) =>
+          openQwenLink({ url: `${service.url}/api-ws/v1/realtime?model=test`, key }, target, ...rest)
+      }
     )
   }
 

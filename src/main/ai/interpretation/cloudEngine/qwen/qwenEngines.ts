@@ -87,7 +87,10 @@ async function start(providerId: string, request: InterpretationEngineRequest): 
   if (!key) throw new InterpretationRuntimeError('key_required')
   // Read once: the session keeps its address and key, whatever happens to the settings.
   const service: QwenService = { url: `wss://${host}/api-ws/v1/realtime?model=${MODEL}`, key }
-  const run = new CloudEngineRun(request, (target, listener, signal) => openQwenLink(service, target, listener, signal))
+  const run = new CloudEngineRun(request, {
+    translates: true,
+    open: ([{ target }], ...rest) => openQwenLink(service, target, ...rest)
+  })
   try {
     await run.start()
     return run

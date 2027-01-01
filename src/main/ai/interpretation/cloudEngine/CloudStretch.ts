@@ -3,7 +3,7 @@ import type { SpeechPcmChunk } from '@shared/ai/voice'
 
 import type { InterpretationEngineEvent } from '../engineTypes'
 import { CloudLane } from './CloudLane'
-import type { LinkFailure, OpenLink } from './cloudLink'
+import type { CloudService, LinkFailure } from './cloudLink'
 import { span, type TimeRange } from './heldSound'
 import { SegmentWriter } from './SegmentWriter'
 import { UtteranceRouter } from './UtteranceRouter'
@@ -14,7 +14,7 @@ export interface StretchOptions {
   /** Keeps IDs apart from those of other stretches. */
   readonly name: string
   readonly directions: readonly InterpretationDirection[]
-  readonly openLink: OpenLink
+  readonly service: CloudService
   readonly emit: (event: InterpretationEngineEvent) => void
   readonly onConnected: (connected: boolean) => void
   readonly onFailed: (failure: LinkFailure) => void
@@ -29,7 +29,7 @@ export class CloudStretch {
   private lost: Lost[] = []
 
   constructor(private readonly options: StretchOptions) {
-    const { name, directions, openLink, signal, onConnected, onFailed } = options
+    const { name, directions, service, signal, onConnected, onFailed } = options
     const segments = new SegmentWriter(options.emit)
     this.router = new UtteranceRouter(
       directions,
@@ -37,11 +37,11 @@ export class CloudStretch {
       (lane, utterance) => segments.write(utterance, directions[lane])
     )
     this.lanes = directions.map(
-      ({ target }, lane) =>
+      (direction, lane) =>
         new CloudLane(
           `${name}.${lane}`,
-          target,
-          openLink,
+          [direction],
+          service,
           {
             utterance: (utterance) => this.router.receive(lane, utterance),
             progress: () => this.router.rescue(),

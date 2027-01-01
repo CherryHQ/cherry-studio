@@ -1,4 +1,4 @@
-import type { Utterance, UtteranceWord } from '../cloudLink'
+import { textOf, type Utterance, type UtteranceWord } from '../cloudLink'
 import type { QwenAsrSentence, QwenAsrWord } from './qwenAsrEvents'
 import { fromQwenLanguage } from './qwenAsrLanguages'
 
@@ -25,10 +25,7 @@ export class QwenAsrTranscript {
       startMs,
       ...(isEnd && { endMs: endMs ?? words.at(-1)?.endMs ?? startMs }),
       language: isEnd ? fromQwenLanguage(language) : undefined,
-      original: words
-        .map(({ text }) => text)
-        .join('')
-        .trim(),
+      original: textOf(words),
       originalState: isEnd ? 'complete' : 'open',
       words,
       translation: '',

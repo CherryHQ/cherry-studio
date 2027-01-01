@@ -2,7 +2,7 @@ import type { InterpretationDirection } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
 import type { InterpretationEngineRequest, InterpretationEngineRun } from '../engineTypes'
-import type { OpenLink } from './cloudLink'
+import type { CloudService } from './cloudLink'
 import { CloudStretch } from './CloudStretch'
 
 /** How long a service may take to complete what was said before a pause or a change of direction. */
@@ -24,7 +24,7 @@ export class CloudEngineRun implements InterpretationEngineRun {
 
   constructor(
     private readonly request: InterpretationEngineRequest,
-    private readonly openLink: OpenLink
+    private readonly service: CloudService
   ) {
     this.directions = request.directions
   }
@@ -73,7 +73,7 @@ export class CloudEngineRun implements InterpretationEngineRun {
     const stretch: CloudStretch = new CloudStretch({
       name: `${++this.stretches}`,
       directions: this.directions,
-      openLink: this.openLink,
+      service: this.service,
       emit,
       onConnected: (connected) => {
         if (this.current !== stretch || this.connected === connected) return
