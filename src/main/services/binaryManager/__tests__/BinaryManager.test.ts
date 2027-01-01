@@ -4879,18 +4879,20 @@ describe('BinaryManager', () => {
       const service = new BinaryManager()
 
       await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
-      const failed = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states').fd
+      const operations = () => MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')
       // The preflight failure keeps the stage and timing a renderer shows while it runs.
-      expect(failed).toMatchObject({
-        status: 'failed',
-        action: 'install',
-        error: 'Binary backend not available',
-        stage: 'verifying',
-        startedAt: expect.any(Number),
-        elapsedMs: expect.any(Number)
+      expect(operations()).toMatchObject({
+        fd: {
+          status: 'failed',
+          action: 'install',
+          error: 'Binary backend not available',
+          stage: 'verifying',
+          startedAt: expect.any(Number),
+          elapsedMs: expect.any(Number)
+        }
       })
       // Nothing was installed, so the diagnostic must not claim a current version.
-      expect(failed).not.toHaveProperty('currentVersion')
+      expect(operations()).not.toHaveProperty('fd.currentVersion')
     })
 
     it('does not track state for a request rejected by validation', async () => {
