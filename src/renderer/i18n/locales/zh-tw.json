@@ -2678,6 +2678,7 @@
   "interpretation.caption.notice.gap_microphone_missing": "麥克風中斷過，有 {{seconds}} 秒只有電腦聲音的字幕。",
   "interpretation.caption.notice.gap_not_recognized": "有一段話沒有辨識出來，有 {{seconds}} 秒沒有字幕。",
   "interpretation.caption.notice.gap_not_translated": "有 {{seconds}} 秒的話沒有翻譯。",
+  "interpretation.caption.notice.gap_other": "有 {{seconds}} 秒沒有字幕。",
   "interpretation.caption.notice.gap_system_sound_missing": "電腦聲音中斷過，有 {{seconds}} 秒只有麥克風的字幕。",
   "interpretation.caption.notice.listening": "正在聆聽，有人說話就會出現字幕。",
   "interpretation.caption.notice.no_signal": "沒有聲音，請檢查麥克風是否靜音。",

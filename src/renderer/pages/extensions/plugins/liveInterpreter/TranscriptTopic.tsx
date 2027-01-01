@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Switch } from '@cherrystudio/ui'
-import { type CaptionSession, useCaptionSession } from '@renderer/components/interpretation/captionSession'
+import { type CaptionSession, isToldGap, useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import { chosenTexts } from '@renderer/components/interpretation/transcript'
 import {
@@ -11,7 +11,7 @@ import {
   type TranscriptKeeping,
   useTranscriptKeeping
 } from '@renderer/components/interpretation/useTranscriptKeeping'
-import type { InterpretationSessionState } from '@shared/ai/interpretation'
+import type { InterpretationSessionState, InterpretationTranscriptItem } from '@shared/ai/interpretation'
 
 import { isActive } from './interpreterSetup'
 import { KeptTranscript, KeptTranscripts } from './KeptTranscripts'
@@ -35,9 +35,14 @@ export function TranscriptTopic() {
   // Text that someone has followed here stays when its session ends, although it is in the list then.
   const [followed, setFollowed] = useState<string>()
   if (live && followed !== state.sessionId) setFollowed(state.sessionId)
-  const hasText = session?.segments.some((segment) => chosenTexts(segment).length > 0) ?? false
-  const isKept = items?.some((item) => item.sessionId === state?.sessionId) ?? !failed
-  const showsSession = live || (hasText && (!isKept || followed === state?.sessionId))
+  const hasEntries =
+    session !== undefined &&
+    (session.segments.some((segment) => chosenTexts(segment).length > 0) || session.gaps.some(isToldGap))
+  const isOfSession = (item: InterpretationTranscriptItem) => item.sessionId === state?.sessionId
+  const isKept = !keeping.saveFailed && (items?.some(isOfSession) ?? !failed)
+  const showsSession = live || (hasEntries && (!isKept || followed === state?.sessionId))
+  // What an earlier save has left is not the whole text, which is shown above the list.
+  const listed = showsSession && keeping.saveFailed ? items?.filter((item) => !isOfSession(item)) : items
 
   // What had the focus is gone with the text.
   const focusPage = () => page.current?.focus()
@@ -70,9 +75,9 @@ export function TranscriptTopic() {
           {t('interpretation.settings.transcript.list_failed')}
         </p>
       )}
-      {items && (items.length > 0 || !showsSession) && (
+      {listed && (listed.length > 0 || !showsSession) && (
         <KeptTranscripts
-          items={items}
+          items={listed}
           empty={t('interpretation.settings.transcript.empty')}
           lastOpened={lastOpened}
           onOpen={setOpenId}
