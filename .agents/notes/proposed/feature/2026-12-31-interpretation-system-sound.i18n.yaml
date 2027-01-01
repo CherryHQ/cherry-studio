@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-interpretation-system-sound.md
+2026-12-31-interpretation-system-sound.md: 103f54cff09874b3e243c8113a452a0df71cd0a0
+2026-12-31-interpretation-system-sound.zh.md: 9d5b174a688a64bf07c8dc73469c1bcc6f92aaa3
