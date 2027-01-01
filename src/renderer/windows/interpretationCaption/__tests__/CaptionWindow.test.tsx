@@ -267,6 +267,28 @@ describe('CaptionWindow', () => {
       expect(status()).toBe(text)
     })
 
+    it.each([
+      [3_000, 'The connection was lost. 5 s have no captions.'],
+      [6_500, '']
+    ])('tells about a gap for the same time before and after a reload, without pauses (%i ms)', async (ms, text) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const gap = { fromMs: 1_000, toMs: 6_000, reason: 'connection-lost' as const }
+      const clock = (elapsedMs: number, running = true) => ({ elapsedMs, running })
+      const segments = [segment('a', 1, 'Hi', { final: true })]
+      const { unmount } = await open(snapshot('running', { segments, clock: clock(6_000) }))
+      await send({ type: 'gap', gap })
+      await act(() => vi.advanceTimersByTimeAsync(2_000))
+      await send({ type: 'state', state: stateOf('paused', { reason: 'user' }), clock: clock(8_000, false) })
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      await send({ type: 'state', state: stateOf('running'), clock: clock(8_000) })
+      await act(() => vi.advanceTimersByTimeAsync(ms - 2_000))
+      expect(status()).toBe(text)
+
+      unmount()
+      await open(snapshot('running', { segments, gaps: [gap], clock: clock(6_000 + ms) }))
+      expect(status()).toBe(text)
+    })
+
     it('keeps telling about a gap when a negligible one follows', async () => {
       await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
       await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'connection-lost' } })
@@ -673,18 +695,76 @@ describe('CaptionWindow', () => {
       expect(names.filter((_, index) => (buttons[index] as HTMLButtonElement).disabled)).toEqual(disabled)
     })
 
-    it.each(['starting', 'running', 'paused', 'reconnecting', 'stopping'] as const)(
-      'says where the audio goes while %s',
+    it.each(['starting', 'running', 'switching', 'paused', 'reconnecting', 'stopping'] as const)(
+      'says that the audio stays here while %s',
       async (phase) => {
-        const { unmount } = await open(snapshot(phase, { state: { reason: 'user' } }))
+        await open(snapshot(phase, { state: { reason: 'user' } }))
         expect(toolbar()).toHaveTextContent('Audio stays on this computer')
-        unmount()
-
-        const engine = { id: 'engine', name: 'Engine', kind: 'cloud', service: 'Example Cloud' }
-        await open(snapshot(phase, { state: { reason: 'user', engine } }))
-        expect(toolbar()).toHaveTextContent('Audio is sent to Example Cloud')
+        expect(screen.getAllByText(/audio/i)).toHaveLength(1)
       }
     )
+
+    describe('with a cloud engine', () => {
+      const CLOUD = { id: 'cloud', name: 'Engine', kind: 'cloud', service: 'Example Cloud', providerId: 'example' }
+      const SENT = 'Audio is sent to Example Cloud'
+      const NOT_SENT = 'No audio is being sent'
+      const visible = { selector: '[aria-hidden]' }
+      const read = { selector: '.sr-only' }
+
+      it.each(['starting', 'running', 'switching', 'reconnecting', 'stopping'] as const)(
+        'names who receives the audio for as long as the session is %s',
+        async (phase) => {
+          await openWithTimers(snapshot(phase, { state: { engine: CLOUD } }))
+          expect(screen.getByText(SENT, read)).toBeInTheDocument()
+          expect(toolbar()).not.toHaveTextContent('Example Cloud')
+
+          await act(() => vi.advanceTimersByTimeAsync(600_000))
+          expect(toolbar()).not.toBeInTheDocument()
+          expect(screen.getByText('Example Cloud', visible)).toBeVisible()
+          expect(screen.getByText(SENT, read)).toBeInTheDocument()
+        }
+      )
+
+      it('says that nothing is sent while paused, and names the service again afterwards', async () => {
+        await open(snapshot('running', { state: { engine: CLOUD } }))
+        await send({ type: 'state', state: stateOf('paused', { reason: 'user', engine: CLOUD }), clock: CLOCK })
+        expect(screen.getByText(NOT_SENT, read)).toBeInTheDocument()
+        expect(screen.queryByText(/Example Cloud/)).not.toBeInTheDocument()
+
+        await send({ type: 'state', state: stateOf('running', { engine: CLOUD }), clock: CLOCK })
+        expect(screen.getByText(SENT, read)).toBeInTheDocument()
+        expect(screen.queryByText(NOT_SENT)).not.toBeInTheDocument()
+      })
+
+      it('calls a demo a demo, because it hears no audio', async () => {
+        await open(snapshot('running', { state: { engine: { ...CLOUD, demo: 'conversation' } } }))
+        expect(screen.getByText('Demo engine in the cloud', read)).toBeInTheDocument()
+        expect(screen.queryByText(/Example Cloud/)).not.toBeInTheDocument()
+      })
+
+      it('says nothing about audio once the session has ended', async () => {
+        await open(snapshot('running', { state: { engine: CLOUD } }))
+        await send({ type: 'state', state: stateOf('stopped', { engine: CLOUD }), clock: CLOCK })
+        expect(screen.queryByText(/Example Cloud|No audio/)).not.toBeInTheDocument()
+      })
+
+      it('leads to the settings of its provider when the key is missing', async () => {
+        await open(snapshot('failed', { state: { reason: 'key_required', engine: CLOUD } }))
+        await userEvent.click(screen.getByRole('button', { name: 'Open provider settings' }))
+        expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
+          { path: '/settings/provider?id=example' }
+        ])
+      })
+
+      it.each([
+        ['another reason', { reason: 'connection_lost', engine: CLOUD }],
+        ['an engine without a provider', { reason: 'key_required', engine: { ...CLOUD, providerId: undefined } }]
+      ])('does not offer these settings for %s', async (_name, state) => {
+        await open(snapshot('failed', { state }))
+        expect(screen.getByRole('button', { name: 'Start again' })).toBeVisible()
+        expect(screen.queryByRole('button', { name: 'Open provider settings' })).not.toBeInTheDocument()
+      })
+    })
 
     it('counts the time while the session runs and stops with it', async () => {
       await openWithTimers(snapshot('running', { clock: { elapsedMs: 58_000, running: true } }))

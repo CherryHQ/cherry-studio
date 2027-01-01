@@ -31,7 +31,7 @@ export function InterpreterFirstPage() {
 
   return (
     <div className="space-y-3">
-      <CaptionPreview look={look} pair={session.pair} />
+      <CaptionPreview look={look} pair={session.pair} engine={setup.engine} />
       <div className="grid gap-3 @2xl/settings:grid-cols-[3fr_2fr]">
         <LanguagesPanel setup={setup} session={session} />
         <EnginePanel setup={setup} />
