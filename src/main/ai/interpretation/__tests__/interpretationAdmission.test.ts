@@ -50,7 +50,8 @@ describe('interpretation, dictation and read-aloud exclude each other', () => {
     send.mockReset()
     Object.assign(session.defaultSession, {
       setPermissionCheckHandler: vi.fn(),
-      setPermissionRequestHandler: vi.fn()
+      setPermissionRequestHandler: vi.fn(),
+      setDisplayMediaRequestHandler: vi.fn()
     })
     // Synthesis runs until it is aborted, so read-aloud is always in progress.
     native.speech
