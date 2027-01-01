@@ -46,6 +46,7 @@ export const CaptionLanguagePanel: FC<CaptionLanguagePanelProps> = ({ languages,
         languages={languagesOn(side, supported, pair)}
         value={pair[side]}
         size="sm"
+        busy={busy}
         className="h-8 w-full"
         // The list below the search field shrinks to what the window has room for.
         menuClassName={cn('flex max-h-52 flex-col', STILL)}
