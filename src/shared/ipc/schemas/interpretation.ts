@@ -6,6 +6,7 @@ import type {
   InterpretationCaptureRequest,
   InterpretationEngineInfo,
   InterpretationMicrophoneState,
+  InterpretationMicrophoneTestSound,
   InterpretationModelChoice,
   InterpretationSessionEvent,
   InterpretationSessionState,
@@ -34,6 +35,7 @@ const sessionState = z.custom<InterpretationSessionState>()
 const cssPixels = z.number().finite().nonnegative()
 const capture = z.strictObject({ captureId: z.uuid() })
 const check = z.strictObject({ checkId: z.uuid() })
+const microphoneTest = z.strictObject({ testId: z.uuid() })
 /** 100 milliseconds of mono 16 kHz audio. */
 export const CAPTURE_CHUNK_FRAMES = 1600
 const dragStep = z.enum(['start', 'move', 'end', 'cancel'])
@@ -44,6 +46,9 @@ const screenRect = z.strictObject({
   width: screenPixels.positive(),
   height: screenPixels.positive()
 })
+const captureChunk = z
+  .instanceof(Float32Array)
+  .refine((samples) => samples.length === CAPTURE_CHUNK_FRAMES && samples.every(Number.isFinite))
 
 export const interpretationRequestSchemas = {
   'ai.interpretation.engine.list': defineRoute({
@@ -93,6 +98,17 @@ export const interpretationRequestSchemas = {
   }),
   /** Opens the system's own page for microphone permission. */
   'ai.interpretation.microphone.open_settings': defineRoute({ input: z.void(), output: z.void() }),
+  /**
+   * Lets the calling window open the microphone without a session, to see what would count as speech. Use
+   * `testInterpretationMicrophone()` of the renderer. Rejects while audio is in use.
+   */
+  'ai.interpretation.microphone.begin_test': defineRoute({ input: z.void(), output: microphoneTest }),
+  /** Null when the test is over and the microphone has to be closed. */
+  'ai.interpretation.microphone.write_test': defineRoute({
+    input: microphoneTest.extend({ startFrame: z.number().int().nonnegative(), samples: captureChunk }),
+    output: z.custom<InterpretationMicrophoneTestSound | null>()
+  }),
+  'ai.interpretation.microphone.finish_test': defineRoute({ input: microphoneTest, output: z.void() }),
   'ai.interpretation.system_sound.get_state': defineRoute({
     input: z.void(),
     output: z.custom<InterpretationSystemSoundState>()
@@ -196,9 +212,7 @@ export const interpretationRequestSchemas = {
       startFrame: z.number().int().nonnegative(),
       /** `Date.now()` when its last frame was captured. */
       capturedAt: z.number().int().nonnegative(),
-      samples: z
-        .instanceof(Float32Array)
-        .refine((samples) => samples.length === CAPTURE_CHUNK_FRAMES && samples.every(Number.isFinite))
+      samples: captureChunk
     }),
     output: z.boolean()
   }),

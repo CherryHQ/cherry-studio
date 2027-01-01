@@ -200,6 +200,10 @@ counters moving so lost audio is reported as an `audio-lost` gap.
   without signal.
 - `feature.interpretation.microphone.sensitivity` (`sensitive` by default, `medium`, `noise-resistant`) picks its
   values from `SPEECH_THRESHOLDS`. They only suit the listening state: `noise-resistant` misses sentence starts. A change applies to a running session without opening the device again.
+- To show what would count as speech without a session, call `testInterpretationMicrophone()` of
+  `@renderer/services/interpretation`. `InterpretationMicrophoneTestService` judges the sound with the same gain and the
+  same detector, and answers only the window that captures. It reserves audio, so it is refused during a session or a
+  dictation and the other way round, and it ends when the screen locks or its window closes.
 - Every engine gets continuous audio, silence included. Never hold audio back because nobody seems to speak.
   The local engine ends a sentence wherever frames are missing.
 

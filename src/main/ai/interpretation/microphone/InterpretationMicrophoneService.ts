@@ -35,7 +35,7 @@ import { CutOffSpeech } from './CutOffSpeech'
 import type { ListeningSource, OwnVoice } from './ownVoice'
 import { SourceCapture, type SourceCaptureHost } from './SourceCapture'
 import { SourceMixer } from './SourceMixer'
-import { listeningState, NOISE_LEVEL, type SpeechDetector } from './speechDetector'
+import { listeningState, meterLevel, NOISE_LEVEL, type SpeechDetector } from './speechDetector'
 import { asksForSystemSound, isSystemSoundSupported, openSystemSoundSettings } from './systemSound'
 
 const logger = loggerService.withContext('InterpretationMicrophoneService')
@@ -286,7 +286,7 @@ export class InterpretationMicrophoneService extends BaseService {
     // Silence that was put there says nothing about the microphone, which would otherwise count as dead.
     if (taken.silenced) this.levels.delete(source)
     else this.levels.set(source, taken.level)
-    application.get('IpcApiService').broadcast(LEVEL_EVENTS[source], Math.min(1, taken.level * 4))
+    application.get('IpcApiService').broadcast(LEVEL_EVENTS[source], meterLevel(taken.level))
 
     if (this.sources.length === 1) {
       this.deliver(sessionId, taken.chunk)
@@ -347,7 +347,8 @@ export class InterpretationMicrophoneService extends BaseService {
     }
   }
 
-  private async askForMicrophone(signal: AbortSignal): Promise<void> {
+  /** Makes macOS ask if it has not yet. Throws without permission. */
+  async askForMicrophone(signal?: AbortSignal): Promise<void> {
     let status = getMicrophoneStatus()
     this.updatePermission(status)
     if (status === 'denied' || status === 'restricted') {
@@ -360,7 +361,7 @@ export class InterpretationMicrophoneService extends BaseService {
       } catch {
         granted = false
       }
-      if (signal.aborted) return
+      if (signal?.aborted) return
       status = getMicrophoneStatus()
       if (!granted) {
         this.updatePermission(status === 'unknown' ? 'denied' : status)

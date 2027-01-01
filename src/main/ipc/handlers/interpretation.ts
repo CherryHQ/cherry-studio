@@ -2,6 +2,7 @@ import { application } from '@application'
 import { interpretationIpcError, InterpretationRuntimeError } from '@main/ai/interpretation/InterpretationRuntimeError'
 import type { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import type { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
+import type { InterpretationMicrophoneTestService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneTestService'
 import { listSpokenVoices } from '@main/ai/interpretation/spokenTranslation/spokenVoices'
 import type { InterpretationTranscriptService } from '@main/ai/interpretation/transcripts/InterpretationTranscriptService'
 import { TranscriptReadError } from '@main/ai/interpretation/transcripts/TranscriptReadError'
@@ -38,6 +39,16 @@ async function callTranscripts<T>(operation: (service: InterpretationTranscriptS
   }
 }
 
+async function callMicrophoneTest<T>(
+  operation: (service: InterpretationMicrophoneTestService) => T | Promise<T>
+): Promise<T> {
+  try {
+    return await operation(application.get('InterpretationMicrophoneTestService'))
+  } catch (error) {
+    throw interpretationIpcError(error)
+  }
+}
+
 export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequestSchemas> = {
   'ai.interpretation.engine.list': () => callInterpretation((service) => service.listEngines()),
   'ai.interpretation.engine.list_models': () => callInterpretation((service) => service.listModels()),
@@ -55,6 +66,12 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.transcript.delete_all': () => callTranscripts((service) => service.deleteAll()),
   'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
   'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
+  'ai.interpretation.microphone.begin_test': (_input, { senderId }) =>
+    callMicrophoneTest((service) => service.begin(senderId)),
+  'ai.interpretation.microphone.write_test': (input, { senderId }) =>
+    callMicrophoneTest((service) => service.write(senderId, input)),
+  'ai.interpretation.microphone.finish_test': (input, { senderId }) =>
+    callMicrophoneTest((service) => service.finish(senderId, input)),
   'ai.interpretation.system_sound.get_state': () => callMicrophone((service) => service.getSystemSoundState()),
   'ai.interpretation.system_sound.open_settings': () => callMicrophone((service) => service.openSystemSoundSettings()),
   'ai.interpretation.system_sound.begin_check': (_input, { senderId }) =>

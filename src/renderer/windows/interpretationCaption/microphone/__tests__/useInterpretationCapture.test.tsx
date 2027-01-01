@@ -15,7 +15,7 @@ vi.mock(
   '@renderer/ipc',
   async () => (await import('@renderer/components/interpretation/__tests__/captionFixtures')).captionIpc.module
 )
-vi.mock('../InterpretationCapture', () => ({
+vi.mock('@renderer/services/interpretation', () => ({
   InterpretationCapture: class {
     close = vi.fn(async () => undefined)
     constructor({ captureId, source, deviceId }: InterpretationCaptureRequest) {

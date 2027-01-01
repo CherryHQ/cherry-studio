@@ -19,6 +19,7 @@ import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueServ
 import { InterpretationCaptionWindowService } from '@main/ai/interpretation/InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
+import { InterpretationMicrophoneTestService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneTestService'
 import { InterpretationSpeechDetectionService } from '@main/ai/interpretation/microphone/InterpretationSpeechDetectionService'
 import { InterpretationMinutesService } from '@main/ai/interpretation/minutes/InterpretationMinutesService'
 import { InterpretationSpeakerService } from '@main/ai/interpretation/speakers/InterpretationSpeakerService'
@@ -262,6 +263,7 @@ export const services = {
   InterpretationCaptionWindowService,
   InterpretationMicrophoneService,
   InterpretationSpeechDetectionService,
+  InterpretationMicrophoneTestService,
   InterpretationMinutesService,
   InterpretationTranscriptService,
   SpokenTranslationService,
