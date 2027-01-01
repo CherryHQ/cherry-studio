@@ -250,7 +250,9 @@ function ConversationHandoffSession({
             <Button
               disabled={busy || !draft.trim()}
               onClick={() => {
-                void window.api.file.save('conversation-handoff.md', draft).catch(() => setError(true))
+                void ipcApi
+                  .request('file.save_text', { name: 'conversation-handoff.md', content: draft })
+                  .catch(() => setError(true))
               }}>
               {t('handoff.save')}
             </Button>

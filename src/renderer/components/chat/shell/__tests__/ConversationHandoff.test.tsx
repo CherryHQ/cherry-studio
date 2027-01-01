@@ -27,6 +27,9 @@ beforeEach(() => {
   window.api = { file: { save } } as never
   vi.mocked(ipcApi.request).mockResolvedValue('## Goals\nContinue the task')
 })
+const savedHandoff = () =>
+  vi.mocked(ipcApi.request).mock.calls.some(([command]) => command === 'file.save_text')
+
 describe('ConversationHandoff', () => {
   it('lets the user choose a handoff model when several composer models are selected', async () => {
     const models = [
@@ -138,7 +141,7 @@ describe('ConversationHandoff', () => {
     fireEvent.click(screen.getByText('common.close'))
     expect(screen.queryByRole('status')).toBeNull()
     expect(ipcApi.request).not.toHaveBeenCalled()
-    expect(save).not.toHaveBeenCalled()
+    expect(savedHandoff()).toBe(false)
     expect(onNewTopic).not.toHaveBeenCalled()
   })
   it('keeps the dismissed offer hidden after a remount for the same session', () => {
@@ -160,7 +163,12 @@ describe('ConversationHandoff', () => {
     const editor = await screen.findByRole('textbox')
     fireEvent.change(editor, { target: { value: 'Reviewed text, no secrets' } })
     fireEvent.click(screen.getByText('handoff.save'))
-    expect(save).toHaveBeenCalledWith('conversation-handoff.md', 'Reviewed text, no secrets')
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('file.save_text', {
+        name: 'conversation-handoff.md',
+        content: 'Reviewed text, no secrets'
+      })
+    )
   })
   it('settles a generation interrupted by a dormant tab when Activity reconnects', async () => {
     const pending = Promise.withResolvers<string>()
@@ -208,7 +216,7 @@ describe('ConversationHandoff', () => {
     expect(payload?.handoffDraft?.files).toHaveLength(1)
     expect(payload?.handoffDraft?.files[0]?.blob?.size).toBe(14)
     expect(payload?.handoffDraft?.tokens[0]?.id).toBe(`file:${payload?.handoffDraft?.files[0]?.fileTokenSourceId}`)
-    expect(save).not.toHaveBeenCalled()
+    expect(savedHandoff()).toBe(false)
   })
   it('keeps a handoff from an unlinked topic unlinked in the new-topic payload', async () => {
     const onNewTopic = vi.fn<(payload?: AddNewTopicPayload) => Promise<void>>(async () => undefined)
@@ -238,7 +246,7 @@ describe('ConversationHandoff', () => {
     fireEvent.click(screen.getByText('handoff.create'))
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
     expect(ipcApi.request).toHaveBeenCalledWith('ai.text.abort', expect.anything())
-    expect(save).not.toHaveBeenCalled()
+    expect(savedHandoff()).toBe(false)
   })
   it('aborts the old session request and never shows its late draft in the new session', async () => {
     const late = Promise.withResolvers<string>()
@@ -264,6 +272,6 @@ describe('ConversationHandoff', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('handoff.error')
     fireEvent.click(screen.getByText('handoff.generate'))
     expect(await screen.findByRole('textbox')).toBeVisible()
-    expect(save).not.toHaveBeenCalled()
+    expect(savedHandoff()).toBe(false)
   })
 })
