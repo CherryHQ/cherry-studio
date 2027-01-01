@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-23-cross-device-l1-sync.md
+2026-12-23-cross-device-l1-sync.md: 2615743aa0d82209a59e1a5b4d1406b056abdaac
+2026-12-23-cross-device-l1-sync.zh.md: 756304ad6fa27355d7c2f9d55ddc7cc4025ab99c
