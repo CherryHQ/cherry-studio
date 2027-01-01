@@ -927,7 +927,7 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
                   </>
                 )}
                 {section.fields.map((field, index) => (
-                  <div key={'key' in field ? field.key : index}>
+                  <div key={'key' in field ? `field:${field.key}` : `host:${index}`}>
                     {'key' in field ? (
                       <PluginSchemaFieldRow
                         pluginId={pluginId}

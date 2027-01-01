@@ -242,7 +242,7 @@ control that Cherry draws:
 | `control` | Use it with | Notes |
 | --- | --- | --- |
 | `{ kind: 'slider', min, max, step }` | `type: 'number'` | `step` defaults to 1. The default value must be in range. Saves on release. |
-| `{ kind: 'segmented' }` | `type: 'select'` | For a few short options. |
+| `{ kind: 'segmented' }` | `type: 'select'` | For a few short options. Option values must differ, and the default value must be one of them. |
 | `{ kind: 'settings-link', page }` | A row without `key`, `type` and `defaultValue` | Opens `local-models` or `providers` in Cherry's settings. |
 
 ```ts

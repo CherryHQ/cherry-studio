@@ -554,6 +554,26 @@ describe('host controls on a topic page', () => {
     expect(saves()).toEqual([])
   })
 
+  it('keeps a link apart from a setting whose key is a number', async () => {
+    const errors = vi.spyOn(console, 'error')
+    declaration = () => ({
+      settings: {
+        titleKey: 'Reader',
+        topics: withTopics().settings.topics,
+        schema: [
+          { topic: 'text', labelKey: 'Speech', control: { kind: 'settings-link', page: 'local-models' } },
+          { key: '0', topic: 'text', type: 'boolean', labelKey: 'Zero', defaultValue: false }
+        ]
+      }
+    })
+    await report()
+    openAt(`${page}/text`)
+    expect(await screen.findByRole('button', { name: 'Local Models' })).toBeVisible()
+    expect(screen.getByText('Zero')).toBeVisible()
+    expect(errors.mock.calls.filter(([message]) => String(message).includes('same key'))).toEqual([])
+    errors.mockRestore()
+  })
+
   it('moves an explanation behind an info icon when the plugin asks for it', async () => {
     const user = userEvent.setup()
     const help = 'Headings grow with the text.'
