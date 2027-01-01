@@ -1,12 +1,12 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 
-import { usePreference } from '@data/hooks/usePreference'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from '../hooks/providerSetting/constants'
+import type { ModelWithStatus } from '../types/healthCheck'
 import {
   calculateModelListDerivedState,
   countModelsInGroups,
@@ -14,7 +14,7 @@ import {
   type ModelListCapabilityCounts,
   type ModelListFilter
 } from './modelListDerivedState'
-import { useModelListHealthRun } from './modelListHealthContext'
+import { useDefaultModelIds } from './useDefaultModelIds'
 
 export interface ModelListGroupItem {
   model: Model
@@ -55,6 +55,7 @@ interface UseProviderModelListArgs {
   providerId: string
   /** Parent-owned coordination input for the single effect of disabling list interactions. */
   disabled?: boolean
+  completedModelStatuses?: readonly ModelWithStatus[]
 }
 
 type DisplayedSectionState = {
@@ -86,41 +87,38 @@ const withPrunedModelIds = <T>(entries: Record<string, T>, validIds: Set<string>
   return changed ? next : entries
 }
 
-export function useProviderModelList({ providerId, disabled = false }: UseProviderModelListArgs) {
+export function useProviderModelList({
+  providerId,
+  disabled = false,
+  completedModelStatuses
+}: UseProviderModelListArgs) {
   const {
     models,
     isLoading: isModelsLoading,
     refetch: refetchModels
-  } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
+  } = useModels(
+    { providerId },
+    {
+      swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS
+    }
+  )
   const { deleteModel, deleteModels } = useModelMutations()
-  const [defaultModelId] = usePreference('chat.default_model_id')
-  const [quickAssistantModelId] = usePreference('feature.quick_assistant.model_id')
-  const [translateModelId] = usePreference('feature.translate.model_id')
   const [searchInputText, setSearchInputText] = useState('')
   const searchText = useDeferredValue(searchInputText)
   const [selectedFilter, setSelectedFilter] = useState<ModelListFilter>('all')
   const [editingModel, setEditingModel] = useState<Model | null>(null)
   const [optimisticDeletedByModelId, setOptimisticDeletedByModelId] = useState<Record<string, true>>({})
   const [pendingModelIdMap, setPendingModelIdMap] = useState<Record<string, true>>({})
-  const defaultModelIds = useMemo(
-    () =>
-      new Set(
-        [defaultModelId, quickAssistantModelId, translateModelId].filter(
-          (modelId): modelId is UniqueModelId => modelId != null
-        )
-      ),
-    [defaultModelId, quickAssistantModelId, translateModelId]
-  )
+  const defaultModelIds = useDefaultModelIds()
 
   const optimisticModels = useMemo(
     () => models.filter((model) => !optimisticDeletedByModelId[model.id]),
     [models, optimisticDeletedByModelId]
   )
 
-  const modelStatuses = useModelListHealthRun().completedModelStatuses
   const fullyFailedModelIds = useMemo(
-    () => new Set(modelStatuses.filter(isModelCompletelyFailed).map((status) => status.model.id)),
-    [modelStatuses]
+    () => new Set(completedModelStatuses?.filter(isModelCompletelyFailed).map((status) => status.model.id)),
+    [completedModelStatuses]
   )
 
   const derivedState = useMemo(

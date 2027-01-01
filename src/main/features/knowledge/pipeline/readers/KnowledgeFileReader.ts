@@ -5,7 +5,7 @@ import { PDFReader } from '@vectorstores/readers/pdf'
 
 import { getFileExt } from '@main/utils/legacyFile'
 import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
-import { decodeTextBufferIfText } from '@main/utils/textEncoding'
+import { decodeDeclaredHtml, decodeTextBufferIfText } from '@main/utils/textEncoding'
 import type { KnowledgeItemOf, KnowledgeSourceMetadata } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
@@ -16,7 +16,10 @@ import { AnydocReader } from './files/AnydocReader'
 class LazyTextFileReader extends VectorStoreFileReader<Document> {
   private readerPromise: Promise<VectorStoreFileReader<Document>> | undefined
 
-  constructor(private readonly loadReader: () => Promise<VectorStoreFileReader<Document>>) {
+  constructor(
+    private readonly loadReader: () => Promise<VectorStoreFileReader<Document>>,
+    private readonly extension?: string
+  ) {
     super()
   }
 
@@ -24,7 +27,7 @@ class LazyTextFileReader extends VectorStoreFileReader<Document> {
     const reader = await (this.readerPromise ??= this.loadReader())
     if (!isUtf8(fileContent) || fileContent.includes(0)) {
       const bytes = Buffer.from(fileContent.buffer, fileContent.byteOffset, fileContent.byteLength)
-      const decoded = decodeTextBufferIfText(bytes)
+      const decoded = decodeDeclaredHtml(bytes, this.extension) ?? decodeTextBufferIfText(bytes)
       if (decoded !== null) return reader.loadDataAsContent(Buffer.from(decoded), filename)
     }
     return reader.loadDataAsContent(fileContent, filename)
@@ -76,8 +79,9 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
       return new AnydocReader()
     case '.html':
     case '.htm':
-      return new LazyTextFileReader(async () =>
-        import('@vectorstores/readers/html').then(({ HTMLReader }) => new HTMLReader())
+      return new LazyTextFileReader(
+        async () => import('@vectorstores/readers/html').then(({ HTMLReader }) => new HTMLReader()),
+        extension
       )
     case '.json':
       return new LazyTextFileReader(async () =>

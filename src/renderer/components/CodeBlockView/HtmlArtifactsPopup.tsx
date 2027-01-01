@@ -39,13 +39,15 @@ import CodeViewer from '@renderer/components/CodeViewer'
 import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { FilePngIcon } from '@renderer/components/icons/FileIcons'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
+import { WINDOW_CONTROLS_OVERLAY_WIDTH } from '@renderer/components/WindowControls'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { toast } from '@renderer/services/toast'
 import { extractHtmlTitle, getFileNameFromHtmlTitle } from '@renderer/utils/formats'
 import { captureScrollableIframeAsBlob, captureScrollableIframeAsDataUrl } from '@renderer/utils/image'
-import { isMac } from '@renderer/utils/platform'
+import { isMac, isWin } from '@renderer/utils/platform'
 
+import { HtmlArtifactCopyButton } from './HtmlArtifactCopyButton'
 import HtmlArtifactPreviewSurface, { htmlArtifactPreviewRequiresInteractive } from './HtmlArtifactPreviewSurface'
 
 const logger = loggerService.withContext('HtmlArtifactsPopup')
@@ -128,7 +130,9 @@ interface HtmlArtifactsPopupProps {
   html: string
   onSave?: (html: string) => void
   editable?: boolean
+  initialViewMode?: ViewMode
   canCapturePreview?: boolean
+  restrictCaptureToLocalResources?: boolean
   renderPreview?: (iframeRef: RefObject<HTMLIFrameElement | null>) => ReactNode
   onClose: () => void
 }
@@ -141,13 +145,18 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
   html,
   onSave,
   editable = true,
+  initialViewMode,
   canCapturePreview = true,
   renderPreview,
+  restrictCaptureToLocalResources = true,
   onClose
 }) => {
   const { t } = useTranslation()
   const [fontSize] = usePreference('chat.message.font_size')
-  const [viewMode, setViewMode] = useState<ViewMode>('preview')
+  const [defaultView] = usePreference('chat.code.html_artifact.default_view')
+  const [localViewMode, setViewMode] = useState<ViewMode | null>(initialViewMode ?? null)
+  const viewMode = localViewMode ?? defaultView
+  const [hasRequestedPreview, setHasRequestedPreview] = useState(false)
   const { codeBlockStyle, isCodeThemeDark } = useCodeStyle()
   const [isFullscreen, setIsFullscreen] = useState(true)
   const [saved, setSaved] = useTemporaryValue(false, 2000)
@@ -203,25 +212,31 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
         const fileName = getFileNameFromHtmlTitle(title) || 'html-artifact'
 
         if (to === 'file') {
-          const dataUrl = await captureScrollableIframeAsDataUrl(previewFrameRef)
+          const dataUrl = await captureScrollableIframeAsDataUrl(previewFrameRef, {
+            restrictToLocalResources: restrictCaptureToLocalResources
+          })
           if (dataUrl) {
             await window.api.file.saveImage(fileName, dataUrl)
           }
         }
 
         if (to === 'clipboard') {
-          await captureScrollableIframeAsBlob(previewFrameRef, async (blob) => {
-            if (blob) {
-              await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-              toast.success(t('message.copy.success'))
-            }
-          })
+          await captureScrollableIframeAsBlob(
+            previewFrameRef,
+            async (blob) => {
+              if (blob) {
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+                toast.success(t('message.copy.success'))
+              }
+            },
+            { restrictToLocalResources: restrictCaptureToLocalResources }
+          )
         }
       } catch (error) {
         logger.error('Failed to capture HTML artifact preview', error as Error)
       }
     },
-    [html, t]
+    [html, t, restrictCaptureToLocalResources]
   )
 
   const renderCodePanel = () => (
@@ -297,7 +312,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
       return (
         <>
           {renderCodePanel()}
-          <div className="hidden">{renderPreviewPanel()}</div>
+          {hasRequestedPreview && <div className="hidden">{renderPreviewPanel()}</div>}
         </>
       )
     }
@@ -355,7 +370,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
             style={
               isFullscreen && !isMac
                 ? {
-                    paddingRight: 'calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 0.625rem)'
+                    paddingRight: `calc(${WINDOW_CONTROLS_OVERLAY_WIDTH} + ${isWin ? '0.25rem' : '0.625rem'})`
                   }
                 : undefined
             }
@@ -368,7 +383,10 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
               <SegmentedControl<ViewMode>
                 size="sm"
                 value={viewMode}
-                onValueChange={setViewMode}
+                onValueChange={(mode) => {
+                  if (viewMode !== 'code') setHasRequestedPreview(true)
+                  setViewMode(mode)
+                }}
                 aria-label={t('html_artifacts.view_mode')}
                 options={[
                   {
@@ -405,7 +423,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
             <div
               className="flex flex-1 items-center justify-end gap-2 pr-1"
               onDoubleClick={(event) => event.stopPropagation()}>
-              {effectiveCanCapturePreview && (
+              {effectiveCanCapturePreview && viewMode !== 'code' && (
                 <DropdownMenu open={captureOpen} onOpenChange={setCaptureOpen}>
                   <Tooltip content={t('html_artifacts.capture.label')}>
                     <DropdownMenuTrigger asChild>
@@ -430,6 +448,11 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
+              <HtmlArtifactCopyButton
+                source={source}
+                getSource={() => codeEditorRef.current?.getContent?.() ?? session.stateRef.current?.sliceDoc() ?? html}
+                className="text-muted-foreground [-webkit-app-region:no-drag]"
+              />
               <Button
                 onClick={() => setIsFullscreen(!isFullscreen)}
                 variant="ghost"

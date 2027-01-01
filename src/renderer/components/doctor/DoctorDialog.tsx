@@ -10,9 +10,13 @@ import {
   type DiagnosticUploadPanelHandle
 } from '@renderer/components/feedback/DiagnosticUploadPanel'
 import { useDoctorController } from '@renderer/hooks/doctor'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { captureDiagnosticAiDiagnosis } from '@renderer/services/diagnosticAiSnapshot'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { POPUP_EXIT_MS, type PopupInjectedProps } from '@renderer/services/popup'
+import type { AppErrorContext } from '@shared/types/appError'
+import type { DiagnosticAiDiagnosis } from '@shared/types/diagnosticAi'
 import type { DoctorNavigateTarget, DoctorRunTier } from '@shared/types/doctor'
+import type { DoctorMessageIncident } from '@shared/types/doctorAgent'
 import type { DoctorPanel } from '@shared/utils/doctor'
 
 import { DoctorChecksPanel } from './DoctorChecksPanel'
@@ -32,15 +36,21 @@ const PANEL_TITLE_KEYS = {
 export interface DoctorDialogParams {
   readonly initialPanel: DoctorPanel
   readonly initialDescription?: string
-  readonly chatTopicId?: string
+  readonly incident?: DoctorMessageIncident
   readonly initialRunTier?: DoctorRunTier
+  /** The same fault snapshot the error detail was opened with. Report and export carry it through. */
+  readonly errorContext?: AppErrorContext
+  /** Frozen AI snapshot from the error detail. A contextual report does not replace a missing one with the global analysis. */
+  readonly aiDiagnosis?: DiagnosticAiDiagnosis
   readonly settingsLayout?: boolean
 }
 
 type DoctorDialogProps = DoctorDialogParams & PopupInjectedProps<Record<string, never>>
 
 export function DoctorDialog({
-  chatTopicId,
+  aiDiagnosis,
+  errorContext,
+  incident,
   initialDescription,
   initialPanel,
   initialRunTier,
@@ -53,6 +63,12 @@ export function DoctorDialog({
   const panelHeadingRef = useRef<HTMLDivElement>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const canReturnToChecks = initialPanel === 'checks'
+  // A supplied snapshot wins. Global capture is only for the checks flow, and only when it has no fault.
+  const panelDiagnosis =
+    aiDiagnosis ??
+    (initialPanel === 'checks' && errorContext === undefined
+      ? captureDiagnosticAiDiagnosis({ scope: 'global' })
+      : undefined)
 
   const finishHandoff = useCallback(
     async (action: () => void) => {
@@ -67,7 +83,7 @@ export function DoctorDialog({
   )
 
   const navigate = useCallback(
-    (target: DoctorNavigateTarget) => void finishHandoff(() => openSettingsTab(target)),
+    (target: DoctorNavigateTarget) => void finishHandoff(() => openRoute(target)),
     [finishHandoff]
   )
   const controller = useDoctorController({
@@ -135,7 +151,7 @@ export function DoctorDialog({
           if (controller.isCloseBlocked) event.preventDefault()
         }}>
         <DialogHeader
-          className={cn('flex-row items-start gap-3 px-6 pt-6 pr-12 pb-4', isExportPanel && 'border-b border-border')}>
+          className={cn('flex-row items-start gap-2 pt-5 pr-12 pb-4 pl-5', isExportPanel && 'border-b border-border')}>
           {controller.session.activePanel !== 'checks' && canReturnToChecks ? (
             <Button
               type="button"
@@ -173,7 +189,9 @@ export function DoctorDialog({
         {controller.session.activePanel === 'export' ? (
           <Suspense fallback={<PanelLoading />}>
             <DiagnosticBundlePanel
+              aiDiagnosis={panelDiagnosis}
               appVersion={controller.viewModel.report?.basics.version ?? ''}
+              errorContext={errorContext}
               onBusyChange={setBundleBusy}
               onClose={finishSecondaryPanel}
             />
@@ -183,9 +201,11 @@ export function DoctorDialog({
         {controller.session.activePanel === 'report' ? (
           <DiagnosticUploadPanel
             ref={reportPanelRef}
-            chatTopicId={chatTopicId}
+            aiDiagnosis={panelDiagnosis}
+            incident={incident}
             settingsLayout={settingsLayout}
             description={controller.session.descriptionDraft}
+            errorContext={errorContext}
             onBusyChange={setReportBusy}
             onDescriptionChange={controller.setDescription}
             onClose={finishSecondaryPanel}
@@ -200,7 +220,7 @@ export function DoctorDialog({
 function PanelLoading() {
   const { t } = useTranslation()
   return (
-    <div className="text-muted-foreground flex min-h-0 flex-1 items-center justify-center text-sm" role="status">
+    <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground" role="status">
       {t('common.loading')}
     </div>
   )

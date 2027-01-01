@@ -1,13 +1,14 @@
 import { getToolName, isToolUIPart } from 'ai'
-import { parse as parsePartialJson } from 'partial-json'
 
-import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import { genUiToPlainText, isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-export function isGenUiToolResponse(response: McpToolResponse | NormalToolResponse): boolean {
-  const { tool } = response
-  return isGenUiToolName(tool.name, tool.type === 'mcp' && 'serverId' in tool ? tool.serverId : undefined)
+import { MAX_PARTIAL_JSON_LENGTH } from '../model/textBudget'
+import type { ToolCallView } from '../model/toolCallView'
+
+export function isGenUiToolResponse(view: ToolCallView): boolean {
+  const { wireName, mcp } = view.identity
+  return isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)
 }
 
 /** A `render_ui` part the reply shows inline; a failed call stays with the other tool calls. */
@@ -15,12 +16,22 @@ export function isGenUiResultPart(part: CherryMessagePart): boolean {
   return isToolUIPart(part) && part.state !== 'output-error' && isGenUiToolName(getToolName(part))
 }
 
-/** The tool input as far as it has arrived; the renderer reads it leniently. */
-export function readGenUiInput(response: McpToolResponse | NormalToolResponse): unknown {
-  if (!response.partialArguments) return response.arguments
-  try {
-    return parsePartialJson(response.partialArguments)
-  } catch {
-    return undefined
+/** The tool input, as text while it is still arriving; the renderer reads it leniently. */
+export function genUiSource(view: ToolCallView): unknown {
+  const { execution } = view
+  if (execution.phase === 'streaming-input' && execution.partialInput) {
+    // Past this budget, re-reading the growing text on every delta would stall the stream.
+    return execution.partialInput.length > MAX_PARTIAL_JSON_LENGTH ? undefined : execution.partialInput
   }
+  return view.input
+}
+
+export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessagePart {
+  if (!isToolUIPart(part) || part.state === 'output-error' || !isGenUiToolName(getToolName(part))) return part
+
+  const document = readGenUi(part.input)
+  if (!document) return part
+
+  const text = genUiToPlainText(document)
+  return text ? { type: 'text', text } : part
 }

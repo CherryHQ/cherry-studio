@@ -4,7 +4,7 @@
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
-import { and, eq, or } from 'drizzle-orm'
+import { and, eq, inArray, or } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -14,13 +14,22 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pinTable } from '@data/db/schemas/pin'
+import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { assistantDataService } from '@data/services/AssistantService'
 import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
-import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
+import {
+  encodeReasoningInvocation,
+  resolveReasoningInvocation,
+  resolveSelection
+} from '@main/ai/utils/reasoningSerializers'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { ErrorCode } from '@shared/data/api/errors'
 import { MODELS_DELETE_MAX_IDS, type UpdateModelDto } from '@shared/data/api/schemas/models'
 import {
@@ -28,21 +37,37 @@ import {
   CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
-import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import {
+  createUniqueModelId,
+  type EndpointType,
+  MODEL_CAPABILITY,
+  ModelSchema,
+  type RuntimeReasoning
+} from '@shared/data/types/model'
+import { isVisionModel } from '@shared/utils/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
-const { resolveModelMock } = vi.hoisted(() => ({
+const { resolveModelMock, actualProviderRegistryServiceRef } = vi.hoisted(() => ({
   // Default to no registry match; individual cases supply the preset contract
   // needed to verify stored overrides and resolved model behavior.
   resolveModelMock: vi.fn<
-    (providerContext: ProviderRegistryServiceModule.ReasoningProviderContext, modelId: string) => any
+    (
+      providerContext: ProviderRegistryServiceModule.ReasoningProviderContext,
+      modelId: string,
+      modelEndpointTypes?: EndpointType[]
+    ) => any
   >(() => ({
     presetModel: null,
     registryOverride: null,
     reasoningProfile: { format: 'openai-chat', wire: { disabled: true } }
-  }))
+  })),
+  actualProviderRegistryServiceRef: {
+    current: null as typeof ProviderRegistryServiceModule.providerRegistryService | null
+  }
 }))
 
 const OPENAI_CHAT_REASONING_PROFILE: ProviderRegistryServiceModule.ResolvedReasoningProfile = {
@@ -74,6 +99,7 @@ beforeEach(() => {
 
 vi.mock('@data/services/ProviderRegistryService', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderRegistryServiceModule>()
+  actualProviderRegistryServiceRef.current = actual.providerRegistryService
   return {
     ...actual,
     providerRegistryService: {
@@ -343,7 +369,7 @@ describe('ModelService.update', () => {
     expect(updated.name).toBe('DeepSeek-V4-Flash 原厂直供')
   })
 
-  it('does not freeze the edit drawer empty-pricing echo when the registry has no pricing', async () => {
+  it('preserves explicit zero rates across preset edits until both rates are cleared', async () => {
     await seedExistingModel()
     resolveModelMock.mockReturnValue({
       presetModel: { id: 'gpt-4o', name: 'GPT-4o' },
@@ -351,17 +377,67 @@ describe('ModelService.update', () => {
       reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
     })
 
+    for (const input of [2, null, 0]) {
+      const pricing = {
+        input: { perMillionTokens: input, currency: 'USD' as const },
+        output: { perMillionTokens: 0, currency: 'USD' as const }
+      }
+      modelService.update('openai', 'gpt-4o', { pricing })
+      expect(modelService.getByKey('openai', 'gpt-4o').pricing).toMatchObject(pricing)
+    }
+
     modelService.update('openai', 'gpt-4o', {
       name: 'GPT-4o',
       pricing: {
-        input: { perMillionTokens: 0, currency: 'USD' },
-        output: { perMillionTokens: 0, currency: 'USD' }
+        input: { perMillionTokens: null, currency: 'USD' },
+        output: { perMillionTokens: null, currency: 'USD' }
       }
     })
 
     const [row] = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, 'openai::gpt-4o'))
     expect(row.name).toBeNull()
     expect(row.pricing).toBeNull()
+  })
+
+  it('preserves CNY with unknown rates on an unpriced preset until reset to USD', async () => {
+    await seedExistingModel()
+    resolveModelMock.mockReturnValue({
+      presetModel: { id: 'gpt-4o', name: 'GPT-4o' },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    })
+    const storedPricing = () => dbh.db.select().from(userModelTable).get()!.pricing
+    const pricing = {
+      input: { perMillionTokens: null, currency: 'CNY' },
+      output: { perMillionTokens: null, currency: 'CNY' }
+    } as const
+
+    modelService.update('openai', 'gpt-4o', { pricing })
+    expect(storedPricing()).toEqual(pricing)
+    const expected = { pricing, hasCustomPricing: true }
+    expect(modelService.getByKey('openai', 'gpt-4o')).toMatchObject(expected)
+    expect(modelService.list({ providerId: 'openai' })).toMatchObject([expected])
+
+    modelService.update('openai', 'gpt-4o', { name: 'My GPT-4o' })
+    expect(storedPricing()).toEqual(pricing)
+
+    modelService.update('openai', 'gpt-4o', {
+      pricing: {
+        input: { perMillionTokens: null, currency: 'USD' },
+        output: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+    expect(storedPricing()).toBeNull()
+    const reset = modelService.getByKey('openai', 'gpt-4o')
+    expect(reset.pricing).toBeUndefined()
+    expect(reset.hasCustomPricing).toBe(false)
+
+    const zeroPricing = {
+      input: { perMillionTokens: 0, currency: 'USD' },
+      output: { perMillionTokens: 0, currency: 'USD' }
+    } as const
+    modelService.update('openai', 'gpt-4o', { pricing: zeroPricing })
+    expect(storedPricing()).toEqual(zeroPricing)
   })
 
   it('does not freeze registry pricing when the edit drawer adds the default currency', async () => {
@@ -665,6 +741,93 @@ describe('ModelService.create', () => {
       expect(model.reasoning?.controls).toEqual(controls)
       expect(model.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
     }
+  })
+
+  it('persists providerReasoning controls without turning catalog defaultEffort into a user override (#24476)', () => {
+    const registryData = {
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+    dbh.db.insert(userProviderTable).values(providerRow('openrouter', 'OpenRouter')).run()
+
+    const controls: NonNullable<RuntimeReasoning['controls']> = [
+      { kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }
+    ]
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'openrouter',
+          modelId: 'stealth/crouton-alpha',
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          providerReasoning: { controls: [...controls] }
+        },
+        registryData
+      }
+    ])
+
+    const stored = dbh.db.select().from(userModelTable).where(eq(userModelTable.id, created.id)).get()!
+    expect(stored.presetModelId).toBeNull()
+    expect(stored.reasoning?.controls).toEqual(controls)
+    expect(stored.reasoning?.defaultEffort).toBeUndefined()
+    expect(created.userDefaultReasoningEffort).toBeUndefined()
+    expect(created.reasoning?.selectableEfforts).toEqual(['max', 'xhigh', 'high', 'medium', 'low', 'minimal'])
+    expect(created.reasoning?.defaultEffort).toBe('max')
+    expect(resolveSelection('default', created)).toBe('default')
+
+    // Saving and clearing a user override round-trips without losing the stored provider controls.
+    const updated = modelService.update('openrouter', 'stealth/crouton-alpha', { reasoning: { defaultEffort: 'low' } })
+    expect(updated.userDefaultReasoningEffort).toBe('low')
+    expect(updated.reasoning?.controls).toEqual(controls)
+    expect(resolveSelection('default', updated)).toBe('low')
+
+    const cleared = modelService.update('openrouter', 'stealth/crouton-alpha', { reasoning: { defaultEffort: null } })
+    expect(cleared.userDefaultReasoningEffort).toBeUndefined()
+    expect(cleared.reasoning?.controls).toEqual(controls)
+    expect(cleared.reasoning?.defaultEffort).toBe('max')
+    expect(resolveSelection('default', cleared)).toBe('default')
+  })
+
+  it('leaves the descriptor to the catalog when the registry authors the model', () => {
+    const registryReasoning: RuntimeReasoning = {
+      controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+      selectableEfforts: ['low', 'medium', 'high']
+    }
+    const registryData = {
+      providerModel: {
+        id: createUniqueModelId('openrouter', 'acme/thinker'),
+        providerId: 'openrouter',
+        apiModelId: 'acme/thinker',
+        name: 'Acme Thinker',
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false,
+        reasoning: registryReasoning
+      },
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+    dbh.db.insert(userProviderTable).values(providerRow('openrouter', 'OpenRouter')).run()
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'openrouter',
+          modelId: 'acme/thinker',
+          providerReasoning: { controls: [{ kind: 'effort', values: ['high', 'max'] }] }
+        },
+        registryData
+      }
+    ])
+
+    const stored = dbh.db.select().from(userModelTable).where(eq(userModelTable.id, created.id)).get()!
+    expect(stored.reasoning).toBeNull()
+    expect(created.reasoning?.controls).toEqual(registryReasoning.controls)
   })
 
   it('null DTO fields do not clobber preset during merge', async () => {
@@ -1016,7 +1179,36 @@ describe('ModelService.delete', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('ModelService.list', () => {
+  it('does not expose storage-only input provenance in the runtime schema', () => {
+    expect(ModelSchema.shape).not.toHaveProperty('inputModalitiesExplicit')
+  })
+
   const dbh = setupTestDatabase()
+
+  it.each([
+    ['openrouter', null, 'typesafe/jev-1.13'],
+    ['renamed', 'openrouter', '~TypeSafe/JEV-Latest']
+  ] as const)('projects Decisions rows on %s without changing storage', (providerId, presetProviderId, modelId) => {
+    dbh.db
+      .insert(userProviderTable)
+      .values({ ...providerRow(providerId, providerId), presetProviderId })
+      .run()
+    const legacy = modelRow(providerId, modelId)
+    const router = modelRow(providerId, 'typesafe/jev-router')
+    const disabled = modelRow(providerId, 'custom', { isEnabled: false })
+    dbh.db.insert(userModelTable).values([legacy, router, disabled]).run()
+    const stored = () => dbh.db.select().from(userModelTable).all()
+    const before = stored()
+    const expected = { id: legacy.id, isEnabled: false, supportsChat: false }
+    expect(modelService.getByKey(providerId, modelId)).toMatchObject(expected)
+    expect(modelService.list({ providerId })).toContainEqual(expect.objectContaining(expected))
+    expect(modelService.list({ providerId, enabled: true }).map((m) => m.id)).toEqual([router.id])
+    const inactive = modelService.list({ providerId, enabled: false })
+    expect(inactive.map((m) => m.id).sort()).toEqual([legacy.id, disabled.id].sort())
+    expect(inactive.find((m) => m.id === disabled.id)?.supportsChat).toBeUndefined()
+    expect(stored()).toEqual(before)
+    expect(stored().find((row) => row.id === legacy.id)?.isEnabled).toBe(true)
+  })
 
   async function seedMultipleModels() {
     const [openaiOrderKey, anthropicOrderKey] = generateOrderKeySequence(2)
@@ -1411,6 +1603,45 @@ describe('ModelService.list — registry enrichment', () => {
     expect(storedAfterRegistryUpdate).toEqual(storedBeforeRegistryUpdate)
   })
 
+  it.each([MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.AUDIO_RECOGNITION, MODEL_CAPABILITY.VIDEO_RECOGNITION])(
+    'retains a migrated custom %s choice during registry enrichment without exposing provenance',
+    async (capability) => {
+      await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+      await dbh.db.insert(userModelTable).values(
+        modelRow('openai', 'legacy-recognition', {
+          capabilities: [capability],
+          inputModalities: null,
+          inputModalitiesExplicit: false
+        })
+      )
+      resolveModelMock.mockReturnValue({
+        presetModel: {
+          id: 'legacy-recognition',
+          name: 'Legacy Recognition',
+          inputModalities: ['text', 'image', 'audio', 'video']
+        },
+        registryOverride: null,
+        reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+      })
+      const storedBefore = dbh.db.select().from(userModelTable).get()
+      const model = modelService.getByKey('openai', 'legacy-recognition')
+      expect(model?.capabilities).toContain(capability)
+      expect(model?.inputModalities).toBeUndefined()
+      expect(model).not.toHaveProperty('inputModalitiesExplicit')
+      expect(dbh.db.select().from(userModelTable).get()).toEqual(storedBefore)
+
+      modelService.update('openai', 'legacy-recognition', { capabilities: [capability, MODEL_CAPABILITY.REASONING] })
+      const updated = modelService.getByKey('openai', 'legacy-recognition')
+      expect(updated?.capabilities).toContain(capability)
+      expect(updated?.inputModalities).toBeUndefined()
+      expect(updated).not.toHaveProperty('inputModalitiesExplicit')
+      expect(dbh.db.select().from(userModelTable).get()).toMatchObject({
+        inputModalities: null,
+        inputModalitiesExplicit: false
+      })
+    }
+  )
+
   it('hydrates legacy implicit empty input modalities without mutating the stored row', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db.insert(userModelTable).values(
@@ -1531,6 +1762,7 @@ describe('ModelService.list — registry enrichment', () => {
 
     const [model] = modelService.list({ providerId: 'openai' })
 
+    expect(model).not.toHaveProperty('inputModalitiesExplicit')
     expect(model).toMatchObject({
       id: 'openai::gpt-4o',
       providerId: 'openai',
@@ -2304,7 +2536,7 @@ describe('ModelService — deleting a model an agent runs on', () => {
     ['delete', () => modelService.delete('openai', 'gpt-4o')],
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
-  ])('%s clears local session Cherry models and notifies affected sessions', async (_, deleteModel) => {
+  ])('%s clears Local Agent defaults and session overrides for the removed model', async (_, deleteModel) => {
     const otherModelId = createUniqueModelId('openai', 'gpt-5')
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db
@@ -2316,6 +2548,12 @@ describe('ModelService — deleting a model an agent runs on', () => {
     await dbh.db
       .insert(agentTable)
       .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    agentProviderService.setBindingTx(dbh.db, 'agent-local', {
+      presetId: 'codex',
+      enabled: true,
+      sourceModelViaGateway: true,
+      sourceModelId: modelId
+    })
     await dbh.db.insert(agentWorkspaceTable).values({ id: 'ws-local', name: 'WS', path: '/ws-local', orderKey: 'a0' })
     await dbh.db.insert(agentSessionTable).values([
       {
@@ -2350,6 +2588,11 @@ describe('ModelService — deleting a model an agent runs on', () => {
 
     deleteModel()
 
+    expect(agentProviderService.getProjection('agent-local')).toMatchObject({
+      enabled: true,
+      sourceModelViaGateway: undefined,
+      sourceModelId: undefined
+    })
     const sessions = await dbh.db.select().from(agentSessionTable)
     const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
     expect(byId.get('session-cherry-target')).toBeNull()
@@ -2381,6 +2624,286 @@ describe('ModelService — deleting a model an agent runs on', () => {
       { endpoint: '/agents', kind: 'projection' },
       { endpoint: '/agents/:agentId' }
     ])
+  })
+})
+
+describe('ModelService — deleting the saved compression model', () => {
+  const dbh = setupTestDatabase()
+  const modelId = createUniqueModelId('openai', 'gpt-4o')
+  const compressModelPrefKey = 'chat.context_settings.compress.model_id'
+
+  it.each([
+    ['delete', () => modelService.delete('openai', 'gpt-4o')],
+    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
+    ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
+  ])(
+    '%s clears chat.context_settings.compress.model_id and matching assistant compression overrides',
+    async (_, deleteModel) => {
+      await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+      await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
+      await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: modelId })
+      const assistant = assistantDataService.create({
+        name: 'Editor',
+        settings: {
+          ...DEFAULT_ASSISTANT_SETTINGS,
+          contextSettings: { compress: { enabled: true, modelId, thresholdPercent: 65 } }
+        }
+      })
+
+      deleteModel()
+
+      expect(assistantDataService.getById(assistant.id).settings.contextSettings?.compress).toEqual({
+        enabled: true,
+        modelId: null,
+        thresholdPercent: 65
+      })
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+        { endpoint: '/assistants', kind: 'projection', entityIds: [assistant.id] },
+        { endpoint: '/assistants/:id', entityIds: [assistant.id] }
+      ])
+      const row = dbh.db
+        .select({ value: preferenceTable.value })
+        .from(preferenceTable)
+        .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+        .get()
+      expect(row?.value).toBeNull()
+    }
+  )
+
+  it('leaves chat.context_settings.compress.model_id untouched when deleting a different model', async () => {
+    const otherModelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
+        modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
+      ])
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: otherModelId })
+
+    modelService.delete('openai', 'gpt-4o')
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(row?.value).toBe(otherModelId)
+  })
+
+  it('preserves trailing whitespace identity when comparing compression model ids', async () => {
+    const paddedModelId = createUniqueModelId('openai', 'gpt-4o ')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
+        modelRow('openai', 'gpt-4o ', { id: paddedModelId, name: 'GPT-4o padded' })
+      ])
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: paddedModelId })
+
+    modelService.delete('openai', 'gpt-4o')
+
+    const afterUnpaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(afterUnpaddedDelete?.value).toBe(paddedModelId)
+
+    modelService.delete('openai', 'gpt-4o ')
+
+    const afterPaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(afterPaddedDelete?.value).toBeNull()
+  })
+})
+
+describe('ModelService — deleting the default painting model', () => {
+  const dbh = setupTestDatabase()
+  const paintingModelId = createUniqueModelId('dashscope', 'qwen-image-3.0-pro')
+  const paintingModelPrefKey = 'feature.paintings.default_model_id'
+  const compressModelPrefKey = 'chat.context_settings.compress.model_id'
+
+  it.each([
+    ['delete', () => modelService.delete('dashscope', 'qwen-image-3.0-pro')],
+    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'dashscope', modelId: 'qwen-image-3.0-pro' }])],
+    [
+      'reconcileForProvider',
+      () => modelService.reconcileForProvider('dashscope', { toAdd: [], toRemove: [paintingModelId] })
+    ]
+  ])('%s clears feature.paintings.default_model_id and syncs PreferenceService', async (_, deleteModel) => {
+    await dbh.db.insert(userProviderTable).values(providerRow('dashscope', 'DashScope'))
+    await dbh.db
+      .insert(userModelTable)
+      .values(modelRow('dashscope', 'qwen-image-3.0-pro', { id: paintingModelId, presetModelId: 'qwen-image-3.0-pro' }))
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: paintingModelPrefKey, value: paintingModelId })
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+
+    deleteModel()
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, paintingModelPrefKey)))
+      .get()
+    expect(row?.value).toBeNull()
+    expect(syncCommittedValue).toHaveBeenCalledTimes(1)
+    expect(syncCommittedValue).toHaveBeenCalledWith(paintingModelPrefKey, null)
+  })
+
+  it('leaves feature.paintings.default_model_id untouched when deleting a different model', async () => {
+    const otherModelId = createUniqueModelId('dashscope', 'wanx-v1')
+    await dbh.db.insert(userProviderTable).values(providerRow('dashscope', 'DashScope'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('dashscope', 'qwen-image-3.0-pro', { id: paintingModelId, presetModelId: 'qwen-image-3.0-pro' }),
+        modelRow('dashscope', 'wanx-v1', { id: otherModelId, name: 'Wanx v1' })
+      ])
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: paintingModelPrefKey, value: otherModelId })
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+
+    modelService.delete('dashscope', 'qwen-image-3.0-pro')
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, paintingModelPrefKey)))
+      .get()
+    expect(row?.value).toBe(otherModelId)
+    expect(syncCommittedValue).not.toHaveBeenCalled()
+  })
+
+  it('preserves trailing whitespace identity when comparing painting model ids', async () => {
+    const paddedModelId = createUniqueModelId('dashscope', 'qwen-image-3.0-pro ')
+    await dbh.db.insert(userProviderTable).values(providerRow('dashscope', 'DashScope'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('dashscope', 'qwen-image-3.0-pro', { id: paintingModelId, presetModelId: 'qwen-image-3.0-pro' }),
+        modelRow('dashscope', 'qwen-image-3.0-pro ', { id: paddedModelId, name: 'Qwen Image padded' })
+      ])
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: paintingModelPrefKey, value: paddedModelId })
+
+    modelService.delete('dashscope', 'qwen-image-3.0-pro')
+
+    const afterUnpaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, paintingModelPrefKey)))
+      .get()
+    expect(afterUnpaddedDelete?.value).toBe(paddedModelId)
+
+    modelService.delete('dashscope', 'qwen-image-3.0-pro ')
+
+    const afterPaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, paintingModelPrefKey)))
+      .get()
+    expect(afterPaddedDelete?.value).toBeNull()
+  })
+
+  it('clears both compression and painting preferences in one bulkDelete', async () => {
+    const compressModelId = createUniqueModelId('dashscope', 'qwen-max')
+    await dbh.db.insert(userProviderTable).values(providerRow('dashscope', 'DashScope'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('dashscope', 'qwen-image-3.0-pro', { id: paintingModelId, presetModelId: 'qwen-image-3.0-pro' }),
+        modelRow('dashscope', 'qwen-max', { id: compressModelId, presetModelId: 'qwen-max' })
+      ])
+    await dbh.db.insert(preferenceTable).values([
+      { scope: 'default', key: paintingModelPrefKey, value: paintingModelId },
+      { scope: 'default', key: compressModelPrefKey, value: compressModelId }
+    ])
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+
+    modelService.bulkDelete([
+      { providerId: 'dashscope', modelId: 'qwen-image-3.0-pro' },
+      { providerId: 'dashscope', modelId: 'qwen-max' }
+    ])
+
+    const rows = dbh.db
+      .select({ key: preferenceTable.key, value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(
+        and(
+          eq(preferenceTable.scope, 'default'),
+          inArray(preferenceTable.key, [paintingModelPrefKey, compressModelPrefKey])
+        )
+      )
+      .all()
+    expect(Object.fromEntries(rows.map((r) => [r.key, r.value]))).toEqual({
+      [paintingModelPrefKey]: null,
+      [compressModelPrefKey]: null
+    })
+    expect(syncCommittedValue).toHaveBeenCalledTimes(2)
+    expect(syncCommittedValue).toHaveBeenCalledWith(paintingModelPrefKey, null)
+    expect(syncCommittedValue).toHaveBeenCalledWith(compressModelPrefKey, null)
+  })
+
+  it('rolls back feature.paintings.default_model_id when a later bulkDelete chunk fails after preference cleanup', async () => {
+    const embeddingModelId = createUniqueModelId('dashscope', 'text-embedding-v3')
+    await dbh.db.insert(userProviderTable).values(providerRow('dashscope', 'DashScope'))
+    const fillerModels = Array.from({ length: 499 }, (_, index) => `filler-model-${index}`)
+    const allRows = [
+      modelRow('dashscope', 'qwen-image-3.0-pro', { id: paintingModelId, presetModelId: 'qwen-image-3.0-pro' }),
+      ...fillerModels.map((modelId) =>
+        modelRow('dashscope', modelId, { id: createUniqueModelId('dashscope', modelId), name: modelId })
+      ),
+      modelRow('dashscope', 'text-embedding-v3', { id: embeddingModelId, name: 'Text Embedding v3' })
+    ]
+    for (let i = 0; i < allRows.length; i += 25) {
+      await dbh.db.insert(userModelTable).values(allRows.slice(i, i + 25))
+    }
+    await dbh.db.insert(knowledgeBaseTable).values({
+      orderKey: 'a0',
+      name: 'Docs',
+      dimensions: 1536,
+      embeddingModelId,
+      status: 'completed',
+      error: null,
+      chunkSize: 1024,
+      chunkOverlap: 200
+    })
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: paintingModelPrefKey, value: paintingModelId })
+    const clearMatchingDefaultValuesTx = vi.spyOn(application.get('PreferenceService'), 'clearMatchingDefaultValuesTx')
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+
+    // Chunk 1 (500 models) deletes the painting model and executes preference cleanup;
+    // chunk 2 hits the knowledge-base foreign-key constraint and rolls back the whole tx.
+    expect(() =>
+      modelService.bulkDelete([
+        { providerId: 'dashscope', modelId: 'qwen-image-3.0-pro' },
+        ...fillerModels.map((modelId) => ({ providerId: 'dashscope', modelId })),
+        { providerId: 'dashscope', modelId: 'text-embedding-v3' }
+      ])
+    ).toThrow()
+
+    expect(clearMatchingDefaultValuesTx).toHaveBeenCalledTimes(1)
+    expect(clearMatchingDefaultValuesTx).toHaveReturnedWith([paintingModelPrefKey])
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, paintingModelPrefKey)))
+      .get()
+    expect(row?.value).toBe(paintingModelId)
+    expect(dbh.db.select().from(userModelTable).where(eq(userModelTable.id, paintingModelId)).get()).toBeDefined()
+    expect(syncCommittedValue).not.toHaveBeenCalled()
   })
 })
 
@@ -2734,6 +3257,84 @@ describe('ModelService.reconcileForProvider', () => {
     resolveModelMock.mockClear()
   })
 
+  it('persists newly discovered Ollama vision alongside current settings and respects saved modality choices', () => {
+    dbh.db
+      .insert(userProviderTable)
+      .values([providerRow('ollama', 'Ollama'), providerRow('other', 'Other')])
+      .run()
+    const saved = modelRow('ollama', 'local:latest', {
+      name: 'My model',
+      contextWindow: 8192,
+      notes: 'My settings',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const optedOut = modelRow('ollama', 'text:latest')
+    const preset = modelRow('ollama', 'preset:latest', { presetModelId: 'preset' })
+    const other = modelRow('other', 'local:latest')
+    const missing = modelRow('ollama', 'missing:latest')
+    dbh.db.insert(userModelTable).values([saved, optedOut, preset, other, missing]).run()
+    modelService.update('ollama', optedOut.modelId, { inputModalities: [] })
+    expect(isVisionModel(modelService.getByKey('ollama', saved.modelId))).toBe(false)
+    const sync = () =>
+      modelService.reconcileForProvider('ollama', {
+        toAdd: [],
+        toRemove: [],
+        ollamaVisionIds: [saved.id, optedOut.id, preset.id, 'ollama::new:latest']
+      })
+    const expected = [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    expect(sync().find((model) => model.id === saved.id)?.capabilities).toEqual(expected)
+    sync()
+    const restored = modelService.getByKey('ollama', saved.modelId)
+    expect(isVisionModel(restored)).toBe(true)
+    expect(restored).toMatchObject({
+      name: 'My model',
+      contextWindow: 8192,
+      notes: 'My settings',
+      capabilities: expected
+    })
+    const rows = dbh.db.select().from(userModelTable).all()
+    expect(rows).toHaveLength(5)
+    for (const row of rows.filter((row) => row.id !== saved.id)) expect(row.capabilities, row.id).toEqual([])
+  })
+
+  it('ignores vision hints for non-Ollama providers', () => {
+    dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI')).run()
+    const model = modelRow('openai', 'local:latest')
+    dbh.db.insert(userModelTable).values(model).run()
+    modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [], ollamaVisionIds: [model.id] })
+    expect(modelService.getByKey('openai', model.modelId).capabilities).toEqual([])
+  })
+
+  it('only removes the requested non-default OpenRouter Decisions row', () => {
+    const providerId = 'renamed'
+    dbh.db
+      .insert(userProviderTable)
+      .values([
+        { ...providerRow(providerId, providerId), presetProviderId: 'openrouter' },
+        providerRow('compatible', 'Compatible')
+      ])
+      .run()
+    const legacy = modelRow(providerId, 'TypeSafe/JEV-1.13', { presetModelId: null })
+    const pinned = modelRow(providerId, '~typesafe/jev-latest')
+    const compatible = modelRow('compatible', legacy.modelId)
+    const router = modelRow(providerId, 'typesafe/jev-router')
+    const custom = modelRow(providerId, 'custom', { isEnabled: false })
+    dbh.db.insert(userModelTable).values([legacy, pinned, compatible, router, custom]).run()
+    vi.mocked(application.get('PreferenceService').get).mockImplementation((key) =>
+      key === 'chat.default_model_id' ? pinned.id : null
+    )
+    const stored = () => dbh.db.select().from(userModelTable).orderBy(userModelTable.id).all()
+    const before = stored()
+    expect(modelService.getByKey('compatible', legacy.modelId).isEnabled).toBe(true)
+    const remaining = modelService.reconcileForProvider(providerId, {
+      toAdd: [],
+      toRemove: [legacy.id, pinned.id, router.id, custom.id]
+    })
+    modelService.reconcileForProvider('compatible', { toAdd: [], toRemove: [compatible.id] })
+    expect(stored()).toEqual(before.filter((row) => row.id !== legacy.id))
+    expect(remaining.map((m) => m.id).sort()).toEqual([pinned.id, router.id, custom.id].sort())
+  })
+
   it.each(['comfyui', 'ollama', 'openai'])(
     'preserves custom %s models during reconcile but allows explicit deletion',
     (providerId) => {
@@ -2980,5 +3581,252 @@ describe('ModelService.reconcileForProvider', () => {
     expect(result.map((m) => m.id)).toEqual([modelId])
     const rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, modelId))
     expect(rows).toHaveLength(1)
+  })
+})
+
+describe('local chat model registration', () => {
+  const dbh = setupTestDatabase()
+  const providerId = LOCAL_LLM_PROVIDER_ID
+  const first = {
+    bundleId: 'lfm2.5-1.2b-q4_k_m',
+    name: 'Installed',
+    group: 'Original',
+    contextWindow: 4096,
+    inputModalities: ['text'] as const
+  }
+  afterEach(() => {
+    modelService.syncLocalChatModels([])
+  })
+
+  it.each([first.bundleId, 'dynamic-chat'])(
+    'preserves preferences across removal, reinstallation and upgrade of %s',
+    (bundleId) => {
+      const seeder = new LocalModelSeeder()
+      seeder.run(dbh.db)
+      const model = { ...first, bundleId }
+      const id = localLlmUniqueModelId(bundleId)
+      const row = () => dbh.db.select().from(userModelTable).where(eq(userModelTable.id, id)).get()!
+      modelService.syncLocalChatModels([model])
+      expect(modelService.list({ providerId, enabled: true })).toMatchObject([{ id, contextWindow: 4096 }])
+      const orderKey = row().orderKey
+      modelService.update(providerId, bundleId, { name: 'Mine', group: 'My group', isEnabled: false })
+      modelService.syncLocalChatModels([])
+      expect(modelService.list({ providerId })).toEqual([])
+      expect(modelService.findByIdTx(dbh.db, id)).toBeNull()
+      expect(() => modelService.getByKey(providerId, bundleId)).toThrow()
+      expect(row()).toMatchObject({ isEnabled: false, name: 'Mine' })
+      const next = {
+        ...model,
+        contextWindow: 8192,
+        inputModalities: ['text', 'image'] as const,
+        thinkingToggle: true,
+        functionCall: true
+      }
+      modelService.syncLocalChatModels([next])
+      seeder.run(dbh.db)
+      expect(modelService.list({ providerId, enabled: true })).toEqual([])
+      expect(modelService.list({ providerId })).toMatchObject([
+        {
+          id,
+          isEnabled: false,
+          name: 'Mine',
+          group: 'My group',
+          contextWindow: 8192,
+          inputModalities: ['text', 'image']
+        }
+      ])
+      expect(row()).toMatchObject({ orderKey, reasoning: { controls: [{ kind: 'toggle', default: false }] } })
+      expect(row().capabilities).toContain(MODEL_CAPABILITY.FUNCTION_CALL)
+      expect(row().capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+      expect(modelService.syncLocalChatModels([next])).toBe(false)
+      modelService.update(providerId, bundleId, { isEnabled: true })
+      modelService.syncLocalChatModels([])
+      expect(row().isEnabled).toBe(true)
+      modelService.syncLocalChatModels([model])
+      expect(modelService.getByKey(providerId, bundleId)).toMatchObject({ isEnabled: true, contextWindow: 4096 })
+      expect(row().reasoning).toBeNull()
+      expect(row().capabilities).not.toContain(MODEL_CAPABILITY.FUNCTION_CALL)
+      expect(row().capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    }
+  )
+
+  it('projects runtime selectableEfforts for thinking-toggle local models without querying the cloud registry', () => {
+    const seeder = new LocalModelSeeder()
+    seeder.run(dbh.db)
+
+    const thinkingModelId = 'qwen3.6-35b-a3b-iq4_xs'
+    const plainModelId = 'lfm2.5-1.2b-q4_k_m'
+    modelService.syncLocalChatModels([
+      {
+        bundleId: thinkingModelId,
+        name: 'Qwen3.6 35B A3B',
+        group: 'Qwen',
+        contextWindow: 262_144,
+        inputModalities: ['text', 'image', 'video'],
+        thinkingToggle: true
+      },
+      {
+        bundleId: plainModelId,
+        name: 'LFM2.5-1.2B-Instruct',
+        group: 'LiquidAI',
+        contextWindow: 32_768,
+        inputModalities: ['text']
+      }
+    ])
+
+    resolveModelMock.mockClear()
+
+    const listed = modelService.list({ providerId })
+    const thinkingFromList = listed.find((model) => model.apiModelId === thinkingModelId)!
+    const plainFromList = listed.find((model) => model.apiModelId === plainModelId)!
+    const thinkingFromGetByKey = modelService.getByKey(providerId, thinkingModelId)
+    const thinkingFromFindById = modelService.findByIdTx(dbh.db, localLlmUniqueModelId(thinkingModelId))!
+
+    for (const model of [thinkingFromList, thinkingFromGetByKey, thinkingFromFindById]) {
+      expect(model.reasoning).toMatchObject({
+        controls: [{ kind: 'toggle', default: false }],
+        selectableEfforts: ['none', 'auto']
+      })
+      expect(deriveThinkingOptions(model)).toEqual(['default', 'none', 'auto'])
+    }
+
+    const wire = REASONING_FORMAT_PROFILES['openai-chat'].wire
+    expect(
+      resolveReasoningInvocation({ selection: 'auto', model: thinkingFromList, profile: wire }).emissions
+    ).toContainEqual({ target: 'reasoningEffort', value: 'medium' })
+    expect(
+      resolveReasoningInvocation({ selection: 'none', model: thinkingFromList, profile: wire }).emissions
+    ).toContainEqual({ target: 'reasoningEffort', value: 'none' })
+    expect(
+      resolveReasoningInvocation({ selection: 'default', model: thinkingFromList, profile: wire }).emissions
+    ).toEqual([])
+
+    expect(plainFromList.reasoning).toBeUndefined()
+    expect(deriveThinkingOptions(plainFromList)).toBeUndefined()
+    expect(resolveModelMock).not.toHaveBeenCalled()
+
+    // Persisted user defaultEffort survives runtime projection.
+    dbh.db
+      .update(userModelTable)
+      .set({ reasoning: { controls: [{ kind: 'toggle', default: false }], defaultEffort: 'auto' } })
+      .where(eq(userModelTable.id, localLlmUniqueModelId(thinkingModelId)))
+      .run()
+    expect(modelService.getByKey(providerId, thinkingModelId).reasoning).toMatchObject({
+      controls: [{ kind: 'toggle', default: false }],
+      selectableEfforts: ['none', 'auto'],
+      defaultEffort: 'auto'
+    })
+  })
+})
+
+describe('ModelService multi-endpoint reasoning summary projection', () => {
+  const dbh = setupTestDatabase()
+
+  it('passes model row.endpointTypes to resolveModel so summaryOptions matches the active endpoint', () => {
+    const providerId = 'custom-multi-summary'
+    const customModelId = 'my-responses-reasoner'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Custom Multi',
+        orderKey: generateOrderKeyBetween(null, null),
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+          'openai-responses': {
+            baseUrl: 'https://relay.example.com/v1',
+            dialect: { reasoningSummary: true }
+          }
+        }
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values(
+        modelRow(providerId, customModelId, {
+          endpointTypes: ['openai-responses'],
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: {
+            controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }]
+          }
+        })
+      )
+      .run()
+
+    resolveModelMock.mockImplementation((providerContext, modelId, modelEndpointTypes) =>
+      actualProviderRegistryServiceRef.current!.resolveModel(providerContext, modelId, modelEndpointTypes)
+    )
+
+    const listed = modelService.list({ providerId })
+    const fetched = modelService.getByKey(providerId, customModelId)
+
+    expect(listed[0]?.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(fetched.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(resolveModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: providerId, defaultChatEndpoint: 'openai-chat-completions' }),
+      customModelId,
+      ['openai-responses']
+    )
+  })
+
+  it('passes preset-backed row.endpointTypes to resolveModel so summaryOptions matches the active endpoint', () => {
+    const providerId = 'custom-multi-preset-summary'
+    const presetModelId = 'o3'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Custom Multi Preset',
+        orderKey: generateOrderKeyBetween(null, null),
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+          'openai-responses': {
+            baseUrl: 'https://relay.example.com/v1',
+            dialect: { reasoningSummary: true }
+          }
+        }
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values(
+        modelRow(providerId, presetModelId, {
+          presetModelId,
+          endpointTypes: ['openai-responses']
+        })
+      )
+      .run()
+
+    resolveModelMock.mockImplementation((providerContext, modelId, modelEndpointTypes) => {
+      const actual = actualProviderRegistryServiceRef.current!.resolveModel(
+        providerContext,
+        modelId,
+        modelEndpointTypes
+      )
+      return {
+        ...actual,
+        presetModel: actual.presetModel ?? {
+          id: presetModelId,
+          name: presetModelId,
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: { controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }] }
+        }
+      }
+    })
+
+    const listed = modelService.list({ providerId })
+    const fetched = modelService.getByKey(providerId, presetModelId)
+
+    expect(listed[0]?.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(fetched.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(resolveModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: providerId, defaultChatEndpoint: 'openai-chat-completions' }),
+      presetModelId,
+      ['openai-responses']
+    )
   })
 })

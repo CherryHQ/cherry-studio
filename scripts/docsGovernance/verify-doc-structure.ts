@@ -24,6 +24,8 @@ export const REFERENCE_DOMAINS: readonly string[] = [
   'logging',
   'memory',
   'mini-app',
+  'plugin',
+  'process-manager',
   'provider-model',
   'security',
   'testing',

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 
 import { loggerService } from '@logger'
-import { cacheService } from '@renderer/data/CacheService'
 import { clearConversationLocate, requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
@@ -15,6 +14,7 @@ const logger = loggerService.withContext('useConversationNavigationOwner')
 
 type ConversationNavigationOwner = Pick<TabsContextValue, 'openTab' | 'setActiveTab' | 'activeTabId'> & {
   tabs: readonly Tab[]
+  replaceActiveRoute?: TabsContextValue['replaceActiveRoute']
 }
 
 interface PendingNavigation {
@@ -41,6 +41,7 @@ export function useConversationNavigationOwner({
   tabs,
   activeTabId,
   openTab,
+  replaceActiveRoute,
   setActiveTab
 }: ConversationNavigationOwner): void {
   const pendingNavigationsRef = useRef(new Map<string, PendingNavigation>())
@@ -79,10 +80,8 @@ export function useConversationNavigationOwner({
 
     pendingNavigationsRef.current.set(key, { requestIds: new Set([requestId]), target, messageId })
     try {
-      openTab(app.conversationRoute.urlForKey(target.conversationId), {
-        forceNew: true,
-        title
-      })
+      const url = app.conversationRoute.urlForKey(target.conversationId)
+      if (!replaceActiveRoute?.(url, { title })) openTab(url, { forceNew: true, title })
     } catch (error) {
       pendingNavigationsRef.current.delete(key)
       logger.warn('Failed to open conversation tab', { requestId, target, err: error })
@@ -106,10 +105,7 @@ export function useConversationNavigationOwner({
   useEffect(() => {
     const tabIds = new Set(tabs.map((tab) => tab.id))
     for (const id of previousTabIdsRef.current) {
-      if (!tabIds.has(id)) {
-        clearConversationLocate(id)
-        cacheService.deleteCasual(`scheduled-task.conversation.${id}`)
-      }
+      if (!tabIds.has(id)) clearConversationLocate(id)
     }
     previousTabIdsRef.current = tabIds
   }, [tabs])
@@ -120,10 +116,7 @@ export function useConversationNavigationOwner({
         for (const requestId of pending.requestIds) reportOwnership(requestId, false)
       }
       pendingNavigationsRef.current.clear()
-      for (const id of previousTabIdsRef.current) {
-        clearConversationLocate(id)
-        cacheService.deleteCasual(`scheduled-task.conversation.${id}`)
-      }
+      for (const id of previousTabIdsRef.current) clearConversationLocate(id)
     },
     []
   )

@@ -28,9 +28,11 @@ import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherr
 import { loggerService } from '@logger'
 import CopyButton from '@renderer/components/CopyButton'
 import ImageViewer from '@renderer/components/ImageViewer'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useModels } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 
+import { deriveChipLabel } from '../form/sizeLabel'
 import { usePaintingFileDisplayUrl } from '../hooks/usePaintingFileDisplayUrl'
 import { usePaintingSizeInfo } from '../hooks/usePaintingSizeInfo'
 import type { PaintingData } from '../model/types/paintingData'
@@ -47,6 +49,14 @@ import { isSvgPaintingFile, paintingFileFormatLabel, readPaintingSvgSource } fro
 import PaintingImageSkeleton from './PaintingImageSkeleton'
 
 const logger = loggerService.withContext('paintings/Artboard')
+
+/**
+ * Estimated page-counter footer height (pt-2 8px + pill py-1/text-xs ~24px)
+ * used before the footer mounts to measure itself. Keeps the reveal skeleton
+ * and the final viewer reserving the same space so a height-limited image does
+ * not shrink on handoff (#25249).
+ */
+export const ARTBOARD_FOOTER_FALLBACK_PX = 32
 
 const DEFAULT_IMAGE_OFFSET = { x: 0, y: 0 }
 const PROMPT_POPOVER_CLOSE_DELAY = 150
@@ -99,9 +109,8 @@ const ArtboardPromptBar: FC<{
     : undefined
   const returnedSize = outputSize ? `${outputSize.width}×${outputSize.height}` : undefined
   const showsRequested = returnedSize !== undefined && sizeLabel !== undefined && sizeLabel !== returnedSize
-  const metadataLabel = returnedSize
-    ? `${modelName ? `${modelName} · ` : ''}${showsRequested ? `${sizeLabel} → ` : ''}${returnedSize}`
-    : sizeLabel
+  const sizeMetadata = returnedSize ? `${showsRequested ? `${sizeLabel} → ` : ''}${returnedSize}` : sizeLabel
+  const metadataLabel = returnedSize && modelName ? `${modelName} · ${sizeMetadata}` : sizeMetadata
   const [isPromptPopoverOpen, setPromptPopoverOpen] = useState(false)
   const promptPopoverCloseTimerRef = useRef<number | null>(null)
   const promptPopoverTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -149,8 +158,8 @@ const ArtboardPromptBar: FC<{
 
   return (
     <div className="mb-2 flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-      <div className="max-w-xs min-w-0 flex-1 overflow-hidden">
-        {prompt && (
+      {prompt && (
+        <div className="max-w-xs min-w-5 flex-1 overflow-hidden">
           <Popover
             open={isPromptPopoverOpen}
             onOpenChange={(open) => {
@@ -177,7 +186,7 @@ const ArtboardPromptBar: FC<{
                   event.stopPropagation()
                   openPromptPopover('keyboard')
                 }}
-                className="flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm text-left text-inherit outline-none focus-visible:bg-accent focus-visible:text-foreground">
+                className="flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm text-left text-inherit focus-visible:bg-accent focus-visible:text-foreground">
                 <Palette className="size-3.5 shrink-0" aria-hidden />
                 {/* CSS `truncate` clips to the available width responsively — the full
                   prompt stays in the DOM (and in the popover) instead of a fixed-length
@@ -218,15 +227,27 @@ const ArtboardPromptBar: FC<{
                   size={14}
                   color="inherit"
                   hoverColor="inherit"
-                  className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 focus-visible:outline-none [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
+                  className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
                 />
                 <span className="break-words whitespace-pre-wrap select-text">{prompt}</span>
               </div>
             </PopoverContent>
           </Popover>
-        )}
-      </div>
-      {metadataLabel && <span className="shrink-0">{metadataLabel}</span>}
+        </div>
+      )}
+      {metadataLabel &&
+        (returnedSize && modelName ? (
+          <span
+            title={metadataLabel}
+            className={`flex min-w-0 items-center overflow-hidden${prompt ? '' : ' ml-auto'}`}>
+            <span className="min-w-0 truncate">{modelName}</span>
+            <span className="shrink-0 whitespace-pre">{` · ${sizeMetadata}`}</span>
+          </span>
+        ) : (
+          <OverflowTitle title={metadataLabel}>
+            <span className={`min-w-0 truncate${prompt ? '' : ' ml-auto'}`}>{metadataLabel}</span>
+          </OverflowTitle>
+        ))}
     </div>
   )
 }
@@ -264,6 +285,11 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const [viewerContainer, setViewerContainer] = useState<{ width: number; height: number } | null>(null)
   const [displayedNaturalSize, setDisplayedNaturalSize] = useState<{ width: number; height: number } | null>(null)
   const [promptBarHeight, setPromptBarHeight] = useState(0)
+  const [indicatorHeight, setIndicatorHeight] = useState(0)
+  // The footer only mounts in the idle branch, so its measured height is 0
+  // during loading/reveal. Keep the last non-zero measurement so the reveal
+  // skeleton can reserve the same space as the final viewer.
+  const lastIndicatorHeightRef = useRef(0)
   const imageDragRef = useRef<ImageDragState | null>(null)
   const imageDragMovedRef = useRef(false)
   const awaitingRevealRef = useRef(false)
@@ -272,9 +298,16 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const viewerResizeObserverRef = useRef<ResizeObserver | null>(null)
   const [viewerElement, setViewerElement] = useState<HTMLDivElement | null>(null)
   const promptBarResizeObserverRef = useRef<ResizeObserver | null>(null)
+  const indicatorResizeObserverRef = useRef<ResizeObserver | null>(null)
   const displayedImageIndex = painting.files.length > 0 ? Math.min(currentImageIndex, painting.files.length - 1) : 0
   const currentFile = painting.files[displayedImageIndex]
-  const { sizeLabel } = usePaintingSizeInfo(painting)
+  const { sizeLabel: draftSizeLabel } = usePaintingSizeInfo(painting)
+  const { requestedSize } = painting
+  const sizeLabel = !currentFile
+    ? draftSizeLabel
+    : requestedSize
+      ? deriveChipLabel(requestedSize, requestedSize)
+      : undefined
   // TODO(#15353): swap for `cherrystudio://file/internal/${id}.${ext}` once the
   // custom-protocol handler is registered and paintings consume `FileEntry` directly.
   const currentImageUrl = usePaintingFileDisplayUrl(currentFile)
@@ -454,6 +487,40 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     promptBarResizeObserverRef.current = observer
   }, [])
 
+  // The page counter is a static footer below the image (not an absolute
+  // overlay) so it never covers the bottom strip of a generation (#20647).
+  // Its height is reserved from the contain-fit budget like the prompt bar.
+  const setIndicatorRef = useCallback((el: HTMLDivElement | null) => {
+    indicatorResizeObserverRef.current?.disconnect()
+    indicatorResizeObserverRef.current = null
+    if (!el) {
+      setIndicatorHeight(0)
+      return
+    }
+    const measure = () => {
+      const height = el.clientHeight
+      setIndicatorHeight(height)
+      if (height > 0) {
+        lastIndicatorHeightRef.current = height
+      }
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    indicatorResizeObserverRef.current = observer
+  }, [])
+
+  // Footer space shared by the reveal skeleton and the final viewer so a
+  // height-limited image keeps the same bounds across the handoff.
+  const footerReserve =
+    painting.files.length > 0 && currentImageUrl
+      ? indicatorHeight > 0
+        ? indicatorHeight
+        : lastIndicatorHeightRef.current > 0
+          ? lastIndicatorHeightRef.current
+          : ARTBOARD_FOOTER_FALLBACK_PX
+      : 0
+
   useEffect(() => {
     setDisplayedNaturalSize(null)
   }, [currentFile?.id])
@@ -462,7 +529,8 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     if (!displayedNaturalSize || !viewerContainer || viewerContainer.width <= 0) {
       return null
     }
-    const availableHeight = Math.max(0, viewerContainer.height - promptBarHeight)
+    const indicatorReserve = footerReserve
+    const availableHeight = Math.max(0, viewerContainer.height - promptBarHeight - indicatorReserve)
     if (availableHeight <= 0) {
       return null
     }
@@ -602,54 +670,78 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
             onRevealReady={activeReveal?.status === 'ready' ? finishReveal : undefined}
             painting={painting}
             topBar={promptBar}
+            footerReserve={footerReserve}
           />
         ) : painting.files.length > 0 && currentImageUrl ? (
           <div
             ref={setViewerContainerRef}
             data-testid="artboard-viewer"
-            className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+            className="relative flex min-h-0 w-full flex-1 flex-col items-center justify-center overflow-hidden">
             {/* The prompt bar is a flex-col sibling of the transformed image so it stays
                 fixed while the image pans, zooms, or rotates. The layout wrapper is
                 sized explicitly (displayedImageBoxSize, which already
-                reserves the bar's own measured height — see setPromptBarRef) rather than
+                reserves the bar's own measured height — see setPromptBarRef — and the
+                page-counter footer's height — see setIndicatorRef) rather than
                 via CSS auto-sizing — ImageViewer nests the `<img>` behind a context-menu
                 wrapper that breaks intrinsic-size propagation, so an auto-sized flex-col
                 here ends up wider than the rendered photo, letterboxing the bar past its
                 real edges. */}
-            <div
-              data-testid="artboard-image-layout"
-              className="flex max-h-full max-w-full flex-col items-stretch"
-              style={{
-                ...(displayedImageBoxSize ? { width: displayedImageBoxSize.width } : undefined)
-              }}>
-              {promptBar && (
-                <div ref={setPromptBarRef} data-testid="artboard-prompt-bar-measure">
-                  {promptBar}
-                </div>
-              )}
-              <ImageViewer
-                alt=""
-                data-testid="artboard-image-transform"
-                className={`max-h-full min-h-0 max-w-full rounded-md object-contain select-none ${
-                  isDraggingImage
-                    ? 'cursor-grabbing transition-none will-change-transform'
-                    : 'cursor-grab transition-transform duration-150'
-                }`}
-                draggable={false}
-                onClick={onImageClick}
-                onLoad={onDisplayedImageLoad}
-                onPointerCancel={stopImageDrag}
-                onPointerDown={onImagePointerDown}
-                onPointerMove={onImagePointerMove}
-                onPointerUp={stopImageDrag}
-                contextMenuTransform={{ rotation: imageRotation }}
-                src={currentImageUrl}
+            <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+              <div
+                data-testid="artboard-image-layout"
+                className="flex max-h-full max-w-full flex-col items-stretch"
                 style={{
-                  touchAction: 'none',
-                  transform: `translate(${imageOffset.x}px, ${imageOffset.y}px) scale(${imageScale}) rotate(${imageRotation}deg)`,
-                  ...(displayedImageBoxSize ? { height: displayedImageBoxSize.height } : undefined)
-                }}
-              />
+                  ...(displayedImageBoxSize ? { width: displayedImageBoxSize.width } : undefined)
+                }}>
+                {promptBar && (
+                  // The padding keeps the prompt chip's halo inside the viewer's overflow clip.
+                  <div ref={setPromptBarRef} data-testid="artboard-prompt-bar-measure" className="px-[3px] pt-[3px]">
+                    {promptBar}
+                  </div>
+                )}
+                <ImageViewer
+                  alt=""
+                  data-testid="artboard-image-transform"
+                  className={`max-h-full min-h-0 max-w-full rounded-md object-contain select-none ${
+                    isDraggingImage
+                      ? 'cursor-grabbing transition-none will-change-transform'
+                      : 'cursor-grab transition-transform duration-150'
+                  }`}
+                  draggable={false}
+                  onClick={onImageClick}
+                  onLoad={onDisplayedImageLoad}
+                  onPointerCancel={stopImageDrag}
+                  onPointerDown={onImagePointerDown}
+                  onPointerMove={onImagePointerMove}
+                  onPointerUp={stopImageDrag}
+                  contextMenuTransform={{ rotation: imageRotation }}
+                  src={currentImageUrl}
+                  style={{
+                    touchAction: 'none',
+                    transform: `translate(${imageOffset.x}px, ${imageOffset.y}px) scale(${imageScale}) rotate(${imageRotation}deg)`,
+                    ...(displayedImageBoxSize ? { height: displayedImageBoxSize.height } : undefined)
+                  }}
+                />
+              </div>
+            </div>
+            {/* Static footer (not an absolute overlay) so the counter never covers
+                the bottom strip of a generation nor hides behind the prompt dock (#20647). */}
+            <div
+              ref={setIndicatorRef}
+              data-testid="artboard-page-indicator"
+              className="flex shrink-0 justify-center pt-2">
+              <span className="flex items-center gap-1.5 rounded-full bg-foreground/60 px-2 py-1 text-xs text-background">
+                <span>
+                  {displayedImageIndex + 1} / {painting.files.length}
+                </span>
+                {formatBadge && (
+                  <span
+                    data-testid="artboard-format-badge"
+                    className="rounded-sm border border-background/60 px-1 text-[10px] leading-4 font-semibold tracking-wide">
+                    {formatBadge}
+                  </span>
+                )}
+              </span>
             </div>
             <div
               className={`${paintingClasses.toolbarWrap} ${paintingClasses.toolbarRail}`}
@@ -697,18 +789,6 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
                     <FileCode2 className="size-4" />
                   </ArtboardToolButton>
                 </>
-              )}
-            </div>
-            <div className="absolute bottom-2.5 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground/60 px-2 py-1 text-xs text-background">
-              <span>
-                {displayedImageIndex + 1} / {painting.files.length}
-              </span>
-              {formatBadge && (
-                <span
-                  data-testid="artboard-format-badge"
-                  className="rounded-sm border border-background/60 px-1 text-[10px] leading-4 font-semibold tracking-wide">
-                  {formatBadge}
-                </span>
               )}
             </div>
           </div>

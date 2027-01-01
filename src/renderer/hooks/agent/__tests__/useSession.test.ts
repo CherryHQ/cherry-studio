@@ -161,15 +161,17 @@ describe('useActiveSession', () => {
 
   it('does not serve an initial session after the canonical query reports not found', () => {
     const initialSession = createSession({ id: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: undefined, isLoading: true })
+
+    const { result, rerender } = renderHook(() =>
+      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId, initialSession })
+    )
     MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
       data: undefined,
       error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
       isLoading: false
     })
-
-    const { result } = renderHook(() =>
-      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId, initialSession })
-    )
+    rerender()
 
     expect(result.current.session).toBeUndefined()
     expect(result.current.sessionSource).toBe('none')
@@ -177,13 +179,17 @@ describe('useActiveSession', () => {
 
   it('does not serve cached query data after the canonical query reports not found', () => {
     const cachedSession = createSession({ id: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: cachedSession, isLoading: false })
+
+    const { result, rerender } = renderHook(() =>
+      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId })
+    )
     MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
       data: cachedSession,
       error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
       isLoading: false
     })
-
-    const { result } = renderHook(() => useActiveSession({ activeSessionId: 'session-1', setActiveSessionId }))
+    rerender()
 
     expect(result.current.session).toBeUndefined()
     expect(result.current.sessionSource).toBe('none')
@@ -191,11 +197,7 @@ describe('useActiveSession', () => {
 
   it('does not serve an explicitly pending session after the canonical query reports not found', () => {
     const pendingSession = createSession({ id: 'session-1', name: 'Pending Session' })
-    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
-      data: undefined,
-      error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
-      isLoading: false
-    })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: undefined, isLoading: true })
 
     const { result, rerender } = renderHook(
       ({ activeSessionId }) => useActiveSession({ activeSessionId, setActiveSessionId }),
@@ -203,6 +205,12 @@ describe('useActiveSession', () => {
     )
 
     act(() => result.current.setActiveSession(pendingSession))
+    rerender({ activeSessionId: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
+      data: undefined,
+      error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
+      isLoading: false
+    })
     rerender({ activeSessionId: 'session-1' })
 
     expect(result.current.session).toBeUndefined()
@@ -527,6 +535,30 @@ describe('useSessions', () => {
     expect(created).toBe(mockSession)
   })
 
+  it('shows a rejected session move error before cache invalidation finishes', async () => {
+    const refresh = Promise.withResolvers<void>()
+    const invalidate = vi.fn(() => refresh.promise)
+    mockUseInvalidateCache.mockReturnValueOnce(invalidate)
+    MockUseDataApiUtils.mockMutationWithTrigger(
+      'POST',
+      '/agent-sessions/:sessionId/move',
+      vi.fn().mockRejectedValueOnce(new Error('invalid order key'))
+    )
+
+    const { result } = renderHook(() => useSessions('agent-1'))
+    const move = result.current.moveSession('session-a', { groupId: 'group-a', anchor: { position: 'last' } })
+
+    try {
+      await vi.waitFor(() => expect(invalidate).toHaveBeenCalled())
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/invalid order key/i))
+    } finally {
+      refresh.resolve()
+    }
+
+    expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-a'])
+    await expect(move).resolves.toBe(false)
+  })
+
   it('deletes a session and closes the matching agent conversation tab', async () => {
     mockIpcRequest.mockResolvedValue({ deletedIds: ['session-a'] })
 
@@ -739,22 +771,39 @@ describe('useUpdateSession', () => {
     vi.clearAllMocks()
   })
 
-  it('updates sessions even when the previous agentId is null', async () => {
+  it('reassigns the session agent over IPC and refreshes the session caches', async () => {
     const mockResult = createSession({ agentId: 'agent-2' })
-    const mockTrigger = vi.fn().mockResolvedValue(mockResult)
+    const mockTrigger = vi.fn()
     MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/agent-sessions/:sessionId', mockTrigger)
+    mockIpcRequest.mockResolvedValueOnce(mockResult)
 
     const { result } = renderHook(() => useUpdateSession())
-    const updated = await act(async () =>
-      result.current.updateSession({ id: 'session-1', agentId: 'agent-2' }, { showSuccessToast: false })
-    )
+    const updated = await act(async () => result.current.reassignSessionAgent('session-1', 'agent-2'))
 
-    expect(mockTrigger).toHaveBeenCalledWith({
-      params: { sessionId: 'session-1' },
-      body: { agentId: 'agent-2' }
+    expect(mockIpcRequest).toHaveBeenCalledWith('ai.agent.session.reassign', {
+      sessionId: 'session-1',
+      agentId: 'agent-2'
     })
+    expect(mockTrigger).not.toHaveBeenCalled()
+    const invalidate = mockUseInvalidateCache.mock.results.at(-1)?.value
+    expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-1'])
     expect(updated).toBe(mockResult)
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('reports a rejected reassignment and leaves the caches alone', async () => {
+    mockIpcRequest.mockRejectedValueOnce(new Error('Agent session is locked by an active turn or queued input'))
+
+    const { result } = renderHook(() => useUpdateSession())
+    const updated = await act(async () => result.current.reassignSessionAgent('session-1', 'agent-2'))
+
+    expect(updated).toBeUndefined()
+    expect(toast.error).toHaveBeenCalledWith({
+      title: 'agent.session.update.error.failed',
+      description: 'Agent session is locked by an active turn or queued input'
+    })
+    const invalidate = mockUseInvalidateCache.mock.results.at(-1)?.value
+    expect(invalidate).not.toHaveBeenCalled()
   })
 
   it('updates when called with no agentId (composer path) — only an explicit null gates', async () => {
@@ -790,27 +839,18 @@ describe('useUpdateSession', () => {
 
   it('refreshes workspaces through the dedicated workspace mutation', async () => {
     const mockResult = createSession()
-    const setWorkspaceTrigger = vi.fn().mockResolvedValue(mockResult)
-    MockUseDataApiUtils.mockMutationWithTrigger('PUT', '/agent-sessions/:sessionId/workspace', setWorkspaceTrigger)
-
+    mockIpcRequest.mockResolvedValueOnce(mockResult)
     const { result } = renderHook(() => useUpdateSession())
     const updated = await act(async () =>
       result.current.setSessionWorkspace('session-1', { type: 'user', workspaceId: 'workspace-1' })
     )
 
-    expect(setWorkspaceTrigger).toHaveBeenCalledWith({
-      params: { sessionId: 'session-1' },
-      body: { type: 'user', workspaceId: 'workspace-1' }
+    expect(mockIpcRequest).toHaveBeenCalledWith('ai.agent.session.workspace.set', {
+      sessionId: 'session-1',
+      workspace: { type: 'user', workspaceId: 'workspace-1' }
     })
     expect(updated).toBe(mockResult)
-
-    const workspaceMutationCall = mockUseMutation.mock.calls.find(
-      ([method, path]) => method === 'PUT' && path === '/agent-sessions/:sessionId/workspace'
-    )
-    const refresh = workspaceMutationCall?.[2]?.refresh as unknown as (context: {
-      args: { params: { sessionId: string } }
-    }) => string[]
-    expect(refresh({ args: { params: { sessionId: 'session-1' } } })).toEqual([
+    expect(mockUseInvalidateCache.mock.results.at(-1)?.value).toHaveBeenCalledWith([
       '/agent-sessions',
       '/agent-sessions/session-1',
       '/agent-workspaces'

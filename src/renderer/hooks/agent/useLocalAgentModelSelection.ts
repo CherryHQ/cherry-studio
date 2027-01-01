@@ -11,11 +11,12 @@ import { ipcApi } from '@renderer/ipc'
 import { getGatewayProviderIds, isCliGatewayModel } from '@renderer/services/cliConfig'
 import { getModelDisplayCapabilityTags, getModelDisplayTags, type ModelDisplayTag } from '@renderer/utils/model'
 import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
-import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
+import { isCustomLocalAgent, type LocalAgentConfiguration, type LocalAgentModelCatalog } from '@shared/ai/localAgent'
 import {
   extractLocalAgentGatewayModelAddress,
   getLocalAgentLaunchBinding,
-  getLocalAgentModelStorage
+  getLocalAgentModelStorage,
+  supportsManagedDeepSeekHarnessGateway
 } from '@shared/ai/localAgentModel'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
@@ -40,10 +41,12 @@ export type LocalAgentModelSourceRestrictions = Partial<Record<'native' | 'gatew
 export function useLocalAgentModelSelection(
   config: LocalAgentConfiguration | undefined,
   nativeModels: LocalAgentModelCatalog['models'],
-  activeNativeModelId?: string
+  activeNativeModelId?: string,
+  selectionOptions?: { bindingScoped?: boolean; profileEnv?: Readonly<Record<string, string>> }
 ) {
   const { t } = useTranslation()
   const { updateNativeModel } = useUpdateAgent()
+  const bindingScoped = Boolean(selectionOptions?.bindingScoped)
   const gateway = useApiGatewayProvider()
   const storage = getLocalAgentModelStorage(config?.presetId)
   const native = storage?.type === 'cli' ? storage : undefined
@@ -55,7 +58,7 @@ export function useLocalAgentModelSelection(
   const followCliLabel = isCursor
     ? undefined
     : t(native?.nativeSelection === 'agent' ? 'local_agents.follow_native_model_config' : 'local_agents.follow_cli')
-  const managedDeepSeekHarness = isDeepSeekHarness && !config?.env.DSH_HOME
+  const managedDeepSeekHarness = supportsManagedDeepSeekHarnessGateway(config, selectionOptions?.profileEnv)
   const supportsGateway = managedDeepSeekHarness || gatewayAtLaunch
   const [cliConfigs] = usePreference('feature.code_cli.configs')
   const dshState = managedDeepSeekHarness ? cliConfigs?.[CodeCli.DEEPSEEK_HARNESS] : undefined
@@ -76,24 +79,28 @@ export function useLocalAgentModelSelection(
   })
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
   const gatewayProviders = getGatewayProviderIds(providers)
-  const { isModelEntitled } = useCherryCloudModelAvailability(
+  const { isModelGatewayAvailable } = useCherryCloudModelAvailability(
     supportsGateway && [...gatewayProviders].some(isManagedCherryCloudModel)
   )
   const gatewayModels =
     gatewayAtLaunch || (gateway && managedDeepSeekHarness)
-      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelEntitled(model))
+      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelGatewayAvailable(model))
       : []
   const gatewayModelId = isDeepSeekHarness
-    ? dshSessionAddress
-      ? models.find(
-          (model) =>
-            isPublicGatewayRoutableModel(model) &&
-            formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
-              dshSessionAddress
-        )?.id
-      : !config?.nativeModel && dshState?.current === CLI_API_GATEWAY_PROVIDER_ID
-        ? dshModelId
+    ? bindingScoped
+      ? config?.sourceModelViaGateway
+        ? config.sourceModelId
         : undefined
+      : dshSessionAddress
+        ? models.find(
+            (model) =>
+              isPublicGatewayRoutableModel(model) &&
+              formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
+                dshSessionAddress
+          )?.id
+        : !config?.nativeModel && dshState?.current === CLI_API_GATEWAY_PROVIDER_ID
+          ? dshModelId
+          : undefined
     : config?.sourceModelViaGateway
       ? config.sourceModelId
       : undefined
@@ -154,6 +161,9 @@ export function useLocalAgentModelSelection(
   const select = async (agent: AgentEntity, id?: string) => {
     const model = gatewayModels.find((model) => `${GATEWAY_MODEL_PREFIX}${model.id}` === id)
     if (managedDeepSeekHarness && model) {
+      if (bindingScoped || isCustomLocalAgent(agent)) {
+        return updateNativeModel(agent.id, undefined, { sourceModelId: model.id, sourceModelViaGateway: true })
+      }
       await ipcApi.request('deepseek_harness.select_gateway_model', { uniqueModelId: model.id })
       return config?.nativeModel ? updateNativeModel(agent.id) : agent
     }

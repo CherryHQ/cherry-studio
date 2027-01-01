@@ -1,17 +1,47 @@
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { net, session } from 'electron'
 
-import { classifyErrorCategory } from '@shared/utils/errorCategory'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import {
+  classifyErrorCategory,
+  extractProviderServerStatus,
+  stripProviderServerStatusPrefix
+} from '@shared/utils/errorCategory'
 
 /** A transport failure identified at Electron's provider network boundary. */
 export class ProviderTransportError extends Error {
+  readonly providerErrorCategory: 'network' | 'stream' | 'proxy'
+
   constructor(
     public readonly reason: 'network' | 'stream' | 'proxy',
-    cause: Error
+    cause: Error,
+    message: string = cause.message
   ) {
-    super(cause.message, { cause })
+    super(message, { cause })
     this.name = 'ProviderTransportError'
+    this.providerErrorCategory = reason
   }
+}
+
+export function toProviderTransportError(error: Error): ProviderTransportError | undefined {
+  if (error.name !== 'Error') return undefined
+  let transportMessage = /^net::ERR_[A-Z0-9_]+$/.test(error.message) ? error.message : undefined
+  // Pi relays the internal gateway's synthetic 500 as text, sometimes with a provider prefix.
+  if (!transportMessage && extractProviderServerStatus(error.message) !== undefined) {
+    const payload = stripProviderServerStatusPrefix(error.message)
+      .replace(/^5\d{2}:?\s+/, '')
+      .trim()
+    const extracted = payload.startsWith('{')
+      ? getSafeProviderErrorMessage({ responseBody: payload })
+      : getSafeProviderErrorMessage({ message: payload })
+    if (/^net::ERR_[A-Z0-9_]+$/.test(extracted)) transportMessage = extracted
+  }
+  if (!transportMessage) return undefined
+  const reason = classifyErrorCategory({ text: transportMessage })
+  if (reason !== 'network' && reason !== 'stream' && reason !== 'proxy') return undefined
+  return transportMessage === error.message
+    ? new ProviderTransportError(reason, error)
+    : new ProviderTransportError(reason, new Error(transportMessage), error.message)
 }
 
 /**
@@ -170,12 +200,8 @@ export const customFetch: FetchFunction = (input: RequestInfo | URL, init?: Requ
     try {
       return await net.fetch(requestTarget, requestInit)
     } catch (error) {
-      if (error instanceof Error && error.name === 'Error' && /^net::ERR_[A-Z0-9_]+$/.test(error.message)) {
-        const reason = classifyErrorCategory({ text: error.message })
-        if (reason === 'network' || reason === 'stream' || reason === 'proxy') {
-          throw new ProviderTransportError(reason, error)
-        }
-      }
+      const transport = error instanceof Error ? toProviderTransportError(error) : undefined
+      if (transport) throw transport
       throw error
     }
   }

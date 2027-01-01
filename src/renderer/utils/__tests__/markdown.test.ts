@@ -245,6 +245,23 @@ describe('markdown', () => {
       expect(markdownToPlainText(codeBlock)).toBe('const x = 1;') // remove-markdown keeps code content
     })
 
+    it('keeps the contents of fenced and inline code', () => {
+      const code = '# load\nList<String> names = dp[i][j];\ndef __init__(self): return x ** 2 + y ** 2'
+
+      expect(markdownToPlainText(`**Run** it:\n\n\`\`\`python\n${code}\n\`\`\`\n\nDone`)).toBe(
+        `Run it:\n\n${code}\n\nDone`
+      )
+      expect(markdownToPlainText('Use **`Map<string, T>`** and `__init__`')).toBe('Use Map<string, T> and __init__')
+    })
+
+    it('keeps a code block that sits between a stray < and > in prose', () => {
+      expect(markdownToPlainText('If x < 5:\n\n```js\nf()\n```\n\nelse y > 5')).toBe('If x < 5:\n\nf()\n\nelse y > 5')
+    })
+
+    it('keeps relative indentation of code nested in a list', () => {
+      expect(markdownToPlainText('- Step:\n\n  ~~~yaml\n  a:\n    - b: 1\n  ~~~')).toBe('Step:\n\na:\n  - b: 1')
+    })
+
     it('should handle a mix of markdown elements', () => {
       const mixed = '# Title\nSome **bold** and *italic* text.\n[link](url)\n`code`\n> quote\n* list item'
       const expected = 'Title\nSome bold and italic text.\nlink\ncode\nquote\nlist item'

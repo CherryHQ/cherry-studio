@@ -1,11 +1,11 @@
 import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/commands'
-import { claudeUserFacingTools } from '@shared/ai/claudecode/toolRegistry'
-import { PI_BUILTIN_TOOLS, PI_TOOL_RECALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
+import type { CliSkillMountMode } from '@cherrystudio/agent-runtime/cli'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
+import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import type { AgentType } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -22,10 +22,10 @@ export interface AgentRuntimeCapabilities {
   permissionModes: readonly AgentPermissionMode[]
   /** plan/small model fields. */
   modelTiers: boolean
-  /** Heartbeat orchestration. */
-  heartbeat: boolean
   knowledgeBases: boolean
   mcp: boolean
+  /** The model can follow resource references after the composer sends a message. */
+  mcpResourceRead: boolean
   skills: boolean
   /** Runtime's built-in tools are surfaced in the agent-tools access list (`useAgentTools`) through
    *  the Claude tool-registry pipeline. claude-only today — pi's built-ins come from `builtinTools`
@@ -38,15 +38,6 @@ export interface AgentRuntimeCapabilities {
   isModelCompatible: ((provider: Provider | undefined, model: Model) => boolean) | null
   /** providerMetadata.cherry.transport tag stamped by the runtime's stream adapter. */
   transport: string
-  /** Edit-dialog catalog rows. */
-  builtinTools: (platform?: string) => readonly {
-    id: string
-    labelKey: string
-    descriptionKey: string
-    labelFallback?: string
-    descriptionFallback?: string
-    category: string
-  }[]
 }
 
 const ALL_PERMISSION_MODES = [
@@ -78,25 +69,24 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Local agents',
     permissionModes: [],
     modelTiers: false,
-    heartbeat: false,
-    knowledgeBases: false,
-    mcp: false,
-    skills: false,
+    knowledgeBases: true,
+    mcp: true,
+    mcpResourceRead: false,
+    skills: true,
     claudeRegistryTools: false,
     slashCommands: [],
     createDefaults: { permissionMode: 'default' },
     isModelCompatible: () => false,
-    transport: 'local-agent',
-    builtinTools: () => []
+    transport: 'local-agent'
   },
   'claude-code': {
     labelKey: 'library.config.agent.field.runtime.option.claude_code',
     labelFallback: 'Claude Agent',
     permissionModes: ALL_PERMISSION_MODES,
     modelTiers: true,
-    heartbeat: true,
     knowledgeBases: true,
     mcp: true,
+    mcpResourceRead: true,
     skills: true,
     claudeRegistryTools: true,
     slashCommands: toSlashCommands(claudeCommandCatalog.builtinCommands),
@@ -104,16 +94,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // Claude Code reaches non-native providers through the local API Gateway, so its picker must use
     // the same routability rule as the gateway model catalog.
     isModelCompatible: (_provider, model) => isGatewayRoutableModel(model),
-    transport: 'claude-agent',
-    builtinTools: () =>
-      claudeUserFacingTools().map((tool) => ({
-        id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.key}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.key}.description`,
-        labelFallback: tool.label,
-        descriptionFallback: tool.description,
-        category: tool.category
-      }))
+    transport: 'claude-agent'
   },
   'pi-durable': {
     labelKey: 'library.config.agent.field.runtime.option.pi_durable',
@@ -122,10 +103,10 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // not Claude's model-side classifier — same user-facing promise, different mechanism.
     permissionModes: ALL_PERMISSION_MODES.filter((mode) => mode !== 'plan'),
     modelTiers: false,
-    heartbeat: true,
     knowledgeBases: true,
     // Native Pi MCP tools retain Cherry's approval gate.
     mcp: true,
+    mcpResourceRead: false,
     skills: true,
     claudeRegistryTools: false,
     slashCommands: toSlashCommands(piBuiltinCommands),
@@ -137,20 +118,31 @@ export const AGENT_RUNTIME_CAPABILITIES = {
       !!provider &&
       isPiCompatibleModel(provider, model) &&
       !isManagedCherryAiDefaultModel(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId),
-    transport: 'pi-agent',
-    builtinTools: (platform?: string) =>
-      PI_BUILTIN_TOOLS.filter(
-        (tool) =>
-          tool.name !== PI_TOOL_RECALL_TOOL_NAME &&
-          (platform === undefined || !('platform' in tool) || tool.platform === platform)
-      ).map((tool) => ({
-        id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.name}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.name}.description`,
-        category: tool.category
-      }))
+    transport: 'pi-agent'
   }
 } as const satisfies Record<AgentType, AgentRuntimeCapabilities>
+
+export interface EffectiveLocalRuntimeCapabilities {
+  supportsSessionMcp: boolean
+  supportsBrowserMcp: boolean
+  supportsTurnEnvVars: boolean
+  skillMountMode: CliSkillMountMode
+}
+
+/** Resolve preset- and binding-specific capability limits for a local CLI or SDK runtime. */
+export function resolveEffectiveLocalRuntimeCapabilities(
+  localRuntime?: { presetId?: string; browserControl?: 'inherit' | 'readonly' | 'disabled' } | null
+): EffectiveLocalRuntimeCapabilities {
+  const preset = localRuntime?.presetId ? getLocalAgentPreset(localRuntime.presetId) : undefined
+  const supportsSessionMcp = preset?.supportsSessionMcp !== false
+  const effectiveBrowserControl = localRuntime?.browserControl ?? (localRuntime?.presetId ? 'inherit' : 'disabled')
+  return {
+    supportsSessionMcp,
+    supportsBrowserMcp: supportsSessionMcp && effectiveBrowserControl !== 'disabled',
+    supportsTurnEnvVars: preset?.supportsTurnEnvVars !== false,
+    skillMountMode: preset?.skillMount?.mode ?? (supportsSessionMcp ? 'mcp-gateway' : 'none')
+  }
+}
 
 export function isAgentModelSelectable(agentType: AgentType | undefined, model: Model, provider?: Provider): boolean {
   const compatible = agentType ? AGENT_RUNTIME_CAPABILITIES[agentType].isModelCompatible : undefined

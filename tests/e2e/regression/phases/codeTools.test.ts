@@ -26,7 +26,7 @@ async function openCodeTool(page: Page, name: string): Promise<void> {
   await openLaunchpad(page)
   await page
     .locator('[data-ui~="app.content"]:visible')
-    .getByRole('button', { name: /^(Agent services|Code|Code Mate)$/ })
+    .getByRole('button', { name: /^(Agents|Agent services|Code|Code Mate)$/ })
     .last()
     .click()
   await page
@@ -238,7 +238,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         )) as IpcResult<OutputFor<'ai.agent.create'>>
         if (!created.ok) throw new Error(created.error.message)
         fixtureAgentId = created.data.id
-        await closeSettings(page)
+        if (await page.locator('[data-ui~="settings.view"]:visible').isVisible()) await closeSettings(page)
         await page.reload()
         await openCodeTool(page, 'OpenClaw')
       }

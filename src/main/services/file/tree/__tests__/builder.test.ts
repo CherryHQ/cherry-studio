@@ -1,14 +1,15 @@
 import { mkdirSync, renameSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { TreeMutationEvent } from '@shared/utils/file'
 
 import * as watcherModule from '../../watcher'
-import type { WatcherEvent } from '../../watcher'
+import type { WatcherEvent, WatcherListener } from '../../watcher'
 import type { DirectoryTreeBuilder } from '../builder'
 import { tryTestRipgrepPath } from './ripgrepTestUtils'
 import { createObservedDirectoryTree as createDirectoryTree } from './treeTestUtils'
@@ -335,6 +336,63 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
       sub.dispose()
     } finally {
       await builder.disposeAsync()
+    }
+  })
+
+  it("emits an update when a renamed file's mtime changes before its destination add settles", async () => {
+    const controlAbs = path.join(tmp, 'control.md')
+    const olderAbs = path.join(tmp, 'older.md')
+    const renamedAbs = path.join(tmp, 'renamed.md')
+    const olderTime = new Date('2020-01-01T00:00:00Z')
+    const controlTime = new Date('2020-01-02T00:00:00Z')
+    const renamedTime = new Date('2020-01-03T00:00:00Z')
+    await writeFile(controlAbs, 'control')
+    await writeFile(olderAbs, 'older')
+    await utimes(controlAbs, controlTime, controlTime)
+    await utimes(olderAbs, olderTime, olderTime)
+    const { mtimeMs: controlMtime } = await stat(controlAbs)
+
+    const onEvent = vi.fn((listener: WatcherListener) => {
+      listener({ kind: 'ready' })
+      return () => {}
+    })
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher').mockReturnValue({
+      onEvent,
+      close: async () => {}
+    })
+    let builder: DirectoryTreeBuilder | undefined
+    try {
+      const tree = await createDirectoryTree(tmp, { extensions: ['.md'], withStats: true })
+      builder = tree
+      const [[observe]] = onEvent.mock.calls
+      const events: TreeMutationEvent[] = []
+      tree.onMutation((event) => events.push(event))
+
+      renameSync(olderAbs, renamedAbs)
+      expect(tree.rename(olderAbs, renamedAbs)).toBe(true)
+      await utimes(renamedAbs, renamedTime, renamedTime)
+      const { mtimeMs: mtime } = await stat(renamedAbs)
+      const oldPath = olderAbs.replace(/\\/g, '/')
+      const newPath = renamedAbs.replace(/\\/g, '/')
+
+      observe({ kind: 'add', path: AbsoluteFilePathSchema.parse(renamedAbs) })
+      await vi.waitFor(
+        () =>
+          expect(tree.snapshot()).toMatchObject({ children: { 'renamed.md': { path: newPath, stats: { mtime } } } }),
+        { timeout: 4000 }
+      )
+
+      const renameIndex = events.findIndex(
+        (event) => event.type === 'renamed' && event.oldPath === oldPath && event.newPath === newPath
+      )
+      expect(renameIndex).toBeGreaterThanOrEqual(0)
+      expect(events.slice(renameIndex + 1)).toContainEqual(
+        expect.objectContaining({ type: 'updated', path: newPath, stats: expect.objectContaining({ mtime }) })
+      )
+      expect(mtime).toBeGreaterThan(controlMtime)
+    } finally {
+      watcherSpy.mockRestore()
+      await builder?.disposeAsync()
     }
   })
 

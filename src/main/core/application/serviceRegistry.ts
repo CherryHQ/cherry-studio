@@ -2,12 +2,16 @@ import { CacheService } from '@data/CacheService'
 import { DataApiService } from '@data/DataApiService'
 import { DbService } from '@data/db/DbService'
 import { PreferenceService } from '@data/PreferenceService'
+import { VaultService } from '@data/vault/VaultService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { ArtifactBackfillService } from '@main/ai/agents/ArtifactBackfillService'
 import { AgentDelegationService } from '@main/ai/agentSession/AgentDelegationService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { AgentTaskNotificationDispatchService } from '@main/ai/agentSession/AgentTaskNotificationDispatchService'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { AgentImportService } from '@main/ai/agentSession/import/AgentImportService'
 import { AiService } from '@main/ai/AiService'
 import { ChannelManager } from '@main/ai/channels'
@@ -15,20 +19,23 @@ import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueServ
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
 import { EmbeddingInferenceService } from '@main/ai/localModel'
+import { LlmInferenceService } from '@main/ai/localModel'
 import { LocalModelService } from '@main/ai/localModel'
 import { OcrInferenceService } from '@main/ai/localModel'
-import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
+import { RedactionInferenceService } from '@main/ai/localModel'
+import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { McpAppViewService } from '@main/ai/mcp/McpAppViewService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { ClaudeCodeTraceBridgeService, NodeTraceService, TraceStorageService } from '@main/ai/observability'
+import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
 import {
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
   ClaudeCodeSessionStateService,
   ClaudeCodeWarmQueryManager
 } from '@main/ai/runtime/claudeCode'
-import { SkillSubscriptionService } from '@main/ai/skills/SkillSubscriptionService'
 import { AiStreamManager } from '@main/ai/streamManager'
 import { VoiceSessionService } from '@main/ai/voice/VoiceSessionService'
 import { RuntimeActivityService } from '@main/core/application/RuntimeActivityService'
@@ -43,9 +50,9 @@ import { BrowserSessionService } from '@main/features/browser'
 import { FileProcessingService, TesseractRuntimeService } from '@main/features/fileProcessing'
 import { KnowledgeService, KnowledgeVectorStoreService } from '@main/features/knowledge'
 import { MiniAppRuntimeService } from '@main/features/miniApp/runtime/MiniAppRuntimeService'
-import { PluginManagerService } from '@main/features/plugins'
+import { PluginManagerService, SkillSubscriptionService } from '@main/features/plugins'
 import { IpcApiService } from '@main/ipc/IpcApiService'
-import { AnalyticsService } from '@main/services/AnalyticsService'
+import { AnalyticsService } from '@main/services/analytics/AnalyticsService'
 import { AppMenuService } from '@main/services/AppMenuService'
 import { AppService } from '@main/services/AppService'
 import { AppUpdaterService } from '@main/services/AppUpdaterService'
@@ -71,7 +78,8 @@ import {
   FileManager,
   FileIntakeService,
   FileEditService,
-  FileObservationService
+  FileObservationService,
+  FileSaveStreamService
 } from '@main/services/file'
 import { HermesDashboardService } from '@main/services/HermesDashboardService'
 import { LocalAgentWebUiService } from '@main/services/LocalAgentWebUiService'
@@ -87,7 +95,9 @@ import { OfficialAnnouncementService } from '@main/services/OfficialAnnouncement
 import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
+import { PluginPageService } from '@main/services/plugins/PluginPageService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
 import { ProviderRegistryUpdaterService } from '@main/services/ProviderRegistryUpdaterService'
 import { ProxyService } from '@main/services/proxy/ProxyService'
@@ -103,6 +113,7 @@ import { SelectionService } from '@main/services/selection/SelectionService'
 import { ShortcutService } from '@main/services/ShortcutService'
 import { StorageMonitorService } from '@main/services/StorageMonitorService'
 import { SubWindowService } from '@main/services/SubWindowService'
+import { TerminalService } from '@main/services/terminal/TerminalService'
 import { ThemeService } from '@main/services/ThemeService'
 import { TrashService } from '@main/services/trash'
 import { TrayService } from '@main/services/TrayService'
@@ -140,6 +151,8 @@ export const services = {
   MainNetworkDevtoolsService,
   WindowManager,
   UtilityProcessManager,
+  TerminalService,
+  AgentWorkspaceStorageService,
   DbService,
   ArtifactBackfillService,
   CacheService,
@@ -167,15 +180,16 @@ export const services = {
   LocalAgentInstallService,
   LocalAgentOverlayService,
   LocalAgentAuthService,
-  LocalAgentMcpBridgeService,
   FileManager,
   FileEditService,
+  FileSaveStreamService,
   AttachmentPresenceService,
   FileIntakeService,
   DirectoryTreeManager,
   FileObservationService,
   FileProcessingService,
   PowerService,
+  ProcessManager,
   RuntimeActivityService,
   RuntimeQuitConfirmationService,
   SelectionService,
@@ -196,6 +210,7 @@ export const services = {
   DoctorService,
   DoctorAgentService,
   LogRetentionService,
+  RedactionRetentionService,
   PythonService,
   SandboxService,
   TrayService,
@@ -209,6 +224,8 @@ export const services = {
   OfficialAnnouncementService,
   QuickAssistantService,
   McpRuntimeService,
+  McpTaskService,
+  McpEventSubscriptionService,
   McpCatalogService,
   McpAppViewService,
   BinaryManager,
@@ -216,12 +233,15 @@ export const services = {
   OpenClawService,
   PdfTranslationService,
   PluginRegistryService,
+  PluginPageService,
   PluginManagerService,
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
   AgentSessionRuntimeService,
   AgentDelegationService,
   AgentImportService,
+  AgentTaskNotificationService,
+  AgentTaskNotificationDispatchService,
   AgentSessionDeliveryService,
   AgentJobsService,
   AgentLifecycleService,
@@ -236,6 +256,8 @@ export const services = {
   TtsInferenceService,
   EmbeddingInferenceService,
   OcrInferenceService,
+  RedactionInferenceService,
+  LlmInferenceService,
   LocalModelService,
   KnowledgeService,
   KnowledgeVectorStoreService,
@@ -247,7 +269,8 @@ export const services = {
   CherryInModelSyncService,
   SchedulerService,
   JobManager,
-  TrashService
+  TrashService,
+  VaultService
 } as const
 
 /** Auto-derived service name to instance type mapping */

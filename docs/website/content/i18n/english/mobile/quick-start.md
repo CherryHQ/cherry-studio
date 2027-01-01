@@ -2,7 +2,7 @@
 icon: rocket
 ---
 
-# Quick start
+# Quick start and bottom navigation
 
 Prepare one working model and get a simple response before adding files, skills, or other tools.
 
@@ -38,6 +38,15 @@ Use the initial agent—named **Cherie** for newly initialized English data—se
 A response establishes that this request and model connection worked. If it fails, try a short message without attachments, use [checks and AI diagnosis](diagnostics.md) from the error details, or follow [troubleshooting](troubleshooting.md).
 
 Open separate conversations with the same agent for different topics. Put lasting preferences in its instructions and one-off requirements in the message.
+
+## Switch between tabs
+
+On compact screens, the bottom bar starts with **Chat**, **Agents** and **More**. Open **More** to find Drawings, Plugins, Marketplace, Files and Device Connections. Pinned modules move from More to the bar. The three middle slots include **Agents**, which always stays pinned.
+
+* On **iPhone**, press and hold a card in **More** to pin it. Hold a pinned tab to move or unpin it from the menu.
+* On **Android**, drag a card from **More** onto the bar. Drag a pinned tab along the bar to reorder it or off the bar to unpin it.
+
+For conversation history, return to **Chat** and tap the sidebar button at the top left or swipe in from the left edge. Wider screens may show a navigation rail instead.
 
 ## What next?
 

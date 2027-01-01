@@ -297,6 +297,38 @@ describe('ApiHost', () => {
     expect(screen.getByTestId('request-config-drawer')).toHaveAttribute('data-provider', 'openai')
   })
 
+  it('hides the host preview for a custom-id provider routed through the gateway adapter', () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        ...provider,
+        id: 'my-gateway',
+        name: 'My Gateway',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://ai-gateway.vercel.sh/v1/ai',
+            adapterFamily: 'gateway'
+          }
+        }
+      }
+    })
+    useProviderHostPreviewMock.mockReturnValue({
+      hostPreview: 'https://ai-gateway.vercel.sh/v1/ai/chat/completions',
+      anthropicHostPreview: '',
+      isApiHostResettable: false
+    })
+    useProviderEndpointActionsMock.mockReturnValue({
+      commitApiHost: vi.fn(),
+      commitAnthropicApiHost: vi.fn(),
+      commitApiVersion: vi.fn(),
+      resetApiHost: vi.fn()
+    })
+
+    render(<ApiHost providerId="my-gateway" />)
+
+    expect(screen.getByRole('textbox', { name: /^API 地址$|^API Host$/ })).toBeInTheDocument()
+    expect(screen.queryByText(/ai-gateway\.vercel\.sh\/v1\/ai\/chat\/completions/)).not.toBeInTheDocument()
+  })
+
   it('returns no connection field when the provider hides connection settings', () => {
     useProviderMock.mockReturnValue({
       provider: {

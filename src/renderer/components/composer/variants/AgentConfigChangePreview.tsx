@@ -2,7 +2,7 @@ import { ChevronRight, Loader2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ResourceIdentityRow } from '@renderer/components/chat/messages/tools/agent'
+import { ResourceIdentityRow } from '@renderer/components/chat/messages/tools/agent/ResourceIdentityRow'
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
 
@@ -27,9 +27,15 @@ export function AgentConfigChangePreview({
   if (!data?.ok) {
     return (
       <div data-testid="agent-config-change-preview">
-        <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           {failed || data ? (
-            t('agent.toolPermission.agent_config.error')
+            data?.unknownSkillIds ? (
+              <span className="min-w-0 break-words">
+                {t('agent.toolPermission.agent_config.unknown_skills', { ids: data.unknownSkillIds.join(', ') })}
+              </span>
+            ) : (
+              t('agent.toolPermission.agent_config.error')
+            )
           ) : (
             <>
               <Loader2 aria-hidden="true" className="size-3 animate-spin" />
@@ -54,12 +60,12 @@ export function AgentConfigChangePreview({
         />
       ) : (
         <>
-          <div className="font-medium text-muted-foreground text-xs">
+          <div className="text-xs font-medium text-muted-foreground">
             {t('agent.toolPermission.agent_config.changes')}
           </div>
           <ul className="mt-1 space-y-1">
             {summary.map((line) => (
-              <li key={line} className="break-words text-foreground text-xs leading-4">
+              <li key={line} className="text-xs leading-4 break-words text-foreground">
                 {line}
               </li>
             ))}
@@ -69,7 +75,7 @@ export function AgentConfigChangePreview({
               <button
                 type="button"
                 aria-expanded={showFull}
-                className="mt-2 flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground"
+                className="mt-2 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() => setShowFull((shown) => !shown)}>
                 <ChevronRight
                   aria-hidden="true"
@@ -81,10 +87,10 @@ export function AgentConfigChangePreview({
                 ? details.map(({ field, from, to }) => (
                     <div key={field} className="mt-1.5 space-y-1 text-xs">
                       <div className="font-medium text-muted-foreground">{field}</div>
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted px-2 py-1.5 text-muted-foreground line-through">
+                      <pre className="max-h-40 overflow-auto rounded-md bg-muted px-2 py-1.5 break-words whitespace-pre-wrap text-muted-foreground line-through">
                         {from}
                       </pre>
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted px-2 py-1.5 text-foreground">
+                      <pre className="max-h-40 overflow-auto rounded-md bg-muted px-2 py-1.5 break-words whitespace-pre-wrap text-foreground">
                         {to}
                       </pre>
                     </div>
@@ -97,7 +103,7 @@ export function AgentConfigChangePreview({
       <button
         type="button"
         aria-expanded={showArgs}
-        className="mt-2 flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground"
+        className="mt-2 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         onClick={() => setShowArgs((shown) => !shown)}>
         <ChevronRight aria-hidden="true" className={cn('size-3 transition-transform', showArgs && 'rotate-90')} />
         {t('message.tools.sections.input')}

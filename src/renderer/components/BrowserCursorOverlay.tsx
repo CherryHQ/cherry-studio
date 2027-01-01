@@ -121,7 +121,7 @@ export function BrowserCursorOverlay({
       aria-hidden="true"
       data-testid="browser-cursor-overlay"
       className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-      <div ref={position} className="absolute top-0 left-0 opacity-0 will-change-transform">
+      <div ref={position} className="absolute top-0 left-0 opacity-0">
         <img
           ref={sprite}
           src={cursorImage}
@@ -129,7 +129,7 @@ export function BrowserCursorOverlay({
           draggable={false}
           width={32}
           height={36}
-          className="absolute -top-1 -left-4 max-w-none origin-[16px_4px] will-change-transform"
+          className="absolute -top-1 -left-4 max-w-none origin-[16px_4px]"
         />
       </div>
     </div>

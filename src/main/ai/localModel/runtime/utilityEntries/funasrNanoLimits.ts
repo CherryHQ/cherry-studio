@@ -78,6 +78,7 @@ export function parseOnnxMetadataInt(tail: Buffer, key: string, range: MetadataR
   const keyBytes = Buffer.from(key, 'latin1')
   let valid: number | undefined
   for (let index = tail.indexOf(keyBytes); index !== -1; index = tail.indexOf(keyBytes, index + 1)) {
+    if (index < 2 || tail[index - 2] !== 0x0a || tail[index - 1] !== keyBytes.length) continue
     if (tail[index + keyBytes.length] !== 0x12) continue
     const length = readVarint(tail, index + keyBytes.length + 1)
     if (!length || length.value === 0 || length.value > 9) continue

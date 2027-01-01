@@ -15,7 +15,7 @@ import { toFeaturedMcpId } from '@renderer/utils/resourceCatalog'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServerPreset } from '@shared/data/presets/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 
 import { CapabilityIconTile, type CapabilityItem, CapabilityList } from './CapabilityList'
 
@@ -30,6 +30,7 @@ const serverIcon = (
  * configuration are listed too; switching one on installs it and binds the new server.
  */
 export function McpCapabilityList({
+  kind,
   selectedIds,
   onSelectedIdsChange,
   onFeaturedInstall,
@@ -37,6 +38,7 @@ export function McpCapabilityList({
   portalContainer,
   disabled = false
 }: {
+  kind: 'agent' | 'assistant'
   selectedIds: readonly string[]
   onSelectedIdsChange: (ids: string[]) => void
   onFeaturedInstall?: (install: Promise<McpServer>) => Promise<void>
@@ -46,7 +48,7 @@ export function McpCapabilityList({
 }) {
   const { t } = useTranslation()
   const catalog = useBuiltinMcpCatalog()
-  const { addMcpServer } = useMcpServers()
+  const { addMcpServer, importMcpServers } = useMcpServers()
   const [manualOpen, setManualOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   // Installs finish after later toggles; bind against the latest selection, not the one at click time.
@@ -54,8 +56,8 @@ export function McpCapabilityList({
   selectedIdsRef.current = selectedIds
 
   const servers = useMemo(
-    () => catalog.mcpServers.filter((server) => !isBrowserMcpServer(server)),
-    [catalog.mcpServers]
+    () => catalog.mcpServers.filter((server) => canSelectMcpServer(server, kind)),
+    [catalog.mcpServers, kind]
   )
   const statuses = useMcpRuntimeStatusMap(servers)
 
@@ -102,8 +104,7 @@ export function McpCapabilityList({
   ]
 
   const createServers = async (dtos: CreateMcpServerDto[]): Promise<McpServer[]> => {
-    const created: McpServer[] = []
-    for (const dto of dtos) created.push(await addMcpServer(dto))
+    const created = await importMcpServers(dtos)
     setImportOpen(false)
     toast.success(t('settings.mcp.addSuccess'))
     bind(created.map((server) => server.id))

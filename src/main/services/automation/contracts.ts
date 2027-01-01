@@ -26,6 +26,7 @@ export interface AutomationExecution {
     operation: string
     target?: string
     status: 'completed' | 'failed'
+    receipt?: { dispatched?: boolean; delivery?: string; assessment?: { outcome: string; commit: string } }
     error?: { code: string; effect: string; message: string }
   }>
   omitted: number
@@ -48,6 +49,7 @@ export interface AutomationOwner {
 }
 
 export interface AutomationAccess {
+  traceOperation?: (runId: string, attributes: Record<string, string | number>) => void
   browser: boolean
   computer: boolean
   browserReadOnly?: boolean

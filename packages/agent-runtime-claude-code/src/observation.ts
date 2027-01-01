@@ -8,6 +8,7 @@ import {
 } from '@cherrystudio/agent-runtime'
 
 import type { ClaudeControl, ClaudeControlState } from './control'
+import { isSyntheticClaudeModel } from './synthetic'
 import type { ClaudeInvocation, ClaudeNativeMessage, ClaudeObservation, ClaudeObservationSink } from './types'
 
 /** Keeps typed native payloads and normalized changes in the same bounded delivery queue; deliveries share frozen values. */
@@ -83,7 +84,10 @@ export class ClaudeFeed {
       native
         .filter((value) => !value.message.uuid || !this.retracted.has(value.message.uuid))
         .map((value) =>
-          value.source === 'live' && value.message.type === 'assistant' && value.message.error
+          value.source === 'live' &&
+          value.message.type === 'assistant' &&
+          (value.message.error ||
+            (isSyntheticClaudeModel(value.message.message.model) && value.message.message.stop_reason === 'refusal'))
             ? { ...value, isApiErrorMessage: true as const }
             : value
         )

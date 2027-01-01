@@ -21,6 +21,17 @@ const logger = loggerService.withContext('ExportService')
 // oxlint-disable-next-line no-control-regex
 const INVALID_XML_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu
 
+// Raw HTML stays off so other tags keep their text, but a table cell has no other way to break a line.
+function htmlLineBreaks(md: MarkdownIt): void {
+  md.inline.ruler.before('html_inline', 'html_line_break', (state, silent) => {
+    const match = /^<br\s*\/?>\s*/i.exec(state.src.slice(state.pos, state.posMax))
+    if (!match) return false
+    if (!silent) state.push('hardbreak', 'br', 0)
+    state.pos += match[0].length
+    return true
+  })
+}
+
 export class ExportService {
   private convertMarkdownToDocxElements(markdown: string, md: MarkdownIt, docx: typeof Docx) {
     const {
@@ -168,11 +179,12 @@ export class ExportService {
 
         case 'paragraph_open':
           const inlineTokens = tokens[i + 1].children || []
-          const quoteStyle = quoteLevel > 0 ? { indent: { left: quoteLevel * 720 }, border: quoteBorder } : {}
+          const indentLevel = listCounters.length + quoteLevel
           elements.push(
             new Paragraph({
               children: processInlineTokens(inlineTokens, false, quoteLevel > 0),
-              ...quoteStyle,
+              ...(indentLevel > 0 ? { indent: { left: indentLevel * 720 } } : {}),
+              ...(quoteLevel > 0 ? { border: quoteBorder } : {}),
               spacing: {
                 before: 120,
                 after: 120
@@ -407,7 +419,7 @@ export class ExportService {
       }
 
       const [{ default: MarkdownIt }, docx] = await Promise.all([import('markdown-it'), import('docx')])
-      const elements = this.convertMarkdownToDocxElements(markdown, new MarkdownIt(), docx)
+      const elements = this.convertMarkdownToDocxElements(markdown, new MarkdownIt().use(htmlLineBreaks), docx)
 
       const doc = new docx.Document({
         styles: {

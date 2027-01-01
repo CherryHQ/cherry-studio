@@ -151,36 +151,46 @@ export function QuickPanelFooter({
       data-testid="quick-panel-footer"
       className={cn('flex w-full items-center gap-2 px-3 pt-2 pb-[5px]', className)}>
       <div className="flex min-w-0 items-center gap-2">
-        <div className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-muted-foreground">
+        <div className="min-w-0 overflow-hidden text-[12px] text-ellipsis whitespace-nowrap text-muted-foreground">
           {title || ''}
         </div>
         <div
           className="flex shrink-0 flex-nowrap items-center justify-start gap-1"
           data-testid="quick-panel-footer-actions">
-          {actions.map((action) => (
-            <NormalTooltip key={action.id} content={action.tooltip ?? action.ariaLabel} side="top" sideOffset={6}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={action.ariaLabel}
-                aria-current={activeActionId === action.id ? 'true' : undefined}
-                disabled={action.disabled}
-                className={cn(
-                  'h-6 max-w-full shrink-0 gap-1 text-[12px] text-muted-foreground',
-                  compact ? 'px-1' : 'px-1.5',
-                  activeActionId === action.id && 'bg-accent text-accent-foreground'
-                )}
-                onFocus={() => onActionFocus?.(action)}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onAction?.(action)
-                }}>
-                {action.icon ? <span className="shrink-0 [&>svg]:size-3.5">{action.icon}</span> : null}
-                <span className={cn('truncate', compact && 'sr-only')}>{action.label}</span>
-              </Button>
-            </NormalTooltip>
-          ))}
+          {actions.map((action) => {
+            const tooltipContent = action.tooltip ?? (compact ? action.ariaLabel : undefined)
+            const showTooltip = tooltipContent && (compact || tooltipContent !== action.label)
+
+            return (
+              <NormalTooltip
+                key={action.id}
+                content={tooltipContent}
+                open={showTooltip ? undefined : false}
+                side="top"
+                sideOffset={6}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={action.ariaLabel}
+                  aria-current={activeActionId === action.id ? 'true' : undefined}
+                  disabled={action.disabled}
+                  className={cn(
+                    'h-6 max-w-full shrink-0 gap-1 text-[12px] text-muted-foreground',
+                    compact ? 'px-1' : 'px-1.5',
+                    activeActionId === action.id && 'bg-accent text-accent-foreground'
+                  )}
+                  onFocus={() => onActionFocus?.(action)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onAction?.(action)
+                  }}>
+                  {action.icon ? <span className="shrink-0 [&>svg]:size-3.5">{action.icon}</span> : null}
+                  <span className={cn('truncate', compact && 'sr-only')}>{action.label}</span>
+                </Button>
+              </NormalTooltip>
+            )
+          })}
         </div>
       </div>
       <div
@@ -225,7 +235,7 @@ export function QuickPanelFooter({
 export function QuickPanelReadOnlyHeader({ containerRef, onClose, title }: QuickPanelReadOnlyHeaderProps) {
   return (
     <div ref={containerRef} className="flex w-full items-center justify-between gap-4 px-3 pt-2 pb-[7px]">
-      <div className="overflow-hidden text-ellipsis whitespace-nowrap font-medium text-[13px] text-foreground">
+      <div className="overflow-hidden text-[13px] font-medium text-ellipsis whitespace-nowrap text-foreground">
         {title || ''}
       </div>
       <button
@@ -296,6 +306,8 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
         // token value, so a selected tint would read as a second keyboard cursor on the row.
         !isReadOnlyLocked && active && 'bg-accent',
         canHover && 'hover:bg-accent',
+        // Focus stays in the composer; forced colors drop the fill, so outline the active row.
+        !isReadOnlyLocked && active && 'forced-colors:outline-2',
         className
       )}
       data-active={active}
@@ -314,7 +326,7 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
       }}>
       <div className={cn('flex min-w-0 items-center gap-1.5', hasDescription ? 'max-w-[40%] shrink-0' : 'flex-1')}>
         {reserveIconSlot || item.icon ? (
-          <span className="flex shrink-0 items-center justify-center text-[13px] text-muted-foreground [&>svg:not([class*='text-'])]:text-muted-foreground [&>svg]:size-[1em]">
+          <span className="flex shrink-0 items-center justify-center text-[13px] text-muted-foreground [&>svg]:size-[1em] [&>svg:not([class*='text-'])]:text-muted-foreground">
             {item.icon}
           </span>
         ) : null}
@@ -323,13 +335,13 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
       </div>
       <div
         className={cn(
-          'flex min-w-0 items-center justify-end gap-1 text-[12px] text-muted-foreground leading-4',
+          'flex min-w-0 items-center justify-end gap-1 text-[12px] leading-4 text-muted-foreground',
           hasDescription ? 'flex-1' : 'shrink-0'
         )}>
         {hasDescription ? <span className="min-w-0 flex-1 truncate text-right">{item.description}</span> : null}
         {tooltipAnchor}
         {suffixContent ? (
-          <span className="flex min-w-3 max-w-full shrink-0 items-center justify-end gap-[3px] truncate [&>svg]:size-[1em] [&>svg]:text-muted-foreground">
+          <span className="flex max-w-full min-w-3 shrink-0 items-center justify-end gap-[3px] truncate [&>svg]:size-[1em] [&>svg]:text-muted-foreground">
             {suffixContent}
           </span>
         ) : null}

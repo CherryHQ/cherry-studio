@@ -68,6 +68,7 @@ vi.mock('@renderer/hooks/resourceCatalog', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useWriteCache: () => vi.fn(),
   useInvalidateCache: () => mocks.invalidate,
   useMutation: (method: string, path: string) => ({
     trigger: method === 'POST' && path === '/topics/:id/restore' ? mocks.restoreTopic : mocks.restoreAssistant
@@ -179,6 +180,16 @@ describe('ResourceDeleteConfirmDialog', () => {
       expect(mocks.uninstallSkill).not.toHaveBeenCalled()
     }
   )
+
+  it.each([
+    { role: 'support', shown: true },
+    { role: 'assistant', shown: false }
+  ])('says the marketplace cannot add the built-in $role back: $shown', ({ role, shown }) => {
+    const resource = { ...createResource('agent'), raw: { configuration: { builtin_role: role } } } as ResourceItem
+    render(<ResourceDeleteConfirmDialog resource={resource} onClose={vi.fn()} />)
+
+    expect(screen.queryAllByText('conversation_owner.archive.support_not_in_marketplace')).toHaveLength(shown ? 1 : 0)
+  })
 
   it('moves an Agent without its Sessions by default and offers a refreshing Undo', async () => {
     const user = userEvent.setup()

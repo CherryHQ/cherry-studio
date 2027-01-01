@@ -42,14 +42,14 @@ vi.mock('lucide-react', async (importOriginal) => ({
 // Composition boundary: the menu chrome belongs to the command suite —
 // items render as plain buttons pinning only labels and forwarded targets.
 vi.mock('@renderer/components/command', () => ({
-  CommandPopupMenu: ({ children, extraItems }: any) => (
+  CommandPopupMenu: ({ children, contributions }: any) => (
     <div data-testid="export-menu">
       {children}
-      {extraItems.map((item: any, index: number) =>
+      {contributions.map((item: any, index: number) =>
         item.type === 'separator' ? (
           <hr key={`separator-${index}`} />
         ) : (
-          <button key={item.id} type="button" onClick={item.onSelect}>
+          <button key={item.id} type="button" onClick={item.run}>
             {item.label}
           </button>
         )

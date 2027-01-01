@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useImageTools } from '@renderer/components/ActionTools'
 import { toast } from '@renderer/services/toast'
+import type * as ImageUtils from '@renderer/utils/image'
 
 const mocks = vi.hoisted(() => ({
   svgToPngBlob: vi.fn(),
@@ -11,10 +12,14 @@ const mocks = vi.hoisted(() => ({
   showImagePreview: vi.fn()
 }))
 
-vi.mock('@renderer/utils/image', () => ({
-  svgToPngBlob: mocks.svgToPngBlob,
-  svgToSvgBlob: mocks.svgToSvgBlob
-}))
+vi.mock('@renderer/utils/image', async (importOriginal) => {
+  const actual = await importOriginal<typeof ImageUtils>()
+  return {
+    ...actual,
+    svgToPngBlob: mocks.svgToPngBlob,
+    svgToSvgBlob: mocks.svgToSvgBlob
+  }
+})
 
 vi.mock('@renderer/utils/download', () => ({
   download: mocks.download
@@ -244,18 +249,42 @@ describe('useImageTools', () => {
     expect(revokeObjectURL).toHaveBeenCalledTimes(2)
   })
 
-  it('opens a clean SVG in the image preview', async () => {
-    const { svg, containerRef } = createImageFixture()
+  it('opens a clean SVG in the image preview with the host surface background', async () => {
+    const { container, svg, containerRef } = createImageFixture()
+    container.style.backgroundColor = 'rgb(24, 24, 24)'
     const { result } = renderHook(() => useImageTools(containerRef, { prefix: 'diagram', imgSelector: 'svg' }))
     svg.style.transform = 'translate(20px, 10px) scale(2)'
 
     await act(() => result.current.dialog())
 
     expect(mocks.showImagePreview).toHaveBeenCalledOnce()
-    const [previewSvg, previewOptions] = mocks.showImagePreview.mock.lastCall as [SVGElement, { format: 'svg' }]
+    const [previewSvg, previewOptions] = mocks.showImagePreview.mock.lastCall as [
+      SVGElement,
+      { format: 'svg'; backgroundColor: string }
+    ]
     expect(previewSvg).not.toBe(svg)
     expect(previewSvg.style.transform).toBe('')
-    expect(previewOptions).toEqual({ format: 'svg' })
+    expect(previewOptions).toEqual({ format: 'svg', backgroundColor: 'rgb(24, 24, 24)' })
+  })
+
+  it('resolves the shadow host background when previewing a shadow-DOM SVG', async () => {
+    const host = document.createElement('div')
+    host.style.backgroundColor = 'rgb(255, 255, 255)'
+    const shadowRoot = host.attachShadow({ mode: 'open' })
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.style.backgroundColor = 'transparent'
+    shadowRoot.appendChild(svg)
+    document.body.appendChild(host)
+
+    const { result } = renderHook(() => useImageTools({ current: host }, { prefix: 'mermaid', imgSelector: 'svg' }))
+
+    await act(() => result.current.dialog())
+
+    expect(mocks.showImagePreview).toHaveBeenCalledOnce()
+    expect(mocks.showImagePreview.mock.lastCall?.[1]).toEqual({
+      format: 'svg',
+      backgroundColor: 'rgb(255, 255, 255)'
+    })
   })
 
   it('reports failures from copy, download, and preview actions', async () => {

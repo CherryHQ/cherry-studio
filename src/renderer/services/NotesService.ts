@@ -11,7 +11,8 @@ import {
   decodeMarkdownNote,
   isMarkdownNote,
   MarkdownNoteEncodingError,
-  type MarkdownNoteFallbackEncodingMap
+  type MarkdownNoteFallbackEncodingMap,
+  visibleNoteImportName
 } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('NotesService')
@@ -231,6 +232,17 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
   const title = isFile ? stripMarkdownExt(newName) || newName : newName
+  if (isFile && (newName === node.name || joinPath(parentDir, newName) === node.externalPath)) {
+    return { path: node.externalPath, name: node.name }
+  }
+  if (isFile && title === node.name) {
+    // A suffix-only case change can name another entry on case-sensitive volumes.
+    const requestedPath = AbsoluteFilePathSchema.parse(joinPath(parentDir, newName))
+    if (await ipcApi.request('file.has_exact_entry', requestedPath)) {
+      throw new Error(`Target name already exists: ${newName}`)
+    }
+    return { path: node.externalPath, name: node.name }
+  }
   const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
 
   if (safeName.startsWith('.')) {
@@ -460,20 +472,16 @@ function normalizeDirectoryPath(value: string): string {
   return normalized.replace(/\/+$/, '')
 }
 
+function importFolderParts(file: File): string[] {
+  return (file.webkitRelativePath || '').split('/').slice(0, -1).map(visibleNoteImportName)
+}
+
 function collectFolders(files: File[], basePath: string): Set<string> {
   const folders = new Set<string>()
 
   files.forEach((file) => {
-    const relativePath = file.webkitRelativePath || ''
-    if (!relativePath.includes('/')) {
-      return
-    }
-
-    const parts = relativePath.split('/')
-    parts.pop()
-
     let current = basePath
-    for (const part of parts) {
+    for (const part of importFolderParts(file)) {
       current = `${current}/${part}`
       folders.add(current)
     }
@@ -496,8 +504,6 @@ async function createFolders(folders: Set<string>): Promise<void> {
 }
 
 function resolveFileTarget(file: File, basePath: string): { dir: string; name: string } {
-  const relativePath = file.webkitRelativePath || ''
-  const slash = relativePath.lastIndexOf('/')
-  const dir = slash < 0 ? basePath : `${basePath}/${relativePath.slice(0, slash)}`
-  return { dir, name: file.name.slice(0, file.name.lastIndexOf('.')) }
+  const dir = [basePath, ...importFolderParts(file)].join('/')
+  return { dir, name: visibleNoteImportName(file.name.slice(0, file.name.lastIndexOf('.'))) }
 }

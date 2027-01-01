@@ -1,12 +1,10 @@
 import { ChevronDown, CircleSlash, Settings2 } from 'lucide-react'
-import { useState } from 'react'
+import { type RefObject, useState } from 'react'
 
-import { ScrollArea } from '@cherrystudio/ui'
-import { Button } from '@cherrystudio/ui'
+import { Button, DEFAULT_SELECTOR_CONTENT_HEIGHT, ScrollArea, Selector, useSelectorLayout } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { FileProcessorIcon } from '@renderer/components/icons/FileProcessorIcon'
 import { ModelSelectorRow } from '@renderer/components/ModelSelector'
-import { DEFAULT_SELECTOR_CONTENT_HEIGHT, SelectorShell } from '@renderer/components/SelectorShell'
 import { useListboxKeyboardNavigation } from '@renderer/hooks/useListboxKeyboardNavigation'
 import type { KnowledgeSelectOption } from '@renderer/pages/knowledge/types'
 
@@ -43,6 +41,81 @@ const ProcessorRowIcon = ({ processorId }: { processorId: string }) => (
   </span>
 )
 
+function FileProcessorListBody({
+  listboxId,
+  listRef,
+  ariaLabel,
+  activeOptionId,
+  fallbackHeight,
+  options,
+  value,
+  activeIndex,
+  getOptionId,
+  onHoverIndex,
+  onSelect
+}: {
+  listboxId: string
+  listRef: RefObject<HTMLDivElement | null>
+  ariaLabel?: string
+  activeOptionId?: string
+  fallbackHeight: number
+  options: readonly FileProcessorSelectorOption[]
+  value: string | null
+  activeIndex: number
+  getOptionId: (index: number) => string
+  onHoverIndex: (index: number) => void
+  onSelect: (value: string) => void
+}) {
+  const { availableListHeight } = useSelectorLayout()
+
+  return (
+    <ScrollArea
+      contentProps={{ className: 'px-1 py-1' }}
+      viewportProps={{
+        id: listboxId,
+        ref: listRef,
+        role: 'listbox',
+        'aria-label': ariaLabel,
+        'aria-activedescendant': activeOptionId,
+        tabIndex: 0,
+        className: 'outline-none'
+      }}
+      className="min-h-0 flex-1"
+      style={{ height: availableListHeight ?? fallbackHeight }}>
+      {options.map((option, index) => {
+        const selected = option.value === value
+        const active = index === activeIndex
+
+        return (
+          <div
+            key={option.value}
+            className="py-0.5"
+            data-listbox-option-index={index}
+            onMouseEnter={() => {
+              if (!option.disabled) onHoverIndex(index)
+            }}>
+            <ModelSelectorRow
+              selected={selected}
+              focused={active}
+              disabled={option.disabled}
+              showSelectedIndicator={selected}
+              leading={<ProcessorRowIcon processorId={option.value} />}
+              trailing={option.statusLabel ? <span className="text-[10px]">{option.statusLabel}</span> : undefined}
+              onSelect={() => onSelect(option.value)}
+              optionProps={{
+                id: getOptionId(index),
+                'aria-selected': selected,
+                'data-active': active || undefined
+              }}>
+              <span className="truncate">{option.label}</span>
+            </ModelSelectorRow>
+          </div>
+        )
+      })}
+    </ScrollArea>
+  )
+}
+
 export const FileProcessorSelector = ({
   value,
   options,
@@ -76,14 +149,14 @@ export const FileProcessorSelector = ({
     })
 
   return (
-    <SelectorShell
-      trigger={
+    <Selector.Root open={open} onOpenChange={setOpen}>
+      <Selector.Trigger>
         <Button
           type="button"
           variant="outline"
           aria-label={ariaLabel}
           className={cn(
-            'h-8 w-full min-w-0 justify-between gap-2 rounded-md px-3 font-normal text-sm shadow-none',
+            'h-8 w-full min-w-0 justify-between gap-2 rounded-md px-3 text-sm font-normal shadow-none',
             selectedOption ? 'text-foreground' : 'text-muted-foreground'
           )}>
           <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -92,79 +165,44 @@ export const FileProcessorSelector = ({
           </span>
           <ChevronDown className="size-4 shrink-0 opacity-50" />
         </Button>
-      }
-      open={open}
-      onOpenChange={setOpen}
-      width="var(--radix-popover-trigger-width)"
-      contentHeight={contentHeight}
-      bottomAction={[
-        {
-          icon: <Settings2 className="size-3.5" />,
-          label: settingsLabel,
-          onClick: handleSettingsNavigate
-        },
-        {
-          type: 'selectable',
-          icon: <CircleSlash className="size-3.5" />,
-          label: placeholder,
-          selected: value === null,
-          onClick: () => handleSelect(null)
-        }
-      ]}
-      contentProps={{
-        onKeyDown: handleKeyDown,
-        onOpenAutoFocus: (event) => {
+      </Selector.Trigger>
+      <Selector.Content
+        width="var(--radix-popover-trigger-width)"
+        sideOffset={4}
+        contentHeight={contentHeight}
+        onKeyDown={handleKeyDown}
+        onOpenAutoFocus={(event) => {
           event.preventDefault()
           listRef.current?.focus()
-        }
-      }}
-      data-testid="file-processor-selector-content">
-      {({ availableListHeight }) => (
-        <ScrollArea
-          contentProps={{ className: 'px-1 py-1' }}
-          viewportProps={{
-            id: listboxId,
-            ref: listRef,
-            role: 'listbox',
-            'aria-label': ariaLabel,
-            'aria-activedescendant': activeOptionId,
-            tabIndex: 0,
-            className: 'outline-none'
-          }}
-          className="min-h-0 flex-1"
-          style={{ height: availableListHeight ?? listHeight }}>
-          {options.map((option, index) => {
-            const selected = option.value === value
-            const active = index === activeIndex
-
-            return (
-              <div
-                key={option.value}
-                className="py-0.5"
-                data-listbox-option-index={index}
-                onMouseEnter={() => {
-                  if (!option.disabled) setActiveIndex(index)
-                }}>
-                <ModelSelectorRow
-                  selected={selected}
-                  focused={active}
-                  disabled={option.disabled}
-                  showSelectedIndicator={selected}
-                  leading={<ProcessorRowIcon processorId={option.value} />}
-                  trailing={option.statusLabel ? <span className="text-[10px]">{option.statusLabel}</span> : undefined}
-                  onSelect={() => handleSelect(option.value)}
-                  optionProps={{
-                    id: getOptionId(index),
-                    'aria-selected': selected,
-                    'data-active': active || undefined
-                  }}>
-                  <span className="truncate">{option.label}</span>
-                </ModelSelectorRow>
-              </div>
-            )
-          })}
-        </ScrollArea>
-      )}
-    </SelectorShell>
+        }}
+        data-testid="file-processor-selector-content">
+        <Selector.Body>
+          <FileProcessorListBody
+            listboxId={listboxId}
+            listRef={listRef}
+            ariaLabel={ariaLabel}
+            activeOptionId={activeOptionId}
+            fallbackHeight={listHeight}
+            options={options}
+            value={value}
+            activeIndex={activeIndex}
+            getOptionId={getOptionId}
+            onHoverIndex={setActiveIndex}
+            onSelect={handleSelect}
+          />
+        </Selector.Body>
+        <Selector.Footer className="p-1">
+          <Selector.Action icon={<Settings2 className="size-3.5" />} onClick={handleSettingsNavigate}>
+            {settingsLabel}
+          </Selector.Action>
+          <Selector.SelectableAction
+            icon={<CircleSlash className="size-3.5" />}
+            selected={value === null}
+            onClick={() => handleSelect(null)}>
+            {placeholder}
+          </Selector.SelectableAction>
+        </Selector.Footer>
+      </Selector.Content>
+    </Selector.Root>
   )
 }

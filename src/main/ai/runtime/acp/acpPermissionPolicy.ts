@@ -1,17 +1,17 @@
-import fs from 'node:fs'
-import path from 'node:path'
-
+import { isRuntimeMcpWireTool, normalizeRuntimeMcpToolName } from '@cherrystudio/agent-runtime'
 import {
   extractAcpToolCommand,
   extractAcpToolPaths as extractRawInputPaths
 } from '@cherrystudio/agent-runtime-acp/tools'
 import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
+import { isPathWithinRootSync } from '@main/ai/toolApproval/pathContainment'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
   type LocalAgentConfiguration,
   type LocalAgentRuntime,
   type LocalAgentSelection,
+  type LocalAgentSessionInfo,
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -115,27 +115,22 @@ export function isAcpHostPermissionMode(value: string): value is AcpHostPermissi
 
 export function buildAcpIdleSessionView(
   config: LocalAgentRuntime,
-  context: { isOrdinaryConversation: boolean; isConnecting: boolean }
+  context: { isOrdinaryConversation: boolean; isConnecting: boolean; cachedInfo?: LocalAgentSessionInfo }
 ): Pick<
   Extract<LocalAgentSessionView, { info: null }>,
-  'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
+  'cachedInfo' | 'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
 > {
-  if (context.isOrdinaryConversation) {
-    return {
-      permissionUnavailable: true,
-      ...(context.isConnecting && { connecting: true as const })
-    }
-  }
   const idleMode = getLocalAgentLaunchMode(config)
   const idleHostPermission = getAcpHostPermissionModeSelection(idleMode)
   const idleLaunchPermission = getAcpLaunchBypassArgs(config)
     ? getAcpLaunchPermission(idleHostPermission ?? idleMode, false)
     : undefined
   return {
+    ...(context.cachedInfo && { cachedInfo: context.cachedInfo }),
     ...(context.isConnecting && { connecting: true as const }),
-    idleMode,
-    idleHostPermission,
-    idleLaunchPermission
+    idleMode: context.cachedInfo?.mode ?? idleMode,
+    idleHostPermission: context.cachedInfo?.hostPermission ?? idleHostPermission,
+    idleLaunchPermission: context.cachedInfo?.launchPermission ?? idleLaunchPermission
   }
 }
 
@@ -162,61 +157,8 @@ export function createAcpSessionPermissionGrants(): AcpSessionPermissionGrants {
   }
 }
 
-/**
- * Symlink-aware containment check (walks missing suffix up to the deepest existing ancestor).
- * Fails closed on dangling symlinks or filesystem errors.
- */
-function canonicalPathForContainment(candidatePath: string): string | undefined {
-  let current = path.resolve(candidatePath)
-  const missingSuffix: string[] = []
-
-  while (true) {
-    try {
-      return path.resolve(fs.realpathSync.native(current), ...missingSuffix)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
-        return undefined
-      }
-    }
-
-    try {
-      fs.lstatSync(current)
-      return undefined
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
-        return undefined
-      }
-    }
-
-    const parent = path.dirname(current)
-    if (parent === current) return undefined
-    missingSuffix.unshift(path.basename(current))
-    current = parent
-  }
-}
-
-const AMBIGUOUS_HOME_PATH_PATTERN = /^~(?:$|[\\/]|[^\\/]+[\\/])/
-const URI_SCHEME_PATH_PATTERN = /^(?:file:|[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)/i
-const WINDOWS_DRIVE_RELATIVE_PATH_PATTERN = /^[a-zA-Z]:(?![\\/])/
-
 export function isPathWithinWorkspace(targetPath: string, cwd: string): boolean {
-  if (!targetPath || !cwd || targetPath !== targetPath.trim() || cwd !== cwd.trim()) return false
-  if (
-    AMBIGUOUS_HOME_PATH_PATTERN.test(targetPath) ||
-    URI_SCHEME_PATH_PATTERN.test(targetPath) ||
-    (process.platform === 'win32' && WINDOWS_DRIVE_RELATIVE_PATH_PATTERN.test(targetPath))
-  ) {
-    return false
-  }
-
-  const resolvedCwd = path.resolve(cwd)
-  const resolvedTarget = path.resolve(resolvedCwd, targetPath)
-  const canonicalCwd = canonicalPathForContainment(resolvedCwd)
-  const canonicalTarget = canonicalPathForContainment(resolvedTarget)
-  if (!canonicalCwd || !canonicalTarget) return false
-
-  const relative = path.relative(canonicalCwd, canonicalTarget)
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  return isPathWithinRootSync(targetPath, cwd)
 }
 
 export function classifyAcpToolKind(tool: AcpPermissionToolLike): 'read' | 'mutation' | 'execute' | 'other' {
@@ -349,13 +291,27 @@ export function evaluateAcpClientTerminal({
   return 'ask'
 }
 
-const INJECTED_ACP_AUTOMATION_TOOL_PATTERN =
-  /^(?:mcp__automation__(?:js|reset)|mcp_automation\.(?:js|reset)|automation(?:__|\s*:\s*|\/|-|_)(?:js|reset))$/i
-
-export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetId: string | undefined): boolean {
-  if (classifyAcpToolKind(tool) !== 'other') return false
+/**
+ * Strictly match tools dispatched through this connection's injected `cherry_studio` gateway wire server.
+ * Only `kind === 'other'` tools carrying an explicit `mcp__<wire>__`, `mcp_<wire>.`, or `<wire>:` prefix
+ * may skip the redundant ACP permission prompt and rely on the gateway's single approval gate.
+ */
+export function isCherryGatewayWireTool(
+  tool: AcpPermissionToolLike,
+  wireServerName: string | undefined,
+  presetId: string | undefined
+): boolean {
+  if (!wireServerName || classifyAcpToolKind(tool) !== 'other') return false
   const name = (tool.name ?? tool.title ?? '').trim()
-  if (INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(name)) return true
+  if (isRuntimeMcpWireTool(name, wireServerName)) return true
   const native = acpPreset(presetId)?.automationName?.(name, tool.rawInput)
-  return !!native && INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(native)
+  return !!native && isRuntimeMcpWireTool(native, wireServerName)
+}
+
+/** Normalize gateway wire tool names (including unique suffixes, dot, and colon forms) to `mcp__cherry_studio__`. */
+export function normalizeGatewayWireToolName(
+  toolName: string | undefined,
+  wireServerName: string | undefined
+): string | undefined {
+  return normalizeRuntimeMcpToolName(toolName, wireServerName)
 }

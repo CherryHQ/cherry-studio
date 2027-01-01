@@ -8,7 +8,6 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import type { SerializedError } from './error'
 import type { FileMetadata } from './file'
 import type { GenerateImageResponse } from './image'
-import type { McpToolResponse, NormalToolResponse } from './mcpTool'
 import type { Metrics, Usage } from './message'
 import type { Model } from './model'
 import type { WebSearchResponse, WebSearchSource } from './webSearchProvider'
@@ -108,9 +107,7 @@ export interface ToolMessageBlock extends BaseMessageBlock {
   toolName?: string
   arguments?: Record<string, any>
   content?: string | object
-  metadata?: BaseMessageBlock['metadata'] & {
-    rawMcpToolResponse?: McpToolResponse | NormalToolResponse
-  }
+  metadata?: BaseMessageBlock['metadata']
 }
 
 // 文件块
@@ -216,7 +213,6 @@ export interface Response {
   usage?: Usage
   metrics?: Metrics
   webSearch?: WebSearchResponse
-  mcpToolResponse?: McpToolResponse[]
   generateImage?: GenerateImageResponse
   error?: ResponseError
 }

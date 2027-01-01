@@ -30,6 +30,9 @@ const mockMemoryCache = new Map<string, any>()
 const mockSharedCache = new Map<SharedCacheKey, any>()
 const mockPersistCache = new Map<RendererPersistCacheKey, any>()
 
+// Production memoizes the persist setter per key; effects that depend on it must not re-run every render.
+const mockPersistSetters = new Map<RendererPersistCacheKey, any>()
+
 // Initialize caches with defaults.
 // The shared map is deliberately NOT pre-populated: production resolves schema
 // defaults in the writable hook's fallback path, never by materializing them
@@ -272,17 +275,23 @@ export const mockUsePersistCache = vi.fn(
     }
 
     // Mock setValue function (mirrors production functional-updater handling)
-    const setValue = vi.fn((value: SetAction<RendererPersistCacheSchema[K]>) => {
-      if (typeof value === 'function') {
-        const prev = (mockPersistCache.get(key) ?? DefaultRendererPersistCache[key]) as RendererPersistCacheSchema[K]
-        mockPersistCache.set(key, value(prev))
-      } else {
-        mockPersistCache.set(key, value)
-      }
-      notifyPersistSubscribers(key)
-    })
+    if (!mockPersistSetters.has(key)) {
+      mockPersistSetters.set(
+        key,
+        vi.fn((value: SetAction<RendererPersistCacheSchema[K]>) => {
+          if (typeof value === 'function') {
+            const prev = (mockPersistCache.get(key) ??
+              DefaultRendererPersistCache[key]) as RendererPersistCacheSchema[K]
+            mockPersistCache.set(key, value(prev))
+          } else {
+            mockPersistCache.set(key, value)
+          }
+          notifyPersistSubscribers(key)
+        })
+      )
+    }
 
-    return [currentValue, setValue]
+    return [currentValue, mockPersistSetters.get(key)]
   }
 )
 
@@ -327,6 +336,7 @@ export const MockUseCacheUtils = {
     mockMemoryCache.clear()
     mockSharedCache.clear()
     mockPersistCache.clear()
+    mockPersistSetters.clear()
 
     Object.entries(DefaultUseCache).forEach(([key, value]) => {
       mockMemoryCache.set(key, value)

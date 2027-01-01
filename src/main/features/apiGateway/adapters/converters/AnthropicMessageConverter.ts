@@ -5,7 +5,7 @@
  * Handles messages, tools, and special content types (images, thinking, tool results).
  */
 
-import { createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { JSONSchema7 as JsonSchemaLike } from '@ai-sdk/provider'
@@ -27,19 +27,14 @@ import type { AnthropicCacheTtl, Provider } from '@shared/data/types/provider'
 import { isGemini3ModelId } from '@shared/utils/model'
 
 import type { ReasoningCacheReaders } from '../../reasoningCache'
+import { hasToolId } from '../../utils/anthropicToolHistory'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapAnthropicThinkingToProviderOptions } from './providerOptionsMapper'
+import { ReplayToolIds } from './replayToolIds'
+import { buildResponsesToolName, isBlankToolName, isResponsesCompatibleToolName } from './toolName'
 
 export interface AnthropicConverterOptions extends ReasoningCacheReaders {
   cacheControlTtl?: AnthropicCacheTtl
-}
-
-const RESPONSES_TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
-const RESPONSES_TOOL_NAME_MAX_LENGTH = 64
-const TOOL_NAME_HASH_LENGTH = 12
-
-function isResponsesCompatibleToolName(name: string): boolean {
-  return name.length <= RESPONSES_TOOL_NAME_MAX_LENGTH && RESPONSES_TOOL_NAME_PATTERN.test(name)
 }
 
 function sanitizeDescription(value: string): string {
@@ -54,13 +49,6 @@ function sanitizeDescription(value: string): string {
     out += value[i]
   }
   return out
-}
-
-function buildResponsesToolName(name: string, attempt: number): string {
-  const sanitized = Array.from(name, (char) => (RESPONSES_TOOL_NAME_PATTERN.test(char) ? char : '_')).join('') || '_'
-  const hash = createHash('sha1').update(`${name}\0${attempt}`).digest('hex').slice(0, TOOL_NAME_HASH_LENGTH)
-  const prefixLength = RESPONSES_TOOL_NAME_MAX_LENGTH - hash.length - 1
-  return `${sanitized.slice(0, prefixLength)}_${hash}`
 }
 
 /** The `apiModelId` half of a gateway `providerId:apiModelId` address, split at the
@@ -256,13 +244,29 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
 
     // tool_use id → result conversion.
     const toolResults = new Map<string, ToolResultConversion>()
-    for (const msg of params.messages) {
+    const ids = new ReplayToolIds()
+    const pendingIds: string[] = []
+    let previousRole: MessageParam['role'] | undefined
+    for (const msg of inputMessages) {
+      if (msg.role === 'system') continue
+      // Consecutive assistant fragments share a turn. Never pair an ID-less result across turns.
+      if (msg.role === 'assistant' && previousRole === 'user') pendingIds.length = 0
+      previousRole = msg.role
       if (!Array.isArray(msg.content)) continue
       for (const block of msg.content) {
-        if (block.type === 'tool_result') {
-          toolResults.set(block.tool_use_id, {
+        if (block.type === 'tool_use') {
+          const id = hasToolId(block.id) ? block.id : `toolu_${randomUUID()}`
+          ids.call(block, id)
+          if (!hasToolId(block.id)) pendingIds.push(id)
+        } else if (block.type === 'tool_result') {
+          const sourceId = hasToolId(block.tool_use_id) ? block.tool_use_id : pendingIds.shift()
+          if (!sourceId) {
+            throw new UnsupportedFunctionalityError({ functionality: 'tool_result without a matching tool_use ID' })
+          }
+          const id = ids.result(block, sourceId)
+          toolResults.set(id, {
             ...toolResultToOutput(
-              block.tool_use_id,
+              id,
               block.content ?? '',
               (name) => this.toProviderToolName(name),
               this.options.cacheControlTtl
@@ -309,7 +313,10 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
           const part: ReasoningUIPart = {
             type: 'reasoning',
             text: block.thinking,
-            providerMetadata: replay ?? { anthropic: { signature: block.signature } }
+            providerMetadata: {
+              ...replay,
+              anthropic: { signature: block.signature ?? '', ...replay?.anthropic }
+            }
           }
           parts.push(part)
         } else if (block.type === 'redacted_thinking') {
@@ -317,7 +324,10 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
           const part: ReasoningUIPart = {
             type: 'reasoning',
             text: '',
-            providerMetadata: replay ?? { anthropic: { redactedData: block.data } }
+            providerMetadata: {
+              ...replay,
+              anthropic: { redactedData: block.data, ...replay?.anthropic }
+            }
           }
           parts.push(part)
         } else if (block.type === 'image') {
@@ -328,18 +338,20 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
         } else if (block.type === 'document') {
           parts.push(documentBlockToFilePart(block, this.options.cacheControlTtl))
         } else if (block.type === 'tool_use') {
-          const toolName = this.toProviderToolName(block.name)
+          const toolCallId = ids.get(block)
+          const toolName = isBlankToolName(block.name) ? 'unknown_tool' : this.toProviderToolName(block.name)
           const callProviderMetadata = {
             ...cacheProviderOptions(block, this.options.cacheControlTtl),
             ...(replay === null
               ? { cherry: { omitGeminiThoughtSignature: true } }
-              : (replay ?? this.buildToolCallProviderOptions(params.model, block.id)))
+              : (replay ??
+                this.buildToolCallProviderOptions(params.model, hasToolId(block.id) ? block.id : toolCallId)))
           }
-          const result = toolResults.get(block.id)
+          const result = toolResults.get(toolCallId)
           const base = {
             type: 'dynamic-tool' as const,
             toolName,
-            toolCallId: block.id,
+            toolCallId,
             ...(Object.keys(callProviderMetadata).length ? { callProviderMetadata } : {})
           }
           const part: DynamicToolUIPart = result
@@ -363,7 +375,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
         } else if (block.type === 'tool_result') {
           // The string output is absorbed into the matching tool_use part above;
           // relocated images surface here with call-id anchors for parallel results.
-          const relocatedParts = toolResults.get(block.tool_use_id)?.relocatedParts
+          const relocatedParts = toolResults.get(ids.get(block))?.relocatedParts
           if (relocatedParts?.length) {
             parts.push(...relocatedParts)
           }
@@ -414,7 +426,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       const rawSchema = toolDef.input_schema
       // Client tools always carry `input_schema`; without it this is a server tool
       // (bash/web_search/text_editor/tool_search/…) only Anthropic's own backend executes.
-      if (!rawSchema) continue
+      if (!rawSchema || isBlankToolName(toolDef.name)) continue
       const schema = rawSchema as JsonSchemaLike
 
       const aiTool = tool({
@@ -449,7 +461,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
     const names = [
       ...new Set(
         (tools ?? []).flatMap((toolDef) =>
-          'name' in toolDef && typeof toolDef.name === 'string' ? [toolDef.name] : []
+          'name' in toolDef && typeof toolDef.name === 'string' && !isBlankToolName(toolDef.name) ? [toolDef.name] : []
         )
       )
     ]
@@ -475,11 +487,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       return toolName
     }
 
-    let attempt = 0
-    let providerToolName = buildResponsesToolName(toolName, attempt)
-    while (this.clientToolNames.has(providerToolName)) {
-      providerToolName = buildResponsesToolName(toolName, ++attempt)
-    }
+    const providerToolName = buildResponsesToolName(toolName, this.clientToolNames)
     this.providerToolNames.set(toolName, providerToolName)
     this.clientToolNames.set(providerToolName, toolName)
     return providerToolName

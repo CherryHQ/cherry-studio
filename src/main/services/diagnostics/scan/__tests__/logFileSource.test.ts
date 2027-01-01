@@ -8,8 +8,8 @@ import { openReadableFileSnapshot } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { readRawLines } from '../../sourceCollector'
-import type { DiagnosticTimeRange } from '../../types'
-import { collectErrorLogRecords, MAX_SCAN_RECORDS } from '../logFileSource'
+import type { DiagnosticTimeRange, StagedSource } from '../../types'
+import { collectCredentialLogRecords, collectErrorLogRecords, MAX_SCAN_RECORDS } from '../logFileSource'
 
 function logLine(fields: Record<string, unknown>): string {
   return `${JSON.stringify(fields)}\n`
@@ -230,6 +230,41 @@ describe('collectErrorLogRecords', () => {
     expect(record.detail?.length).toBeLessThanOrEqual(8 * 1024)
   })
 
+  it('keeps astral characters whole when capping message and stack', async () => {
+    const inRange = now - 10 * 60 * 1_000
+    await writeFile(
+      path.join(logsDir, logFileName(now)),
+      logLine({
+        timestamp: localTimestamp(inRange),
+        level: 'error',
+        message: `${'m'.repeat(4 * 1024 - 1)}🚀 tail`,
+        stack: `${'s'.repeat(4 * 1024 - 1)}🚀 tail`
+      })
+    )
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    const [record] = scan.records
+    expect(record.message).toBe('m'.repeat(4 * 1024 - 1))
+    expect(record.stack).toBe('s'.repeat(4 * 1024 - 1))
+  })
+
+  it('keeps astral characters whole when capping the serialized detail', async () => {
+    const inRange = now - 10 * 60 * 1_000
+    const prefix = '{"note":"'
+    const note = 'e'.repeat(8 * 1024 - 1 - prefix.length) + '🚀 tail'
+    await writeFile(
+      path.join(logsDir, logFileName(now)),
+      logLine({ timestamp: localTimestamp(inRange), level: 'error', message: 'detail cap', note })
+    )
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    const [record] = scan.records
+    expect(record.detail).toBe(`${prefix}${'e'.repeat(8 * 1024 - 1 - prefix.length)}`)
+    expect(record.truncated).toBe(true)
+  })
+
   it('drops the oldest records when the cap is exceeded, not the newest', async () => {
     const inRange = now - 5 * 60 * 1_000
     const overflow = 5
@@ -261,6 +296,28 @@ describe('collectErrorLogRecords', () => {
     expect(scan.records.map((record) => record.message)).toEqual(['shard.0', 'shard.2', 'shard.10'])
   })
 
+  it('reads current .N.log shards after the legacy .log.N shards of an upgrade day', async () => {
+    const inRange = now - 5 * 60 * 1_000
+    const day = logFileName(now).replace(/\.log$/, '')
+    const shards = [
+      [`${day}.log`, 'first'],
+      [`${day}.log.2`, 'legacy 2'],
+      [`${day}.log.10`, 'legacy 10'],
+      [`${day}.2.log`, 'current 2'],
+      [`${day}.10.log`, 'current 10']
+    ]
+    for (const [name, message] of shards) {
+      await writeFile(
+        path.join(logsDir, name),
+        logLine({ timestamp: localTimestamp(inRange), level: 'error', message })
+      )
+    }
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    expect(scan.records.map((record) => record.message)).toEqual(shards.map(([, message]) => message))
+  })
+
   it('keeps reading newer shards after an older one fills the cap', async () => {
     const inRange = now - 5 * 60 * 1_000
     let older = ''
@@ -279,5 +336,126 @@ describe('collectErrorLogRecords', () => {
     expect(scan.records).toHaveLength(MAX_SCAN_RECORDS)
     expect(scan.records.at(-1)?.message).toBe('newest')
     expect(scan.records[0].message).toBe('old 1')
+  })
+})
+
+describe('collectCredentialLogRecords', () => {
+  let stageDir: string
+  const now = Date.parse('2026-08-20T12:00:00')
+
+  beforeEach(async () => {
+    stageDir = await mkdtemp(path.join(tmpdir(), 'scan-credential-source-'))
+  })
+
+  afterEach(async () => {
+    await rm(stageDir, { recursive: true, force: true })
+  })
+
+  async function stagedLog(lines: string[], archiveName = 'logs/app.2026-08-20.log'): Promise<StagedSource> {
+    const filePath = path.join(stageDir, archiveName.replaceAll('/', '-'))
+    await writeFile(filePath, lines.join(''))
+    return {
+      archiveName,
+      bytes: Buffer.byteLength(lines.join('')),
+      kind: 'logs',
+      malformedLineCount: 0,
+      path: AbsoluteFilePathSchema.parse(filePath)
+    }
+  }
+
+  it('finds a quoted credential that JSON escaping hides from the raw line', async () => {
+    const source = await stagedLog([
+      logLine({
+        timestamp: localTimestamp(now),
+        level: 'info',
+        message: 'request failed with apiKey="abcdefghijklmnopqrstuvwx" in config'
+      })
+    ])
+
+    const result = await collectCredentialLogRecords([source])
+
+    expect(result.scannedRecordCount).toBe(1)
+    expect(result.records).toHaveLength(1)
+    expect(result.records[0].detail).toContain('apiKey')
+  })
+
+  it('still matches credentials carried by structured fields', async () => {
+    const source = await stagedLog([
+      logLine({
+        timestamp: localTimestamp(now),
+        level: 'info',
+        message: 'provider request failed',
+        context: { apiKey: 'abcdefghijklmnopqrstuvwx' }
+      })
+    ])
+
+    const result = await collectCredentialLogRecords([source])
+
+    expect(result.records).toHaveLength(1)
+  })
+
+  it('ignores records without credential-shaped values', async () => {
+    const source = await stagedLog([
+      logLine({ timestamp: localTimestamp(now), level: 'info', message: 'ordinary provider failure' })
+    ])
+
+    const result = await collectCredentialLogRecords([source])
+
+    expect(result.scannedRecordCount).toBe(1)
+    expect(result.records).toHaveLength(0)
+  })
+
+  it('scans current size-rotated shards named app.<date>.N.log', async () => {
+    const source = await stagedLog(
+      [
+        logLine({
+          timestamp: localTimestamp(now),
+          level: 'info',
+          message: 'provider request failed',
+          context: { apiKey: 'abcdefghijklmnopqrstuvwx' }
+        })
+      ],
+      'logs/app.2026-08-20.1.log'
+    )
+
+    const result = await collectCredentialLogRecords([source])
+
+    expect(result.scannedRecordCount).toBe(1)
+    expect(result.records).toHaveLength(1)
+  })
+
+  it('scans legacy shards named app.<date>.log.N', async () => {
+    const source = await stagedLog(
+      [
+        logLine({
+          timestamp: localTimestamp(now),
+          level: 'info',
+          message: 'provider request failed',
+          context: { apiKey: 'abcdefghijklmnopqrstuvwx' }
+        })
+      ],
+      'logs/app.2026-08-20.log.1'
+    )
+
+    const result = await collectCredentialLogRecords([source])
+
+    expect(result.scannedRecordCount).toBe(1)
+    expect(result.records).toHaveLength(1)
+  })
+
+  it('skips error-family and non-log staged entries', async () => {
+    const credentialLine = logLine({
+      timestamp: localTimestamp(now),
+      level: 'info',
+      message: 'provider request failed',
+      context: { apiKey: 'abcdefghijklmnopqrstuvwx' }
+    })
+    const errorLog = await stagedLog([credentialLine], 'logs/app-error.2026-08-20.1.log')
+    const trace = await stagedLog([credentialLine], 'traces/renderer/trace.jsonl')
+
+    const result = await collectCredentialLogRecords([errorLog, trace])
+
+    expect(result.scannedRecordCount).toBe(0)
+    expect(result.records).toHaveLength(0)
   })
 })

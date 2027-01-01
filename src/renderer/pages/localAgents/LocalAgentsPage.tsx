@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TooltipProvider } from '@cherrystudio/ui'
@@ -9,13 +10,16 @@ import { CodeCli } from '@shared/types/codeCli'
 import { LocalAgentCliConfig } from './components/LocalAgentCliConfig'
 import { LocalAgentDetails, LocalAgentDirectory } from './components/LocalAgentDirectory'
 import { ManagedLocalAgentDetails } from './components/ManagedLocalAgentDetails'
+import type { OpenClawStartupError } from './hooks/useOpenClawGatewayController'
 
-export default function LocalAgentsPage() {
+export default function LocalAgentsPage({ routePath }: { routePath?: '/app/local-agents' }) {
   const { t } = useTranslation()
   const { isPinned, setPinned } = useSidebarShortcuts()
+  const openClawStartupErrorState = useState<OpenClawStartupError | null>(null)
   return (
     <TooltipProvider delayDuration={800}>
       <LocalAgentDirectory
+        routePath={routePath}
         getRowMenuItems={(id, tool, name) => {
           const target = createSidebarShortcutTarget(
             tool ? SIDEBAR_SHORTCUT_PROVIDER_IDS.CODE_CLI : SIDEBAR_SHORTCUT_PROVIDER_IDS.LOCAL_AGENT,
@@ -24,11 +28,11 @@ export default function LocalAgentsPage() {
           const pinned = isPinned(target)
           return [
             {
-              type: 'item',
+              type: 'command',
               id: `code-cli.toggle-sidebar.${id}`,
               label: t(pinned ? 'miniApp.remove_from_sidebar' : 'miniApp.add_to_sidebar'),
               icon: <SidebarShortcutIcon size={14} pinned={pinned} />,
-              onSelect: () => setPinned(target, !pinned, name)
+              run: () => setPinned(target, !pinned, name)
             }
           ]
         }}
@@ -38,6 +42,7 @@ export default function LocalAgentsPage() {
             <ManagedLocalAgentDetails
               key={props.preset.id}
               {...props}
+              openClawStartupErrorState={openClawStartupErrorState}
               tool={props.preset.id === 'openclaw' ? CodeCli.OPENCLAW : CodeCli.DEEPSEEK_HARNESS}
             />
           ) : (

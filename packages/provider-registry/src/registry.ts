@@ -1,9 +1,18 @@
 import { ModelIndex, ProviderModelIndex } from './registry-index'
+import {
+  type LocalRuntimeCatalog,
+  type LocalModelCatalog,
+  type LocalModelRelease,
+  localModelListSchema,
+  LocalRuntimeListSchema
+} from './schemas/local-model'
 import { type ModelConfig, ModelListSchema } from './schemas/model'
 import type { ProviderConfig } from './schemas/provider'
 import { type ProviderModelOverride, ProviderModelListSchema } from './schemas/provider-models'
 
 export interface ModelSnapshot {
+  readonly localRuntimes?: LocalRuntimeCatalog
+  readonly localModels?: LocalModelCatalog
   readonly models: { readonly version: string; readonly models: readonly ModelConfig[] }
   readonly providerModels: { readonly version: string; readonly overrides: readonly ProviderModelOverride[] }
 }
@@ -13,6 +22,7 @@ export interface RegistryCatalog extends ModelSnapshot {
 }
 
 export interface Registry {
+  listLocalModels(): readonly LocalModelRelease[]
   listProviders(): readonly ProviderConfig[]
   listModels(): readonly ModelConfig[]
   getOverridesForProvider(providerId: string): readonly ProviderModelOverride[]
@@ -22,9 +32,19 @@ export interface Registry {
 }
 
 /** Parse untrusted model metadata; provider routing is supplied separately by the application. */
-export function parseModelSnapshot(input: { models: unknown; providerModels: unknown }): ModelSnapshot {
+export function parseModelSnapshot(input: {
+  models: unknown
+  providerModels: unknown
+  localModels?: unknown
+  localRuntimes?: unknown
+}): ModelSnapshot {
+  const runtimes = input.localRuntimes === undefined ? undefined : LocalRuntimeListSchema.parse(input.localRuntimes)
   return {
+    ...(runtimes && { localRuntimes: runtimes }),
     models: ModelListSchema.parse(input.models),
+    ...(input.localModels !== undefined && {
+      localModels: localModelListSchema(runtimes?.engineRuntimes).parse(input.localModels)
+    }),
     providerModels: ProviderModelListSchema.parse(input.providerModels)
   }
 }
@@ -37,6 +57,7 @@ export function createRegistry(catalog: RegistryCatalog): Registry {
   const overrideIndex = new ProviderModelIndex(catalog.providerModels.overrides)
   return {
     listModels: () => models,
+    listLocalModels: () => catalog.localModels?.models ?? [],
     listProviders: () => providers,
     findProvider: (id) => providers.find((provider) => provider.id === id) ?? null,
     findModel: (id) => modelIndex.findModel(id),

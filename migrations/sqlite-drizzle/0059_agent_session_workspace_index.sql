@@ -1,0 +1,1 @@
+CREATE INDEX `agent_session_workspace_idx` ON `agent_session` (`workspace_id`);
