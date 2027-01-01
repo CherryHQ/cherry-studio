@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { classifyMcpFailure, McpConfigurationError } from '../failureFacts'
+import { classifyMcpFailure, McpConfigurationError, normalizeMcpTransportError } from '../failureFacts'
 
 describe('MCP failure classification', () => {
   it.each([SdkErrorCode.RequestTimeout, SdkErrorCode.ConnectionClosed, SdkErrorCode.InvalidResult])(
@@ -52,5 +52,15 @@ describe('MCP failure classification', () => {
     }
     expect(shouldReportFailure(classifyMcpFailure(new Error('shutdown'), false, true))).toBe(false)
     expect(shouldReportFailure(classifyMcpFailure(new Error('MCP connection issue'), true))).toBe(true)
+  })
+
+  it('normalizes Chromium resource exhaustion as transport_unavailable for external servers (#31695)', () => {
+    const normalized = normalizeMcpTransportError(new Error('net::ERR_INSUFFICIENT_RESOURCES'))
+    expect(normalized).toMatchObject({ name: 'McpTransportError', message: 'net::ERR_INSUFFICIENT_RESOURCES' })
+    expect(classifyMcpFailure(normalized, true)).toMatchObject({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'transport_unavailable'
+    })
   })
 })

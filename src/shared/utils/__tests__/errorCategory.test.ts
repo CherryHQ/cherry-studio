@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import {
   classifyErrorCategory,
+  extractGateway500ChromiumResourceError,
   extractHttpStatus,
   extractProviderRequestStatus,
+  isChromiumResourceErrorCode,
   isDashScopeModerationError,
   isIncompleteMaxOutputTokensError,
   isMcpErrorMessage,
@@ -1589,5 +1591,104 @@ describe('provider tool schema rejection mentioning MCP tool ids (#31195)', () =
     expect(isToolSchemaRejectionMessage(text)).toBe(false)
     expect(isMcpErrorMessage(text)).toBe(true)
     expect(classifyErrorCategory({ text })).toBe('mcp')
+  })
+})
+
+describe('Chromium resource exhaustion errors (#31695)', () => {
+  const openAi500 =
+    '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+  const openAi500WithCause =
+    '500: {"error":{"cause":{"name":"Error","message":"net::ERR_INSUFFICIENT_RESOURCES"},"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+  const openAi500Oom =
+    '500: {"error":{"message":"net::ERR_OUT_OF_MEMORY","type":"server_error","code":"internal_error"}}'
+  const anthropic500 = '500: {"type":"error","error":{"type":"api_error","message":"net::ERR_INSUFFICIENT_RESOURCES"}}'
+  const gemini500 = '500: {"error":{"code":500,"message":"net::ERR_INSUFFICIENT_RESOURCES","status":"INTERNAL"}}'
+
+  it.each([
+    'net::ERR_INSUFFICIENT_RESOURCES',
+    'net::ERR_OUT_OF_MEMORY',
+    'Error: net::ERR_INSUFFICIENT_RESOURCES',
+    'fetch failed: net::ERR_INSUFFICIENT_RESOURCES'
+  ])('classifies bare or wrapped Chromium resource error %s as insufficient_resources', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('insufficient_resources')
+  })
+
+  it.each([
+    ['OpenAI 500 without cause', openAi500],
+    ['OpenAI 500 with cause', openAi500WithCause],
+    ['OpenAI 500 out of memory', openAi500Oom],
+    ['Anthropic 500', anthropic500],
+    ['Gemini 500', gemini500]
+  ])('classifies gateway %s envelope as insufficient_resources', (_label, text) => {
+    expect(classifyErrorCategory({ text })).toBe('insufficient_resources')
+    expect(classifyErrorCategory({ text, status: 500 })).toBe('insufficient_resources')
+  })
+
+  it('keeps net::ERR_CONNECTION_REFUSED as network', () => {
+    expect(classifyErrorCategory({ text: 'net::ERR_CONNECTION_REFUSED' })).toBe('network')
+  })
+
+  it('does not match generic prose mentioning insufficient resources', () => {
+    expect(classifyErrorCategory({ text: 'The server has insufficient resources right now' })).toBe('unknown')
+  })
+
+  it.each([
+    [
+      'non-bare error message in 500 envelope',
+      '500: {"error":{"message":"Upstream failed with net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}',
+      undefined
+    ],
+    [
+      'non-gateway synthetic 500 envelope',
+      '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"upstream_error","code":"provider_500"}}',
+      undefined
+    ],
+    [
+      'non-resource Chromium error inside 500 envelope',
+      '500: {"error":{"message":"net::ERR_CONNECTION_REFUSED","type":"server_error","code":"internal_error"}}',
+      undefined
+    ],
+    [
+      'HTTP 503 envelope carrying net::ERR_INSUFFICIENT_RESOURCES',
+      '503: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}',
+      undefined
+    ],
+    ['HTTP 504 timeout', '504: Upstream request timed out', undefined],
+    ['explicit 503 with fetch failed', 'fetch failed', 503],
+    ['explicit 503 overriding 500 envelope text', openAi500, 503]
+  ])('keeps %s classified as server', (_label, text, status) => {
+    expect(classifyErrorCategory({ text, status })).toBe('server')
+  })
+
+  it('matches only bare Chromium resource error codes with isChromiumResourceErrorCode', () => {
+    expect(isChromiumResourceErrorCode('net::ERR_INSUFFICIENT_RESOURCES')).toBe(true)
+    expect(isChromiumResourceErrorCode('net::ERR_OUT_OF_MEMORY')).toBe(true)
+    expect(isChromiumResourceErrorCode('Error: net::ERR_INSUFFICIENT_RESOURCES')).toBe(false)
+    expect(isChromiumResourceErrorCode('net::ERR_CONNECTION_REFUSED')).toBe(false)
+    expect(isChromiumResourceErrorCode('insufficient resources')).toBe(false)
+  })
+
+  it('extracts only valid gateway 500 Chromium resource envelopes', () => {
+    expect(extractGateway500ChromiumResourceError(openAi500)).toBe('net::ERR_INSUFFICIENT_RESOURCES')
+    expect(extractGateway500ChromiumResourceError(openAi500WithCause)).toBe('net::ERR_INSUFFICIENT_RESOURCES')
+    expect(extractGateway500ChromiumResourceError(openAi500Oom)).toBe('net::ERR_OUT_OF_MEMORY')
+    expect(extractGateway500ChromiumResourceError(anthropic500)).toBe('net::ERR_INSUFFICIENT_RESOURCES')
+    expect(extractGateway500ChromiumResourceError(gemini500)).toBe('net::ERR_INSUFFICIENT_RESOURCES')
+    expect(extractGateway500ChromiumResourceError('500: not-json')).toBeUndefined()
+    expect(
+      extractGateway500ChromiumResourceError(
+        '503: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+      )
+    ).toBeUndefined()
+    expect(
+      extractGateway500ChromiumResourceError(
+        '500: {"error":{"message":"net::ERR_CONNECTION_REFUSED","type":"server_error","code":"internal_error"}}'
+      )
+    ).toBeUndefined()
+    expect(
+      extractGateway500ChromiumResourceError(
+        '500: {"error":{"message":"prefix net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+      )
+    ).toBeUndefined()
   })
 })

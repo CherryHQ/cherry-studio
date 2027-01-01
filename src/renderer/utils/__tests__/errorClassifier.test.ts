@@ -2021,3 +2021,54 @@ describe('classifyError AI SDK tool-input parse failures (#25237, #25401)', () =
     })
   })
 })
+
+describe('classifyError Chromium resource exhaustion (#31695)', () => {
+  const openAi500 =
+    '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+  const openAi500WithCause =
+    '500: {"error":{"cause":{"name":"Error","message":"net::ERR_INSUFFICIENT_RESOURCES"},"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+  const anthropic500 = '500: {"type":"error","error":{"type":"api_error","message":"net::ERR_INSUFFICIENT_RESOURCES"}}'
+  const gemini500 = '500: {"error":{"code":500,"message":"net::ERR_INSUFFICIENT_RESOURCES","status":"INTERNAL"}}'
+
+  it.each([
+    ['bare message', makeError({ message: 'net::ERR_INSUFFICIENT_RESOURCES' })],
+    [
+      'serialized ProviderTransportError',
+      makeError({
+        name: 'ProviderTransportError',
+        message: 'net::ERR_INSUFFICIENT_RESOURCES',
+        reason: 'insufficient_resources'
+      })
+    ],
+    ['OpenAI 500 envelope', makeError({ message: openAi500 })],
+    ['OpenAI 500 envelope with statusCode 500', makeError({ message: openAi500, statusCode: 500 })],
+    ['OpenAI 500 envelope with cause', makeError({ message: openAi500WithCause })],
+    ['Anthropic 500 envelope', makeError({ message: anthropic500 })],
+    ['Gemini 500 envelope', makeError({ message: gemini500 })]
+  ])('classifies %s as insufficient_resources with null navTarget', (_label, error) => {
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'insufficient_resources',
+      i18nKey: 'error.diagnosis.insufficient_resources',
+      navTarget: null
+    })
+  })
+
+  it('keeps net::ERR_CONNECTION_REFUSED pointing to general settings', () => {
+    expect(classifyError(makeError({ message: 'net::ERR_CONNECTION_REFUSED' }), 'openai')).toEqual({
+      category: 'network',
+      i18nKey: 'error.diagnosis.network',
+      navTarget: '/settings/general'
+    })
+  })
+
+  it.each([
+    ['real HTTP 500', makeError({ statusCode: 500, message: 'Internal Server Error' })],
+    ['real HTTP 503', makeError({ statusCode: 503, message: 'Service Unavailable' })]
+  ])('keeps %s classified as server', (_label, error) => {
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'server',
+      i18nKey: 'error.diagnosis.server',
+      navTarget: null
+    })
+  })
+})

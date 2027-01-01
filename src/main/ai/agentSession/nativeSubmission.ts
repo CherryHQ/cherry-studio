@@ -14,9 +14,10 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
-import { toProviderTransportError } from '@main/ai/utils/customFetch'
+import { ProviderTransportError, toProviderTransportError } from '@main/ai/utils/customFetch'
 import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import {
+  extractGateway500ChromiumResourceError,
   extractHttpStatus,
   extractProviderServerStatus,
   isIncompleteMaxOutputTokensError
@@ -130,7 +131,16 @@ export function nativeOutcomeTerminal(
       const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
       const statusCode = extractHttpStatus(failure.message)
-      const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
+      let transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
+      if (!transport && !outputLimited && !compactionFiltered) {
+        const unwrappedResourceCode = extractGateway500ChromiumResourceError(failure.message)
+        if (unwrappedResourceCode) {
+          transport = new ProviderTransportError(
+            'insufficient_resources',
+            new Error(unwrappedResourceCode, { cause: failure })
+          )
+        }
+      }
       const serverStatus =
         transport || outputLimited || compactionFiltered ? undefined : extractProviderServerStatus(failure.message)
       const providerFailure =
