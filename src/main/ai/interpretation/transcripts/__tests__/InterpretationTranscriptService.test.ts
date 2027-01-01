@@ -265,23 +265,24 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.read(next)).resolves.toMatchObject({ segments: [HELLO], gaps: [] })
     })
 
-    it('leaves a damaged or deleted transcript alone when its last gap arrives', async () => {
-      const damaged = await meet()
-      const file = path.join(root, damaged, 'transcript.jsonl')
+    it('leaves a damaged transcript alone when its last gap arrives', async () => {
+      const id = await meet()
+      const file = path.join(root, id, 'transcript.jsonl')
       writeFileSync(file, '{"half')
-      const next = await begin()
-      sessions.reportGap(damaged, GAP)
+      await begin()
+      sessions.reportGap(id, GAP)
       await settle()
       expect(readFileSync(file, 'utf8')).toBe('{"half')
+    })
 
-      await sessions.stop(next)
-      const deleted = await meet()
+    it('does not look for a deleted transcript when its last gap arrives', async () => {
+      const id = await meet()
       await begin()
-      await transcripts.delete(deleted)
+      await transcripts.delete(id)
       vi.mocked(mockMainLoggerService.warn).mockClear()
-      sessions.reportGap(deleted, GAP)
+      sessions.reportGap(id, GAP)
       await settle()
-      expect(onDisk()).not.toContain(deleted)
+      expect(onDisk()).toEqual([])
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     })
 
