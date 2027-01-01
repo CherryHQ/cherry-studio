@@ -178,6 +178,26 @@ describe('caption stage', () => {
     ])
   })
 
+  it('keeps groups in order while they leave, whether in the same moment or one shortly after the other', () => {
+    const [a, b, spoken, c, d] = [done('a'), done('b'), say('c', 'c'), done('c'), say('d', 'd')]
+    const stage = at(at(at(EMPTY, 0, a), 100, a, b), 600, a, b, spoken)
+    expect(ids(stage)).toEqual(['a', 'b', 'c'])
+
+    // The translation of c pushes a out, and d pushes b out.
+    const together = at(at(stage, 700, a, b, spoken, d), 1_500, a, b, c, d)
+    const shortlyAfter = at(at(stage, 1_500, a, b, c), 1_600, a, b, c, d)
+    for (const { leaving, groups } of [together, shortlyAfter]) {
+      expect(leaving).toMatchObject([
+        { segment: { id: 'a' }, y: -50 },
+        { segment: { id: 'b' }, y: -25 }
+      ])
+      expect(groups).toMatchObject([
+        { segment: { id: 'c' }, y: 0 },
+        { segment: { id: 'd' }, y: 35 }
+      ])
+    }
+  })
+
   it('reserves the line of a translation once nobody has to read the previous group any more', () => {
     const a = done('a', 'a', 'y'.repeat(20))
     const stage = at(at(EMPTY, 0, a), 1_200, a, say('b', 'b'))
