@@ -194,18 +194,23 @@ export const pad = '${'x'.repeat(1024 * 1024)}';
     ).rejects.toMatchObject({ code: 1 })
   })
 
-  it('refuses to package a reserved __cherry path anywhere in the tree', async () => {
-    // The host owns the '__cherry' namespace. A package that carries it must never be written,
-    // at the root the installer checks or at any depth it does not.
-    for (const rel of ['__cherry/theme.css', path.join('sub', '__cherry', 'theme.css')]) {
-      const dir = await copyTemplate()
-      const target = path.join(dir, rel)
-      await fs.mkdir(path.dirname(target), { recursive: true })
-      await fs.writeFile(target, 'body {}')
-      await expect(packageApp(dir, path.join(await makeTempDir(), 'reserved.miniapp'))).rejects.toThrow(
-        /reserved '__cherry'/
-      )
-    }
+  it('refuses a top-level __cherry entry but packages a nested one', async () => {
+    // The host reserves the top-level '__cherry' directory: the installer rejects it and the runtime
+    // routes that prefix to host assets. A nested '__cherry' is ordinary content and must package.
+    const reserved = await copyTemplate()
+    await fs.mkdir(path.join(reserved, '__cherry'), { recursive: true })
+    await fs.writeFile(path.join(reserved, '__cherry', 'theme.css'), 'body {}')
+    await expect(packageApp(reserved, path.join(await makeTempDir(), 'reserved.miniapp'))).rejects.toThrow(
+      /reserved '__cherry'/
+    )
+
+    const nested = await copyTemplate()
+    await fs.mkdir(path.join(nested, 'sub', '__cherry'), { recursive: true })
+    await fs.writeFile(path.join(nested, 'sub', '__cherry', 'theme.css'), 'body {}')
+    const out = path.join(await makeTempDir(), 'nested.miniapp')
+    const packed = await packageApp(nested, out)
+    expect(packed.ok).toBe(true)
+    expect((await fs.readFile(out)).includes(Buffer.from('sub/__cherry/theme.css'))).toBe(true)
   })
 
   it('refuses to package an invalid app', async () => {

@@ -61,10 +61,10 @@ export async function packageApp(appDir, outFile) {
 
   const names = (await walk(resolved)).sort()
   if (names.length > 2000) throw new Error(`Package has ${names.length} entries; the limit is 2000`)
-  // The host owns the '__cherry' namespace, so a package that carries it anywhere in the tree would
-  // either be rejected at extraction or shadow a host-injected asset. Refuse it at any depth here,
-  // rather than only at the root where the installer happens to check.
-  const reserved = names.find((name) => name.split('/').includes('__cherry'))
+  // The host reserves a top-level '__cherry' directory: the installer rejects it at extraction and the
+  // runtime routes that prefix to host assets. A nested directory of the same name is ordinary content
+  // the host serves normally, so only the first segment is checked.
+  const reserved = names.find((name) => name.split('/')[0] === '__cherry')
   if (reserved) throw new Error(`Package must not contain the reserved '__cherry' directory: ${reserved}`)
 
   const chunks = []
