@@ -7,7 +7,7 @@ import { CommandFocusHostContext } from '@renderer/hooks/command'
 import { TabRouteActiveContext, TabRouteReadyContext } from '@renderer/hooks/tab'
 import { cn } from '@renderer/utils/style'
 
-import { DecisionToolbarRefContext, useComposerLayerActive } from '../../ComposerContext'
+import { ComposerDockHeightContext, DecisionToolbarRefContext, useComposerLayerActive } from '../../ComposerContext'
 import { ComposerSurfaceFrame, ComposerTextInput } from '../../ComposerSurfaceFrame'
 
 type DecisionDockProps = {
@@ -38,6 +38,7 @@ export function DecisionDock({
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(false)
   const toolbarRef = use(DecisionToolbarRefContext)
+  const dockHeight = use(ComposerDockHeightContext)
   const dockRef = useRef<HTMLDivElement>(null)
   const commandHost = use(CommandFocusHostContext)
   const active = useComposerLayerActive() && use(TabRouteActiveContext) && use(TabRouteReadyContext)
@@ -105,7 +106,10 @@ export function DecisionDock({
       tabIndex={permissionEnabled ? -1 : undefined}
       data-composer-decision=""
       className="flex min-h-0 min-w-0 flex-col"
-      style={{ maxHeight: maxHeight ?? '75vh' }}>
+      style={{
+        maxHeight:
+          maxHeight != null ? Math.max(maxHeight - dockHeight, 0) : dockHeight ? `calc(75vh - ${dockHeight}px)` : '75vh'
+      }}>
       <div
         className={cn(
           'flex min-h-0 flex-col border border-border bg-composer-surface p-1',

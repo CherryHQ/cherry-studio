@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import {
+  ComposerDockHeightContext,
   DecisionToolbarTargetContext,
   DecisionToolbarRefContext,
   ComposerLayerActiveProvider,
@@ -18,6 +19,7 @@ type ComposerCoreProps = {
 export default function ComposerCore({ fallback, className, dock }: ComposerCoreProps) {
   const activeOverride = useActiveComposerOverride()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const [dockHeight, setDockHeight] = useState(0)
   const layerActive = useComposerLayerActive()
   const primaryLayerRef = useRef<HTMLDivElement>(null)
   const previousOverrideIdRef = useRef<string | null>(null)
@@ -25,6 +27,17 @@ export default function ComposerCore({ fallback, className, dock }: ComposerCore
   const primaryHadFocusRef = useRef(false)
   const activeOverrideId = activeOverride?.id ?? null
   const primaryActive = !activeOverrideId
+
+  const measureDock = useCallback((node: HTMLDivElement) => {
+    const update = () => setDockHeight(node.offsetHeight)
+    update()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(node)
+    return () => {
+      observer?.disconnect()
+      setDockHeight(0)
+    }
+  }, [])
 
   useLayoutEffect(() => {
     const previousOverrideId = previousOverrideIdRef.current
@@ -61,7 +74,7 @@ export default function ComposerCore({ fallback, className, dock }: ComposerCore
       data-composer-active-override={activeOverrideId ?? undefined}
       className="relative flex w-full flex-col">
       {dock && (
-        <div data-composer-dock="" className="pointer-events-none relative z-0 w-full">
+        <div ref={measureDock} data-composer-dock="" className="pointer-events-none relative z-0 w-full">
           {dock}
         </div>
       )}
@@ -100,7 +113,9 @@ export default function ComposerCore({ fallback, className, dock }: ComposerCore
           className="relative z-1 w-full">
           <ComposerLayerActiveProvider value={layerActive}>
             <DecisionToolbarRefContext value={setToolbar}>
-              {activeOverride.render({ className })}
+              <ComposerDockHeightContext value={dockHeight}>
+                {activeOverride.render({ className })}
+              </ComposerDockHeightContext>
             </DecisionToolbarRefContext>
           </ComposerLayerActiveProvider>
         </div>

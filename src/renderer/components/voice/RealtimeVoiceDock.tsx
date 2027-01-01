@@ -165,7 +165,9 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                 }}
                 className={cn(
                   'rounded-full transition-opacity',
-                  canInterrupt ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default'
+                  canInterrupt ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default',
+                  // A short window needs this space to keep the question readable above its input.
+                  hasComposerOverride && '[@media(max-height:560px)]:hidden'
                 )}>
                 <RealtimeVoiceOrb
                   phase={displayPhase}
