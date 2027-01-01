@@ -16,7 +16,7 @@ const copy = {
   activeDescription: en['settings.redaction.description'],
   overview: en['settings.redaction.tabs.overview'],
   inactiveTitle: en['settings.redaction.overview.inactive_title'],
-  flowEmpty: en['settings.redaction.flow.empty'],
+  sparkline: en['settings.redaction.hero.sparkline_label'],
   timeRange: en['settings.redaction.hero.range_label'],
   auditViewMode: en['settings.redaction.audit.view_mode'],
   byRequest: en['settings.redaction.audit.mode_requests'],
@@ -88,9 +88,11 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
   const backButton = content.getByRole('button', { name: copy.back, exact: true })
   const overview = content.getByRole('region', { name: copy.overview, exact: true })
   const viewMode = content.getByRole('radiogroup', { name: copy.auditViewMode, exact: true })
-  const auditStatus = viewMode.locator('xpath=ancestor::section[1]').getByRole('status')
+  const auditStatus = content.getByRole('status')
   const redactionEnabled = () =>
     page.evaluate(async () => (await window.api.preference.get('feature.redaction.settings')).enabled)
+  const redactionRetentionDays = () =>
+    page.evaluate(async () => (await window.api.preference.get('feature.redaction.settings')).retentionDays)
 
   const openRedactionFromMenu = async () => {
     await openSettings(page)
@@ -120,13 +122,18 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
     await expect(overview).toBeVisible()
     await expect(overview.getByText(copy.inactiveTitle, { exact: true })).toBeVisible()
     await expect(overview.getByRole('alert')).toHaveCount(0)
-    await expect(
-      overview.getByRole('radiogroup', { name: copy.timeRange, exact: true }).getByRole('radio', {
-        name: copy.days30,
-        exact: true
-      })
-    ).toBeChecked()
+    const range = overview.getByRole('radiogroup', { name: copy.timeRange, exact: true })
+    const rangeRadio = (name: string) => range.getByRole('radio', { name, exact: true })
+    await expect(rangeRadio(copy.days7)).toBeVisible()
+    await expect(rangeRadio(copy.days30)).toBeVisible()
+    await rangeRadio(copy.days7).click()
+    await expect(rangeRadio(copy.days7)).toBeChecked()
+    await expect(rangeRadio(copy.days30)).not.toBeChecked()
+    await rangeRadio(copy.days30).click()
+    await expect(rangeRadio(copy.days30)).toBeChecked()
+    await expect(rangeRadio(copy.days7)).not.toBeChecked()
 
+    await radio(copy.byRequest).click()
     await expect(radio(copy.byRequest)).toBeChecked()
     await expect(auditStatus).toHaveText(copy.emptyRequests)
     await radio(copy.byValue).click()
@@ -147,7 +154,6 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
     await expect(status(copy.paused)).toHaveCount(0)
     await expect(content.getByText(copy.activeDescription, { exact: true })).toBeVisible()
     await expect(overview.getByText(copy.inactiveTitle, { exact: true })).toHaveCount(0)
-    await expect(overview.getByText(copy.flowEmpty, { exact: true })).toBeVisible()
     await expect(auditStatus).toHaveText(copy.liveWaiting)
     await expect.poll(redactionEnabled, 'The enabled flag must reach the preference store').toBe(true)
     await radio(copy.byRequest).click()
@@ -183,8 +189,22 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
     await expect(content.getByRole('radio', { name: copy.failOpen, exact: true })).toBeChecked()
     await expect(content.getByRole('radio', { name: copy.failClosed, exact: true })).toBeVisible()
     await expect(content.getByText(copy.retention, { exact: true })).toBeVisible()
-    await expect(content.getByRole('radio', { name: copy.days30, exact: true })).toBeChecked()
-    await expect(content.getByRole('radio', { name: copy.days7, exact: true })).toBeVisible()
+    const savedRetention = await redactionRetentionDays()
+    const retentionRadio = (name: string) => content.getByRole('radio', { name, exact: true })
+    const savedRetentionName = savedRetention === 7 ? copy.days7 : copy.days30
+    const otherRetention = savedRetention === 7 ? { name: copy.days30, value: 30 } : { name: copy.days7, value: 7 }
+    await expect(retentionRadio(savedRetentionName)).toBeChecked()
+    await expect(retentionRadio(otherRetention.name)).toBeVisible()
+    await retentionRadio(otherRetention.name).click()
+    await expect(retentionRadio(otherRetention.name)).toBeChecked()
+    await expect
+      .poll(redactionRetentionDays, 'The retention change must reach the preference store')
+      .toBe(otherRetention.value)
+    await retentionRadio(savedRetentionName).click()
+    await expect(retentionRadio(savedRetentionName)).toBeChecked()
+    await expect
+      .poll(redactionRetentionDays, 'The restored retention must reach the preference store')
+      .toBe(savedRetention)
     await expect(content.getByRole('button', { name: copy.clearLogs, exact: true })).toBeVisible()
     await screenshot(page, testInfo, 'redaction-rules-config')
 
@@ -204,7 +224,8 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
     await expect(master).toHaveAttribute('aria-checked', 'true')
     await expect(status(copy.active)).toBeVisible()
     await expect(content.getByText(copy.activeDescription, { exact: true })).toBeVisible()
-    await expect(overview.getByText(copy.flowEmpty, { exact: true })).toBeVisible()
+    await expect(overview.getByRole('img', { name: copy.sparkline, exact: true })).toBeVisible()
+    await radio(copy.byRequest).click()
     await expect(radio(copy.byRequest)).toBeChecked()
     await expect(auditStatus).toHaveText(copy.emptyRequests)
   })
