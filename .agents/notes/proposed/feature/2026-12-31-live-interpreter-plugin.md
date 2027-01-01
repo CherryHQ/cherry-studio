@@ -32,7 +32,7 @@ The session service and the caption window of live interpretation exist, but not
 | Owner | Decides |
 | --- | --- |
 | Preference `feature.interpretation.enabled` | Whether the plugin is on. The plugin list, both services and the shortcuts read this one value. |
-| `InterpretationSessionService` | Whether a session may start, and the end of a session when the plugin is switched off |
+| `InterpretationSessionService` | Whether a session may start, and the end of a session and of its text when the plugin is switched off |
 | `InterpretationCaptionWindowService` | The window, including closing it when the plugin is switched off |
 | Preferences | Chosen engine, language pair, caption look and caption width |
 | Persistent cache in the main process | The place of the captions on the screen |
@@ -43,7 +43,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 ## Invariants
 
 1. While the plugin is off there is no session, no caption window and no shortcut, whichever window or shortcut asks.
-2. Switching the plugin off ends a running session and closes its window. Switching it on starts nothing.
+2. Switching the plugin off ends a running session, closes its window and deletes the text of the last session. Switching it on starts nothing.
 3. The plugin is off until a person switches it on. That choice survives an update and a restart.
 4. Only code that ships with Cherry Studio can put a component on a settings page. A package, signed or not, still sends data.
 5. Cherry Studio never moves from a local to a cloud engine by itself. A cloud engine always follows a person's choice, and the page names who receives the sound.
@@ -56,7 +56,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 | --- | --- |
 | Start while the plugin is off | The main process refuses with its own reason. |
 | Plugin is switched off while an engine starts | The engine's signal aborts, no caption appears and the window closes. |
-| Plugin is switched off during a session | The session ends at once with the captions it has. The window closes instead of showing the end of the session. |
+| Plugin is switched off during a session | The session ends at once and its text is deleted. The window closes instead of showing the end of the session. |
 | A shortcut cannot start a session | The plugin's page opens and shows the reason. |
 | Chosen engine is missing or not ready | The choice stays. The first page and the topic name the engine and the reason, and Start is not available. |
 | No engine at all | The first page says that no engine is installed. |
@@ -107,7 +107,7 @@ The loader for packages builds a contribution field by field from validated data
 - **First page.** A panel with moving captions in the current look, then the language pair and the engine beside each other, the notice of where the sound goes, and Start. During a session the button stops it. The topic rows follow with their current values.
 - **Recognition and translation.** Two language cards with a swap button between them and the choice of one or both directions. Engine cards compare where the sound is processed, whether a connection is needed and which languages are possible. A demonstration engine is named as a demo. Below them are the models that the engine can use on this computer, for recognition and for translation. One button installs whatever is missing. It names the size, and it downloads nothing while the disk has too little room. Each model shows its progress, and the installation goes on when the page is closed. A link leads to Cherry's page for local models, the only place that deletes them.
 - **Captions.** A small screen on which the captions can be dragged to nine places and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines, the two opacities, font, edge and colours. A changed value can return to its default. An open caption window follows at once, and the page follows a drag of the window.
-- **Transcript.** The text of the last session with its speakers and pauses, and a button to copy it. It stays in memory as today and ends with the application.
+- **Transcript.** The text of the last session with its speakers and pauses, a button to copy it, and one to clear it once the session has ended. Clearing cannot be undone, so the page asks first. The text stays in memory only, until someone clears it, the next session starts, the plugin is switched off or the application quits.
 - **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A locked screen and sleep always pause, so neither is a choice.
 - **Sound.** The microphone, automatic gain and how easily a sound counts as speech, next to a picture of the last seconds that tells speech from other sounds. A test shows the level without a session. When the system refuses the microphone, the topic says so and opens the system's settings.
 
@@ -134,7 +134,7 @@ No table or column changes, and other built-in plugins keep their state. The int
 ## Acceptance criteria
 
 - AC1 — On a new and on an existing database the plugin is listed as off, other built-in plugins keep their state, and a choice survives a restart. (verification: unit and Electron)
-- AC2 — While the plugin is off, starting a session is refused. Switching it off during admission, start, a session or a pause ends the session and closes the window. (verification: unit)
+- AC2 — While the plugin is off, starting a session is refused. Switching it off during admission, start, a session or a pause ends the session and closes the window. Switching it off also deletes the text of the last session. (verification: unit)
 - AC3 — A built-in module can fill a topic page and supply topic values, and a package that declares either is refused or ignored. (verification: unit and renderer)
 - AC4 — The first page shows the current look, languages and engine, starts a session with them, stops it, and explains each reason why it cannot start. (verification: renderer)
 - AC5 — A development build labels the scripted engine as a demonstration. Without an engine the page says that none is installed and offers no Start. (verification: unit and renderer)
@@ -145,6 +145,7 @@ No table or column changes, and other built-in plugins keep their state. The int
 - AC10 — The shortcuts start, stop and pause a session, and do nothing while the plugin is off. (verification: unit)
 - AC11 — One button installs only the missing models, shows the progress of each, and downloads nothing when the disk is too full. Start becomes available without opening the page again. (verification: renderer and Electron)
 - AC12 — The sound topic changes the microphone, the gain and the sensitivity, shows the level of a session or a test, and leads to the system's settings when the permission is missing. (verification: renderer)
+- AC13 — The transcript page copies the text, and clears it only after a confirmation and only once the session has ended. (verification: renderer)
 
 ## Risks
 
