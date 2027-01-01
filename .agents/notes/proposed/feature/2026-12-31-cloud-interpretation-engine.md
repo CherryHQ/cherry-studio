@@ -45,7 +45,7 @@ An hour of speech in one direction costs about ¥1 for the sound, and about as m
 - **Utterance** — what the service reports as one piece of speech by one person: times, speaker, original and translation. An utterance that is shown is one caption segment.
 - **Lane** — one target language of the session and the links that serve it, one after another. One direction has one lane, two directions have two.
 - **Answered position** — how far into the sound a link was when the service last sent anything. Sound after it may not have been heard.
-- **Held sound** — sound that waits for a link, and sound after the answered position. At most ten seconds.
+- **Held sound** — sound that waits for a link, and sound from one second before the answered position. At most ten seconds.
 
 For example, a session interprets between Chinese and English. Both lanes hear Lin say a Chinese sentence. The lane into English shows it with its translation. The lane into Chinese recognises Chinese as its own target and shows nothing. Then the network drops for four seconds. Lin's open sentence ends with the words that had arrived, both lanes connect again, send the held sound, and the captions go on. The moment between the last word and the answered position is reported as a gap.
 
@@ -57,8 +57,8 @@ For example, a session interprets between Chinese and English. Both lanes hear L
 | Messages, connection, pairing original and translation, reading errors | A link for each protocol | Reports utterances and failures. Never reconnects by itself. |
 | Address, key, and whether the provider is switched on | `ProviderService` | The engine reads them when a session starts and when somebody asks for its status. It stores nothing. |
 | Session states and the transcript | `InterpretationSessionService` | Unchanged |
-| Choosing the engine, and entering a key | The settings page and Cherry's provider settings | The engine only names the provider |
-| Showing where the sound goes | The caption window and the settings page | The engine only reports the service |
+| Choosing the engine and its languages, and entering a key | The plugin's pages and Cherry's provider settings | The engine only names the provider and its price page |
+| Showing where the sound goes | The caption window and the plugin's pages | The engine only reports the service |
 
 ## Invariants
 
@@ -82,9 +82,9 @@ For example, a session interprets between Chinese and English. Both lanes hear L
 | The account may not use the model | `failed` with `access_denied` | Activate the model with the service |
 | Too many requests at the start | `failed` with `rate_limited` | Wait, then start again |
 | No connection at the start within ten seconds | `failed` with `connection_lost` | Start again |
-| The connection breaks, or nothing was heard from the service for ten seconds although it was asked | `reconnecting`. Open utterances end with what had arrived. Sound is held. | Automatic, after 1, 3, 10 and then every 20 seconds |
-| The connection returns | Sound after the answered position is sent. What is missing is reported as one `connection-lost` gap. Then `running`. | None needed |
-| The service closes after 60 seconds without speech | Connected again at once. There is no gap, because nobody was speaking. | Automatic |
+| The connection breaks, or the service does not answer a ping within five seconds | `reconnecting`. Open utterances end with what had arrived. Sound is held. | Automatic: at once if the connection had lasted ten seconds, then after 1, 3, 10 and every 20 seconds |
+| The connection returns | Sound after the answered position is sent, and the second before it if nobody was speaking. What is missing is reported as one `connection-lost` gap. Then `running`. | None needed |
+| The service closes after 60 seconds without speech | Connected again at once. There is no gap and no `reconnecting`, because nobody was speaking. | Automatic |
 | Too many requests while reconnecting | The next attempt waits as above | Automatic |
 | No connection for five minutes | The gap, then `failed` with `connection_lost` or `rate_limited`. The captions stay. | Start again |
 | One lane breaks in a session with two directions | `reconnecting`, although the other lane goes on | Automatic |
@@ -108,7 +108,7 @@ The first run with a real key has to check these, and each can change the design
 ## Alternatives considered
 
 - **One connection for two directions, changing the target when the language changes.** It would cost half. The language is only certain at the end of an utterance, when it is too late, and the documentation does not describe a change in the middle of a connection. OpenAI also advises one session for each direction.
-- **Two-way only between languages with different scripts.** They can be told apart after a few words, others only when the service names the language at the end of an utterance. Offering them late is better than not at all, and people see it happen.
+- **Two-way only between languages with different scripts.** They can be told apart after a few words, others only when the service names the language at the end of an utterance. Offering them late is better than not at all, and a note says so where the languages are chosen.
 - **One engine that picks the provider.** A removed key would silently move the sound from Beijing to Singapore. Two engines make it a choice.
 - **An own key for interpretation.** People would enter the same key twice, and it would be stored in a second place.
 - **Accept any address.** Relays rarely support this protocol, and the name of the receiver would be wrong.
@@ -124,7 +124,7 @@ The first run with a real key has to check these, and each can change the design
 2. **Qwen link.** The protocol above over the `ws` package, with `speaker_detection` and text output.
 3. **Two engines.** `qwen-live-translate` uses the provider `dashscope`, `qwen-live-translate-intl` uses `qwencloud` and exists only where that provider does. The address decides the region and the name of the service, for example "Alibaba Cloud (Beijing)". Regions without the model count as unsupported addresses.
 4. **Languages.** All 60 into each other. With one direction, everything that is heard is shown. With two, an utterance belongs to the lane that does not already speak its language: decided after four words or characters if the scripts differ, otherwise by the language that the service names. An utterance that both lanes took for their own is shown once both are complete.
-5. **Contract.** Cloud engines name their `providerId`, so that a window can lead to its settings. The status gains `unsupported-provider`. Reasons gain `key_invalid`, `no_credit`, `access_denied`, `rate_limited` and `provider_unsupported`, each with a text in every language.
+5. **Contract.** Cloud engines name their `providerId`, so that a window can lead to its settings, and the `pricingUrl` of the service. The status gains `unsupported-provider`. Reasons gain `key_invalid`, `no_credit`, `access_denied`, `rate_limited` and `provider_unsupported`, each with a text in every language.
 6. **What the caption window needs.** Its [Spec](2026-12-30-interpretation-caption-window.md) asks to decide again where the destination is shown before the first cloud engine arrives. It then has to:
    - show a cloud sign and `state.engine.service` beside the captions, outside the toolbar, in the phases `starting`, `running`, `switching` and `reconnecting`, without a time limit and readable on a faint background;
    - say while paused that no sound is sent, and remove the sign when the session has ended;
@@ -132,8 +132,9 @@ The first run with a real key has to check these, and each can change the design
    - offer "Open provider settings" for the reasons `key_required`, `key_invalid` and `provider_unsupported`, using `state.engine.providerId`.
 
    Everything needed is in each `state` event and in the snapshot. This engine should not reach people before the sign exists.
-7. **Translated speech later.** A link can ask for speech as well, and would then report sound that belongs to an utterance. The engine says `speech: false` until something plays it. Speech costs about seven times as much as text, and it must not be heard by the microphone again.
-8. **OpenAI next.** `gpt-realtime-translate` also has one target language for each connection, takes sound without a break and sends additions, so it needs a second link and no change to the shared part. Its link has to convert the sound to 24 kHz and cut utterances itself, because its text has times but no IDs, speakers or languages.
+7. **What the plugin's pages need.** They show only the cloud engines that have a key, and one entry that leads to the setup when none has. The status is read again when people come back from there. The engine's card says that both directions cost about twice as much, and links to the service's prices instead of naming one that can change. The languages are chosen in a menu with a search field, which the caption window can use as well. For two directions between languages with the same script, a tooltip there says that the captions wait for the end of an utterance.
+8. **Translated speech later.** A link can ask for speech as well, and would then report sound that belongs to an utterance. The engine says `speech: false` until something plays it. Speech costs about seven times as much as text, and it must not be heard by the microphone again.
+9. **OpenAI next.** `gpt-realtime-translate` also has one target language for each connection, takes sound without a break and sends additions, so it needs a second link and no change to the shared part. Its link has to convert the sound to 24 kHz and cut utterances itself, because its text has times but no IDs, speakers or languages.
 
 ## Compatibility and migration
 
@@ -157,4 +158,4 @@ Nothing is stored and no preference is added. New values of status and reason on
 
 ## Risks
 
-Nothing was tried with a real key, so an assumption may fail and change the part that deals with it; AC13 stays open until then. Two directions cost twice as much, which people only see on their bill. Two-way interpretation between languages that share a script shows each utterance only when it is complete. After a reconnect the service counts speakers anew, so one person can appear as two. The documentation names no limit for the length of a session, and only a long run can show one. The service can change its protocol or end the model at any time.
+Nothing was tried with a real key, so an assumption may fail and change the part that deals with it; AC13 stays open until then. Two directions cost twice as much. The engine's card says so, but not how much a session has cost. Two-way interpretation between languages that share a script shows each utterance only when it is complete. Every connection counts speakers on its own, so one person can appear as two after a reconnect or in the two directions. The documentation names no limit for the length of a session, and only a long run can show one. The service can change its protocol or end the model at any time.
