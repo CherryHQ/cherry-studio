@@ -1860,6 +1860,8 @@ export class BinaryManager extends BaseService {
       } catch {
         let restored = false
         try {
+          // Restoring the staged copy and reshimming are installation work, not the fetch that failed.
+          this.setInstallStage(definition.name, 'installing')
           await fsp.mkdir(backup.installPath, { recursive: true })
           await fsp.cp(backup.copyPath, backup.installPath, { recursive: true })
           if (!backup.hadMarker) await fsp.rm(backup.markerPath, { force: true })
@@ -1873,6 +1875,8 @@ export class BinaryManager extends BaseService {
           logger.warn('Failed to restore the local mise installation', { name: definition.name, error })
         }
         if (restored) {
+          // The caller verifies the install again, so a successful local restore returns to verifying.
+          this.setInstallStage(definition.name, 'verifying')
           await this.removeMiseBackup(backup.tempDir)
           logger.warn('Release ships no matching 64-bit Windows asset; keeping the installed build', {
             name: definition.name,
@@ -2314,7 +2318,12 @@ export class BinaryManager extends BaseService {
     }
     if (!this.miseBin) {
       const error = new Error('Binary backend not available')
-      this.failInstall(name, error.message, targetVersion ?? definition.requestedVersion)
+      // Record the preflight attempt before failing it so the diagnostic keeps a stage and timing.
+      // The target is inherited rather than passed explicitly: a name-only repair of a pinned custom
+      // definition must stay name-only when Retry runs after the backend recovers.
+      this.startInstall(name, targetVersion ?? definition.requestedVersion)
+      this.setInstallStage(name, 'verifying')
+      this.failInstall(name, error.message)
       return Promise.reject(error)
     }
 
@@ -2458,6 +2467,9 @@ export class BinaryManager extends BaseService {
         async (): Promise<{ ok: true } | { ok: false; error: string }> => {
           // Re-validate against the current custom registry under the lock.
           this.validateCustomDefinition(definition, this.getCustomDefinitions())
+          // Persistence broadcasts availability, which would otherwise still report the queued state
+          // while the mutation already holds the lock; publish the active stage first.
+          this.setInstallStage(definition.name, 'verifying')
           // Persist-first: the definition is durable before any backend command
           // runs, so a later install failure still leaves a removable, retry-able entry.
           await this.upsertCustomDefinition(definition)

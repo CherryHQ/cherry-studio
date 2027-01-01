@@ -1291,12 +1291,13 @@ describe('BinaryManager', () => {
         })
         vi.mocked(findCommandInShellEnv).mockResolvedValue('/usr/local/bin/fd')
 
-        await expect(service.getToolSnapshots(['fd'])).resolves.toMatchObject({
-          fd: {
-            availability: { source: 'system', path: '/usr/local/bin/fd' },
-            application: { status: 'broken', version: '10.0.0' }
-          }
+        const snapshot = (await service.getToolSnapshots(['fd'])).fd
+        expect(snapshot).toMatchObject({
+          availability: { source: 'system', path: '/usr/local/bin/fd' },
+          application: { status: 'broken' }
         })
+        // An inactive artifact's version is not the current one, so the snapshot must not publish it.
+        expect(snapshot.application).not.toHaveProperty('version')
       })
 
       it('keeps verified mise availability for an inactive-only entry without calling it applied', async () => {
@@ -4878,13 +4879,18 @@ describe('BinaryManager', () => {
       const service = new BinaryManager()
 
       await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
-      expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({
-        fd: {
-          status: 'failed',
-          action: 'install',
-          error: 'Binary backend not available'
-        }
+      const failed = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states').fd
+      // The preflight failure keeps the stage and timing a renderer shows while it runs.
+      expect(failed).toMatchObject({
+        status: 'failed',
+        action: 'install',
+        error: 'Binary backend not available',
+        stage: 'verifying',
+        startedAt: expect.any(Number),
+        elapsedMs: expect.any(Number)
       })
+      // Nothing was installed, so the diagnostic must not claim a current version.
+      expect(failed).not.toHaveProperty('currentVersion')
     })
 
     it('does not track state for a request rejected by validation', async () => {
