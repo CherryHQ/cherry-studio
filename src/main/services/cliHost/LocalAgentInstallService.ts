@@ -31,6 +31,7 @@ import {
   waitForProcessExit
 } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
+import { isWindowsPowerShellExecutable, sanitizeWindowsPowerShellEnv } from '@main/utils/windowsPowerShell'
 import {
   getLocalAgentPresetByCliTool,
   LOCAL_CLI_AGENT_PRESETS,
@@ -1331,7 +1332,10 @@ export class LocalAgentInstallService extends BaseService {
         const command = await findExecutableInEnv(recipe.command, { env })
         if (!command) return { ok: false, reason: 'unsupported' }
         const args = withWindowsPowerShellProxy(recipe.command, recipe.args)
-        const output = await this.run(command, args, env, undefined, true)
+        const scriptEnv = isWindowsPowerShellExecutable(recipe.command)
+          ? sanitizeWindowsPowerShellEnv(recipe.command, env)
+          : sanitizeWindowsPowerShellEnv(command, env)
+        const output = await this.run(command, args, scriptEnv, undefined, true)
         await refreshShellEnv()
         const installed = await this.detect(preset, { systemOnly })
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
