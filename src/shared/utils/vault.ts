@@ -44,7 +44,8 @@ const sensitiveUrlQuery = new Set([
   'signature',
   'xamzsignature'
 ])
-const isSensitiveUrlQuery = (key: string) => sensitiveUrlQuery.has(key.toLowerCase().replace(/[-_]/g, ''))
+/** Signed-URL and query credentials the vault already treats as authorization material. */
+export const isSensitiveUrlQuery = (key: string) => sensitiveUrlQuery.has(key.toLowerCase().replace(/[-_]/g, ''))
 
 export function maskMcpUrl(value: string) {
   if (!containsUrlCredential(value)) return value

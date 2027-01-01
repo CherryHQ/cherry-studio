@@ -1,4 +1,5 @@
 import { isSensitiveKey } from '@shared/utils/redaction'
+import { isSensitiveUrlQuery } from '@shared/utils/vault'
 
 /**
  * Durable model-check evidence (#18967, Spec #25690).
@@ -92,7 +93,10 @@ export function sanitizeEndpointUrl(raw: string | undefined): string | undefined
   parsed.username = ''
   parsed.password = ''
   for (const name of [...parsed.searchParams.keys()]) {
-    if (isSensitiveKey(name)) parsed.searchParams.set(name, '')
+    // Two classifiers on purpose: the log redactor covers credential names, and the vault's URL
+    // list adds signed-URL parameters (sig, signature, X-Amz-Signature) that are authorization
+    // material in their own right.
+    if (isSensitiveKey(name) || isSensitiveUrlQuery(name)) parsed.searchParams.set(name, '')
   }
   return parsed.toString()
 }

@@ -48,6 +48,16 @@ describe('sanitizeEndpointUrl', () => {
     expect(sanitized).toContain('region=eu')
   })
 
+  it('blanks signed-URL parameters, which are authorization material on their own', () => {
+    const sanitized = sanitizeEndpointUrl(
+      'https://api.example.com/v1?sig=marker-sig&signature=marker-signature&X-Amz-Signature=marker-amz&region=eu'
+    )
+    expect(sanitized).not.toContain('marker-sig')
+    expect(sanitized).not.toContain('marker-signature')
+    expect(sanitized).not.toContain('marker-amz')
+    expect(sanitized).toContain('region=eu')
+  })
+
   it('rejects a URL it cannot parse instead of storing it raw', () => {
     expect(sanitizeEndpointUrl('not a url?token=sk-secret')).toBeUndefined()
   })
