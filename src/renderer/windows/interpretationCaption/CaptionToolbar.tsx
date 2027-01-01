@@ -25,7 +25,7 @@ import {
   PopoverTrigger,
   Tooltip
 } from '@cherrystudio/ui'
-import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
+import { type CaptionSession, elapsedAt } from '@renderer/components/interpretation/captionSession'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import type { CaptionLookControls } from '@renderer/components/interpretation/useCaptionLook'
@@ -247,14 +247,15 @@ const AudioDestination: FC<ComponentProps<'div'> & { session: CaptionSession; en
   )
 }
 
-function useElapsedMs({ clock, clockAt }: CaptionSession): number {
+function useElapsedMs(session: CaptionSession): number {
+  const { running } = session.clock
   const [now, setNow] = useState(() => performance.now())
   useEffect(() => {
-    if (!clock.running) return
+    if (!running) return
     const timer = setInterval(() => setNow(performance.now()), 500)
     return () => clearInterval(timer)
-  }, [clock.running])
-  return clock.elapsedMs + (clock.running ? Math.max(0, now - clockAt) : 0)
+  }, [running])
+  return elapsedAt(session, now)
 }
 
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
