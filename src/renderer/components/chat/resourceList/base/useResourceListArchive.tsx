@@ -20,7 +20,11 @@ export function useResourceListArchive<T extends ResourceListItemBase>({
   isItemEligible,
   onArchive
 }: ResourceListArchiveProps<T>): RefObject<HTMLSpanElement | null> {
-  return useResourceListItemCommand('topic.delete', { isItemEligible, onItemCommand: onArchive })
+  return useResourceListItemCommand('topic.delete', {
+    isItemEligible,
+    onItemCommand: onArchive,
+    shouldHandleKeyEvent: (event) => !event.defaultPrevented && !event.repeat
+  })
 }
 
 export function ResourceListArchive<T extends ResourceListItemBase>(props: ResourceListArchiveProps<T>) {

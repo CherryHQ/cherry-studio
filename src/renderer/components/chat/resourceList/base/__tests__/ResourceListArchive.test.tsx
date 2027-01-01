@@ -1,6 +1,7 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ResourceListItemBase } from '@renderer/components/chat/resourceList/base/ResourceListContext'
@@ -65,6 +66,7 @@ function List({
   items = ITEMS,
   label,
   onArchive,
+  onSelectItem,
   isItemEligible,
   selectedId = 'alpha',
   extra,
@@ -74,6 +76,7 @@ function List({
   items?: Item[]
   label: string
   onArchive: (item: Item) => void | Promise<void>
+  onSelectItem?: (id: string) => void
   isItemEligible?: (item: Item) => boolean
   selectedId?: string | null
   extra?: ReactNode
@@ -82,7 +85,7 @@ function List({
 }) {
   const Provider = ResourceList.Provider<Item>
   return (
-    <Provider items={items} selectedId={selectedId}>
+    <Provider items={items} selectedId={selectedId} onSelectItem={onSelectItem}>
       <ResourceList.Frame aria-label={label} active={active}>
         <ResourceList.Archive isItemEligible={isItemEligible} onArchive={onArchive} />
         {extra}
@@ -378,5 +381,90 @@ describe('ResourceList archive shortcut', () => {
     expect(permanent.defaultPrevented).toBe(true)
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(ITEMS[1])
     expect(onArchive).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores auto-repeat Delete events after an archived row is removed and active descendant falls back', async () => {
+    const resolvers: Array<() => void> = []
+    const onArchive = vi.fn<(item: Item) => void>()
+
+    function StatefulList() {
+      const [items, setItems] = useState<Item[]>(() => ITEMS.slice(0, 2))
+
+      return (
+        <List
+          items={items}
+          label="Topics"
+          selectedId="alpha"
+          onArchive={async (item) => {
+            onArchive(item)
+            await new Promise<void>((resolve) => {
+              resolvers.push(resolve)
+            })
+            setItems((current) => current.filter((candidate) => candidate.id !== item.id))
+          }}
+        />
+      )
+    }
+
+    renderLists(<StatefulList />)
+    const box = focusRow('Topics', 1)
+    expect(box).toHaveAttribute('aria-activedescendant', 'resource-list-option-beta')
+
+    const first = pressDelete(box, { repeat: false })
+    expect(first.defaultPrevented).toBe(true)
+    expect(onArchive.mock.calls.map(([item]) => item.id)).toEqual(['beta'])
+
+    await act(async () => {
+      resolvers.shift()?.()
+    })
+
+    expect(box).toHaveFocus()
+    expect(box).toHaveAttribute('aria-activedescendant', 'resource-list-option-alpha')
+    expect(onArchive.mock.calls.map(([item]) => item.id)).toEqual(['beta'])
+
+    const repeated = pressDelete(box, { repeat: true })
+    expect(onArchive.mock.calls.map(([item]) => item.id)).toEqual(['beta'])
+    expect(repeated.defaultPrevented).toBe(false)
+
+    const next = pressDelete(box)
+    expect(onArchive.mock.calls.map(([item]) => item.id)).toEqual(['beta', 'alpha'])
+    expect(next.defaultPrevented).toBe(true)
+  })
+
+  it('archives the original focused row when rebound to Shift+Down on the listbox', () => {
+    MockUsePreferenceUtils.setPreferenceValue('shortcut.topic.delete', {
+      binding: ['Shift', 'Down'],
+      enabled: true
+    })
+    const onArchive = vi.fn()
+    renderLists(<List label="Topics" onArchive={onArchive} />)
+    const box = focusRow('Topics', 0)
+    expect(box).toHaveAttribute('aria-activedescendant', 'resource-list-option-alpha')
+
+    const downEvent = press(box, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true })
+
+    expect(onArchive.mock.calls.map(([item]) => item.id)).toEqual(['alpha'])
+    expect(box).toHaveAttribute('aria-activedescendant', 'resource-list-option-alpha')
+    expect(downEvent.defaultPrevented).toBe(true)
+  })
+
+  it('archives the original focused option without selecting it when rebound to Shift+Enter', () => {
+    MockUsePreferenceUtils.setPreferenceValue('shortcut.topic.delete', {
+      binding: ['Shift', 'Enter'],
+      enabled: true
+    })
+    const onArchive = vi.fn()
+    const onSelectItem = vi.fn()
+    renderLists(<List label="Topics" selectedId="alpha" onArchive={onArchive} onSelectItem={onSelectItem} />)
+    const beta = screen.getByRole('option', { name: 'Beta' })
+    act(() => {
+      beta.focus()
+    })
+
+    const enterEvent = press(beta, { key: 'Enter', code: 'Enter', shiftKey: true })
+
+    expect(onArchive.mock.calls.map(([item]) => item.id)).toEqual(['beta'])
+    expect(onSelectItem).not.toHaveBeenCalled()
+    expect(enterEvent.defaultPrevented).toBe(true)
   })
 })

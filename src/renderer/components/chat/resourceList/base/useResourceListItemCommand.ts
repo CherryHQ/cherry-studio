@@ -15,12 +15,13 @@ import {
 export interface ResourceListItemCommandProps<T extends ResourceListItemBase> {
   isItemEligible?: (item: T) => boolean
   onItemCommand: (item: T) => void | Promise<void>
+  shouldHandleKeyEvent?: (event: KeyboardEvent) => boolean
 }
 
 /** Registers a command for the focused visible row in one list, without falling back to the selected conversation. */
 export function useResourceListItemCommand<T extends ResourceListItemBase>(
   command: CommandId,
-  { isItemEligible, onItemCommand }: ResourceListItemCommandProps<T>
+  { isItemEligible, onItemCommand, shouldHandleKeyEvent }: ResourceListItemCommandProps<T>
 ): RefObject<HTMLSpanElement | null> {
   const markerRef = useRef<HTMLSpanElement>(null)
   const pendingRef = useRef(false)
@@ -89,7 +90,7 @@ export function useResourceListItemCommand<T extends ResourceListItemBase>(
         throw error
       }
     },
-    { enabled: () => readFocusedItem() !== null }
+    { enabled: () => readFocusedItem() !== null, shouldHandleKeyEvent }
   )
 
   return markerRef

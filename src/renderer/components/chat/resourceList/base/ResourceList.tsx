@@ -463,7 +463,16 @@ function Item<T extends ResourceListItemBase>({
       }}
       onKeyDown={(event) => {
         onKeyDown?.(event)
-        if (event.defaultPrevented || event.target !== event.currentTarget) return
+        if (
+          event.defaultPrevented ||
+          event.target !== event.currentTarget ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        ) {
+          return
+        }
 
         if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
           event.preventDefault()
