@@ -3,6 +3,7 @@ import { type SetStateAction, useCallback, useEffect, useLayoutEffect, useRef, u
 
 import { cacheService } from '@data/CacheService'
 import { useCurrentTabId } from '@renderer/hooks/tab'
+import { getPaintingDraftCacheKey, paintingDraftTransferService } from '@renderer/services/PaintingDraftTransferService'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { CachePaintingDraft } from '@shared/data/cache/cacheValueTypes'
 
@@ -12,8 +13,6 @@ import type { PaintingData } from '../model/types/paintingData'
 const IDLE_TTL = 24 * 60 * 60 * 1000
 
 type ShownModel = Pick<PaintingData, 'id' | 'providerId'> & { model: string }
-
-const getDraftCacheKey = (tabId: string) => `painting.draft.${tabId}` as const
 
 function toCachedDraft(
   painting: PaintingData,
@@ -48,7 +47,7 @@ function toCachedDraft(
 export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
   const tabId = useCurrentTabId()
   const [restored] = useState(() => {
-    const cached = tabId ? cacheService.get(getDraftCacheKey(tabId)) : undefined
+    const cached = tabId ? cacheService.get(getPaintingDraftCacheKey(tabId)) : undefined
     return cached?.sent ? undefined : cached
   })
   const [currentPainting, setPainting] = useState<PaintingData>(() => ({
@@ -71,8 +70,10 @@ export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
 
   useEffect(() => {
     if (!tabId) return
+    const unregister = paintingDraftTransferService.register(tabId, () => getUnsentDraftRef.current())
     return () => {
-      const key = getDraftCacheKey(tabId)
+      unregister()
+      const key = getPaintingDraftCacheKey(tabId)
       const draft = getUnsentDraftRef.current()
       keptDraftRef.current = draft
       if (!draft) cacheService.delete(key)
@@ -86,7 +87,7 @@ export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
       // A submitted draft can get its record after the page is gone; it is no longer unsent then.
       // A draft edited since then is a new one and stays.
       if (tabId && keptDraftRef.current && typeof next !== 'function' && next.persistedAt) {
-        const key = getDraftCacheKey(tabId)
+        const key = getPaintingDraftCacheKey(tabId)
         if (isEqual(cacheService.get(key), keptDraftRef.current))
           cacheService.set(key, { ...keptDraftRef.current, sent: true }, IDLE_TTL)
       }
