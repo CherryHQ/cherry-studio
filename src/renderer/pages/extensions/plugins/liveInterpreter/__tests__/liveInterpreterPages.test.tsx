@@ -662,6 +662,188 @@ describe('sound', () => {
   })
 })
 
+describe('the sound source', () => {
+  const source = (name: string) => screen.findByRole('radio', { name })
+  const chosen = () => read('feature.interpretation.audio_source')
+  const checks = () => requestsTo('ai.interpretation.system_sound.begin_check')
+  const systemLevel = (level: number) => act(async () => captionIpc.emit('ai.interpretation.system_sound.level', level))
+  const systemState = (change: object) =>
+    act(async () =>
+      captionIpc.emit('ai.interpretation.system_sound.state_changed', (system = { ...system, ...change }))
+    )
+  let system: { supported: boolean; permission: string; capture: string; ownSound: string }
+  /** Whether the system delivers the computer's sound. Without permission its track has ended. */
+  let allowed: boolean
+
+  beforeEach(() => {
+    system = { supported: true, permission: 'unknown', capture: 'off', ownSound: 'unknown' }
+    allowed = true
+    captionIpc.answer('ai.interpretation.system_sound.get_state', () => system)
+    captionIpc.answer('ai.interpretation.system_sound.begin_check', () => ({ checkId: SESSION }))
+    captionIpc.answer('ai.interpretation.system_sound.finish_check', (input) => {
+      const answer = input as { allowed: boolean; ownSoundExcluded: boolean }
+      const ownSound = answer.ownSoundExcluded ? 'excluded' : 'included'
+      return (system = {
+        ...system,
+        permission: answer.allowed ? 'granted' : 'denied',
+        ...(answer.allowed && { ownSound })
+      })
+    })
+    Object.assign(navigator.mediaDevices, {
+      getDisplayMedia: async () => {
+        const track = {
+          readyState: allowed ? 'live' : 'ended',
+          stats: { deliveredFrames: 1 },
+          getSettings: () => ({ restrictOwnAudio: true }),
+          stop: vi.fn()
+        }
+        return { getAudioTracks: () => [track], getTracks: () => [track] }
+      }
+    })
+  })
+
+  it('checks the permission when the computer is added, and keeps the choice', async () => {
+    openAt(SOUND)
+    expect(await source('Microphone')).toBeChecked()
+    expect(checks()).toHaveLength(0)
+
+    await userEvent.click(await source('Both'))
+    expect(await screen.findByText("The system allows recording the computer's sound")).toBeVisible()
+    expect(chosen()).toBe('both')
+    expect(checks()).toHaveLength(1)
+    expect(await button('Test microphone')).toBeVisible()
+
+    // Known by now, so nothing interrupts what plays.
+    await userEvent.click(await source('Microphone'))
+    await userEvent.click(await source('Computer sound'))
+    await waitFor(() => expect(chosen()).toBe('system'))
+    expect(checks()).toHaveLength(1)
+  })
+
+  it('leaves out the microphone when only the computer is heard, but not the gain', async () => {
+    storedPreferences.values = { 'feature.interpretation.audio_source': 'system' }
+    openAt(SOUND)
+    expect(await source('Computer sound')).toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Test microphone' })).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'Example headset' })).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Automatic gain' })).toBeVisible()
+    // macOS cannot tell before the first check, and a page that opens must not start one.
+    expect(screen.getByText('The permission is checked when interpretation starts')).toBeVisible()
+    expect(checks()).toHaveLength(0)
+
+    await userEvent.click(await button('Reset to default: Sound source'))
+    await waitFor(() => expect(chosen()).toBe('microphone'))
+    expect(await button('Test microphone')).toBeVisible()
+  })
+
+  it('leads to the system settings when the system refuses, and checks again', async () => {
+    allowed = false
+    openAt(SOUND)
+    await userEvent.click(await source('Computer sound'))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Permission to record the computer's sound is required.")
+    await userEvent.click(await button('Open system settings'))
+    expect(requestsTo('ai.interpretation.system_sound.open_settings')).toHaveLength(1)
+
+    allowed = true
+    await userEvent.click(await button('Check permission'))
+    expect(await screen.findByText("The system allows recording the computer's sound")).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says what this computer cannot do', async () => {
+    system = { ...system, supported: false }
+    openAt(SOUND)
+    expect(await source('Computer sound')).toBeDisabled()
+    expect(await source('Both')).toBeDisabled()
+    expect(screen.getByText("The computer's sound cannot be recorded on this computer.")).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says that the own sound of the application is heard where it cannot be left out', async () => {
+    storedPreferences.values = { 'feature.interpretation.audio_source': 'both' }
+    system = { ...system, permission: 'granted', ownSound: 'included' }
+    openAt(SOUND)
+    expect(await screen.findByText(/^Cherry Studio's own sound is heard as well/)).toBeVisible()
+  })
+
+  it('offers no other source while the main process does not answer', async () => {
+    storedPreferences.values = { 'feature.interpretation.audio_source': 'system' }
+    captionIpc.answer('ai.interpretation.system_sound.get_state', () => {
+      throw new IpcError(interpretationErrorCodes.system_sound_unsupported, 'not here')
+    })
+    openAt(SOUND)
+    expect(await button('Test microphone')).toBeVisible()
+    expect(screen.queryByRole('radio', { name: 'Computer sound' })).toBeNull()
+  })
+
+  it('frees the microphone from a test before it checks', async () => {
+    let free = false
+    vi.spyOn(voiceService, 'testMicrophone').mockImplementation(async (signal, _id, onReady) => {
+      onReady([])
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => setTimeout(resolve, 20)))
+      free = true
+    })
+    captionIpc.answer('ai.interpretation.system_sound.begin_check', () => {
+      if (!free) throw new IpcError(interpretationErrorCodes.busy, 'busy')
+      return { checkId: SESSION }
+    })
+    openAt(SOUND)
+    await userEvent.click(await button('Test microphone'))
+    await userEvent.click(await source('Both'))
+    expect(await screen.findByText("The system allows recording the computer's sound")).toBeVisible()
+  })
+
+  it('leaves a running session alone and shows both of its levels', async () => {
+    storedPreferences.values = { 'feature.interpretation.audio_source': 'both' }
+    system = { ...system, permission: 'granted', capture: 'on', ownSound: 'excluded' }
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running', { listening: 'speech' }))
+    openAt(SOUND)
+    expect(await screen.findByText('A change applies the next time you start.')).toBeVisible()
+    await microphoneState({ capture: 'on' })
+    await systemLevel(0.7)
+    await act(async () => captionIpc.emit('ai.interpretation.microphone.level', 0.2))
+    expect(await screen.findByRole('meter', { name: 'Input level' })).toHaveAttribute('aria-valuenow', '20')
+    expect(screen.getByRole('meter', { name: 'Computer sound' })).toHaveAttribute('aria-valuenow', '70')
+
+    await systemState({ permission: 'unknown' })
+    await userEvent.click(await source('Microphone'))
+    await userEvent.click(await source('Computer sound'))
+    await waitFor(() => expect(chosen()).toBe('system'))
+    expect(checks()).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Check permission' })).toBeNull()
+  })
+
+  it('shows the picture of the computer alone when the microphone is off', async () => {
+    storedPreferences.values = { 'feature.interpretation.audio_source': 'system' }
+    system = { ...system, permission: 'granted', capture: 'on', ownSound: 'excluded' }
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running', { listening: 'speech' }))
+    openAt(SOUND)
+    expect(await screen.findByText('Start interpretation to see the sound here.')).toBeVisible()
+    await systemLevel(0.5)
+    expect(await screen.findByText('Other sounds')).toBeVisible()
+  })
+
+  it('tells on the first page what is heard and what is missing', async () => {
+    storedPreferences.values = { 'feature.interpretation.audio_source': 'system' }
+    microphone = { permission: 'denied', capture: 'off' }
+    openAt(PAGE)
+    expect(await screen.findByText('Computer sound · Sensitive')).toBeVisible()
+    // Nothing needs the microphone.
+    const warning = (name: string) => screen.queryByRole('button', { name })
+    expect(warning('Microphone permission is required for live interpretation.')).toBeNull()
+    await systemState({ permission: 'denied' })
+    expect(warning("Permission to record the computer's sound is required.")).toBeVisible()
+
+    captionIpc.answer('ai.interpretation.session.start', () => {
+      throw new IpcError(interpretationErrorCodes.system_sound_permission, 'denied')
+    })
+    await userEvent.click(await button('Start'))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Permission to record the computer's sound is required.")
+    await userEvent.click(await button('Open system settings'))
+    expect(requestsTo('ai.interpretation.system_sound.open_settings')).toHaveLength(1)
+  })
+})
+
 describe('captions', () => {
   const captions = () => button('Move the captions')
   const chosenSpot = () =>

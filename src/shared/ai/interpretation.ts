@@ -150,12 +150,30 @@ export type InterpretationSessionEvent = { readonly sequence: number; readonly s
 /** Of the whole application. `unknown` where the system does not tell. */
 export type MicrophonePermission = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
 
+/**
+ * `opening` lasts until the source delivers, also while it is opened again for a few seconds. `lost` means that this
+ * failed and that the session goes on with its other source until this one returns.
+ */
+export type InterpretationCaptureStatus = 'off' | 'opening' | 'on' | 'lost'
+
 export interface InterpretationMicrophoneState {
   readonly permission: MicrophonePermission
   /** `opening` lasts until the device delivers, also while a lost one is opened again. */
   readonly capture: 'off' | 'opening' | 'on'
   /** Name of the device in use, once it is on. Empty if the system gives none. */
   readonly device?: string
+}
+
+export interface InterpretationSystemSoundState {
+  readonly supported: boolean
+  /** macOS offers no way to read it, so it is `unknown` until the first check since the application started. */
+  readonly permission: 'unknown' | 'granted' | 'denied'
+  readonly capture: InterpretationCaptureStatus
+  /**
+   * Whether this application's own sound is left out. `unknown` until system sound was opened once, because only an
+   * opened source can tell. Until then, treat it like `included`.
+   */
+  readonly ownSound: 'unknown' | 'excluded' | 'included'
 }
 
 /** What the caption window has to capture. A new ID replaces the capture before it. */

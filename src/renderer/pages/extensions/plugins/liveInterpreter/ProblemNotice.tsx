@@ -6,8 +6,8 @@ import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
 import { formatFileSize } from '@renderer/utils/file'
 import type { InterpretationModelChoice } from '@shared/ai/interpretation'
 
-import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
 import { useProblemText } from './problemText'
+import { SystemSettingsButton } from './SystemSettingsButton'
 import type { InterpreterSession, InterpreterSetup } from './useInterpreterSetup'
 import { useModelInstallation } from './useModelInstallation'
 
@@ -49,7 +49,8 @@ export function ProblemNotice(props: Props) {
         {reason ? t(ERROR_KEYS[reason]) : problemText(problem!)}
       </p>
       {(problem === 'model_required' || problem === 'model_installing') && <ModelInstall models={setup.models} />}
-      {reason === 'microphone_permission' && <MicrophoneSettingsButton />}
+      {reason === 'microphone_permission' && <SystemSettingsButton source="microphone" />}
+      {reason === 'system_sound_permission' && <SystemSettingsButton source="system" />}
     </div>
   )
 }

@@ -17,6 +17,12 @@ import { useProblemText } from './problemText'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { useInterpreterSetup } from './useInterpreterSetup'
 import { useMicrophones, useMicrophoneState } from './useMicrophone'
+import { useSoundSource } from './useSoundSource'
+
+const SOURCE_LABELS = {
+  system: 'interpretation.settings.source_system',
+  both: 'interpretation.settings.source_both_row'
+} as const
 
 /** What each topic is currently set to, for its row on the first page. */
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
@@ -31,6 +37,16 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const [sensitivity] = usePreference('feature.interpretation.microphone.sensitivity')
   const permission = useMicrophoneState()?.permission
   const device = useMicrophones(permission)?.devices.find((microphone) => microphone.deviceId === deviceId)
+
+  const { source, system, usesMicrophone, usesSystem } = useSoundSource()
+  const microphone = deviceId === null ? t('settings.voice.microphone.system_default') : device?.label
+  const soundProblem = () => {
+    if (usesMicrophone && (permission === 'denied' || permission === 'restricted'))
+      return t('interpretation.error.microphone_permission')
+    if (usesSystem && !system?.supported) return t('interpretation.error.system_sound_unsupported')
+    if (usesSystem && system?.permission === 'denied') return t('interpretation.error.system_sound_permission')
+    return undefined
+  }
 
   const installing = problem === 'model_installing'
   const place = (info: InterpretationEngineInfo) => {
@@ -47,15 +63,10 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
       ...(problem && !installing && { attention: problemText(problem) })
     },
     sound: {
-      label: [
-        deviceId === null ? t('settings.voice.microphone.system_default') : device?.label,
-        t(SENSITIVITY_LABELS[sensitivity])
-      ]
+      label: [source === 'microphone' ? microphone : t(SOURCE_LABELS[source]), t(SENSITIVITY_LABELS[sensitivity])]
         .filter(Boolean)
         .join(' · '),
-      ...((permission === 'denied' || permission === 'restricted') && {
-        attention: t('interpretation.error.microphone_permission')
-      })
+      attention: soundProblem()
     },
     captions: {
       label: [t(PRESET_LABELS[look.preset]), t(CONTENT_LABELS[look.content]), look.size].join(' · ')

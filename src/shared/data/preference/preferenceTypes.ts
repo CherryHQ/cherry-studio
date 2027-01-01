@@ -100,6 +100,8 @@ export type InterpretationCaptionContent = 'bilingual' | 'translation' | 'origin
 export type InterpretationCaptionPreset = 'dark' | 'clear' | 'light'
 export type InterpretationCaptionFont = 'sans' | 'serif' | 'rounded' | 'kai'
 export type InterpretationCaptionEdge = 'none' | 'outline' | 'shadow'
+/** What a session listens to. */
+export type InterpretationAudioSource = 'microphone' | 'system' | 'both'
 /** How easily a sound counts as speech, from distant voices to noisy rooms. */
 export type InterpretationMicrophoneSensitivity = 'sensitive' | 'medium' | 'noise-resistant'
 
