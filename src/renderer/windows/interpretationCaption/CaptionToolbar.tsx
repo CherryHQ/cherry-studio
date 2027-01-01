@@ -32,7 +32,7 @@ import type { InterpretationCaptionContent } from '@shared/data/preference/prefe
 
 import { CaptionLanguagePanel } from './CaptionLanguagePanel'
 import { CaptionMessageIcon, type CaptionMessage } from './CaptionNoticeBar'
-import type { CaptionSession } from './captionSession'
+import { type CaptionSession, elapsedAt } from './captionSession'
 import { CaptionStylePanel } from './CaptionStylePanel'
 import { formatDuration } from './formatDuration'
 import { STILL, TOOLTIP_DELAY_MS } from './toolbarStyle'
@@ -241,14 +241,15 @@ const AudioDestination: FC<ComponentProps<'div'> & { session: CaptionSession; en
   )
 }
 
-function useElapsedMs({ clock, clockAt }: CaptionSession): number {
+function useElapsedMs(session: CaptionSession): number {
+  const { running } = session.clock
   const [now, setNow] = useState(() => performance.now())
   useEffect(() => {
-    if (!clock.running) return
+    if (!running) return
     const timer = setInterval(() => setNow(performance.now()), 500)
     return () => clearInterval(timer)
-  }, [clock.running])
-  return clock.elapsedMs + (clock.running ? Math.max(0, now - clockAt) : 0)
+  }, [running])
+  return elapsedAt(session, now)
 }
 
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
