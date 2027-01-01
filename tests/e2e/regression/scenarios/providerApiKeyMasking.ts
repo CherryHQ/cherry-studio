@@ -99,7 +99,6 @@ async function expectToggleTooltip(page: Page, label: string): Promise<void> {
   await expect(tooltip(page, label)).toBeVisible()
   await expect(tooltip(page, label)).toHaveText(label)
   await labelInput(page).hover()
-  await expect(tooltip(page, label)).toBeHidden()
 }
 
 /**

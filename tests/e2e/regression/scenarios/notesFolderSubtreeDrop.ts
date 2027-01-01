@@ -22,9 +22,9 @@ const LEAF = 'MP-236 Leaf'
 const TARGET = 'MP-236 Target'
 const OCCUPANT = 'MP-236 Occupant'
 /** Folder rows in tree order once the source folder and its subfolder are expanded. */
-const SOURCE_ROWS = [SOURCE, CHILD, GRANDCHILD, LEAF, TARGET]
+const SOURCE_ROWS = [SOURCE, GRANDCHILD, LEAF, CHILD, TARGET]
 /** The tree after the move: depth-first order places the moved subtree inside the target folder. */
-const MOVED_ROWS = [TARGET, OCCUPANT, SOURCE, CHILD, GRANDCHILD, LEAF]
+const MOVED_ROWS = [TARGET, SOURCE, GRANDCHILD, LEAF, CHILD, OCCUPANT]
 const LAYOUT = {
   [`${SOURCE}/${CHILD}.md`]: '# MP-236 Child\n',
   [`${SOURCE}/${GRANDCHILD}/${LEAF}.md`]: '# MP-236 Leaf\n',

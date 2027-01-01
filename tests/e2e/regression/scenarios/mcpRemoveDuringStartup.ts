@@ -9,7 +9,7 @@ import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { test } from '../fixture'
-import { openSettingsSection } from '../helpers/settings'
+import { openMcpServers } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
 // en-US catalog (the scenario pins app.language): settings.mcp.startError, deleteSuccess, deleteServer,
@@ -176,7 +176,7 @@ export async function mcpRemoveDuringStartup(app: RegressionApp, page: Page, tes
       expect(created.status).toBe(201)
       serverIds.push(McpServerSchema.parse(created.data).id)
     }
-    await openSettingsSection(page, 'MCP')
+    await openMcpServers(page)
     await row(names.removed).click()
     await expect(detailForm.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(names.removed)
     await expect(page.getByText(DISABLED, { exact: true })).toBeVisible()
