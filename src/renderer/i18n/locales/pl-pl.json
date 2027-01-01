@@ -2872,6 +2872,7 @@
   "interpretation.settings.system_sound_macos": "Dźwięk komputera wymaga systemu macOS 14.2 lub nowszego.",
   "interpretation.settings.system_sound_own_included": "Słychać także dźwięk samego Cherry Studio, na przykład podczas czytania na głos.",
   "interpretation.settings.system_sound_unchecked": "Uprawnienie jest sprawdzane przy uruchomieniu tłumaczenia",
+  "interpretation.settings.system_sound_unopened": "Nie udało się otworzyć dźwięku komputera. Sprawdź, czy podłączono głośniki lub słuchawki.",
   "interpretation.settings.text": "Tekst",
   "interpretation.settings.topic_captions": "Napisy",
   "interpretation.settings.topic_general": "Ogólne",

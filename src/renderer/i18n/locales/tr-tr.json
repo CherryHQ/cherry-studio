@@ -2830,6 +2830,7 @@
   "interpretation.settings.system_sound_macos": "Bilgisayarın sesi için macOS 14.2 veya sonrası gerekir.",
   "interpretation.settings.system_sound_own_included": "Cherry Studio’nun kendi sesi de duyulur, örneğin sesli okurken.",
   "interpretation.settings.system_sound_unchecked": "İzin, çeviri başlarken denetlenir",
+  "interpretation.settings.system_sound_unopened": "Bilgisayarın sesi açılamadı. Hoparlör veya kulaklığın bağlı olduğunu kontrol edin.",
   "interpretation.settings.text": "Metin",
   "interpretation.settings.topic_captions": "Altyazılar",
   "interpretation.settings.topic_general": "Genel",

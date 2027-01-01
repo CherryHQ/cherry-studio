@@ -2830,6 +2830,7 @@
   "interpretation.settings.system_sound_macos": "Le son de l’ordinateur nécessite macOS 14.2 ou version ultérieure.",
   "interpretation.settings.system_sound_own_included": "Le son de Cherry Studio est aussi entendu, par exemple pendant la lecture à voix haute.",
   "interpretation.settings.system_sound_unchecked": "L’autorisation est vérifiée au démarrage de l’interprétation",
+  "interpretation.settings.system_sound_unopened": "Impossible d’ouvrir le son de l’ordinateur. Vérifiez que des haut-parleurs ou un casque sont connectés.",
   "interpretation.settings.text": "Texte",
   "interpretation.settings.topic_captions": "Sous-titres",
   "interpretation.settings.topic_general": "Général",

@@ -2834,6 +2834,7 @@
   "interpretation.settings.system_sound_macos": "Sunetul computerului necesită macOS 14.2 sau o versiune mai nouă.",
   "interpretation.settings.system_sound_own_included": "Se aude și sunetul propriu al Cherry Studio, de exemplu la citirea cu voce tare.",
   "interpretation.settings.system_sound_unchecked": "Permisiunea se verifică la pornirea interpretării",
+  "interpretation.settings.system_sound_unopened": "Sunetul computerului nu a putut fi deschis. Verifică dacă sunt conectate difuzoare sau căști.",
   "interpretation.settings.text": "Text",
   "interpretation.settings.topic_captions": "Subtitrări",
   "interpretation.settings.topic_general": "General",
