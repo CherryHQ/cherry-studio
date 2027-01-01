@@ -80,7 +80,7 @@ the engine corrects the text. Without a `speakerId` the call takes the label bac
 
 `InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
-is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onCaption` of the
+is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onSessionEvent` of the
 session service, as anybody else can who must not hold the session up. `SpeakerRun` gives the sound to the model and
 labels a caption when one voice is clear. It can do so early and checks that when the caption is complete; a label that
 it cannot confirm is taken back. Labels come late and can be missing; after a failure none follow in that session. What
@@ -114,7 +114,8 @@ the capture layer adds its own.
 
 ## React in the main process
 
-`onStateChanged` fires with every state that windows receive. It carries no captions.
+`onStateChanged` fires with every state that windows receive. It carries no captions. `onSessionEvent` fires with
+everything that windows receive, captions included.
 
 ## Add an engine
 

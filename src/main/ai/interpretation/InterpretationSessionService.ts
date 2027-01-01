@@ -16,7 +16,6 @@ import {
   toDisposable
 } from '@main/core/lifecycle'
 import type {
-  CaptionSegment,
   InterpretationDirection,
   InterpretationEngineIdentity,
   InterpretationEngineInfo,
@@ -133,12 +132,12 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onStateChanged = new Emitter<InterpretationSessionState>()
   /** For the main process. Windows receive the same states in `ai.interpretation.session_event`. */
   readonly onStateChanged: Event<InterpretationSessionState> = this._onStateChanged.event
+  private readonly _onSessionEvent = new Emitter<InterpretationSessionEvent>()
+  /** For the main process: everything that windows receive in `ai.interpretation.session_event`. */
+  readonly onSessionEvent: Event<InterpretationSessionEvent> = this._onSessionEvent.event
   private readonly _onAudio = new Emitter<SpeechPcmChunk>()
   /** The sound that the engine of the active session receives, for others who listen to it. They must not block. */
   readonly onAudio: Event<SpeechPcmChunk> = this._onAudio.event
-  private readonly _onCaption = new Emitter<CaptionSegment>()
-  /** Every caption of the active session that was published, and every newer revision of it. */
-  readonly onCaption: Event<CaptionSegment> = this._onCaption.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -159,8 +158,8 @@ export class InterpretationSessionService extends BaseService {
 
   protected override onDestroy(): void {
     this._onStateChanged.dispose()
+    this._onSessionEvent.dispose()
     this._onAudio.dispose()
-    this._onCaption.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -443,7 +442,6 @@ export class InterpretationSessionService extends BaseService {
         const published = this.transcript.apply(segment)
         if (published) {
           this.publish(session.id, { type: 'segment', segment: published })
-          this._onCaption.fire(published)
         } else {
           logger.debug('Ignored a caption revision', { sessionId: session.id, revision: segment.revision })
         }
@@ -566,6 +564,7 @@ export class InterpretationSessionService extends BaseService {
   private publish(sessionId: string, body: EventBody): void {
     const event: InterpretationSessionEvent = { ...body, sequence: ++this.sequence, sessionId }
     application.get('IpcApiService').broadcast('ai.interpretation.session_event', event)
+    this._onSessionEvent.fire(event)
   }
 
   private async reserveAudio(): Promise<Disposable> {
