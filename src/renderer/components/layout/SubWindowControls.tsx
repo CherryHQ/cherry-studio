@@ -11,6 +11,7 @@ import NavbarIcon from '@renderer/components/NavbarIcon'
 import { type Tab, useTabs } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
 import { composerDraftService } from '@renderer/services/ComposerDraftService'
+import { paintingDraftTransferService } from '@renderer/services/PaintingDraftTransferService'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { cn } from '@renderer/utils/style'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
@@ -30,9 +31,12 @@ export const SubWindowControls = () => {
   }
 
   const attachTab = (tab: Tab) => {
-    ipcApi.request('tab.attach', tab).catch((err) => {
-      logger.error('Back to main window failed', err as Error)
-    })
+    void paintingDraftTransferService
+      .snapshot(tab)
+      .then((transfer) => ipcApi.request('tab.attach', transfer))
+      .catch((err) => {
+        logger.error('Back to main window failed', err as Error)
+      })
   }
 
   const handleBackToMain = () => {

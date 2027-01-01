@@ -67,8 +67,10 @@ export const SubWindowAppShell = () => {
       icon: init.icon,
       type: init.type ?? 'route',
       isPinned: init.isPinned,
-      metadata: init.metadata
+      metadata: init.metadata,
+      paintingDraft: init.paintingDraft
     })
+    void ipcApi.request('tab.ack_transfer', { tabId: init.tabId })
   }, [init, attachTab])
 
   // Sync internal navigation back to tab state. Mirror the main AppShell:

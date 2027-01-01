@@ -1092,6 +1092,139 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     }
   })
 
+  it('refreshes RemoteMcpSkillsProvider on McpCatalogService.onSkillsObserved transitions without breaking initial probe or steady-state cache (#31624)', async () => {
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { Emitter } = await import('@main/core/lifecycle')
+    const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+    const skillsObservedEmitter = new Emitter<{
+      serverId: string
+      hasEnabledSkills: boolean
+      scope?: { agentId: string; sessionId: string }
+    }>()
+    let enabledSkills: Array<{ serverId: string; uri: string }> = []
+
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue(makeAgent({ id: 'agent-skill-obs', mcps: ['ext-skill'] }))
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'ext-skill') {
+        return {
+          id: 'ext-skill',
+          name: 'Skill Server',
+          isActive: true,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9996/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+
+    const listSkills = vi.fn().mockImplementation(async (serverId: string) => {
+      const result = enabledSkills
+      skillsObservedEmitter.fire({ serverId, hasEnabledSkills: result.length > 0 })
+      return result
+    })
+    MockApplicationUtils.setService('McpCatalogService', {
+      listSkills,
+      onToolsCacheUpdated: () => ({ dispose: () => {} }),
+      onSkillsObserved: (
+        listener: (event: {
+          serverId: string
+          hasEnabledSkills: boolean
+          scope?: { agentId: string; sessionId: string }
+        }) => void
+      ) => skillsObservedEmitter.event(listener)
+    })
+
+    const provider = new RemoteMcpSkillsProvider({ sessionId: 's-obs-1', agentId: 'agent-skill-obs' })
+    const onProviderChanged = vi.fn()
+    const unsubscribe = provider.subscribeChanges(onProviderChanged)
+    const evalCtx = { sessionId: 's-obs-1', agentId: 'agent-skill-obs', headless: false, disabledTools: [] }
+
+    let freshProvider: InstanceType<typeof RemoteMcpSkillsProvider> | undefined
+    let freshUnsub: (() => void) | undefined
+    try {
+      // 1. Initial empty probe caches false; subsequent steady-state listTools hits cache.
+      expect(await provider.listTools(evalCtx)).toEqual([])
+      expect(listSkills).toHaveBeenCalledTimes(1)
+      expect(await provider.listTools(evalCtx)).toEqual([])
+      expect(listSkills).toHaveBeenCalledTimes(1)
+
+      // 2. Unrelated server observation must not invalidate cache or trigger a broadcast.
+      skillsObservedEmitter.fire({ serverId: 'ext-unrelated', hasEnabledSkills: true })
+      expect(onProviderChanged).not.toHaveBeenCalled()
+      expect(await provider.listTools(evalCtx)).toEqual([])
+      expect(listSkills).toHaveBeenCalledTimes(1)
+
+      // 3. Same cached state observation must not invalidate cache or trigger a broadcast.
+      skillsObservedEmitter.fire({ serverId: 'ext-skill', hasEnabledSkills: false })
+      expect(onProviderChanged).not.toHaveBeenCalled()
+      expect(await provider.listTools(evalCtx)).toEqual([])
+      expect(listSkills).toHaveBeenCalledTimes(1)
+
+      // 4. Hosted mount observation from a different agent scope must be ignored.
+      skillsObservedEmitter.fire({
+        serverId: 'ext-skill',
+        hasEnabledSkills: true,
+        scope: { agentId: 'other-agent', sessionId: 'other-session' }
+      })
+      expect(onProviderChanged).not.toHaveBeenCalled()
+      expect(await provider.listTools(evalCtx)).toEqual([])
+      expect(listSkills).toHaveBeenCalledTimes(1)
+
+      // 5. Server publishes first skill (no resources/list_changed, no mcpServerService.onChanged).
+      enabledSkills = [{ serverId: 'ext-skill', uri: 'skill://demo/SKILL.md' }]
+      skillsObservedEmitter.fire({ serverId: 'ext-skill', hasEnabledSkills: true })
+      expect(onProviderChanged).toHaveBeenCalledTimes(1)
+
+      const enabledTools = await provider.listTools(evalCtx)
+      expect(enabledTools.map((t) => t.rawToolName).sort()).toEqual([
+        'list_mcp_skills',
+        'load_mcp_skill',
+        'read_mcp_skill_file'
+      ])
+      expect(listSkills).toHaveBeenCalledTimes(2)
+      // Steady-state call after refresh reuses cached presence.
+      expect((await provider.listTools(evalCtx)).length).toBe(3)
+      expect(listSkills).toHaveBeenCalledTimes(2)
+
+      // 6. Server removes its last skill -> observation flips true -> false and hides tools.
+      enabledSkills = []
+      skillsObservedEmitter.fire({ serverId: 'ext-skill', hasEnabledSkills: false })
+      expect(onProviderChanged).toHaveBeenCalledTimes(2)
+      expect(await provider.listTools(evalCtx)).toEqual([])
+      expect(listSkills).toHaveBeenCalledTimes(3)
+
+      // 7. Fresh provider whose first listTools synchronously fires onSkillsObserved must not self-invalidate (AC2).
+      enabledSkills = [{ serverId: 'ext-skill', uri: 'skill://demo/SKILL.md' }]
+      freshProvider = new RemoteMcpSkillsProvider({ sessionId: 's-obs-2', agentId: 'agent-skill-obs' })
+      const onFreshChanged = vi.fn()
+      freshUnsub = freshProvider.subscribeChanges(onFreshChanged)
+      const freshEvalCtx = { sessionId: 's-obs-2', agentId: 'agent-skill-obs', headless: false, disabledTools: [] }
+
+      const freshTools = await freshProvider.listTools(freshEvalCtx)
+      expect(freshTools.map((t) => t.rawToolName).sort()).toEqual([
+        'list_mcp_skills',
+        'load_mcp_skill',
+        'read_mcp_skill_file'
+      ])
+      expect(onFreshChanged).not.toHaveBeenCalled()
+      expect(listSkills).toHaveBeenCalledTimes(4)
+      expect((await freshProvider.listTools(freshEvalCtx)).length).toBe(3)
+      expect(listSkills).toHaveBeenCalledTimes(4)
+    } finally {
+      freshUnsub?.()
+      await freshProvider?.dispose()
+      unsubscribe()
+      await provider.dispose()
+      skillsObservedEmitter.dispose()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
+
   it('does not extend ExternalMcpProvider timeout on progress when server.longRunning is false, across callTool and forwardRequest (#31471)', async () => {
     vi.useFakeTimers()
     const { agentService } = await import('@data/services/AgentService')

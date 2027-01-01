@@ -50,7 +50,7 @@ function completedPurgeBatch(
  */
 const PURGE_DOMAINS: ReadonlyArray<{
   name: string
-  purgeExpired: (cutoffMs: number, limit: number, options?: { emptyAll?: boolean }) => PurgeBatch | Promise<PurgeBatch>
+  purgeExpired: (cutoffMs: number, limit: number) => PurgeBatch | Promise<PurgeBatch>
 }> = [
   {
     name: 'topic',
@@ -152,7 +152,7 @@ export const trashPurgeJobHandler: JobHandlerFor<'trash.purge'> = {
         // One batch is the cancellation boundary; a Session runtime drain is allowed
         // to finish before the next check.
         ctx.signal.throwIfAborted()
-        batch = await domain.purgeExpired(cutoffMs, PURGE_BATCH_SIZE, { emptyAll })
+        batch = await domain.purgeExpired(cutoffMs, PURGE_BATCH_SIZE)
         purgedIds.push(...batch.purgedIds)
         if (batch.hasDeferredCleanup) hasDeferredCleanup = true
         // A later batch may fail after this transaction has already committed.

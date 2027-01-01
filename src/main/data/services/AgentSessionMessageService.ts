@@ -94,8 +94,9 @@ import {
 import {
   extractMatchTerms,
   extractShortTerms,
+  ftsTermSpellings,
   needsLikeFallback,
-  toFtsLikePattern,
+  toFtsLikePatterns,
   toFtsMatchQuery
 } from '@main/utils/trigramFtsQuery'
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
@@ -2948,7 +2949,13 @@ export class AgentSessionMessageService {
       : sql`1 = 1`
     const matchQuery = toFtsMatchQuery(query.q)
     const shortTerms = extractShortTerms(query.q)
-    const snippetTerms = [...extractMatchTerms(query.q), ...shortTerms]
+    const snippetTerms = [...extractMatchTerms(query.q), ...shortTerms.flatMap(ftsTermSpellings)]
+
+    const searchableTextContains = (term: string) =>
+      sql`(${sql.join(
+        toFtsLikePatterns(term).map((pattern) => sql`sm.searchable_text LIKE ${pattern} ESCAPE '\\'`),
+        sql` OR `
+      )})`
 
     const scanLimit = Math.max(limit, 20) * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
     const fastLimit = Math.min(Math.max(limit * 3, 40), scanLimit)
@@ -2968,9 +2975,7 @@ export class AgentSessionMessageService {
     // Two-stage adaptive dedup: fast bounded fetch first; escalate to single-pass ROW_NUMBER() CTE only if noisy sessions saturate fastLimit.
     const fetchDistinctMatchRows = (shortTerms: string[]): SessionMessageSearchRow[] => {
       if (!matchQuery) return []
-      const shortTermConditions = shortTerms.map(
-        (term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`
-      )
+      const shortTermConditions = shortTerms.map(searchableTextContains)
       const shortTermSql =
         shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``
 
@@ -3045,7 +3050,7 @@ export class AgentSessionMessageService {
     if (needsLikeFallback(query.q)) {
       const terms = shortTerms.slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
       if (terms.length === 0) return []
-      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
+      const conditions = terms.map(searchableTextContains)
       rows = database.all<SessionMessageSearchRow>(sql`
         WITH ranked_candidates AS (
           SELECT
@@ -3082,7 +3087,10 @@ export class AgentSessionMessageService {
         LIMIT ${limit}
       `)
       return rows.map((row) =>
-        mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
+        mapSessionMessageSearchRow(
+          row,
+          buildSearchSnippet(row.searchableText, terms.flatMap(ftsTermSpellings), 'substring')
+        )
       )
     }
 

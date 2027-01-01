@@ -48,7 +48,12 @@ import {
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
 } from './agentArchiveWorkspaceJobHandler'
 import { removeAgentDataDirectory } from './agentDataDirectory'
-import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
+import {
+  enqueueScopedAutoGc,
+  isSweepableAgentDirectory,
+  reclaimPurgedRuntimeSessions,
+  sweepAgentOrphans
+} from './agentOrphanSweep'
 import { loadBuiltinAgentEnsureInput } from './ensureBuiltinAgent'
 import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
@@ -910,8 +915,9 @@ export class AgentLifecycleService extends BaseService {
             try {
               await removeAgentDataDirectory(agentsDataRoot, agentId)
             } catch (error) {
-              logger.warn('Failed to remove deleted agent data directory; orphan sweep will retry', {
+              logger.warn('Failed to remove deleted agent data directory', {
                 agentId,
+                retriedByOrphanSweep: isSweepableAgentDirectory(agentId),
                 error
               })
             }

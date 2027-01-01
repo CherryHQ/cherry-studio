@@ -12,6 +12,7 @@
 import { topicService } from '@data/services/TopicService'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
 import {
+  CreateTopicGroupSchema,
   CreateTopicSchema,
   DeleteTopicQuerySchema,
   DuplicateTopicSchema,
@@ -77,6 +78,13 @@ export const topicHandlers: HandlersFor<TopicSchemas> = {
     POST: async ({ params, body }) => {
       const parsed = MoveTopicSchema.parse(body)
       return topicService.move(params.id, parsed)
+    }
+  },
+
+  '/topics/:id/group': {
+    POST: async ({ params, body }) => {
+      const parsed = CreateTopicGroupSchema.parse(body)
+      return topicService.createGroupAndAssign(params.id, parsed)
     }
   },
 

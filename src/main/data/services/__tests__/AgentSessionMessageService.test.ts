@@ -5015,6 +5015,32 @@ describe('AgentSessionMessageService', () => {
     expect(agentSessionMessageService.searchRanked({ q: '全部不存在xyzzy' })).toEqual([])
   })
 
+  it('finds Bengali words whichever way their marks are encoded', async () => {
+    const forms = ['NFC', 'NFD'] as const
+    for (const form of forms) {
+      const id = `session-ranked-${form.toLowerCase()}`
+      await seedSession({ id, name: form, orderKey: `srb-${form}` })
+      insertAgentSessionMessages(dbh.db, {
+        parentId: seedSessionRoot(dbh.db, id),
+        id: `message-${form}`,
+        sessionId: id,
+        role: 'assistant',
+        data: { parts: [{ type: 'text', text: `${'x '.repeat(200)}নোট কো`.normalize(form) }] },
+        status: 'success',
+        createdAt: 100,
+        updatedAt: 100
+      })
+    }
+
+    for (const word of ['নোট', 'কো', 'নোট কো']) {
+      for (const form of forms) {
+        const result = agentSessionMessageService.searchRanked({ q: word.normalize(form) })
+        expect(result.map((item) => item.messageId).sort()).toEqual(['message-NFC', 'message-NFD'])
+        for (const item of result) expect(item.snippet.normalize('NFC')).toContain(word.split(' ')[0].normalize('NFC'))
+      }
+    }
+  })
+
   it('deduplicates and caps pure-LIKE fallback terms below SQLite expression depth', async () => {
     await seedSession({ id: 'session-ranked-fallback-cap', name: 'Fallback Cap', orderKey: 'srfc0' })
     const uniqueShortTerms = Array.from({ length: 512 }, (_, index) => String.fromCodePoint(0x400 + index))
