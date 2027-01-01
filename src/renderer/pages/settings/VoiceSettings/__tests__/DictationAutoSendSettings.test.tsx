@@ -55,6 +55,8 @@ describe('automatic sending settings', () => {
     await user.type(pause(), typed)
     await user.tab()
     await waitFor(() => expect(saved().silenceMs).toBe(silenceMs))
+    // The field takes up the saved value after the write; the test must not end before that.
+    await waitFor(() => expect(pause()).not.toHaveAttribute('aria-busy', 'true'))
   })
 
   it('keeps the saved choice while speech recognition is off', () => {

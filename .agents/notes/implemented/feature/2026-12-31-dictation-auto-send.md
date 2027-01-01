@@ -38,13 +38,26 @@ At 0.3 the median headset message leaves 1.6 seconds after the last word, and 95
 
 An end threshold above the detector's default (0.15 below the start) hardly makes messages leave sooner and sends more of them during a pause, so the default is kept. Counting only voice that lasts 96 ms or more as an interruption of the pause made early sends more frequent and is not used.
 
-These are recordings, not live use. Other languages, other microphones and Windows were not measured.
+### Noise that starts right after speech
+
+The same 65 headset turns were followed by recorded noise that starts 0 or 0.4 seconds after the last word, at a 1.5 second pause and 0.3 / 0.15. Without noise, every message left within 4.5 seconds. The table counts those that did not.
+
+| Noise after the last word | -48 dBFS | -38 dBFS | -30 dBFS |
+| --- | --- | --- | --- |
+| Fan, keyboard, office, street | 0 / 520 | 0 / 520 | 0 / 520 |
+| Footsteps and movement | 0 / 130 | 0 / 130 | 8 / 130 (6.2%) |
+| Paper | 0 / 130 | 1 / 130 (0.8%) | 4 / 130 (3.1%) |
+| Café with other people talking | 15 / 130 (11.5%) | 65 / 130 (50.0%) | 117 / 130 (90.0%) |
+
+Ordinary noise hardly matters. People talking nearby do: their voices are speech too. A start threshold of 0.5 would miss 21.5% instead of 50.5% of the café trials, at the price of the early sends in the first table, and a late message can still be sent by hand.
+
+These are recordings, not live use. The browser's noise suppression was not applied. Other languages, other microphones and Windows were not measured.
 
 ## Bounded context and domain model
 
 - **Automatic sending** — a setting, off by default, with one parameter: the length of the pause that counts as the end.
 - **Pause** — audio time since voice was last heard, counted only after speech was heard at all.
-- **Untouched draft** — the composer's text and tokens are what they were when the dictation started. Only an untouched draft is sent by itself.
+- **Untouched draft** — the composer's text and tokens have not changed since the dictation started. An edit counts even when it is undone. Only an untouched draft is sent by itself.
 - **Submission** — an optional capability of a dictation target: it can identify its current draft and send it the way its send button does. A target without it only receives text.
 
 ## Ownership and boundaries
@@ -64,7 +77,9 @@ These are recordings, not live use. Other languages, other microphones and Windo
 - While the setting is off, no audio is sent for detection, no second capture is opened, and dictation behaves as before.
 - Nothing is sent before speech was heard, or when the final text has no letter or digit.
 - The final text is in the draft before the draft is sent, and one dictation sends at most once.
-- A draft that changed after the dictation started is never sent by itself. This covers typing, attachments, quotes and an unfinished IME composition.
+- A draft that changed after the dictation started is never sent by itself. This covers typing, attachments, quotes and IME composition, also when the change is undone.
+- A request to send is used once and only for the draft it was made for. Showing a hidden tab again or opening another conversation never sends a draft.
+- Turning the setting off also applies to the dictation in progress, until its text is inserted. Turning it on again applies to the next dictation.
 - A dictation the user stops, cancels or retries, one that reaches the five-minute limit, and one interrupted by a locked screen is never sent by itself.
 - Press-and-hold never sends by itself: letting go already says when the dictation ends.
 - Detection never delays or fails the dictation it listens to.
@@ -78,6 +93,8 @@ These are recordings, not live use. Other languages, other microphones and Windo
 | The pause reaches the chosen length | Dictation stops, the final text is inserted, the draft is sent |
 | The user types or edits during the dictation | The dictation goes on until the user stops it; its text is inserted, not sent |
 | The user edits while the final text is being prepared | The text is inserted, not sent |
+| The user turns the setting off while recording | The dictation goes on until the user stops it; its text is inserted, not sent |
+| The user turns the setting off while the final text is being prepared | The text is inserted, not sent |
 | The user presses Stop before the pause is complete | The text is inserted, not sent |
 | The user cancels before the text is inserted | The dictation is discarded |
 | A press-and-hold dictation becomes hands-free | It may end and send by itself from then on |
@@ -123,11 +140,11 @@ Two preference keys are added with defaults, so existing profiles need no migrat
 
 ## Verification
 
-- AC1 — `pnpm test:renderer src/renderer/services/voice/__tests__/DictationAutoSend.test.ts`: catches a message sent while the setting is off, before speech, during a shorter pause, twice, without words, after an edit, after a manual stop, cancel, retry or screen lock, or from press-and-hold; and a streamed or recorded dictation that never sends or is stopped by a detection failure.
+- AC1 — `pnpm test:renderer src/renderer/services/voice/__tests__/DictationAutoSend.test.ts`: catches a message sent while the setting is off, before speech, during a shorter pause, twice, without words, after an edit, after the setting is turned off, after a manual stop, cancel, retry or screen lock, or from press-and-hold; and a streamed or recorded dictation that never sends or is stopped by a detection failure.
 - AC2 — `pnpm test:main src/main/ai/voice/__tests__/DictationActivityMonitor.test.ts`: runs the real network and catches a threshold that ends a dictation during a 1.2 second pause or never ends it over background noise, and state shared between windows or dictations.
 - AC3 — `pnpm test:main src/main/ipc/handlers/__tests__/voice.test.ts`: catches detection outside the window's open recording and a detector kept after its session is discarded.
-- AC4 — `pnpm test:renderer src/renderer/components/composer/__tests__/ComposerSurface.coldInput.test.tsx`: catches a message sent without the text just inserted, and a composer that sends by itself while read-only, composing, or editing an earlier message.
+- AC4 — `pnpm test:renderer src/renderer/components/composer/__tests__/ComposerSurface.coldInput.test.tsx`: catches a message sent without the text just inserted, a draft sent when its tab is shown again or another conversation is opened, an undone edit that is forgotten, and a composer that sends by itself while read-only, composing, or editing an earlier message.
 - AC5 — `pnpm test:renderer src/renderer/hooks/__tests__/useDictationShortcuts.test.tsx src/renderer/hooks/__tests__/useDictationMouseHold.test.tsx src/renderer/components/composer/tools/definitions/__tests__/dictationTool.test.tsx`: catches press-and-hold that sends, a hands-free promotion that does not, and a missing notice.
 - AC6 — `pnpm test:renderer src/renderer/pages/settings/VoiceSettings/__tests__/DictationAutoSendSettings.test.tsx`: catches a setting that ships turned on, a pause outside 1 to 5 seconds, and controls left enabled while recognition is off.
 - AC7 — Electron run on macOS 27 with an isolated profile, Apple System ASR for `en-US`, a loopback model, and synthesized speech with a 0.9 second pause played through a stand-in `getUserMedia`: with the setting off, dictation was still recording 5 seconds after speech and only filled in text; with it on, the notice showed about 0.4 seconds after speech, dictation stopped after about 1.6 seconds, and one message was sent, from the chat composer and, with an existing draft, from the agent composer; after typing during dictation nothing was sent; without a model the text stayed in the input. Recorded dictations (FunASR Nano, Windows System ASR, Apple on macOS 13–25) are covered by unit tests only.
-- Fault evidence: 24 deliberate faults across these rules each failed at least one of the tests above.
+- Fault evidence: 31 deliberate faults across these rules each failed at least one of the tests above.

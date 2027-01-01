@@ -79,6 +79,12 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
   return clone
 }
 
+function isSameDraft(a: ComposerSurfaceProps, b: ComposerSurfaceProps): boolean {
+  const tokenIds = ({ draftTokens = [], tokens }: ComposerSurfaceProps) =>
+    JSON.stringify([draftTokens, tokens].map((list) => list.map(({ id }) => id)))
+  return a.text === b.text && tokenIds(a) === tokenIds(b)
+}
+
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
@@ -151,27 +157,34 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const voiceSourceEntityId = props.voiceTarget?.sourceEntityId
   const autoSend = props.voiceTarget?.autoSend === true
   const composingRef = useRef(false)
+  const draftRevisionRef = useRef(0)
   const onCompositionChange = props.onCompositionChange
   const handleCompositionChange = useCallback(
     (composing: boolean) => {
       composingRef.current = composing
+      if (composing) draftRevisionRef.current += 1
       onCompositionChange?.(composing)
     },
     [onCompositionChange]
   )
   const draftSourceRef = useRef(props)
   useLayoutEffect(() => {
+    if (!isSameDraft(draftSourceRef.current, props)) draftRevisionRef.current += 1
     draftSourceRef.current = props
   }, [props])
   const captureDraft = useCallback(() => {
-    const { draftTokens, editingFollowup, editingState, editable, text, tokens } = draftSourceRef.current
+    const { editingFollowup, editingState, editable } = draftSourceRef.current
     if (composingRef.current || editable === false || editingState || editingFollowup) return null
-    return JSON.stringify([text, draftTokens?.map(({ id }) => id) ?? [], tokens.map(({ id }) => id)])
+    return String(draftRevisionRef.current)
   }, [])
+  const submitRequestedRef = useRef(false)
   const [submitRequest, setSubmitRequest] = useState(0)
   // Dictation inserts the text and asks to send at once; the composer must know the new text first.
+  // Effects run again when a hidden tab comes back, so each request is used up.
   useEffect(() => {
-    if (submitRequest) voiceInputAdapterRef.current.submit?.()
+    if (!submitRequestedRef.current) return
+    submitRequestedRef.current = false
+    voiceInputAdapterRef.current.submit?.()
   }, [submitRequest])
   const markVoiceTargetCurrent = useCallback(() => {
     if (voiceTargetId) voiceTargetManager.markCurrent(voiceTargetId)
@@ -179,7 +192,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
 
   useEffect(() => {
     if (!voiceTargetId || !voiceSourceEntityId) return
-    return voiceTargetManager.bind({
+    const unbind = voiceTargetManager.bind({
       targetId: voiceTargetId,
       sourceEntityId: voiceSourceEntityId,
       owner: window,
@@ -193,10 +206,18 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       ...(autoSend && {
         submission: {
           captureDraft,
-          submit: () => setSubmitRequest((request) => request + 1)
+          submit: () => {
+            submitRequestedRef.current = true
+            setSubmitRequest((request) => request + 1)
+          }
         }
       })
     })
+    return () => {
+      // The request was for the draft of this target, not for the one shown next.
+      submitRequestedRef.current = false
+      unbind()
+    }
   }, [autoSend, captureDraft, voiceSourceEntityId, voiceTargetId])
 
   useEffect(() => {

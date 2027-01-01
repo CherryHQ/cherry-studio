@@ -225,6 +225,60 @@ describe('sending a dictation when the speaker stops', () => {
     expect(h.composer).toEqual({ text: 'typed spoken', sent: [] })
   })
 
+  it.each(RECOGNISERS)('leaves a %s dictation to the user once the setting is turned off', async (recogniser) => {
+    const h = harness(recogniser)
+    await h.start()
+    await h.hear({ heardSpeech: true, silenceMs: 900 })
+    expect(h.pending()).toBe(true)
+
+    await preferenceService.set('feature.voice.dictation.auto_send_enabled', false)
+    expect(h.pending()).toBe(false)
+    await h.hear(PAUSED)
+    expect(h.phase()).toBe('recording')
+    // Turning it on again is for the next dictation.
+    await preferenceService.set('feature.voice.dictation.auto_send_enabled', true)
+    await h.hear(PAUSED)
+    expect(h.phase()).toBe('recording')
+
+    void h.service.stop()
+    h.transcript.resolve({ text: 'spoken' })
+    await settled(h)
+    expect(h.composer).toEqual({ text: 'spoken', sent: [] })
+  })
+
+  it('inserts without sending when the setting is turned off while the text is being finished', async () => {
+    const h = harness('streamed')
+    await h.start()
+    await h.hear(PAUSED)
+    await vi.waitFor(() => expect(h.phase()).toBe('transcribing'))
+    await preferenceService.set('feature.voice.dictation.auto_send_enabled', false)
+    expect(h.pending()).toBe(false)
+    h.transcript.resolve({ text: 'spoken' })
+    await settled(h)
+    expect(h.composer).toEqual({ text: 'spoken', sent: [] })
+  })
+
+  it('does not listen for pauses when the setting is turned off just as the dictation starts', async () => {
+    const get = vi.mocked(preferenceService.get)
+    const read = get.getMockImplementation()!
+    const silence = Promise.withResolvers<number>()
+    get.mockImplementation((key) =>
+      key === 'feature.voice.dictation.auto_send_silence_ms' ? silence.promise : read(key)
+    )
+    try {
+      const h = harness('streamed')
+      await h.start()
+      await preferenceService.set('feature.voice.dictation.auto_send_enabled', false)
+      silence.resolve(SILENCE_MS)
+      await new Promise((resolve) => setTimeout(resolve))
+      await h.hear(PAUSED)
+      expect(h.phase()).toBe('recording')
+      expect(h.detectActivity).not.toHaveBeenCalled()
+    } finally {
+      get.mockImplementation(read)
+    }
+  })
+
   it('inserts without sending when the user stops during the pause', async () => {
     const h = harness('streamed')
     await h.start()

@@ -206,6 +206,7 @@ export class DictationService {
   private timerOwner?: ActiveDictation
   private initialization?: { generation: number; promise: Promise<void> }
   private unsubscribePreference?: () => void
+  private unsubscribeAutoSend?: () => void
   private unsubscribeCommands?: () => void
   private unsubscribeInterruptions?: () => void
   private lifecycleGeneration = 0
@@ -767,13 +768,20 @@ export class DictationService {
   }
 
   private async armAutoSend(active: ActiveDictation): Promise<void> {
-    if (!active.autoSendTerms.allowed || active.autoSendTerms.draft === null) return
+    if (active.autoSendTerms.draft === null) return
     try {
       const [enabled, silenceMs] = await Promise.all([
         preferenceService.get('feature.voice.dictation.auto_send_enabled'),
         preferenceService.get('feature.voice.dictation.auto_send_silence_ms')
       ])
-      if (!enabled || active.autoSend || !this.isCurrent(active) || this.snapshot.phase !== 'recording') return
+      if (
+        !enabled ||
+        !active.autoSendTerms.allowed ||
+        active.autoSend ||
+        !this.isCurrent(active) ||
+        this.snapshot.phase !== 'recording'
+      )
+        return
       const autoSend = new DictationAutoSend({
         silenceMs: clampAutoSendSilence(silenceMs),
         detect: (chunk) => this.voice.detectActivity(active.sessionId, chunk),
@@ -802,6 +810,15 @@ export class DictationService {
       logger.warn('Automatic sending is unavailable for this dictation', { error })
       this.disarmAutoSend(active)
     }
+  }
+
+  /** Turning the setting off holds for the open dictation, even if it is turned on again before the end. */
+  private revokeAutoSend(): void {
+    const { active } = this
+    if (!active) return
+    active.autoSendTerms.allowed = false
+    active.sendWhenDone = false
+    this.disarmAutoSend(active)
   }
 
   /** Once the pause has ended the dictation, its notice stays until the message is sent. */
@@ -940,6 +957,9 @@ export class DictationService {
     }
     this.unsubscribePreference = preferenceService.subscribeChange('feature.voice.recognition.model_id')(cancelIfOff)
     cancelIfOff()
+    this.unsubscribeAutoSend = preferenceService.subscribeChange('feature.voice.dictation.auto_send_enabled')(() => {
+      if (preferenceService.getCachedValue('feature.voice.dictation.auto_send_enabled') === false) this.revokeAutoSend()
+    })
     this.unsubscribeCommands = this.voice.subscribeCommands((event) => this.handleCommand(generation, event))
     this.unsubscribeInterruptions = this.voice.subscribeInterruptions(() => {
       if (generation === this.lifecycleGeneration && this.pendingStart) {
@@ -951,6 +971,8 @@ export class DictationService {
   private detachCommands(): void {
     this.unsubscribePreference?.()
     this.unsubscribePreference = undefined
+    this.unsubscribeAutoSend?.()
+    this.unsubscribeAutoSend = undefined
     this.unsubscribeCommands?.()
     this.unsubscribeCommands = undefined
     this.unsubscribeInterruptions?.()

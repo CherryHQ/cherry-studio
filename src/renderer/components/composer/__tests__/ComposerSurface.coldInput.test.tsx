@@ -397,6 +397,96 @@ it.each(['fallback', 'rich editor'])('sends the text a dictation has just put in
   expect(voiceTargetManager.captureDraft(binding)).not.toBe(empty)
 })
 
+it.each(['fallback', 'rich editor'])('sends once from the %s, not again when its tab comes back', async (input) => {
+  const user = userEvent.setup()
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const { KeepAliveActivity } = await import('@renderer/components/layout/KeepAliveActivity')
+  const onSend = vi.fn()
+  const voiceTarget = { targetId: 'composer', sourceEntityId: 'topic', autoSend: true }
+  const tab = (mode: 'visible' | 'hidden') => (
+    <KeepAliveActivity mode={mode}>
+      <Harness onSend={onSend} voiceTarget={voiceTarget} />
+    </KeepAliveActivity>
+  )
+  const { container, rerender } = render(tab('visible'))
+  await user.click(screen.getByRole('textbox', { name: 'Painting prompt' }))
+  if (input === 'rich editor') await mountRichEditor(container)
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  const binding = voiceTargetManager.captureCurrent()!
+  act(() => {
+    voiceTargetManager.insert(binding, 'spoken')
+    voiceTargetManager.submit(binding)
+  })
+  await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+
+  await flushFrame()
+  await user.keyboard('K')
+  await flushFrame()
+  await waitFor(() => expect(screen.getByLabelText('Stored draft').textContent).toMatch(/^(spokenK|Kspoken)$/))
+  rerender(tab('hidden'))
+  await flushFrame()
+  rerender(tab('visible'))
+  await flushFrame()
+  expect(onSend).toHaveBeenCalledOnce()
+})
+
+it('does not send the draft of the conversation opened in the same moment', async () => {
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const onSend = vi.fn()
+  const composer = (topic: string) => (
+    <Harness onSend={onSend} voiceTarget={{ targetId: `composer:${topic}`, sourceEntityId: topic, autoSend: true }} />
+  )
+  const { rerender } = render(composer('first'))
+  act(() => void voiceTargetManager.markCurrent('composer:first'))
+  const binding = voiceTargetManager.captureCurrent()!
+  act(() => {
+    voiceTargetManager.insert(binding, 'spoken')
+    voiceTargetManager.submit(binding)
+    rerender(composer('second'))
+  })
+  await flushFrame()
+  expect(screen.getByLabelText('Stored draft')).toHaveTextContent('spoken')
+  expect(onSend).not.toHaveBeenCalled()
+})
+
+it.each(['fallback', 'rich editor'])('remembers an edit in the %s that was undone', async (input) => {
+  const user = userEvent.setup()
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const voiceTarget = { targetId: 'composer', sourceEntityId: 'topic', autoSend: true }
+  const { container } = render(<Harness voiceTarget={voiceTarget} />)
+  await user.click(screen.getByRole('textbox', { name: 'Painting prompt' }))
+  if (input === 'rich editor') await mountRichEditor(container)
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  const binding = voiceTargetManager.captureCurrent()!
+  const untouched = voiceTargetManager.captureDraft(binding)
+
+  await user.keyboard('K')
+  await flushFrame()
+  await waitFor(() => expect(screen.getByLabelText('Stored draft').textContent).toBe('K'))
+  await user.keyboard('{Control>}a{/Control}{Backspace}')
+  await flushFrame()
+  await waitFor(() => expect(screen.getByLabelText('Stored draft').textContent).toBe(''))
+  expect(voiceTargetManager.captureDraft(binding)).not.toBeNull()
+  expect(voiceTargetManager.captureDraft(binding)).not.toBe(untouched)
+})
+
+it('does not take a new render, the loading editor or a transcript preview for an edit', async () => {
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const voiceTarget = { targetId: 'composer', sourceEntityId: 'topic', autoSend: true }
+  const { container, rerender } = render(<Harness initialText={'draft\nin two lines'} voiceTarget={voiceTarget} />)
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  const binding = voiceTargetManager.captureCurrent()!
+  const untouched = voiceTargetManager.captureDraft(binding)
+  expect(untouched).not.toBeNull()
+
+  rerender(<Harness initialText={'draft\nin two lines'} voiceTarget={voiceTarget} />)
+  await mountRichEditor(container)
+  act(() => expect(voiceTargetManager.preview(binding, { text: 'spoken', provisionalStart: 0 })).toBe('shown'))
+  act(() => void voiceTargetManager.preview(binding, null))
+  await flushFrame()
+  expect(voiceTargetManager.captureDraft(binding)).toBe(untouched)
+})
+
 it.each([
   ['the composer does not offer it', { voiceTarget: { targetId: 'composer', sourceEntityId: 'topic' } }],
   ['the composer is read-only', { editable: false }],
@@ -414,9 +504,12 @@ it('offers no draft to send by itself while an IME is composing', async () => {
   render(<Harness voiceTarget={{ targetId: 'composer', sourceEntityId: 'topic', autoSend: true }} />)
   act(() => void voiceTargetManager.markCurrent('composer'))
   const binding = voiceTargetManager.captureCurrent()!
+  const untouched = voiceTargetManager.captureDraft(binding)
   const input = screen.getByRole('textbox', { name: 'Painting prompt' })
   fireEvent.compositionStart(input)
   expect(voiceTargetManager.captureDraft(binding)).toBeNull()
   fireEvent.compositionEnd(input)
   expect(voiceTargetManager.captureDraft(binding)).not.toBeNull()
+  // A composition the user gave up is still an edit.
+  expect(voiceTargetManager.captureDraft(binding)).not.toBe(untouched)
 })

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-31-dictation-auto-send.md
-2026-12-31-dictation-auto-send.md: 11085abf6fda4ccc601c5d073f75a09d1abbcc8d
-2026-12-31-dictation-auto-send.zh.md: 00813d79d95da183114725a4c300388b01a01390
+2026-12-31-dictation-auto-send.md: 94e387129665ac5b3dda1d36603327bd293b5cd6
+2026-12-31-dictation-auto-send.zh.md: e048a327537b1ecc27f564a1643087e51a87f979

@@ -21,7 +21,7 @@ export interface VoiceTargetRegistration {
 }
 
 export interface VoiceTargetSubmission {
-  /** Identifies the current draft by its content; `null` while it must not be sent by itself. */
+  /** Changes with every edit, also one that is undone; `null` while the draft must not be sent by itself. */
   readonly captureDraft: () => string | null
   /** Sends the draft the way the send button does. */
   readonly submit: () => void
