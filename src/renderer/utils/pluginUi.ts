@@ -1,6 +1,6 @@
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 
-import type { Disposable, ExecutionProfile, SettingsFieldSchema } from '@cherrystudio/plugin-sdk'
+import type { Disposable, ExecutionProfile, SettingsFieldSchema, SettingsHostEntry } from '@cherrystudio/plugin-sdk'
 import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
 import type { SlotContributionBase, LaunchpadSlot, SettingsLabels } from '@cherrystudio/protocol/plugin/surfaces'
@@ -70,9 +70,17 @@ export function resolvePluginSvgIconSrc(svgIcon: string): string | null {
   return null
 }
 
-export interface AppLaunchpadPageSlotContributionBase extends LaunchpadSlot {
-  readonly component: ComponentType
-}
+/** Most entries open a page. A plugin that ships with Cherry may act on the click instead. */
+export type AppLaunchpadPageSlotContributionBase = LaunchpadSlot &
+  (
+    | { readonly component: ComponentType; readonly run?: undefined; readonly useRunning?: undefined }
+    | {
+        readonly component?: undefined
+        readonly run: () => void
+        /** A hook. While it returns true, the icon carries the light of an open mini app. */
+        readonly useRunning?: () => boolean
+      }
+  )
 
 export type AppLaunchpadPageSlotContribution =
   | (AppLaunchpadPageSlotContributionBase & {
@@ -97,11 +105,37 @@ export interface PluginSettingsComponentProps {
   readonly settingsRevision?: number
 }
 
+export interface PluginSettingsTopic {
+  readonly id: string
+  readonly titleKey: string
+  readonly icon: PluginIconComponent
+  /** Fills the topic's page above its schema entries. Only code that ships with Cherry Studio can set it. */
+  readonly component?: ComponentType<PluginSettingsComponentProps>
+}
+
+/** What a topic is currently set to, and why it needs attention. */
+export interface PluginTopicValue {
+  readonly label?: string
+  readonly attention?: string
+}
+
+export type PluginTopicValues = Readonly<Record<string, PluginTopicValue>>
+
+export interface PluginTopicValuesProps {
+  readonly children: (values: PluginTopicValues) => ReactNode
+}
+
 export interface PluginSettingsContribution extends SettingsLabels {
   readonly icon?: PluginIconComponent
   readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]
-  readonly schema?: readonly SettingsFieldSchema[]
+  readonly schema?: readonly (SettingsFieldSchema | SettingsHostEntry)[]
+  /** Only an official package can declare topics. Each one is a page of its own. */
+  readonly topics?: readonly PluginSettingsTopic[]
+  /** Computes the values of the topics in the renderer. Without it they are read from the package. */
+  readonly topicValues?: ComponentType<PluginTopicValuesProps>
+  /** `false` leaves out the Permissions page of a plugin that has nothing to show on it. */
+  readonly permissionsPage?: boolean
   readonly component?: ComponentType<PluginSettingsComponentProps>
   readonly componentPlacement?: 'top' | 'bottom'
   /** Section title the host renders above `component`, so it aligns with schema section titles. */

@@ -972,6 +972,148 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.get_monitor')
   })
 
+  it('rejects fractional idle unload minutes on blur and keeps the previous value across tab switches', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info') return { onnxProvider: 'cpu', runtimes: [] }
+      if (route === 'local_model.get_storage_info')
+        return { modelsDir: '/data/runtime/models', modelsBytes: 0, runtimesBytes: 0, cacheBytes: 0 }
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    MockUsePreferenceUtils.setPreferenceValue('feature.local_model.idle_unload_minutes', 5)
+    const user = userEvent.setup()
+    renderSection()
+
+    const advancedTab = await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
+    const discoverTab = screen.getByRole('tab', { name: 'extensions.nav.discover' })
+    await user.click(advancedTab)
+
+    const getIdleInput = () => screen.getByLabelText('settings.dependencies.localModels.idleUnloadMinutes')
+    const queryNever = () => screen.queryByText('settings.dependencies.localModels.advanced.idleUnload.never')
+
+    expect(getIdleInput()).toHaveValue(5)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+    expect(queryNever()).not.toBeInTheDocument()
+
+    // Issue #31443: entering 0.5 and tabbing out twice must not truncate to 0 (Never).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await user.clear(getIdleInput())
+      await user.type(getIdleInput(), '0.5')
+      await user.tab()
+
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+      expect(getIdleInput()).toHaveValue(5)
+      expect(queryNever()).not.toBeInTheDocument()
+
+      await user.click(discoverTab)
+      await user.click(advancedTab)
+
+      expect(getIdleInput()).toHaveValue(5)
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+      expect(queryNever()).not.toBeInTheDocument()
+    }
+  })
+
+  it('rejects non-integer, negative, empty, and out-of-range idle unload minutes on Enter', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info') return { onnxProvider: 'cpu', runtimes: [] }
+      if (route === 'local_model.get_storage_info')
+        return { modelsDir: '/data/runtime/models', modelsBytes: 0, runtimesBytes: 0, cacheBytes: 0 }
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    MockUsePreferenceUtils.setPreferenceValue('feature.local_model.idle_unload_minutes', 5)
+    const user = userEvent.setup()
+    renderSection()
+    await user.click(await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' }))
+
+    const idleInput = screen.getByLabelText('settings.dependencies.localModels.idleUnloadMinutes')
+    const queryNever = () => screen.queryByText('settings.dependencies.localModels.advanced.idleUnload.never')
+
+    for (const raw of ['0.5', '5.5', '-1', '', '35792']) {
+      await user.clear(idleInput)
+      if (raw) await user.type(idleInput, raw)
+      await user.keyboard('{Enter}')
+
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+      expect(idleInput).toHaveDisplayValue('5')
+      expect(idleInput).toHaveValue(5)
+      expect(queryNever()).not.toBeInTheDocument()
+    }
+  })
+
+  it('saves 0 as Never, restores positive integers, and normalizes leading zeros', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info') return { onnxProvider: 'cpu', runtimes: [] }
+      if (route === 'local_model.get_storage_info')
+        return { modelsDir: '/data/runtime/models', modelsBytes: 0, runtimesBytes: 0, cacheBytes: 0 }
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    MockUsePreferenceUtils.setPreferenceValue('feature.local_model.idle_unload_minutes', 5)
+    const user = userEvent.setup()
+    renderSection()
+
+    const advancedTab = await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
+    const discoverTab = screen.getByRole('tab', { name: 'extensions.nav.discover' })
+    const reopenAdvanced = async () => {
+      await user.click(discoverTab)
+      await user.click(advancedTab)
+    }
+    await user.click(advancedTab)
+
+    const getIdleInput = () => screen.getByLabelText('settings.dependencies.localModels.idleUnloadMinutes')
+    const queryNever = () => screen.queryByText('settings.dependencies.localModels.advanced.idleUnload.never')
+
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '0')
+    await user.tab()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(0)
+    expect(getIdleInput()).toHaveValue(0)
+    expect(queryNever()).toBeInTheDocument()
+
+    await reopenAdvanced()
+    expect(getIdleInput()).toHaveValue(0)
+    expect(queryNever()).toBeInTheDocument()
+
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '5')
+    await user.keyboard('{Enter}')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+    expect(getIdleInput()).toHaveValue(5)
+    expect(queryNever()).not.toBeInTheDocument()
+
+    // Remount so the mocked preference store reflects 5 before the next clear.
+    await reopenAdvanced()
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '05')
+    await user.tab()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+    expect(getIdleInput()).toHaveDisplayValue('5')
+    expect(queryNever()).not.toBeInTheDocument()
+
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '0')
+    await user.keyboard('{Enter}')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(0)
+    expect(getIdleInput()).toHaveValue(0)
+    expect(queryNever()).toBeInTheDocument()
+
+    await reopenAdvanced()
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '00')
+    await user.keyboard('{Enter}')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(0)
+    expect(getIdleInput()).toHaveDisplayValue('0')
+    expect(queryNever()).toBeInTheDocument()
+  })
+
   it('updates outdated shared runtimes and opens installed runtime and model folders', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
     let updated = false

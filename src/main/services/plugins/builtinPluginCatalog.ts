@@ -7,6 +7,7 @@ import { filesPlugin, filesMcp } from './builtin/files/plugin'
 import { genUiPlugin, genUiMcp } from './builtin/genUi/plugin'
 import { imagePlugin } from './builtin/imageGeneration/plugin'
 import { knowledgePlugin, knowledgeMcp } from './builtin/knowledge/plugin'
+import { liveInterpreterPlugin } from './builtin/liveInterpreter/plugin'
 import { schedulesPlugin, schedulesMcp } from './builtin/schedules/plugin'
 import { webPlugin } from './builtin/webSearch/plugin'
 import {
@@ -57,7 +58,8 @@ export const builtinAgentPlugins = [
   imagePlugin,
   genUiPlugin,
   ...automationPlugins,
-  codeMatePlugin
+  codeMatePlugin,
+  liveInterpreterPlugin
 ] as const
 
 export type BuiltinPlugin = (typeof builtinAgentPlugins)[number]

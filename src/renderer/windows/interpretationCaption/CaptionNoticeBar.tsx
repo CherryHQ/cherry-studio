@@ -2,12 +2,13 @@ import { LoaderCircle, type LucideIcon, Mic, MicOff, Pause, TriangleAlert } from
 import { type FC, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
+import { gapText } from '@renderer/components/interpretation/captionLabels'
+import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
 import { cn } from '@renderer/utils/style'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
-import { ERROR_KEYS } from './captionErrors'
 import { type CaptionNotice, captionNotice } from './captionNotice'
-import type { CaptionSession } from './captionSession'
 
 export interface CaptionMessage {
   readonly icon: LucideIcon
@@ -28,22 +29,18 @@ const QUIET_KEYS = {
 const PAUSED_KEYS = {
   user: 'interpretation.caption.notice.paused',
   'screen-locked': 'interpretation.caption.notice.paused_screen_locked',
-  'system-sleep': 'interpretation.caption.notice.paused_system_sleep'
-} as const
-const GAP_KEYS = {
-  'connection-lost': 'interpretation.caption.notice.gap_connection_lost',
-  'direction-change': 'interpretation.caption.notice.gap_direction_change',
-  'not-recognized': 'interpretation.caption.notice.gap_not_recognized',
-  'not-translated': 'interpretation.caption.notice.gap_not_translated'
+  'system-sleep': 'interpretation.caption.notice.paused_system_sleep',
+  'microphone-unavailable': 'interpretation.caption.notice.paused_microphone_unavailable'
 } as const
 
 /** What the session is doing, in words. A refused command comes first: someone is waiting for its result. */
 export function useCaptionMessage(
   session: CaptionSession,
+  hasCaptions: boolean,
   refusal: InterpretationErrorReason | undefined
 ): CaptionMessage | undefined {
   const { t } = useTranslation()
-  const notice = useCaptionNotice(session)
+  const notice = useCaptionNotice(session, hasCaptions)
   if (refusal) return { icon: TriangleAlert, text: t(ERROR_KEYS[refusal]) }
   if (!notice) return undefined
   switch (notice.type) {
@@ -53,10 +50,8 @@ export function useCaptionMessage(
       return { icon: notice.heard === 'no-signal' ? MicOff : Mic, text: t(QUIET_KEYS[notice.heard]) }
     case 'paused':
       return { icon: Pause, text: t(PAUSED_KEYS[notice.reason]) }
-    case 'gap': {
-      const seconds = Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000)
-      return { icon: TriangleAlert, text: t(GAP_KEYS[notice.gap.reason], { seconds }) }
-    }
+    case 'gap':
+      return { icon: TriangleAlert, text: gapText(t, notice.gap) }
     default:
       return { icon: LoaderCircle, text: t(PHASE_KEYS[notice.type]) }
   }
@@ -80,9 +75,9 @@ export const CaptionNoticeBar: FC<{ message: CaptionMessage }> = ({ message }) =
   </div>
 )
 
-function useCaptionNotice(session: CaptionSession): CaptionNotice | undefined {
-  const [now, setNow] = useState(0)
-  const { notice, changesAt } = captionNotice(session, now)
+function useCaptionNotice(session: CaptionSession, hasCaptions: boolean): CaptionNotice | undefined {
+  const [now, setNow] = useState(() => performance.now())
+  const { notice, changesAt } = captionNotice(session, hasCaptions, now)
 
   useEffect(() => {
     if (changesAt === undefined) return

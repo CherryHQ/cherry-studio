@@ -45,7 +45,8 @@ export interface InterpretationEngineRun {
   /**
    * Settle the open segment and use the new directions from there on. Audio keeps arriving meanwhile. This may
    * resolve before that is done, if later audio waits for it.
-   * Leave it out if the engine cannot switch: the service then stops this run and starts the engine again.
+   * Leave it out if the engine cannot switch: the service then stops this run and starts the engine again. It also
+   * starts again if this takes longer than five seconds.
    */
   setDirections?(directions: readonly InterpretationDirection[]): Promise<void>
 }
@@ -55,6 +56,8 @@ type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
 
 export interface InterpretationEngine {
   readonly id: string
+  /** Only `false` keeps the microphone closed, for an engine that makes up its captions. Leave it out otherwise. */
+  readonly usesMicrophone?: boolean
   getInfo(): Promise<WithoutId<InterpretationEngineInfo>>
   /** Only for an engine whose models people can choose. */
   listModels?(): Omit<InterpretationModelChoice, 'engineId'>[]

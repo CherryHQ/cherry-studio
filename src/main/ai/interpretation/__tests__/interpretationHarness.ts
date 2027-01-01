@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 
 import { defaultServiceInstances } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { type Mocked, vi } from 'vitest'
 
 import { application } from '@application'
@@ -16,7 +17,15 @@ import type {
 export const ZH_EN = { source: 'zh', target: 'en' }
 export const EN_ZH = { source: 'en', target: 'zh' }
 
-/** Routes `application.get` to the given services and records what windows and the power service would see. */
+/** Flips the plugin's switch. */
+export function switchPlugin(enabled: boolean) {
+  MockMainPreferenceServiceUtils.simulateExternalPreferenceChange('feature.interpretation.enabled', enabled)
+}
+
+/**
+ * Routes `application.get` to the given services and records what windows and the power service would see. The
+ * plugin is switched on.
+ */
 export function installRuntime(services: Record<string, () => unknown>) {
   const events: InterpretationSessionEvent[] = []
   const power = new EventEmitter()
@@ -47,6 +56,7 @@ export function installRuntime(services: Record<string, () => unknown>) {
       (services[name] ?? defaults[name])?.() ??
       defaultServiceInstances[name as keyof typeof defaultServiceInstances]) as typeof application.get
   )
+  switchPlugin(true)
   return {
     events,
     power,
@@ -68,7 +78,8 @@ export class ManualEngine implements InterpretationEngine {
     status: 'ready'
   }
   readonly requests: InterpretationEngineRequest[] = []
-  readonly run: Mocked<InterpretationEngineRun> = {
+  /** What the next start returns. Replace it to give each run its own controls. */
+  run: Mocked<InterpretationEngineRun> = {
     write: vi.fn<InterpretationEngineRun['write']>(),
     pause: vi.fn<InterpretationEngineRun['pause']>(async () => {}),
     resume: vi.fn<InterpretationEngineRun['resume']>(async () => {}),

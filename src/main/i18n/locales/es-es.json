@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Deteniendo",
   "tray.computer_use.title": "Control del escritorio",
   "tray.computer_use.unconfirmed": "Limpieza sin confirmar",
+  "tray.interpretation.pause": "Pausar interpretación",
+  "tray.interpretation.resume": "Reanudar interpretación",
+  "tray.interpretation.start": "Iniciar interpretación",
+  "tray.interpretation.stop": "Detener interpretación",
   "tray.quit": "Salir",
   "tray.show_quick_assistant": "Asistente rápido",
   "tray.show_window": "Mostrar ventana"

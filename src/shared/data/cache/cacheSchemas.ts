@@ -3,6 +3,7 @@ import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
+import type { InterpretationTranscriptResult } from '@shared/ai/interpretation'
 import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type {
   AiUsageRecordListSortBy,
@@ -233,6 +234,8 @@ export type UseCacheSchema = {
   // Painting in-flight generation state, keyed by paintingId. Survives page
   // navigation so the spinner reappears when the user returns mid-run.
   'painting.generation.${paintingId}': CacheValueTypes.CachePaintingGenerationState | null
+  // Per-tab draft that was never generated. Renderer memory only; app restart discards it.
+  'painting.draft.${tabId}': CacheValueTypes.CachePaintingDraft | null
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': number
@@ -348,6 +351,7 @@ export const DefaultUseCache: UseCacheSchema = {
   },
 
   'painting.generation.${paintingId}': null,
+  'painting.draft.${tabId}': null,
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': 0,
@@ -374,6 +378,8 @@ export type SharedCacheSchema = {
   'doctor.state.${scope}': CacheValueTypes.CacheDoctorState
   'doctor.agent.${scope}': CacheValueTypes.CacheDoctorAgentState
   'network.online': boolean
+  // Whether the transcript of the last interpretation session could be stored; null until one was tried.
+  'interpretation.transcript.result': InterpretationTranscriptResult | null
   // Runtime-only opt-out shared across windows; resets when the app exits.
   'agent.model_switch_confirmation.skipped': boolean
   'agent.session.compaction.${sessionId}': CacheValueTypes.CacheAgentSessionCompactionState
@@ -482,6 +488,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'doctor.state.${scope}': { status: 'idle' },
   'doctor.agent.${scope}': { status: 'idle' },
   'network.online': true,
+  'interpretation.transcript.result': null,
   'agent.model_switch_confirmation.skipped': false,
   'agent.session.compaction.${sessionId}': null,
   'agent.session.runtime_controls.${sessionId}': null,
@@ -638,6 +645,8 @@ export type RendererPersistCacheSchema = {
   'external_app.target.preferences': CacheValueTypes.ExternalOpenTargetPreferences
   // Recently picked emojis (MRU order, capped to 32) shown at the top of the shared emoji picker
   'ui.emoji.recently_used': string[]
+  // Languages picked for interpretation (BCP 47, MRU order, capped to 5), shown at the top of its language menus
+  'ui.interpretation.recent_languages': string[]
   // Screenshot overlay tool preferences — persisted because muscle memory should survive restarts,
   // and main's relay of renderer persist writes also keeps a session's per-display overlays in step.
   'ui.screenshot.color_mode': 'hex' | 'rgb'
@@ -725,6 +734,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'feature.marketplace.skill_catalog': null,
   'external_app.target.preferences': {},
   'ui.emoji.recently_used': [],
+  'ui.interpretation.recent_languages': [],
   'ui.screenshot.color_mode': 'hex',
   // Each must be a member of the matching preset list in renderer/windows/screenshot/constants.ts,
   // or the overlay opens with no swatch, width or size marked as current.

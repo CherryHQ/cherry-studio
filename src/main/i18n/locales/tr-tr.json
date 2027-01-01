@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Durduruluyor",
   "tray.computer_use.title": "Masaüstü kontrolü",
   "tray.computer_use.unconfirmed": "Temizlik doğrulanamadı",
+  "tray.interpretation.pause": "Çeviriyi duraklat",
+  "tray.interpretation.resume": "Çeviriyi sürdür",
+  "tray.interpretation.start": "Çeviriyi başlat",
+  "tray.interpretation.stop": "Çeviriyi durdur",
   "tray.quit": "Çıkış",
   "tray.show_quick_assistant": "Hızlı Asistan",
   "tray.show_window": "Pencereyi Göster"

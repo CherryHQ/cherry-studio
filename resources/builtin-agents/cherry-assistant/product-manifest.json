@@ -147,7 +147,8 @@
       "/settings/mcp/settings/$serverId",
       "/app/marketplace/mcp",
       "/app/marketplace/plugins",
-      "/app/marketplace/skills"
+      "/app/marketplace/skills",
+      "/app/marketplace/plugins/$pluginId/$topicId"
     ]
   },
   "commands": [
@@ -581,6 +582,40 @@
         ],
         "global": true,
         "when": "feature.screenshot.enabled",
+        "supportedPlatforms": [
+          "darwin",
+          "win32",
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "interpretation.toggle",
+      "titleKey": "settings.shortcuts.interpretation_toggle",
+      "categoryKey": "settings.shortcuts.feature.interpretation",
+      "scope": "main",
+      "enablement": "feature.interpretation.enabled",
+      "keybinding": {
+        "defaultBinding": [],
+        "global": true,
+        "when": "feature.interpretation.enabled",
+        "supportedPlatforms": [
+          "darwin",
+          "win32",
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "interpretation.pause",
+      "titleKey": "settings.shortcuts.interpretation_pause",
+      "categoryKey": "settings.shortcuts.feature.interpretation",
+      "scope": "main",
+      "enablement": "feature.interpretation.enabled",
+      "keybinding": {
+        "defaultBinding": [],
+        "global": true,
+        "when": "feature.interpretation.enabled",
         "supportedPlatforms": [
           "darwin",
           "win32",

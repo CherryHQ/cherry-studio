@@ -23,6 +23,7 @@ import {
   type PageRoute,
   type SurfaceWorkers,
   matchesWorkerSlots,
+  settingsTopicValues,
   surfaceStatus,
   surfaceDeclaration,
   surfaceSelectionKey
@@ -80,6 +81,7 @@ export class SurfacePublication {
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
+    if (provider.readTopics && !this.declaration.settings?.topics) throw new Error('Missing settings topics')
     if ((this.declaration.panel || this.declaration.launchpad.length) && !pageHtml?.trim())
       throw new Error('Missing packaged page')
     if (provider.workspace)
@@ -112,16 +114,34 @@ export class SurfacePublication {
     }
   }
 
-  async readStatus(locale: string, signal: AbortSignal) {
-    if (!this.provider.readStatus) throw new Error('No setup provider')
+  /** Discards a result that outlives the account or the activation it was read for. */
+  private async readForAccount<T>(read: (signal: AbortSignal) => Promise<T>, signal: AbortSignal, refresh = false) {
     signal = AbortSignal.any([signal, this.lifetime.signal])
-    await this.identify(signal, undefined, true)
+    await this.identify(signal, undefined, refresh)
     signal = AbortSignal.any([signal, this.accountLifetime.signal])
     signal.throwIfAborted()
-    const status = await this.provider.readStatus(locale, signal)
+    const result = await read(signal)
     await this.identify(signal)
     signal.throwIfAborted()
-    return surfaceStatus.parse(status)
+    return result
+  }
+
+  async readStatus(locale: string, signal: AbortSignal) {
+    const { provider } = this
+    if (!provider.readStatus) throw new Error('No setup provider')
+    return surfaceStatus.parse(
+      await this.readForAccount((signal) => provider.readStatus!(locale, signal), signal, true)
+    )
+  }
+
+  async readTopics(locale: string, signal: AbortSignal) {
+    const { provider } = this
+    if (!provider.readTopics) return {}
+    const values = settingsTopicValues.parse(
+      await this.readForAccount((signal) => provider.readTopics!(locale, signal), signal)
+    )
+    const declared = this.declaration.settings?.topics ?? []
+    return Object.fromEntries(declared.flatMap(({ id }) => (Object.hasOwn(values, id) ? [[id, values[id]]] : [])))
   }
 
   async read(
@@ -170,13 +190,15 @@ export class SurfacePublication {
         this.accountLifetime.signal
       ])
       let queued = false
+      const supportsBadgeAction =
+        demand.includes('badge') &&
+        !!this.declaration.panel &&
+        (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath)
       const result = await this.provider.read(view.scope, signal, {
         signal: visible,
         demand: Object.freeze([...demand]),
-        supportsBadgeAction:
-          demand.includes('badge') &&
-          !!this.declaration.panel &&
-          (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath),
+        supportsBadgeAction,
+        supportsBadgeSummary: supportsBadgeAction && !!this.declaration.summary,
         changed: () => {
           if (visible.aborted || queued) return
           queued = true
@@ -274,6 +296,10 @@ export class SurfacePublication {
     try {
       await this.identify(signal, undefined, true)
       verify()
+      if (binding.kind === 'summary') {
+        this.selections.delete(key)
+        return { kind: 'summary' }
+      }
       const { action } = binding
       if (this.provider.rememberSelection) {
         await this.provider.rememberSelection(view.scope.sessionId, action, signal)

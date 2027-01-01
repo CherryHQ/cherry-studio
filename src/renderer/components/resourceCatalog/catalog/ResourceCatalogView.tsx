@@ -2,7 +2,6 @@ import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 're
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button } from '@cherrystudio/ui'
-import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import { ResourceDeleteConfirmDialog } from '@renderer/components/resourceCatalog/dialogs/delete'
 import { SettingsContentBody } from '@renderer/components/SettingsPrimitives'
 import { useResourceCatalogController } from '@renderer/hooks/resourceCatalog'
@@ -60,8 +59,7 @@ export function ResourceCatalogView({
   const { t } = useTranslation()
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
     onOpenSkill,
-    onLaunchSkill,
-    onConfirmArchiveAgentSessions: (agentName, action) => archiveAgentSessionsPopup.show({ agentName, t, action })
+    onLaunchSkill
   })
   const hasActiveDialog = Boolean(
     dialogs.assistantImportOpen ||

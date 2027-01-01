@@ -4,6 +4,7 @@ import {
   Blocks,
   BookOpen,
   CalendarClock,
+  Captions,
   CodeXml,
   Files,
   FolderOpen,
@@ -16,9 +17,10 @@ import {
 } from 'lucide-react'
 
 import type { PluginIconDescriptor } from '@renderer/utils/pluginUi'
+import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
-const builtinPlugins: Readonly<Record<string, { nameKey: string; icon: LucideIcon }>> = {
+const builtinPlugins: Readonly<Record<string, { nameKey: string; descriptionKey?: string; icon: LucideIcon }>> = {
   'builtin.app': { nameKey: 'settings.plugins.names.builtin.app', icon: Activity },
   'builtin.browser': { nameKey: 'settings.plugins.names.builtin.browser', icon: PanelsTopLeft },
   'builtin.code-mate': { nameKey: 'settings.plugins.names.builtin.code-mate', icon: CodeXml },
@@ -30,7 +32,12 @@ const builtinPlugins: Readonly<Record<string, { nameKey: string; icon: LucideIco
   'builtin.knowledge': { nameKey: 'settings.plugins.names.builtin.knowledge', icon: BookOpen },
   'builtin.schedules': { nameKey: 'settings.plugins.names.builtin.schedules', icon: CalendarClock },
   'builtin.web-search': { nameKey: 'settings.plugins.names.builtin.web-search', icon: Globe },
-  'builtin.workspace': { nameKey: 'settings.plugins.names.builtin.workspace', icon: FolderOpen }
+  'builtin.workspace': { nameKey: 'settings.plugins.names.builtin.workspace', icon: FolderOpen },
+  [LIVE_INTERPRETER_PLUGIN_ID]: {
+    nameKey: 'settings.plugins.names.cherry.live-interpreter',
+    descriptionKey: 'settings.plugins.descriptions.cherry.live-interpreter',
+    icon: Captions
+  }
 }
 
 export function getPluginSettingsIcon(
@@ -45,6 +52,17 @@ export function getPluginDisplayName(item: PluginCatalogItem, t: TFunction): str
   const defaultValue = item.display?.displayName?.trim() || item.id
   const key = item.builtin && builtinPlugins[item.id]?.nameKey
   return key ? t(key, { defaultValue }) : defaultValue
+}
+
+/** Off until someone switches it on. Until then its page says so and shows nothing else. */
+export function isSwitchedOnFirst(pluginId: string): boolean {
+  return pluginId === LIVE_INTERPRETER_PLUGIN_ID
+}
+
+/** What a plugin does, in one sentence. */
+export function getPluginDescription(item: PluginCatalogItem, t: TFunction): string | undefined {
+  const key = item.builtin ? builtinPlugins[item.id]?.descriptionKey : undefined
+  return key ? t(key) : (item.display?.shortDescription ?? item.display?.longDescription)
 }
 
 // Hosted server names participate in tool identifiers. Resolve labels only for presentation.

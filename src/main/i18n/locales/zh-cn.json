@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "正在停止",
   "tray.computer_use.title": "桌面控制",
   "tray.computer_use.unconfirmed": "尚未确认清理完成",
+  "tray.interpretation.pause": "暂停同传",
+  "tray.interpretation.resume": "继续同传",
+  "tray.interpretation.start": "开始同传",
+  "tray.interpretation.stop": "停止同传",
   "tray.quit": "退出",
   "tray.show_quick_assistant": "快捷助手",
   "tray.show_window": "显示窗口"

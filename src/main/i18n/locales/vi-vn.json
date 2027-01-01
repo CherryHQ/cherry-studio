@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Đang dừng",
   "tray.computer_use.title": "Điều khiển máy tính",
   "tray.computer_use.unconfirmed": "Chưa xác nhận giải phóng tài nguyên",
+  "tray.interpretation.pause": "Tạm dừng phiên dịch",
+  "tray.interpretation.resume": "Tiếp tục phiên dịch",
+  "tray.interpretation.start": "Bắt đầu phiên dịch",
+  "tray.interpretation.stop": "Dừng phiên dịch",
   "tray.quit": "Thoát",
   "tray.show_quick_assistant": "Trợ lý nhanh",
   "tray.show_window": "Hiển thị cửa sổ"

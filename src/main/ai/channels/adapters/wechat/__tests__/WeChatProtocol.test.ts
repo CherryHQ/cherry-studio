@@ -164,6 +164,7 @@ describe('WeixinBot media protocol', () => {
       item_list: [
         { type: 4, file_item: { file_name: 'report.pdf', media: { encrypt_query_param: 'file-token' } } },
         { type: 5, video_item: { media: { encrypt_query_param: 'video-token' } } },
+        { type: 3, voice_item: { encode_type: 8, media: { encrypt_query_param: 'audio-token' } } },
         { type: 3, voice_item: { encode_type: 7, text: 'hello', media: { encrypt_query_param: 'voice-token' } } },
         {
           type: 1,
@@ -173,12 +174,11 @@ describe('WeixinBot media protocol', () => {
       ]
     })
 
-    expect(incoming.text).toContain('[quote: Earlier message | original message]')
-    expect(incoming.text).toContain('hello')
-    expect(incoming.text).toContain('follow-up')
+    expect(incoming.text).toBe('hello\n[quote: Earlier message | original message]\nfollow-up')
     expect(incoming._fileItems).toMatchObject([
       { filename: 'report.pdf', mediaType: 'application/octet-stream' },
       { filename: 'video-42.mp4', mediaType: 'video/mp4' },
+      { filename: 'voice-42.ogg', mediaType: 'audio/ogg' },
       { filename: 'voice-42.mp3', mediaType: 'audio/mpeg' }
     ])
   })

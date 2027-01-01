@@ -1,10 +1,14 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
 import { InterpretationSessionService } from '../InterpretationSessionService'
-import { EN_ZH, installRuntime, ManualEngine, segment, ZH_EN } from './interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin, ZH_EN } from './interpretationHarness'
+
+vi.mock('@main/services/mainWindowNavigation', () => ({ openRouteInMainWindow: vi.fn() }))
 
 describe('InterpretationSessionService', () => {
   let service: InterpretationSessionService
@@ -15,6 +19,8 @@ describe('InterpretationSessionService', () => {
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainPreferenceServiceUtils.resetMocks()
+    vi.mocked(openRouteInMainWindow).mockClear()
     audioHeld = false
     runtime = installRuntime({
       VoiceSessionService: () => ({
@@ -52,6 +58,49 @@ describe('InterpretationSessionService', () => {
     await vi.waitFor(() => expect(phase()).toBe('running'))
     return sessionId
   }
+
+  it('names each session once whose text is gone, whatever deleted it', async () => {
+    const dropped: string[] = []
+    service.onTextDropped((sessionId) => dropped.push(`${sessionId}: ${captions().length}`))
+    const spoken = async () => {
+      const id = await running()
+      engine.emit({ type: 'segment', segment: segment('s1', 1, ['Hello.'], { final: true }) })
+      await service.stop(id)
+      return id
+    }
+    const replaced = await spoken()
+    expect(dropped).toEqual([])
+    const cleared = await spoken()
+    service.clearTranscript(cleared)
+    service.clearTranscript(cleared)
+    const switchedOff = await spoken()
+    switchPlugin(false)
+    expect(dropped).toEqual([replaced, cleared, switchedOff].map((id) => `${id}: 0`))
+  })
+
+  it('takes a gap of the session before for a few seconds, without showing it in the next one', async () => {
+    const late: object[] = []
+    service.onLateGap((gap) => late.push(gap))
+    const gap = { fromMs: 1_000, toMs: 2_000, reason: 'audio-lost' } as const
+    const now = vi.spyOn(performance, 'now')
+    const before = await running()
+    expect(service.reportGap(before, gap)).toBe(true)
+    expect(late).toEqual([])
+    now.mockReturnValue(100_000)
+    await service.stop(before)
+    const next = await running()
+    const { sequence } = service.getSnapshot()
+
+    now.mockReturnValue(104_000)
+    expect(service.reportGap(before, gap)).toBe(true)
+    expect(late).toEqual([{ sessionId: before, gap }])
+    expect(service.getSnapshot()).toMatchObject({ sequence, gaps: [] })
+
+    now.mockReturnValue(106_000)
+    expect(service.reportGap(before, gap)).toBe(false)
+    expect(service.reportGap(next, gap)).toBe(true)
+    expect(late).toHaveLength(1)
+  })
 
   it('publishes every phase of a session in order, under rising sequence numbers', async () => {
     const id = await running([EN_ZH, ZH_EN])
@@ -101,6 +150,85 @@ describe('InterpretationSessionService', () => {
     await service.stop(id)
     await expect(service.stop(id)).resolves.toMatchObject({ phase: 'stopped' })
     expect(() => service.resume(id)).toThrow('invalid_request')
+  })
+
+  describe('while the plugin is switched off', () => {
+    it.each(['running', 'stopped'])('deletes what was said in a session that is %s', async (from) => {
+      const id = await running()
+      engine.emit({ type: 'segment', segment: segment('a', 1, ['Secret']) })
+      engine.emit({ type: 'gap', gap: { fromMs: 100, toMs: 9_000, reason: 'connection-lost' } })
+      if (from === 'stopped') await service.stop(id)
+      expect(captions()).toEqual(['Secret'])
+
+      switchPlugin(false)
+      expect(service.getSnapshot()).toMatchObject({ state: { phase: 'stopped' }, segments: [], gaps: [] })
+      switchPlugin(true)
+      expect(captions()).toEqual([])
+    })
+
+    it('starts nothing and takes no audio', async () => {
+      switchPlugin(false)
+      await expect(start()).rejects.toThrow('plugin_disabled')
+      expect(engine.requests).toHaveLength(0)
+      expect(audioHeld).toBe(false)
+
+      switchPlugin(true)
+      await running()
+    })
+
+    it('gives the audio back when the switch moves while a session is being admitted', async () => {
+      const starting = start()
+      switchPlugin(false)
+      await expect(starting).rejects.toThrow('plugin_disabled')
+      expect(engine.requests).toHaveLength(0)
+      expect(audioHeld).toBe(false)
+      expect(phase()).toBe('idle')
+    })
+
+    it.each(['starting', 'running', 'paused'])('ends a session that is %s', async (from) => {
+      if (from === 'starting') {
+        engine.ready = new Promise(() => {})
+        await start()
+      } else {
+        const id = await running()
+        if (from === 'paused') service.pause(id)
+      }
+      expect(phase()).toBe(from)
+
+      switchPlugin(false)
+      await vi.waitFor(() => expect(phase()).toBe('stopped'))
+      expect(audioHeld).toBe(false)
+      expect(runtime.sleepHolds.size).toBe(0)
+    })
+  })
+
+  describe('from a shortcut', () => {
+    const choose = MockMainPreferenceServiceUtils.setPreferenceValue
+
+    it('starts with the saved engine and languages, pauses, resumes and stops', async () => {
+      choose('feature.interpretation.engine', 'other')
+      choose('feature.interpretation.languages', { first: 'zh', second: 'en', twoWay: false })
+      service.togglePause()
+      expect(phase()).toBe('idle')
+
+      await service.toggle()
+      await vi.waitFor(() => expect(phase()).toBe('running'))
+      expect(service.getSnapshot().state).toMatchObject({ engine: { id: 'other' }, directions: [ZH_EN] })
+      service.togglePause()
+      expect(phase()).toBe('paused')
+      service.togglePause()
+      expect(phase()).toBe('running')
+      await service.toggle()
+      expect(phase()).toBe('stopped')
+      expect(openRouteInMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('opens the page of the plugin when no session can start', async () => {
+      choose('feature.interpretation.engine', 'gone')
+      await service.toggle()
+      expect(phase()).toBe('idle')
+      expect(openRouteInMainWindow).toHaveBeenCalledExactlyOnceWith('/app/marketplace/plugins/cherry.live-interpreter')
+    })
   })
 
   it('resumes into reconnecting when the connection dropped during a pause', async () => {
@@ -226,6 +354,63 @@ describe('InterpretationSessionService', () => {
       { type: 'state', state: { phase: 'stopped' } }
     ])
     expect(captions()).toEqual(['Goodbye.'])
+  })
+
+  describe('clearing the transcript', () => {
+    const GAP = { fromMs: 100, toMs: 9_000, reason: 'connection-lost' } as const
+    const say = (text: string) => {
+      engine.emit({ type: 'segment', segment: segment('a', 1, [text]) })
+      engine.emit({ type: 'gap', gap: GAP })
+    }
+
+    it('removes what was said in the session that ended last, and keeps how it ended', async () => {
+      const id = await running()
+      say('Secret')
+      engine.emit({ type: 'failed', reason: 'engine_failed' })
+      const { sequence, ...ended } = service.getSnapshot()
+      expect(ended).toMatchObject({ state: { phase: 'failed', reason: 'engine_failed' }, gaps: [GAP] })
+      expect(captions()).toEqual(['Secret'])
+
+      service.clearTranscript(id)
+
+      expect(service.getSnapshot()).toEqual({ ...ended, segments: [], gaps: [], sequence: sequence + 1 })
+      expect(runtime.events.at(-1)).toEqual({ type: 'cleared', sessionId: id, sequence: sequence + 1 })
+    })
+
+    it('is refused until the session has ended', async () => {
+      // The snapshot has the time of the session, which must not pass between two looks at it.
+      vi.useFakeTimers()
+      const refused = (sessionId: string) => {
+        const before = [service.getSnapshot(), runtime.events.length]
+        expect(() => service.clearTranscript(sessionId)).toThrow(new InterpretationRuntimeError('invalid_request'))
+        expect([service.getSnapshot(), runtime.events.length]).toEqual(before)
+      }
+      const settled = Promise.withResolvers<void>()
+      engine.run.stop.mockReturnValue(settled.promise)
+      const id = await running()
+      say('Still needed')
+      refused(id)
+      service.pause(id)
+      refused(id)
+      const stopped = service.stop(id)
+      expect(phase()).toBe('stopping')
+      refused(id)
+
+      settled.resolve()
+      await stopped
+      expect(captions()).toEqual(['Still needed'])
+    })
+
+    it('never touches a session that began in the meantime', async () => {
+      const first = await running()
+      await service.stop(first)
+      const second = await running()
+      say('New')
+      expect(() => service.clearTranscript(first)).toThrow(InterpretationRuntimeError)
+      await service.stop(second)
+      expect(() => service.clearTranscript(first)).toThrow(InterpretationRuntimeError)
+      expect(captions()).toEqual(['New'])
+    })
   })
 
   it('aborts an engine that never finishes, and ignores it from then on', async () => {

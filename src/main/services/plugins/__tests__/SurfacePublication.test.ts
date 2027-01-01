@@ -598,6 +598,56 @@ it('allows a badge to select only its own page without mounting the summary', as
   await expect(publication.read(windowA, scope, signal, ['badge'])).rejects.toThrow(/page/i)
 })
 
+it('binds summary badges to clear the active selection and rejects ambiguous or undeclared summary badges', async () => {
+  const { provider, publication, read } = fixture()
+  const badge = { label: '#42 · +1', tone: 'neutral', opensSummary: true } as const
+  read.mockResolvedValueOnce({ ...snapshot(13), badge })
+  const initial = surfaceReading.parse(await publication.read(windowA, scope, signal, ['badge', 'summary']))
+  expect(read.mock.calls[0][2]?.supportsBadgeSummary).toBe(true)
+  expect(initial.bindings).toContainEqual({ kind: 'summary', slot: 'badge', ref: 'summary' })
+
+  // Select a PR detail first, then activate the summary badge to clear the selection.
+  const first = await publication.invoke(windowA, { slot: 'summary', revision: initial.revision, ref: 'pr-13' }, signal)
+  expect(first).toEqual({ kind: 'page', token: expect.any(String) })
+  const firstToken = first.kind === 'page' ? first.token : ''
+
+  await expect(
+    publication.invoke(windowA, { slot: 'badge', revision: initial.revision, ref: 'summary' }, signal)
+  ).resolves.toEqual({ kind: 'summary' })
+
+  // Re-selecting PR #13 mints a fresh token because the previous selection was cleared.
+  const second = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: initial.revision, ref: 'pr-13' },
+    signal
+  )
+  expect(second.kind === 'page' ? second.token : '').not.toBe(firstToken)
+
+  // Ambiguous badge declaring both actionRef and opensSummary is rejected.
+  read.mockResolvedValueOnce({ ...snapshot(13), badge: { ...badge, actionRef: 'pr-13' } })
+  await expect(publication.read(windowA, scope, signal, ['badge'])).rejects.toThrow(/ambiguous/i)
+
+  // A plugin without a summary slot cannot advertise supportsBadgeSummary or bind opensSummary.
+  const noSummary = new SurfacePublication(
+    {
+      ...provider,
+      declaration: {
+        badge: { id: 'checks', labelKey: 'Checks' },
+        header: { id: 'new', labelKey: 'New', route: 'new' },
+        panel: { id: 'page', titleKey: 'Details' }
+      },
+      read: async (_scope, _signal, reader) => {
+        expect(reader?.supportsBadgeAction).toBe(true)
+        expect(reader?.supportsBadgeSummary).toBe(false)
+        return { badge, actions: [] }
+      }
+    },
+    '<p>Detail</p>'
+  )
+  await expect(noSummary.read(windowA, scope, signal, ['badge'])).rejects.toThrow(/summary/i)
+  noSummary.dispose()
+})
+
 it('keeps read-only slot text and drops unsupported controls without issuing action references', async () => {
   const { provider } = fixture()
   const content = snapshot(42).summary
@@ -679,4 +729,60 @@ it('keeps compact badges single-line and binds a composed row only to its curren
   await publication.read(windowA, scope, signal)
   await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
   publication.dispose()
+})
+
+function topicsFixture(
+  readTopics: SurfaceProvider['readTopics'],
+  topics = [{ id: 'text', titleKey: 'Text', icon: 'type' }]
+) {
+  let identity = 'alice'
+  const publication = new SurfacePublication({
+    declaration: { settings: { titleKey: 'Reader', topics, schema: [] } },
+    identity: async () => identity,
+    read: async () => ({ actions: [] }),
+    readTopics
+  })
+  return { publication, account: (name: string) => (identity = name) }
+}
+
+it('publishes the values of declared topics only', async () => {
+  const { publication } = topicsFixture(async (locale) => ({
+    text: { label: `Dark (${locale})`, attention: 'Choose a font' },
+    voice: { label: 'Not declared' }
+  }))
+  await expect(publication.readTopics('en-us', signal)).resolves.toEqual({
+    text: { label: 'Dark (en-us)', attention: 'Choose a font' }
+  })
+  await expect(topicsFixture(undefined).publication.readTopics('en-us', signal)).resolves.toEqual({})
+})
+
+it('refuses topic values that are not plain text', async () => {
+  const { publication } = topicsFixture(async () => ({ text: { label: 'Dark', action: 'open' } }) as never)
+  await expect(publication.readTopics('en-us', signal)).rejects.toThrow()
+})
+
+it('retires topic values with the account and the activation they were read for', async () => {
+  const switched = topicsFixture(async () => {
+    switched.account('bob')
+    return { text: { label: "Alice's choice" } }
+  })
+  await expect(switched.publication.readTopics('en-us', signal)).rejects.toThrow()
+
+  const stopped = topicsFixture(async () => {
+    stopped.publication.dispose()
+    return { text: { label: 'Dark' } }
+  })
+  await expect(stopped.publication.readTopics('en-us', signal)).rejects.toThrow()
+})
+
+it('refuses a provider of topic values without declared topics', () => {
+  expect(
+    () =>
+      new SurfacePublication({
+        declaration: { settings: { titleKey: 'Reader', schema: [] } },
+        identity: async () => 'alice',
+        read: async () => ({ actions: [] }),
+        readTopics: async () => ({})
+      })
+  ).toThrow(/topics/)
 })

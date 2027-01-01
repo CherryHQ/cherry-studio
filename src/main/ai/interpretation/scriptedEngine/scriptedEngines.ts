@@ -19,11 +19,14 @@ const DRAIN_MS = 300
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
     const abort = () => {
       clearTimeout(timer)
       reject(signal.reason)
     }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
     signal.addEventListener('abort', abort, { once: true })
   })
 }
@@ -175,6 +178,7 @@ function scriptedEngine(
 ): InterpretationEngine {
   return {
     id,
+    usesMicrophone: false,
     getInfo: async () => ({
       ...location,
       name,
@@ -186,6 +190,7 @@ function scriptedEngine(
       speech: false,
       hotwords: false,
       speakers: true,
+      demo: script === failingScript ? 'failure' : 'conversation',
       status: 'ready'
     }),
     start: async (request) => {

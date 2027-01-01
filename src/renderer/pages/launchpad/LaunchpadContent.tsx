@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
+  IndicatorLight,
   ScrollArea,
   SearchInput,
   Separator,
@@ -181,6 +182,16 @@ function LaunchpadTile({
         </CommandContextMenu>
       </Tooltip>
     </div>
+  )
+}
+
+/** The light that an open mini app has. */
+function RunningLight({ useRunning }: { useRunning: () => boolean }) {
+  if (!useRunning()) return null
+  return (
+    <span className="absolute -right-[3px] -bottom-[3px] rounded-full bg-background p-[3px] shadow-[0_0_0_1px_var(--border-subtle)]">
+      <IndicatorLight color="var(--success)" size={6} />
+    </span>
   )
 }
 
@@ -392,16 +403,20 @@ export function LaunchpadContent({
         text: title,
         icon: entry.contribution.icon,
         svgIcon: entry.contribution.svgIcon,
+        run: entry.contribution.run,
+        useRunning: entry.contribution.useRunning,
         menuItems: [
-          ...getOpenMenuItems(
-            {
-              url,
-              title,
-              matchesCurrent: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url,
-              matchesTab: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url
-            },
-            `plugin.${entry.pluginId}.${entry.contribution.id}`
-          ),
+          ...(entry.contribution.run
+            ? []
+            : getOpenMenuItems(
+                {
+                  url,
+                  title,
+                  matchesCurrent: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url,
+                  matchesTab: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url
+                },
+                `plugin.${entry.pluginId}.${entry.contribution.id}`
+              )),
           ...(sidebarAvailable
             ? [
                 {
@@ -594,13 +609,20 @@ export function LaunchpadContent({
       resourceId={item.id}
       text={item.text}
       menuItems={item.menuItems}
-      onClick={() => onOpen(item.url)}
+      onClick={() => {
+        if (!item.run) return onOpen(item.url)
+        onDismiss?.()
+        item.run()
+      }}
       icon={
-        <span className="relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted">
-          <span className="flex size-full items-center justify-center overflow-hidden rounded-[inherit]">
-            <PluginIcon icon={item.icon} svgIcon={item.svgIcon} variant="tile" />
+        <>
+          <span className="relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted">
+            <span className="flex size-full items-center justify-center overflow-hidden rounded-[inherit]">
+              <PluginIcon icon={item.icon} svgIcon={item.svgIcon} variant="tile" />
+            </span>
           </span>
-        </span>
+          {item.useRunning && <RunningLight useRunning={item.useRunning} />}
+        </>
       }
     />
   )

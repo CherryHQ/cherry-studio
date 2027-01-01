@@ -40,6 +40,7 @@ function dictationErrorKey(error?: DictationErrorCategory) {
   switch (error) {
     case 'model_required':
       return 'settings.voice.status.model_required'
+    case 'busy':
     case 'unsupported':
     case 'asset_required':
     case 'locale_limit_reached':

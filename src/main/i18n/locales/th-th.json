@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "กำลังหยุด",
   "tray.computer_use.title": "การควบคุมเดสก์ท็อป",
   "tray.computer_use.unconfirmed": "ยืนยันการล้างไม่สำเร็จ",
+  "tray.interpretation.pause": "หยุดการล่ามชั่วคราว",
+  "tray.interpretation.resume": "ล่ามต่อ",
+  "tray.interpretation.start": "เริ่มการล่าม",
+  "tray.interpretation.stop": "หยุดการล่าม",
   "tray.quit": "ออก",
   "tray.show_quick_assistant": "ผู้ช่วยด่วน",
   "tray.show_window": "แสดงหน้าต่าง"

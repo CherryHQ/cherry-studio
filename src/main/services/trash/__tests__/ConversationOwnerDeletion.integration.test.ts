@@ -13,11 +13,12 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { assistantDataService } from '@data/services/AssistantService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 import { TrashService } from '../TrashService'
 
-const mocks = vi.hoisted(() => ({ busy: false, runtimeBusy: false }))
+const mocks = vi.hoisted(() => ({ busy: false, runtimeBusy: false, closeSession: vi.fn() }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
@@ -25,6 +26,7 @@ vi.mock('@application', async () => {
       isWriteQuiesced: false,
       withDispatchLock: (_id: string, operation: () => unknown) => operation(),
       hasUnsettledTopicWork: () => mocks.busy,
+      abortAndDrain: vi.fn().mockResolvedValue(undefined),
       pauseRuntimeTurn: vi.fn()
     },
     AgentSessionRuntimeService: {
@@ -32,11 +34,11 @@ vi.mock('@application', async () => {
         mocks.runtimeBusy ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
       isSessionBusy: () => mocks.runtimeBusy,
       isSessionBusyForArchive: () => mocks.runtimeBusy,
-      closeSession: vi.fn(),
+      closeSession: mocks.closeSession,
       cancelSessionForks: vi.fn().mockResolvedValue(undefined),
       recoverSessionForks: vi.fn().mockResolvedValue(undefined)
     },
-    AgentSessionDeliveryService: { kick: vi.fn() },
+    AgentSessionDeliveryService: { kick: vi.fn(), drainSessionQueues: vi.fn().mockResolvedValue(undefined) },
     ChannelManager: { reconcileAgent: vi.fn() }
   } as Parameters<typeof mockApplicationFactory>[0])
 })
@@ -189,6 +191,49 @@ describe('conversation owner permanent deletion', () => {
     expect(dbh.db.select().from(agentTable).get()?.deletedAt).toBe(123)
     expect(dbh.db.select().from(topicTable).all()).toHaveLength(3)
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(3)
+  })
+
+  describe('built-in roles', () => {
+    const setRole = (builtin_role: BuiltinAgentRole, deletedAt: number | null = null) =>
+      dbh.db.update(agentTable).set({ configuration: { builtin_role }, deletedAt }).run()
+
+    it('refuses to archive or delete an active Cherry Doctor and leaves its running work alone', async () => {
+      setRole(BUILTIN_AGENT_ROLE.DOCTOR)
+      const before = {
+        agents: dbh.db.select().from(agentTable).all(),
+        sessions: dbh.db.select().from(agentSessionTable).all()
+      }
+      const service = new AgentLifecycleService()
+      mocks.closeSession.mockClear()
+
+      await expect(service.archiveAgent('agent', { archiveSessions: true })).rejects.toThrow('cannot be deleted')
+      await expect(service.deleteActiveAgentPermanently('agent', true)).rejects.toThrow('cannot be deleted')
+
+      expect(dbh.db.select().from(agentTable).all()).toEqual(before.agents)
+      expect(dbh.db.select().from(agentSessionTable).all()).toEqual(before.sessions)
+      expect(mocks.closeSession).not.toHaveBeenCalled()
+    })
+
+    it('still purges a Cherry Doctor that is already in the archive', async () => {
+      const service = new AgentLifecycleService()
+      setRole(BUILTIN_AGENT_ROLE.DOCTOR, 123)
+      await expect(service.purgeExpiredAgents(456, 10)).resolves.toEqual({ purgedIds: ['agent'], hasMore: false })
+      expect(dbh.db.select().from(agentTable).all()).toEqual([])
+    })
+
+    it.each([BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.SUPPORT])(
+      'archives and permanently deletes the %s role',
+      async (role) => {
+        const service = new AgentLifecycleService()
+        setRole(role)
+        await expect(service.archiveAgent('agent', { archiveSessions: false })).resolves.toMatchObject({
+          deleted: true
+        })
+        setRole(role)
+        await expect(service.deleteActiveAgentPermanently('agent', false)).resolves.toMatchObject({ deleted: true })
+        expect(dbh.db.select().from(agentTable).all()).toEqual([])
+      }
+    )
   })
 
   it('restores only the sessions archived by the same operation as their agent', async () => {

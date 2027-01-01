@@ -524,21 +524,47 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.file_processing.overrides': PreferenceTypes.FileProcessorOverrides
     // target-key-definitions/complex/complex
+    'feature.interpretation.caption.background_color': string
+    // target-key-definitions/complex/complex
     'feature.interpretation.caption.background_opacity': number
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.content': PreferenceTypes.InterpretationCaptionContent
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.edge': PreferenceTypes.InterpretationCaptionEdge
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.font': PreferenceTypes.InterpretationCaptionFont
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.font_size': number
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.lines': number
     // target-key-definitions/complex/complex
+    'feature.interpretation.caption.original_color': string
+    // target-key-definitions/complex/complex
     'feature.interpretation.caption.preset': PreferenceTypes.InterpretationCaptionPreset
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.text_opacity': number
     // target-key-definitions/complex/complex
+    'feature.interpretation.caption.translation_color': string
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.width': number | null
+    // target-key-definitions/complex/complex
+    'feature.interpretation.enabled': boolean
+    // target-key-definitions/complex/complex
+    'feature.interpretation.engine': string | null
+    // target-key-definitions/complex/complex
+    'feature.interpretation.languages': PreferenceTypes.InterpretationLanguagePair
+    // target-key-definitions/complex/complex
     'feature.interpretation.local.recognition_model': string
     // target-key-definitions/complex/complex
     'feature.interpretation.local.translation_model': string
+    // target-key-definitions/complex/complex
+    'feature.interpretation.microphone.auto_gain': boolean
+    // target-key-definitions/complex/complex
+    'feature.interpretation.microphone.device_id': string | null
+    // target-key-definitions/complex/complex
+    'feature.interpretation.microphone.sensitivity': PreferenceTypes.InterpretationMicrophoneSensitivity
+    // target-key-definitions/complex/complex
+    'feature.interpretation.transcript.keep': PreferenceTypes.InterpretationTranscriptKeeping
     // target-key-definitions/complex/complex
     'feature.local_model.chat_settings': PreferenceTypes.LocalChatModelSettings
     // target-key-definitions/complex/complex
@@ -769,6 +795,10 @@ export interface PreferenceSchemas {
     'shortcut.chat.message.search': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.chat.model.select': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
+    'shortcut.interpretation.pause': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
+    'shortcut.interpretation.toggle': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.quick_assistant.toggle': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
@@ -1101,14 +1131,27 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.file_processing.default_document_to_markdown': null,
     'feature.file_processing.default_image_to_text': null,
     'feature.file_processing.overrides': {},
+    'feature.interpretation.caption.background_color': '',
     'feature.interpretation.caption.background_opacity': 74,
     'feature.interpretation.caption.content': 'bilingual',
+    'feature.interpretation.caption.edge': 'none',
+    'feature.interpretation.caption.font': 'sans',
     'feature.interpretation.caption.font_size': 28,
     'feature.interpretation.caption.lines': 2,
+    'feature.interpretation.caption.original_color': '',
     'feature.interpretation.caption.preset': 'dark',
     'feature.interpretation.caption.text_opacity': 100,
+    'feature.interpretation.caption.translation_color': '',
+    'feature.interpretation.caption.width': null,
+    'feature.interpretation.enabled': false,
+    'feature.interpretation.engine': null,
+    'feature.interpretation.languages': { first: 'zh', second: 'en', twoWay: true },
     'feature.interpretation.local.recognition_model': 'local-voice::x-asr-zh-en',
     'feature.interpretation.local.translation_model': 'hy-mt3-1.8b-q4_k_m',
+    'feature.interpretation.microphone.auto_gain': true,
+    'feature.interpretation.microphone.device_id': null,
+    'feature.interpretation.microphone.sensitivity': 'sensitive',
+    'feature.interpretation.transcript.keep': 'ask',
     'feature.local_model.chat_settings': {  },
     'feature.local_model.download_source': 'auto',
     'feature.local_model.hardware_acceleration.enabled': true,
@@ -1224,6 +1267,8 @@ export const DefaultPreferences: PreferenceSchemas = {
     'shortcut.chat.message.quote_selection': { binding: ['CommandOrControl', 'Shift', 'Y'], enabled: true },
     'shortcut.chat.message.search': { binding: ['CommandOrControl', 'F'], enabled: true },
     'shortcut.chat.model.select': { binding: ['CommandOrControl', 'Shift', 'M'], enabled: true },
+    'shortcut.interpretation.pause': { binding: [], enabled: false },
+    'shortcut.interpretation.toggle': { binding: [], enabled: false },
     'shortcut.quick_assistant.toggle': { binding: ['CommandOrControl', 'E'], enabled: false },
     'shortcut.resource.delete_permanently': { binding: ['CommandOrControl', 'Backspace'], enabled: true },
     'shortcut.screenshot.capture': { binding: ['CommandOrControl', 'Shift', 'A'], enabled: true },
@@ -1291,7 +1336,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 408
+ * - 总配置项: 423
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

@@ -336,6 +336,18 @@ describe('buildPathRegistry', () => {
     )
   })
 
+  it('registers the bundled Silero VAD weights without auto-creating them', () => {
+    const registry = buildPathRegistry()
+
+    expect(registry['feature.voice.activity_model_file']).toBe(
+      path.join('/mock/app', 'resources', 'voice', 'silero-vad', 'silero_vad_16k.safetensors')
+    )
+    expect(shouldAutoEnsure('feature.voice.activity_model_file')).toBe(false)
+
+    getAppPathMock.mockReturnValue(path.resolve(import.meta.dirname, '../../../../..'))
+    expect(statSync(buildPathRegistry()['feature.voice.activity_model_file']).isFile()).toBe(true)
+  })
+
   it('keeps Dia and Comet profiles separate from Chrome without creating external directories', () => {
     const registry = buildPathRegistry()
     expect(registry['external.browser.dia']).toBe(path.join(os.homedir(), 'Library/Application Support/Dia/User Data'))
@@ -439,6 +451,14 @@ describe('buildPathRegistry', () => {
       path.join(registry['feature.cli.antigravity.root'], 'antigravity-cli', 'settings.json')
     )
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
+  })
+
+  it('keeps transcripts where no backup of the profile finds them, without creating the folder on lookup', () => {
+    const registry = buildPathRegistry()
+    const folder = registry['feature.interpretation.transcripts']
+    expect(folder.startsWith(registry['cherry.home'])).toBe(true)
+    expect(folder.startsWith(registry['app.userdata'])).toBe(false)
+    expect(shouldAutoEnsure('feature.interpretation.transcripts')).toBe(false)
   })
 
   it('keeps disposable workspace icons in the profile cache without creating it on lookup', () => {

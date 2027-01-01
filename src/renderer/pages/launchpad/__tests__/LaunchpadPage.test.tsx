@@ -4,7 +4,7 @@ import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as UIModule from '@cherrystudio/ui'
@@ -41,9 +41,11 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const { Tooltip, Sortable, SearchInput, Separator, ScrollArea } =
+  const { Icon, IndicatorLight, Tooltip, Sortable, SearchInput, Separator, ScrollArea } =
     await vi.importActual<typeof UIModule>('@cherrystudio/ui')
   return {
+    Icon,
+    IndicatorLight,
     Tooltip,
     Button: MockCherrystudioUI.Button,
     SearchInput,
@@ -976,6 +978,54 @@ describe('LaunchpadPage', () => {
       })
       expect(screen.queryByRole('button', { name: 'page.board' })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'settings.plugins.title' })).not.toBeInTheDocument()
+    } finally {
+      registration.dispose()
+    }
+  })
+
+  it('runs the action of a built-in plugin instead of opening a page, and lights up while it runs', async () => {
+    const user = userEvent.setup()
+    const run = vi.fn()
+    const onOpen = vi.fn()
+    const onDismiss = vi.fn()
+    let setRunning = (_: boolean) => {}
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.action',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'start',
+            titleKey: 'action.start',
+            icon: () => <svg />,
+            run,
+            useRunning: () => {
+              const [running, update] = useState(false)
+              setRunning = update
+              return running
+            }
+          })
+        }
+      })
+    )
+
+    try {
+      render(<LaunchpadContent compact onOpen={onOpen} onDismiss={onDismiss} />)
+      const tile = screen.getByRole('button', { name: 'action.start' })
+      await user.click(tile)
+      expect(run).toHaveBeenCalledOnce()
+      expect(onDismiss).toHaveBeenCalledOnce()
+      expect(onOpen).not.toHaveBeenCalled()
+
+      const light = () => tile.querySelector('.animate-pulse')
+      expect(light()).toBeNull()
+      act(() => setRunning(true))
+      expect(light()).toBeInTheDocument()
+
+      cleanup()
+      render(<LaunchpadPage />)
+      expect(screen.getByTestId('menu-launchpad.pin-to-sidebar.plugin.fixture.action.start')).toBeInTheDocument()
+      expect(screen.queryByTestId('menu-launchpad.open-in-new-tab.plugin.fixture.action.start')).toBeNull()
+      expect(screen.queryByTestId('menu-launchpad.open-in-new-window.plugin.fixture.action.start')).toBeNull()
     } finally {
       registration.dispose()
     }

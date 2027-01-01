@@ -1,16 +1,21 @@
 import { EventEmitter } from 'node:events'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import type { Rectangle } from 'electron'
 import { screen } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService, Emitter } from '@main/core/lifecycle'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
+import type { CaptionPlace } from '@shared/ai/interpretation'
 
 import { InterpretationCaptionWindowService } from '../InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '../InterpretationSessionService'
-import { EN_ZH, installRuntime, ManualEngine } from './interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin } from './interpretationHarness'
+
+vi.mock('@main/services/mainWindowNavigation', () => ({ openRouteInMainWindow: vi.fn() }))
 
 const LAPTOP = { x: 0, y: 0, width: 1440, height: 900 }
 const PROJECTOR = { x: 1440, y: 0, width: 1920, height: 1080 }
@@ -25,6 +30,9 @@ class FakeWindow extends EventEmitter {
   setBounds = (bounds: Rectangle) => (this.bounds = bounds)
   isVisible = () => this.visible
   showInactive = () => (this.visible = true)
+  raised = 0
+  moveTop = () => (this.raised += 1)
+  setIgnoreMouseEvents = vi.fn()
   hide() {
     this.visible = false
     this.emit('hide')
@@ -65,6 +73,7 @@ describe('InterpretationCaptionWindowService', () => {
   let displays: Rectangle[]
   let cursor: { x: number; y: number }
   let placed: unknown[]
+  let told: CaptionPlace[]
   const displayEvents = new EventEmitter()
 
   beforeEach(async () => {
@@ -74,6 +83,7 @@ describe('InterpretationCaptionWindowService', () => {
     displays = [LAPTOP]
     cursor = { x: 700, y: 400 }
     placed = []
+    told = []
     manager = new FakeWindowManager()
     const nearest = ({ x, y }: { x: number; y: number }) => {
       const distance = (area: Rectangle) =>
@@ -92,7 +102,9 @@ describe('InterpretationCaptionWindowService', () => {
       WindowManager: () => manager,
       InterpretationSessionService: () => sessions,
       IpcApiService: () => ({
-        broadcast: () => {},
+        broadcast: (name: string, payload: CaptionPlace) => {
+          if (name === 'ai.interpretation.caption_window.place_changed') told.push(payload)
+        },
         send: (id: string, name: string, payload: unknown) => placed.push([id, name, payload])
       })
     })
@@ -120,6 +132,20 @@ describe('InterpretationCaptionWindowService', () => {
   }
 
   describe('staying together with the session', () => {
+    it('closes when the plugin is switched off, also after the session has ended', async () => {
+      await running()
+      switchPlugin(false)
+      expect(manager.window).toBeUndefined()
+      await vi.waitFor(() => expect(state().phase).toBe('stopped'))
+
+      switchPlugin(true)
+      await running()
+      await sessions.stop((state() as { sessionId: string }).sessionId)
+      expect(manager.window).toBeDefined()
+      switchPlugin(false)
+      expect(manager.window).toBeUndefined()
+    })
+
     it('opens with the session and reuses the window for the next one', async () => {
       const window = await running()
       expect(window.visible).toBe(true)
@@ -138,6 +164,18 @@ describe('InterpretationCaptionWindowService', () => {
       await vi.waitFor(() => expect(state().phase).toBe('stopped'))
       expect(engine.run.stop).toHaveBeenCalledOnce()
       expect(manager.window).toBeUndefined()
+    })
+
+    it('keeps the text after the window is closed, until the next session starts', async () => {
+      await running()
+      const said = segment('a', 1, ['Hello'], { translation: ['你好'], final: true })
+      engine.emit({ type: 'segment', segment: said })
+      manager.close()
+      await vi.waitFor(() => expect(state().phase).toBe('stopped'))
+      expect(sessions.getSnapshot().segments).toEqual([said])
+
+      await running()
+      expect(sessions.getSnapshot().segments).toEqual([])
     })
 
     it('stops a paused session when the window is closed', async () => {
@@ -178,6 +216,50 @@ describe('InterpretationCaptionWindowService', () => {
       manager.failure = new Error('no window')
       await start()
       await vi.waitFor(() => expect(state().phase).toBe('stopped'))
+    })
+  })
+
+  describe('opened with the icon', () => {
+    beforeEach(() => {
+      vi.mocked(openRouteInMainWindow).mockClear()
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.engine', 'engine')
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.languages', {
+        first: 'en',
+        second: 'zh',
+        twoWay: false
+      })
+    })
+    const sessionId = () => (state() as { sessionId: string }).sessionId
+
+    it('starts a session, and never ends it with another click', async () => {
+      await captions.openSession()
+      await vi.waitFor(() => expect(state().phase).toBe('running'))
+      const first = sessionId()
+      expect(manager.window!.raised).toBe(0)
+
+      await captions.openSession()
+      expect(state()).toMatchObject({ phase: 'running', sessionId: first })
+      expect(manager.window!.raised).toBe(1)
+
+      await sessions.stop(first)
+      await captions.openSession()
+      await vi.waitFor(() => expect(state().phase).toBe('running'))
+      expect(sessionId()).not.toBe(first)
+    })
+
+    it('shows the captions of a paused session, but does not listen again', async () => {
+      const window = await running()
+      window.hide()
+      await captions.openSession()
+      expect(window.visible).toBe(true)
+      expect(state().phase).toBe('paused')
+    })
+
+    it('starts one session after a double click', async () => {
+      await Promise.all([captions.openSession(), captions.openSession()])
+      await vi.waitFor(() => expect(state().phase).toBe('running'))
+      expect(manager.opened).toBe(1)
+      expect(openRouteInMainWindow).not.toHaveBeenCalled()
     })
   })
 
@@ -242,6 +324,17 @@ describe('InterpretationCaptionWindowService', () => {
       expect(next.bounds).toEqual(dropped)
     })
 
+    it('stays where it is after a press that was no drag', async () => {
+      const window = await running()
+      stripAndBox(100)
+      const before = window.bounds
+      captions.drag(WINDOW, 'start')
+      cursor = { x: cursor.x + 3, y: cursor.y }
+      captions.drag(WINDOW, 'cancel')
+      captions.drag(WINDOW, 'move')
+      expect(window.bounds).toEqual(before)
+    })
+
     it('stays under the pointer when the page asks for more room during a drag', async () => {
       const window = await running()
       stripAndBox(100)
@@ -287,6 +380,59 @@ describe('InterpretationCaptionWindowService', () => {
       expect(window.bounds).toMatchObject({ height: 150 + 66 })
     })
 
+    it('hands clicks to the application behind, but still hears where the pointer is', async () => {
+      const window = await running()
+      captions.passClicks(WINDOW, true)
+      expect(window.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      captions.passClicks(WINDOW, false)
+      expect(window.setIgnoreMouseEvents.mock.lastCall?.[0]).toBe(false)
+    })
+
+    describe('chosen in the settings', () => {
+      const HALF = { box: { x: 16, y: 16, width: 720, height: 100 }, width: 50 }
+
+      it('is where the next session opens, at the chosen share of its display', async () => {
+        expect(captions.getPlace()).toMatchObject({ workArea: LAPTOP, width: null, moved: false })
+        const place = await captions.setPlace(HALF)
+        expect(place).toEqual({ workArea: LAPTOP, anchor: HALF.box, width: 50, moved: true })
+        expect(captions.getPlace()).toEqual(place)
+
+        const window = await running()
+        stripAndBox(100)
+        expect(window.bounds).toEqual({ x: 16, y: 16, width: 720, height: 144 })
+      })
+
+      it('moves the open window at once and returns to the display with the pointer', async () => {
+        displays = [LAPTOP, PROJECTOR]
+        const window = await running()
+        stripAndBox(100)
+        await captions.setPlace({ ...HALF, box: { ...HALF.box, x: 2000, width: 960 } })
+        expect(window.bounds).toEqual({ x: 2000, y: 16, width: 960, height: 144 })
+        expect(placed.at(-1)).toMatchObject([WINDOW, 'ai.interpretation.caption_window.placed', { stripSide: 'below' }])
+
+        expect(await captions.setPlace({ box: null, width: null })).toMatchObject({ workArea: LAPTOP, moved: false })
+        expect(window.bounds).toEqual({ x: 259, y: 900 - 16 - 100 - 44, width: 922, height: 144 })
+        expect(application.get('CacheService').getPersist('interpretation.caption_box')).toBeNull()
+      })
+
+      it('stays inside the display', async () => {
+        const { anchor } = await captions.setPlace({ box: { x: 1300, y: 850, width: 720, height: 100 }, width: 100 })
+        expect(anchor).toEqual({ x: 0, y: 800, width: 1440, height: 100 })
+      })
+
+      it('tells every window where the captions went, also when someone drags them', async () => {
+        await running()
+        stripAndBox(100)
+        await captions.setPlace(HALF)
+        captions.moveBy(WINDOW, { x: 30, y: 0 })
+        captions.drag(WINDOW, 'start')
+        cursor = { x: cursor.x + 20, y: cursor.y }
+        captions.drag(WINDOW, 'move')
+        captions.drag(WINDOW, 'end')
+        expect(told.map(({ anchor }) => anchor.x)).toEqual([16, 46, 66])
+      })
+    })
+
     it('ignores every window but its own', async () => {
       const window = await running()
       stripAndBox(100)
@@ -295,8 +441,10 @@ describe('InterpretationCaptionWindowService', () => {
         expect(captions.setLayout(sender, { height: 300, stripHeight: 0 })).toBeNull()
         captions.drag(sender, 'start')
         captions.moveBy(sender, { x: 10, y: 10 })
+        captions.passClicks(sender, true)
       }
       expect(window.bounds).toEqual(before)
+      expect(window.setIgnoreMouseEvents).not.toHaveBeenCalled()
     })
   })
 })

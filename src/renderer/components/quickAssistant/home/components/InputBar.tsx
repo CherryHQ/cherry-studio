@@ -17,6 +17,7 @@ const errorTranslationKeys: Partial<Record<DictationErrorCategory, string>> = {
   voice_unavailable: 'settings.voice.status.voice_unavailable',
   unsupported: 'settings.voice.status.unsupported',
   asset_required: 'settings.voice.status.asset_required',
+  busy: 'settings.voice.status.busy',
   locale_limit_reached: 'settings.voice.status.locale_limit_reached',
   microphone_permission: 'settings.voice.microphone.denied',
   operation_failed: 'settings.voice.status.operation_failed',

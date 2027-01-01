@@ -3,6 +3,9 @@ import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretatio
 
 import type { UnsuitableReason } from './modelSuitability'
 
+/** The built-in plugin whose switch decides whether live interpretation exists. */
+export const LIVE_INTERPRETER_PLUGIN_ID = 'cherry.live-interpreter'
+
 /** One language direction, as BCP 47 tags. Two-way interpretation uses two directions. */
 export interface InterpretationDirection {
   readonly source: string
@@ -35,6 +38,8 @@ export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly id: string
   /** Shown to people as it is, like the name of a service. */
   readonly name: string
+  /** Plays a script and does not listen. Only a development build has such an engine. */
+  readonly demo?: 'conversation' | 'failure'
 }
 
 /**
@@ -124,11 +129,20 @@ export interface CaptionSegment {
 /** What voice detection hears. `noise` is sound without speech; `no-signal` is no sound at all. */
 export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-signal'
 
-/** A stretch of session time that has no captions, or no translation when the reason is `not-translated`. */
+/** One thing that a session can listen to. `system` is what the computer plays. */
+export type InterpretationSoundSource = 'microphone' | 'system'
+
+/**
+ * A stretch of session time that has no captions, or no translation when the reason is `not-translated`, or only
+ * those of the other source if `missing` names one.
+ */
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
-  readonly reason: 'connection-lost' | 'direction-change' | 'not-recognized' | 'not-translated'
+  /** `audio-lost` means that the microphone was not heard, whatever the engine did. */
+  readonly reason: 'connection-lost' | 'direction-change' | 'audio-lost' | 'not-recognized' | 'not-translated'
+  /** Only in a session with two sources. Nothing was heard where the gaps of both overlap. */
+  readonly missing?: InterpretationSoundSource
 }
 
 /** Session time, without pauses. While `running`, it advances from the moment it was received. */
@@ -139,6 +153,8 @@ export interface InterpretationClock {
 
 interface InterpretationSessionIdentity {
   readonly sessionId: string
+  /** Milliseconds since 1970. */
+  readonly startedAt: number
   /** The same for the whole session. */
   readonly engine: InterpretationEngineIdentity
   /** Already the new ones in phase `switching`. */
@@ -146,7 +162,7 @@ interface InterpretationSessionIdentity {
 }
 
 /** What paused the session. It stays until the session is resumed, whatever happens in between. */
-export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep'
+export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep' | 'microphone-unavailable'
 
 export type InterpretationSessionState =
   | { readonly phase: 'idle' }
@@ -160,14 +176,62 @@ export type InterpretationPhase = InterpretationSessionState['phase']
 
 /**
  * `sequence` increases with every event while the application runs, across sessions.
- * A `state` event with phase `starting` begins a new, empty transcript.
+ * A `state` event with phase `starting` begins a new, empty transcript. `cleared` empties that of a session that
+ * has ended, and changes nothing else.
  */
 export type InterpretationSessionEvent = { readonly sequence: number; readonly sessionId: string } & (
   | { readonly type: 'state'; readonly state: InterpretationSessionState; readonly clock: InterpretationClock }
   | { readonly type: 'segment'; readonly segment: CaptionSegment }
   | { readonly type: 'listening'; readonly listening: InterpretationListeningState }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
+  | { readonly type: 'cleared' }
 )
+
+/** Of the whole application. `unknown` where the system does not tell. */
+export type MicrophonePermission = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
+
+export interface InterpretationMicrophoneState {
+  readonly permission: MicrophonePermission
+  /** `opening` lasts until the device delivers, also while a lost one is opened again. */
+  readonly capture: 'off' | 'opening' | 'on'
+  /** Name of the device in use, once it is on. Empty if the system gives none. */
+  readonly device?: string
+}
+
+/** What the caption window has to capture. A new ID replaces the capture before it. */
+export interface InterpretationCaptureRequest {
+  readonly captureId: string
+  /** Null for the system default. */
+  readonly deviceId: string | null
+}
+
+/**
+ * What became of a capture. Every event but `opened` ends it: `default-changed` when the system default is another
+ * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing.
+ */
+export type InterpretationCaptureEvent =
+  | { readonly type: 'opened'; readonly device: string }
+  | { readonly type: 'default-changed' | 'unavailable' | 'denied' }
+
+/** In the pixels of the desktop, which all displays share. */
+export interface ScreenRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** Where the captions appear, also while no session runs. */
+export interface CaptionPlace {
+  /** The part of the display that windows can cover. */
+  readonly workArea: ScreenRect
+  /** The box as last placed. The captions have a height of their own and keep its centre and its outer edge. */
+  readonly anchor: ScreenRect
+  /** In percent of the work area. Null for the usual width. */
+  readonly width: number | null
+  /** Whether someone moved the captions. Otherwise they appear on the display with the pointer. */
+  readonly moved: boolean
+}
 
 /** Where the main process put the caption window. Sizes are in the window's CSS pixels. */
 export interface CaptionWindowPlacement {
@@ -188,4 +252,35 @@ export interface InterpretationSnapshot {
   readonly gaps: readonly InterpretationGap[]
   /** Present while running, once voice detection has reported. */
   readonly listening?: InterpretationListeningState
+}
+
+/** What a kept transcript says about its session. The session has ended. */
+export interface InterpretationTranscriptHead {
+  readonly sessionId: string
+  /** Milliseconds since 1970. */
+  readonly startedAt: number
+  /** Session time, without pauses. */
+  readonly durationMs: number
+  readonly engine: InterpretationEngineIdentity
+  /** As last chosen in the session. */
+  readonly directions: readonly InterpretationDirection[]
+  readonly segmentCount: number
+  readonly gapCount: number
+}
+
+/** `unreadable` when the file is damaged or written by a newer version. It can still be deleted. */
+export type InterpretationTranscriptItem =
+  | InterpretationTranscriptHead
+  | { readonly sessionId: string; readonly unreadable: true }
+
+export interface InterpretationTranscript extends InterpretationTranscriptHead {
+  /** Unchanged, in the order they first appeared. Only one that the end cut off is not `final`. */
+  readonly segments: readonly CaptionSegment[]
+  readonly gaps: readonly InterpretationGap[]
+}
+
+/** What became of the last attempt to keep a transcript. Without a `problem`, it is stored. */
+export interface InterpretationTranscriptResult {
+  readonly sessionId: string
+  readonly problem?: 'disk-full' | 'no-access' | 'unknown'
 }

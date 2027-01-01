@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-interpretation-transcripts.md
+2026-12-31-interpretation-transcripts.md: ed9dd9986f9631300670465bfab759f7c3a2736c
+2026-12-31-interpretation-transcripts.zh.md: a8e2eece7e4e2d91f55c1b9dffcfd4bd920722cc

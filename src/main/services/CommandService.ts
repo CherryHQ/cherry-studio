@@ -118,6 +118,8 @@ export class CommandService extends BaseService {
 
     // Returns the promise so execute() can log a rejection instead of dropping it.
     this.registerHandler('screenshot.capture', () => application.get('ScreenshotChatService').startCapture())
+    this.registerHandler('interpretation.toggle', () => application.get('InterpretationSessionService').toggle())
+    this.registerHandler('interpretation.pause', () => application.get('InterpretationSessionService').togglePause())
   }
 
   private getDefaultContext(): ContextReader {
@@ -126,6 +128,7 @@ export class CommandService extends BaseService {
       'feature.quick_assistant.enabled': Boolean(preferenceService.get('feature.quick_assistant.enabled')),
       'feature.selection.enabled': Boolean(preferenceService.get('feature.selection.enabled')),
       'feature.screenshot.enabled': Boolean(preferenceService.get('feature.screenshot.enabled')),
+      'feature.interpretation.enabled': Boolean(preferenceService.get('feature.interpretation.enabled')),
       platform: process.platform
     }
   }

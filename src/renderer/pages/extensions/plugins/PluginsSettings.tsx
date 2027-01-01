@@ -26,7 +26,7 @@ import {
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
-import { getPluginDisplayName, getPluginSettingsIcon } from '@renderer/utils/pluginDisplay'
+import { getPluginDescription, getPluginDisplayName, getPluginSettingsIcon } from '@renderer/utils/pluginDisplay'
 import { getPluginI18nNamespace, type PluginIconDescriptor } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
@@ -278,7 +278,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         : displayName
       const description = settingsEntry?.contribution.descriptionKey
         ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
-        : (item.display?.shortDescription ?? item.display?.longDescription)
+        : getPluginDescription(item, t)
       const hasSettingsPage = Boolean(
         settingsEntry && ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
       )

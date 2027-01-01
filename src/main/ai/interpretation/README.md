@@ -9,11 +9,24 @@ changing direction, engine names and elapsed time. This file says how to build o
 Shared types are in `src/shared/ai/interpretation.ts`, routes in
 `src/shared/ipc/schemas/interpretation.ts`, error codes in `src/shared/ipc/errors/interpretation.ts`.
 
+## The plugin that switches it on
+
+Live interpretation is the built-in plugin `cherry.live-interpreter`, and `feature.interpretation.enabled` is its
+switch. While it is off, `start` is refused with `plugin_disabled`, and switching it off ends the session and closes
+the caption window. The command context of the same name keeps its shortcuts quiet. Its pages are in
+[`liveInterpreter`](../../../renderer/pages/extensions/plugins/liveInterpreter).
+
+`toggle` and `togglePause` serve the shortcuts. `toggle` starts with the saved engine and languages, and opens the
+plugin's page if the start is refused, because nobody sees an error without a window. The tray menu and the icon in
+Launchpad start the same way. The icon calls `caption_window.open_session`, which only shows the captions while a
+session is active.
+
 ## Show captions
 
 1. Subscribe to `ai.interpretation.session_event`, then request `ai.interpretation.session.get_snapshot`.
 2. Drop every event whose `sequence` is not above the snapshot's.
-3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript.
+3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript, and `cleared`
+   empties the one of a session that has ended.
 
 `start` resolves in phase `starting`. Later outcomes, including a failure, arrive only as `state` events.
 Draw from the events, not from a command's response: the `running` event can arrive before the response.
@@ -46,32 +59,101 @@ the session. Nothing else may close it to tidy up while a session is active.
 The service owns where the window is; the page only says how high its captions are and how much room it needs
 beside them (`caption_window.set_layout`). The answer, and the `caption_window.placed` event after a move, say on
 which side that room is. Captions keep their place on the screen when the room grows, so ask for more before
-opening something in it. `captionWindowBounds.ts` holds the arithmetic.
+opening something in it. `captionWindowBounds.ts` holds the arithmetic of that room, and
+`src/shared/utils/interpretationCaption.ts` that of the captions, which the settings page needs as well.
+
+`caption_window.get_place` and `set_place` serve the settings page, with or without an open window. The reset in the
+style panel uses `set_place` as well. Every move, also one made on the screen, sends `caption_window.place_changed`.
+
+That room is mostly empty, so clicks go to the application behind wherever nothing is visible
+(`caption_window.pass_clicks`). `useClickThrough.ts` decides that from the element under the pointer. Give an
+element that only arranges others the `SEE_THROUGH` attribute, or it will swallow clicks without being seen. Linux
+does not report the pointer to a window that lets clicks through, so nothing passes there, and the window is only as
+wide as the transcript while that is open.
 
 The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
-`captionSession.ts` follows the events, `captionStage.ts` decides which utterances are on the screen and for how
-long, and `captionNotice.ts` what is said about the state.
+`captionNotice.ts` decides what is said about the state. `AudioMark` names the service of a cloud engine for as long
+as the session lasts, and the closing card leads to the settings of `engine.providerId` for the reasons in
+`PROVIDER_REASONS`: add a new reason there if these settings can solve it. What the settings page shares with it is in
+[`src/renderer/components/interpretation`](../../../renderer/components/interpretation): `captionSession.ts` follows
+the events, and `captionStage.ts` decides which utterances are on the screen and for how long.
 
 `captionStyle.ts` turns the `feature.interpretation.caption.*` preferences into colours and sizes and keeps them
 readable. `CaptionToolbar.tsx` offers the commands that fit the current state. A new command belongs there; one
 that opens a panel also needs a `CaptionPanel` value, so that the window grows before the panel opens.
 
+`CaptionTranscript.tsx` lists the finished utterances and the gaps of the session; `transcript.ts` puts them in
+order and turns them into plain text. Unlike a menu it stays open while people work in other windows, and after the
+session has ended.
+
+## Delete what was said
+
+`InterpretationSessionService` keeps the text of the last session in memory only, also after the caption window has
+been closed. The next session replaces it, and switching the plugin off deletes it. `onTextDropped` names a session
+once its text has left the memory.
+
+To delete what was said, use `InterpretationTranscriptService.delete(sessionId)`, or `ai.interpretation.transcript.delete`
+in a window. It removes the text from the disk, from memory and from every window, and is refused with
+`invalid_request` until that session has ended, so offer it only in phase `stopped` or `failed`. Phase, failure
+reason and clock stay, because they hold no text. `InterpretationSessionService.clearTranscript`
+alone would leave the file on the disk.
+
+## Kept transcripts
+
+`InterpretationTranscriptService` stores what was said once the preference `feature.interpretation.transcript.keep` is
+`on`, and nothing before. The [transcripts Spec](../../../../.agents/notes/proposed/feature/2026-12-31-interpretation-transcripts.md)
+owns the rules. Each session has a folder named by its ID, outside everything that Cherry Studio backs up.
+
+- `list()` gives the heads of all sessions that have ended, latest first, and `read(sessionId)` the whole text with
+  IDs and revisions unchanged. `read` throws a `TranscriptReadError`: `transcript_not_found` or `transcript_unreadable`.
+  Windows use `ai.interpretation.transcript.list` and `read`, and list again after `transcript.changed`.
+- `onDeleted` names sessions whose text is gone for good, neither on the disk nor in memory. Stop what still works with
+  it. A kept session that only leaves the memory is not named.
+- What is made from a transcript lies beside it, in `directoryOf(sessionId)`. Never create that folder: it is missing
+  when the transcript is not kept or was deleted, and then nothing may be stored.
+- The last gap of a session can become known a moment after its end, even when the next session has started. The
+  service stores it at once (`onLateGap`) and sends `transcript.changed` again, so what was read right after the end
+  may lack it.
+- `interpretation.transcript.result` in the shared cache says whether the last session could be stored. After a problem,
+  `transcript.retry` tries again; so does the service, once a minute. `useTranscriptKeeping` turns it, together with
+  the preference, into what the closing card and the transcript page say.
+- The text of a kept transcript never goes into a cache of a window, because it has to be gone once it is deleted.
+  `transcriptExport.ts` writes subtitles and Markdown from the same entries that the windows show.
+- Everything that touches the files goes through one queue. Keep it that way: a late write would bring back what was
+  deleted. An error of the parser quotes the text, so log its name only.
+
 ## Supply audio
 
-Call `writeAudio(sessionId, chunk)` with mono 16 kHz `SpeechPcmChunk` values and
-`reportListening(sessionId, state)` with voice detection results. No IPC route exposes them yet;
-the capture layer adds its own.
+`InterpretationMicrophoneService` owns live microphone capture for every session. It coordinates with the
+caption window (`useInterpretationCapture` and `InterpretationCapture`), which runs an unlimited-duration
+16 kHz mono AudioWorklet and drops chunks beyond ten seconds of unacknowledged audio while keeping frame
+counters moving so lost audio is reported as an `audio-lost` gap.
 
-- Start capturing when the phase becomes `running`, and stop when it becomes `paused`, `stopping`, `stopped` or
-  `failed`. Carry on through `reconnecting` and `switching`. Audio sent in any other phase is ignored, and
-  `writeAudio` returns false.
-- While an engine restarts to change direction, `writeAudio` also returns false. The service records that audio as
-  a gap, so do not send it again.
-- `startFrame` counts captured frames. It continues where it stopped after a pause, because
-  `startFrame / 16` is the session time that captions refer to.
-- Send continuous audio, silence included. A cloud engine expects it, and the local engine ends a sentence
-  wherever frames are missing.
-- `VoiceSessionService` grants the microphone only to a dictation today.
+- The microphone is open only while the phase is `running`, `reconnecting`, or `switching` **and** the clock from
+  `getClock(sessionId)` runs. A paused session that changes direction is `switching` with a stopped clock, and a
+  locked screen during a change reports `switching` again with a stopped clock.
+- While an engine restarts to change direction, `writeAudio` returns false and records that audio as a gap, so do
+  not send it again.
+- `startFrame` counts captured frames on the main-process `CaptureTimeline`, continuing monotonically after
+  pauses and device replacements because `startFrame / 16` is the session time that captions refer to.
+- Preferences: `feature.interpretation.microphone.device_id` (`null` follows the system default) and
+  `feature.interpretation.microphone.auto_gain` (`true` by default). Both apply to a running session.
+- Automatic gain (`AutomaticGain`) runs causally in the main process with browser AGC, noise suppression, and
+  echo cancellation disabled.
+- Routes and events: `ai.interpretation.microphone.get_state`, `open_settings`, `state_changed`, `level`
+  (pre-gain, 0–1), and caption-window-only `ai.interpretation.capture.attach`, `report`, `write`, `requested`.
+- `VoiceSessionService.grantReservedMicrophone(webContents)` authorizes only the caption window while audio is
+  reserved for interpretation; dictation's lease rules and `PcmCapture` stay unchanged.
+- `reportGap` and `getClock` also accept the session that ended last, so audio that never arrived before a stop or
+  a failure is still reported.
+- `InterpretationSpeechDetectionService` connects the shared voice activity detector with `connectSpeechDetector` for
+  the length of a session. It gets the same chunks as the engine, in session frames, and only listens along. The
+  `listening` state comes from its `reading.speaking` and the level before gain. When it cannot be loaded or throws,
+  the session goes on without a `listening` state.
+- `feature.interpretation.microphone.sensitivity` (`sensitive` by default, `medium`, `noise-resistant`) picks its
+  values from `SPEECH_THRESHOLDS`. They only suit the listening state: `noise-resistant` misses sentence starts. A change applies to a running session without opening the device again.
+- Every engine gets continuous audio, silence included. Never hold audio back because nobody seems to speak.
+  The local engine ends a sentence wherever frames are missing.
 
 ## React in the main process
 
@@ -176,8 +258,8 @@ For a service that only recognises:
 
 Development builds register `scripted-local` (corrections, changes of speaker, silence, noise, no
 signal; changes direction in place), `scripted-cloud` (adds a connection gap; restarts to change direction) and
-`scripted-failure`. They ignore audio and
-repeat until stopped. A production build drops the module because it is imported behind
+`scripted-failure`. They repeat until stopped and never open the microphone, because they set
+`usesMicrophone: false`. An engine without that flag always gets the microphone. A production build drops the module because it is imported behind
 `import.meta.env.DEV`. From the DevTools console of a development window:
 
 ```js

@@ -407,6 +407,14 @@ export function buildPathRegistry() {
       'voice',
       createHash('sha256').update(path.resolve(appUserData)).digest('hex')
     ),
+    // Outside userData on purpose: no backup of Cherry Studio contains what was said in a meeting.
+    'feature.interpretation.transcripts': path.join(CHERRY_HOME, 'live-interpreter', 'transcripts'),
+    'feature.voice.activity_model_file': path.join(
+      appRootResources,
+      'voice',
+      'silero-vad',
+      'silero_vad_16k.safetensors'
+    ),
     'feature.voice.helper_file': app.isPackaged
       ? process.platform === 'darwin'
         ? path.join(appExtraResources, '..', 'Helpers', voiceHelperFilename)
@@ -588,6 +596,7 @@ const NO_ENSURE = [
   'app.exe_file',
   'app.portable_executable',
   'app.extra_resources',
+  'feature.voice.activity_model_file',
   'feature.voice.helper_file',
   'feature.terminal.scope_helper_file',
   'feature.terminal.ghostty',
@@ -621,6 +630,8 @@ const NO_ENSURE = [
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
+  // Created, for the user's account only, with the first transcript that someone agreed to keep.
+  'feature.interpretation.transcripts',
   // Materialized lazily only when the user creates an empty project inside it.
   'feature.agents.projects',
   // Only the icon cache writer creates this directory. A lookup must stay read-only.

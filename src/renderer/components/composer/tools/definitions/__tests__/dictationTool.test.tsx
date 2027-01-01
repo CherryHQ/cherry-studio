@@ -377,6 +377,18 @@ describe('dictationTool', () => {
     }
   )
 
+  it('explains that the microphone is in use when dictation is refused as busy', async () => {
+    const rendered = renderRuntime()
+    await waitFor(() => expect(latestLauncher(rendered)).toBeDefined())
+
+    act(() => {
+      mocks.snapshot = { phase: 'failed', elapsedMs: 0, recoveryAvailable: false, error: 'busy' }
+      mocks.listener?.()
+    })
+
+    expect(latestLauncher(rendered)!.description).toBe(enUS['settings.voice.status.busy'])
+  })
+
   it.each([
     ['microphone_permission', 'settings.voice.microphone.denied'],
     ['asset_required', 'settings.voice.status.asset_required']

@@ -41,6 +41,42 @@ export interface SettingsFieldSchema {
   readonly inputKind?: 'text' | 'code' | 'path' | 'directory'
   readonly defaultValue: unknown
   readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
+  /** The settings topic of an official plugin that shows this field. Omit it for the plugin's first page. */
+  readonly topic?: string
+  /** `tooltip` moves the description of an official plugin's field behind an info icon. */
+  readonly descriptionStyle?: 'text' | 'tooltip'
+  /** How the host draws a field of an official plugin. Omit it for the control that `type` implies. */
+  readonly control?: SettingsFieldControl
+}
+
+/** A `slider` draws a number and a `segmented` control draws the options of a select. */
+export type SettingsFieldControl =
+  | { readonly kind: 'slider'; readonly min: number; readonly max: number; readonly step?: number }
+  | { readonly kind: 'segmented' }
+
+/** A row of an official plugin whose value Cherry holds. It has no key and never writes to the plugin's settings. */
+export interface SettingsHostEntry extends Pick<
+  SettingsFieldSchema,
+  'labelKey' | 'descriptionKey' | 'sectionKey' | 'topic' | 'descriptionStyle'
+> {
+  /** `settings-link` opens a page of Cherry's settings. */
+  readonly control: { readonly kind: 'settings-link'; readonly page: 'local-models' | 'providers' }
+}
+
+/** A settings page of an official plugin. The host reserves the ID `permissions`. */
+export interface SettingsTopic {
+  readonly id: string
+  readonly titleKey: string
+  /** A semantic icon name. The host draws a neutral icon for a name it does not know. */
+  readonly icon: string
+}
+
+/** Localized text beside a topic's name. */
+export interface SettingsTopicValue {
+  /** What the topic is currently set to, on one line. */
+  readonly label?: string
+  /** Why the topic needs attention. The host shows a warning icon with this reason. */
+  readonly attention?: string
 }
 
 export interface SurfaceScope {
@@ -83,7 +119,11 @@ export interface SurfaceDeclaration {
   readonly i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>
   /** Account-level guidance shared by settings and workspace creation. */
   readonly setup?: { readonly titleKey: string; readonly recheckKey: string }
-  readonly settings?: SettingsLabels & { readonly schema: readonly SettingsFieldSchema[] }
+  readonly settings?: SettingsLabels & {
+    /** Each topic gets its own page. The plugin's page then lists them and moves permissions to a page of their own. */
+    readonly topics?: readonly SettingsTopic[]
+    readonly schema: readonly (SettingsFieldSchema | SettingsHostEntry)[]
+  }
   readonly badge?: SurfaceContribution
   readonly summary?: SurfaceContribution
   readonly workspace?: WorkspaceSourceSlot &
@@ -154,6 +194,8 @@ export interface SurfaceBadgeData<TContent = unknown> {
   readonly content?: TContent
   /** A page action for the whole badge; may share a page actionRef with another slot. */
   readonly actionRef?: string
+  /** Open the panel's summary view instead of a specific page action. Mutually exclusive with actionRef. */
+  readonly opensSummary?: boolean
   readonly tone: SurfaceBadgeTone
 }
 

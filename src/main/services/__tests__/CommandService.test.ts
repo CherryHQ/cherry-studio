@@ -119,15 +119,18 @@ describe('CommandService', () => {
     expect(openSettingsInMainWindowMock).toHaveBeenLastCalledWith('/settings')
   })
 
-  it('gates screenshot.capture on the feature preference through the command context', () => {
-    // The built-in handler lands with the overlay service; the gate under test is the context key.
-    service.registerHandler('screenshot.capture', vi.fn())
+  it.each([
+    ['screenshot.capture', 'feature.screenshot.enabled'],
+    ['interpretation.toggle', 'feature.interpretation.enabled'],
+    ['interpretation.pause', 'feature.interpretation.enabled']
+  ] as const)('gates %s on the feature preference through the command context', (command, preference) => {
+    service.registerHandler(command, vi.fn())
 
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.screenshot.enabled', true)
-    expect(service.canExecute('screenshot.capture')).toBe(true)
+    MockMainPreferenceServiceUtils.setPreferenceValue(preference, true)
+    expect(service.canExecute(command)).toBe(true)
 
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.screenshot.enabled', false)
-    expect(service.canExecute('screenshot.capture')).toBe(false)
+    MockMainPreferenceServiceUtils.setPreferenceValue(preference, false)
+    expect(service.canExecute(command)).toBe(false)
   })
 
   it('passes the target window to zoom commands', () => {
