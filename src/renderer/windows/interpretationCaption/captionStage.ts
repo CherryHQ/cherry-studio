@@ -123,12 +123,14 @@ const stayedAt = (groups: readonly StageGroup[], layout: StageLayout, share = 1)
     )
   )
 
-/** Takes the originals off complete older groups, oldest first, until all groups fit. */
+/** Takes the originals off complete older groups with a translation, oldest first, until all groups fit. */
 function dropOriginals(groups: readonly StageGroup[], layout: StageLayout) {
   let next = groups
   let readyAt = -Infinity
   for (const [index, group] of groups.slice(0, -1).entries()) {
     if (group.completeAt === undefined || !group.lines.source || !group.lines.translation) continue
+    // Speech that was never translated, as before a direction change, has only its original to show.
+    if (!textOf(group.segment.translation).trim()) continue
     next = next.with(index, { ...group, lines: { ...group.lines, source: 0 } })
     readyAt = Math.max(readyAt, group.completeAt + ORIGINAL_STAY_MS)
     if (!split(next, layout).pushedOut.length) return { groups: next, readyAt }
