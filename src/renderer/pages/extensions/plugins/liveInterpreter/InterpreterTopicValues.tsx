@@ -11,18 +11,19 @@ import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
+import { isActive } from './interpreterSetup'
 import { useLanguageName } from './LanguagePairPicker'
 import { useProblemText } from './problemText'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
-import { isActive, useInterpreterSetup } from './useInterpreterSetup'
+import { useInterpreterSetup } from './useInterpreterSetup'
 import { useMicrophones, useMicrophoneState } from './useMicrophone'
 
 /** What each topic is currently set to, for its row on the first page. */
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const { t } = useTranslation()
   const nameOf = useLanguageName()
-  const { engine, models, pair, problem } = useInterpreterSetup()
-  const problemText = useProblemText(models)
+  const { engine, modelsOf, pair, problem } = useInterpreterSetup()
+  const problemText = useProblemText(modelsOf(engine?.id))
   const { look } = useCaptionLook()
   const session = useCaptionSession()
   const [toggle] = usePreference('shortcut.interpretation.toggle')

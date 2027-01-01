@@ -42,20 +42,23 @@ function TopicRow({ icon: Icon, name, value, attention, onOpen }: TopicRowProps)
       <span aria-hidden className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
         <Icon className="lucide-custom size-4.5" strokeWidth={1.75} />
       </span>
-      <span id={nameId} className="max-w-1/2 shrink-0 truncate">
-        {name}
-      </span>
-      <span className="ml-auto flex min-w-0 items-center gap-1.5">
-        {attention && (
-          <span className="relative flex">
-            <ClickableIconTooltip icon={WarnTooltip} content={attention} />
-          </span>
-        )}
-        {value && (
-          <span id={valueId} className="min-w-0 truncate text-[13px] text-muted-foreground">
-            {value}
-          </span>
-        )}
+      {/* Where both do not fit on one line, the value goes below the name. */}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
+        <span id={nameId} className="max-w-full truncate">
+          {name}
+        </span>
+        <span className="flex max-w-full items-center gap-1.5">
+          {attention && (
+            <span className="relative flex">
+              <ClickableIconTooltip icon={WarnTooltip} content={attention} />
+            </span>
+          )}
+          {value && (
+            <span id={valueId} className="min-w-0 truncate text-[13px] text-muted-foreground">
+              {value}
+            </span>
+          )}
+        </span>
       </span>
       <ChevronRight
         aria-hidden

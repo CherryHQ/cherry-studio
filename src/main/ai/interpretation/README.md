@@ -17,7 +17,9 @@ the caption window. The command context of the same name keeps its shortcuts qui
 [`liveInterpreter`](../../../renderer/pages/extensions/plugins/liveInterpreter).
 
 `toggle` and `togglePause` serve the shortcuts. `toggle` starts with the saved engine and languages, and opens the
-plugin's page if the start is refused, because nobody sees an error without a window.
+plugin's page if the start is refused, because nobody sees an error without a window. The tray menu and the icon in
+Launchpad start the same way. The icon calls `caption_window.open_session`, which only shows the captions while a
+session is active.
 
 ## Show captions
 

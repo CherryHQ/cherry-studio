@@ -1,8 +1,15 @@
 import { Captions, Languages, Mic, ScrollText, SlidersHorizontal } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
 
-import { defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
+import { loggerService } from '@logger'
+import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
+import { ipcApi } from '@renderer/ipc'
+import { appLaunchpadPageSlot, defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
+
+import { isActive } from './interpreterSetup'
+
+const logger = loggerService.withContext('LiveInterpreter')
 
 /** The windows register the plugin when they start. Its pages load when someone opens them. */
 function loaded<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
@@ -62,5 +69,20 @@ export const liveInterpreterUi = defineUiPlugin({
     // It has no package, skill or server that the page could show.
     permissionsPage: false
   },
-  setup() {}
+  setup(ctx) {
+    ctx.slots.register(appLaunchpadPageSlot, {
+      id: 'start',
+      titleKey: 'settings.plugins.names.cherry.live-interpreter',
+      icon: Captions,
+      run: () => {
+        ipcApi
+          .request('ai.interpretation.caption_window.open_session')
+          .catch((error: unknown) => logger.error('Failed to open an interpretation session', error as Error))
+      },
+      useRunning: () => {
+        const state = useCaptionSession()?.state
+        return !!state && isActive(state)
+      }
+    })
+  }
 })

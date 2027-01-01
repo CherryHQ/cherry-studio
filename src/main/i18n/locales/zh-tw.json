@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "正在停止",
   "tray.computer_use.title": "桌面控制",
   "tray.computer_use.unconfirmed": "尚未確認清理完成",
+  "tray.interpretation.pause": "暫停同步口譯",
+  "tray.interpretation.resume": "繼續同步口譯",
+  "tray.interpretation.start": "開始同步口譯",
+  "tray.interpretation.stop": "停止同步口譯",
   "tray.quit": "結束",
   "tray.show_quick_assistant": "快速助理",
   "tray.show_window": "顯示視窗"

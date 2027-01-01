@@ -7,13 +7,12 @@ import { loggerService } from '@logger'
 import { refusalReason } from '@renderer/components/interpretation/captionErrors'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { ipcApi } from '@renderer/ipc'
-import type { InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 import { chosenEngine, directionsOf, pairOf } from '@shared/utils/interpretationSetup'
 
-import { setupProblem } from './interpreterSetup'
+import { isActive, setupProblem } from './interpreterSetup'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
 const ENGINES = 'ai.interpretation.engine.list'
@@ -49,6 +48,8 @@ export function useInterpreterSetup() {
     engine,
     /** The models that the engine can use on this computer, installed or not. */
     models: models?.filter(({ engineId: owner, unusable }) => owner === engine?.id && !unusable) ?? [],
+    /** Every model of an engine, also those that it cannot use on this computer. */
+    modelsOf: (id: string | undefined) => models?.filter(({ engineId: owner }) => owner === id) ?? [],
     pair,
     problem: engines && setupProblem(engines, engineId, pair),
     chooseEngine: (id: string) => save(saveEngineId(id)),
@@ -60,12 +61,6 @@ export type InterpreterSetup = ReturnType<typeof useInterpreterSetup>
 
 function save(saving: Promise<void>) {
   saving.catch((error: unknown) => logger.error('Failed to save an interpretation setting', error as Error))
-}
-
-type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' | 'stopped' | 'failed' }>
-
-export function isActive(state: InterpretationSessionState): state is ActiveState {
-  return state.phase !== 'idle' && state.phase !== 'stopped' && state.phase !== 'failed'
 }
 
 /** The running session and the commands that change it. */

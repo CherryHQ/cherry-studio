@@ -19,7 +19,7 @@ import { cn } from '@renderer/utils/style'
 import type { CaptionText } from '@shared/ai/interpretation'
 
 import { ClickableIconTooltip } from '../ClickableIconTooltip'
-import { isActive } from './useInterpreterSetup'
+import { isActive } from './interpreterSetup'
 
 const logger = loggerService.withContext('LiveInterpreterTranscript')
 
@@ -44,7 +44,7 @@ function Transcript({ session, live }: { readonly session: CaptionSession; reado
 
   return (
     <section aria-label={title} className="min-w-0 rounded-xl border border-border-subtle">
-      <div className="flex min-h-16 items-center gap-3 px-4 py-3">
+      <div className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <div className="min-w-0">
           <h2 ref={heading} tabIndex={-1} className="flex items-center gap-1.5 text-sm font-medium outline-none">
             {title}
@@ -64,7 +64,7 @@ function Transcript({ session, live }: { readonly session: CaptionSession; reado
           )}
         </div>
         {entries.length > 0 && (
-          <div className="ml-auto flex shrink-0 gap-2">
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
             <CopyTranscript entries={entries} speakers={speakers} />
             {!live &&
               state.phase !== 'idle' && (

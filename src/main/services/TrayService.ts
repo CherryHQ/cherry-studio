@@ -34,7 +34,7 @@ function shouldUseWindowsTrayGuid(): boolean {
 
 @Injectable('TrayService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['ComputerUseService'])
+@DependsOn(['ComputerUseService', 'InterpretationSessionService'])
 export class TrayService extends BaseService implements Activatable {
   private tray: Tray | null = null
   private contextMenu: Menu | null = null
@@ -44,6 +44,11 @@ export class TrayService extends BaseService implements Activatable {
     this.registerDisposable(
       application.get('ComputerUseService').onControlsChanged(() => {
         void this.syncVisibility().catch((error) => logger.error('Failed to update control tray', error))
+      })
+    )
+    this.registerDisposable(
+      application.get('InterpretationSessionService').onStateChanged(() => {
+        if (this.isActivated) this.updateContextMenu()
       })
     )
   }
@@ -126,6 +131,7 @@ export class TrayService extends BaseService implements Activatable {
           this.updateContextMenu()
         }
       },
+      ...this.interpretationMenu(),
       ...this.computerUseMenu(),
       { type: 'separator' },
       {
@@ -136,6 +142,34 @@ export class TrayService extends BaseService implements Activatable {
 
     this.contextMenu = Menu.buildFromTemplate(template)
     if (isLinux) this.tray?.setContextMenu(this.contextMenu)
+  }
+
+  private interpretationMenu(): MenuItemConstructorOptions[] {
+    if (!application.get('PreferenceService').get('feature.interpretation.enabled')) return []
+    const service = application.get('InterpretationSessionService')
+    const { state } = service.getSnapshot()
+    if (state.phase === 'idle' || state.phase === 'stopped' || state.phase === 'failed') {
+      return [{ label: t('tray.interpretation.start'), click: () => void service.startSaved() }]
+    }
+    // By session and action, so a menu that was open while the session changed never does the opposite.
+    const { phase, sessionId } = state
+    const act = (action: () => unknown) => () => {
+      void (async () => action())().catch((error) => logger.warn('The tray could not control a session', error))
+    }
+    return [
+      phase === 'paused'
+        ? { label: t('tray.interpretation.resume'), click: act(() => service.resume(sessionId)) }
+        : {
+            label: t('tray.interpretation.pause'),
+            enabled: phase === 'running' || phase === 'reconnecting',
+            click: act(() => service.pause(sessionId))
+          },
+      {
+        label: t('tray.interpretation.stop'),
+        enabled: phase !== 'stopping',
+        click: act(() => service.stop(sessionId))
+      }
+    ]
   }
 
   private computerUseMenu(): MenuItemConstructorOptions[] {
@@ -215,6 +249,11 @@ export class TrayService extends BaseService implements Activatable {
     )
     this.registerDisposable(
       preferenceService.subscribeChange('feature.selection.enabled', () => {
+        if (this.isActivated) this.updateContextMenu()
+      })
+    )
+    this.registerDisposable(
+      preferenceService.subscribeChange('feature.interpretation.enabled', () => {
         if (this.isActivated) this.updateContextMenu()
       })
     )

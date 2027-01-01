@@ -1,5 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,17 +13,19 @@ import {
   stateOf,
   storedPreferences
 } from '@renderer/components/interpretation/__tests__/captionFixtures'
+import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { openAt } from '../../__tests__/pluginPages'
+import { openAt, openPages } from '../../__tests__/pluginPages'
 import { getBuiltinUiPlugins } from '../../builtinUiPlugins'
 import type { PlaceChange } from '../useCaptionPlace'
 
@@ -199,6 +201,7 @@ beforeEach(async () => {
     skills: [],
     mcpServers: []
   })
+  captionIpc.answer('plugin.list', () => [item()])
   captionIpc.answer('plugin.catalog', () => [item()])
   captionIpc.answer('plugin.get', item)
   captionIpc.answer('plugin.set_enabled', (input) => {
@@ -211,8 +214,8 @@ beforeEach(async () => {
   captionIpc.answer('local_model.list', () => ({
     host: { diskFreeBytes },
     models: [
-      { id: 'hears-files', weightBytes: 200 * MB },
-      { id: 'translates-files', weightBytes: 1000 * MB }
+      { id: 'hears-files', weightBytes: 200 * MB, display: { revision: '689ff18c584d29910da37b6fe904db0c1489c9d1' } },
+      { id: 'translates-files', weightBytes: 1000 * MB, display: { revision: 'main' } }
     ]
   }))
   captionIpc.answer('ai.interpretation.session.get_snapshot', () => ({
@@ -257,7 +260,50 @@ describe('while the plugin is off', () => {
   })
 })
 
+describe('the icon in Launchpad', () => {
+  const icon = () => uiPluginRegistry.getExtensions(appLaunchpadPageSlot).at(0)?.contribution
+
+  it('is there only while the plugin is on', async () => {
+    enabled = false
+    openAt(PAGE)
+    expect(await screen.findByText('Live Interpretation is off')).toBeVisible()
+    expect(icon()).toBeUndefined()
+    await userEvent.click(await button('Turn on'))
+    await waitFor(() => expect(icon()).toBeDefined())
+  })
+
+  it('is there after a start of the app, opens a session and shows whether one is active', async () => {
+    // The host of the window activates the plugins that were on.
+    openPages([PAGE], CherryPluginUiHostProvider)
+    await waitFor(() => expect(icon()).toBeDefined())
+    icon()!.run!()
+    expect(requestsTo('ai.interpretation.caption_window.open_session')).toHaveLength(1)
+
+    const { result: running } = renderHook(() => icon()!.useRunning!())
+    expect(running.current).toBe(false)
+    await session('paused', { reason: 'user' })
+    expect(running.current).toBe(true)
+    await session('stopped')
+    expect(running.current).toBe(false)
+  })
+})
+
 describe('the first page', () => {
+  it('offers to set the shortcut beside Start', async () => {
+    openAt(PAGE)
+    await userEvent.click(await button('Start or stop interpretation: Set shortcut'))
+    expect(requestsTo('navigation.open_route_in_main')).toEqual([
+      { path: '/settings/shortcut?command=interpretation.toggle' }
+    ])
+  })
+
+  it('shows the shortcut beside Start once it is set', async () => {
+    storedPreferences.values = { 'shortcut.interpretation.toggle': { binding: ['Alt', 'L'], enabled: true } }
+    openAt(PAGE)
+    expect(await screen.findByRole('img', { name: /^Start or stop interpretation: .*L$/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Start or stop interpretation: Set shortcut' })).toBeNull()
+  })
+
   it('shows what is set and has no page for permissions that nobody asks for', async () => {
     openAt(PAGE)
     const preview = await screen.findByRole('img', { name: 'Caption preview' })
@@ -265,7 +311,7 @@ describe('the first page', () => {
     expect(within(preview).queryByText(/audio/i)).toBeNull()
     expect(await button('Engine Example Local On this computer')).toBeVisible()
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Recognition and translation' })).toHaveAccessibleDescription(
+      expect(screen.getByRole('button', { name: 'Languages and engine' })).toHaveAccessibleDescription(
         'On this computer · Chinese ⇄ English'
       )
     )
@@ -340,7 +386,7 @@ describe('the first page', () => {
   })
 })
 
-describe('recognition and translation', () => {
+describe('languages and engine', () => {
   it('compares the engines and uses the chosen one', async () => {
     openAt(RECOGNITION)
     const local = await screen.findByRole('radio', { name: 'Example Local' })
@@ -404,6 +450,22 @@ describe('the local models', () => {
     await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
   })
 
+  it.each([
+    ['before', MISSING],
+    ['after', READY]
+  ])('tells the size of a model %s the installation, and its version on hover', async (_when, status) => {
+    await modelStatus(status, status)
+    openAt(RECOGNITION)
+    await userEvent.hover(await screen.findByText('200 MB'))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Version 689ff18')
+  })
+
+  it('takes no branch name for a version', async () => {
+    openAt(RECOGNITION)
+    await userEvent.hover(await screen.findByText('1000 MB'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
   it('leaves out what an earlier download has kept', async () => {
     await modelStatus({ ...MISSING, keptBytes: 150 * MB }, READY)
     openAt(RECOGNITION)
@@ -464,6 +526,39 @@ describe('the local models', () => {
     expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
     await userEvent.click(await button('Retry'))
     await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
+  })
+
+  it.each([
+    ['unsupported-platform', 'The local models do not run on this operating system.'],
+    ['unsupported-architecture', 'The local models do not run on the processor of this computer.'],
+    ['unsupported-version', 'The local models need a newer version of macOS. Update the system to use them.']
+  ])('says why this computer cannot use them: %s', async (reason, words) => {
+    engines = [{ ...LOCAL, status: 'unsupported' }]
+    models = [HEARS, { ...TRANSLATES, unusable: ['unsupported-language', reason] }]
+    openAt(PAGE)
+    expect(await screen.findByRole('alert')).toHaveTextContent(words)
+    expect(await button('Start')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
+
+    await userEvent.click(await button('Languages and engine'))
+    expect(await screen.findByRole('radio', { name: 'Example Local' })).toBeDisabled()
+    expect(screen.getAllByText(words)).toHaveLength(2)
+    // A choice would not help.
+    expect(screen.queryByText('Example Hears')).toBeNull()
+  })
+
+  it.each([
+    ['segment-only', 'Example Slow writes only after a pause in speech, too late for captions. Choose another model.'],
+    ['unsupported-language', 'Example Slow cannot be used for interpretation here. Choose another model.']
+  ])('names the chosen model that does not fit, and offers the others: %s', async (reason, words) => {
+    engines = [{ ...LOCAL, status: 'unsupported' }]
+    const slow = { ...HEARS, modelId: 'slow', name: 'Example Slow', bundleId: 'slow-files', unusable: [reason] }
+    const notChosen = { ...HEARS, modelId: 'old', selected: false, unusable: ['unsupported-platform'] }
+    models = [notChosen, slow, { ...HEARS, selected: false }, TRANSLATES]
+    openAt(RECOGNITION)
+    expect(await screen.findByRole('alert')).toHaveTextContent(words)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Example Hears' }))
+    expect(read('feature.interpretation.local.recognition_model')).toBe('hears')
   })
 
   it('offers a choice only between models that work here', async () => {

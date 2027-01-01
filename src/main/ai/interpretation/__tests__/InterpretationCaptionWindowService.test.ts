@@ -1,17 +1,21 @@
 import { EventEmitter } from 'node:events'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import type { Rectangle } from 'electron'
 import { screen } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService, Emitter } from '@main/core/lifecycle'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import type { CaptionPlace } from '@shared/ai/interpretation'
 
 import { InterpretationCaptionWindowService } from '../InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '../InterpretationSessionService'
 import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin } from './interpretationHarness'
+
+vi.mock('@main/services/mainWindowNavigation', () => ({ openRouteInMainWindow: vi.fn() }))
 
 const LAPTOP = { x: 0, y: 0, width: 1440, height: 900 }
 const PROJECTOR = { x: 1440, y: 0, width: 1920, height: 1080 }
@@ -26,6 +30,8 @@ class FakeWindow extends EventEmitter {
   setBounds = (bounds: Rectangle) => (this.bounds = bounds)
   isVisible = () => this.visible
   showInactive = () => (this.visible = true)
+  raised = 0
+  moveTop = () => (this.raised += 1)
   setIgnoreMouseEvents = vi.fn()
   hide() {
     this.visible = false
@@ -210,6 +216,50 @@ describe('InterpretationCaptionWindowService', () => {
       manager.failure = new Error('no window')
       await start()
       await vi.waitFor(() => expect(state().phase).toBe('stopped'))
+    })
+  })
+
+  describe('opened with the icon', () => {
+    beforeEach(() => {
+      vi.mocked(openRouteInMainWindow).mockClear()
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.engine', 'engine')
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.languages', {
+        first: 'en',
+        second: 'zh',
+        twoWay: false
+      })
+    })
+    const sessionId = () => (state() as { sessionId: string }).sessionId
+
+    it('starts a session, and never ends it with another click', async () => {
+      await captions.openSession()
+      await vi.waitFor(() => expect(state().phase).toBe('running'))
+      const first = sessionId()
+      expect(manager.window!.raised).toBe(0)
+
+      await captions.openSession()
+      expect(state()).toMatchObject({ phase: 'running', sessionId: first })
+      expect(manager.window!.raised).toBe(1)
+
+      await sessions.stop(first)
+      await captions.openSession()
+      await vi.waitFor(() => expect(state().phase).toBe('running'))
+      expect(sessionId()).not.toBe(first)
+    })
+
+    it('shows the captions of a paused session, but does not listen again', async () => {
+      const window = await running()
+      window.hide()
+      await captions.openSession()
+      expect(window.visible).toBe(true)
+      expect(state().phase).toBe('paused')
+    })
+
+    it('starts one session after a double click', async () => {
+      await Promise.all([captions.openSession(), captions.openSession()])
+      await vi.waitFor(() => expect(state().phase).toBe('running'))
+      expect(manager.opened).toBe(1)
+      expect(openRouteInMainWindow).not.toHaveBeenCalled()
     })
   })
 
