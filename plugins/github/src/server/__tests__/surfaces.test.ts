@@ -434,6 +434,62 @@ it('merges only the current account’s session bindings and keeps action refere
   expect(remote.actions[1]).toEqual(branch.actions[0])
 })
 
+it('re-reads a saved PR after a workspace branch change instead of serving another branch’s cached detail', async () => {
+  const { adapter, bound, workspace, detail } = fixture()
+  const server = pluginServerFixture()
+  let merged = false
+  const prDetail = (number: number) => ({
+    ...detail,
+    number,
+    title: 'Pull Request ' + number,
+    state: merged ? 'MERGED' : 'OPEN',
+    viewerLogin: 'alice'
+  })
+  const surfaces = createReviewSurfaces(
+    {
+      ...adapter,
+      getRepoPullRequestDetail: (
+        _owner: string,
+        _repo: string,
+        number: number,
+        requestSignal: AbortSignal,
+        force?: boolean,
+        _host?: string,
+        reader?: GitHubReader
+      ) =>
+        readGitHub(
+          server.query,
+          { kind: 'pr', host: repo.host, repository: 'cherryhq/studio', number },
+          async () => prDetail(number),
+          { signal: requestSignal, reader, refresh: force }
+        )
+    } as unknown as GitHubAdapter,
+    bound,
+    { 'en-us': en, 'zh-cn': zh }
+  )
+
+  // Branch A: the opened review is remembered as the session binding.
+  bound.mockResolvedValue([{ ...repo, number: 42 }])
+  await surfaces.readPage!({ route: 'detail', scope, target: selected, locale: 'en-us' }, signal)
+  const before = await surfaces.read(scope, signal)
+  expect(before.actions.map(({ target }) => target.number)).toEqual([42])
+  expect(before.actions[0].tab?.label).toBe('#42 · Open')
+
+  // Branch B: the workspace now tracks PR #43 while the saved PR #42 has been merged.
+  merged = true
+  workspace.mockImplementation(async () => ({
+    ...repo,
+    isGitHubRepo: true,
+    ghInstalled: true,
+    ghAuthenticated: true,
+    pr: { number: 43, state: 'OPEN', title: 'Other branch', checksFailed: 0, checksPending: 0, checksPassed: 1 }
+  }))
+  const after = await surfaces.read(scope, signal)
+  expect(after.actions.map(({ target }) => target.number)).toEqual([43, 42])
+  expect(after.actions[1].tab?.label).toBe('#42 · Merged')
+  server.dispose()
+})
+
 it('shows a failed saved review without inventing a count for checks outside the visible page', async () => {
   const { bound, surfaces, detail } = fixture()
   bound.mockResolvedValue([{ ...repo, number: 42 }])

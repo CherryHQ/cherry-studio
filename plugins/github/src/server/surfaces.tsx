@@ -258,9 +258,15 @@ export function createReviewSurfaces(
         : getGitHubIdentityKey(configured)
     return { status, account }
   }
-  const detail = async (target: GitHubItemTarget, account: string, signal: AbortSignal, reader?: SurfaceReader) => {
+  const detail = async (
+    target: GitHubItemTarget,
+    account: string,
+    signal: AbortSignal,
+    reader?: SurfaceReader,
+    force = false
+  ) => {
     const { owner, repo, number, host } = target
-    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, false, host, reader)
+    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, force, host, reader)
     if (
       !result ||
       (result.viewerLogin && gitHubViewerKey(host, result.viewerLogin) !== account) ||
@@ -389,7 +395,8 @@ export function createReviewSurfaces(
         if (!account.startsWith(target.host + '::') || seen.has(key)) continue
         seen.add(key)
         try {
-          const result = await detail(target, account, signal, reader)
+          // Saved bindings outlive the workspace branch, so their detail must not be served from the 30s cache.
+          const result = await detail(target, account, signal, reader, true)
           rows.push({
             ...target,
             title: result.title,
