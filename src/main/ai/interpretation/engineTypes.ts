@@ -37,13 +37,14 @@ export interface InterpretationEngineRun {
    * Called while running or reconnecting. Must not block: the engine owns any buffering.
    */
   write(chunk: SpeechPcmChunk): void
-  /** No audio follows. Finish the open segment, then resolve. */
+  /** No audio follows. Finish the open segment; this may resolve before that is done, as `stop` waits for it. */
   pause(): Promise<void>
   resume(): Promise<void>
   /** Settle the last segment, then resolve. While disconnected, report the gap so far first. */
   stop(): Promise<void>
   /**
-   * Settle the open segment, use the new directions from there on, then resolve. Audio keeps arriving meanwhile.
+   * Settle the open segment and use the new directions from there on. Audio keeps arriving meanwhile. This may
+   * resolve before that is done, if later audio waits for it.
    * Leave it out if the engine cannot switch: the service then stops this run and starts the engine again.
    */
   setDirections?(directions: readonly InterpretationDirection[]): Promise<void>
