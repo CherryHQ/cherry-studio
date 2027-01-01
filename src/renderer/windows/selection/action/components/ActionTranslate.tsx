@@ -211,16 +211,18 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
     setIsPreparing(false)
   }, [cancelTranslate])
 
+  const requestIdRef = useRef(0)
   const fetchResult = useCallback(async () => {
     if (!selectedText || !initialized) return
+    const requestId = ++requestIdRef.current
     clear()
 
     setIsDetecting(true)
     const sourceLanguageCode = await detectLanguageOrUnknown(selectedText, detectLanguage, (error) => {
       logger.error('Error detecting language:', error as Error)
-    }).finally(() => {
-      setIsDetecting(false)
     })
+    if (requestId !== requestIdRef.current) return
+    setIsDetecting(false)
 
     const detectedLang = getLanguage(sourceLanguageCode) ?? null
     setDetectedLanguage(detectedLang)
@@ -240,10 +242,11 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
     try {
       await runTranslate(selectedText, translateLang)
     } catch (err) {
+      if (requestId !== requestIdRef.current) return
       setContent('')
       setCompletionError(getSelectionActionErrorMessage(err, t))
     } finally {
-      setIsPreparing(false)
+      if (requestId === requestIdRef.current) setIsPreparing(false)
     }
   }, [selectedText, initialized, clear, detectLanguage, getLanguage, alterLanguage, targetLanguage, runTranslate, t])
 
@@ -260,6 +263,9 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
   })
   useEffect(() => {
     translateSelection()
+    return () => {
+      requestIdRef.current += 1
+    }
   }, [selectedText, initialized, targetLanguage.langCode, alterLanguage.langCode, detectionModelId])
 
   const handleChangeLanguage = useCallback(
@@ -341,6 +347,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
   )
 
   const handlePause = () => {
+    requestIdRef.current += 1
     cancelTranslate()
     setIsDetecting(false)
     setIsPreparing(false)
