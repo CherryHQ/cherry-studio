@@ -811,7 +811,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
             source: input.data.source,
             url: input.data.url,
             ...(input.data.name !== undefined ? { name: input.data.name } : {}),
-            ...(input.data.crawl ? { crawl: true, crawlExpanded: true } : {}),
+            ...(input.data.crawl ? { crawl: true, ...(input.data.crawlExpanded ? { crawlExpanded: true } : {}) } : {}),
             relativePath
           }
         },

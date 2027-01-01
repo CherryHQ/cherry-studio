@@ -293,6 +293,9 @@ export class KnowledgeBaseAdminService {
             url: item.data.url,
             ...(item.data.name !== undefined ? { name: item.data.name } : {}),
             ...(item.data.crawl ? { crawl: true } : {}),
+            // A crawl interrupted before expansion must not restore as expanded, or the
+            // first index would skip the link expansion the user never got.
+            ...(item.data.crawlExpanded ? { crawlExpanded: true } : {}),
             // Carry the captured snapshot across so the restored URL indexes offline
             // instead of re-fetching the live page (which may have changed or died).
             // If the source never captured one, omit it and let the first index capture.

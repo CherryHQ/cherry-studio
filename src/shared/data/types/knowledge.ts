@@ -749,7 +749,10 @@ const RuntimeUrlItemDataSchema = KnowledgeItemSharedSchema.extend({
   // live page. Omitted by a normal add, which captures lazily on first index.
   snapshotPath: AbsoluteFilePathSchema.optional().describe(
     'Absolute path to a captured URL snapshot markdown to copy in, skipping the live re-fetch.'
-  )
+  ),
+  // Restore-only: the source record's crawl-expansion marker. Carried so a crawl that
+  // was interrupted before expansion restores unexpanded and still expands on first index.
+  crawlExpanded: z.boolean().optional().describe('Restore-only: carry the source crawl-expansion marker.')
 })
 
 const RuntimeUrlItemMemberSchema = CreateKnowledgeItemBaseSchema.extend({
