@@ -23,6 +23,21 @@ import { findPersistedToolOutput, resolvePersistedToolOutput, resolveToolResultR
 
 export { projectToolResultImageResources, projectToolResultMediaForRenderer }
 
+export type ToolResultBlobSource =
+  | {
+      readonly kind: 'buffer'
+      readonly data: Buffer
+      readonly mimeType: string
+    }
+  | {
+      readonly kind: 'file'
+      readonly fileEntryId: string
+      readonly size: number
+      readonly mimeType: string
+      readonly readChunk: (offset: number, length: number) => Promise<Buffer>
+      readonly readAll: () => Promise<Buffer>
+    }
+
 const nonNegativeIndexSchema = z
   .string()
   .regex(/^(0|[1-9]\d*)$/)
@@ -100,6 +115,36 @@ async function readInternalToolMediaFile(fileEntryId: string, mimeType: string) 
   }
 }
 
+function resolveInternalToolMediaFileSource(
+  fileEntryId: string,
+  mimeType: string,
+  fallbackSize?: number
+): ToolResultBlobSource | undefined {
+  const entry = fileEntryService.findById(fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) return undefined
+  const size =
+    typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size >= 0
+      ? entry.size
+      : typeof fallbackSize === 'number' && Number.isFinite(fallbackSize) && fallbackSize >= 0
+        ? fallbackSize
+        : undefined
+  if (size === undefined) return undefined
+  return {
+    kind: 'file',
+    fileEntryId,
+    size,
+    mimeType,
+    readChunk: async (offset, length) => {
+      const { content } = await application.get('FileManager').readChunk(fileEntryId, offset, length)
+      return Buffer.from(content)
+    },
+    readAll: async () => {
+      const { content } = await application.get('FileManager').read(fileEntryId, { encoding: 'binary' })
+      return Buffer.from(content)
+    }
+  }
+}
+
 export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex: number) {
   const output = await loadRawToolResultOutput(ref)
   if (output === undefined) return undefined
@@ -121,7 +166,14 @@ export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex
   return readInternalToolMediaFile(image.fileEntryId, image.mimeType)
 }
 
-export async function readToolResultBlob(ref: DeferredToolResultRef, blobIndex: number) {
+/**
+ * Resolve an authorized non-image binary tool result without eagerly reading persisted files,
+ * allowing `HEAD` and byte-range `GET` requests to serve metadata or bounded chunks directly.
+ */
+export async function readToolResultBlobSource(
+  ref: DeferredToolResultRef,
+  blobIndex: number
+): Promise<ToolResultBlobSource | undefined> {
   const output = await loadRawToolResultOutput(ref)
   if (output === undefined) return undefined
 
@@ -137,18 +189,33 @@ export async function readToolResultBlob(ref: DeferredToolResultRef, blobIndex: 
 
   const mimeType = getToolResultBlobMimeType(blob)
   if (blob.type === 'audio' || blob.type === 'video') {
-    return { data: Buffer.from(blob.data, 'base64'), mimeType }
+    return { kind: 'buffer', data: Buffer.from(blob.data, 'base64'), mimeType }
   }
   if (blob.type === 'audio_ref' || blob.type === 'video_ref') {
-    return readInternalToolMediaFile(blob.fileEntryId, mimeType)
+    return resolveInternalToolMediaFileSource(blob.fileEntryId, mimeType, blob.bytes)
   }
   const inlineResource = inlineToolResourceBlobSchema.safeParse(blob)
   if (inlineResource.success) {
-    return { data: Buffer.from(inlineResource.data.resource.blob, 'base64'), mimeType }
+    return { kind: 'buffer', data: Buffer.from(inlineResource.data.resource.blob, 'base64'), mimeType }
   }
   const persistedResource = persistedToolResourceBlobSchema.safeParse(blob)
   if (persistedResource.success) {
-    return readInternalToolMediaFile(persistedResource.data.resource.blobRef.fileEntryId, mimeType)
+    return resolveInternalToolMediaFileSource(
+      persistedResource.data.resource.blobRef.fileEntryId,
+      mimeType,
+      persistedResource.data.resource.blobRef.bytes
+    )
   }
   return undefined
+}
+
+export async function readToolResultBlob(ref: DeferredToolResultRef, blobIndex: number) {
+  const source = await readToolResultBlobSource(ref, blobIndex)
+  if (!source) return undefined
+  if (source.kind === 'buffer') return { data: source.data, mimeType: source.mimeType }
+  try {
+    return { data: await source.readAll(), mimeType: source.mimeType }
+  } catch {
+    return undefined
+  }
 }

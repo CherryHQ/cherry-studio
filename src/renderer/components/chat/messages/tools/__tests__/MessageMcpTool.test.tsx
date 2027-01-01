@@ -336,6 +336,53 @@ describe('MessageMcpTool', () => {
     expect(defaultContainer).not.toHaveTextContent('YXVkaW8=')
   })
 
+  it('requests full original binary MCP audio and resource payloads when copying projected cherry-media results', async () => {
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText, notifyError: vi.fn() })
+    const ref = { topicId: 'topic-1', messageId: 'msg-1', toolCallId: 'call-wav-1' }
+    const fullAudio = {
+      content: [
+        { type: 'audio', data: 'QUJD'.repeat(10_000), mimeType: 'audio/wav' },
+        {
+          type: 'resource',
+          resource: { uri: 'file:///tmp/report.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
+        }
+      ]
+    }
+    const projectedOutput = {
+      content: [
+        {
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${ref.topicId}/${ref.messageId}/${ref.toolCallId}/blob/0`,
+          name: 'audio',
+          mimeType: 'audio/wav'
+        },
+        {
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${ref.topicId}/${ref.messageId}/${ref.toolCallId}/blob/1`,
+          name: 'report.pdf',
+          mimeType: 'application/pdf'
+        }
+      ]
+    }
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output: fullAudio }
+    })
+
+    render(<MessageMcpTool view={createMcpToolView({ rawOutput: projectedOutput })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'common.copy' }))
+
+    await waitFor(() => {
+      expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+      expect(copyText).toHaveBeenCalledTimes(1)
+    })
+    const copied = JSON.parse(copyText.mock.lastCall![0]) as { response: typeof fullAudio }
+    expect(copied.response.content[0].type).toBe('audio')
+    expect((copied.response.content[0] as { data: string }).data).toHaveLength(40_000)
+    expect(copied.response.content[1].type).toBe('resource')
+  })
+
   it('previews links in MCP text and resource blocks without displaying their JSON', async () => {
     const user = userEvent.setup()
     render(

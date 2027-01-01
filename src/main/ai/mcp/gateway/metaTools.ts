@@ -271,11 +271,10 @@ function canonicalServerScope(canonicalKey: string): string {
   return slashIndex >= 0 ? canonicalKey.slice(0, slashIndex) : canonicalKey
 }
 
-function serverIdentifiers(descriptor: GatewayToolDescriptor): string[] {
+function exactServerIdentifiers(descriptor: GatewayToolDescriptor): string[] {
   const canonicalScope = canonicalServerScope(descriptor.canonicalKey).toLowerCase()
-  const wirePrefix = descriptor.wirePrefix.toLowerCase()
-  const ids = [(descriptor.serverDisplayName ?? descriptor.wirePrefix).toLowerCase(), wirePrefix, canonicalScope]
-  if (wirePrefix.startsWith('ext_') && wirePrefix.length > 4) ids.push(wirePrefix.slice(4))
+  const ids: string[] = [canonicalScope]
+  if (descriptor.serverDisplayName) ids.push(descriptor.serverDisplayName.toLowerCase())
   if (canonicalScope.startsWith('ext:')) ids.push(canonicalScope.slice(4))
   if (descriptor.target.kind === 'external') {
     ids.push(descriptor.target.serverId.toLowerCase())
@@ -284,6 +283,13 @@ function serverIdentifiers(descriptor: GatewayToolDescriptor): string[] {
     ids.push(descriptor.target.serverId.toLowerCase())
   }
   return ids
+}
+
+function derivedServerAliases(descriptor: GatewayToolDescriptor): string[] {
+  const wirePrefix = descriptor.wirePrefix.toLowerCase()
+  const aliases = [wirePrefix]
+  if (wirePrefix.startsWith('ext_') && wirePrefix.length > 4) aliases.push(wirePrefix.slice(4))
+  return aliases
 }
 
 export async function searchGatewayTools(
@@ -299,13 +305,25 @@ export async function searchGatewayTools(
 
   let filtered = mapped
   if (serverFilter) {
+    // Stable display names, server IDs, and canonical scopes take precedence over truncated wire-prefix aliases.
     const exactMatches = mapped.filter(({ descriptor }) =>
-      serverIdentifiers(descriptor).some((id) => id === serverFilter)
+      exactServerIdentifiers(descriptor).some((id) => id === serverFilter)
     )
-    filtered =
-      exactMatches.length > 0
-        ? exactMatches
-        : mapped.filter(({ descriptor }) => serverIdentifiers(descriptor).some((id) => id.includes(serverFilter)))
+    if (exactMatches.length > 0) {
+      filtered = exactMatches
+    } else {
+      const aliasMatches = mapped.filter(({ descriptor }) =>
+        derivedServerAliases(descriptor).some((alias) => alias === serverFilter)
+      )
+      filtered =
+        aliasMatches.length > 0
+          ? aliasMatches
+          : mapped.filter(
+              ({ descriptor }) =>
+                exactServerIdentifiers(descriptor).some((id) => id.includes(serverFilter)) ||
+                derivedServerAliases(descriptor).some((alias) => alias.includes(serverFilter))
+            )
+    }
   }
 
   const byWireName = new Map<string, GatewayMappedTool>()

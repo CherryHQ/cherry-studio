@@ -51,7 +51,7 @@ import { ToolIdentity } from '../shared/ToolIdentity'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
-import { useToolCallPreview } from '../useToolCallPreview'
+import { extractProjectedToolMediaRef, useToolCallPreview } from '../useToolCallPreview'
 import { type DetachedMcpTaskRef, parseDetachedMcpTask } from './mcpTaskCard'
 
 interface Props {
@@ -234,9 +234,10 @@ const MessageMcpTool: FC<Props> = ({ view: originalView, responseText }) => {
     if (!copyText) return
     try {
       let response = rawOutput
-      if (deferredOutput) {
+      const fullRef = deferredOutput?.$deferredToolResult ?? extractProjectedToolMediaRef(rawOutput)
+      if (fullRef) {
         const result = await ipcApi.request('ai.tool.get_result', {
-          ...deferredOutput.$deferredToolResult,
+          ...fullRef,
           purpose: 'full'
         })
         if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)

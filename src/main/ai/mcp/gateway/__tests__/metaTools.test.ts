@@ -17,7 +17,8 @@ import {
   resolveGatewayCapabilityTier,
   searchGatewayTools
 } from '../metaTools'
-import type { GatewayMappedTool } from '../types'
+import { buildExternalGatewayWirePrefix, GatewayToolNameMapper } from '../toolNameMapper'
+import type { GatewayMappedTool, GatewayToolDescriptor } from '../types'
 
 function makeMapped(
   canonicalKey: string,
@@ -262,5 +263,73 @@ describe('metaTools', () => {
 
     // Unknown server filter returns 0 matches rather than falling back to the global catalog.
     expect(await searchGatewayTools(catalog, { server: 'UnknownServer' })).toEqual({ total: 0, matches: [] })
+  })
+
+  it('keeps exact server filtering isolated when external servers share a truncated 16-char wire prefix', async () => {
+    const calendarPrefix = buildExternalGatewayWirePrefix('internalcalendar')
+    const archivePrefix = buildExternalGatewayWirePrefix('internalcalendar_archive')
+    expect(calendarPrefix).toBe('ext_internalcalendar')
+    expect(archivePrefix).toBe('ext_internalcalendar')
+
+    const descriptors: GatewayToolDescriptor[] = [
+      {
+        canonicalKey: 'ext:srv-internal-calendar/list_events',
+        wirePrefix: calendarPrefix,
+        rawToolName: 'list_events',
+        serverDisplayName: 'internalcalendar',
+        displayName: 'list_events',
+        target: {
+          kind: 'external',
+          serverId: 'srv-internal-calendar',
+          serverName: 'internalcalendar',
+          wireServerName: calendarPrefix,
+          resolvePolicyTool: (name) => ({ name })
+        },
+        tool: {
+          name: 'list_events',
+          description: 'List active internal calendar events',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        providerId: 'external-mcp'
+      },
+      {
+        canonicalKey: 'ext:srv-internal-calendar-archive/list_archived_events',
+        wirePrefix: archivePrefix,
+        rawToolName: 'list_archived_events',
+        serverDisplayName: 'internalcalendar_archive',
+        displayName: 'list_archived_events',
+        target: {
+          kind: 'external',
+          serverId: 'srv-internal-calendar-archive',
+          serverName: 'internalcalendar_archive',
+          wireServerName: archivePrefix,
+          resolvePolicyTool: (name) => ({ name })
+        },
+        tool: {
+          name: 'list_archived_events',
+          description: 'List archived internal calendar events',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        providerId: 'external-mcp'
+      }
+    ]
+
+    const mapped = new GatewayToolNameMapper().rebuild(descriptors)
+
+    const exactCalendar = await searchGatewayTools(mapped, { server: 'internalcalendar' })
+    expect(exactCalendar.total).toBe(1)
+    expect(exactCalendar.matches.map((m) => ({ server: m.server, tool: m.tool }))).toEqual([
+      { server: 'internalcalendar', tool: 'list_events' }
+    ])
+
+    const exactArchive = await searchGatewayTools(mapped, { server: 'internalcalendar_archive' })
+    expect(exactArchive.total).toBe(1)
+    expect(exactArchive.matches.map((m) => ({ server: m.server, tool: m.tool }))).toEqual([
+      { server: 'internalcalendar_archive', tool: 'list_archived_events' }
+    ])
+
+    // Explicit wire-prefix alias filter still matches tools sharing that derived prefix.
+    const byWirePrefix = await searchGatewayTools(mapped, { server: 'ext_internalcalendar' })
+    expect(byWirePrefix.total).toBe(2)
   })
 })

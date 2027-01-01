@@ -4,15 +4,60 @@ import { useToolResult } from '@renderer/hooks/useToolResult'
 import { normalizeToolOutputResponse } from '@renderer/utils/message/toolOutput'
 import {
   type DeferredToolOutput,
+  type DeferredToolResultRef,
   envelopeDisplayExcerpt,
   isDeferredToolOutput,
   isPersistedToolOutput
 } from '@shared/ai/transport'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 import { useOptionalMessageListTopicId } from '../MessageListProvider'
 import { normalizeToolOutput } from './model/normalizeToolOutput'
 import { getToolCallRawOutput, type ToolCallView, type ToolExecutionState } from './model/toolCallView'
+
+const TOOL_RESULT_MEDIA_PREFIX = 'cherry-media://tool-result/'
+const NON_NEGATIVE_INT_RE = /^(0|[1-9]\d*)$/
+
+function parseProjectedToolMediaUrl(uri: string): DeferredToolResultRef | undefined {
+  if (!uri.startsWith(TOOL_RESULT_MEDIA_PREFIX)) return undefined
+  try {
+    const url = new URL(uri)
+    if (url.protocol !== 'cherry-media:' || url.hostname !== 'tool-result') return undefined
+    const segments = url.pathname.slice(1).split('/')
+    const isImage = segments.length === 4 && NON_NEGATIVE_INT_RE.test(segments[3])
+    const isBlob = segments.length === 5 && segments[3] === 'blob' && NON_NEGATIVE_INT_RE.test(segments[4])
+    if (!isImage && !isBlob) return undefined
+    const topicId = decodeURIComponent(segments[0])
+    const messageId = decodeURIComponent(segments[1])
+    const toolCallId = decodeURIComponent(segments[2])
+    if (!topicId || !messageId || !toolCallId) return undefined
+    const partId = url.searchParams.get('part') || undefined
+    return { topicId, messageId, toolCallId, ...(partId ? { partId } : {}) }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Recover the owning `DeferredToolResultRef` from an inline MCP output whose binary media
+ * was projected into `cherry-media://tool-result/...` links, so Copy can request `purpose: 'full'`.
+ */
+export function extractProjectedToolMediaRef(response: unknown): DeferredToolResultRef | undefined {
+  if (!response || typeof response !== 'object') return undefined
+  const items = Array.isArray(response)
+    ? response
+    : isPlainRecord(response) && Array.isArray(response.content)
+      ? response.content
+      : [response]
+  for (const raw of items) {
+    const item = isPlainRecord(raw) && raw.type === 'content' && isPlainRecord(raw.content) ? raw.content : raw
+    if (!isPlainRecord(item) || item.type !== 'resource_link' || typeof item.uri !== 'string') continue
+    const ref = parseProjectedToolMediaUrl(item.uri)
+    if (ref) return ref
+  }
+  return undefined
+}
 
 export function useToolOutputReference(response: unknown, toolCallId?: string): DeferredToolOutput | undefined {
   const scopeMessageId = useMessagePartsScopeId()

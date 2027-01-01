@@ -246,4 +246,48 @@ describe('MessageMetaTool', () => {
     expect(screen.getAllByRole('img')).toHaveLength(1)
     expect(screen.queryByText(/UE5HREFUQQ==/)).toBeNull()
   })
+
+  it('requests full original binary MCP payload when copying a projected tool_invoke result', async () => {
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText, notifyError: vi.fn() })
+    const fullOutput = {
+      content: [{ type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' }]
+    }
+    const ipcRequest = vi.spyOn(window.api.ipcApi, 'request').mockResolvedValueOnce({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output: fullOutput }
+    })
+
+    const view = createMetaToolView({
+      name: 'tool_invoke',
+      input: { name: 'ext_tts__speak', arguments: { text: 'hello' } },
+      output: {
+        content: [
+          {
+            type: 'resource_link',
+            uri: 'cherry-media://tool-result/topic-9/msg-9/meta-call-1/blob/0?part=p9',
+            name: 'audio',
+            mimeType: 'audio/wav'
+          }
+        ]
+      }
+    })
+    render(<MessageMetaTool view={view} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+
+    await waitFor(() => {
+      expect(ipcRequest).toHaveBeenCalledWith('ai.tool.get_result', {
+        topicId: 'topic-9',
+        messageId: 'msg-9',
+        toolCallId: 'meta-call-1',
+        partId: 'p9',
+        purpose: 'full'
+      })
+      expect(copyText).toHaveBeenCalledTimes(1)
+    })
+    const copied = JSON.parse(copyText.mock.lastCall![0]) as { response: typeof fullOutput }
+    expect(copied.response).toEqual(fullOutput)
+    ipcRequest.mockRestore()
+  })
 })

@@ -21,7 +21,7 @@ import {
   shouldPreviewDeferredToolMedia
 } from '../shared/mcpResultMedia'
 import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
-import { useToolCallPreview } from '../useToolCallPreview'
+import { extractProjectedToolMediaRef, useToolCallPreview } from '../useToolCallPreview'
 import { isMetaToolName, type MetaToolName } from './metaToolNames'
 
 export { isMetaToolName, META_TOOL_NAMES, type MetaToolName } from './metaToolNames'
@@ -68,9 +68,10 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
     if (!copyText) return
     try {
       let response = getToolCallRawOutput(originalView)
-      if (deferredOutput) {
+      const fullRef = deferredOutput?.$deferredToolResult ?? extractProjectedToolMediaRef(response)
+      if (fullRef) {
         const result = await ipcApi.request('ai.tool.get_result', {
-          ...deferredOutput.$deferredToolResult,
+          ...fullRef,
           purpose: 'full'
         })
         if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
