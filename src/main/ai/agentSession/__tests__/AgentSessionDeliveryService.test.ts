@@ -117,6 +117,7 @@ vi.mock('@data/services/AgentSessionService', () => ({
     listActiveIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByWorkspace: () => [],
+    listAgentIdsBySessionIds: () => new Map(),
     listSystemWorkspaceSessions: mocks.listSystemWorkspaceSessions,
     restore: mocks.restore,
     notifyPurged: vi.fn(),
@@ -129,7 +130,13 @@ vi.mock('@data/services/AgentSessionService', () => ({
 }))
 
 vi.mock('@data/services/AgentService', () => ({
-  agentService: { deleteAgentStateTx: mocks.deleteAgent, notifyDeleted: vi.fn(), getLifecycleState: () => 'trashed' }
+  agentService: {
+    assertDeletable: vi.fn(),
+    deleteAgentStateTx: mocks.deleteAgent,
+    notifyDeleted: vi.fn(),
+    getLifecycleState: () => 'trashed',
+    listCascadeAgentIdsForDeletion: (id: string) => [id]
+  }
 }))
 
 vi.mock('@main/ai/agents/agentOrphanSweep', () => ({

@@ -2,7 +2,11 @@ import { application } from '@application'
 import { redactionAuditService } from '@data/services/RedactionAuditService'
 import { redactionEntryService } from '@data/services/RedactionEntryService'
 import { loggerService } from '@logger'
-import { mapNerLabelToRedactionCategory, type RedactionNerEntity } from '@main/ai/localModel'
+import {
+  mapNerLabelToRedactionCategory,
+  REDACTION_MAX_INPUT_CHARS,
+  type RedactionDetectResult
+} from '@main/ai/localModel'
 import {
   DEFAULT_REDACTION_SETTINGS,
   type RedactionDegradedReason,
@@ -36,7 +40,8 @@ export interface RedactionExemptionTarget {
 
 export interface LocalModelBatchOptions {
   timeoutMs?: number
-  detector?: (texts: string[], options: { timeoutMs: number }) => Promise<RedactionNerEntity[][]>
+  priorities?: readonly number[]
+  detector?: (texts: string[], options: { timeoutMs: number }) => Promise<RedactionDetectResult>
 }
 
 export interface LocalModelBatchResult {
@@ -101,15 +106,17 @@ export class RedactionService {
       return { spansByText: emptySpans, degraded: false, degradedReason: null }
     }
 
-    const nonEmptyIndices: number[] = []
-    const nonEmptyTexts: string[] = []
+    const eligibleIndices: number[] = []
+    let oversizedCount = 0
     for (let i = 0; i < texts.length; i += 1) {
-      if (texts[i].trim().length > 0) {
-        nonEmptyIndices.push(i)
-        nonEmptyTexts.push(texts[i])
+      if (texts[i].trim().length === 0) continue
+      if (texts[i].length > REDACTION_MAX_INPUT_CHARS) {
+        oversizedCount += 1
+      } else {
+        eligibleIndices.push(i)
       }
     }
-    if (nonEmptyTexts.length === 0) {
+    if (eligibleIndices.length === 0 && oversizedCount === 0) {
       return { spansByText: emptySpans, degraded: false, degradedReason: null }
     }
 
@@ -128,14 +135,46 @@ export class RedactionService {
         detector = (batch, opts) => inferenceService.detectEntities(batch, opts)
       }
 
-      const entitiesByText = await detector(nonEmptyTexts, { timeoutMs: options.timeoutMs ?? 150 })
-      if (!Array.isArray(entitiesByText) || entitiesByText.length !== nonEmptyIndices.length) {
+      if (eligibleIndices.length === 0) {
+        logger.warn('model_failed', { failureMode: settings.failureMode, skippedCount: oversizedCount })
+        if (settings.failureMode === 'fail-closed') {
+          throw new RedactionBlockedError()
+        }
+        return { spansByText: emptySpans, degraded: true, degradedReason: 'model_failed' }
+      }
+
+      const orderedIndices = options.priorities
+        ? [...eligibleIndices].sort((a, b) => (options.priorities![a] ?? 1) - (options.priorities![b] ?? 1) || b - a)
+        : eligibleIndices
+
+      const batchResult = await detector(
+        orderedIndices.map((i) => texts[i]),
+        { timeoutMs: options.timeoutMs ?? 150 }
+      )
+      if (!batchResult || typeof batchResult !== 'object' || !Array.isArray(batchResult.entitiesByText)) {
         throw new Error('Invalid local redaction batch')
+      }
+      const { entitiesByText, skippedIndices, timedOut } = batchResult
+      if (entitiesByText.length !== orderedIndices.length) {
+        throw new Error('Invalid local redaction batch')
+      }
+      if (timedOut !== undefined && typeof timedOut !== 'boolean') {
+        throw new Error('Invalid local redaction batch')
+      }
+      if (skippedIndices !== undefined) {
+        if (!Array.isArray(skippedIndices)) throw new Error('Invalid local redaction batch')
+        const seen = new Set<number>()
+        for (const idx of skippedIndices) {
+          if (!Number.isInteger(idx) || idx < 0 || idx >= orderedIndices.length || seen.has(idx)) {
+            throw new Error('Invalid local redaction batch')
+          }
+          seen.add(idx)
+        }
       }
       const spansByText = texts.map(() => [] as DetectedSpan[])
 
-      for (let idx = 0; idx < nonEmptyIndices.length; idx += 1) {
-        const slotIndex = nonEmptyIndices[idx]
+      for (let idx = 0; idx < orderedIndices.length; idx += 1) {
+        const slotIndex = orderedIndices[idx]
         const text = texts[slotIndex]
         const rawEntities = entitiesByText[idx]
         if (!Array.isArray(rawEntities)) throw new Error('Invalid local redaction batch item')
@@ -161,8 +200,20 @@ export class RedactionService {
         spansByText[slotIndex] = filterLocalModelSpans(text, rawSpans)
       }
 
+      const skippedCount = oversizedCount + (skippedIndices?.length ?? 0)
+      const isTimedOut = timedOut === true
+      if (skippedCount > 0 || isTimedOut) {
+        const reason: RedactionDegradedReason = isTimedOut ? 'model_timeout' : 'model_failed'
+        logger.warn(reason, { failureMode: settings.failureMode, skippedCount })
+        if (settings.failureMode === 'fail-closed') {
+          throw new RedactionBlockedError()
+        }
+        return { spansByText, degraded: true, degradedReason: reason }
+      }
+
       return { spansByText, degraded: false, degradedReason: null }
     } catch (error) {
+      if (error instanceof RedactionBlockedError) throw error
       // Readiness and inference errors can include private paths or input text.
       const reason =
         error instanceof Error && 'reason' in error && error.reason === 'timeout' ? 'model_timeout' : 'model_failed'
@@ -187,6 +238,7 @@ export class RedactionService {
       timeoutMs?: number
       extraDetectors?: readonly RedactionDetector[]
       fieldDetectors?: ReadonlyMap<number, RedactionDetector>
+      priorities?: readonly number[]
       localModelDetector?: LocalModelBatchOptions['detector']
     } = {}
   ): Promise<{
@@ -201,6 +253,7 @@ export class RedactionService {
   }> {
     const l3 = await this.detectLocalModelSpansBatch(texts, settings, {
       timeoutMs: options.timeoutMs,
+      priorities: options.priorities,
       detector: options.localModelDetector
     })
     // A literal in a later message must not collide with a token allocated for an earlier one.

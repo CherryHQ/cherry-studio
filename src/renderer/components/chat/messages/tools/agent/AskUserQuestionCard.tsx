@@ -69,8 +69,8 @@ function CompletedContent({ question, answer }: CompletedContentProps) {
       {answer && (
         <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          <span className="shrink-0 text-foreground text-xs">{t('agent.askUserQuestion.answered')}</span>
-          <span className="min-w-0 flex-1 break-words text-primary text-sm">
+          <span className="shrink-0 text-xs text-foreground">{t('agent.askUserQuestion.answered')}</span>
+          <span className="min-w-0 flex-1 text-sm break-words text-primary">
             {matchedOptions
               ? matchedOptions.map((option, index) => {
                   const parsed = parseAskUserQuestionOptionLabel(option.label, option.recommended)

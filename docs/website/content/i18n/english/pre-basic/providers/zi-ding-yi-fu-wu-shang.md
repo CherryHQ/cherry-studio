@@ -142,9 +142,22 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → OpenAI:** `https://api.router.dog/v1`
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `gpt-6.2-sol`, `claude-sonnet-5.6`, or `deepseek-v4.1-flash`. See the full model list and prices at [https://router.dog/pricing](https://router.dog/pricing).
 
+## Using AI API as a Custom AI Service Provider
+
+[AI API (aiapi.network)](https://aiapi.network/) is an independent service, not affiliated with the model makers, that gives access to models made by other companies through an OpenAI-compatible API.
+
+Requests are run by independent AI providers; see the [privacy policy](https://aiapi.network/privacy).
+
+1.  **Get an API Key:** Sign in at [AI API](https://aiapi.network/), add prepaid credit, and create a key on the [API keys](https://aiapi.network/keys) page.
+2.  **Add AI API in Cherry Studio:**
+    *   **Provider Name:** `AI API`
+    *   **API Key:** Paste your AI API key.
+    *   **Endpoint settings → OpenAI:** `https://api.aiapi.network/v1`
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash`, `glm-5.3-flash`, or `gpt-6.1-terra`. The list also includes image, video, audio, and embedding models, so add text models for chat. For a test message and common errors, see the [Cherry Studio setup page](https://aiapi.network/apps/cherry-studio).
+
 ## Using OakLM as a Custom AI Service Provider
 
-[OakLM](https://oaklm.com/) is a prepaid, text-only inference API for DeepSeek, GLM, Kimi and Qwen models. It has OpenAI-compatible and Anthropic-compatible endpoints.
+[OakLM](https://oaklm.com/) is a prepaid inference API for DeepSeek, GLM, Kimi, Gemini and other models. Most of them read images as well as text. It has OpenAI-compatible and Anthropic-compatible endpoints.
 
 1.  **Get an API Key:** Create an account at [oaklm.com](https://oaklm.com/#signup), add credit or choose a plan in **Billing**, then create a key in **API keys**. The key is shown only once.
 2.  **Add OakLM in Cherry Studio:**
@@ -153,6 +166,17 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → OpenAI:** `https://api.oaklm.com/v1`
     *   **Endpoint settings → Anthropic:** `https://api.oaklm.com/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
+
+## Using Hubris as a Custom AI Service Provider
+
+[Hubris](https://hubris.pro/) is a third-party gateway, billed in Russian rubles, that serves models from several makers through an OpenAI-compatible API.
+
+1.  **Get an API Key:** Sign in at [Hubris](https://hubris.pro/), add credit, and create a key on the [keys page](https://hubris.pro/keys). The key is shown only once.
+2.  **Add Hubris in Cherry Studio:**
+    *   **Provider Name:** `Hubris`
+    *   **API Key:** Paste your Hubris API key.
+    *   **Endpoint settings → OpenAI:** `https://api.hubris.pro/v1`
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `openai/gpt-6.2-sol`, `anthropic/claude-sonnet-5.6`, or `deepseek/deepseek-v4.1-flash`. IDs always include the vendor prefix. See [all models and prices](https://hubris.pro/models) and the [setup guide with screenshots](https://hubris.pro/docs/integrations/cherry-studio) (both in Russian).
 
 ## Tips and Tricks
 

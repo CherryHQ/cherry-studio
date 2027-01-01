@@ -42,9 +42,9 @@ Downloading the tarball transfers code before user intent. The default branch ca
 
 ## Decision
 
-In **Discover → Plugins**, search the flat list by name, ID, summary, developer or keyword. The official source supplies the badge on each card. Select a card to inspect its manifest. The [details view](../../../../src/renderer/pages/marketplace/MarketplacePluginDetails.tsx) accepts display fields, engine requirements and requested permissions independently of any install action. The manual dialog retains URL, folder and file installation.
+The flat list in **Extensions → Plugins → Get More** shows the cached catalog while refreshing in the background on entry. The official source supplies the badge on each card. Select a card to inspect its manifest. The [details view](../../../../src/renderer/pages/marketplace/MarketplacePluginDetails.tsx) accepts display fields, engine requirements and requested permissions independently of any install action. The manual dialog retains URL, folder and file installation.
 
-The manifest supplies the display name. The README supplies a fallback heading and a short introduction. Chinese locales use `README.zh.md` and `CHANGELOG.zh.md`. Other locales use English. Each document links to its counterpart. Both histories cover the same versions in descending order, starting at the manifest version. Only Download requests the archive. The permission review shows the verified ID before installation. New installations start disabled.
+The manifest supplies the display name. The README supplies a fallback heading and a short introduction. Chinese locales use `README.zh.md` and `CHANGELOG.zh.md`. Other locales use English. Each document links to its counterpart. Both histories cover the same versions in descending order, starting at the manifest version. Only Download requests the archive. The permission review uses the downloaded package’s display name when available. New installations start disabled.
 
 ## Compatibility and migration
 
@@ -52,7 +52,7 @@ Existing catalogs, archives, approval files, installed data and grants remain va
 
 ## Consequences
 
-Authors update both histories with each release. Metadata reads are time- and size-bounded. Users see the source tag, version and size on cards and can inspect the exact ID during confirmation. Only official releases currently populate the plugin tab. Previewing standalone metadata adds no subscription or installation channel.
+Authors update both histories with each release. Metadata reads are time- and size-bounded. Cards show the source tag, version and size. The plugin ID serves as the label only when no name is available. Only official releases currently populate the plugin tab. Previewing standalone metadata adds no subscription or installation channel.
 
 ## Verification
 

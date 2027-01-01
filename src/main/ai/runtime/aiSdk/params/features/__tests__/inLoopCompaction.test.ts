@@ -166,7 +166,7 @@ describe('inLoopCompactionFeature', () => {
     ).toBe(false)
   })
 
-  it('compacts older provider history after an unexpected overflow and retains the current request', async () => {
+  it.each(['long', 'short', 'image/png', 'audio/mpeg', 'video/mp4'])('retry if %s history shrinks', async (kind) => {
     const prompts: unknown[] = []
     const usage = {
       inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
@@ -227,19 +227,40 @@ describe('inLoopCompactionFeature', () => {
       model: providerModel,
       middleware: [...context.middlewares, providerErrorBoundaryMiddleware]
     })
-    await model.doStream({
+    const request = model.doStream({
       prompt: [
         { role: 'system', content: 'system' },
-        { role: 'user', content: [{ type: 'text', text: 'old '.repeat(1000) }] },
+        {
+          role: 'user',
+          content:
+            kind === 'long' || kind === 'short'
+              ? [{ type: 'text', text: kind === 'short' ? 'Hi' : 'old '.repeat(1000) }]
+              : [{ type: 'file', mediaType: kind, data: new URL('https://example.com/old-media') }]
+        },
         { role: 'assistant', content: [{ type: 'text', text: 'old response' }] },
-        { role: 'user', content: [{ type: 'text', text: 'current question' }] }
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'current question' },
+            { type: 'file', mediaType: 'image/png', data: new URL('https://example.com/current.png') }
+          ]
+        }
       ]
     })
+    if (kind === 'short') {
+      await expect(request).rejects.toThrow('context_length_exceeded')
+      expect(prompts).toHaveLength(1)
+      return
+    }
+    await request
     expect(prompts).toHaveLength(2)
-    expect(JSON.stringify(prompts[1])).toContain('prior context')
-    expect(JSON.stringify(prompts[1])).toContain('current question')
-    expect(JSON.stringify(prompts[1])).toContain('system')
-    expect(JSON.stringify(prompts[1])).not.toContain('old old old')
+    const retry = JSON.stringify(prompts[1])
+    expect(retry).toContain('prior context')
+    expect(retry).toContain('current question')
+    expect(retry).toContain('current.png')
+    expect(retry).toContain('system')
+    expect(retry).not.toContain('old old old')
+    expect(retry).not.toContain('old-media')
   })
 
   // --- contributeHooks: prepareStep ---

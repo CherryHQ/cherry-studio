@@ -488,7 +488,9 @@ export class ClientMcpConnection implements McpConnection {
         ...(typeof params._meta === 'object' && params._meta !== null ? params._meta : {}),
         [LOG_LEVEL_META_KEY]: 'info',
         [CLIENT_CAPABILITIES_META_KEY]: {
-          ...(context?.requestElicitation ? { elicitation: { form: {}, url: {} } } : {}),
+          ...(context?.requestElicitation
+            ? { elicitation: context.elicitationCapabilities ?? { form: {}, url: {} } }
+            : {}),
           ...(context?.model && context.sample ? { sampling: {} } : {}),
           ...(context?.roots && context.requestRoots ? { roots: {} } : {}),
           extensions: {

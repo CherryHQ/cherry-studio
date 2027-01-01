@@ -96,7 +96,11 @@ function makeDetector() {
       dispose: () => {}
     })
   })
-  return { run, detect: (texts: string[]) => handlers.detect({ modelDir: '/fake/model', texts }, context) }
+  return {
+    run,
+    detect: (texts: string[], budgetMs?: number) =>
+      handlers.detect({ modelDir: '/fake/model', texts, budgetMs }, context)
+  }
 }
 
 describe('inferenceRedactionHandlers', () => {
@@ -126,10 +130,56 @@ describe('inferenceRedactionHandlers', () => {
     )
   })
 
-  it('rejects uncovered text instead of returning an empty successful scan', async () => {
+  it('skips oversized items without throwing or dropping other batch positions', async () => {
     const { detect } = makeDetector()
-    await expect(detect(['你'.repeat(3100) + '我叫张三。'])).rejects.toThrow()
-    await expect(detect(['x '.repeat(3500) + 'Alice'])).rejects.toThrow()
+    const oversizedTokens = '你'.repeat(3100) + '我叫张三。'
+    const oversizedChars = 'x '.repeat(3500) + 'Alice'
+
+    await expect(detect([oversizedTokens])).resolves.toEqual({
+      entitiesByText: [[]],
+      skippedIndices: [0],
+      timedOut: false
+    })
+
+    const mixed = await detect([oversizedChars, 'Hi Alice', oversizedTokens, '我叫张三。'])
+    expect(mixed).toEqual({
+      entitiesByText: [
+        [],
+        [expect.objectContaining({ label: 'private_person', value: 'Alice', start: 3, end: 8 })],
+        [],
+        [expect.objectContaining({ label: 'private_person', value: '张三', start: 2, end: 4 })]
+      ],
+      skippedIndices: [0, 2],
+      timedOut: false
+    })
+  })
+
+  it('stops cooperatively when the batch time budget is exhausted and returns partial results', async () => {
+    const { detect, run } = makeDetector()
+    const nowSpy = vi.spyOn(performance, 'now')
+    let now = 0
+    nowSpy.mockImplementation(() => now)
+    run.mockImplementationOnce(async (feeds: Record<string, unknown>) => {
+      now = 150
+      const input = feeds.input_ids as FakeTensor
+      const seqLen = input.data.length
+      const data = new Float32Array(seqLen * 21).fill(-5)
+      data[2 * 21 + 19] = 5
+      return { logits: { data, dims: [1, seqLen, 21] } }
+    })
+    onTestFinished(() => nowSpy.mockRestore())
+
+    const result = await detect(['Hi Alice', '   ', '我叫张三。'], 100)
+    expect(result.timedOut).toBe(true)
+    expect(result.skippedIndices).toEqual([2])
+    expect(result.entitiesByText).toEqual([[expect.objectContaining({ value: 'Alice', start: 3, end: 8 })], [], []])
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports empty-batch warmup without running inference', async () => {
+    const { detect, run } = makeDetector()
+    await expect(detect([])).resolves.toEqual({ entitiesByText: [], skippedIndices: [], timedOut: false })
+    expect(run).not.toHaveBeenCalled()
   })
 
   it.each([

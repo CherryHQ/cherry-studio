@@ -52,7 +52,7 @@ export function TaskDeleteConfirmDialog({
               <Label htmlFor={checkboxId}>{t('agent.tasks.delete.alsoConversations', { count })}</Label>
             </ControlRow>
             {deleteConversations && (
-              <p className="pl-6 text-muted-foreground text-xs">{t('agent.tasks.delete.conversationsHint')}</p>
+              <p className="pl-6 text-xs text-muted-foreground">{t('agent.tasks.delete.conversationsHint')}</p>
             )}
           </div>
         )

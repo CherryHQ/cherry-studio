@@ -69,11 +69,13 @@ import {
   type CanonicalToolCall,
   type ToolApprovalOption
 } from '@cherrystudio/agent-runtime/tools'
+import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
-import { BaseService } from '@main/core/lifecycle'
+import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
+import { prepareAtomicWrite } from '@main/utils/file'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
@@ -89,13 +91,12 @@ import {
   getLocalSessionPermission,
   isLocalAgentPlaceholderTitle,
   localCliPresetById,
-  resolveLocalAgentBrowserControl,
   type LocalAgentConfigOption,
   type LocalAgentPlan,
   type LocalAgentRuntime,
   type LocalAgentSelection
 } from '@shared/ai/localAgent'
-import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
+import { LocalAgentTurnUsageSchema, normalizeLocalAgentTurnUsageCounts } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import {
@@ -104,19 +105,21 @@ import {
   type CherrySubagentMessageMeta
 } from '@shared/data/types/uiParts'
 import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MB } from '@shared/utils/constants'
 
-import {
-  acquireLocalAgentBrowserLease,
-  isHostBrowserControlAllowed,
-  LOCAL_AGENT_AUTOMATION_SERVER_NAME
-} from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
-import { acquireLocalAgentMcpLease, getLocalAgentMcpBridge } from '../../mcp/localAgentMcpLease'
+import { CHERRY_GATEWAY_SERVER_NAME } from '../../mcp/gateway/types'
+import { redactionLeaseTools } from '../../mcp/servers/redactionServer'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
+import {
+  isHostBrowserControlAllowed,
+  isHostBrowserControlReadOnly,
+  isSessionMcpGatewayAvailable
+} from '../LocalSessionCapabilityHost'
+import { buildStdioHttpMcpShimConfig } from '../stdioHttpMcpShim'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
@@ -143,8 +146,9 @@ import {
   getAcpLaunchPermission,
   getAcpNativePlanModes,
   isAcpHostPermissionMode,
-  isInjectedAcpAutomationTool,
+  isCherryGatewayWireTool,
   isPathWithinWorkspace,
+  normalizeGatewayWireToolName,
   recordAcpAlwaysAllowGrant,
   selectAutoAllowPermissionOption
 } from './acpPermissionPolicy'
@@ -159,7 +163,6 @@ import {
   type WarmAcpProcessScope
 } from './AcpWarmProcessPool'
 import { sharedCallbacks } from './sharedCallbacks'
-import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
 
 function requireAcpControl(result: OperationResult<void>): void {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -194,7 +197,16 @@ function selectedQuestionAnswer(input?: Record<string, unknown>): string | undef
     ?.trim()
 }
 
-type AcpStartOptions = Pick<LocalRuntimeConnectInput, 'systemPrompt' | 'additionalDirectories' | 'onConnectionStage'>
+type AcpStartOptions = Pick<
+  LocalRuntimeConnectInput,
+  | 'systemPrompt'
+  | 'allowSystemPromptFallback'
+  | 'additionalDirectories'
+  | 'knowledgeBaseIds'
+  | 'attachedSkills'
+  | 'useSkillBridge'
+  | 'onConnectionStage'
+>
 
 function buildAcpSystemPrompt(prompt: LocalRuntimeConnectInput['systemPrompt']) {
   if (!prompt) return undefined
@@ -507,16 +519,26 @@ async function runPrewarmAcpConnection(input: {
     const sharing = localPreset?.processSharing
     const resumeMode = localPreset?.capabilities?.resumeSemantics?.mcpServersMode
     const resumeNeedsFreshProcess = Boolean(willResume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
-    const bridge = application.getExisting('LocalAgentMcpBridgeService')
-    const bridgeReady = Boolean(bridge && (!(bridge instanceof BaseService) || bridge.isReady))
-    const willAttachBrowserLease = resolveLocalAgentBrowserControl(config) !== 'disabled' && bridgeReady
-    // Match AcpConnection.start(): isolated when resume requires fresh MCP or without-mcp attaches a browser lease.
+    const gatewayReady = isSessionMcpGatewayAvailable()
+    const agent = agentService.getAgent(agentId)
+    const agentNeedsGateway = Boolean(
+      agent?.type === 'local' &&
+      (agent.configuration?.local_profile === true ||
+        (agent.mcps?.length ?? 0) > 0 ||
+        (agent.knowledgeBaseIds?.length ?? 0) > 0 ||
+        skillService.listSync({ agentId: agent.id }, agent).some((s) => s.isEnabled))
+    )
+    const willAttachGateway =
+      gatewayReady &&
+      preset?.sessionMcp !== 'unsupported' &&
+      (agentNeedsGateway || isHostBrowserControlAllowed(config) || redactionLeaseTools({ sessionId, agentId }).size > 0)
+    // Match AcpConnection.start(): isolated when resume requires fresh MCP or without-mcp attaches a gateway lease.
     const canShare =
       sharing !== undefined &&
       !resumeNeedsFreshProcess &&
       !config.executableOverride &&
       !launchBypass &&
-      !(sharing === 'without-mcp' && willAttachBrowserLease)
+      !(sharing === 'without-mcp' && willAttachGateway)
     if (canShare && SHARED_ACP_LINGER_MS > 0) {
       const capabilities = localPreset?.capabilities
       const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
@@ -631,8 +653,7 @@ async function runPrewarmAcpConnection(input: {
 export class AcpConnection extends LocalConnection {
   private gatewayLease?: AcpChatGateway
   private authorizedGatewayModel?: string
-  private browserLease?: LocalAgentMcpLease
-  private redactionLease?: LocalAgentMcpLease
+  private gatewayWireServerName?: string
   private readonly process = new AcpProcess()
   private activeProcess: AcpProcess = this.process
   private promptCapabilities: AcpPromptCapabilities = {}
@@ -849,20 +870,21 @@ export class AcpConnection extends LocalConnection {
     return this.localSessionInfo.resume !== true
   }
 
-  override async reconcile(target: { headless?: boolean } = {}): Promise<AgentRuntimeReconcileResult> {
+  override async reconcile(
+    target: { headless?: boolean; knowledgeBaseIds?: readonly string[] } = {}
+  ): Promise<AgentRuntimeReconcileResult> {
     const base = await super.reconcile(target)
     if (base !== 'current') return base
     const preset = acpPreset(this.config.presetId)
     // ACP can only attach a missing session endpoint at launch. Existing leases recheck tools per request.
     if (
-      !this.redactionLease &&
+      !this.headless &&
+      !this.capabilityHost.hasGateway &&
       !this.active &&
       !this.session?.acp.awaitingNativeTurn &&
       preset?.sessionMcp !== 'unsupported' &&
-      getLocalAgentMcpBridge(this.agentId, this.headless)?.canIssueRedactionLease({
-        sessionId: this.sessionId,
-        agentId: this.agentId
-      })
+      isSessionMcpGatewayAvailable() &&
+      redactionLeaseTools({ sessionId: this.sessionId, agentId: this.agentId }).size > 0
     ) {
       return 'rebuild'
     }
@@ -942,7 +964,12 @@ export class AcpConnection extends LocalConnection {
     const preset = acpPreset(this.config.presetId)
     const signature = preset?.chatConfigSignature?.(this.config, undefined, this.target.sessionModelOverride)
     const liveModelSignature = preset?.chatConfigSignature?.(this.config, true, this.target.sessionModelOverride)
-    const { launch, gateway, mode, contextWindow } = await prepareAcpChatLaunch(
+    const {
+      launch: rawLaunch,
+      gateway,
+      mode,
+      contextWindow
+    } = await prepareAcpChatLaunch(
       this.config,
       this.sessionId,
       this.abort.signal,
@@ -950,6 +977,8 @@ export class AcpConnection extends LocalConnection {
       permissionMode,
       this.target.sessionModelOverride
     )
+    const isolateEnv = this.headless ? this.preset?.isolateProjectConfigEnv : undefined
+    const launch = isolateEnv ? { ...rawLaunch, env: { ...rawLaunch.env, ...isolateEnv } } : rawLaunch
     const tLaunchResolved = performance.now()
     if (this.abort.signal.aborted) {
       await gateway?.dispose()
@@ -1039,49 +1068,52 @@ export class AcpConnection extends LocalConnection {
       !preset?.acquireGateway &&
       !this.launchBypass
     const resumeNeedsFreshProcess = Boolean(resume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
-    const acquireBrowser = () =>
-      acquireLocalAgentBrowserLease({
+    this.configureSkillsWithPersistence(options?.attachedSkills, Boolean(options?.useSkillBridge))
+    const plannedWireServerName =
+      canShare && !resumeNeedsFreshProcess && sharing === 'unique-session-mcp'
+        ? `${CHERRY_GATEWAY_SERVER_NAME}_${randomUUID().replaceAll('-', '').slice(0, 8)}`
+        : CHERRY_GATEWAY_SERVER_NAME
+    this.gatewayWireServerName = plannedWireServerName
+    const acquireGateway = () =>
+      this.capabilityHost.acquireGateway({
         sessionId: this.sessionId,
         agentId: this.agentId,
-        config: this.config,
         headless: this.headless,
         signal: this.abort.signal,
         turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
-        permissionMode: () => this.hostPermissionMode
+        permissionMode: () => this.hostPermissionMode,
+        selectedKnowledgeBaseIds: options?.knowledgeBaseIds,
+        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
+        isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.hostPermissionMode),
+        includeRedaction: !this.headless,
+        attachedSkills: options?.attachedSkills,
+        includeSkillBridge: Boolean(options?.useSkillBridge),
+        wireServerName: plannedWireServerName,
+        capabilityTier: 'on-demand'
       })
-    const acquireRedaction = () =>
-      acquireLocalAgentMcpLease(
-        {
-          sessionId: this.sessionId,
-          agentId: this.agentId,
-          headless: this.headless,
-          signal: this.abort.signal,
-          turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
-          permissionMode: () => this.hostPermissionMode
-        },
-        (bridge, input) => bridge.issueRedactionLease(input)
-      )
     const tBrowserStart = performance.now()
-    if (canShare) {
-      this.browserLease = await acquireBrowser()
-      if (preset?.sessionMcp !== 'unsupported') this.redactionLease = await acquireRedaction()
+    if (canShare && preset?.sessionMcp !== 'unsupported') {
+      await acquireGateway()
     }
     const shared =
-      canShare &&
-      !resumeNeedsFreshProcess &&
-      (sharing !== 'without-mcp' || (!this.browserLease && !this.redactionLease))
-    // Overlap browser MCP bridge lease acquisition with child process spawn and ACP initialize.
-    const pendingBrowserLease =
+      canShare && !resumeNeedsFreshProcess && (sharing !== 'without-mcp' || !this.capabilityHost.hasGateway)
+    // Overlap gateway lease acquisition with child process spawn and ACP initialize for non-shared launches.
+    const pendingGatewayLease =
       !canShare && preset?.sessionMcp !== 'unsupported'
-        ? acquireBrowser().catch((error) => {
-            logger.debug('Parallel browser lease acquisition failed', { error })
+        ? acquireGateway().catch((error) => {
+            if (!this.abort.signal.aborted) {
+              logger.warn('Parallel session MCP gateway acquisition failed', {
+                sessionId: this.sessionId,
+                agentId: this.agentId,
+                error
+              })
+            }
             return undefined
           })
         : undefined
-    const disposePendingBrowserLease = async () => {
-      if (!pendingBrowserLease) return
-      const lease = await pendingBrowserLease
-      if (lease && this.browserLease !== lease) await lease.dispose().catch(() => {})
+    const awaitPendingGatewayLease = async () => {
+      if (!pendingGatewayLease) return
+      await pendingGatewayLease
     }
     let client: ReturnType<typeof connectAcpStdio>
     let usesPerSessionEvents = shared
@@ -1251,12 +1283,12 @@ export class AcpConnection extends LocalConnection {
       agent = await client.initialize(usesPerSessionEvents ? events : undefined)
       tInitialized = performance.now()
       if (this.abort.signal.aborted) {
-        await disposePendingBrowserLease()
+        await awaitPendingGatewayLease()
         this.abort.signal.throwIfAborted()
       }
-      if (pendingBrowserLease) this.browserLease = await pendingBrowserLease
+      await awaitPendingGatewayLease()
     } catch (error) {
-      await disposePendingBrowserLease()
+      await awaitPendingGatewayLease()
       throw error
     }
     const { response } = agent
@@ -1272,7 +1304,6 @@ export class AcpConnection extends LocalConnection {
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
     const tBrowserReady = performance.now()
-    if (!canShare && preset?.sessionMcp !== 'unsupported') this.redactionLease = await acquireRedaction()
     const mcpServers = this.buildSessionMcpServers(
       response.agentCapabilities?.mcpCapabilities?.http === true,
       shared && sharing === 'unique-session-mcp'
@@ -1280,7 +1311,18 @@ export class AcpConnection extends LocalConnection {
     const additionalDirectories = options?.additionalDirectories?.length
       ? [...options.additionalDirectories]
       : undefined
-    const systemPrompt = buildAcpSystemPrompt(options?.systemPrompt)
+    const supportsNativeSystemPrompt = Boolean(response.agentCapabilities?.sessionCapabilities?.systemPrompt)
+    const useFallbackSystemPrompt = !supportsNativeSystemPrompt && Boolean(options?.allowSystemPromptFallback)
+    const systemPrompt = useFallbackSystemPrompt ? undefined : buildAcpSystemPrompt(options?.systemPrompt)
+    if (useFallbackSystemPrompt) {
+      this.capabilityHost.fallbackPrompt.plan({
+        systemPrompt: options?.systemPrompt,
+        isResume: Boolean(resume),
+        previousHash: this.injectedPromptHash
+      })
+    } else {
+      this.capabilityHost.fallbackPrompt.clear()
+    }
     const sessionConfig = {
       cwd,
       mcpServers,
@@ -1538,12 +1580,11 @@ export class AcpConnection extends LocalConnection {
         }
         if (newlyLinked.length) this.flushLinkedSubagents(newlyLinked)
         const policyDecision =
-          this.browserLease &&
-          isHostBrowserControlAllowed(this.config) &&
-          (isInjectedAcpAutomationTool(tool, this.config.presetId) ||
+          this.capabilityHost.hasGateway &&
+          (isCherryGatewayWireTool(tool, this.gatewayWireServerName, this.config.presetId) ||
             (previousTool != null &&
               classifyAcpToolKind(tool) === 'other' &&
-              isInjectedAcpAutomationTool(previousTool, this.config.presetId)))
+              isCherryGatewayWireTool(previousTool, this.gatewayWireServerName, this.config.presetId)))
             ? 'allow'
             : evaluateAcpPermissionRequest({
                 mode: this.hostPermissionMode,
@@ -1715,7 +1756,16 @@ export class AcpConnection extends LocalConnection {
           }
           if (signal.aborted) throw acpHostError.cancelled()
           await fs.mkdir(path.dirname(targetPath), { recursive: true })
-          await fs.writeFile(targetPath, params.content, { signal })
+          // Renaming a staged file only requires directory permissions on POSIX. Respect read-only targets too.
+          await fs.access(targetPath, fs.constants.W_OK).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error
+          })
+          const write = await prepareAtomicWrite(AbsoluteFilePathSchema.parse(targetPath), params.content)
+          if (signal.aborted) {
+            await write.abort()
+            throw acpHostError.cancelled()
+          }
+          await write.commit()
           if (needsPrompt) this.result(id, { path: targetPath })
           return {}
         } catch (error) {
@@ -1941,20 +1991,24 @@ export class AcpConnection extends LocalConnection {
   }
 
   private buildSessionMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
-    const servers: AcpMcpServer[] = []
-    const add = (base: string, lease?: LocalAgentMcpLease) => {
-      if (!lease) return
-      // AGY aliases duplicate names and Vibe can lose access to the first server.
-      const name = uniqueName ? `${base}_${randomUUID().replaceAll('-', '')}` : base
-      servers.push(
-        supportsHttp
-          ? { type: 'http', name, url: lease.url, headers: [{ name: 'Authorization', value: `Bearer ${lease.token}` }] }
-          : { name, ...buildStdioHttpMcpShimConfig(lease.url, lease.token) }
-      )
+    const lease = this.capabilityHost.lease
+    if (!lease) {
+      this.gatewayWireServerName = undefined
+      return []
     }
-    add(LOCAL_AGENT_AUTOMATION_SERVER_NAME, this.browserLease)
-    add('cherry_redaction', this.redactionLease)
-    return servers
+    // AGY aliases duplicate names and Vibe can lose access to the first server.
+    const name =
+      uniqueName && this.gatewayWireServerName?.startsWith(`${CHERRY_GATEWAY_SERVER_NAME}_`)
+        ? this.gatewayWireServerName
+        : uniqueName
+          ? `${CHERRY_GATEWAY_SERVER_NAME}_${randomUUID().replaceAll('-', '').slice(0, 8)}`
+          : CHERRY_GATEWAY_SERVER_NAME
+    this.gatewayWireServerName = name
+    return [
+      supportsHttp
+        ? { type: 'http', name, url: lease.url, headers: [{ name: 'Authorization', value: `Bearer ${lease.token}` }] }
+        : { name, ...buildStdioHttpMcpShimConfig(lease.url, lease.token) }
+    ]
   }
   async selectModel(modelId: string) {
     if (this.headless || !this.session || this.closed || this.active || this.configChange)
@@ -2921,6 +2975,16 @@ export class AcpConnection extends LocalConnection {
       }
       if (used < 0) return
       const model = this.localSessionInfo.activeModel?.id ?? ''
+      // Billing-only usage_update frames (e.g. CodeBuddy) carry used=0, size=0; keep any confirmed window.
+      if (
+        size <= 0 &&
+        used === 0 &&
+        this.lastPublishedUsage &&
+        this.lastPublishedUsage.model === model &&
+        (this.lastPublishedUsage.contextWindow ?? 0) > 0
+      ) {
+        return
+      }
       const contextWindow =
         size > 0
           ? size
@@ -3184,10 +3248,14 @@ export class AcpConnection extends LocalConnection {
   }
 
   private projectTool(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
-    const wireName = resolveAcpToolName(tool)
+    const wireName = normalizeGatewayWireToolName(resolveAcpToolName(tool), this.gatewayWireServerName)
     const specialized =
       this.harness?.projectToolCall?.(tool, output) ??
-      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined)
+      (wireName
+        ? projectBuiltinToolCall(wireName, tool.rawInput, output, {
+            resolveGatewayToolDisplayInfo: (w) => this.capabilityHost.lease?.resolveToolDisplayInfo(w)
+          })
+        : undefined)
     const rawProjected = projectAcpToolCall(tool, output, specialized)
     const projected: CanonicalToolCall = {
       ...rawProjected,
@@ -3335,10 +3403,10 @@ export class AcpConnection extends LocalConnection {
   }
 
   private async userPrompt(input: AgentRuntimeUserInput) {
+    const expanded = await this.capabilityHost.expandPrompt(input.message)
     const declaration = getLocalAgentPreset(this.config.presetId)?.skillCommands
-    const { message } = input
-    const parts = message.data.parts
-    if (declaration?.source === 'cli' && declaration.invocation === 'skill-tool' && !message.delivery && parts) {
+    const parts = expanded.data.parts
+    if (declaration?.source === 'cli' && declaration.invocation === 'skill-tool' && !expanded.delivery && parts) {
       const first = parts.find((part) => part.type === 'text')
       const invocation = first && parseAgentSlashCommand(first.text)
       if (invocation && isAgentSkillName(invocation.name)) {
@@ -3351,8 +3419,8 @@ export class AcpConnection extends LocalConnection {
             {
               ...input,
               message: {
-                ...message,
-                data: { ...message.data, parts: parts.map((part) => (part === first ? { ...first, text } : part)) }
+                ...expanded,
+                data: { ...expanded.data, parts: parts.map((part) => (part === first ? { ...first, text } : part)) }
               }
             },
             this.promptCapabilities
@@ -3360,12 +3428,27 @@ export class AcpConnection extends LocalConnection {
         }
       }
     }
-    return acpContent(input, this.promptCapabilities)
+    return acpContent({ ...input, message: expanded }, this.promptCapabilities)
   }
 
   async send(input: AgentRuntimeUserInput) {
-    const prompt = await this.userPrompt(input)
-    await this.runPrompt({ inputId: runtimeId(input.message.id), content: prompt }, input)
+    const [prompt, identityUpdate] = await Promise.all([
+      this.userPrompt(input),
+      this.capabilityHost.prepareTurnIdentityUpdate()
+    ])
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
+    const fallbackBlock = this.capabilityHost.fallbackPrompt.peekBlock()
+    const prefixBlocks = [fallbackBlock, identityUpdate?.block, skillsUpdate?.block]
+      .filter((text): text is string => Boolean(text))
+      .map((text) => ({ type: 'text' as const, text }))
+    const content = prefixBlocks.length > 0 ? [...prefixBlocks, ...prompt] : prompt
+    await this.runPrompt({ inputId: runtimeId(input.message.id), content }, input, {
+      carriedFallbackPrompt: Boolean(fallbackBlock),
+      commitIdentity: () => {
+        identityUpdate?.commit()
+        skillsUpdate?.commit()
+      }
+    })
   }
 
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
@@ -3377,7 +3460,9 @@ export class AcpConnection extends LocalConnection {
     const reply = { opened: false }
     this.commandReply = reply
     try {
-      await this.runPrompt({ inputId: runtimeId(requestId), name, args }, branchHead)
+      await this.runPrompt({ inputId: runtimeId(requestId), name, args }, branchHead, {
+        carriedFallbackPrompt: false
+      })
     } finally {
       this.commandReply = undefined
       if (reply.opened) this.events.push({ type: 'autonomous-turn-state', state: 'finished' })
@@ -3396,7 +3481,11 @@ export class AcpConnection extends LocalConnection {
     this.continueSource()
   }
 
-  private async runPrompt(draft: AcpInputDraft | RuntimeCommandInvocation, input: string | AgentRuntimeUserInput) {
+  private async runPrompt(
+    draft: AcpInputDraft | RuntimeCommandInvocation,
+    input: string | AgentRuntimeUserInput,
+    delivery: { carriedFallbackPrompt: boolean; commitIdentity?: () => void } = { carriedFallbackPrompt: false }
+  ) {
     await this.configChange?.catch(() => {})
     while (this.configChange) await this.configChange.catch(() => {})
     this.begin(input)
@@ -3427,6 +3516,12 @@ export class AcpConnection extends LocalConnection {
         })
       }
       if (usage) this.publishTurnUsage(usage, this.session.thread.id, model)
+      if (stopReason !== 'cancelled' && stopReason !== 'refusal') {
+        if (delivery.carriedFallbackPrompt) {
+          this.commitFallbackSystemPromptHash(this.capabilityHost.fallbackPrompt.consumeCommitHash())
+        }
+        delivery.commitIdentity?.()
+      }
       if (!this.localSessionInfo.protocolInfo?.verified.includes('prompt'))
         this.localSessionInfo.protocolInfo?.verified.push('prompt')
       const truncated = stopReason === 'max_tokens' || stopReason === 'max_turn_requests'
@@ -3469,7 +3564,7 @@ export class AcpConnection extends LocalConnection {
     }
   }
   private publishTurnUsage(usage: AcpTurnUsage, nativeSessionId: string, model: string | null): void {
-    // ACP totals already include cached tokens.
+    const hasCacheTelemetry = usage.cachedReadTokens != null || usage.cachedWriteTokens != null
     const cachedRead = usage.cachedReadTokens ?? 0
     const cachedWrite = usage.cachedWriteTokens ?? 0
     const summary = LocalAgentTurnUsageSchema.safeParse({
@@ -3477,15 +3572,15 @@ export class AcpConnection extends LocalConnection {
       model,
       reportedAt: Date.now(),
       correlation: this.gatewayLease ? 'gateway' : 'unknown',
-      usage: {
+      usage: normalizeLocalAgentTurnUsageCounts({
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         totalTokens: usage.totalTokens,
-        noCacheTokens: Math.max(0, usage.inputTokens - cachedRead - cachedWrite),
+        ...(hasCacheTelemetry ? { noCacheTokens: Math.max(0, usage.inputTokens - cachedRead - cachedWrite) } : {}),
         ...(usage.thoughtTokens != null ? { reasoningTokens: usage.thoughtTokens } : {}),
         ...(usage.cachedReadTokens != null ? { cacheReadTokens: usage.cachedReadTokens } : {}),
         ...(usage.cachedWriteTokens != null ? { cacheWriteTokens: usage.cachedWriteTokens } : {})
-      }
+      })
     })
     if (summary.success) this.events.push({ type: 'local-turn-usage', summary: summary.data })
   }
@@ -3565,10 +3660,8 @@ export class AcpConnection extends LocalConnection {
   }
   protected override dispose() {
     this.clearSubagentState()
-    void this.browserLease?.dispose().catch(() => {})
-    this.browserLease = undefined
-    void this.redactionLease?.dispose().catch(() => {})
-    this.redactionLease = undefined
+    this.gatewayWireServerName = undefined
+    void this.capabilityHost.dispose().catch(() => {})
     void this.gatewayLease?.dispose()
     this.gatewayLease = undefined
     super.dispose()

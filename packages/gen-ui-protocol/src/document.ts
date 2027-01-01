@@ -176,7 +176,7 @@ function decide(element: GenUiElement, pending: boolean, waiting = 0): GenUiNode
  */
 export function readGenUi(
   source: unknown,
-  { complete = true }: { complete?: boolean } = {}
+  { complete = true, wrapForm = true }: { complete?: boolean; wrapForm?: boolean } = {}
 ): GenUiDocument | undefined {
   const read = new Map<string, ReadElement>()
   let last: string | undefined
@@ -296,7 +296,8 @@ export function readGenUi(
   for (const node of nodes.values()) {
     if (isField(node) && !fields.has(node.props.name)) fields.set(node.props.name, node)
   }
-  const wrapper = fields.size > 0 && hasLooseForm(topLevel, nodes) ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
+  const wrapper =
+    wrapForm && fields.size > 0 && hasLooseForm(topLevel, nodes) ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
   let root = topLevel[0]
   if (wrapper) {
     root = '$root'

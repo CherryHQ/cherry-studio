@@ -1,7 +1,10 @@
 import { ArrowRight, Bot, Cpu, Globe, KeyRound, MessageSquare, ScanText } from 'lucide-react'
 
 import { resolveProviderIconRef, useIcon } from '@cherrystudio/ui/icons'
+import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { cn } from '@renderer/utils/style'
+import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { RedactionAuditRecord, RedactionLayer, RedactionRequestSourceType } from '@shared/data/types/redaction'
 
@@ -24,7 +27,29 @@ export const layerIndicators = {
   { icon: typeof Cpu; className: string; label: string; hits: keyof RedactionAuditRecord }
 >
 
-export function SourceIcon({ source, className }: { source: RedactionRequestSourceType; className?: string }) {
+export function SourceIcon({
+  source,
+  agentType,
+  agentPresetId,
+  agentAvatar,
+  size = 16,
+  className
+}: {
+  source: RedactionRequestSourceType
+  agentType?: string
+  agentPresetId?: string
+  agentAvatar?: string
+  size?: number
+  className?: string
+}) {
+  if (source === 'agent') {
+    if (agentAvatar) {
+      return <AgentAvatarGlyph avatar={agentAvatar} size={size} className={className} />
+    }
+    if (agentPresetId || agentType === 'local') {
+      return <LocalAgentIcon presetId={agentPresetId} size={size} className={className} />
+    }
+  }
   const Icon = source === 'gateway' ? Globe : source === 'agent' ? Bot : MessageSquare
   return <Icon className={cn('size-4 shrink-0 text-muted-foreground', className)} aria-hidden />
 }
@@ -44,15 +69,27 @@ export function ProviderIcon({ id, className }: { id: string; className?: string
 }
 
 export function RequestRoute({ request }: { request: RedactionAuditRecord }) {
-  const { sourceName, sourceType, providerName, providerId, modelId } = request
-  const model = isUniqueModelId(modelId) ? parseUniqueModelId(modelId).modelId : modelId
+  const { sourceName, sourceType, sourceAgentType, sourceAgentPresetId, sourceAgentAvatar, providerName, providerId } =
+    request
+  const model = isUniqueModelId(request.modelId) ? parseUniqueModelId(request.modelId).modelId : request.modelId
+  const presetName = sourceType === 'agent' ? getLocalAgentPreset(sourceAgentPresetId)?.name : undefined
+  const showPresetHint = Boolean(presetName && presetName.toLowerCase() !== sourceName.trim().toLowerCase())
+  const sourceTitle = showPresetHint ? `${sourceName} (${presetName})` : sourceName
 
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1">
       <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground">
-        <SourceIcon source={sourceType} className="size-3.5" />
-        <span className="truncate" title={sourceName}>
-          {sourceName}
+        <SourceIcon
+          source={sourceType}
+          agentType={sourceAgentType}
+          agentPresetId={sourceAgentPresetId}
+          agentAvatar={sourceAgentAvatar}
+          size={16}
+          className="size-4 shrink-0"
+        />
+        <span className="inline-flex min-w-0 items-center gap-1" title={sourceTitle}>
+          <span className="truncate">{sourceName}</span>
+          {showPresetHint && <span className="shrink-0 text-xs font-normal text-muted-foreground">({presetName})</span>}
         </span>
         <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <ProviderIcon id={providerId} className="size-3.5" />

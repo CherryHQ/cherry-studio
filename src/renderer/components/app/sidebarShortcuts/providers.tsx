@@ -31,7 +31,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
 } from '@renderer/utils/sidebar'
-import { getLocalAgentCliToolId, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { getLocalAgentCliToolId, isBaseLocalAgent, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 
@@ -230,10 +230,11 @@ const agentProvider: SidebarShortcutProvider = {
       (agent) => agent.id,
       (agent) => ({
         label: agent.name,
-        renderIcon: agent.localRuntime
-          ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
-          : ({ slotSize }) =>
-              renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
+        renderIcon:
+          isBaseLocalAgent(agent) && agent.localRuntime
+            ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
+            : ({ slotSize }) =>
+                renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
       })
     )
   },
@@ -461,7 +462,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       customTargets,
       500,
       (ids) => dataApiService.get('/agents', { query: { ids, limit: ids.length } }),
-      (agent) => (agent.type === 'local' ? agent.id : ''),
+      (agent) => (isBaseLocalAgent(agent) ? agent.id : ''),
       (agent) => ({
         label: agent.name,
         renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId })

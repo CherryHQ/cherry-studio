@@ -50,7 +50,7 @@ const McpLogsTab = ({ serverId }: McpLogsTabProps) => {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-foreground-tertiary text-sm">
+        <span className="text-sm text-foreground-tertiary">
           {t('settings.mcp.logsHint', 'Logs from the MCP server process')}
         </span>
         <CopyButton
@@ -63,7 +63,7 @@ const McpLogsTab = ({ serverId }: McpLogsTabProps) => {
       </div>
       <LogList className="selectable pt-0">
         {logs.length === 0 && (
-          <span className="text-foreground-tertiary text-sm">{t('settings.mcp.noLogs', 'No logs yet')}</span>
+          <span className="text-sm text-foreground-tertiary">{t('settings.mcp.noLogs', 'No logs yet')}</span>
         )}
         {logs.map((log, index) => (
           <LogItem key={`${log.timestamp}-${index}`}>
@@ -98,17 +98,17 @@ const LogHeader = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'
 )
 
 const Timestamp = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
-  <span className={cn('shrink-0 text-foreground-tertiary text-xs', className)} {...props} />
+  <span className={cn('shrink-0 text-xs text-foreground-tertiary', className)} {...props} />
 )
 
 const LogMessage = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
-  <span className={cn('wrap-break-word text-[13px] leading-normal', className)} {...props} />
+  <span className={cn('text-[13px] leading-normal wrap-break-word', className)} {...props} />
 )
 
 const PreBlock = ({ className, ...props }: React.ComponentPropsWithoutRef<'pre'>) => (
   <pre
     className={cn(
-      'wrap-break-word mt-1.5 whitespace-pre-wrap rounded-md border border-border bg-background px-2 py-2 text-foreground text-xs',
+      'mt-1.5 rounded-md border border-border bg-background px-2 py-2 text-xs wrap-break-word whitespace-pre-wrap text-foreground',
       className
     )}
     {...props}

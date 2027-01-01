@@ -47,21 +47,21 @@ describe('usePaintingComposerInputFiles', () => {
     await waitFor(() => expect(result.current.files.map((file) => file.path)).toEqual(['/p/fe-1.png']))
   })
 
-  it('clears attachments when the painting has no input files', () => {
+  it('keeps the draft images a restored painting starts with', () => {
     const setFiles = vi.fn()
 
     renderHook(() =>
       usePaintingComposerInputFiles({
         paintingId: 'p2',
         inputFiles: [],
-        files: [],
+        files: [makeAttachment('src-draft', '/tmp/draft.png')],
         setFiles,
         inputCapability: 'accept',
         providerId: 'openai'
       })
     )
 
-    expect(setFiles).toHaveBeenCalledWith([])
+    expect(setFiles).not.toHaveBeenCalled()
   })
 
   it('materializes a newly added attachment to a FileEntry without an eager hold', async () => {

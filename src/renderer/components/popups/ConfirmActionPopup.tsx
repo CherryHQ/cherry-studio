@@ -88,8 +88,7 @@ const PopupContainer: React.FC<Props> = ({
         size="compact"
         showCloseButton={false}
         closeOnOverlayClick={!loading}
-        overlayClassName="z-[90]"
-        className="confirm-popup z-[90]"
+        className="confirm-popup"
         onInteractOutside={(event) => {
           if (loading) {
             event.preventDefault()

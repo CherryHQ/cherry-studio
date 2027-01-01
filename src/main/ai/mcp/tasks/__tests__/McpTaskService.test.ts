@@ -2632,4 +2632,224 @@ describe('McpTaskService', () => {
     expect(metaAfterNewer.fulfilledInputKeys).toBeNull()
     expect(metaAfterNewer.lastRemoteUpdatedAtMs).toBe(baseMs + 4_000)
   })
+
+  it('rejects pending fast-path callers with AbortError instead of writing detached=true on shutdown', async () => {
+    const h = createHarness((server, tasks) => {
+      server.registerTool('slow_shutdown_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result } = await tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        return result
+      })
+    })
+    await h.start()
+
+    const callPromise = h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'slow_shutdown_job',
+      args: {},
+      fastPathMs: 5_000,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-stop', topicId: 't-stop' }
+    })
+
+    await vi.waitFor(
+      () => {
+        const rows = dbh.db.select().from(jobTable).all()
+        expect(rows).toHaveLength(1)
+        expect(extractMcpTaskJobMetadata(rows[0]).detached).toBe(false)
+      },
+      { timeout: 2_000 }
+    )
+
+    const rejection = callPromise.then(
+      () => null,
+      (error: unknown) => error
+    )
+    await h.service._doStop()
+
+    const err = await rejection
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).name).toBe('AbortError')
+
+    const rowAfterStop = dbh.db.select().from(jobTable).all()[0]
+    expect(extractMcpTaskJobMetadata(rowAfterStop).detached).toBe(false)
+  })
+
+  it('rejects fast-path detach without mutating SQLite while write-quiesced via pause()', async () => {
+    const h = createHarness((server, tasks) => {
+      server.registerTool('slow_pause_detach_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result } = await tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        return result
+      })
+    })
+    await h.start()
+
+    const callPromise = h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'slow_pause_detach_job',
+      args: {},
+      fastPathMs: 150,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-pause-detach', topicId: 't-pause-detach' }
+    })
+
+    await vi.waitFor(
+      () => {
+        const rows = dbh.db.select().from(jobTable).all()
+        expect(rows).toHaveLength(1)
+        expect(extractMcpTaskJobMetadata(rows[0]).detached).toBe(false)
+      },
+      { interval: 5, timeout: 2_000 }
+    )
+
+    const hold = h.service.pause('backup-quiesce')
+    try {
+      const err = await callPromise.then(
+        () => null,
+        (error: unknown) => error
+      )
+      expect(err).toBeInstanceOf(Error)
+      expect((err as Error).name).toBe('AbortError')
+
+      const rowDuringPause = dbh.db.select().from(jobTable).all()[0]
+      expect(extractMcpTaskJobMetadata(rowDuringPause).detached).toBe(false)
+    } finally {
+      hold.dispose()
+    }
+  })
+
+  it('immediately cancels and rejects pre-aborted AbortSignal without hanging on sessionless tasks', async () => {
+    const h = createHarness(() => undefined)
+    await h.start()
+
+    const builtinStore = getCherryBuiltinTaskStore()
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const clientExt = new TasksClientExtension()
+    const serverExt = new TasksServerExtension(builtinStore)
+    const serverHandle = serveStdio(
+      () => new McpServer({ name: 'cherry-tools', version: '1.0.0' }, { extensions: [serverExt] }),
+      { transport: serverTransport, legacy: 'reject' }
+    )
+    const client = new Client(
+      { name: 'pi-pre-aborted', version: '1.0.0' },
+      { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    await client.connect(clientTransport)
+    onTestFinished(async () => {
+      await client.close().catch(() => undefined)
+      await serverHandle.close().catch(() => undefined)
+    })
+
+    const createdTask = {
+      ...(await builtinStore.create({
+        pollIntervalMs: 60_000,
+        ttlMs: 60_000
+      })),
+      resultType: 'task' as const
+    }
+
+    const abortController = new AbortController()
+    abortController.abort(new DOMException('caller pre-aborted', 'AbortError'))
+
+    const resultOrTimeout = await Promise.race([
+      h.service
+        .coordinateInMemoryTask({
+          identity: { id: 'cherry-tools', name: 'Cherry Tools', serverKey: 'internal:cherry-tools:1' },
+          client: clientExt,
+          toolName: 'builtin_pre_aborted',
+          initialTask: createdTask,
+          fastPathMs: 10_000,
+          signal: abortController.signal
+        })
+        .then(
+          (res) => ({ kind: 'resolved' as const, res }),
+          (error: unknown) => ({ kind: 'rejected' as const, error })
+        ),
+      new Promise<{ kind: 'timeout' }>((resolve) => setTimeout(() => resolve({ kind: 'timeout' }), 1_000))
+    ])
+
+    expect(resultOrTimeout.kind).toBe('rejected')
+    if (resultOrTimeout.kind === 'rejected') {
+      expect(resultOrTimeout.error).toBeInstanceOf(Error)
+      expect((resultOrTimeout.error as Error).name).toBe('AbortError')
+      expect((resultOrTimeout.error as Error).message).toBe('caller pre-aborted')
+    }
+
+    await vi.waitFor(
+      () => {
+        const rows = dbh.db.select().from(jobTable).all()
+        expect(rows).toHaveLength(1)
+        expect(extractMcpTaskJobMetadata(rows[0]).taskStatus).toBe('cancelled')
+      },
+      { timeout: 2_000 }
+    )
+  })
+
+  it('disposes the previous monitor loop when an active remoteTaskId is reused idempotently', async () => {
+    const h = createHarness(() => undefined)
+    await h.start()
+
+    const builtinStore = getCherryBuiltinTaskStore()
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const clientExt = new TasksClientExtension()
+    const serverExt = new TasksServerExtension(builtinStore)
+    const serverHandle = serveStdio(
+      () => new McpServer({ name: 'cherry-tools', version: '1.0.0' }, { extensions: [serverExt] }),
+      { transport: serverTransport, legacy: 'reject' }
+    )
+    const client = new Client(
+      { name: 'pi-reuse-monitor', version: '1.0.0' },
+      { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    await client.connect(clientTransport)
+    onTestFinished(async () => {
+      await client.close().catch(() => undefined)
+      await serverHandle.close().catch(() => undefined)
+    })
+
+    const createdTask = {
+      ...(await builtinStore.create({
+        pollIntervalMs: 60_000,
+        ttlMs: 60_000
+      })),
+      resultType: 'task' as const
+    }
+    const interactionContext = { agentId: 'agent-1', sessionId: 'sess-reuse', topicId: 't-reuse' }
+
+    const first = await h.service.coordinateInMemoryTask({
+      identity: { id: 'cherry-tools', name: 'Cherry Tools', serverKey: 'internal:cherry-tools:1' },
+      client: clientExt,
+      toolName: 'builtin_reused',
+      initialTask: createdTask,
+      fastPathMs: 10,
+      interactionContext
+    })
+    const { mcpTask } = JSON.parse((first.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const monitors = (h.service as unknown as { monitors: Map<string, { controller: AbortController }> }).monitors
+    const firstMonitor = monitors.get(mcpTask.taskId)
+    expect(firstMonitor).toBeDefined()
+    expect(firstMonitor?.controller.signal.aborted).toBe(false)
+
+    // Reusing the same active remoteTaskId in the same session must dispose the previous monitor.
+    await h.service.coordinateInMemoryTask({
+      identity: { id: 'cherry-tools', name: 'Cherry Tools', serverKey: 'internal:cherry-tools:1' },
+      client: clientExt,
+      toolName: 'builtin_reused',
+      initialTask: createdTask,
+      fastPathMs: 10,
+      interactionContext
+    })
+
+    const secondMonitor = monitors.get(mcpTask.taskId)
+    expect(secondMonitor).toBeDefined()
+    expect(secondMonitor).not.toBe(firstMonitor)
+    expect(firstMonitor?.controller.signal.aborted).toBe(true)
+
+    // Pausing and draining must settle promptly with zero orphaned monitor loops left sleeping for 60s.
+    const hold = h.service.pause('verify-no-orphan-monitor')
+    try {
+      const drained = await h.service.drainInFlight({ timeoutMs: 500 })
+      expect(drained.settled).toBe(true)
+    } finally {
+      hold.dispose()
+    }
+  })
 })

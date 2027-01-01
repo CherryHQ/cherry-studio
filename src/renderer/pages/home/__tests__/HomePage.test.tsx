@@ -161,7 +161,7 @@ vi.mock('@renderer/data/hooks/useCache', async () => {
 })
 
 vi.mock('@renderer/components/resourceCatalog/catalog', () => ({
-  ResourceCatalogView: ({
+  ResourceCatalogSettingsView: ({
     onOpenAssistantChat,
     resourceType,
     toolbarLeading
