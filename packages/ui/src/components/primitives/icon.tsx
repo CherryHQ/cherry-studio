@@ -28,6 +28,7 @@ export const iconVariants = cva('shrink-0', {
     tone: {
       default: '',
       muted: 'lucide-custom text-muted-foreground',
+      primary: 'lucide-custom text-primary',
       info: 'lucide-custom text-info',
       success: 'lucide-custom text-success',
       warning: 'lucide-custom text-warning',
