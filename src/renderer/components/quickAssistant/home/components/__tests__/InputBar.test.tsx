@@ -74,6 +74,7 @@ vi.mock('react-i18next', () => ({
         'settings.voice.dictation.phase.recovery': 'Transcript ready to recover',
         'settings.voice.dictation.phase.failed': 'Dictation failed',
         'settings.voice.status.unconfigured': 'Voice is not configured',
+        'settings.voice.status.busy': 'Another recording or interpretation is using the microphone.',
         'settings.voice.status.operation_failed': 'The voice operation failed. Try again.',
         'settings.voice.action.open_settings': 'Open Voice Settings'
       })[key] ?? key
@@ -353,6 +354,21 @@ describe('InputBar', () => {
     expect(navigation.openSettingsTab).toHaveBeenCalledWith('/settings/voice')
     expect(screen.getByPlaceholderText('Ask a model')).toHaveValue('unchanged')
     expect(voice.startScoped).not.toHaveBeenCalled()
+  })
+
+  it('explains that the microphone is in use when dictation is refused as busy', () => {
+    voice.snapshot = { phase: 'failed', elapsedMs: 0, recoveryAvailable: false, error: 'busy' }
+    render(
+      <InputBar
+        text="draft"
+        placeholder="Ask a model"
+        loading={false}
+        dictationTargetId="quick-assistant-input:temp-topic"
+        handleKeyDown={vi.fn()}
+        handleChange={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Another recording or interpretation is using the microphone.')
   })
 
   it('retains an interrupted recording until the user transcribes or discards it', async () => {
