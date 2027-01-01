@@ -346,3 +346,38 @@ export interface DiffSessionReviewRecord {
 }
 
 export type DiffSessionReviewStateMap = Record<string, DiffSessionReviewRecord>
+
+/**
+ * Durable model-check evidence (#18967, Spec #25690). One record per (provider, model, endpoint,
+ * capability, credential) tuple. The identity is a non-secret allowlist that carries the durable
+ * endpoint and credential revisions, which is what makes an edit a sanitized URL cannot see change
+ * the staleness answer.
+ */
+export interface ModelCheckEvidenceIdentity {
+  probeContractVersion: number
+  providerId: string
+  modelId: string
+  wireModelId: string | null
+  endpointType: string
+  endpointUrl: string | null
+  capability: string
+  credentialReference: string | null
+  credentialRevision: string | null
+  endpointRevision: string | null
+  supportsStreaming: boolean
+  /** False when a revision the identity needs is missing: such evidence can never be current. */
+  revisionsComplete: boolean
+}
+
+export interface ModelCheckEvidenceRecord {
+  /** Stable key of the identity this record was gathered against. */
+  tuple: string
+  identity: ModelCheckEvidenceIdentity
+  outcome: 'passed' | 'failed' | 'skipped'
+  /** Epoch milliseconds. */
+  checkedAt: number
+  /** Successful latency only; a failed check carries none. */
+  latencyMs?: number
+  /** Failure category from the error classifier. Never raw error text. */
+  failureCategory?: string
+}

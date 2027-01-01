@@ -1,3 +1,4 @@
+import type * as CacheValueTypes from '@shared/data/cache/cacheValueTypes'
 import { isSensitiveKey } from '@shared/utils/redaction'
 
 /**
@@ -43,34 +44,9 @@ export interface ModelCheckConfigurationInput {
   credentialRequired?: boolean
 }
 
-export interface ModelCheckConfigurationIdentity {
-  probeContractVersion: number
-  providerId: string
-  modelId: string
-  wireModelId: string | null
-  endpointType: string
-  endpointUrl: string | null
-  capability: string
-  credentialReference: string | null
-  credentialRevision: string | null
-  endpointRevision: string | null
-  supportsStreaming: boolean
-  /** False when a revision the identity needs is missing: such evidence can never be current. */
-  revisionsComplete: boolean
-}
-
-export interface ModelCheckEvidenceRecord {
-  /** Stable key of the identity this record was gathered against. */
-  tuple: string
-  identity: ModelCheckConfigurationIdentity
-  outcome: ModelCheckOutcome
-  /** Epoch milliseconds. */
-  checkedAt: number
-  /** Successful latency only; a failed check carries none. */
-  latencyMs?: number
-  /** Failure category from the error classifier. Never raw error text. */
-  failureCategory?: string
-}
+/** The identity shape lives with the cache value types so the stored record and this module cannot drift. */
+export type ModelCheckConfigurationIdentity = CacheValueTypes.ModelCheckEvidenceIdentity
+export type ModelCheckEvidenceRecord = CacheValueTypes.ModelCheckEvidenceRecord
 
 /**
  * Strip everything secret from an endpoint URL before it can reach evidence: embedded userinfo and

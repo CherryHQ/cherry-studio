@@ -657,6 +657,10 @@ export type RendererPersistCacheSchema = {
   'feature.cherry_cloud.pending_auto_default': { accountId: string; defaultModelIds: Array<string | null> } | null
   // Disposable plugin UI persist cache partitioned by pluginId -> key.
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
+  // Durable model-check evidence (#18967): one record per (provider, model, endpoint, capability,
+  // credential) tuple, bounded by the writer. Regenerable display evidence, not a setting, so a
+  // local cache reset may drop it - a normal restart must not.
+  'feature.model_check.evidence': CacheValueTypes.ModelCheckEvidenceRecord[]
 }
 
 const DEFAULT_SIDEBAR_ICON_WIDTH = 48
@@ -736,7 +740,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.project_overview_guide_seen': false,
   'ui.cherry_cloud.plan_models': [],
   'feature.cherry_cloud.pending_auto_default': null,
-  'plugin.ui_persist_cache': {}
+  'plugin.ui_persist_cache': {},
+  'feature.model_check.evidence': []
 }
 
 /**
