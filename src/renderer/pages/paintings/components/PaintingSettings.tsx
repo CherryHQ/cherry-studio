@@ -104,6 +104,14 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
   )
 
   const outputFormatItem = configItems.find((item) => item.key === 'outputFormat')
+  // A transparent background cannot be encoded as JPEG, so the picker drops that option. The note
+  // reads the same decision, otherwise it would advertise a format the control no longer offers.
+  const hidesJpegOutputFormat =
+    paintingParams.background === 'transparent' &&
+    outputFormatItem !== undefined &&
+    (outputFormatItem.type === 'select' || outputFormatItem.type === 'sizeChips') &&
+    Array.isArray(outputFormatItem.options) &&
+    outputFormatItem.options.some((option) => option.value === 'png')
   // `auto` is a selection mode rather than an encoding, so it never appears in the list of formats.
   // Transparent Asset locks Seedream to transparent PNG and hides the format controls, so the note
   // narrows to PNG instead of listing formats the preset cannot produce.
@@ -113,6 +121,7 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
       ? resolveItemOptions(outputFormatItem, paintingParams)
           .map((option) => String(option.value))
           .filter((value) => value.toLowerCase() !== 'auto')
+          .filter((value) => !(hidesJpegOutputFormat && value === 'jpeg'))
           .map((value) => value.toUpperCase())
           .join(', ')
       : ''
@@ -151,12 +160,14 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
         )
         .map((item) => {
           let field = item
+          // The 8K notice belongs to the resolution restriction alone: a replacement field from any
+          // other rule (the JPEG filter) must not read as an upscale limitation.
+          let restrictedUpscale = false
           if (
             item.key === 'outputFormat' &&
-            paintingParams.background === 'transparent' &&
+            hidesJpegOutputFormat &&
             (item.type === 'select' || item.type === 'sizeChips') &&
-            Array.isArray(item.options) &&
-            item.options.some((option) => option.value === 'png')
+            Array.isArray(item.options)
           ) {
             field = { ...item, options: item.options.filter((option) => option.value !== 'jpeg') }
           }
@@ -173,6 +184,7 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
                 isNanoBanana3Upscale8kTier(option.value) ? { ...option, disabled: true } : option
               )
             }
+            restrictedUpscale = true
           }
           return (
             <div key={item.key ?? `${item.type}-${item.title ?? ''}`}>
@@ -193,7 +205,7 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
                 onChange={updateParams}
                 onGenerateRandomSeed={onGenerateRandomSeed}
               />
-              {field !== item && (
+              {restrictedUpscale && (
                 <p className="mt-1.5 text-xs leading-snug text-muted-foreground">
                   {t('paintings.upscale.requires_2k_for_8k')}
                 </p>
