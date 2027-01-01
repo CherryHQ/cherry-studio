@@ -14,10 +14,13 @@ import { correctLines, type FailedLine } from './correctLines'
 import { type Meeting, prepareMeeting } from './meeting'
 import { joinGroups, mergeGroups, type PointGroup } from './mergeParts'
 import {
+  type EarlierLine,
+  earlierLines,
   minutesInstructions,
   type MinutesRequest,
   type PartRange,
   partPrompt,
+  readersWishes,
   sectionsOf,
   sentenceLine
 } from './minutesRequest'
@@ -48,6 +51,8 @@ export interface WriteMinutesRequest {
   readonly countTokens: (text: string) => number
   readonly signal: AbortSignal
   readonly onProgress?: (progress: MinutesProgress) => void
+  /** The minutes that `options.changes` are about. */
+  readonly before?: InterpretationMinutes
   /** From an earlier try with the same transcript, options and model. Only what is still open is written. */
   readonly parts?: readonly MeetingPart[]
 }
@@ -81,6 +86,7 @@ interface PartContext {
   readonly language: string
   readonly sections: readonly MinutesSection[]
   readonly instructions: string
+  readonly earlier: readonly EarlierLine[]
   readonly ask: (request: MinutesRequest) => Promise<ModelAnswer>
 }
 
@@ -92,9 +98,9 @@ const isUsable = (answer: string) => readObjects(answer).objects.some(({ section
 
 async function writePart(
   part: PartRange,
-  { meeting, language, sections, instructions, ask }: PartContext
+  { meeting, language, sections, instructions, earlier, ask }: PartContext
 ): Promise<PointGroup> {
-  const prompt = partPrompt(meeting, part)
+  const prompt = partPrompt(meeting, part, earlier)
   const askForPart = async () => {
     const { text, cutOff } = await ask({ system: instructions, prompt })
     if (cutOff) throw new MinutesError('too_long')
@@ -221,7 +227,10 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
   const sections = sectionsOf(options)
   const instructions = minutesInstructions(options, language)
   const room = Math.max(SHORTEST_PART, limit - countTokens(instructions))
+  const earlier = request.before ? earlierLines(request.before, meeting) : []
   const sizes = sentences.map((sentence) => countTokens(sentenceLine(sentence)))
+  // A part also holds what was written about its sentences before.
+  for (const { sentence, line } of earlier) sizes[sentence - 1] += countTokens(line)
   const ask: PartContext['ask'] = async (asked) => {
     if (signal.aborted) throw new MinutesError('cancelled')
     try {
@@ -244,7 +253,7 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
     onProgress?.({ step: 'writing', part: index + 1, parts: parts.length })
     try {
       const { context, start, end } = part
-      const written = await writePart(part, { meeting, language, sections, instructions, ask })
+      const written = await writePart(part, { meeting, language, sections, instructions, earlier, ask })
       parts[index] = { context, start, end, written }
     } catch (error) {
       if (!(error instanceof MinutesError)) throw error
@@ -270,6 +279,7 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
         language,
         range: { context: 0, end: sentences.length },
         sections,
+        wishes: readersWishes(options),
         limit: room,
         sizeOf: countTokens,
         // Half an answer could replace the summaries of all parts with half a summary.

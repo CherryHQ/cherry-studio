@@ -344,6 +344,73 @@ describe('answers and failures', () => {
   })
 })
 
+describe('minutes that somebody wants changed', () => {
+  const changed: MinutesOptions = { ...general, changes: ['Shorter', 'Group the tasks by person'] }
+  /** The sample as minutes, and what is asked for them. */
+  const again = async (sample: SampleMeeting, request: Partial<WriteMinutesRequest> = {}) => {
+    const before = (await write(sample, standInModel(sample))).minutes!
+    const model = standInModel(sample)
+    const result = await write(sample, model, { options: changed, before, ...request })
+    return { before, model, result }
+  }
+
+  it('sends the wishes in their order, and the points with their sentences and speakers', async () => {
+    const sample = workshopMeeting('en')
+    const { before, model } = await again(sample)
+    expect(model.requests[0].system).toContain('{"requests":["Shorter","Group the tasks by person"]}')
+    expect(model.requests[0].earlier).toHaveLength(before.sections.flatMap(({ points }) => points).length)
+    const task = sample.planted.find(({ section, owner }) => section === 'tasks' && owner)!
+    expect(model.requests[0].earlier).toContainEqual(
+      expect.objectContaining({ section: 'tasks', text: task.text.en, owner: task.owner, sources: task.sources })
+    )
+  })
+
+  it('still checks every point, also one that it repeats', async () => {
+    const sample = workshopMeeting('en')
+    const model = standInModel(sample, ({ kind }) =>
+      kind === 'part' ? [{ section: 'decisions', text: 'They order 977 chairs', sources: [3] }] : [{ section: 'end' }]
+    )
+    const before = (await write(sample, standInModel(sample))).minutes!
+    const points = [
+      { id: 'decisions-1', text: ['They order 977 chairs'], sources: before.sections[0].points[0].sources }
+    ]
+    const { minutes } = await write(sample, model, {
+      options: changed,
+      before: { ...before, sections: [{ section: 'decisions', points }] }
+    })
+    expect(model.requests[0].earlier).toHaveLength(1)
+    expect(pointsOf(minutes, 'decisions')).toEqual([])
+    expect(minutes?.dropped).toHaveLength(1)
+  })
+
+  it('gives each part only its own points, once, within the limit, and the wishes to the merge as well', async () => {
+    const sample = museumMeeting('en')
+    const { before, model, result } = await again(sample, { limit: SEVERAL_PARTS })
+    const parts = model.requests.filter(({ kind }) => kind === 'part')
+    expect(parts.length).toBeGreaterThan(2)
+    for (const { earlier, sentences } of parts) {
+      const numbers = new Set(sentences.map(({ n }) => n))
+      expect(earlier.every(({ sources }) => numbers.has(sources[0]))).toBe(true)
+    }
+    expect(parts.flatMap(({ earlier }) => earlier)).toHaveLength(before.sections.flatMap(({ points }) => points).length)
+    expect(parts.every(({ system, prompt }) => countTokens(system + prompt) <= SEVERAL_PARTS)).toBe(true)
+    expect(model.requests.find(({ kind }) => kind === 'merge')?.system).toContain('Shorter')
+    expectComplete(sample, result, 'en')
+  })
+
+  it('leaves out a point whose sentence is gone', async () => {
+    const sample = workshopMeeting('en')
+    const model = standInModel(sample)
+    const before = (await write(sample, standInModel(sample))).minutes!
+    const points = [{ id: 'decisions-1', text: ['Old'], sources: [{ segmentId: 'gone', revision: 1 }] }]
+    await write(sample, model, {
+      options: changed,
+      before: { ...before, sections: [{ section: 'decisions', points }] }
+    })
+    expect(model.requests[0].prompt).not.toContain('<earlier>')
+  })
+})
+
 describe('merging', () => {
   const sample: SampleMeeting = {
     planted: [],

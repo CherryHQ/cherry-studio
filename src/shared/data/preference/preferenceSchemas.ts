@@ -570,6 +570,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.minutes.model_id': string | null
     // target-key-definitions/complex/complex
+    'feature.interpretation.minutes.options': PreferenceTypes.InterpretationMinutesOptions
+    // target-key-definitions/complex/complex
     'feature.interpretation.transcript.keep': PreferenceTypes.InterpretationTranscriptKeeping
     // target-key-definitions/complex/complex
     'feature.local_model.chat_settings': PreferenceTypes.LocalChatModelSettings
@@ -1160,6 +1162,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.minutes.auto': false,
     'feature.interpretation.minutes.confirmed_receivers': [],
     'feature.interpretation.minutes.model_id': null,
+    'feature.interpretation.minutes.options': { template: 'general', without: [], language: null, request: '' },
     'feature.interpretation.transcript.keep': 'ask',
     'feature.local_model.chat_settings': {  },
     'feature.local_model.download_source': 'auto',
@@ -1345,7 +1348,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 426
+ * - 总配置项: 427
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

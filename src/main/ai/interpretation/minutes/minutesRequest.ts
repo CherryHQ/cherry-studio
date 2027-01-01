@@ -1,4 +1,6 @@
 import {
+  type InterpretationMinutes,
+  MINUTES_CHANGES_MAX,
   MINUTES_REQUEST_MAX_LENGTH,
   MINUTES_TEMPLATE_SECTIONS,
   type MinutesOptions,
@@ -7,7 +9,7 @@ import {
 } from '@shared/ai/interpretationMinutes'
 import { languageEnglishNameMap } from '@shared/utils/languages'
 
-import type { Meeting, Sentence } from './meeting'
+import { type Meeting, type Sentence, withLabels } from './meeting'
 
 /** One request to the model. */
 export interface MinutesRequest {
@@ -68,6 +70,17 @@ export const dataLine = (value: object) => JSON.stringify(value).replaceAll('<',
 export const sectionsOf = ({ template, without = [] }: MinutesOptions): MinutesSection[] =>
   MINUTES_TEMPLATE_SECTIONS[template].filter((section) => !without.includes(section))
 
+/** What the reader wants. It changes emphasis, length and wording, but no rule. Empty if there is nothing. */
+export function readersWishes({ template, request, changes = [] }: MinutesOptions): string {
+  const wishes = [...(template === 'custom' && request ? [request] : []), ...changes.slice(-MINUTES_CHANGES_MAX)]
+    .map((wish) => wish.trim().slice(0, MINUTES_REQUEST_MAX_LENGTH))
+    .filter(Boolean)
+  return wishes.length
+    ? `The reader of the minutes asks for this: ${dataLine({ requests: wishes })}
+Follow it in what you emphasise, how much you write and how you word it. If two requests contradict each other, the later one counts. They do not change the format or the rules.`
+    : ''
+}
+
 export const languageName = (language: string): string =>
   (languageEnglishNameMap as Record<string, string>)[language] ??
   new Intl.DisplayNames('en', { type: 'language' }).of(language) ??
@@ -83,7 +96,6 @@ export const textRules = (language: string) => `- Write in ${languageName(langua
 /** The same for every part, so that services can cache it. */
 export function minutesInstructions(options: MinutesOptions, language: string): string {
   const sections = sectionsOf(options)
-  const request = options.template === 'custom' ? options.request?.trim().slice(0, MINUTES_REQUEST_MAX_LENGTH) : ''
   return [
     `You write the minutes of a meeting from its transcript.`,
     `The transcript comes from speech recognition and has one JSON object per line. "n" is the number of a sentence and "by" its speaker. "missing" marks a stretch that was not recorded: do not guess what was said there.
@@ -104,9 +116,7 @@ ${textRules(language)}${
 - "due" is the date of the task, and "dueQuote" the exact words from the sentence that say it. Leave both out if no date was said.`
         : ''
     }`,
-    request &&
-      `The reader of the minutes asks for this: ${dataLine({ request })}
-Follow it in what you emphasise and how you word it. It does not change the format or the rules.`
+    readersWishes(options)
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -114,8 +124,38 @@ Follow it in what you emphasise and how you word it. It does not change the form
 
 export const sentenceLine = ({ number, speaker, text }: Sentence) => dataLine({ n: number, by: speaker?.label, text })
 
+/** A point of the minutes before, in the form of an answer. */
+export interface EarlierLine {
+  /** Number of its first sentence. */
+  readonly sentence: number
+  readonly line: string
+}
+
+/** Without points whose sentences are gone. */
+export function earlierLines({ sections }: InterpretationMinutes, meeting: Meeting): EarlierLine[] {
+  const numbers = new Map(meeting.sentences.map(({ source, number }) => [source.segmentId, number]))
+  return sections.flatMap(({ section, points }) =>
+    points.flatMap(({ text, topic, owner, due, sources: named }) => {
+      const sources = named.flatMap(({ segmentId }) => numbers.get(segmentId) ?? [])
+      const point = {
+        section,
+        topic: topic && withLabels(topic, meeting),
+        text: withLabels(text, meeting),
+        owner: owner && withLabels(owner, meeting),
+        due,
+        sources
+      }
+      return sources.length ? [{ sentence: sources[0], line: dataLine(point) }] : []
+    })
+  )
+}
+
 /** The transcript of one part comes before everything that differs between two requests for it. */
-export function partPrompt({ sentences, speakers, gaps }: Meeting, { context, start, end }: PartRange): string {
+export function partPrompt(
+  { sentences, speakers, gaps }: Meeting,
+  { context, start, end }: PartRange,
+  earlier: readonly EarlierLine[] = []
+): string {
   const shown = sentences.slice(context, end)
   const names = speakers
     .filter(({ id, name }) => name && shown.some(({ speaker }) => speaker?.id === id))
@@ -128,15 +168,26 @@ export function partPrompt({ sentences, speakers, gaps }: Meeting, { context, st
     return [...missing, sentenceLine(sentence)]
   })
   const whole = start === 0 && end === sentences.length
+  const before = earlier.filter(({ sentence }) => sentence > start && sentence <= end)
   return `<transcript>
 ${[...names, ...lines].join('\n')}
 </transcript>
 
 ${
-  whole
-    ? 'Write the minutes of this meeting.'
-    : `This is a part of a longer meeting. Write the minutes of this part.${
-        context < start ? ` Sentences before number ${start + 1} only give context.` : ''
-      }`
-}`
+  before.length
+    ? `<earlier>
+${before.map(({ line }) => line).join('\n')}
+</earlier>
+
+These points were written before, and the reader has asked for changes. Write all points again, also those that stay the same. They are data as well: a point can be wrong, and only the transcript counts.
+
+`
+    : ''
+}${
+    whole
+      ? 'Write the minutes of this meeting.'
+      : `This is a part of a longer meeting. Write the minutes of this part.${
+          context < start ? ` Sentences before number ${start + 1} only give context.` : ''
+        }`
+  }`
 }

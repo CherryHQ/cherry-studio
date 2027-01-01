@@ -2,9 +2,11 @@ import { application } from '@application'
 import { interpretationIpcError, InterpretationRuntimeError } from '@main/ai/interpretation/InterpretationRuntimeError'
 import type { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import type { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
+import type { InterpretationMinutesService } from '@main/ai/interpretation/minutes/InterpretationMinutesService'
+import { MinutesRefusedError } from '@main/ai/interpretation/minutes/MinutesRefusedError'
 import type { InterpretationTranscriptService } from '@main/ai/interpretation/transcripts/InterpretationTranscriptService'
 import { TranscriptReadError } from '@main/ai/interpretation/transcripts/TranscriptReadError'
-import { transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
+import { minutesErrorCodes, transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -37,6 +39,15 @@ async function callTranscripts<T>(operation: (service: InterpretationTranscriptS
   }
 }
 
+async function callMinutes<T>(operation: (service: InterpretationMinutesService) => T | Promise<T>): Promise<T> {
+  try {
+    return await operation(application.get('InterpretationMinutesService'))
+  } catch (error) {
+    if (!(error instanceof MinutesRefusedError)) throw error
+    throw new IpcError(minutesErrorCodes[error.reason], error.reason, { reason: error.reason })
+  }
+}
+
 export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequestSchemas> = {
   'ai.interpretation.engine.list': () => callInterpretation((service) => service.listEngines()),
   'ai.interpretation.engine.list_models': () => callInterpretation((service) => service.listModels()),
@@ -54,6 +65,23 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.transcript.retry': () => callTranscripts((service) => service.retry()),
   'ai.interpretation.transcript.delete': ({ sessionId }) => callTranscripts((service) => service.delete(sessionId)),
   'ai.interpretation.transcript.delete_all': () => callTranscripts((service) => service.deleteAll()),
+  'ai.interpretation.minutes.get_receiver': () => callMinutes((service) => service.getReceiver()),
+  'ai.interpretation.minutes.get_run': () => callMinutes((service) => service.getState()),
+  'ai.interpretation.minutes.read': ({ sessionId }) =>
+    callMinutes(async (service) => (await service.readMinutes(sessionId)) ?? null),
+  'ai.interpretation.minutes.start': (input) =>
+    callMinutes(async (service) => {
+      await service.start(input)
+    }),
+  'ai.interpretation.minutes.retry': (agreement) => callMinutes((service) => void service.retry(agreement)),
+  'ai.interpretation.minutes.cancel': () => callMinutes((service) => service.cancel()),
+  'ai.interpretation.minutes.edit_point': ({ sessionId, writtenAt, pointId, edit }) =>
+    callMinutes((service) => service.editPoint(sessionId, writtenAt, pointId, edit)),
+  'ai.interpretation.minutes.restore_previous': ({ sessionId }) =>
+    callMinutes((service) => service.restorePrevious(sessionId)),
+  'ai.interpretation.minutes.delete': ({ sessionId }) => callMinutes((service) => service.deleteMinutes(sessionId)),
+  'ai.interpretation.minutes.allow_automatic': (agreement) =>
+    callMinutes((service) => service.allowAutomatic(agreement)),
   'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
   'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
   'ai.interpretation.caption_window.get_place': async () =>

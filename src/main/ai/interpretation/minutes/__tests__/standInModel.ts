@@ -24,6 +24,8 @@ export interface ReadRequest {
   readonly sentences: readonly { readonly n: number; readonly by?: string; readonly text: string }[]
   readonly names: readonly { readonly speaker: string; readonly name: string }[]
   readonly points: readonly ReadPoint[]
+  /** Points of the minutes before. */
+  readonly earlier: readonly { readonly text: string; readonly sources: readonly number[] }[]
   readonly failed: readonly { readonly fix: number; readonly problem: string; readonly answer: unknown }[]
 }
 
@@ -41,6 +43,7 @@ export function readRequest({ system, prompt }: MinutesRequest): ReadRequest {
     sentences: transcript.filter((line) => 'n' in line) as unknown as ReadRequest['sentences'],
     names: transcript.filter((line) => 'speaker' in line) as unknown as ReadRequest['names'],
     points: between(prompt, 'points') as unknown as ReadRequest['points'],
+    earlier: between(prompt, 'earlier') as unknown as ReadRequest['earlier'],
     failed: failed as unknown as ReadRequest['failed']
   }
 }
