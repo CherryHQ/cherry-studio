@@ -216,6 +216,17 @@ function presetCapabilityValue(
   return preset?.capabilities.find((capability) => capability.feature === feature)?.[field]
 }
 
+/** An empty capability map is not an override either: drop the key so the preset keeps showing through. */
+function withCapabilities(
+  override: FileProcessorOverride,
+  capabilities: FileProcessorCapabilityOverrides
+): FileProcessorOverride {
+  const next = { ...override }
+  if (Object.keys(capabilities).length) next.capabilities = capabilities
+  else delete next.capabilities
+  return next
+}
+
 /** An empty capability entry is not an override: drop it so the preset keeps showing through. */
 function withCapability(
   capabilities: FileProcessorCapabilityOverrides | undefined,
@@ -630,7 +641,7 @@ export class PreferenceService extends BaseService {
     } else if (edit.type === 'clearCapabilityField') {
       const capability = { ...override.capabilities?.[edit.feature] }
       delete capability[edit.field]
-      next = { ...override, capabilities: withCapability(override.capabilities, edit.feature, capability) }
+      next = withCapabilities(override, withCapability(override.capabilities, edit.feature, capability))
     } else {
       const capability: Record<string, unknown> = { ...override.capabilities?.[edit.feature] }
       // A value the preset already provides is not an override: storing it would pin the user to
@@ -640,10 +651,7 @@ export class PreferenceService extends BaseService {
       } else {
         capability[edit.field] = edit.value
       }
-      next = {
-        ...override,
-        capabilities: withCapability(override.capabilities, edit.feature, capability as FileProcessorCapabilityOverride)
-      }
+      next = withCapabilities(override, withCapability(override.capabilities, edit.feature, capability))
     }
     const merged = { ...current }
     // An override that carries nothing is not an override either.
