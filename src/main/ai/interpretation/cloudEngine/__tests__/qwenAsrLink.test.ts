@@ -243,7 +243,7 @@ describe('the link to Qwen Audio ASR', () => {
     const link = await open()
     link.send(new Float32Array(1_600))
     link.finish()
-    await until(() => service.latest.finishing)
+    await until(() => service.latest.finishing && answeredMs.length === 1)
     expect(ends).toEqual([])
     service.latest.hears(1, '好。', [['好。', 0, 90]], { language: 'zh' })
     service.latest.finish()
