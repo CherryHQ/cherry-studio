@@ -13,7 +13,7 @@ const logger = loggerService.withContext('Topics')
 
 /** What the topic selection cluster needs from the list it sits above. */
 export interface TopicSelectionDeps {
-  activeTopicIdRef: { current: string | null }
+  activeTopicIdRef: { current: string }
   clearActiveTopic: () => void
   deleteTopicsByIds: (ids: string[]) => Promise<{ deletedIds: string[] }>
   refreshTopics: () => Promise<unknown>
@@ -67,7 +67,7 @@ export function useTopicSelection(deps: TopicSelectionDeps) {
     setIsBulkArchivingTopics(true)
     const topicIds = topicsToArchive.map((topic) => topic.id)
     const topicIdSet = new Set(topicIds)
-    const activeTopicId = deps.activeTopicIdRef.current ?? null
+    const activeTopicId = deps.activeTopicIdRef.current
     const replacement = topicIdSet.has(activeTopicId)
       ? findLatestActive(deps.topicsRef.current.filter((topic) => !topicIdSet.has(topic.id)))
       : undefined
