@@ -748,13 +748,16 @@ describe('CaptionWindow', () => {
         expect(screen.queryByText(/Example Cloud|No audio/)).not.toBeInTheDocument()
       })
 
-      it.each(['key_required', 'key_invalid', 'provider_unsupported'])('leads to the settings of its provider for %s', async (reason) => {
-        await open(snapshot('failed', { state: { reason, engine: CLOUD } }))
-        await userEvent.click(screen.getByRole('button', { name: 'Open provider settings' }))
-        expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
-          { path: '/settings/provider?id=example' }
-        ])
-      })
+      it.each(['key_required', 'key_invalid', 'provider_unsupported'])(
+        'leads to the settings of its provider for %s',
+        async (reason) => {
+          await open(snapshot('failed', { state: { reason, engine: CLOUD } }))
+          await userEvent.click(screen.getByRole('button', { name: 'Open provider settings' }))
+          expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
+            { path: '/settings/provider?id=example' }
+          ])
+        }
+      )
 
       it.each([
         ['another reason', { reason: 'connection_lost', engine: CLOUD }],
