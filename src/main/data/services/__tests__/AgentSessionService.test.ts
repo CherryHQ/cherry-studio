@@ -730,7 +730,8 @@ describe('AgentSessionService', () => {
           name: 'Handoff: Goals',
           workspaceId: 'named-keeper-workspace',
           orderKey: 'a2',
-          updatedAt: 500
+          // Newer than the unnamed placeholder on purpose: reuse must skip it by name, not by age.
+          updatedAt: 700
         },
         {
           id: 'unnamed-placeholder',
@@ -745,8 +746,11 @@ describe('AgentSessionService', () => {
         agentId: 'agent-session-test',
         workspace: { type: 'system' }
       })
+      // The named session is the newest message-less row, so reuse only lands on the unnamed one
+      // when the name exclusion is actually applied.
+      expect(result.session).toMatchObject({ id: 'unnamed-placeholder', name: '' })
       expect(result.deletedDuplicateSessionIds).not.toContain('named-keeper')
-      expect(agentSessionService.getById('named-keeper')).toMatchObject({ id: 'named-keeper' })
+      expect(agentSessionService.getById('named-keeper')).toMatchObject({ id: 'named-keeper', name: 'Handoff: Goals' })
     })
 
     it('creates at most one reusable placeholder for repeated exact targets', async () => {
