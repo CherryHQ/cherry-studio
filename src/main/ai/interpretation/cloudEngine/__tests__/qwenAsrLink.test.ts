@@ -178,6 +178,44 @@ describe('the link to Qwen Audio ASR', () => {
     ])
   })
 
+  it('adds the mark that follows a word that was already fixed', async () => {
+    await open()
+    service.latest.hears(1, 'See you', [
+      ['See', 0, 200, true],
+      ['you', 200, 400, true]
+    ])
+    service.latest.hears(1, 'See you, then', [
+      ['See', 0, 200, true],
+      ['you,', 200, 410, true],
+      ['then', 410, 700]
+    ])
+    service.latest.hears(
+      1,
+      'See you; then.',
+      [
+        ['See', 0, 200],
+        ['you;', 200, 410],
+        ['then.', 410, 720]
+      ],
+      { language: 'en' }
+    )
+    await until(() => heard.length === 3)
+    expect(heard.map(({ original }) => original)).toEqual(['See you', 'See you, then', 'See you, then.'])
+  })
+
+  it('ends a sentence that the service left without an end, before the next one begins', async () => {
+    await open()
+    service.latest.hears(1, '等', [['等', 0, 300]])
+    service.latest.hears(2, '好', [['好', 900, 1_100]])
+    service.latest.hears(1, '等等。', [['等等。', 0, 500]], { language: 'zh' })
+    await until(() => heard.length === 3)
+    expect(heard.map(({ id, original, originalState, endMs }) => [id, original, originalState, endMs])).toEqual([
+      ['1', '等', 'open', undefined],
+      ['1', '等', 'complete', 300],
+      ['2', '好', 'open', undefined]
+    ])
+  })
+
   it('treats a word as open when one before it is', async () => {
     await open()
     service.latest.hears(1, 'see you then', [
