@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { toast } from '@renderer/services/toast'
 import { captureScrollableIframeAsBlob, captureScrollableIframeAsDataUrl } from '@renderer/utils/image'
 
 import HtmlArtifactsPopup from '../HtmlArtifactsPopup'
@@ -25,11 +26,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
 
 vi.mock('@renderer/components/LazyCodeEditor', () => ({
   LazyCodeEditor: mocks.CodeEditor
-}))
-
-vi.mock('@renderer/utils/image', () => ({
-  captureScrollableIframeAsDataUrl: vi.fn().mockResolvedValue(undefined),
-  captureScrollableIframeAsBlob: vi.fn().mockResolvedValue(undefined)
 }))
 
 vi.mock('@renderer/components/CodeViewer', () => ({
@@ -94,13 +90,20 @@ describe('HtmlArtifactsPopup', () => {
         await screen.findByRole('menuitem', { name: new RegExp(`html_artifacts\\.capture\\.${destination}`) })
       )
       if (destination === 'to_file') {
-        expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), {
-          restrictToLocalResources: true
-        })
+        expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            restrictToLocalResources: true
+          })
+        )
       } else {
-        expect(captureScrollableIframeAsBlob).toHaveBeenCalledWith(expect.anything(), expect.any(Function), {
-          restrictToLocalResources: true
-        })
+        expect(captureScrollableIframeAsBlob).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.any(Function),
+          expect.objectContaining({
+            restrictToLocalResources: true
+          })
+        )
       }
     }
   )
@@ -145,6 +148,7 @@ describe('HtmlArtifactsPopup', () => {
     await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_file/ }))
 
     expect(saveImage).toHaveBeenCalledExactlyOnceWith('html-artifact', png)
+    expect(toast.error).not.toHaveBeenCalled()
     expect(screen.queryByRole('menuitem', { name: /html_artifacts\.capture\.to_file/ })).not.toBeInTheDocument()
   })
 
@@ -152,7 +156,8 @@ describe('HtmlArtifactsPopup', () => {
     const user = userEvent.setup()
     const png = new Blob(['image'], { type: 'image/png' })
     vi.mocked(captureScrollableIframeAsBlob).mockImplementation(async (ref, callback) => {
-      if (ref.current) callback(png)
+      if (ref.current) await callback(png)
+      return Boolean(ref.current)
     })
     vi.stubGlobal(
       'ClipboardItem',
@@ -167,6 +172,105 @@ describe('HtmlArtifactsPopup', () => {
     await user.keyboard('{ArrowDown}')
     await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_clipboard/ }))
     expect(write).toHaveBeenCalledExactlyOnceWith([{ data: { 'image/png': png } }])
+    expect(toast.success).toHaveBeenCalledWith('message.copy.success')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('shows failure feedback instead of silently skipping saveImage when file capture returns empty', async () => {
+    const saveImage = vi.fn()
+    vi.stubGlobal('api', { file: { saveImage } })
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce(undefined)
+    const user = userEvent.setup()
+    render(<HtmlArtifactsPopup open editable={false} title="HTML Artifacts" html="<h1>Hello</h1>" onClose={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+    await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_file/ }))
+
+    expect(saveImage).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('html_artifacts.capture.failed')
+  })
+
+  it('reports unsupported embedded content when restricted file capture rejects a nested iframe', async () => {
+    const saveImage = vi.fn()
+    vi.stubGlobal('api', { file: { saveImage } })
+    vi.mocked(captureScrollableIframeAsDataUrl).mockImplementationOnce(async (_ref, options) => {
+      options?.onRestrictedRejection?.('nested-frame-or-shadow-root')
+      return undefined
+    })
+    const user = userEvent.setup()
+    render(
+      <HtmlArtifactsPopup
+        open
+        editable={false}
+        title="HTML Artifacts"
+        html={'<div><p>Report</p><iframe srcdoc="card"></iframe></div>'}
+        onClose={vi.fn()}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+    await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_file/ }))
+
+    expect(saveImage).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('html_artifacts.capture.unsupported_embedded_content')
+  })
+
+  it('shows failure feedback when file capture throws', async () => {
+    const saveImage = vi.fn()
+    vi.stubGlobal('api', { file: { saveImage } })
+    vi.mocked(captureScrollableIframeAsDataUrl).mockRejectedValueOnce(new Error('boom'))
+    const user = userEvent.setup()
+    render(<HtmlArtifactsPopup open editable={false} title="HTML Artifacts" html="<h1>Hello</h1>" onClose={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+    await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_file/ }))
+
+    expect(saveImage).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('html_artifacts.capture.failed')
+  })
+
+  it('shows failure feedback when clipboard capture yields no callback, null blob, restricted rejection, or write error', async () => {
+    const user = userEvent.setup()
+    vi.mocked(captureScrollableIframeAsBlob).mockResolvedValueOnce(false)
+    render(<HtmlArtifactsPopup open editable={false} title="HTML Artifacts" html="<p>Test</p>" onClose={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+    await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_clipboard/ }))
+    expect(toast.error).toHaveBeenCalledWith('html_artifacts.capture.failed')
+    expect(toast.success).not.toHaveBeenCalled()
+
+    vi.clearAllMocks()
+    vi.mocked(captureScrollableIframeAsBlob).mockImplementationOnce(async (_ref, _callback, options) => {
+      options?.onRestrictedRejection?.('nested-frame-or-shadow-root')
+      return false
+    })
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+    await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_clipboard/ }))
+    expect(toast.error).toHaveBeenCalledWith('html_artifacts.capture.unsupported_embedded_content')
+    expect(toast.success).not.toHaveBeenCalled()
+
+    vi.clearAllMocks()
+    vi.mocked(captureScrollableIframeAsBlob).mockImplementationOnce(async (_ref, callback) => {
+      await callback(null)
+      return false
+    })
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+    await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_clipboard/ }))
+    expect(toast.error).toHaveBeenCalledWith('html_artifacts.capture.failed')
+    expect(toast.success).not.toHaveBeenCalled()
+
+    vi.clearAllMocks()
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        constructor(readonly data: Record<string, Blob>) {}
+      }
+    )
+    vi.spyOn(navigator.clipboard, 'write').mockRejectedValueOnce(new Error('clipboard denied'))
+    vi.mocked(captureScrollableIframeAsBlob).mockImplementationOnce(async (_ref, callback) => {
+      await callback(new Blob(['image'], { type: 'image/png' }))
+      return true
+    })
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+    await user.click(await screen.findByRole('menuitem', { name: /html_artifacts\.capture\.to_clipboard/ }))
+    expect(toast.error).toHaveBeenCalledWith('html_artifacts.capture.failed')
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('renders a script-less frame and keeps capture available for an inert fragment', () => {

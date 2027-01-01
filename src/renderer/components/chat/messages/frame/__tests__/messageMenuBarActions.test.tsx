@@ -880,7 +880,7 @@ describe('messageMenuBarActions', () => {
     const captureScrollableAsBlobMock = vi.mocked(exportService.captureScrollableAsBlob)
     captureScrollableAsBlobMock.mockImplementation(async (ref, callback) => {
       expect(ref.current).toBe(currentElement)
-      callback(imageBlob)
+      await callback(imageBlob)
     })
 
     const context = createActionContext({
@@ -990,6 +990,57 @@ describe('messageMenuBarActions', () => {
 
     expect(saveImage).toHaveBeenCalledWith('__bold__ start_ a_b_', 'data:image/png;base64,AAAA')
     expect(releaseLease).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces deduplicated capture warnings after save-as-image and copy-as-image succeed', async () => {
+    const saveImage = vi.fn(async () => true)
+    const copyImage = vi.fn(async () => undefined)
+    const notifySuccess = vi.fn()
+    const notifyWarning = vi.fn()
+    vi.mocked(getMessageTitle).mockResolvedValue('Report')
+    vi.mocked(exportService.captureScrollableAsDataUrl).mockImplementationOnce(async (_ref, _backdrop, options) => {
+      options?.onWarnings?.(['partial-warning', 'partial-warning'])
+      return 'data:image/png;base64,AAAA'
+    })
+
+    const exportContext = createActionContext({
+      actions: { saveImage, notifySuccess, notifyWarning },
+      menuConfig: {
+        ...defaultMessageMenuConfig,
+        exportMenuOptions: { ...defaultMessageMenuConfig.exportMenuOptions, image: true }
+      }
+    })
+    await expect(executeMessageMenuBarAction('export.image', exportContext)).resolves.toBe(true)
+    expect(saveImage).toHaveBeenCalledWith('Report', 'data:image/png;base64,AAAA')
+    expect(notifySuccess).toHaveBeenCalledWith('chat.topics.export.image_saved')
+    expect(notifyWarning).toHaveBeenCalledExactlyOnceWith('partial-warning')
+
+    notifyWarning.mockClear()
+    vi.mocked(exportService.captureScrollableAsDataUrl).mockImplementationOnce(async (_ref, _backdrop, options) => {
+      options?.onWarnings?.(['partial-warning'])
+      return 'data:image/png;base64,AAAA'
+    })
+    saveImage.mockResolvedValueOnce(false)
+    await expect(executeMessageMenuBarAction('export.image', exportContext)).resolves.toBe(true)
+    expect(notifyWarning).not.toHaveBeenCalled()
+
+    const imageBlob = new Blob(['image'], { type: 'image/png' })
+    vi.mocked(exportService.captureScrollableAsBlob).mockImplementationOnce(
+      async (_ref, callback, _backdrop, options) => {
+        options?.onWarnings?.(['partial-warning', 'partial-warning'])
+        await callback(imageBlob)
+      }
+    )
+    const copyContext = createActionContext({
+      actions: { copyImage, notifyWarning },
+      menuConfig: {
+        ...defaultMessageMenuConfig,
+        exportMenuOptions: { ...defaultMessageMenuConfig.exportMenuOptions, image: true }
+      }
+    })
+    await expect(executeMessageMenuBarAction('export.copy-image', copyContext)).resolves.toBe(true)
+    expect(copyImage).toHaveBeenCalledWith(imageBlob)
+    expect(notifyWarning).toHaveBeenCalledExactlyOnceWith('partial-warning')
   })
 
   it('copies user composer tokens through rich clipboard when available', async () => {

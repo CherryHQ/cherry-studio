@@ -23,13 +23,21 @@ export const IMAGE_CAPTURE_ATTRIBUTE = 'data-image-capturing'
 export class ImageCaptureEvent extends Event {
   static readonly type = 'prepare-image-capture'
   readonly preparations: Promise<() => void | Promise<void>>[] = []
+  readonly warnings: string[] = []
 
   constructor() {
     super(ImageCaptureEvent.type)
   }
 }
 
-async function prepareCaptureContents(root: HTMLElement): Promise<() => Promise<void>> {
+export interface CaptureScrollableOptions {
+  onWarnings?: (warnings: string[]) => void
+}
+
+async function prepareCaptureContents(root: HTMLElement): Promise<{
+  restore: () => Promise<void>
+  warnings: string[]
+}> {
   const event = new ImageCaptureEvent()
   for (const element of [root, ...root.querySelectorAll('[data-image-capture-content]')]) {
     element.dispatchEvent(event)
@@ -45,7 +53,10 @@ async function prepareCaptureContents(root: HTMLElement): Promise<() => Promise<
     await restore()
     throw failed.reason
   }
-  return restore
+  return {
+    restore,
+    warnings: [...new Set(event.warnings.filter(Boolean))]
+  }
 }
 
 /** Marks live interactive (webview) HTML artifact subtrees, which cannot be rasterized; both export paths omit them. */
@@ -315,18 +326,22 @@ export async function prepareEntityImageBytes(file: File, area?: ImageCropArea):
  * @param elRef 元素的引用
  * @returns Promise<string | undefined> 图像数据 URL，如果失败则返回 undefined
  */
-export async function captureElement(elRef: React.RefObject<HTMLElement>) {
+export async function captureElement(elRef: React.RefObject<HTMLElement>, options?: CaptureScrollableOptions) {
   if (elRef.current) {
     let restoreContents: (() => Promise<void>) | undefined
     try {
       const htmlToImage = await loadHtmlToImage()
-      restoreContents = await prepareCaptureContents(elRef.current)
+      const prepared = await prepareCaptureContents(elRef.current)
+      restoreContents = prepared.restore
       const canvas = await htmlToImage.toCanvas(elRef.current, {
         filter: (node: Node) =>
           !(node instanceof HTMLElement) ||
           (!node.hasAttribute(HTML_ARTIFACT_ATTRIBUTE) && window.getComputedStyle(node).display !== 'none')
       })
       const imageData = canvas.toDataURL('image/png')
+      if (prepared.warnings.length > 0) {
+        options?.onWarnings?.(prepared.warnings)
+      }
       return imageData
     } catch (error) {
       logger.error('Error capturing element:', error as Error)
@@ -344,7 +359,11 @@ export async function captureElement(elRef: React.RefObject<HTMLElement>) {
  * @param el 目标元素
  * @returns Promise<HTMLCanvasElement | undefined> 捕获的画布对象，如果失败则返回 undefined
  */
-async function captureScrollableElement(el: HTMLElement | null, backdropVariable = '--background') {
+async function captureScrollableElement(
+  el: HTMLElement | null,
+  backdropVariable = '--background',
+  options?: CaptureScrollableOptions
+) {
   if (el) {
     const htmlToImage = await loadHtmlToImage()
     let restoreLocalImageSources: (() => void) | undefined
@@ -357,7 +376,8 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
       // attribute (e.g. unclipped table viewports) can change the scroll size,
       // and html-to-image freezes computed styles at clone time.
       el.setAttribute(IMAGE_CAPTURE_ATTRIBUTE, '')
-      restoreContents = await prepareCaptureContents(el)
+      const prepared = await prepareCaptureContents(el)
+      restoreContents = prepared.restore
 
       // Wait for webfonts before cloning. The clone pins every element's
       // computed width/height, so text re-laid-out with fallback font metrics
@@ -427,7 +447,11 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
       const warmupCanvas = await htmlToImage.toCanvas(el, captureOptions)
       warmupCanvas.width = 0
       warmupCanvas.height = 0
-      return await htmlToImage.toCanvas(el, captureOptions)
+      const canvas = await htmlToImage.toCanvas(el, captureOptions)
+      if (prepared.warnings.length > 0) {
+        options?.onWarnings?.(prepared.warnings)
+      }
+      return canvas
     } catch (error) {
       logger.error('Error capturing scrollable element:', error as Error)
       throw error
@@ -446,8 +470,11 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
   return Promise.resolve(undefined)
 }
 
-export const captureScrollable = (elRef: React.RefObject<HTMLElement | null>, backdropVariable?: string) =>
-  captureScrollableElement(elRef.current, backdropVariable)
+export const captureScrollable = (
+  elRef: React.RefObject<HTMLElement | null>,
+  backdropVariable?: string,
+  options?: CaptureScrollableOptions
+) => captureScrollableElement(elRef.current, backdropVariable, options)
 
 let fontEmbedCSSCache: string | undefined
 
@@ -557,13 +584,14 @@ async function buildFontEmbedCSS(): Promise<string> {
  */
 export const captureScrollableImage = async (
   elRef: React.RefObject<HTMLElement | null>,
-  backdropVariable?: string
+  backdropVariable?: string,
+  options?: CaptureScrollableOptions
 ): Promise<string | undefined> => {
   const el = elRef.current
   if (!el) return undefined
 
   await waitForCaptureAssets(el)
-  const canvas = await captureScrollableElement(el, backdropVariable)
+  const canvas = await captureScrollableElement(el, backdropVariable, options)
   return canvas?.toDataURL('image/png')
 }
 
@@ -574,9 +602,10 @@ export const captureScrollableImage = async (
  */
 export const captureScrollableAsDataUrl = async (
   elRef: React.RefObject<HTMLElement | null>,
-  backdropVariable?: string
+  backdropVariable?: string,
+  options?: CaptureScrollableOptions
 ) => {
-  return captureScrollableImage(elRef, backdropVariable)
+  return captureScrollableImage(elRef, backdropVariable, options)
 }
 
 /**
@@ -606,12 +635,13 @@ export function dataUrlToBlob(dataUrl: string): Blob {
  */
 export const captureScrollableAsBlob = async (
   elRef: React.RefObject<HTMLElement | null>,
-  func: BlobCallback,
-  backdropVariable?: string
+  func: (blob: Blob | null) => void | Promise<void>,
+  backdropVariable?: string,
+  options?: CaptureScrollableOptions
 ) => {
-  const dataUrl = await captureScrollableImage(elRef, backdropVariable)
+  const dataUrl = await captureScrollableImage(elRef, backdropVariable, options)
   if (dataUrl) {
-    func(dataUrlToBlob(dataUrl))
+    await func(dataUrlToBlob(dataUrl))
   }
 }
 
@@ -683,7 +713,11 @@ export interface CaptureScrollableIframeOptions {
    * stylesheets, fonts or images from the parent renderer that the sandboxed document itself could not load.
    */
   restrictToLocalResources?: boolean
+  /** Reports why restricted capture refused a document without relaxing fail-closed behavior. */
+  onRestrictedRejection?: (reason: RestrictedCaptureRejectionReason) => void
 }
+
+export type RestrictedCaptureRejectionReason = 'nested-frame-or-shadow-root' | 'remote-pseudo-element'
 
 const LOCAL_RESOURCE_PROTOCOLS = new Set(['data:', 'blob:', 'file:'])
 
@@ -956,13 +990,26 @@ function neutralizeNonLocalSvgResources(doc: Document): () => void {
   return () => restores.reverse().forEach((restore) => restore())
 }
 
+class RestrictedCaptureError extends Error {
+  constructor(
+    readonly reason: RestrictedCaptureRejectionReason,
+    message: string
+  ) {
+    super(message)
+    this.name = 'RestrictedCaptureError'
+  }
+}
+
 /** Reject surfaces the local-only clone cannot safely traverse. Never retry these without restrictions. */
 function assertRestrictedCaptureIsSafe(doc: Document, win: Window): void {
   for (const el of doc.querySelectorAll('*')) {
     // html-to-image enters nested documents and open shadow roots, including SVG descendants
     // where its filter is bypassed. Until those trees have a policy-aware cloner, fail closed.
     if (el.localName === 'iframe' || el.shadowRoot) {
-      throw new Error('Restricted image capture does not support nested frames or shadow roots')
+      throw new RestrictedCaptureError(
+        'nested-frame-or-shadow-root',
+        'Restricted image capture does not support nested frames or shadow roots'
+      )
     }
     // The library serializes pseudo-element computed styles separately from the element.
     for (const pseudo of ['::before', '::after']) {
@@ -970,7 +1017,10 @@ function assertRestrictedCaptureIsSafe(doc: Document, win: Window): void {
       for (const property of Array.from(style)) {
         const value = style.getPropertyValue(property)
         if (value.toLowerCase().includes('url(') && neutralizeCssText(value, doc.baseURI) !== value) {
-          throw new Error('Restricted image capture cannot export remote pseudo-element resources')
+          throw new RestrictedCaptureError(
+            'remote-pseudo-element',
+            'Restricted image capture cannot export remote pseudo-element resources'
+          )
         }
       }
     }
@@ -1353,6 +1403,9 @@ export async function captureScrollableIframe(
       }
     })
   } catch (error) {
+    if (error instanceof RestrictedCaptureError) {
+      options.onRestrictedRejection?.(error.reason)
+    }
     logger.error('Error capturing iframe:', error as Error)
     return undefined
   } finally {
@@ -1379,12 +1432,17 @@ export const captureScrollableIframeAsDataUrl = async (
 
 export const captureScrollableIframeAsBlob = async (
   iframeRef: React.RefObject<HTMLIFrameElement | null>,
-  func: BlobCallback,
+  func: (blob: Blob | null) => void | Promise<void>,
   options?: CaptureScrollableIframeOptions
-) => {
-  await captureScrollableIframe(iframeRef, options).then((canvas) => {
-    canvas?.toBlob(func, 'image/png')
+): Promise<boolean> => {
+  const canvas = await captureScrollableIframe(iframeRef, options)
+  if (!canvas) return false
+
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(resolve, 'image/png')
   })
+  await func(blob)
+  return blob !== null
 }
 
 /**

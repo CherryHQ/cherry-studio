@@ -349,7 +349,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     }
     return first
   }, [groupedMessages.length, indexByKey, liveMessageIds, messageById, streamingLayers])
-  const { bindRuntime, copyImage, loadOlder, saveImage } = actions
+  const { bindRuntime, copyImage, loadOlder, notifyWarning, saveImage } = actions
   const getMessageUiState = useCallback(
     (messageId: string) => messageUi.getMessageUiState?.(messageId) ?? {},
     [messageUi]
@@ -641,14 +641,27 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
   const executeTopicImageAction = useCallback(
     async (action: TopicImageRuntimeAction, captureRef: React.RefObject<HTMLElement | null>) => {
       const { exportService } = await import('@renderer/services/ExportService')
+      const captureWarnings: string[] = []
+      const captureOptions = {
+        onWarnings: (warnings: string[]) => {
+          captureWarnings.push(...warnings)
+        }
+      }
 
       if (action === 'copy') {
-        const imageData = await exportService.captureScrollableAsDataUrl(captureRef, CHAT_CAPTURE_BACKDROP_VARIABLE)
+        const imageData = await exportService.captureScrollableAsDataUrl(
+          captureRef,
+          CHAT_CAPTURE_BACKDROP_VARIABLE,
+          captureOptions
+        )
         const blob = imageData ? dataUrlToBlob(imageData) : null
         if (!blob) {
           throw new Error('Failed to capture topic image')
         }
         await copyImage?.(blob)
+        for (const warning of new Set(captureWarnings)) {
+          notifyWarning?.(warning)
+        }
         return
       }
 
@@ -656,7 +669,11 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
         throw new Error('Topic image export is unavailable')
       }
 
-      const imageData = await exportService.captureScrollableAsDataUrl(captureRef, CHAT_CAPTURE_BACKDROP_VARIABLE)
+      const imageData = await exportService.captureScrollableAsDataUrl(
+        captureRef,
+        CHAT_CAPTURE_BACKDROP_VARIABLE,
+        captureOptions
+      )
       if (!imageData) {
         throw new Error('Failed to capture topic image')
       }
@@ -665,8 +682,11 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
       if (saved === false) {
         throw new Error('Failed to save topic image')
       }
+      for (const warning of new Set(captureWarnings)) {
+        notifyWarning?.(warning)
+      }
     },
-    [copyImage, meta.imageExportFileName, saveImage]
+    [copyImage, meta.imageExportFileName, notifyWarning, saveImage]
   )
 
   const enqueueTopicImageCaptureAction = useCallback((action: TopicImageRuntimeAction) => {

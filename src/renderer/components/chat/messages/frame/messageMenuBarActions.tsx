@@ -370,23 +370,38 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
     await withMessageCaptureLease(context, async () => {
       const { exportService } = await import('@renderer/services/ExportService')
       const messageContainerRef = getMessageCaptureRef(context)
+      const captureWarnings: string[] = []
       await exportService.captureScrollableAsBlob(
         messageContainerRef,
         async (blob) => {
           if (blob) {
             await context.actions.copyImage?.(blob)
+            for (const warning of new Set(captureWarnings)) {
+              context.actions.notifyWarning?.(warning)
+            }
           }
         },
-        CHAT_CAPTURE_BACKDROP_VARIABLE
+        CHAT_CAPTURE_BACKDROP_VARIABLE,
+        {
+          onWarnings: (warnings) => {
+            captureWarnings.push(...warnings)
+          }
+        }
       )
     })
   },
   'message.exportImage': async (context) => {
     await withMessageCaptureLease(context, async () => {
       const { exportService, getMessageTitle } = await import('@renderer/services/ExportService')
+      const captureWarnings: string[] = []
       const imageData = await exportService.captureScrollableAsDataUrl(
         getMessageCaptureRef(context),
-        CHAT_CAPTURE_BACKDROP_VARIABLE
+        CHAT_CAPTURE_BACKDROP_VARIABLE,
+        {
+          onWarnings: (warnings) => {
+            captureWarnings.push(...warnings)
+          }
+        }
       )
       const title = await getMessageTitle(context.messageForExport)
       if (!title || !imageData || !context.actions.saveImage) {
@@ -400,6 +415,9 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
       const success = await context.actions.saveImage(removeSpecialCharactersForFileName(title), imageData)
       if (success) {
         context.actions.notifySuccess?.(context.t('chat.topics.export.image_saved'))
+        for (const warning of new Set(captureWarnings)) {
+          context.actions.notifyWarning?.(warning)
+        }
       } else {
         context.actions.notifyError?.(context.t('message.error.unknown'))
       }
