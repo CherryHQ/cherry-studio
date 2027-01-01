@@ -72,6 +72,14 @@ export interface CaptionSegment {
 /** What voice detection hears. `noise` is sound without speech; `no-signal` is no sound at all. */
 export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-signal'
 
+/** A tenth of a second in a test of the microphone. */
+export interface InterpretationMicrophoneTestSound {
+  /** From 0 to 1, before gain. */
+  readonly level: number
+  /** Absent without a speech detector. */
+  readonly listening?: InterpretationListeningState
+}
+
 /** One thing that a session can listen to. `system` is what the computer plays. */
 export type InterpretationSoundSource = 'microphone' | 'system'
 
