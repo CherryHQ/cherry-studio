@@ -52,6 +52,7 @@ describe('the own voice', () => {
   let windows: ReturnType<typeof installWindows>
   let dictation: boolean
   let speaking: boolean
+  let room: number
   let captureId: string
   let sessionId: string
   let startFrame: number
@@ -69,6 +70,7 @@ describe('the own voice', () => {
     windows = installWindows()
     dictation = speaking = false
     startFrame = 0
+    room = ROOM
     events = []
     installRuntime({
       InterpretationSessionService: () => sessions,
@@ -121,7 +123,7 @@ describe('the own voice', () => {
   }
 
   const deliver = () => {
-    const samples = new Float32Array(CAPTURE_CHUNK_FRAMES).fill(ROOM)
+    const samples = new Float32Array(CAPTURE_CHUNK_FRAMES).fill(room)
     microphone.write(CAPTION_WINDOW, { captureId, startFrame, samples })
     startFrame += CAPTURE_CHUNK_FRAMES
   }
@@ -266,6 +268,21 @@ describe('the own voice', () => {
     await say('one')
     setPreference('feature.interpretation.spoken.headphones', [])
     expect(playing()).toBeNull()
+  })
+
+  it('does not raise the hum of a quiet room after a reading', async () => {
+    setPreference('feature.interpretation.microphone.auto_gain', true)
+    room = 0.001
+    await start()
+    await listen(3_000)
+    // Begins and ends in the middle of a chunk.
+    await vi.advanceTimersByTimeAsync(50)
+    await say('one')
+    await listen(2_000)
+    await finishReading()
+    await listen(3_000)
+    const [chunk] = engine.run.write.mock.lastCall!
+    expect(Math.max(...chunk.samples)).toBeLessThan(0.002)
   })
 
   it('does not make the window say that the microphone is dead', async () => {
