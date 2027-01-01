@@ -11,8 +11,10 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { manageKnowledge } from '@main/ai/tools/knowledgeLookup'
 import type { JobContext, JobHandler, JobSettledEvent } from '@main/core/job/types'
+import type { KnowledgeItemOf } from '@shared/data/types/knowledge'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { KeyedMutex } from '@shared/utils/async'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { FileProcessingWaitManager } from '../../ingestion/FileProcessingWaitManager'
 import { KnowledgeIngestionService, KnowledgeReindexPendingError } from '../../ingestion/KnowledgeIngestionService'
@@ -510,7 +512,10 @@ describe('reindex vector reuse on a real index store', () => {
       serviceRegistry.ingestion = ingestion
 
       const [projectRow] = knowledgeItemService.getRootItemsByBaseId(BASE_ID)
-      const nested = knowledgeItemService.getSubtreeItems(BASE_ID, [projectRow.id]).find((i) => i.type === 'directory')!
+      const nested = knowledgeItemService
+        .getSubtreeItems(BASE_ID, [projectRow.id])
+        .filter((i): i is KnowledgeItemOf<'directory'> => i.type === 'directory')
+        .find((i) => i.id !== projectRow.id)!
       expect(nested).toBeDefined()
       // A scan-created subfolder belongs under its parent's namespace, not under a name of
       // its own picked at reindex time — the namespace must be recorded on the row at creation.
@@ -527,12 +532,11 @@ describe('reindex vector reuse on a real index store', () => {
 
       // 3. Approve a synthesis through the real kb_manage surface, citing the ids the reindex
       //    actually produced (file rows' stored relativePaths — what kb_search reports).
-      const fileA = knowledgeItemService
-        .getSubtreeItems(BASE_ID, [nested.id])
-        .find((i) => i.type === 'file' && i.data.relativePath === 'project/docs/a.md')!
-      const fileB = knowledgeItemService
+      const leafFiles = knowledgeItemService
         .getSubtreeItems(BASE_ID, [projectRow.id])
-        .find((i) => i.type === 'file' && i.data.relativePath === 'project/b.md')!
+        .filter((i): i is KnowledgeItemOf<'file'> => i.type === 'file')
+      const fileA = leafFiles.find((i) => i.data.relativePath === 'project/docs/a.md')!
+      const fileB = leafFiles.find((i) => i.data.relativePath === 'project/b.md')!
       const manageResult = await manageKnowledge(
         {
           action: 'add',
@@ -549,7 +553,8 @@ describe('reindex vector reuse on a real index store', () => {
       expect(manageResult).not.toHaveProperty('error')
       const synthesisRow = knowledgeItemService
         .getRootItemsByBaseId(BASE_ID)
-        .find((i) => i.type === 'note' && i.data.synthesis)
+        .filter((i): i is KnowledgeItemOf<'note'> => i.type === 'note')
+        .find((i) => i.data.synthesis)
       expect(synthesisRow?.data.synthesis).toMatchObject({ verified: { by: 'human:owner' } })
       const approvedSources = (synthesisRow!.data.synthesis as { sources: Array<{ resource: string }> }).sources
         .map((s) => s.resource)
@@ -581,10 +586,14 @@ describe('reindex vector reuse on a real index store', () => {
       serviceRegistry.ingestion = restoredIngestion
       try {
         await restoredIngestion.addItems(RESTORED_NESTED_ID, [
-          { type: 'directory', data: { source: project, relativePath: 'project' } },
+          { type: 'directory', data: { source: project, relativePath: 'project' as PosixRelativeFilePath } },
           {
             type: 'note',
-            data: { source: 'Synthesis', content: synthesisRow!.data.content, synthesis: synthesisRow!.data.synthesis }
+            data: {
+              source: 'Synthesis',
+              content: synthesisRow!.data.content,
+              synthesis: synthesisRow!.data.synthesis
+            }
           }
         ])
         await drainJobs()
@@ -603,7 +612,8 @@ describe('reindex vector reuse on a real index store', () => {
         // Every stored citation resolves to exactly the content it was approved against.
         const restoredSynthesis = knowledgeItemService
           .getRootItemsByBaseId(RESTORED_NESTED_ID)
-          .find((i) => i.type === 'note' && i.data.synthesis)!
+          .filter((i): i is KnowledgeItemOf<'note'> => i.type === 'note')
+          .find((i) => i.data.synthesis)!
         for (const citation of (restoredSynthesis.data.synthesis as { sources: Array<{ resource: string }> }).sources) {
           const relativePath = citation.resource.slice(1)
           expect(restoredStore.getMaterialByRelativePath(relativePath)).not.toBeNull()
