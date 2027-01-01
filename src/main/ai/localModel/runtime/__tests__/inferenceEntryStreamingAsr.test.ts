@@ -281,10 +281,17 @@ describe('streaming recognition', () => {
   it('uses the threshold of the caller and the usual one for everybody else', async () => {
     const inputs = [{ samples: speak([1, 1], [0, 1]) }]
     await recognize(inputs, { detection: { threshold: 0.35 } })
+    await recognize(inputs, { detection: { threshold: 0.35 } })
     await recognize(inputs)
+    await recognize(inputs)
+    // Only the latest detector is kept.
     await recognize(inputs, { detection: { threshold: 0.35 } })
     const { stats } = createRequire(path.join(appPath, 'index.js'))('sherpa-onnx-node')
-    expect(stats.thresholds).toEqual([0.35, 0.2])
+    expect(stats.thresholds).toEqual([0.35, 0.2, 0.35])
+  })
+
+  it.each([0, 0.009, 1, NaN])('refuses the threshold %s instead of hearing nothing', async (threshold) => {
+    await expect(recognize([{ samples: speak([1, 1]) }], { detection: { threshold } })).rejects.toThrow('threshold')
   })
 
   it('does not hand words of a failed stream to the next one', async () => {
