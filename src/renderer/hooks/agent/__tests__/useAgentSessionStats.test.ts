@@ -19,6 +19,7 @@ const initialStats: AgentSessionStats = {
   toolStepCount: 3,
   totalInputTokens: 2_000,
   totalOutputTokens: 322,
+  cacheCoveredTurnCount: 2,
   cacheCoverageComplete: true,
   cacheHitRate: 0.75,
   cacheReadTokens: 1500,
