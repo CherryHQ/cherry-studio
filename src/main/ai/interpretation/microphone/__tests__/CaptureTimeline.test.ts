@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { CaptureTimeline } from '../CaptureTimeline'
+import { CaptureTimeline, undeliveredGap } from '../CaptureTimeline'
+
+/** What is reported when listening ends, if the page says how many frames it captured, or gives no answer. */
+function gapAtEnd(timeline: CaptureTimeline, sessionElapsedMs: number, capturedFrames?: number) {
+  const { gap, undelivered } = timeline.endListening(sessionElapsedMs)
+  return gap ?? (undelivered && undeliveredGap(undelivered, capturedFrames))
+}
 
 describe('CaptureTimeline', () => {
   it('maps three hours of contiguous chunks onto monotonic session frames with no gaps', () => {
@@ -14,7 +20,7 @@ describe('CaptureTimeline', () => {
       expect(placed.startFrame).toBe(i * chunkFrames)
       expect(placed.gap).toBeUndefined()
     }
-    expect(timeline.endListening(totalChunks * 100)).toBeUndefined()
+    expect(gapAtEnd(timeline, totalChunks * 100)).toBeUndefined()
   })
 
   it('ignores fast initial opens under one second and reports slower ones as audio-lost', () => {
@@ -59,27 +65,27 @@ describe('CaptureTimeline', () => {
     const timeline = new CaptureTimeline()
     timeline.beginListening(0)
     expect(timeline.placeChunk(0, 1_600, 100)).toEqual({ startFrame: 0 })
-    expect(timeline.endListening(100)).toBeUndefined()
+    expect(gapAtEnd(timeline, 100)).toBeUndefined()
 
     // Even if elapsed clock reads slightly behind the last frame, frames stay monotonic.
     timeline.beginListening(50)
     expect(timeline.placeChunk(0, 1_600, 80)).toEqual({ startFrame: 1_600 })
 
     timeline.markCaptureLost(1_000)
-    expect(timeline.endListening(4_000)).toEqual({ fromMs: 200, toMs: 4_000, reason: 'audio-lost' })
+    expect(gapAtEnd(timeline, 4_000)).toEqual({ fromMs: 200, toMs: 4_000, reason: 'audio-lost' })
   })
 
   it('reports audio that still waited in the window when listening ended', () => {
     const timeline = new CaptureTimeline()
     timeline.beginListening(0)
     for (let i = 0; i < 50; i++) timeline.placeChunk(i * 1_600, 1_600, (i + 1) * 100 + 40)
-    expect(timeline.endListening(10_040)).toEqual({ fromMs: 5_040, toMs: 10_040, reason: 'audio-lost' })
+    expect(gapAtEnd(timeline, 10_040)).toEqual({ fromMs: 5_040, toMs: 10_040, reason: 'audio-lost' })
 
     timeline.beginListening(10_040)
     expect(timeline.placeChunk(0, 1_600, 10_200).startFrame).toBe(10_100 * 16)
   })
 
-  it('does not take the usual delay or a slow device clock for lost audio', () => {
+  it('does not take a started chunk or a slow device clock for lost audio', () => {
     const timeline = new CaptureTimeline()
     timeline.beginListening(0)
     // Three hours on a device clock that is 200 ppm slow: over two seconds behind at the end.
@@ -89,6 +95,26 @@ describe('CaptureTimeline', () => {
       elapsedMs = (i + 1) * 100.02 + (i % 7) * 10
       timeline.placeChunk(i * 1_600, 1_600, elapsedMs)
     }
-    expect(timeline.endListening(elapsedMs + 100)).toBeUndefined()
+    expect(gapAtEnd(timeline, elapsedMs + 99)).toBeUndefined()
+  })
+
+  it('goes by the frames that the page counted, because chunks are not finished exactly 100 ms apart', () => {
+    const played = () => {
+      const timeline = new CaptureTimeline()
+      timeline.beginListening(0)
+      // Blocks of 128 frames: the first two chunks are finished after 104 and 200 ms.
+      timeline.placeChunk(0, 1_600, 104)
+      return timeline
+    }
+    expect(gapAtEnd(played(), 201, 3_200)).toEqual({ fromMs: 104, toMs: 204, reason: 'audio-lost' })
+    expect(gapAtEnd(played(), 250, 1_600)).toBeUndefined()
+    // The page heard of the end half a second late and counted on until then.
+    expect(gapAtEnd(played(), 201, 11_200)).toEqual({ fromMs: 104, toMs: 204, reason: 'audio-lost' })
+  })
+
+  it('reports audio of a short session of which nothing arrived', () => {
+    const timeline = new CaptureTimeline()
+    timeline.beginListening(5_000)
+    expect(gapAtEnd(timeline, 5_400, 4_800)).toEqual({ fromMs: 5_100, toMs: 5_400, reason: 'audio-lost' })
   })
 })

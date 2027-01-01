@@ -29,8 +29,7 @@ export function useInterpretationCapture(): void {
       const capture = new InterpretationCapture(
         request.captureId,
         request.deviceId,
-        (startFrame, samples) =>
-          ipcApi.request('ai.interpretation.capture.write', { captureId: request.captureId, startFrame, samples }),
+        (chunk) => ipcApi.request('ai.interpretation.capture.write', { captureId: request.captureId, ...chunk }),
         (event) => {
           void ipcApi
             .request('ai.interpretation.capture.report', { captureId: request.captureId, event })

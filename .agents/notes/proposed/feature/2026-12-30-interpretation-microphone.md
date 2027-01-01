@@ -65,7 +65,8 @@ For example, a session runs on the system default. At 10:00 of session time some
 | The selected device or the gain is changed in a session | The device changes at once, with a gap; the gain changes without one | None needed |
 | The device disappears, cannot be opened, or delivers nothing for three seconds | The same selection is opened again for about three seconds, then `paused` with reason `microphone-unavailable` | Connect it or choose another, then resume |
 | The caption window cannot keep up | Up to ten seconds of audio wait; more is dropped and reported as a gap | None needed |
-| Listening ends while more than a second of audio still waits | The audio that did not arrive is reported as a gap | None needed |
+| Listening ends while audio still waits | Every piece that did not arrive is reported as a gap, also a short one. After a resume, the window mentions only a second or more | None needed |
+| Audio waits because the main process is busy | It keeps the session time at which it was captured | None needed |
 | The page reloads, or its audio engine stands still | The time without audio is reported as a gap; after a reload or three seconds without audio a new capture opens | None needed |
 | The main process was blocked | Audio that waited meanwhile is still taken before the device counts as silent | None needed |
 | The speech detector fails | It is switched off and the session goes on; a notice that nobody speaks disappears | None needed |

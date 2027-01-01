@@ -7,8 +7,20 @@ import {
 import type { InterpretationCaptureEvent } from '@shared/ai/interpretation'
 
 const SAMPLE_RATE = 16_000
+const DELIVERY_CHECK_MS = 1_000
+/** An open microphone delivers many times a second, also in a silent room. */
+const QUIET_LIMIT_MS = 3_000
+/** The worklet answers within one block. Without an answer the main process makes an estimate. */
+const STOP_ANSWER_MS = 500
 
-type WorkletMessage = { readonly type: 'pcm'; readonly startFrame: number; readonly samples: Float32Array<ArrayBuffer> }
+interface PcmMessage {
+  readonly type: 'pcm'
+  readonly startFrame: number
+  readonly capturedAt: number
+  readonly samples: Float32Array<ArrayBuffer>
+}
+
+type WorkletMessage = PcmMessage | { readonly type: 'stopped'; readonly frames: number }
 
 export interface CaptureWorkletNode {
   readonly port: Pick<MessagePort, 'onmessage' | 'postMessage' | 'close'>
@@ -36,6 +48,10 @@ export interface InterpretationCaptureDeps {
   readonly subscribeDevices?: (onChange: () => void) => () => void
 }
 
+/** Missing in TypeScript's types. The audio graph hides a track that stopped delivering: it goes on with silence. */
+const deliveredFrames = (track?: MediaStreamTrack) =>
+  (track as { readonly stats?: { readonly deliveredFrames?: number } } | undefined)?.stats?.deliveredFrames
+
 const sameDevice = (a: MicrophoneDevice | null, b: MicrophoneDevice | null) =>
   a?.deviceId === b?.deviceId && a?.label === b?.label
 
@@ -57,6 +73,7 @@ export class InterpretationCapture {
   private source?: Pick<MediaStreamAudioSourceNode, 'connect' | 'disconnect'>
   private node?: CaptureWorkletNode
   private unsubscribeDevices?: () => void
+  private deliveryCheck?: ReturnType<typeof setInterval>
   private currentDefault: MicrophoneDevice | null = null
   private sending: Promise<void> = Promise.resolve()
   private closed = false
@@ -66,7 +83,7 @@ export class InterpretationCapture {
   constructor(
     readonly captureId: string,
     readonly deviceId: string | null,
-    private readonly write: (startFrame: number, samples: Float32Array<ArrayBuffer>) => Promise<boolean>,
+    private readonly write: (chunk: Omit<PcmMessage, 'type'>) => Promise<boolean>,
     private readonly onEvent: (event: InterpretationCaptureEvent) => void,
     deps: InterpretationCaptureDeps = {}
   ) {
@@ -145,10 +162,19 @@ export class InterpretationCapture {
       node.onprocessorerror = () => this.finishWith({ type: 'unavailable' })
       node.port.onmessage = ({ data }: MessageEvent<WorkletMessage>) => {
         if (this.closed || data.type !== 'pcm') return
+        // Silence from a device that has not delivered yet would pass for its return.
+        if (deliveredFrames(stream.getTracks()[0]) === 0) {
+          node.port.postMessage({ type: 'ack', frames: data.samples.length })
+          return
+        }
         this.sending = this.sending.then(async () => {
           if (this.closed) return
           try {
-            const keepGoing = await this.write(data.startFrame, data.samples)
+            const keepGoing = await this.write({
+              startFrame: data.startFrame,
+              capturedAt: data.capturedAt,
+              samples: data.samples
+            })
             if (this.closed) return
             if (!keepGoing) {
               void this.close()
@@ -168,7 +194,10 @@ export class InterpretationCapture {
       if (this.closed) return
 
       const device = stream.getTracks()[0]?.label ?? ''
-      this.onEvent({ type: 'opened', device })
+      // The system's own entry `default` can be any device.
+      const deviceId = this.deviceId ?? this.currentDefault?.deviceId
+      this.onEvent({ type: 'opened', device, ...(deviceId && deviceId !== 'default' && { deviceId }) })
+      this.checkDelivery(stream.getTracks()[0])
     } catch (error) {
       if (this.closed) return
       const reason = microphoneErrorReason(error)
@@ -176,29 +205,63 @@ export class InterpretationCapture {
     }
   }
 
+  /** Turns the microphone off at once. Then says how much was captured, unless another event already ended it. */
   close(): Promise<void> {
     if (this.closed) return this.closing ?? Promise.resolve()
     this.closed = true
     this.unsubscribeDevices?.()
     this.unsubscribeDevices = undefined
+    clearInterval(this.deliveryCheck)
+    const neverDelivered = deliveredFrames(this.stream?.getTracks()[0]) === 0
     if (this.stream) {
       this.stopTracks(this.stream)
       this.stream = undefined
     }
-    try {
-      this.node?.port.postMessage({ type: 'stop' })
-    } catch {
-      // Port may already be closed.
-    }
     this.source?.disconnect()
     this.source = undefined
-    this.node?.disconnect()
-    this.node?.port.close()
+    const { node, context } = this
     this.node = undefined
-    const context = this.context
     this.context = undefined
-    this.closing = context ? context.close().catch(() => undefined) : Promise.resolve()
+    const stopped = node && this.stopWorklet(node)
+    this.closing = (async () => {
+      if (stopped && !this.reportedTerminal) {
+        const frames = await stopped
+        if (frames !== undefined) this.onEvent({ type: 'closed', frames: neverDelivered ? 0 : frames })
+      }
+      node?.disconnect()
+      node?.port.close()
+      await context?.close().catch(() => undefined)
+    })()
     return this.closing
+  }
+
+  private stopWorklet({ port }: CaptureWorkletNode): Promise<number | undefined> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, STOP_ANSWER_MS)
+      port.onmessage = ({ data }: MessageEvent<WorkletMessage>) => {
+        if (data.type !== 'stopped') return
+        clearTimeout(timer)
+        resolve(data.frames)
+      }
+      port.postMessage({ type: 'stop' })
+    })
+  }
+
+  /** A device can stop delivering without ending its track. */
+  private checkDelivery(track?: MediaStreamTrack): void {
+    let frames = deliveredFrames(track)
+    if (frames === undefined) return
+    let deliveredAt = performance.now()
+    this.deliveryCheck = setInterval(() => {
+      const now = performance.now()
+      const delivered = deliveredFrames(track)
+      if (delivered !== frames) {
+        frames = delivered
+        deliveredAt = now
+      } else if (now - deliveredAt >= QUIET_LIMIT_MS) {
+        this.finishWith({ type: 'unavailable', quietSince: Math.round(Date.now() - (now - deliveredAt)) })
+      }
+    }, DELIVERY_CHECK_MS)
   }
 
   private async handleDeviceChange(): Promise<void> {
