@@ -107,8 +107,11 @@ service numbers new speakers and keeps the label when the engine corrects the te
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
 is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onCaption` of the session service, as anybody else can who must not hold the
 session up. `SpeakerRun` gives the sound to the model and labels a caption when one voice is clear. Labels come late and
-can be missing; after a failure none follow in that session. It also tells the engine when someone else began to speak
-(`reportTurn`), so that a caption does not hold two people. What a voice sounds like never leaves the
+can be missing; after a failure none follow in that session. The last ones arrive up to five seconds after the end, so
+wait for `whenLabelled(sessionId)` before you use the text of a session that has just ended.
+
+`SpeakerRun` also tells the engine when someone else began to speak (`reportTurn`), so that a caption does not hold two
+people. What a voice sounds like never leaves the
 [model's process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization),
 which ends with the session.
 
@@ -365,9 +368,11 @@ ask again after `ai.interpretation.minutes.changed`, which carries nothing.
    offer `retry`, which sends only those.
 
 The service reads the text itself and never takes it from a caller: from memory while it is there, and otherwise with
-`InterpretationTranscriptService.read`. Finished minutes are read with `readMinutes`. [`MinutesStore`](minutes/MinutesStore.ts)
-keeps them, and those they replaced, as `minutes.json` in the folder of their transcript. It never creates that folder.
-Without it, minutes stay in memory until the transcript is stored or its text is gone.
+`InterpretationTranscriptService.read`. Right after a session it waits for the last speaker labels first.
+
+Finished minutes are read with `readMinutes`. [`MinutesStore`](minutes/MinutesStore.ts) keeps them, and those they
+replaced, as `minutes.json` in the folder of their transcript. It never creates that folder. Without it, minutes stay
+in memory until the transcript is stored or its text is gone.
 
 `editPoint` changes one point of the version that the person sees, and refuses with `minutes_replaced` if there is a newer
 one. To have minutes written differently, call `start` with the person's words in `options.changes`. The model then also

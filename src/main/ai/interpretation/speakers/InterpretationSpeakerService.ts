@@ -17,6 +17,8 @@ const SWITCH = 'feature.interpretation.speakers.enabled'
 @DependsOn(['InterpretationSessionService', 'DiarizationInferenceService', 'LocalModelService'])
 export class InterpretationSpeakerService extends BaseService {
   private run?: SpeakerRun
+  /** The session of the run. */
+  private sessionId?: string
 
   protected override onInit(): void {
     const sessions = application.get('InterpretationSessionService')
@@ -36,11 +38,20 @@ export class InterpretationSpeakerService extends BaseService {
     this.run = undefined
   }
 
+  /**
+   * Resolves when no more labels follow for a session. That is at most five seconds after its end, and at once if
+   * nobody tells its speakers apart here.
+   */
+  async whenLabelled(sessionId: string): Promise<void> {
+    if (this.sessionId === sessionId) await this.run?.ended
+  }
+
   private follow(state: InterpretationSessionState): void {
     switch (state.phase) {
       case 'starting':
         this.run?.end()
         this.run = this.listen(state.sessionId)
+        this.sessionId = state.sessionId
         return
       case 'paused':
       case 'stopping':

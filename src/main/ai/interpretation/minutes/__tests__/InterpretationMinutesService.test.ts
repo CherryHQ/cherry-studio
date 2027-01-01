@@ -29,6 +29,8 @@ import { ENDPOINT_TYPE, type UniqueModelId } from '@shared/data/types/model'
 
 import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
+import { ANNA, BEN, FakeVoiceStream, speak } from '../../speakers/__tests__/voiceStreamFake'
+import { InterpretationSpeakerService } from '../../speakers/InterpretationSpeakerService'
 import { InterpretationTranscriptService } from '../../transcripts/InterpretationTranscriptService'
 import { InterpretationMinutesService, type StartMinutes } from '../InterpretationMinutesService'
 import { RETRY_PAUSES_MS } from '../minutesModel'
@@ -96,6 +98,8 @@ describe('InterpretationMinutesService', () => {
   const dbh = setupTestDatabase()
   let root: string
   let sessions: InterpretationSessionService
+  let speakers: InterpretationSpeakerService
+  let voices: FakeVoiceStream
   let transcripts: InterpretationTranscriptService
   let service: InterpretationMinutesService
   let engine: ManualEngine
@@ -197,6 +201,9 @@ describe('InterpretationMinutesService', () => {
       VoiceSessionService: () => ({ reserveAudio: async () => ({ dispose: vi.fn() }) }),
       AiService: () => ai,
       InterpretationSessionService: () => sessions,
+      InterpretationSpeakerService: () => speakers,
+      LocalModelService: () => ({ isModelReady: () => true }),
+      DiarizationInferenceService: () => ({ openVoiceStream: voices.open }),
       IpcApiService: () => ({ send: vi.fn(), broadcastToType: vi.fn(), broadcast }),
       InterpretationTranscriptService: () => transcripts
     })
@@ -224,9 +231,11 @@ describe('InterpretationMinutesService', () => {
   async function launch() {
     BaseService.resetInstances()
     sessions = new InterpretationSessionService()
+    voices = new FakeVoiceStream()
+    speakers = new InterpretationSpeakerService()
     transcripts = new InterpretationTranscriptService()
     service = new InterpretationMinutesService()
-    for (const each of [sessions, transcripts, service]) await each._doInit()
+    for (const each of [sessions, speakers, transcripts, service]) await each._doInit()
     engine = new ManualEngine('engine')
     sessions.registerEngine(engine)
     service.onStateChanged((state) => states.push(state))
@@ -234,7 +243,7 @@ describe('InterpretationMinutesService', () => {
 
   /** In the order in which the application stops them. */
   async function quit() {
-    for (const each of [service, transcripts, sessions]) await each._doStop()
+    for (const each of [service, transcripts, speakers, sessions]) await each._doStop()
   }
 
   const agreeToKeep = (keep: 'on' | 'off') =>
@@ -964,6 +973,92 @@ describe('InterpretationMinutesService', () => {
       await vi.waitFor(() => expect(saved('feature.interpretation.minutes.auto')).toBe(false))
       expect(transport).not.toHaveBeenCalled()
       expect(service.getState()).toEqual({ phase: 'idle' })
+    })
+  })
+
+  describe('a session whose speakers are told apart on this computer', () => {
+    /** Four sentences of two people. The speaker model still has all of them to do when the session ends. */
+    async function holdWithLateLabels() {
+      prefer('feature.interpretation.speakers.enabled', true)
+      const sessionId = await hold({ ...sample, transcript: { ...sample.transcript, segments: [] } }, { end: false })
+      let answer = () => {}
+      voices.stuck = new Promise<void>((resolve) => (answer = resolve))
+      for (const chunk of speak(0, [ANNA, 1_900], [BEN, 2_000], [ANNA, 2_000], [BEN, 2_100])) {
+        sessions.writeAudio(sessionId, chunk)
+      }
+      for (const [index, { speaker: _, ...said }] of sample.transcript.segments.slice(0, 4).entries()) {
+        const startMs = index * 2_000
+        engine.emit({ type: 'segment', segment: { ...said, startMs, endMs: startMs + 1_500 } })
+      }
+      await sessions.stop(sessionId)
+      return { sessionId, answer }
+    }
+    const allowAutomatic = () => service.allowAutomatic({ receiverId: service.getReceiver().id, confirm: true })
+    const turn = () => new Promise((done) => setImmediate(done))
+    const speakersSent = () => requests[0].sentences.map(({ by }) => by)
+
+    it('waits for the last labels before it writes by itself', async () => {
+      await allowAutomatic()
+      const { answer } = await holdWithLateLabels()
+      await new Promise((done) => setTimeout(done, 50))
+      expect(transport).not.toHaveBeenCalled()
+
+      answer()
+      await ended()
+      expect(speakersSent()).toEqual(['@S1', '@S2', '@S1', '@S2'])
+    })
+
+    it('waits for them as well when somebody asks for minutes right after the end', async () => {
+      const { sessionId, answer } = await holdWithLateLabels()
+      const started = start(sessionId)
+      await new Promise((done) => setTimeout(done, 50))
+      expect(transport).not.toHaveBeenCalled()
+
+      answer()
+      await started
+      await ended()
+      expect(speakersSent()).toEqual(['@S1', '@S2', '@S1', '@S2'])
+    })
+
+    it('waits five seconds at most, and then writes without them', async () => {
+      await allowAutomatic()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await holdWithLateLabels()
+      await vi.advanceTimersByTimeAsync(4_990)
+      await turn()
+      expect(transport).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(10)
+      vi.useRealTimers()
+      await ended()
+      expect(speakersSent()).toEqual([undefined, undefined, undefined, undefined])
+    })
+
+    it('does not wait when nobody tells speakers apart', async () => {
+      await allowAutomatic()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await hold(sample)
+      for (let i = 0; i < 20 && service.getState().phase === 'idle'; i++) await turn()
+      expect(service.getState().phase).not.toBe('idle')
+    })
+
+    it('sends nothing if somebody turns automatic minutes off during the wait', async () => {
+      await allowAutomatic()
+      const { answer } = await holdWithLateLabels()
+      prefer('feature.interpretation.minutes.auto', false)
+      answer()
+      await new Promise((done) => setTimeout(done, 50))
+      expect(transport).not.toHaveBeenCalled()
+      expect(service.getState()).toEqual({ phase: 'idle' })
+    })
+
+    it('sends nothing if the application quits during the wait', async () => {
+      await allowAutomatic()
+      await holdWithLateLabels()
+      await quit()
+      await new Promise((done) => setTimeout(done, 50))
+      expect(transport).not.toHaveBeenCalled()
+      await launch()
     })
   })
 

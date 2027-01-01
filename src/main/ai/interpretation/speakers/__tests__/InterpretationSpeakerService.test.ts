@@ -92,6 +92,24 @@ describe('InterpretationSpeakerService', () => {
     await vi.waitFor(() => expect(stream.ended).toBe(true))
   })
 
+  it('says when the last label has come, and lets nobody wait who gets none', async () => {
+    const id = await running()
+    caption('last', 0, 800)
+    let answer = () => {}
+    stream.stuck = new Promise<void>((resolve) => (answer = resolve))
+    say(id, ...speak(0, [ANNA, 900]))
+    await speakers.whenLabelled('another-session')
+    await sessions.stop(id)
+    const atTheEnd = speakers.whenLabelled(id).then(numbers)
+    expect(numbers()).toEqual([undefined])
+    answer()
+    expect(await atTheEnd).toEqual([1])
+    await speakers.whenLabelled(id)
+
+    switchTo(false)
+    await speakers.whenLabelled(await running())
+  })
+
   it('does not listen when the engine names speakers itself, without the model, or when it is switched off', async () => {
     engine.info = { ...engine.info, speakers: true }
     await sessions.stop(await running())

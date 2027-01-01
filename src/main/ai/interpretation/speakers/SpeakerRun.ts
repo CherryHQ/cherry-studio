@@ -25,9 +25,13 @@ export interface SpeakerListener {
   turn(atMs: number): void
 }
 
-/** Listens to one session and finds the speaker of each caption. Nothing waits for it, and it never starts again. */
+/** Listens to one session and finds the speaker of each caption. No session waits for it, and it never starts again. */
 export class SpeakerRun {
   private readonly controller = new AbortController()
+  /** Resolves when no more labels follow. */
+  readonly ended = new Promise<void>((resolve) => {
+    this.controller.signal.addEventListener('abort', () => resolve(), { once: true })
+  })
   private readonly stream: Promise<VoiceActivityStream>
   private readonly record = new VoiceRecord()
   private readonly turns = new VoiceTurns()
