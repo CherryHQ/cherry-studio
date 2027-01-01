@@ -21,7 +21,12 @@ import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plu
 import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
 import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
-import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID, type SpokenTranslationState } from '@shared/ai/interpretation'
+import {
+  type CaptionPlace,
+  type CaptionSpeaker,
+  LIVE_INTERPRETER_PLUGIN_ID,
+  type SpokenTranslationState
+} from '@shared/ai/interpretation'
 import { interpretationErrorCodes, transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -1153,19 +1158,19 @@ describe('font, colors and edge', () => {
 })
 
 describe('transcript', () => {
-  const said = (id: string, startMs: number, source: string, translation: string, speaker?: object) =>
+  const said = (id: string, startMs: number, source: string, translation: string, speaker?: CaptionSpeaker) =>
     segment(id, 1, source, {
       startMs,
       final: true,
       translation: { lang: 'zh', settled: translation, tentative: '' },
-      ...(speaker && { speaker: speaker as never })
+      ...(speaker && { speaker })
     })
   const SEGMENTS = [
-    said('a', 2_000, 'The lockers run all night.', '借阅柜整晚都开着。', { id: 'one' }),
-    said('b', 6_000, 'Good.', '很好。', { id: 'one' }),
+    said('a', 2_000, 'The lockers run all night.', '借阅柜整晚都开着。', { id: 'one', number: 1, match: 'none' }),
+    said('b', 6_000, 'Good.', '很好。', { id: 'one', number: 1, match: 'none' }),
     // The session ended before this one was finished.
     {
-      ...said('c', 75_000, '', '谁付钱？', { id: 'two', name: 'Mira' }),
+      ...said('c', 75_000, '', '谁付钱？', { id: 'two', number: 2, name: 'Mira', match: 'matched' }),
       final: false,
       source: { lang: 'en', settled: 'Who ', tentative: 'pays?' }
     }

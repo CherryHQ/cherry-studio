@@ -1,10 +1,10 @@
 import { vi } from 'vitest'
 
 import type { LiveRecognition, RecognitionUpdate, TranslationRequest, TranslationSession } from '@main/ai/localModel'
-import type { CaptionSegment, InterpretationDirection, InterpretationGap } from '@shared/ai/interpretation'
+import type { InterpretationDirection, InterpretationGap } from '@shared/ai/interpretation'
 
 import { EN_ZH, ZH_EN } from '../../__tests__/interpretationHarness'
-import type { InterpretationEngineEvent } from '../../engineTypes'
+import type { EngineSegment, InterpretationEngineEvent } from '../../engineTypes'
 import { LocalEngineRun } from '../LocalEngineRun'
 
 const FRAMES_PER_SECOND = 16_000
@@ -144,7 +144,7 @@ export interface Harness {
   /** Loading a recogniser takes until the returned function is called. */
   holdLoading(): () => void
   /** The latest revision of every caption. */
-  captions(): CaptionSegment[]
+  captions(): EngineSegment[]
   /** `original > translation` for each caption. */
   lines(): string[]
   /** Plays silence, or whatever the test says it is, in chunks of 0.1 seconds. */
@@ -182,7 +182,7 @@ export async function startRun(
   await run.start()
 
   const captions = () => {
-    const latest = new Map<string, CaptionSegment>()
+    const latest = new Map<string, EngineSegment>()
     for (const event of events) if (event.type === 'segment') latest.set(event.segment.id, event.segment)
     return [...latest.values()]
   }

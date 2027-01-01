@@ -55,6 +55,13 @@ const TASK_HOOKS: Record<ModelTask, (modelId: LocalModelBundleId) => TaskHooks> 
       acquire: () => application.get('TranslationInferenceService').acquireRemovalGuard(modelId)
     },
     terminateRuntimeThen: (after) => application.get('TranslationInferenceService').removeModelThen(modelId, after)
+  }),
+  diarization: (modelId) => ({
+    removalGuard: {
+      blocker: 'interpretation',
+      acquire: () => application.get('DiarizationInferenceService').acquireRemovalGuard(modelId)
+    },
+    terminateRuntimeThen: (after) => application.get('DiarizationInferenceService').removeModelThen(modelId, after)
   })
 }
 

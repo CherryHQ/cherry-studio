@@ -83,7 +83,7 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 - **Once a translation is on the screen, its original may go.** The original shows that the captions keep up; what people read is the translation. An older group therefore gives up its original, half a second after its translation appeared at the earliest, and only when newer words have no room otherwise. Revisit when people who follow both languages miss it.
 - **The name of the service is enough to know where the audio goes.** The mark is on the screen for hours, so it is short: a cloud and the name. Together with the toolbar, at the start and on hover, it becomes a whole sentence, and screen readers always get that sentence. For a local engine it is enough that the toolbar says that the audio stays. Revisit if people with a cloud engine do not know what the mark means.
 - **The strip may block clicks.** Clicks beside the toolbar do not reach the application below. Revisit with click-through, which needs the same mechanism. The [controls proposal](2026-12-31-interpretation-caption-controls.md) replaces this on macOS and Windows, where clicks will pass wherever the window shows nothing; on Linux it stays.
-- **Captions on the screen need no correction after they are final.** Revisit when an engine often corrects finished utterances; the record already keeps the correction.
+- **Captions on the screen need no correction after they are final.** Revisit when an engine often corrects finished utterances; the record already keeps the correction. The [speakers note](../../implemented/feature/2026-12-31-interpretation-speakers.md) makes one exception: a speaker that becomes known late appears on finished captions.
 
 ## Alternatives considered
 

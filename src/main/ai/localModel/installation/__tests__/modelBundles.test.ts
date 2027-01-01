@@ -116,6 +116,21 @@ describe('model bundles', () => {
     })
   })
 
+  it('pins the speaker model with its card and keeps the names its two other files know each other by', () => {
+    const { files, provenance } = LOCAL_MODEL_BUNDLES['nemotron-3-diarization-q4']
+
+    expect(files.map((file) => file.relPath)).toEqual(['model_q4.onnx', 'model_q4.onnx_data', 'README.md'])
+    for (const file of files) {
+      expect(file.sizeBytes).toBe(file.minBytes)
+      expect(file.sources?.map((source) => source.source)).toEqual(['huggingface', 'hf-mirror', 'modelscope'])
+      for (const { revision } of file.sources ?? []) expect(revision).toMatch(/^[0-9a-f]{40}$/)
+    }
+    expect(provenance).toMatchObject({
+      license: { spdx: 'OpenMDW-1.1' },
+      conversion: { license: { spdx: 'OpenMDW-1.1' } }
+    })
+  })
+
   it('pins Hy-MT3 to one commit at every source and keeps it out of the chat models', () => {
     const { files, provenance } = LOCAL_MODEL_BUNDLES['hy-mt3-1.8b-q4_k_m']
 

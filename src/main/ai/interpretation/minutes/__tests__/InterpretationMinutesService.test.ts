@@ -358,7 +358,10 @@ describe('InterpretationMinutesService', () => {
       transcript: {
         sessionId: '',
         gaps: [],
-        segments: texts.map((text, index) => segment(`s${index}`, 1, [text], { final: true }))
+        segments: texts.map((text, index) => ({
+          ...segment(`s${index}`, 1, [text], { final: true }),
+          speaker: undefined
+        }))
       }
     })
 

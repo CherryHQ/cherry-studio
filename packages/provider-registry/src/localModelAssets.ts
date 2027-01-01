@@ -78,6 +78,37 @@ interface ModelAsset {
 const mlxModelReleaseUrl = `https://github.com/${qwen3TtsRelease.model.repository}/releases/download/${qwen3TtsRelease.model.tag}`
 const mlxModelMirrorUrl = `https://www.modelscope.cn/models/${qwen3TtsRelease.model.modelscope.repo}/resolve/${qwen3TtsRelease.model.modelscope.revision}`
 
+/** Identical files on both hubs. The graph and its weights only work together, under these names. */
+const nemotronDiarizationRelease = {
+  repo: 'onnx-community/Nemotron-3-Diarization-ONNX',
+  revision: '353b6f8ad2cac3580e982d7fbdf0a010786b0406',
+  modelscopeRevision: 'abc41cade063b150828106ff6f4d8067ab1cce39',
+  files: [
+    {
+      key: 'model',
+      relPath: 'model_q4.onnx',
+      remoteFile: 'onnx/model_q4.onnx',
+      sha256: '3e5e93dfd8289770343c402079d36034faa4a2eac260f66115f85ba9a2de41b2',
+      sizeBytes: 359_731
+    },
+    {
+      key: 'weights',
+      relPath: 'model_q4.onnx_data',
+      remoteFile: 'onnx/model_q4.onnx_data',
+      sha256: '4513ed877d7cb83944bcb27c747221a7180e03f790d1c703e50af01792b7b8f4',
+      sizeBytes: 82_768_000
+    },
+    {
+      // Names the origin and the licence of the model, so it stays with every copy.
+      key: 'card',
+      relPath: 'README.md',
+      remoteFile: 'README.md',
+      sha256: 'f58e02164274cccb3003c766620e6c14885d1dc8243b4b91791703f72c3a3f62',
+      sizeBytes: 31_309
+    }
+  ]
+} as const
+
 const xAsrRelease = {
   repo: 'FreedomX77/X-ASR-960ms-INT8',
   revision: '2d28766fcedbb5ac4546e1c37564ee30b148ffe5',
@@ -294,6 +325,55 @@ export const bundledModelAssets = {
         ]
       }
     ]
+  },
+  /** Tells up to eight voices apart while people speak. */
+  'nemotron-3-diarization-q4': {
+    id: 'nemotron-3-diarization-q4',
+    display: { name: 'Nemotron 3 Diarization', format: 'onnx', quant: 'Q4' },
+    task: 'diarization',
+    provenance: {
+      license: {
+        spdx: 'OpenMDW-1.1',
+        url: 'https://huggingface.co/nvidia/Nemotron-3-Diarization/blob/52a432672732425e4c19765b9fec9b5810e6f4ba/README.md#licenseterms-of-use'
+      },
+      upstream: {
+        url: 'https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/52a432672732425e4c19765b9fec9b5810e6f4ba',
+        revision: '52a432672732425e4c19765b9fec9b5810e6f4ba'
+      },
+      conversion: {
+        url: `https://huggingface.co/${nemotronDiarizationRelease.repo}/tree/${nemotronDiarizationRelease.revision}`,
+        revision: nemotronDiarizationRelease.revision,
+        license: {
+          spdx: 'OpenMDW-1.1',
+          url: `https://huggingface.co/${nemotronDiarizationRelease.repo}/blob/${nemotronDiarizationRelease.revision}/README.md`
+        }
+      }
+    },
+    files: nemotronDiarizationRelease.files.map(({ remoteFile, ...file }) => ({
+      ...file,
+      minBytes: file.sizeBytes,
+      weight: file.sizeBytes / 1_000_000,
+      sources: [
+        {
+          source: 'huggingface' as const,
+          repo: nemotronDiarizationRelease.repo,
+          revision: nemotronDiarizationRelease.revision,
+          remoteFile
+        },
+        {
+          source: 'hf-mirror' as const,
+          repo: nemotronDiarizationRelease.repo,
+          revision: nemotronDiarizationRelease.revision,
+          remoteFile
+        },
+        {
+          source: 'modelscope' as const,
+          repo: nemotronDiarizationRelease.repo,
+          revision: nemotronDiarizationRelease.modelscopeRevision,
+          remoteFile
+        }
+      ]
+    }))
   },
   'qwen3-asr-1.7b-8bit': {
     id: 'qwen3-asr-1.7b-8bit',

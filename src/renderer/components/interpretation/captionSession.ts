@@ -66,6 +66,14 @@ export function applyCaptionEvent(
       if (event.segment.revision <= session.segments[index].revision) return next
       return { ...next, segments: session.segments.with(index, event.segment) }
     }
+    case 'speaker': {
+      const named = new Set(event.segmentIds)
+      const { speaker } = event
+      return {
+        ...next,
+        segments: session.segments.map((segment) => (named.has(segment.id) ? { ...segment, speaker } : segment))
+      }
+    }
     case 'listening':
       return {
         ...next,

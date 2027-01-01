@@ -22,6 +22,7 @@ export type NativeBinding =
   | Binding<'embedding', { engine: 'transformers'; dtype: string }>
   | Binding<'ocr', { engine: 'paddle-ocr' }>
   | Binding<'redaction', { engine: 'onnx-ner' }>
+  | Binding<'diarization', { engine: 'onnx-diarization' }>
   | Binding<'translation', { engine: 'llama-server' }>
   | Binding<
       'asr',
@@ -60,6 +61,7 @@ export function requiredArtifacts(runtime: ModelRuntime, needsVideo = true): rea
     case 'transformers':
     case 'paddle-ocr':
     case 'onnx-ner':
+    case 'onnx-diarization':
       return ['onnxruntime-node']
     case 'mlx':
       return ['mlx-node']

@@ -89,6 +89,8 @@ export interface CaptionText {
 export interface CaptionSpeaker {
   /** Stable within one session. */
   readonly id: string
+  /** Counts from 1 in the order speakers were first told apart. Never changes within a session. */
+  readonly number: number
   readonly name?: string
   readonly match: 'none' | 'unsure' | 'matched' | 'manual'
 }
@@ -173,6 +175,8 @@ export type InterpretationPhase = InterpretationSessionState['phase']
 export type InterpretationSessionEvent = { readonly sequence: number; readonly sessionId: string } & (
   | { readonly type: 'state'; readonly state: InterpretationSessionState; readonly clock: InterpretationClock }
   | { readonly type: 'segment'; readonly segment: CaptionSegment }
+  /** These captions are by this speaker, whatever they said before. Their text and revision stay. */
+  | { readonly type: 'speaker'; readonly speaker: CaptionSpeaker; readonly segmentIds: readonly string[] }
   | { readonly type: 'listening'; readonly listening: InterpretationListeningState }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
   | { readonly type: 'cleared' }

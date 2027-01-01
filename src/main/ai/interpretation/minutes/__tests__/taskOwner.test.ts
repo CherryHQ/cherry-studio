@@ -7,9 +7,9 @@ import { prepareMeeting } from '../meeting'
 import { plainText, shortTranscript } from './standInModel'
 
 const SPEAKERS: Record<string, CaptionSpeaker> = {
-  Mira: { id: 'mira', name: 'Mira', match: 'matched' },
-  小李: { id: 'li', name: '小李', match: 'manual' },
-  somebody: { id: 'somebody', match: 'unsure' }
+  Mira: { id: 'mira', number: 1, name: 'Mira', match: 'matched' },
+  小李: { id: 'li', number: 2, name: '小李', match: 'manual' },
+  somebody: { id: 'somebody', number: 3, match: 'unsure' }
 }
 
 /** Each sentence begins with its speaker. All of them are sources of the task. */

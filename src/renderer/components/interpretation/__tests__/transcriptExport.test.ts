@@ -10,7 +10,7 @@ const NAMES = {
   speaker: ({ speaker }: CaptionSegment) => speaker?.name,
   gap: ({ fromMs, toMs }: InterpretationGap) => `${(toMs - fromMs) / 1000} s are missing.`
 }
-const LIN = { id: 'lin', name: 'Lin', match: 'matched' } as const
+const LIN = { id: 'lin', number: 1, name: 'Lin', match: 'matched' } as const
 
 const said = (id: string, startMs: number, source: string, translation: string, rest: Partial<CaptionSegment> = {}) =>
   segment(id, 1, source, {

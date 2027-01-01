@@ -147,7 +147,9 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     modelId: LocalModelBundleId,
     method: M,
     prepareInput: () => UtilityProcessStreams<Contract>[M]['request'],
-    options: UtilityProcessStreamOptions
+    options: UtilityProcessStreamOptions,
+    /** Whether the process ends with the stream, before anything else may use it. */
+    endsProcess = false
   ): Promise<
     UtilityProcessStream<
       UtilityProcessStreams<Contract>[M]['input'],
@@ -163,6 +165,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
           const stream = await this.client.openStream(method, prepareInput(), options)
           resolve(stream)
           await stream.closed
+          if (endsProcess) await this.terminate()
         })
       )
         .catch(reject)

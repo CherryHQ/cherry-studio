@@ -17,6 +17,7 @@ import {
 } from '@main/core/lifecycle'
 import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import {
+  type CaptionSegment,
   LIVE_INTERPRETER_PLUGIN_ID,
   type InterpretationClock,
   type InterpretationDirection,
@@ -74,6 +75,7 @@ type Session = {
   readonly startedAt: number
   readonly engine: InterpretationEngine
   readonly identity: InterpretationEngineIdentity
+  readonly labelsSpeakers: boolean
   readonly audio: Disposable
   directions: readonly InterpretationDirection[]
   run: Run
@@ -85,6 +87,7 @@ type Session = {
   stopping?: Promise<InterpretationSessionState>
 }
 export type LateGap = { readonly sessionId: string; readonly gap: InterpretationGap }
+type EngineInfo = Awaited<ReturnType<InterpretationEngine['getInfo']>>
 type SessionOutcome = { phase: 'stopped' } | { phase: 'failed'; reason: InterpretationErrorReason }
 type EventBody = InterpretationSessionEvent extends infer Event
   ? Event extends InterpretationSessionEvent
@@ -101,6 +104,14 @@ async function inTime(work: Promise<void>): Promise<boolean> {
   } finally {
     clearTimeout(timer)
   }
+}
+
+function identityOf(id: string, info: EngineInfo): InterpretationEngineIdentity {
+  const { name, demo } = info
+  const identity = { id, name, ...(demo && { demo }) }
+  if (info.kind === 'local') return { ...identity, kind: info.kind }
+  const { kind, service, providerId } = info
+  return { ...identity, kind, service, ...(providerId && { providerId }) }
 }
 
 const newRun = (index: number): Run => ({ index, controller: new AbortController(), paused: false })
@@ -146,6 +157,12 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onSessionEvent = new Emitter<InterpretationSessionEvent>()
   /** For the main process: everything that windows receive in `ai.interpretation.session_event`. */
   readonly onSessionEvent: Event<InterpretationSessionEvent> = this._onSessionEvent.event
+  private readonly _onAudio = new Emitter<SpeechPcmChunk>()
+  /** The sound that the engine of the active session receives, for others who listen to it. They must not block. */
+  readonly onAudio: Event<SpeechPcmChunk> = this._onAudio.event
+  private readonly _onCaption = new Emitter<CaptionSegment>()
+  /** Every caption of the active session that was published, and every newer revision of it. */
+  readonly onCaption: Event<CaptionSegment> = this._onCaption.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -176,6 +193,8 @@ export class InterpretationSessionService extends BaseService {
     this._onTextDropped.dispose()
     this._onLateGap.dispose()
     this._onSessionEvent.dispose()
+    this._onAudio.dispose()
+    this._onCaption.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -216,6 +235,11 @@ export class InterpretationSessionService extends BaseService {
     )
   }
 
+  /** Whether the engine of the active session says who speaks. */
+  get labelsSpeakers(): boolean {
+    return this.session?.labelsSpeakers ?? false
+  }
+
   getSnapshot(): InterpretationSnapshot {
     return {
       sequence: this.sequence,
@@ -236,7 +260,7 @@ export class InterpretationSessionService extends BaseService {
     this.admitting = true
     this.pauseWhenReady = undefined
     try {
-      const identity = await this.admit(engine, input.directions)
+      const info = await this.admit(engine, input.directions)
       const audio = await this.reserveAudio()
       try {
         this.assertAccepting()
@@ -248,7 +272,8 @@ export class InterpretationSessionService extends BaseService {
         id: randomUUID(),
         startedAt: Date.now(),
         engine,
-        identity,
+        identity: identityOf(engine.id, info),
+        labelsSpeakers: info.speakers,
         audio,
         directions: input.directions,
         run: newRun(0),
@@ -347,6 +372,28 @@ export class InterpretationSessionService extends BaseService {
   }
 
   /**
+   * Says who speaks in a caption, for whoever listens besides the engine. It may come after the caption was shown
+   * and after the session ended, and later revisions keep it. Ignored once that caption is gone.
+   */
+  labelSpeaker(sessionId: string, segmentId: string, speakerId: string): void {
+    if (!this.isLatest(sessionId)) return
+    const change = this.transcript.label(segmentId, speakerId)
+    if (change) this.publish(sessionId, { type: 'speaker', ...change })
+  }
+
+  /** Tells the engine where someone else began to speak, so that a caption does not hold two people. */
+  reportTurn(sessionId: string, atMs: number): void {
+    if (this.session?.id === sessionId) this.session.run.controls?.beginTurn?.(atMs)
+  }
+
+  /** Names a speaker in all captions, earlier and later ones. An empty name takes it away again. */
+  renameSpeaker(sessionId: string, speakerId: string, name: string): void {
+    const change = this.isLatest(sessionId) ? this.transcript.rename(speakerId, name) : undefined
+    if (!change) throw new InterpretationRuntimeError('invalid_request')
+    this.publish(sessionId, { type: 'speaker', ...change })
+  }
+
+  /**
    * Deletes what was said in the session that ended last; how and when it ended stays. Rejects for any other
    * session, so it can delete neither text that is still being written nor that of a newer session.
    */
@@ -379,11 +426,12 @@ export class InterpretationSessionService extends BaseService {
     }
     try {
       session.run.controls!.write(chunk)
-      return true
     } catch (error) {
       this.fail(session, error)
       return false
     }
+    this._onAudio.fire(chunk)
+    return true
   }
 
   /** Boundary for voice detection. Repeated and late reports are ignored. */
@@ -427,18 +475,14 @@ export class InterpretationSessionService extends BaseService {
   private async admit(
     engine: InterpretationEngine,
     directions: readonly InterpretationDirection[]
-  ): Promise<InterpretationEngineIdentity> {
+  ): Promise<EngineInfo> {
     const info = await engine.getInfo()
     if (info.status !== 'ready') throw new InterpretationRuntimeError(NOT_READY_REASONS[info.status])
     const supported = directions.every(({ source, target }) =>
       info.languages.some((language) => language.source === source && language.target === target)
     )
     if (!supported) throw new InterpretationRuntimeError('language_unsupported')
-    const { name, demo } = info
-    const identity = { id: engine.id, name, ...(demo && { demo }) }
-    if (info.kind === 'local') return { ...identity, kind: info.kind }
-    const { kind, service, providerId } = info
-    return { ...identity, kind, service, ...(providerId && { providerId }) }
+    return info
   }
 
   private async launch(session: Session): Promise<void> {
@@ -518,8 +562,10 @@ export class InterpretationSessionService extends BaseService {
         // A restarted engine counts from the beginning again.
         const { index } = session.run
         const segment = index ? { ...event.segment, id: `run-${index}:${event.segment.id}` } : event.segment
-        if (this.transcript.apply(segment)) {
-          this.publish(session.id, { type: 'segment', segment })
+        const published = this.transcript.apply(segment)
+        if (published) {
+          this.publish(session.id, { type: 'segment', segment: published })
+          this._onCaption.fire(published)
         } else {
           logger.debug('Ignored a caption revision', { sessionId: session.id, revision: segment.revision })
         }
@@ -654,6 +700,7 @@ export class InterpretationSessionService extends BaseService {
     }
   }
 
+  /** Also true for the session that ended last. */
   private isLatest(sessionId: string): boolean {
     return this.sessionState.phase !== 'idle' && this.sessionState.sessionId === sessionId
   }

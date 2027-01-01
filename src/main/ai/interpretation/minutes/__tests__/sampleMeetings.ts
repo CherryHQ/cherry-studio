@@ -22,9 +22,9 @@ export interface SampleMeeting {
 }
 
 const SPEAKERS = [
-  { id: 'voice-a', name: 'Mira', match: 'matched' },
-  { id: 'voice-b', name: 'Tomas', match: 'manual' },
-  { id: 'voice-c', match: 'none' }
+  { id: 'voice-a', number: 1, name: 'Mira', match: 'matched' },
+  { id: 'voice-b', number: 2, name: 'Tomas', match: 'manual' },
+  { id: 'voice-c', number: 3, match: 'none' }
 ] as const
 
 type Line = readonly [speaker: 1 | 2 | 3, zh: string, en: string]

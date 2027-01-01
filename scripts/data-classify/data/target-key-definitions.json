@@ -2212,6 +2212,13 @@
       "description": "How easily a sound counts as speech during live interpretation"
     },
     {
+      "targetKey": "feature.interpretation.speakers.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Tell apart who speaks in an interpretation session. Needs the speaker model. What voices sound like is never stored"
+    },
+    {
       "targetKey": "feature.interpretation.spoken.catch_up",
       "type": "boolean",
       "defaultValue": true,

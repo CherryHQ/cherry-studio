@@ -39,9 +39,9 @@ vi.stubGlobal('api', { preference: storedPreferences.api })
 const { default: CaptionWindow } = await import('../CaptionWindow')
 const { preferenceService } = await import('@data/PreferenceService')
 
-const LIN: CaptionSpeaker = { id: 's1', name: 'Lin', match: 'matched' }
-const GUEST: CaptionSpeaker = { id: 's2', match: 'none' }
-const ADA: CaptionSpeaker = { id: 's3', name: 'Ada', match: 'unsure' }
+const LIN: CaptionSpeaker = { id: 's1', number: 1, name: 'Lin', match: 'matched' }
+const GUEST: CaptionSpeaker = { id: 's2', number: 2, match: 'none' }
+const ADA: CaptionSpeaker = { id: 's3', number: 3, name: 'Ada', match: 'unsure' }
 const zh = (settled: string, tentative = '') => ({ lang: 'zh', settled, tentative })
 
 const systemSound = (capture: InterpretationCaptureStatus) => ({
@@ -140,6 +140,24 @@ describe('CaptionWindow', () => {
 
     await send({ type: 'segment', segment: segment('b', 1, 'Yes.', { speaker: { ...ADA, match: 'manual' } }) })
     expect(groups()).toEqual(['AdaHi.', 'AdaYes.'])
+  })
+
+  it('shows who spoke in a finished caption once that is known, without moving other numbers', async () => {
+    await open(
+      snapshot('running', {
+        segments: [
+          segment('a', 1, 'Question?', { translation: zh('问题？'), final: true }),
+          segment('b', 1, 'Answer.', { translation: zh('回答。'), final: true })
+        ]
+      })
+    )
+    await send({ type: 'speaker', speaker: { id: 'v1', number: 1, match: 'none' }, segmentIds: ['b'] })
+    expect(groups()).toEqual(['Question?问题？', 'Speaker 1Answer.回答。'])
+    await send({ type: 'speaker', speaker: { id: 'v2', number: 2, match: 'none' }, segmentIds: ['a'] })
+    expect(groups()).toEqual(['Speaker 2Question?问题？', 'Speaker 1Answer.回答。'])
+
+    await send({ type: 'speaker', speaker: { id: 'v1', number: 1, name: 'Anna', match: 'manual' }, segmentIds: ['b'] })
+    expect(groups()).toEqual(['Speaker 2Question?问题？', 'AnnaAnswer.回答。'])
   })
 
   it('marks words that may still change', async () => {
@@ -634,6 +652,16 @@ describe('CaptionWindow', () => {
         ]
       ])
       expect(await screen.findByText('Copied')).toBeVisible()
+    })
+
+    it('copies the name that a speaker was given in the meantime', async () => {
+      const user = userEvent.setup()
+      const write = clipboard()
+      await open(snapshot('stopped', { segments: conversation.segments.slice(0, 2) }))
+      await user.click(opener())
+      await send({ type: 'speaker', speaker: { ...GUEST, name: 'Anna', match: 'manual' }, segmentIds: ['b'] })
+      await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
+      expect(write.mock.calls).toEqual([['00:01 Lin\nWelcome.\n欢迎。\n\n01:05 Anna\nThanks.\n谢谢。']])
     })
 
     it('says when copying failed', async () => {

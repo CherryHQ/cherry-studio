@@ -6,12 +6,12 @@ import { useTranslation } from 'react-i18next'
 import { Button, InfoTooltip, ScrollArea } from '@cherrystudio/ui'
 import { SPEAKER_DOTS } from '@renderer/components/interpretation/CaptionFlow'
 import { gapText } from '@renderer/components/interpretation/captionLabels'
-import { type ListedSpeaker, listSpeakers, speakerName } from '@renderer/components/interpretation/captionSpeakers'
+import { listSpeakers, speakerName } from '@renderer/components/interpretation/captionSpeakers'
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import { type TranscriptEntry, transcriptEntries } from '@renderer/components/interpretation/transcript'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
-import type { CaptionSegment, CaptionText, InterpretationGap } from '@shared/ai/interpretation'
+import type { CaptionSegment, CaptionSpeaker, CaptionText, InterpretationGap } from '@shared/ai/interpretation'
 
 import { ClickableIconTooltip } from '../ClickableIconTooltip'
 import { CopyTranscript, ExportTranscript } from './TranscriptActions'
@@ -160,7 +160,7 @@ function useFollowEnd(live: boolean): ComponentProps<'div'> {
 }
 
 const Entry = memo(
-  function Entry({ entry, speaker }: { readonly entry: TranscriptEntry; readonly speaker?: ListedSpeaker }) {
+  function Entry({ entry, speaker }: { readonly entry: TranscriptEntry; readonly speaker?: CaptionSpeaker }) {
     const { t } = useTranslation()
     if ('gap' in entry) {
       return (

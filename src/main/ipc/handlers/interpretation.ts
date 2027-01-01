@@ -67,6 +67,8 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
     application.get('InterpretationCaptionWindowService').getPlace(),
   'ai.interpretation.caption_window.set_place': (place) =>
     application.get('InterpretationCaptionWindowService').setPlace(place),
+  'ai.interpretation.session.rename_speaker': ({ sessionId, speakerId, name }) =>
+    callInterpretation((service) => service.renameSpeaker(sessionId, speakerId, name)),
   'ai.interpretation.caption_window.set_layout': async (layout, { senderId }) =>
     application.get('InterpretationCaptionWindowService').setLayout(senderId, layout),
   'ai.interpretation.caption_window.drag': async (step, { senderId }) =>

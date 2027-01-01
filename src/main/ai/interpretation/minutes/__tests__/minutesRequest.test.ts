@@ -72,10 +72,10 @@ describe('partPrompt', () => {
 
   it('sends the name of a speaker only if it is certain', () => {
     const prompt = promptFor([
-      { original: 'One', speaker: { id: 'a', name: 'Mira', match: 'matched' } },
-      { original: 'Two', speaker: { id: 'b', name: 'Ben', match: 'unsure' } },
-      { original: 'Three', speaker: { id: 'c', match: 'none' } },
-      { original: 'Four', speaker: { id: 'b', name: 'Ben', match: 'unsure' } }
+      { original: 'One', speaker: { id: 'a', number: 1, name: 'Mira', match: 'matched' } },
+      { original: 'Two', speaker: { id: 'b', number: 2, name: 'Ben', match: 'unsure' } },
+      { original: 'Three', speaker: { id: 'c', number: 3, match: 'none' } },
+      { original: 'Four', speaker: { id: 'b', number: 2, name: 'Ben', match: 'unsure' } }
     ])
     expect(read(prompt).names).toEqual([{ speaker: '@S1', name: 'Mira' }])
     expect(read(prompt).sentences.map(({ by }) => by)).toEqual(['@S1', '@S2', '@S3', '@S2'])

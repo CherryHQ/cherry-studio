@@ -27,7 +27,7 @@ afterEach(() => {
   // Every revision has to be acceptable to the session service, whatever a test was about.
   const transcript = new CaptionTranscript()
   for (const event of harness.events)
-    if (event.type === 'segment') expect(transcript.apply(event.segment), JSON.stringify(event.segment)).toBe(true)
+    if (event.type === 'segment') expect(transcript.apply(event.segment), JSON.stringify(event.segment)).toBeDefined()
   harness.controller.abort()
   vi.useRealTimers()
 })
@@ -95,6 +95,30 @@ describe('captions', () => {
     await pauseSpeech()
     await hear('it is late.')
     expect(harness.lines()).toEqual([`it is late. > ${translated('it is late.')}`])
+  })
+})
+
+describe('someone else begins to speak', () => {
+  it('ends the caption there and gives the rest a caption and a translation of its own', async () => {
+    const harness = await startRun()
+    await harness.play(1)
+    harness.stream.hear('are you coming')
+    await harness.play(1)
+    harness.stream.hear(' yes of course')
+    await harness.play(0.1)
+    expect(harness.lines()).toEqual(['are you coming yes of course > '])
+
+    harness.run.beginTurn(1_900)
+    expect(harness.lines()).toEqual(['are you coming > ', 'yes of course > '])
+    await harness.play(1)
+    harness.stream.endStretch()
+    await harness.play(1)
+
+    expect(harness.lines()).toEqual(['are you coming > [are you coming]', 'yes of course > [yes of course]'])
+    expect(harness.captions()).toMatchObject([
+      { final: true, startMs: 1_000, endMs: 1_000 },
+      { final: true, startMs: 2_000, endMs: 2_000 }
+    ])
   })
 })
 

@@ -1,6 +1,6 @@
-import type { CaptionSegment, CaptionText, InterpretationDirection } from '@shared/ai/interpretation'
+import type { CaptionText, InterpretationDirection } from '@shared/ai/interpretation'
 
-import type { InterpretationEngineEvent } from '../engineTypes'
+import type { EngineSegment, InterpretationEngineEvent } from '../engineTypes'
 import type { ScriptChunk, ScriptLine, ScriptStep } from './scripts'
 
 const SOURCE_CHUNK_MS = 280
@@ -50,7 +50,7 @@ function lineEvents(line: ScriptLine, id: string, startMs: number): { events: Ti
   const segments = [...times]
     .sort((a, b) => a - b)
     .map((atMs, index): TimedEvent => {
-      const segment: CaptionSegment = {
+      const segment: EngineSegment = {
         id,
         revision: index + 1,
         final: atMs === finalMs,

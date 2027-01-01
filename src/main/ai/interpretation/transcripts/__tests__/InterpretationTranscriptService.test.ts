@@ -39,6 +39,8 @@ const HELLO = segment('a', 2, ['Hello there.'], {
   speaker: { id: 's1', name: 'Lin', match: 'unsure' },
   translation: ['你好。']
 })
+/** As the session publishes it. */
+const NUMBERED = { ...HELLO, speaker: { ...HELLO.speaker, number: 1 } }
 const BYE = segment('b', 5, ['Goodbye.'], { final: true, startMs: 3_100, endMs: 3_900, translation: ['再见。'] })
 
 describe('InterpretationTranscriptService', () => {
@@ -175,7 +177,7 @@ describe('InterpretationTranscriptService', () => {
       agree('off')
       agree('on')
       await sessions.stop(id)
-      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
+      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [NUMBERED] })
     })
   })
 
@@ -224,7 +226,7 @@ describe('InterpretationTranscriptService', () => {
       say(BYE)
       // No service is stopped.
       await launch()
-      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
+      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [NUMBERED] })
     })
 
     it('contains the gap that is reported in answer to the end of the session', async () => {
@@ -341,7 +343,7 @@ describe('InterpretationTranscriptService', () => {
       say(BYE)
       switchPlugin(false)
 
-      await expect(transcripts.read(first)).resolves.toMatchObject({ segments: [HELLO] })
+      await expect(transcripts.read(first)).resolves.toMatchObject({ segments: [NUMBERED] })
       await expect(transcripts.read(second)).resolves.toMatchObject({ segments: [BYE] })
       expect(sessions.getSnapshot().segments).toEqual([])
       expect(gone).toEqual([])
@@ -361,11 +363,11 @@ describe('InterpretationTranscriptService', () => {
       fail(code)
       const id = await meet()
       expect(result()).toEqual({ sessionId: id, problem })
-      expect(sessions.getSnapshot().segments).toEqual([HELLO])
+      expect(sessions.getSnapshot().segments).toEqual([NUMBERED])
 
       await transcripts.retry()
       expect(result()).toEqual({ sessionId: id })
-      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
+      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [NUMBERED] })
     })
 
     it('leaves the previous file as it is when writing fails', async () => {
@@ -375,7 +377,7 @@ describe('InterpretationTranscriptService', () => {
       fail('ENOSPC')
       say(BYE)
       await sessions.stop(id)
-      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
+      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [NUMBERED] })
     })
 
     it('lists unreadable transcripts after the others, and tells them from missing ones', async () => {
@@ -467,7 +469,7 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.delete(id)).rejects.toMatchObject({ reason: 'invalid_request' })
       await transcripts.deleteAll()
       expect(onDisk()).toEqual([id])
-      expect(sessions.getSnapshot().segments).toEqual([HELLO])
+      expect(sessions.getSnapshot().segments).toEqual([NUMBERED])
       expect(gone).toEqual([])
     })
 

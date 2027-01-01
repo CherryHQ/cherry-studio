@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { resolveLocalInferenceProfile } from '../inferenceAcceleration'
+import { resolveLocalInferenceProfile, resolveWebGpuProfile } from '../inferenceAcceleration'
 
 describe('local inference acceleration profiles', () => {
   it.each([
@@ -49,5 +49,15 @@ describe('local inference acceleration profiles', () => {
     { platform: 'darwin', arch: 'x64' }
   ] as const)('keeps CPU and reports no hardware option on $platform-$arch', (target) => {
     expect(resolveLocalInferenceProfile(true, target).id).toBe('cpu')
+  })
+
+  it('uses WebGPU on Apple Silicon only, and only while acceleration is on', () => {
+    const providers = (enabled: boolean, platform: NodeJS.Platform, arch: string) =>
+      resolveWebGpuProfile(enabled, { platform, arch }).sessionOptions.executionProviders
+
+    expect(providers(true, 'darwin', 'arm64')).toEqual(['webgpu', 'cpu'])
+    expect(providers(false, 'darwin', 'arm64')).toEqual(['cpu'])
+    expect(providers(true, 'darwin', 'x64')).toEqual(['cpu'])
+    expect(providers(true, 'win32', 'x64')).toEqual(['cpu'])
   })
 })

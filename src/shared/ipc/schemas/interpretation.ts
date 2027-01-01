@@ -121,6 +121,14 @@ export const interpretationRequestSchemas = {
     }),
     output: z.custom<CaptionPlace>()
   }),
+  /**
+   * Names a speaker in all captions of the session that is active or ended last. An empty name takes it away.
+   * Every window receives `speaker`. Refused for a speaker that has no caption.
+   */
+  'ai.interpretation.session.rename_speaker': defineRoute({
+    input: session.extend({ speakerId: z.string().min(1).max(256), name: z.string().trim().max(64) }),
+    output: z.void()
+  }),
   // The routes below act on the calling window and do nothing for any other window than the caption window.
   /** Sizes the window around what it shows. The captions stay where they are on the screen. */
   'ai.interpretation.caption_window.set_layout': defineRoute({

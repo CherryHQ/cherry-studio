@@ -138,6 +138,8 @@ extraResources:
     to: "licenses/ui"
   - from: "src/main/ai/voice/localAdapters/NOTICE.txt"
     to: "voice-audio/NOTICE.txt"
+  - from: "src/main/ai/localModel/capabilities/diarization/NOTICE.txt"
+    to: "diarization/NOTICE.txt"
   - from: "migrations/sqlite-drizzle"
     to: "migrations/sqlite-drizzle"
     filter:

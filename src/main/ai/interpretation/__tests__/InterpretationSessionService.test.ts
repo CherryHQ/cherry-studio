@@ -356,6 +356,87 @@ describe('InterpretationSessionService', () => {
     expect(captions()).toEqual(['Goodbye.'])
   })
 
+  describe('speakers', () => {
+    const say = (id: string, revision: number, text: string, rest: Parameters<typeof segment>[3] = {}) =>
+      engine.emit({ type: 'segment', segment: segment(id, revision, [text], rest) })
+    const speakers = () =>
+      service.getSnapshot().segments.map(({ id, speaker }) => [id, speaker?.number, speaker?.name, speaker?.match])
+
+    it('labels a caption that was already shown, and keeps the label when the engine corrects the text', async () => {
+      const id = await running()
+      say('a', 4, 'Done.', { final: true })
+      service.labelSpeaker(id, 'a', 'voice-1')
+      const speaker = { id: 'voice-1', number: 1, match: 'none' }
+      expect(runtime.events.at(-1)).toMatchObject({ type: 'speaker', sessionId: id, speaker, segmentIds: ['a'] })
+
+      say('a', 5, 'Done!', { final: true })
+      expect(runtime.events.at(-1)).toMatchObject({ type: 'segment', segment: { revision: 5, speaker } })
+
+      service.labelSpeaker(id, 'a', 'voice-2')
+      expect(service.getSnapshot().segments).toMatchObject([{ revision: 5, speaker: { id: 'voice-2', number: 2 } }])
+    })
+
+    it('publishes nothing for a label that changes nothing or has no caption', async () => {
+      const id = await running()
+      say('a', 1, 'Hi')
+      service.labelSpeaker(id, 'a', 'voice-1')
+      const published = runtime.events.length
+      service.labelSpeaker(id, 'a', 'voice-1')
+      service.labelSpeaker(id, 'missing', 'voice-1')
+      service.labelSpeaker('another-session', 'a', 'voice-2')
+      expect(runtime.events).toHaveLength(published)
+    })
+
+    it('numbers speakers as they are told apart, also when an earlier caption gets its label later', async () => {
+      const id = await running()
+      say('a', 1, 'First')
+      say('b', 1, 'Second')
+      service.labelSpeaker(id, 'b', 'voice-7')
+      service.labelSpeaker(id, 'a', 'voice-3')
+      say('c', 1, 'Third', { speaker: { id: 'from-engine', name: 'Lin', match: 'matched' } })
+      expect(speakers()).toEqual([
+        ['a', 2, undefined, 'none'],
+        ['b', 1, undefined, 'none'],
+        ['c', 3, 'Lin', 'matched']
+      ])
+    })
+
+    it('names a speaker in all captions, also in later ones and after the end, and takes the name away', async () => {
+      const id = await running()
+      say('a', 1, 'Hi', { speaker: { id: 's', name: 'Ada', match: 'unsure' } })
+      say('b', 1, 'Yes')
+      service.renameSpeaker(id, 's', 'Anna')
+      expect(runtime.events.at(-1)).toMatchObject({
+        type: 'speaker',
+        speaker: { id: 's', number: 1, name: 'Anna', match: 'manual' },
+        segmentIds: ['a']
+      })
+      service.labelSpeaker(id, 'b', 's')
+      say('c', 1, 'Bye', { speaker: { id: 's', name: 'Ada', match: 'matched' } })
+      await service.stop(id)
+      expect(speakers()).toEqual(['a', 'b', 'c'].map((caption) => [caption, 1, 'Anna', 'manual']))
+
+      service.renameSpeaker(id, 's', '')
+      expect(runtime.events.at(-1)).toMatchObject({ speaker: { name: 'Ada' }, segmentIds: ['a', 'b', 'c'] })
+      expect(speakers()).toEqual(['a', 'b', 'c'].map((caption) => [caption, 1, 'Ada', 'matched']))
+    })
+
+    it('refuses a name for a speaker who is not in the transcript', async () => {
+      const first = await running()
+      say('a', 1, 'Hi')
+      service.labelSpeaker(first, 'a', 'voice-1')
+      expect(() => service.renameSpeaker(first, 'voice-2', 'Anna')).toThrow('invalid_request')
+      await service.stop(first)
+      service.clearTranscript(first)
+      expect(() => service.renameSpeaker(first, 'voice-1', 'Anna')).toThrow('invalid_request')
+
+      await running()
+      say('a', 1, 'Hi')
+      expect(() => service.renameSpeaker(first, 'voice-1', 'Anna')).toThrow('invalid_request')
+      expect(speakers()).toEqual([['a', undefined, undefined, undefined]])
+    })
+  })
+
   describe('clearing the transcript', () => {
     const GAP = { fromMs: 100, toMs: 9_000, reason: 'connection-lost' } as const
     const say = (text: string) => {

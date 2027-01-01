@@ -51,6 +51,13 @@ beforeEach(async () => {
     }
   )
   captionIpc.answer('ai.interpretation.engine.list', () => [])
+  captionIpc.answer('ai.interpretation.capture.attach', async () => [])
+  captionIpc.answer('ai.interpretation.microphone.get_state', () => ({ permission: 'granted', capture: 'on' }))
+  captionIpc.answer('ai.interpretation.system_sound.get_state', () => ({
+    supported: true,
+    permission: 'unknown',
+    capture: 'off'
+  }))
   captionIpc.answer('ai.interpretation.caption_window.set_layout', () => ({
     stripSide: 'above',
     stripHeight: 0,

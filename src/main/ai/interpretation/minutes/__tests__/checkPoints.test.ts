@@ -7,8 +7,8 @@ import { prepareMeeting } from '../meeting'
 import type { DraftPoint } from '../readAnswer'
 import { plainText, shortTranscript } from './standInModel'
 
-const mira: CaptionSpeaker = { id: 'a', name: 'Mira', match: 'matched' }
-const maybeBen: CaptionSpeaker = { id: 'b', name: 'Ben', match: 'unsure' }
+const mira: CaptionSpeaker = { id: 'a', number: 1, name: 'Mira', match: 'matched' }
+const maybeBen: CaptionSpeaker = { id: 'b', number: 2, name: 'Ben', match: 'unsure' }
 const meeting = prepareMeeting(
   shortTranscript([
     { original: 'I will send the new list by Thursday.', speaker: mira },

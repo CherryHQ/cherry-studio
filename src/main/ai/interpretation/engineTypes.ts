@@ -1,5 +1,6 @@
 import type {
   CaptionSegment,
+  CaptionSpeaker,
   InterpretationDirection,
   InterpretationEngineInfo,
   InterpretationGap,
@@ -9,8 +10,12 @@ import type {
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
+/** A speaker as an engine knows them. The session service adds the number. */
+export type EngineSpeaker = Omit<CaptionSpeaker, 'number'>
+export type EngineSegment = Omit<CaptionSegment, 'speaker'> & { readonly speaker?: EngineSpeaker }
+
 export type InterpretationEngineEvent =
-  | { readonly type: 'segment'; readonly segment: CaptionSegment }
+  | { readonly type: 'segment'; readonly segment: EngineSegment }
   /** Report the gap before the connection returns. Reconnecting is the engine's own job. */
   | { readonly type: 'connection'; readonly connected: boolean }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
@@ -49,6 +54,11 @@ export interface InterpretationEngineRun {
    * starts again if this takes longer than five seconds.
    */
   setDirections?(directions: readonly InterpretationDirection[]): Promise<void>
+  /**
+   * Someone else began to speak at this session time, which was a second or more ago. End a caption there if its words
+   * are still open. Leave it out if the engine separates speakers itself or cannot cut. Must not block.
+   */
+  beginTurn?(atMs: number): void
 }
 
 /** `Omit` alone would merge the local and cloud variants. */
