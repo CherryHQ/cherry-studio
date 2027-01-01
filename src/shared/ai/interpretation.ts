@@ -268,6 +268,8 @@ export interface SpokenReading {
   readonly fromMs: number
   /** When its echo is over. Absent while it is being read. */
   readonly toMs?: number
+  /** Whether the session gets silence instead of the microphone in that time. */
+  readonly microphoneSilent: boolean
 }
 
 /** Why translations are not read aloud at the moment. */

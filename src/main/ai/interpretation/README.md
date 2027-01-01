@@ -235,7 +235,8 @@ windows receive, captions included.
   carries a WAV file, or null for silence at once. The sound never leaves the application for another program, so that
   a capture of system sound can leave it out.
 - `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
-  the captions, and `toMs` is absent while it may still be heard.
+  the captions, and `toMs` is absent while it may still be heard. `reading.microphoneSilent` says whether the session
+  gets silence from the microphone until then. The caption window shows that as a note, never as a fault.
 - The plugin's page for spoken translation edits `feature.interpretation.spoken.*`. `spoken.list_voices` gives it the
   installed voices of a language, and the one that reads without a choice.
 - The microphone is silent while it can hear a reading. `connectOwnVoice` of `InterpretationMicrophoneService` puts
