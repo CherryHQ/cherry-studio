@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -16,7 +17,7 @@ vi.mock('@application', async () => {
 })
 
 const { importArchiveFiles, isArtifactInstalled } = await import('../runtimeStorage')
-const { getSharedArtifact, getRuntimeRelease } = await import('../runtimeArtifacts')
+const { getSharedArtifact, getRuntimeRelease, currentPlatformKey } = await import('../runtimeArtifacts')
 
 const artifact = getSharedArtifact('onnxruntime-node')
 
@@ -51,11 +52,29 @@ function nativeEntryHeader(): Buffer {
   return header
 }
 
-function writeArtifactFolder(dir: string, entry: Buffer): void {
+/** The release key an installed folder records, as a copied folder would carry it. */
+function releaseKeyOf(): string {
+  const archive = baseArchive()
+  return [artifact.id, artifact.version, currentPlatformKey(), archive.installSubdir, archive.tarballSha256].join(':')
+}
+
+function writeReceipt(dir: string, names: string[], release = releaseKeyOf()): void {
+  const files: Record<string, { identity: string; sha256: string }> = {}
+  for (const name of names) {
+    const digest = createHash('sha256')
+      .update(readFileSync(path.join(dir, name)))
+      .digest('hex')
+    files[name] = { identity: `test:${name}`, sha256: digest }
+  }
+  writeFileSync(path.join(dir, '.runtime.json'), JSON.stringify({ release, files }))
+}
+
+function writeArtifactFolder(dir: string, entry: Buffer, receipt: 'matching' | 'none' = 'matching'): void {
   const archive = baseArchive()
   mkdirSync(dir, { recursive: true })
   for (const file of archive.supportFiles) writeFileSync(path.join(dir, file), file)
   writeFileSync(path.join(dir, archive.entryFile), entry)
+  if (receipt === 'matching') writeReceipt(dir, [...archive.supportFiles, archive.entryFile])
 }
 
 beforeEach(() => {
@@ -108,6 +127,45 @@ describe('offline runtime import', () => {
     // The entry file sits in the platform subdirectory, so only the support file is missing.
     expect(error.message).toContain(archive.supportFiles[0])
     expect(error.message).not.toContain(archive.entryFile)
+  })
+
+  it('refuses a folder that carries no receipt to check its files against', async () => {
+    const archive = baseArchive()
+    const sourceDir = path.join(installDir, 'unverified')
+    writeArtifactFolder(sourceDir, nativeEntryHeader(), 'none')
+
+    await expect(importArchiveFiles(artifact, sourceDir, archive)).rejects.toThrow(/\.runtime\.json/)
+    expect(isArtifactInstalled(artifact)).toBe(false)
+  })
+
+  it('refuses a receipt that describes a different release', async () => {
+    const archive = baseArchive()
+    const sourceDir = path.join(installDir, 'foreign-receipt')
+    writeArtifactFolder(sourceDir, nativeEntryHeader(), 'none')
+    writeReceipt(sourceDir, [...archive.supportFiles, archive.entryFile], 'onnxruntime-node:0.0.0:other:dir:sha')
+
+    await expect(importArchiveFiles(artifact, sourceDir, archive)).rejects.toThrow(/describes/)
+    expect(isArtifactInstalled(artifact)).toBe(false)
+  })
+
+  it('refuses a receipt it cannot read', async () => {
+    const archive = baseArchive()
+    const sourceDir = path.join(installDir, 'damaged-receipt')
+    writeArtifactFolder(sourceDir, nativeEntryHeader(), 'none')
+    writeFileSync(path.join(sourceDir, '.runtime.json'), '{"release": ')
+
+    await expect(importArchiveFiles(artifact, sourceDir, archive)).rejects.toThrow(/cannot be read/)
+    expect(isArtifactInstalled(artifact)).toBe(false)
+  })
+
+  it('refuses a file that no longer matches the digest its receipt records', async () => {
+    const archive = baseArchive()
+    const sourceDir = path.join(installDir, 'truncated')
+    writeArtifactFolder(sourceDir, nativeEntryHeader())
+    truncateSync(path.join(sourceDir, archive.supportFiles[0]), 0)
+
+    await expect(importArchiveFiles(artifact, sourceDir, archive)).rejects.toThrow(/does not match the runtime receipt/)
+    expect(isArtifactInstalled(artifact)).toBe(false)
   })
 
   it('refuses a folder whose entry file is not a native binary for this machine', async () => {

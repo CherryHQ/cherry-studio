@@ -302,22 +302,32 @@ export async function installExtractedFiles(
   await recordFiles(artifact, platform, { signal })
 }
 
+type SourceReceipt =
+  | { status: 'verified'; files: VerifiedFiles }
+  | { status: 'absent' }
+  | { status: 'unreadable'; detail: string }
+  | { status: 'other-release'; recordedRelease: string }
+
 /**
- * The source folder's own receipt, when it describes exactly this release. A copied runtime directory
- * carries one from the machine it came from; a receipt for another release proves nothing about these
- * bytes, so it is ignored rather than treated as a mismatch.
+ * The source folder's own receipt. A copied runtime directory carries one from the machine it came
+ * from, and it is the only evidence the copied bytes are the ones this release contains: an absent,
+ * damaged or foreign receipt leaves nothing to compare against, so it is reported rather than skipped.
  */
-function readSourceReceipt(
-  sourceRoot: string,
-  artifact: SharedArtifact,
-  archive: RuntimeArchive
-): VerifiedFiles | undefined {
+function readSourceReceipt(sourceRoot: string, artifact: SharedArtifact, archive: RuntimeArchive): SourceReceipt {
+  const file = path.join(sourceRoot, receiptName)
+  if (!fs.existsSync(file)) return { status: 'absent' }
+  let parsed: unknown
   try {
-    const receipt = receiptSchema.parse(JSON.parse(fs.readFileSync(path.join(sourceRoot, receiptName), 'utf8')))
-    return receipt.release === releaseKey(artifact, archive) ? receipt.files : undefined
-  } catch {
-    return undefined
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    return { status: 'unreadable', detail: error instanceof Error ? error.message : String(error) }
   }
+  const receipt = receiptSchema.safeParse(parsed)
+  if (!receipt.success) return { status: 'unreadable', detail: 'unexpected shape' }
+  if (receipt.data.release !== releaseKey(artifact, archive)) {
+    return { status: 'other-release', recordedRelease: receipt.data.release }
+  }
+  return { status: 'verified', files: receipt.data.files }
 }
 
 /** Copies a user-supplied copy of one archive into place, for machines that cannot reach the
@@ -338,6 +348,25 @@ export async function importArchiveFiles(
     throw new Error(`${artifact.id}: missing ${missing.join(', ')} in ${sourceDir}`)
   }
 
+  // An imported folder has no tarball checksum behind it. The receipt it was copied with is the only
+  // record of what this release contains, so a folder without one is refused instead of installed:
+  // otherwise unverified bytes would earn an installation receipt of their own and look proven.
+  const sourceReceipt = readSourceReceipt(sourceRoot, artifact, archive)
+  if (sourceReceipt.status === 'absent') {
+    throw new Error(
+      `${artifact.id}: ${sourceRoot} holds no ${receiptName}, so its files cannot be checked against this release. ` +
+        'Copy the whole runtime folder from a machine that has already installed it.'
+    )
+  }
+  if (sourceReceipt.status === 'other-release') {
+    throw new Error(
+      `${artifact.id}: the ${receiptName} in ${sourceRoot} describes ${sourceReceipt.recordedRelease}, not ${releaseKey(artifact, archive)}`
+    )
+  }
+  if (sourceReceipt.status === 'unreadable') {
+    throw new Error(`${artifact.id}: the ${receiptName} in ${sourceRoot} cannot be read (${sourceReceipt.detail})`)
+  }
+
   // Copy privately on the destination filesystem, then publish completed files by rename with the
   // loadable entry last, matching the download path. A unique directory also keeps import cleanup
   // separate from concurrent download staging.
@@ -348,17 +377,14 @@ export async function importArchiveFiles(
     for (const file of files) {
       await fs.promises.copyFile(path.join(sourceRoot, file), path.join(stagingDir, file))
     }
-    // A copied folder carries its own receipt. When it describes this release, every copied file must
-    // match the digest it records: a truncated or half-copied support library would otherwise be
-    // installed and pinned as this runtime, and the arch check below only reads the entry binary.
-    const sourceReceipt = readSourceReceipt(sourceRoot, artifact, archive)
-    if (sourceReceipt) {
-      for (const file of files) {
-        const expected = sourceReceipt[file]
-        const actual = await hashFileSha256(path.join(stagingDir, file))
-        if (!expected || expected.sha256 !== actual) {
-          throw new Error(`${artifact.id}: ${file} does not match the runtime receipt in ${sourceRoot}`)
-        }
+    // Every copied file must match the digest the source receipt records: a truncated or half-copied
+    // support library would otherwise be installed and pinned as this runtime, and the arch check
+    // below only reads the entry binary.
+    for (const file of files) {
+      const expected = sourceReceipt.files[file]
+      const actual = await hashFileSha256(path.join(stagingDir, file))
+      if (!expected || expected.sha256 !== actual) {
+        throw new Error(`${artifact.id}: ${file} does not match the runtime receipt in ${sourceRoot}`)
       }
     }
 
