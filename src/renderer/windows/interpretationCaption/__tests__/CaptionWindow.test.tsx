@@ -863,14 +863,15 @@ describe('CaptionWindow', () => {
     })
 
     it.each([
-      [false, undefined, 'The voice is off'],
-      [false, 'output-unavailable', 'The voice is off'],
-      [true, undefined, 'The voice is on'],
-      [true, 'output-unavailable', 'The chosen output is not connected'],
-      [true, 'hears-own-sound', 'Nothing is read aloud']
-    ] as const)('says whether the voice is heard (on: %s, problem: %s)', async (enabled, reason, text) => {
+      [false, {}, 'The voice is off'],
+      [false, { problem: { reason: 'output-unavailable' } }, 'The voice is off'],
+      [true, {}, 'The voice is on'],
+      [true, { waitingForPause: true }, 'The voice is waiting for a pause'],
+      [true, { problem: { reason: 'output-unavailable' } }, 'The chosen output is not connected'],
+      [true, { problem: { reason: 'hears-own-sound' } }, 'Nothing is read aloud']
+    ] as const)('says whether the voice is heard (on: %s, state: %j)', async (enabled, state, text) => {
       storedPreferences.values = { 'feature.interpretation.spoken.enabled': enabled }
-      captionIpc.answer('ai.interpretation.spoken.get_state', () => (reason ? { problem: { reason } } : {}))
+      captionIpc.answer('ai.interpretation.spoken.get_state', () => state)
       const { user } = await openWithTimers(snapshot('running'))
       await user.hover(button('Read translations aloud'))
       await act(() => vi.advanceTimersByTimeAsync(600))

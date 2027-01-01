@@ -37,6 +37,8 @@ const ANSWER_TIMEOUT_MS = 3_000
 const PAUSE_MS = 1_000
 /** With system sound, a sentence that is this old no longer waits for a pause, because a call may never make one. */
 const LONGEST_WAIT_MS = 4_000
+/** A longer wait for a pause could look as if the voice were broken. */
+const UNEXPLAINED_WAIT_MS = 4_000
 const SAMPLE_TIMEOUT_MS = 60_000
 /** A sentence that waited for a pause is made again if it should be read this much faster by now. */
 const NOTICEABLE_SPEED_UP = 0.1
@@ -88,6 +90,8 @@ export class SpokenTranslationService extends BaseService {
   private heardMs = 0
   private quietSinceMs = 0
   private pause?: PromiseWithResolvers<void>
+  /** Runs from the first wait for a pause until something is read or nothing waits any more. */
+  private waitTimer?: ReturnType<typeof setTimeout>
   private spokenState: SpokenTranslationState = {}
 
   protected override onInit(): void {
@@ -240,19 +244,23 @@ export class SpokenTranslationService extends BaseService {
       const next = this.next()
       if (!next) {
         this.work = undefined
+        this.endWait()
         return
       }
       const { sentence, speedUp } = next
       const sound = await this.prepare(sentence, speedUp, work.signal)
       if (this.work !== work) return
       if (sound && this.mustWait()) {
+        this.beginWait()
         await this.nextPause(work.signal)
         if (this.work !== work) return
         const now = this.next()
         if (now?.sentence !== sentence || now.speedUp - speedUp >= NOTICEABLE_SPEED_UP) continue
       }
       this.queue.keep((waiting) => waiting !== sentence)
-      if (sound) await this.play(sentence, sound)
+      if (!sound) continue
+      this.endWait()
+      await this.play(sentence, sound)
     }
   }
 
@@ -329,6 +337,22 @@ export class SpokenTranslationService extends BaseService {
     return pause.promise
   }
 
+  /** Goes on when a newer sentence takes the place of the one that waited. */
+  private beginWait(): void {
+    this.waitTimer ??= setTimeout(() => {
+      if (this.mustWait()) this.publish({ ...this.spokenState, waitingForPause: true })
+      // The pause has come or the wait beside a call is over, and only the sound is still being made.
+      else this.waitTimer = undefined
+    }, UNEXPLAINED_WAIT_MS)
+  }
+
+  private endWait(): void {
+    clearTimeout(this.waitTimer)
+    this.waitTimer = undefined
+    const { waitingForPause, ...state } = this.spokenState
+    if (waitingForPause) this.publish(state)
+  }
+
   private rule(): OwnVoiceRule {
     const headphones = application.get('PreferenceService').get(HEADPHONES_KEY)
     return ownVoiceRule(this.sources(), typeof this.output === 'string' && headphones.includes(this.output))
@@ -382,6 +406,7 @@ export class SpokenTranslationService extends BaseService {
   private interrupt(): void {
     this.work?.abort()
     this.work = undefined
+    this.endWait()
     if (!this.playback) return
     if (this.windowId) application.get('IpcApiService').send(this.windowId, 'ai.interpretation.spoken.requested', null)
     this.endPlayback()
@@ -443,9 +468,8 @@ export class SpokenTranslationService extends BaseService {
   }
 
   private setProblem(problem: SpokenTranslationProblem | undefined): void {
-    if (!problem && !this.spokenState.problem) return
-    const { reading } = this.spokenState
-    this.publish({ ...(reading && { reading }), ...(problem && { problem }) })
+    const { problem: previous, ...state } = this.spokenState
+    if (problem || previous) this.publish({ ...state, ...(problem && { problem }) })
   }
 
   private publish(state: SpokenTranslationState): void {

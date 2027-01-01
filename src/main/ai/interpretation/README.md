@@ -151,6 +151,8 @@ windows receive, captions included.
 - `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
   the captions, and `toMs` is absent while it may still be heard. `reading.microphoneSilent` says whether the session
   gets silence from the microphone until then. The caption window shows that as a note, never as a fault.
+  `waitingForPause` says that a sentence has waited for some seconds because people speak without a pause. The button
+  in the caption toolbar shows it, and it is no problem either.
 - The plugin's page for spoken translation edits `feature.interpretation.spoken.*`. `spoken.list_voices` gives it the
   installed voices of a language, and the one that reads without a choice.
 - The microphone is silent while it can hear a reading. `connectOwnVoice` of `InterpretationMicrophoneService` puts
