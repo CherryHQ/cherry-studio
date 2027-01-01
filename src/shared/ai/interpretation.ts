@@ -143,7 +143,9 @@ export interface InterpretationCaptureRequest {
 export type InterpretationCaptureEvent =
   /** `device` is its name and `deviceId` the physical device, if the system tells. */
   | { readonly type: 'opened'; readonly device: string; readonly deviceId?: string }
-  | { readonly type: 'default-changed' | 'unavailable' | 'denied' }
+  | { readonly type: 'default-changed' | 'denied' }
+  /** `quietMs`: how long the open device had delivered nothing. What arrived in that time was not its sound. */
+  | { readonly type: 'unavailable'; readonly quietMs?: number }
 
 /** Where the main process put the caption window. Sizes are in the window's CSS pixels. */
 export interface CaptionWindowPlacement {

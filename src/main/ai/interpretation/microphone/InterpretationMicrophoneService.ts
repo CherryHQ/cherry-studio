@@ -190,7 +190,7 @@ export class InterpretationMicrophoneService extends BaseService {
         application.get('InterpretationSessionService').failSession(capture.sessionId, 'microphone_permission')
         return
       case 'unavailable':
-        this.handleCaptureUnavailable(capture.sessionId, false)
+        this.handleCaptureUnavailable(capture.sessionId, false, event.quietMs)
     }
   }
 
@@ -343,10 +343,10 @@ export class InterpretationMicrophoneService extends BaseService {
     }, timeoutMs)
   }
 
-  private handleCaptureUnavailable(sessionId: string, giveUpNow: boolean): void {
+  private handleCaptureUnavailable(sessionId: string, giveUpNow: boolean, quietMs?: number): void {
     if (this.listeningSessionId !== sessionId) return
     const elapsed = this.elapsedOf(sessionId)
-    this.timeline.markCaptureLost(elapsed)
+    this.timeline.markCaptureLost(elapsed, quietMs)
     this.clearTimers()
     this.releaseActiveCapture(true)
     this.device = undefined

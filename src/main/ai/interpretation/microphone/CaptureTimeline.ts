@@ -33,11 +33,12 @@ export class CaptureTimeline {
     this.nextCaptureFrame = 0
   }
 
-  markCaptureLost(sessionElapsedMs: number): void {
+  /** `quietMs` is the last part of what arrived, in which the device had already stopped delivering. */
+  markCaptureLost(sessionElapsedMs: number, quietMs = 0): void {
     if (this.missingFromMs === undefined) {
       this.missingFromMs =
         this.captureBaseSessionFrame !== undefined
-          ? Math.round(this.sessionFrame / FRAMES_PER_MS)
+          ? Math.max(0, Math.round(this.sessionFrame / FRAMES_PER_MS) - quietMs)
           : Math.max(Math.round(sessionElapsedMs), Math.round(this.sessionFrame / FRAMES_PER_MS))
     }
     this.requireGapThreshold = false

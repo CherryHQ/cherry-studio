@@ -439,6 +439,32 @@ describe('InterpretationMicrophoneService', () => {
       expect(sessions.getSnapshot().gaps).toHaveLength(1)
     })
 
+    it('counts the time in which the open device had delivered nothing as lost', async () => {
+      const { captureId } = await startRunning()
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
+      for (let i = 0; i < 50; i++) {
+        await vi.advanceTimersByTimeAsync(100)
+        microphone.write(CAPTION_WINDOW_ID, {
+          captureId,
+          startFrame: i * 1_600,
+          capturedAt: Date.now(),
+          samples: sineChunk(0.05)
+        })
+      }
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable', quietMs: 3_000 } })
+
+      await vi.advanceTimersByTimeAsync(600)
+      const retry = lastRequest()!
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId: retry.captureId,
+        startFrame: 0,
+        capturedAt: Date.now(),
+        samples: sineChunk(0.05)
+      })
+      expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 2_000, toMs: 5_500, reason: 'audio-lost' }])
+      expect(engine.run.write.mock.lastCall![0].startFrame).toBe(5_500 * 16)
+    })
+
     it('places the first audio where it was captured, however long it waited', async () => {
       const { captureId } = await startRunning()
       const startedAt = Date.now()
