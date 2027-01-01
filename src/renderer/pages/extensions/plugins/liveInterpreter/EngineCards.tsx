@@ -1,5 +1,5 @@
-import { ArrowUpRight, Cloud, Languages, Laptop, LoaderCircle, Lock, TriangleAlert, Wifi } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { ArrowUpRight, Cloud, Coins, Languages, Laptop, LoaderCircle, Lock, TriangleAlert, Wifi } from 'lucide-react'
+import { type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -8,9 +8,10 @@ import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { InterpretationEngineInfo, InterpretationModelChoice } from '@shared/ai/interpretation'
 
 import { EngineModels } from './EngineModels'
-import { engineLanguages, engineProblem } from './interpreterSetup'
+import { engineLanguages, engineOffer, engineProblem } from './interpreterSetup'
 import { useLanguageList } from './LanguagePairPicker'
 import { useProblemText } from './problemText'
+import { ProviderSettingsButton } from './ProviderSettingsButton'
 import { RadioDot } from './RadioDot'
 import { SettingPanel } from './Setting'
 import type { InterpreterSetup } from './useInterpreterSetup'
@@ -27,6 +28,7 @@ export function EngineCards({
   const choosable = (['recognition', 'translation'] as const).every((role) =>
     models.some((model) => model.role === role)
   )
+  const { offered, services } = engineOffer(engines, engine?.id)
 
   return (
     <SettingPanel
@@ -46,7 +48,7 @@ export function EngineCards({
       }>
       {engines.length ? (
         <div className="grid gap-3 @2xl/settings:grid-cols-2">
-          {engines.map((info) => (
+          {offered.map((info) => (
             <EngineCard
               key={info.id}
               engine={info}
@@ -55,6 +57,7 @@ export function EngineCards({
               onChoose={() => chooseEngine(info.id)}
             />
           ))}
+          {services.length > 0 && <CloudSetup services={services} />}
         </div>
       ) : (
         <p className="flex h-16 items-center rounded-lg border border-dashed border-border px-3 text-sm text-muted-foreground">
@@ -79,6 +82,7 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
   const problemText = useProblemText(models)
   const Icon = engine.kind === 'cloud' ? Cloud : Laptop
   const problem = engineProblem(engine)
+  const privacyId = useId()
   return (
     <label className="group relative min-w-0 cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
       <input
@@ -86,6 +90,8 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
         name="interpreter-engine"
         className="peer sr-only"
         aria-label={engineName(engine, t)}
+        // Two engines of one service have the same name.
+        aria-describedby={privacyId}
         checked={checked}
         disabled={problem === 'unsupported'}
         onChange={onChoose}
@@ -98,7 +104,9 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
         </span>
         <span className="grid grid-cols-[1rem_minmax(4.5rem,max-content)_minmax(0,1fr)] gap-x-2">
           <Fact icon={Lock} name={t('interpretation.settings.privacy')}>
-            <EnginePrivacy engine={engine} />
+            <span id={privacyId}>
+              <EnginePrivacy engine={engine} />
+            </span>
           </Fact>
           <Fact icon={Wifi} name={t('interpretation.settings.network')}>
             {t(engine.offline ? 'interpretation.settings.works_offline' : 'interpretation.settings.needs_connection')}
@@ -106,6 +114,18 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
           <Fact icon={Languages} name={t('interpretation.settings.languages')}>
             {listLanguages(engineLanguages(engine))}
           </Fact>
+          {engine.pricingUrl && (
+            <Fact icon={Coins} name={t('interpretation.settings.cost')}>
+              {t('interpretation.settings.cost_cloud')}{' '}
+              <a
+                href={engine.pricingUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="whitespace-nowrap underline underline-offset-2">
+                {t('interpretation.settings.prices')}
+              </a>
+            </Fact>
+          )}
         </span>
         {problem && (
           <span className="mt-1 flex items-center gap-2 text-xs leading-6">
@@ -119,6 +139,29 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
         )}
       </span>
     </label>
+  )
+}
+
+interface SetupProps {
+  readonly services: ReturnType<typeof engineOffer>['services']
+}
+
+/** Stands in for the engines in the cloud until one of them has a key. */
+function CloudSetup({ services }: SetupProps) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-col rounded-lg border border-dashed border-border p-3">
+      <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
+        <Cloud aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
+        {t('interpretation.settings.cloud_setup')}
+      </h3>
+      <p className="mb-3 text-xs leading-6 text-muted-foreground">{t('interpretation.settings.cloud_setup_hint')}</p>
+      <div className="mt-auto flex flex-wrap gap-2">
+        {services.map(({ id, providerId, service }) => (
+          <ProviderSettingsButton key={id} providerId={providerId} service={service} />
+        ))}
+      </div>
+    </div>
   )
 }
 

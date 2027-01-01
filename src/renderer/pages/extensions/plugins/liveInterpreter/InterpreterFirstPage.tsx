@@ -3,7 +3,7 @@ import { ChevronRight, Cloud, Laptop, Play, Square } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, InfoTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
@@ -12,9 +12,11 @@ import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { isMac } from '@renderer/utils/platform'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
+import { shareScript } from '@shared/ai/languageScripts'
 import { directionsOf } from '@shared/utils/interpretationSetup'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
+import { ClickableIconTooltip } from '../ClickableIconTooltip'
 import { CaptionPreview } from './CaptionPreview'
 import { canInterpret } from './interpreterSetup'
 import { LanguagePairPicker } from './LanguagePairPicker'
@@ -65,16 +67,21 @@ export function LanguagesPanel({ setup: { engine }, session: { pair, active, cha
         <h2 id={titleId} className="text-sm font-medium">
           {t('interpretation.settings.languages')}
         </h2>
-        <Segments
-          aria-label={t('interpretation.settings.direction')}
-          disabled={disabled}
-          value={pair.twoWay ? 'both' : 'one'}
-          options={[
-            { value: 'both', label: t('interpretation.settings.both_ways'), disabled: !bothWays },
-            { value: 'one', label: t('interpretation.settings.one_way') }
-          ]}
-          onValueChange={(value) => void changePair({ ...pair, twoWay: value === 'both' })}
-        />
+        <div className="flex items-center gap-1.5">
+          {pair.twoWay && shareScript(pair.first, pair.second) && (
+            <ClickableIconTooltip icon={InfoTooltip} content={t('interpretation.settings.same_script_hint')} />
+          )}
+          <Segments
+            aria-label={t('interpretation.settings.direction')}
+            disabled={disabled}
+            value={pair.twoWay ? 'both' : 'one'}
+            options={[
+              { value: 'both', label: t('interpretation.settings.both_ways'), disabled: !bothWays },
+              { value: 'one', label: t('interpretation.settings.one_way') }
+            ]}
+            onValueChange={(value) => void changePair({ ...pair, twoWay: value === 'both' })}
+          />
+        </div>
       </div>
       <LanguagePairPicker engine={engine} pair={pair} disabled={disabled} onChange={(next) => void changePair(next)} />
     </section>

@@ -645,6 +645,8 @@ export type RendererPersistCacheSchema = {
   'external_app.target.preferences': CacheValueTypes.ExternalOpenTargetPreferences
   // Recently picked emojis (MRU order, capped to 32) shown at the top of the shared emoji picker
   'ui.emoji.recently_used': string[]
+  // Languages picked for interpretation (BCP 47, MRU order, capped to 5), shown at the top of its language menus
+  'ui.interpretation.recent_languages': string[]
   // Screenshot overlay tool preferences — persisted because muscle memory should survive restarts,
   // and main's relay of renderer persist writes also keeps a session's per-display overlays in step.
   'ui.screenshot.color_mode': 'hex' | 'rgb'
@@ -732,6 +734,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'feature.marketplace.skill_catalog': null,
   'external_app.target.preferences': {},
   'ui.emoji.recently_used': [],
+  'ui.interpretation.recent_languages': [],
   'ui.screenshot.color_mode': 'hex',
   // Each must be a member of the matching preset list in renderer/windows/screenshot/constants.ts,
   // or the overlay opens with no swatch, width or size marked as current.

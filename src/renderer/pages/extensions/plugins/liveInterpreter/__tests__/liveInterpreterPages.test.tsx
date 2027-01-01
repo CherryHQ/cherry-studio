@@ -1,7 +1,7 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, configure, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactElement } from 'react'
+import { type ReactElement, useSyncExternalStore } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useSharedCacheSelector, useSharedCacheValue } from '@data/hooks/useCache'
@@ -40,9 +40,27 @@ vi.unmock('@data/hooks/usePreference')
 // People confirm in the real dialog.
 vi.mock('@renderer/services/popup', (importOriginal) => importOriginal())
 vi.stubGlobal('api', { preference: storedPreferences.api })
+const providers = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  const store = {
+    list: [] as object[],
+    change: (list: object[]) => {
+      store.list = list
+      for (const listener of listeners) listener()
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    }
+  }
+  return store
+})
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useMutation: () => ({ trigger: vi.fn() }),
-  useQuery: () => ({ data: [], refetch: vi.fn() }),
+  useQuery: (path: string) => {
+    const list = useSyncExternalStore(providers.subscribe, () => providers.list)
+    return { data: path === '/providers' ? list : [], refetch: vi.fn() }
+  },
   useDataChange: vi.fn(),
   useWriteCache: () => vi.fn(),
   useInvalidateCache: () => vi.fn()
@@ -185,6 +203,7 @@ beforeEach(async () => {
   vi.mocked(useSharedCacheSelector).mockImplementation((keys, select) =>
     select(keys.map((key) => useSharedCacheValue(key)) as never)
   )
+  providers.list = []
   storedPreferences.values = {}
   preferenceService.clearCache()
   captionIpc.reset()
@@ -431,6 +450,92 @@ describe('languages and engine', () => {
     await userEvent.click(await button('Swap languages'))
     expect(requestsTo('ai.interpretation.session.set_directions').at(-1)).toMatchObject({ directions: [EN_ZH, ZH_EN] })
     await waitFor(() => expect(read('feature.interpretation.languages')).toMatchObject({ first: 'en', second: 'zh' }))
+  })
+})
+
+describe('engines in the cloud', () => {
+  const BEIJING = {
+    ...CLOUD,
+    id: 'beijing',
+    service: 'Example Cloud (Beijing)',
+    providerId: 'example-cn',
+    pricingUrl: 'https://example.com/prices',
+    status: 'needs-key'
+  }
+  const SINGAPORE = { ...BEIJING, id: 'singapore', service: 'Example Cloud (Singapore)', providerId: 'example-intl' }
+  const opened = () => requestsTo('navigation.open_route_in_main')
+
+  it('leads to the setup until one has a key, and then shows that one', async () => {
+    engines = [LOCAL, BEIJING, SINGAPORE]
+    openAt(RECOGNITION)
+    expect(await screen.findByText('Engine in the cloud')).toBeVisible()
+    expect(screen.queryByRole('radio', { name: 'Example' })).toBeNull()
+    await userEvent.click(await button('Open provider settings: Example Cloud (Singapore)'))
+    expect(opened()).toEqual([{ path: '/settings/provider?id=example-intl' }])
+
+    engines = [LOCAL, BEIJING, { ...SINGAPORE, status: 'ready' }]
+    await act(async () => providers.change([{ id: 'example-intl' }]))
+    const engine = await screen.findByRole('radio', { name: 'Example' })
+    expect(engine).toHaveAccessibleDescription('Audio is sent to Example Cloud (Singapore)')
+    expect(screen.queryByText('Engine in the cloud')).toBeNull()
+  })
+
+  it('tells what both ways cost and leads to the prices', async () => {
+    engines = [LOCAL, { ...BEIJING, status: 'ready' }]
+    openAt(RECOGNITION)
+    expect(await screen.findByText(/Both ways costs about twice as much/)).toBeVisible()
+    const prices = screen.getByRole('link', { name: 'Prices' })
+    expect(prices).toHaveAttribute('href', 'https://example.com/prices')
+    await userEvent.click(prices)
+    expect(screen.getByRole('radio', { name: 'Example Local' })).toBeChecked()
+  })
+
+  it.each([
+    ['has no key', 'needs-key', 'The interpretation engine needs an API key.'],
+    [
+      'has an address without interpretation',
+      'unsupported-provider',
+      'The address in the provider settings does not offer live interpretation.'
+    ]
+  ])('leads to the settings of the chosen engine when it %s', async (_case, status, reason) => {
+    engines = [LOCAL, { ...BEIJING, status }]
+    storedPreferences.values = { 'feature.interpretation.engine': 'beijing' }
+    openAt(PAGE)
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason)
+    expect(await button('Start')).toBeDisabled()
+    await userEvent.click(await button('Open provider settings'))
+    expect(opened()).toEqual([{ path: '/settings/provider?id=example-cn' }])
+  })
+
+  it('leads to the settings of the engine that failed, and only when they can help', async () => {
+    openAt(PAGE)
+    await button('Start')
+    const { id, name, kind, service, providerId } = SINGAPORE
+    const engine = { id, name, kind, service, providerId }
+    await session('failed', { reason: 'no_credit', engine })
+    expect(await screen.findByRole('alert')).toHaveTextContent('The account has no credit left')
+    expect(screen.queryByRole('button', { name: 'Open provider settings' })).toBeNull()
+
+    await session('failed', { reason: 'key_invalid', engine })
+    await userEvent.click(await button('Open provider settings'))
+    expect(opened()).toEqual([{ path: '/settings/provider?id=example-intl' }])
+  })
+
+  it('says that captions wait when both languages are written alike', async () => {
+    const languages = ['de', 'en', 'zh'].flatMap((source) =>
+      ['de', 'en', 'zh'].filter((target) => target !== source).map((target) => ({ source, target }))
+    )
+    engines = [{ ...LOCAL, languages }]
+    storedPreferences.values = { 'feature.interpretation.languages': { first: 'de', second: 'en', twoWay: true } }
+    openAt(RECOGNITION)
+    const panel = within(await screen.findByRole('region', { name: 'Languages' }))
+    const note = { name: /^These two languages are written alike\./ }
+    await userEvent.hover(panel.getByRole('button', note))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('These two languages are written alike.')
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Second language: English' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Chinese' }))
+    await waitFor(() => expect(panel.queryByRole('button', note)).toBeNull())
   })
 })
 
