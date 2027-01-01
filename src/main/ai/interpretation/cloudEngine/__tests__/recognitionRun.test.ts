@@ -471,6 +471,24 @@ describe('CloudEngineRun with a service that only recognises', () => {
       expect(live.gaps.map(({ reason }) => reason)).toEqual(['not-translated', 'not-translated'])
     })
 
+    it('says exactly from which word on something is missing when the connection breaks during a stop', async () => {
+      await begin()
+      await live.listen(3_000)
+      const stopping = live.run.stop()
+      await until(() => service.latest.finishing)
+      await hears(1, '我们明天上午开会，讨论', [
+        ['我们', 400, 800, true],
+        ['明天上午', 800, 1_500, true],
+        ['开会，', 1_500, 2_000, true],
+        ['讨论', 2_000, 2_400, true]
+      ])
+      service.latest.drop()
+      await settleNetwork()
+      for (const { answer, text } of translator.requests) answer(`[${text}]`)
+      await stopping
+      expect(live.gaps).toEqual([{ fromMs: 2_400, toMs: 3_000, reason: 'connection-lost' }])
+    })
+
     it('asks for nothing more once the session is over', async () => {
       await begin()
       await live.listen(2_000)
