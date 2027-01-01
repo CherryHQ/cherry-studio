@@ -4902,10 +4902,13 @@ describe('BinaryManager', () => {
         'Binary backend not available'
       )
 
-      const failed = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')?.fd
-      expect(failed).toMatchObject({ status: 'failed', targetVersion: '0.25.0' })
+      const operations = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states') as Record<
+        string,
+        Record<string, unknown>
+      >
+      expect(operations.fd).toMatchObject({ status: 'failed', targetVersion: '0.25.0' })
       // An inherited marker tells the renderer to drop the target when it builds the Retry request.
-      expect(failed).not.toHaveProperty('targetInherited')
+      expect(operations.fd).not.toHaveProperty('targetInherited')
     })
 
     it('does not track state for a request rejected by validation', async () => {
