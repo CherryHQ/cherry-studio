@@ -110,6 +110,19 @@ describe('InterpretationSessionService', () => {
   })
 
   describe('while the plugin is switched off', () => {
+    it.each(['running', 'stopped'])('deletes what was said in a session that is %s', async (from) => {
+      const id = await running()
+      engine.emit({ type: 'segment', segment: segment('a', 1, ['Secret']) })
+      engine.emit({ type: 'gap', gap: { fromMs: 100, toMs: 9_000, reason: 'connection-lost' } })
+      if (from === 'stopped') await service.stop(id)
+      expect(captions()).toEqual(['Secret'])
+
+      switchPlugin(false)
+      expect(service.getSnapshot()).toMatchObject({ state: { phase: 'stopped' }, segments: [], gaps: [] })
+      switchPlugin(true)
+      expect(captions()).toEqual([])
+    })
+
     it('starts nothing and takes no audio', async () => {
       switchPlugin(false)
       await expect(start()).rejects.toThrow('plugin_disabled')

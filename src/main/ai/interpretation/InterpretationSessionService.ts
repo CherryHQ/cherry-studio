@@ -137,7 +137,9 @@ export class InterpretationSessionService extends BaseService {
     this.registerDisposable(this.registerEngine(localEngine))
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
-        if (this.session && !enabled) this.end(this.session, { phase: 'stopped' })
+        if (enabled) return
+        if (this.session) this.end(this.session, { phase: 'stopped' })
+        if (this.sessionState.phase !== 'idle') this.clearTranscript(this.sessionState.sessionId)
       })
     )
     if (import.meta.env.DEV) {

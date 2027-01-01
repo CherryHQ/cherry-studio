@@ -84,9 +84,10 @@ session has ended.
 ## Delete what was said
 
 The service keeps the text of the last session in memory only, also after the caption window has been closed. The
-next session replaces it. `session.clear_transcript` with the `sessionId` of `state` deletes it earlier; main-process
-code calls `clearTranscript(sessionId)`. Both are refused with `invalid_request` until that session has ended, so
-offer them only in phase `stopped` or `failed`. Phase, failure reason and clock stay, because they hold no text.
+next session replaces it, and switching the plugin off deletes it. `session.clear_transcript` with the `sessionId` of
+`state` deletes it earlier; main-process code calls `clearTranscript(sessionId)`. Both are refused with
+`invalid_request` until that session has ended, so offer them only in phase `stopped` or `failed`. Phase, failure
+reason and clock stay, because they hold no text.
 
 ## Supply audio
 
