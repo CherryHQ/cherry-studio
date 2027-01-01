@@ -1,7 +1,6 @@
 import {
   BookOpen,
   BrainCircuit,
-  Building2,
   Car,
   CodeXml,
   Database,
@@ -26,8 +25,11 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
 import { Dify } from '@cherrystudio/ui/icons/providers'
+import automatioLogo from '@renderer/assets/images/mcp/automatio.svg'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
+import brewserLogo from '@renderer/assets/images/mcp/brewser.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
+import markdownregistryLogo from '@renderer/assets/images/mcp/markdownregistry.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import supabirdLogo from '@renderer/assets/images/mcp/supabird.svg'
 import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
@@ -57,7 +59,8 @@ import {
   MarketplaceDetailHeader,
   MarketplaceDetailContent,
   MarketplaceGrid,
-  MarketplaceLoadState
+  MarketplaceEmpty,
+  MarketplaceError
 } from './MarketplaceComponents'
 import MarketplaceMcpProvider from './MarketplaceMcpProvider'
 import { providers as providerConfigs } from './providers/config'
@@ -68,7 +71,6 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.kling]: Film,
   [BuiltinMcpServerNames.klingCn]: Film,
   [BuiltinMcpServerNames.hypepaper]: GraduationCap,
-  [BuiltinMcpServerNames.roam]: Building2,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
   [BuiltinMcpServerNames.sequentialThinking]: Workflow,
   [BuiltinMcpServerNames.fetch]: Globe,
@@ -85,7 +87,10 @@ const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = 
   [BuiltinMcpServerNames.qveris]: qverisLogo,
   [BuiltinMcpServerNames.braveSearch]: braveLogo,
   [BuiltinMcpServerNames.didiMcp]: didiLogo,
-  [BuiltinMcpServerNames.supabird]: supabirdLogo
+  [BuiltinMcpServerNames.supabird]: supabirdLogo,
+  [BuiltinMcpServerNames.markdownregistry]: markdownregistryLogo,
+  [BuiltinMcpServerNames.automatio]: automatioLogo,
+  [BuiltinMcpServerNames.brewser]: brewserLogo
 }
 
 const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
@@ -249,7 +254,7 @@ export function MarketplaceMcp({
             </DialogContent>
           ) : null}
         </Dialog>
-        <MarketplaceLoadState empty={!providers.length && !markets.length} />
+        {!providers.length && !markets.length && <MarketplaceEmpty />}
         {providers.length ? (
           <section className="mb-7">
             <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.providers')}</h2>
@@ -315,11 +320,11 @@ export function MarketplaceMcp({
   }
   return (
     <>
-      <MarketplaceLoadState
-        error={catalog.error}
-        empty={!visible.length}
-        retry={() => catalog.retry().catch(() => {})}
-      />
+      {catalog.error ? (
+        <MarketplaceError retry={() => catalog.retry().catch(() => {})} />
+      ) : !visible.length ? (
+        <MarketplaceEmpty />
+      ) : null}
       {!preview && visible.length > 0 && <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.servers')}</h2>}
       <MarketplaceGrid
         items={visible}
@@ -358,7 +363,7 @@ export function MarketplaceMcp({
                 icon={<BuiltinMcpIcon name={selected.name} large />}
               />
               <MarketplaceDetailBody>
-                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">
+                <p className="text-sm leading-6 break-words whitespace-pre-wrap text-muted-foreground">
                   {description(selected)}
                 </p>
                 {selected.shouldConfig ? <Badge variant="secondary">{t('settings.mcp.requiresConfig')}</Badge> : null}

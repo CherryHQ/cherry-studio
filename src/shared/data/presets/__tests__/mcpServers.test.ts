@@ -133,6 +133,68 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps Brewser opt-in on the local address and prompts before scripts, signed-in requests and files', () => {
+    const server = preset(BuiltinMcpServerNames.brewser)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'http://127.0.0.1:8080/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'brewser', isActive: true }
+    for (const tool of ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['space_create', 'page_navigate', 'page_snapshot', 'run_hand_off']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
+  it('keeps Markdown Registry opt-in, sends no credentials and prompts before a file or draft is sent', () => {
+    const server = preset(BuiltinMcpServerNames.markdownregistry)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://markdownregistry.com/mcp/registry',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'markdownregistry', isActive: true }
+    for (const tool of ['trace_file', 'check_writing']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'find_files',
+      'file_history',
+      'what_changed',
+      'get_file',
+      'check_installed',
+      'skill_files',
+      'check_folder',
+      'listing_cost'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
+  it('keeps Automatio opt-in, sends no preset credentials and prompts before credits are spent or something is changed', () => {
+    const server = preset(BuiltinMcpServerNames.automatio)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://automatio.ai/api/v1/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'automatio', isActive: true }
+    for (const tool of ['web_read_url', 'browse_web', 'run_task', 'publish_website', 'email_send', 'send_message']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['get_browse_job', 'get_task', 'list_website_jobs', 'browser_batch_status', 'list_chats']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({
@@ -210,34 +272,6 @@ describe('PRESET_MCP_SERVERS', () => {
       'get_account_usage',
       'get_platform_status'
     ]) {
-      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
-    }
-  })
-
-  it('keeps @cherry/roam opt-in and prompts before it sends, changes or deletes anything', () => {
-    const server = preset(BuiltinMcpServerNames.roam)!
-    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://api.ro.am/mcp', isActive: false })
-    const installed = { ...server, id: 'roam', isActive: true }
-    for (const tool of [
-      'user_status_bubble_set',
-      'points_send',
-      'chat_post',
-      'chat_delete',
-      'reaction_add',
-      'emoji_delete',
-      'group_add',
-      'meeting_prompt_reply',
-      'meeting_share_link',
-      'meeting_link_update',
-      'calendar_event_create',
-      'onair_guest_add',
-      'folder_remove_members',
-      'webhook_subscribe',
-      'agents_files_delete'
-    ]) {
-      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
-    }
-    for (const tool of ['meeting_transcript', 'chat_search', 'chat_draft', 'calendar_list']) {
       expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
     }
   })
