@@ -21,6 +21,7 @@ import type { InterpretationVoices } from '@shared/data/preference/preferenceTyp
 import type { InputFor } from '@shared/ipc/types'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
+import type { ListeningSource } from '../microphone/ownVoice'
 import { type OwnVoiceRule, ownVoiceRule, SilentSpans } from './ownVoiceRule'
 import { ReadingQueue, type WaitingSentence } from './ReadingQueue'
 import { resolveSpokenVoice, type SpokenVoice } from './spokenVoices'
@@ -34,6 +35,8 @@ const ECHO_MS = 500
 const ANSWER_TIMEOUT_MS = 3_000
 /** Nobody has to speak for this long before the voice begins, if the microphone is silent meanwhile. */
 const PAUSE_MS = 1_000
+/** With system sound, a sentence that is this old no longer waits for a pause, because a call may never make one. */
+const LONGEST_WAIT_MS = 4_000
 const SAMPLE_TIMEOUT_MS = 60_000
 /** A sentence that waited for a pause is made again if it should be read this much faster by now. */
 const NOTICEABLE_SPEED_UP = 0.1
@@ -193,9 +196,15 @@ export class SpokenTranslationService extends BaseService {
       this.publish(problem ? { problem } : {})
     }
     if (!this.isListening()) this.silence()
-    if (this.rule() === 'do-not-read' || this.spokenState.problem?.reason === 'hears-own-sound') {
-      this.setProblem(this.lastingProblem())
-    }
+    this.followSources()
+  }
+
+  /** Only opened system sound can tell whether the voice is in it, so the answer may change while it is heard. */
+  private followSources(): void {
+    const problem = this.lastingProblem()
+    const refused = problem?.reason === 'hears-own-sound'
+    if (refused) this.silence()
+    if (refused !== (this.spokenState.problem?.reason === 'hears-own-sound')) this.setProblem(problem)
   }
 
   private take({ id, startMs, source, translation }: CaptionSegment): void {
@@ -295,14 +304,17 @@ export class SpokenTranslationService extends BaseService {
   private hear(untilMs: number, speaking: boolean): void {
     this.heardMs = untilMs
     if (speaking) this.quietSinceMs = untilMs
+    this.followSources()
     if (this.mustWait()) return
     this.pause?.resolve()
     this.pause = undefined
   }
 
-  /** People must not be cut off by a voice that silences the microphone. */
+  /** People must not be cut off by a voice that silences the microphone. What a call says is heard in any case. */
   private mustWait(): boolean {
-    return this.rule() === 'silence-microphone' && this.heardMs - this.quietSinceMs < PAUSE_MS
+    if (this.rule() !== 'silence-microphone' || this.heardMs - this.quietSinceMs >= PAUSE_MS) return false
+    const hearsCall = this.sources().some(({ kind }) => kind === 'system-sound')
+    return !hearsCall || this.queue.oldestAge(Date.now()) < LONGEST_WAIT_MS
   }
 
   private nextPause(signal: AbortSignal): Promise<void> {
@@ -313,10 +325,13 @@ export class SpokenTranslationService extends BaseService {
   }
 
   private rule(): OwnVoiceRule {
-    if (this.session.phase === 'idle') return 'keep-listening'
-    const sources = application.get('InterpretationMicrophoneService').getSources(this.session.sessionId)
     const headphones = application.get('PreferenceService').get(HEADPHONES_KEY)
-    return ownVoiceRule(sources, typeof this.output === 'string' && headphones.includes(this.output))
+    return ownVoiceRule(this.sources(), typeof this.output === 'string' && headphones.includes(this.output))
+  }
+
+  private sources(): readonly ListeningSource[] {
+    if (this.session.phase === 'idle') return []
+    return application.get('InterpretationMicrophoneService').getSources(this.session.sessionId)
   }
 
   /** Resolves when the sound has ended, for whatever reason. */
