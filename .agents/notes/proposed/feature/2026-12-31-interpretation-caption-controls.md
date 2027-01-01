@@ -44,7 +44,7 @@ For example, someone chooses yellow for the translation and white for the backgr
 
 ## Invariants
 
-- The transcript is never written to disk, logged or sent anywhere. Copying puts it on the clipboard because someone asked for it.
+- The transcript is never written to disk, logged or sent anywhere. Copying puts it on the clipboard because someone asked for it. The [transcripts proposal](2026-12-31-interpretation-transcripts.md) replaces the part about the disk: once someone has agreed, a service of its own keeps each session on this computer. The caption window still writes nothing.
 - Clearing never touches a session that is still active or one that started later. Afterwards no window shows the text, and nothing that arrives late brings any of it back.
 - The language menu offers only what the current engine supports, and never changes the engine.
 - Whatever colours people choose, the text stands out from what is behind it: without an edge of its own, it gets an outline when the background is faint or too similar to the text.
