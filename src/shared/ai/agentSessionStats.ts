@@ -8,6 +8,16 @@
 export interface AgentSessionStats {
   /** Total invocations/turns contributing to this session's statistics. */
   readonly invocationCount: number
+  /** Completed assistant turns in the session. */
+  readonly turnCount: number
+  /** Tool steps recorded inside those turns. */
+  readonly toolStepCount: number
+  /** Billed input tokens for the session, cache reads and writes included; null when unmeasured. */
+  readonly totalInputTokens: number | null
+  /** Generated output tokens for the session; null when unmeasured. */
+  readonly totalOutputTokens: number | null
+  /** False when some invocation reported no cache breakdown, so the hit rate is only a sample. */
+  readonly cacheCoverageComplete: boolean
   /** Cache hit rate in [0, 1]; null when no observable cache tokens exist. */
   readonly cacheHitRate: number | null
   readonly cacheReadTokens: number
@@ -27,6 +37,11 @@ export interface AgentSessionStats {
 
 export const EMPTY_AGENT_SESSION_STATS: AgentSessionStats = {
   invocationCount: 0,
+  turnCount: 0,
+  toolStepCount: 0,
+  totalInputTokens: null,
+  totalOutputTokens: null,
+  cacheCoverageComplete: false,
   cacheHitRate: null,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,

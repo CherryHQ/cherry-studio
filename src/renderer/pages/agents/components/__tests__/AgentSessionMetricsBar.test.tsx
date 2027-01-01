@@ -173,13 +173,50 @@ describe('AgentSessionMetricsBar', () => {
     expect(buildMetrics).not.toHaveBeenCalled()
   })
 
-  it('takes the usage figures from the main-process aggregate when it has data', () => {
+  it('takes every figure from the main-process session projection', () => {
     sessionStats.current = {
-      invocationCount: 2,
+      invocationCount: 3,
+      turnCount: 3,
+      toolStepCount: 5,
+      totalInputTokens: 1000,
+      totalOutputTokens: 400,
+      cacheCoverageComplete: true,
       cacheHitRate: 0.5,
       cacheReadTokens: 600,
       cacheWriteTokens: 200,
       noCacheTokens: 200,
+      tokensPerSecond: 25,
+      measuredOutputTokens: 500,
+      generationDurationMs: 20000,
+      avgTimeFirstTokenMs: 1500,
+      latestTimeFirstTokenMs: 1200,
+      ttftInvocationCount: 3
+    }
+    render(<AgentSessionMetricsBar sessionId="session-1" messages={messages} partsByMessageId={{}} />)
+
+    const text = screen.getByTestId('agent-session-metrics-bar').textContent ?? ''
+    // Turns and steps come from the projection, not from the single loaded message.
+    expect(text).toContain('3')
+    expect(text).toContain('5')
+    expect(text).toMatch(/1(000|K|,000)/)
+    expect(text).toContain('50%')
+    expect(text).toContain('1.5s')
+    expect(text).toContain('25')
+    expect(text).not.toContain('≥')
+  })
+
+  it('leaves the cache rate out when the projection reports incomplete cache coverage', () => {
+    sessionStats.current = {
+      invocationCount: 2,
+      turnCount: 1,
+      toolStepCount: 0,
+      totalInputTokens: 10000,
+      totalOutputTokens: 400,
+      cacheCoverageComplete: false,
+      cacheHitRate: 0.9,
+      cacheReadTokens: 900,
+      cacheWriteTokens: 0,
+      noCacheTokens: 100,
       tokensPerSecond: 25,
       measuredOutputTokens: 500,
       generationDurationMs: 20000,
@@ -190,10 +227,7 @@ describe('AgentSessionMetricsBar', () => {
     render(<AgentSessionMetricsBar sessionId="session-1" messages={messages} partsByMessageId={{}} />)
 
     const text = screen.getByTestId('agent-session-metrics-bar').textContent ?? ''
-    // Input comes from the aggregate's cache and no-cache tokens, and TTFT is the aggregate average.
-    expect(text).toMatch(/1(000|K|,000)/)
-    expect(text).toContain('50%')
-    expect(text).toContain('1.5s')
-    expect(text).toContain('25')
+    expect(text).toMatch(/10(000|K|,000)/)
+    expect(text).not.toContain('90%')
   })
 })

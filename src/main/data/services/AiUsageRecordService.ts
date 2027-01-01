@@ -2649,6 +2649,9 @@ export class AiUsageRecordService {
     const db = application.get('DbService').getDb()
     const providerRow = db.get<{
       invocation_count: number
+      total_input_tokens: number
+      total_output_tokens: number
+      cache_telemetry_count: number
       cache_read_tokens: number
       cache_write_tokens: number
       no_cache_tokens: number
@@ -2659,6 +2662,14 @@ export class AiUsageRecordService {
     }>(sql`
       SELECT
         COALESCE(SUM(r.request_count), 0) AS invocation_count,
+        COALESCE(SUM(COALESCE(r.input_tokens, 0)), 0) AS total_input_tokens,
+        COALESCE(SUM(COALESCE(r.output_tokens, 0)), 0) AS total_output_tokens,
+        COALESCE(SUM(
+          CASE
+            WHEN r.cache_read_tokens IS NOT NULL OR r.cache_write_tokens IS NOT NULL THEN r.request_count
+            ELSE 0
+          END
+        ), 0) AS cache_telemetry_count,
         COALESCE(SUM(COALESCE(r.cache_read_tokens, 0)), 0) AS cache_read_tokens,
         COALESCE(SUM(COALESCE(r.cache_write_tokens, 0)), 0) AS cache_write_tokens,
         COALESCE(SUM(
@@ -2737,12 +2748,24 @@ export class AiUsageRecordService {
 
     const localRow = db.get<{
       turn_count: number
+      total_input_tokens: number
+      total_output_tokens: number
+      cache_telemetry_count: number
       cache_read_tokens: number
       cache_write_tokens: number
       no_cache_tokens: number
     }>(sql`
       SELECT
         COUNT(*) AS turn_count,
+        COALESCE(SUM(${localTurnUsageInputTokensSql(sql`m.data`, false)}), 0) AS total_input_tokens,
+        COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0)), 0) AS total_output_tokens,
+        COALESCE(SUM(
+          CASE
+            WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
+              OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL THEN 1
+            ELSE 0
+          END
+        ), 0) AS cache_telemetry_count,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)), 0) AS cache_read_tokens,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)), 0) AS cache_write_tokens,
         COALESCE(SUM(${localTurnUsageNoCacheTokensSql(sql`m.data`, false)}), 0) AS no_cache_tokens
@@ -2759,8 +2782,37 @@ export class AiUsageRecordService {
         )
     `)
 
+    // Turns and tool steps are session-scoped: a tool loop can span several invocations, so they are
+    // counted from the messages rather than derived from the invocation total.
+    const turnRow = db.get<{ turn_count: number }>(sql`
+      SELECT COUNT(*) AS turn_count
+      FROM agent_session_message m
+      WHERE m.session_id = ${sessionId}
+        AND m.role = 'assistant'
+        AND m.status = 'success'
+    `)
+    const toolStepRow = db.get<{ tool_step_count: number }>(sql`
+      SELECT COUNT(*) AS tool_step_count
+      FROM agent_session_message m
+      CROSS JOIN json_each(
+        CASE
+          WHEN json_valid(m.data) THEN COALESCE(json_extract(m.data, '$.parts'), json('[]'))
+          ELSE json('[]')
+        END
+      ) p
+      WHERE m.session_id = ${sessionId}
+        AND m.role = 'assistant'
+        AND m.status = 'success'
+        AND (
+          json_extract(p.value, '$.type') LIKE 'tool-%'
+          OR json_extract(p.value, '$.type') = 'dynamic-tool'
+        )
+    `)
+
     const invocationCount = (providerRow?.invocation_count ?? 0) + (localRow?.turn_count ?? 0)
-    if (invocationCount === 0) return EMPTY_AGENT_SESSION_STATS
+    const turnCount = turnRow?.turn_count ?? 0
+    const toolStepCount = toolStepRow?.tool_step_count ?? 0
+    if (invocationCount === 0 && turnCount === 0) return EMPTY_AGENT_SESSION_STATS
 
     const cacheReadTokens = (providerRow?.cache_read_tokens ?? 0) + (localRow?.cache_read_tokens ?? 0)
     const cacheWriteTokens = (providerRow?.cache_write_tokens ?? 0) + (localRow?.cache_write_tokens ?? 0)
@@ -2773,6 +2825,17 @@ export class AiUsageRecordService {
     const tokensPerSecond =
       measuredOutputTokens > 0 && generationDurationMs > 0 ? measuredOutputTokens / (generationDurationMs / 1000) : null
 
+    const cacheTelemetryInvocations = (providerRow?.cache_telemetry_count ?? 0) + (localRow?.cache_telemetry_count ?? 0)
+    // A hit rate is only meaningful when every invocation reported a cache breakdown.
+    const cacheCoverageComplete = invocationCount > 0 && cacheTelemetryInvocations >= invocationCount
+    const hasInput = (providerRow?.invocation_count ?? 0) > 0 || (localRow?.turn_count ?? 0) > 0
+    const totalInputTokens = hasInput
+      ? (providerRow?.total_input_tokens ?? 0) + (localRow?.total_input_tokens ?? 0)
+      : null
+    const totalOutputTokens = hasInput
+      ? (providerRow?.total_output_tokens ?? 0) + (localRow?.total_output_tokens ?? 0)
+      : null
+
     const ttftInvocationCount = providerRow?.ttft_invocation_count ?? 0
     const avgTimeFirstTokenMs =
       ttftInvocationCount > 0 ? Math.round((providerRow?.total_ttft_ms ?? 0) / ttftInvocationCount) : null
@@ -2780,6 +2843,11 @@ export class AiUsageRecordService {
 
     return {
       invocationCount,
+      turnCount,
+      toolStepCount,
+      totalInputTokens,
+      totalOutputTokens,
+      cacheCoverageComplete,
       cacheHitRate,
       cacheReadTokens,
       cacheWriteTokens,

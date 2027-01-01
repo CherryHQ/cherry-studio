@@ -20,21 +20,26 @@ interface AgentSessionMetricsBarProps {
 }
 
 /**
- * The main-process aggregate wins over the message summation: it counts non-gateway local turns,
+ * Every displayed figure comes from the main-owned session projection when it has measurements, so the
+ * row is never a mix of active-branch counts and session-wide usage. It counts non-gateway local turns,
  * excludes gateway double counts, and keeps the invocation time-to-first-token that runtime-format
  * message stats no longer carry.
  */
-function mergeAggregate(counted: AgentSessionMetrics, aggregate: AgentSessionStats | null): AgentSessionMetrics {
-  if (!aggregate || !hasAgentSessionStats(aggregate)) return counted
-  const inputTokens = aggregate.cacheReadTokens + aggregate.cacheWriteTokens + aggregate.noCacheTokens
+function metricsFromAggregate(stats: AgentSessionStats): AgentSessionMetrics {
   return {
-    ...counted,
-    // A stats-less completed turn in the transcript still means the sums are lower bounds: the
-    // aggregate cannot prove that every completed turn is represented, so keep the marker.
-    ...(inputTokens > 0 ? { inputTokens } : {}),
-    ...(aggregate.cacheHitRate !== null ? { cacheHitRate: aggregate.cacheHitRate } : {}),
-    ...(aggregate.avgTimeFirstTokenMs !== null ? { timeFirstTokenMs: aggregate.avgTimeFirstTokenMs } : {}),
-    ...(aggregate.tokensPerSecond !== null ? { tokensPerSecond: aggregate.tokensPerSecond } : {})
+    // Fewer invocations than completed turns means some turns left no usage record (e.g. copied fork
+    // history), so the sums stay lower bounds.
+    usageIncomplete: stats.invocationCount < stats.turnCount,
+    turns: stats.turnCount,
+    toolSteps: stats.toolStepCount,
+    ...(stats.totalInputTokens !== null ? { inputTokens: stats.totalInputTokens } : {}),
+    ...(stats.totalOutputTokens !== null ? { outputTokens: stats.totalOutputTokens } : {}),
+    cacheReadTokens: stats.cacheReadTokens,
+    cacheWriteTokens: stats.cacheWriteTokens,
+    // A hit rate is only shown when every invocation reported a cache breakdown.
+    ...(stats.cacheCoverageComplete && stats.cacheHitRate !== null ? { cacheHitRate: stats.cacheHitRate } : {}),
+    ...(stats.avgTimeFirstTokenMs !== null ? { timeFirstTokenMs: stats.avgTimeFirstTokenMs } : {}),
+    ...(stats.tokensPerSecond !== null ? { tokensPerSecond: stats.tokensPerSecond } : {})
   }
 }
 
@@ -42,7 +47,7 @@ export function AgentSessionMetricsBar({
   sessionId,
   messages,
   partsByMessageId,
-  partial = false
+  partial: loadedPartial = false
 }: AgentSessionMetricsBarProps) {
   const { t, i18n } = useTranslation()
   const [showMetricsBar] = usePreference('agent.session.show_metrics_bar')
@@ -55,7 +60,14 @@ export function AgentSessionMetricsBar({
     [showMetricsBar, messages, partsByMessageId]
   )
   const aggregate = useAgentSessionStats(showMetricsBar ? sessionId : undefined)
-  const metrics = useMemo(() => (counted ? mergeAggregate(counted, aggregate) : null), [counted, aggregate])
+  const fromAggregate = Boolean(aggregate && (hasAgentSessionStats(aggregate) || aggregate.turnCount > 0))
+  const metrics = useMemo(() => {
+    // One source at a time: the session projection when it has measurements, the loaded transcript only
+    // when there is none to read. The projection covers the whole session, so a paginated transcript
+    // cannot make its figures lower bounds.
+    return fromAggregate && aggregate ? metricsFromAggregate(aggregate) : counted
+  }, [counted, aggregate, fromAggregate])
+  const partial = fromAggregate ? false : loadedPartial
 
   const compactFormatter = useMemo(
     () => new Intl.NumberFormat(i18n.resolvedLanguage, { notation: 'compact', maximumFractionDigits: 1 }),
@@ -72,7 +84,7 @@ export function AgentSessionMetricsBar({
     [i18n.resolvedLanguage]
   )
 
-  if (!showMetricsBar || !counted || !metrics || messages.length === 0) return null
+  if (!showMetricsBar || !metrics || metrics.turns === 0) return null
 
   const unavailable = t('chat.message.token_details.unavailable')
   // While older history is unloaded the sums are lower bounds, so mark them as such.
