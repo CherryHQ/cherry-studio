@@ -2794,8 +2794,6 @@ export class AiUsageRecordService {
         )
     `)
 
-    // Turns and tool steps are session-scoped: a tool loop can span several invocations, so they are
-    // counted from the messages rather than derived from the invocation total.
     // Both counts are session-scoped: the message count pins the session index explicitly so the
     // planner cannot choose the status index and walk every session's successful messages, and the tool
     // count reads the persisted part rows the writer actually stores.
@@ -2809,8 +2807,8 @@ export class AiUsageRecordService {
     const toolStepRow = db.get<{ tool_step_count: number }>(sql`
       SELECT COUNT(*) AS tool_step_count
       FROM agent_session_message_part p
-      JOIN agent_session_message m ON m.id = p.messageId
-      WHERE p.sessionId = ${sessionId}
+      JOIN agent_session_message m ON m.id = p.message_id
+      WHERE p.session_id = ${sessionId}
         AND m.role = 'assistant'
         AND m.status = 'success'
         AND (p.type = 'dynamic-tool' OR p.type LIKE 'tool-%')

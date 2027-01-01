@@ -4205,7 +4205,13 @@ export class AgentSessionMessageService {
     tx: DbOrTx,
     sessionId: string,
     messageId: string
-  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean; hasUsageRecord?: boolean } {
+  ): {
+    rowsAffected: number
+    hasLocalTurnUsage?: boolean
+    hasLocalSessionCost?: boolean
+    hasCompletedTurn?: boolean
+    hasUsageRecord?: boolean
+  } {
     const existing = tx
       .select({
         role: sessionMessagesTable.role,
