@@ -527,6 +527,27 @@ describe('CaptionWindow', () => {
       expect(storedPreferences.values['feature.interpretation.caption.content']).toBe(stored)
     })
 
+    it('keeps the order of what was said when the text to show changes', async () => {
+      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+      const segments = [
+        segment('a', 1, 'Interrupted', { final: true }),
+        segment('b', 1, 'Hello', { translation: zh('你好'), final: true })
+      ]
+      await open(snapshot('running', { segments }))
+      expect(groups()).toEqual(['你好'])
+      await userEvent.click(button('Text to show'))
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Original only' }))
+      expect(groups()).toEqual(['Interrupted', 'Hello'])
+    })
+
+    it('says that it listens until there is something to show in the chosen language', async () => {
+      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hello')] }))
+      expect(status()).toBe('Listening. Captions appear when someone speaks.')
+      await send({ type: 'segment', segment: segment('a', 2, 'Hello', { translation: zh('你好') }) })
+      expect(status()).toBe('')
+    })
+
     it('applies a preset with its opacities and keeps size and lines', async () => {
       storedPreferences.values = {
         'feature.interpretation.caption.font_size': 40,

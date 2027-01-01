@@ -229,7 +229,8 @@ function useCaptionStage(
   width: string
 ) {
   const layoutKey = `${JSON.stringify(metrics)}${width}`
-  const latest = useRef<{ stage: CaptionStage; layoutKey: string }>(undefined)
+  const sides = SIDES.filter((side) => metrics.lineHeight[side]).join()
+  const latest = useRef<{ stage: CaptionStage; layoutKey: string; sides: string }>(undefined)
   const [shown, setShown] = useState<{ stage: CaptionStage; still: boolean }>()
 
   const update = useEffectEvent(() => {
@@ -237,9 +238,15 @@ function useCaptionStage(
     const layout = { ...metrics, countLines }
     const { current } = latest
     const still = current?.layoutKey !== layoutKey
-    const laid = !current ? openStage(segments, layout, now) : still ? relayStage(current.stage, layout) : current.stage
+    // Another side has text of its own, also in what has been left out so far.
+    const laid =
+      current?.sides !== sides
+        ? openStage(segments, layout, now)
+        : still
+          ? relayStage(current.stage, layout)
+          : current.stage
     const stage = advanceStage(laid, segments, layout, now)
-    latest.current = { stage, layoutKey }
+    latest.current = { stage, layoutKey, sides }
     setShown({ stage, still })
   })
 
