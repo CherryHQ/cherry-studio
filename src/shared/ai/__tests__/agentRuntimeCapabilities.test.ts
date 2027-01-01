@@ -9,6 +9,7 @@ import {
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+import { getAgentNativeTools } from '../agentNativeTools'
 import { AGENT_RUNTIME_BUILTIN_COMMANDS, AGENT_RUNTIME_CAPABILITIES } from '../agentRuntimeCapabilities'
 import { normalizePiDisabledToolId } from '../piBuiltinTools'
 
@@ -47,7 +48,7 @@ describe('AGENT_RUNTIME_CAPABILITIES', () => {
   })
 
   it('offers PowerShell only on Windows for pi-durable', () => {
-    const tools = AGENT_RUNTIME_CAPABILITIES['pi-durable'].builtinTools
+    const tools = (platform?: string) => getAgentNativeTools('pi-durable', platform)
     expect(tools('win32').map((tool) => tool.id)).toContain('powershell')
     expect(tools('darwin').map((tool) => tool.id)).not.toContain('powershell')
     expect(tools('linux').map((tool) => tool.id)).not.toContain('powershell')

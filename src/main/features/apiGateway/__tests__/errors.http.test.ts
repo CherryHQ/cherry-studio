@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import { InvalidArgumentError, TypeValidationError } from '@ai-sdk/provider'
+import { InvalidArgumentError, InvalidResponseDataError, TypeValidationError } from '@ai-sdk/provider'
 import { node } from '@elysia/node'
 import { startMockChatServer } from '@test-helpers/http/mockChatServer'
 import { APICallError, generateText, streamText, type UIMessageChunk } from 'ai'
@@ -19,6 +19,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { isDev } from '@main/core/platform'
 import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { withIdleTimeout } from '@main/utils/withIdleTimeout'
+import { PROXY_403_ERROR_MESSAGE, PROXY_403_LARGE_REQUEST_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 
@@ -443,11 +444,7 @@ async function sdkSseFailure() {
         return 'synthetic error'
       }
     })
-    const drain = (async () => {
-      for await (const chunk of ui) {
-        void chunk
-      }
-    })()
+    const drain = Array.fromAsync(ui)
     const request = await fixture.nextRequest()
     expect(request.body.stream).toBe(true)
     request.fail(phrases[0])
@@ -1395,6 +1392,189 @@ describe('upstream proxy 413', () => {
     expect(await request(error)).toEqual({
       status: 413,
       payload: { type: 'error', error: { type: 'request_too_large', message: fallback.message } }
+    })
+  })
+})
+
+describe('upstream gateway 403', () => {
+  const html = '<html><head><title>403 Forbidden</title></head><body><h1>403 Forbidden</h1><hr>Gateway/v2</body></html>'
+  const largeBody = { messages: [{ role: 'user', content: 'a'.repeat(1024 * 1024) }] }
+
+  function apiError(overrides: Partial<ConstructorParameters<typeof APICallError>[0]> = {}) {
+    return new APICallError({
+      message: 'Forbidden',
+      url: 'https://private.invalid',
+      requestBodyValues: {},
+      statusCode: 403,
+      ...overrides
+    })
+  }
+
+  async function request(error: SerializedError, format: OutputFormat = 'anthropic') {
+    active = {
+      test: { id: 'gateway-403', origin: 'provider', input: () => error, status: 403, message: error.message ?? '' },
+      format,
+      mode: 'before-commit'
+    }
+    releaseError = undefined
+    const path = dialects.find((dialect) => dialect.format === format)!.path
+    const response = await fetch(baseUrl + path, { signal: AbortSignal.timeout(5000) })
+    return { status: response.status, payload: await response.json() }
+  }
+
+  it.each([
+    ['HTML', { responseBody: html, responseHeaders: { 'content-type': 'text/html' } }, PROXY_403_ERROR_MESSAGE],
+    [
+      'HTML mislabeled as JSON',
+      { responseBody: html, responseHeaders: { 'content-type': 'application/json' } },
+      PROXY_403_ERROR_MESSAGE
+    ],
+    [
+      'blank body with non-JSON content type',
+      { responseBody: ' ', responseHeaders: { 'Content-Type': 'text/html; charset=utf-8' } },
+      PROXY_403_ERROR_MESSAGE
+    ],
+    [
+      'HTML after a large request',
+      { responseBody: html, requestBodyValues: largeBody },
+      PROXY_403_LARGE_REQUEST_ERROR_MESSAGE
+    ]
+  ] as const)('reports %s as a gateway rejection, not an authentication failure', async (_label, options, message) => {
+    const upstream = apiError(options)
+    for (const error of [internalGatewayError(upstream, serializeError(upstream)), serializeError(upstream)]) {
+      const { status, payload } = await request(error)
+      expect(status).toBe(403)
+      expect(payload).toMatchObject({ type: 'error', error: { type: 'permission_error', message } })
+      expect(JSON.stringify(payload)).not.toContain('<h1>')
+      const frame = buildStreamErrorFrame('anthropic', error)
+      expect(JSON.parse(frame.split('data: ')[1])).toMatchObject({ error: { type: 'permission_error', message } })
+    }
+  })
+
+  it.each(['openai', 'gemini'] as const)('replaces the HTML page for %s without changing its type', async (format) => {
+    const upstream = apiError({ responseBody: html })
+    const { status, payload } = await request(internalGatewayError(upstream, serializeError(upstream)), format)
+    expect(status).toBe(403)
+    expect(payload.error).toMatchObject({
+      message: PROXY_403_ERROR_MESSAGE,
+      ...(format === 'openai' ? { type: 'forbidden_error', code: 'forbidden' } : { status: 'PERMISSION_DENIED' })
+    })
+  })
+
+  it('keeps the text of a plain-text rejection without calling it an authentication failure', async () => {
+    const upstream = apiError({
+      responseBody: 'RBAC: access denied',
+      responseHeaders: { 'content-type': 'text/plain' }
+    })
+    const { status, payload } = await request(internalGatewayError(upstream, serializeError(upstream)))
+    expect(status).toBe(403)
+    expect(payload.error).toMatchObject({ type: 'permission_error', message: 'RBAC: access denied' })
+  })
+
+  it.each([
+    ['without a type', '{"error":{"message":"Key has no access"}}', 'authentication_error'],
+    ['with its own type', '{"error":{"type":"permission_denied","message":"Key has no access"}}', 'permission_denied']
+  ])('preserves a provider JSON 403 %s even after a large request', async (_label, responseBody, type) => {
+    const upstream = apiError({
+      responseBody,
+      requestBodyValues: largeBody,
+      responseHeaders: { 'content-type': 'text/html' }
+    })
+    const { status, payload } = await request(internalGatewayError(upstream, serializeError(upstream)))
+    expect(status).toBe(403)
+    expect(payload.error).toMatchObject({ type, message: 'Key has no access' })
+  })
+})
+
+describe('TypeValidationError carrying a provider error object (#27974)', () => {
+  const timeoutText =
+    'We were unable to start processing your request within the 900-second timeout limit. Please try again later.'
+  const zodCause = Object.assign(
+    new Error(
+      '[{"code":"invalid_union","note":"No matching discriminator","discriminator":"type","options":["message_start","content_block_start","content_block_delta","content_block_stop","error","message_delta","message_stop","ping"],"path":["type"]}]'
+    ),
+    { name: 'ZodError' }
+  )
+
+  it('surfaces the provider error message without ZodError cause when an Anthropic stream emits an untyped error object', () => {
+    const validation = new TypeValidationError({
+      value: { error: { message: timeoutText } },
+      cause: zodCause
+    })
+    const retained = internalGatewayError(validation, serializeError(validation))
+    const frame = JSON.parse(buildStreamErrorFrame('anthropic', retained).split('\ndata: ')[1])
+    expect(frame).toEqual({
+      type: 'error',
+      error: {
+        type: 'api_error',
+        message: timeoutText
+      }
+    })
+    expect(JSON.stringify(frame)).not.toContain('ZodError')
+    expect(JSON.stringify(frame)).not.toContain('Type validation failed')
+  })
+
+  it('preserves explicit HTTP status and error type from an untyped provider error object while redacting bare keys', () => {
+    const bareKey = 'sk-ant-api03-secretvalue1234567890'
+    const validation = new TypeValidationError({
+      value: {
+        error: {
+          type: 'rate_limit_error',
+          code: 'rate_limit_exceeded',
+          status: 429,
+          message: `Too many requests for ${bareKey}`
+        }
+      },
+      cause: zodCause
+    })
+    const err = objectGatewayError(validation, serializeError(validation), 'anthropic') as Error & {
+      status?: number
+      error?: { type: string; error: { type: string; message: string } }
+    }
+    expect(err.status).toBe(429)
+    expect(err.error).toEqual({
+      type: 'error',
+      error: {
+        type: 'rate_limit_error',
+        code: 'rate_limit_exceeded',
+        message: 'Too many requests for <redacted>'
+      }
+    })
+    expect(JSON.stringify(err.error)).not.toContain(bareKey)
+  })
+})
+
+describe('InvalidResponseDataError upstream classification (#12397)', () => {
+  it('maps statusless AI_InvalidResponseDataError to 502 with a safe public message and preserves details internally', () => {
+    const rawError = new InvalidResponseDataError({
+      data: { secret: 'MARKER_PRIVATE_MESSAGE' },
+      message: "Expected 'function.name' to be a string."
+    })
+    const serialized = serializeError(rawError)
+
+    // Public frame (without internalGatewayError details) gets 502-level safe message without leaking data.
+    const publicFrame = JSON.parse(buildStreamErrorFrame('openai', serialized).split('data: ')[1])
+    expect(publicFrame).toEqual({
+      error: {
+        message: 'Upstream provider returned malformed response data',
+        type: 'server_error',
+        code: 'internal_error'
+      }
+    })
+    expect(JSON.stringify(publicFrame)).not.toContain('MARKER_PRIVATE_MESSAGE')
+
+    // Authenticated internal runtime (piDurable) receives 502 status with the upstream diagnostic message.
+    const internalErr = objectGatewayError(rawError, serialized, 'openai') as Error & {
+      status?: number
+      error?: { error: { message: string; type: string; code: string } }
+    }
+    expect(internalErr.status).toBe(502)
+    expect(internalErr.error).toEqual({
+      error: {
+        message: "Expected 'function.name' to be a string.",
+        type: 'server_error',
+        code: 'internal_error'
+      }
     })
   })
 })

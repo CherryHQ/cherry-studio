@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { t } from '@main/i18n'
 import {
   copy,
   ensureDir,
@@ -106,7 +107,7 @@ function assertResolvesBelow(materialDir: string, resolved: string, relativePath
  * absent file from one that could not be verified (see {@link probeReadable}).
  */
 export async function probeKnowledgeFile(baseId: string, relativePath: string): Promise<PathReadability> {
-  return probeReadable(getKnowledgeBaseFilePath(baseId, relativePath))
+  return probeReadable(getKnowledgeBaseFilePath(baseId, relativePath), 'file')
 }
 
 /**
@@ -116,8 +117,11 @@ export async function probeKnowledgeFile(baseId: string, relativePath: string): 
  * from; an unverifiable one (transient/permission error) may still exist. The stored `data.source`
  * is already absolute, so it is probed as-is.
  */
-export async function probeKnowledgeSourcePath(absolutePath: string): Promise<PathReadability> {
-  return probeReadable(AbsoluteFilePathSchema.parse(absolutePath))
+export async function probeKnowledgeSourcePath(
+  absolutePath: string,
+  expectedKind: 'file' | 'directory'
+): Promise<PathReadability> {
+  return probeReadable(AbsoluteFilePathSchema.parse(absolutePath), expectedKind)
 }
 
 export function getKnowledgeSourceRelativePath(sourcePath: string): PosixRelativeFilePath {
@@ -421,5 +425,5 @@ async function assertTargetAvailable(destPath: AbsoluteFilePath): Promise<void> 
     throw error
   }
 
-  throw new Error(`Knowledge file already exists: ${destPath}`)
+  throw new Error(t('knowledge.file.already_exists', { path: destPath }))
 }

@@ -218,7 +218,7 @@ function DoctorCheckEvidence({
           onValueChange={(value) => setIsEvidenceExpanded(value === evidenceItemValue)}
           className="pt-1 text-xs">
           <AccordionItem value={evidenceItemValue} className="border-0 first:border-t-0">
-            <AccordionTrigger className="text-muted-foreground py-1 text-xs font-normal">
+            <AccordionTrigger className="py-1 text-xs font-normal text-muted-foreground">
               {t('settings.doctor.evidence.local_details')}
             </AccordionTrigger>
             <AccordionContent className="pb-0">
@@ -438,10 +438,10 @@ function ConfirmationPanel({
 
   return (
     <div ref={focusRef} tabIndex={-1} className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto]">
-      <ScrollArea contentProps={{ className: 'px-6 py-4' }} className="min-h-0">
+      <ScrollArea contentProps={{ className: 'px-5 py-4' }} className="min-h-0">
         <Alert type="warning" showIcon message={title} description={description} />
       </ScrollArea>
-      <DialogFooter className="border-t border-border px-6 py-4">
+      <DialogFooter className="border-t border-border-subtle px-5 py-3.5">
         <Button variant="outline" onClick={onCancel}>
           {t('common.cancel')}
         </Button>
@@ -503,17 +503,17 @@ function StatusIcon({ status }: { readonly status: DoctorStatusIconStatus }): Re
       return <CircleAlert className="size-4 shrink-0 text-warning" aria-hidden />
     case 'fail':
     case 'error':
-      return <CircleX className="text-error size-4 shrink-0" aria-hidden />
+      return <CircleX className="size-4 shrink-0 text-error" aria-hidden />
     case 'pending':
     case 'running':
       return (
         <span className="inline-flex shrink-0 motion-safe:animate-spin" aria-hidden>
-          <CircleDashed className="text-muted-foreground size-4" />
+          <CircleDashed className="size-4 text-muted-foreground" />
         </span>
       )
     case 'skip':
     case 'neutral':
-      return <CircleMinus className="text-muted-foreground size-4 shrink-0" aria-hidden />
+      return <CircleMinus className="size-4 shrink-0 text-muted-foreground" aria-hidden />
     default:
       return assertNever(status)
   }

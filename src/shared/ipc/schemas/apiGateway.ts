@@ -32,6 +32,14 @@ export const apiGatewayRequestSchemas = {
     input: z.void(),
     output: z.array(z.object({ id: z.string(), owned_by: z.string(), name: z.string() }))
   }),
+  'api_gateway.remote.recover_identity': defineRoute({
+    input: z.discriminatedUnion('action', [
+      z.object({ action: z.literal('check') }),
+      z.object({ action: z.literal('retry') }),
+      z.object({ action: z.literal('reset'), revision: z.uuid() })
+    ]),
+    output: z.boolean()
+  }),
   'api_gateway.remote.list_address_options': defineRoute({ input: z.void(), output: addressOptionsSchema }),
   'api_gateway.remote.create_invitation': defineRoute({
     input: z.void(),
@@ -72,4 +80,6 @@ export const apiGatewayRequestSchemas = {
 // ── Event: main→renderer pushes (pure types, never parsed) ──
 export type ApiGatewayEventSchemas = {
   'api_gateway.remote.pairing_changed': void
+  /** Main replaced its single invitation (and any pending claim); panels showing another invitation drop their QR. */
+  'api_gateway.remote.invitation_created': { invitationId: string }
 }

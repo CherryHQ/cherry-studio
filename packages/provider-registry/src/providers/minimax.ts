@@ -34,6 +34,26 @@ export const minimaxOverrides = [
     }
   },
   {
+    modelId: 'minimax-deepseek-flash',
+    apiModelId: 'DeepSeek-Flash',
+    endpointTypes: ['openai-chat-completions', 'anthropic-messages'],
+    reasoningContracts: {
+      'openai-chat-completions': {
+        wire: modeWire('reasoningEffort', { off: 'none', effort: EFFORT })
+      },
+      'anthropic-messages': {
+        wire: {
+          off: {
+            operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'disabled' } }]
+          },
+          effort: {
+            operations: [{ target: 'effort', value: { source: 'effort' } }]
+          }
+        }
+      }
+    }
+  },
+  {
     apiModelId: 'minimax-m3',
     endpointTypes: ['openai-chat-completions', 'anthropic-messages']
   },

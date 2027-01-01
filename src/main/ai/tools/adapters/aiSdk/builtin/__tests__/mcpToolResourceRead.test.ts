@@ -6,9 +6,12 @@ import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { collectMcpToolResources, registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
+import {
+  collectMcpToolResources,
+  registerMcpToolResources,
+  type McpToolResource
+} from '@main/ai/messages/mcpToolResources'
 import type { McpResourceReadResult } from '@shared/ai/builtinTools'
-import type { McpResource } from '@shared/types/mcp'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -32,7 +35,7 @@ afterAll(async () => {
   await rm(directory, { recursive: true, force: true })
 })
 
-async function read(uri: string, resources: Map<string, McpResource>, serverId = source.serverId, offset?: number) {
+async function read(uri: string, resources: Map<string, McpToolResource>, serverId = source.serverId, offset?: number) {
   const execute = entry.tool.execute as (
     input: unknown,
     options: ToolExecutionOptions
@@ -55,7 +58,7 @@ describe('embedded MCP resource reader', () => {
       blob: Buffer.from('hello world').toString('base64')
     }
     const output = { content: [{ type: 'resource' as const, resource }] }
-    const resources = new Map<string, McpResource>()
+    const resources = new Map<string, McpToolResource>()
     registerMcpToolResources(resources, output, source)
     const uri = resource.uri
     const hint = mcpResultToModelOutput(output, source.serverId)
@@ -72,7 +75,7 @@ describe('embedded MCP resource reader', () => {
   })
 
   it('does not allow another conversation or server to read the returned resource', async () => {
-    const resources = new Map<string, McpResource>()
+    const resources = new Map<string, McpToolResource>()
     const resource = { uri: 'memory://private', text: 'private' }
     registerMcpToolResources(resources, { content: [{ type: 'resource', resource }] }, source)
     const uri = resource.uri
@@ -117,7 +120,7 @@ describe('embedded MCP resource reader', () => {
       mimeType: 'application/octet-stream',
       blob: Buffer.from([0, 1, 2, 3]).toString('base64')
     }
-    const resources = new Map<string, McpResource>()
+    const resources = new Map<string, McpToolResource>()
     registerMcpToolResources(resources, { content: [{ type: 'resource', resource }] }, source)
     const output = await read(resource.uri, resources)
     expect(output).toMatchObject({

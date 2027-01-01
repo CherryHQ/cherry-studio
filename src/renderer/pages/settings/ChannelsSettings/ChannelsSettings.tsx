@@ -1,4 +1,4 @@
-import { ChevronDown, CircleSlash, Ellipsis, FileText, Folder, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, CircleSlash, Ellipsis, FileText, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -34,6 +34,8 @@ import {
   type ChannelUpdates
 } from '@renderer/components/channel/channelTypes'
 import CopyButton from '@renderer/components/CopyButton'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import {
   SettingDivider,
@@ -52,6 +54,7 @@ import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { cn } from '@renderer/utils/style'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AgentPermissionMode, AgentType } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ChannelStatus } from '@shared/data/types/channel'
@@ -178,8 +181,14 @@ type EditModalProps = {
   onDelete: (id: string) => void
 }
 
-/** An Agent a channel can bind to, with what decides which permission overrides the channel may pick. */
-type ChannelAgentOption = { id: string; name: string; type: AgentType; permissionMode: AgentPermissionMode }
+/** An Agent a channel can bind to, with what the channel's permission setting offers and says for it. */
+type ChannelAgentOption = {
+  id: string
+  name: string
+  type: AgentType
+  permissionMode: AgentPermissionMode
+  isCherryAssistant: boolean
+}
 
 const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, onSave, onDelete }) => {
   const { t } = useTranslation()
@@ -225,9 +234,11 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
 
   const boundAgent = agents.find((agent) => agent.id === agentId)
   const isSystemWorkspace = workspaceId === null
+  const selectedWorkspace =
+    !isSystemWorkspace && workspaceId ? workspaces?.find((w) => w.id === workspaceId) : undefined
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
-    : (workspaces?.find((w) => w.id === workspaceId)?.name ?? workspaceId)
+    : (selectedWorkspace?.name ?? workspaceId)
 
   const handleUpdate = useCallback(
     (updates: ChannelUpdates) => {
@@ -246,9 +257,10 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
       // Only modes the bound Agent's runtime can run, so Pi never offers Plan.
       agentPermissionMode={boundAgent?.permissionMode}
       permissionModes={boundAgent ? AGENT_RUNTIME_CAPABILITIES[boundAgent.type].permissionModes : undefined}
+      isCherryAssistant={boundAgent?.isCherryAssistant}
       onRemove={() => channel && onDelete(channel.id)}>
       <div className="contents">
-        <Label htmlFor={agentSelectId} className="font-normal text-sm">
+        <Label htmlFor={agentSelectId} className="text-sm font-normal">
           {t('agent.channels.bindAgent')}
         </Label>
         <Select value={agentId ?? NO_AGENT_VALUE} onValueChange={handleAgentChange}>
@@ -275,8 +287,12 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 min-w-0 max-w-full justify-self-end gap-1 px-1.5 text-muted-foreground">
-                {isSystemWorkspace ? <CircleSlash className="size-3.5" /> : <Folder className="size-3.5" />}
+                className="h-8 max-w-full min-w-0 gap-1 justify-self-end px-1.5 text-muted-foreground">
+                {isSystemWorkspace ? (
+                  <CircleSlash className="size-3.5" />
+                ) : (
+                  <WorkspaceIcon icon={selectedWorkspace?.icon} size={14} />
+                )}
                 <span className="min-w-0 truncate">{workspaceLabel}</span>
                 <ChevronDown className="size-3.5" />
               </Button>
@@ -341,12 +357,12 @@ const ChannelInstanceRow: FC<{
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <ChannelPlatformIcon type={channel.type} className="size-6" />
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium" title={channel.name}>
-            {channel.name}
-          </div>
-          <div className="truncate text-xs text-muted-foreground" title={metadata}>
-            {metadata}
-          </div>
+          <OverflowTitle title={channel.name}>
+            <div className="truncate text-sm font-medium">{channel.name}</div>
+          </OverflowTitle>
+          <OverflowTitle title={metadata}>
+            <div className="truncate text-xs text-muted-foreground">{metadata}</div>
+          </OverflowTitle>
         </div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -369,17 +385,15 @@ const ChannelInstanceRow: FC<{
         )}
         <Switch aria-label={actionName} checked={channel.isActive} onCheckedChange={onToggle} />
         <DropdownMenu modal={false}>
-          <Tooltip content={t('common.more')} asChild>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`${t('common.more')} ${actionName}`}
-                className="size-8 text-muted-foreground hover:text-foreground">
-                <Ellipsis className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-          </Tooltip>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`${t('common.more')} ${actionName}`}
+              className="size-8 text-muted-foreground hover:text-foreground">
+              <Ellipsis className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={onEdit}>
               <Pencil />
@@ -420,7 +434,8 @@ const ChannelsSettings: FC = () => {
         id: a.id,
         name: a.name ?? a.id,
         type: a.type,
-        permissionMode: normalizePermissionMode(a.configuration?.permission_mode)
+        permissionMode: normalizePermissionMode(a.configuration?.permission_mode),
+        isCherryAssistant: a.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT
       })),
     [agentList]
   )

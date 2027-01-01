@@ -7,8 +7,27 @@
 
 import * as z from 'zod'
 
-import { type McpServer, McpServerSchema, McpServerTypeSchema } from '../../types/mcpServer'
+import {
+  type BuiltinComponentOverrides,
+  type ComponentChange,
+  ComponentChangeSchema,
+  type McpComponentAccess,
+  type McpServer,
+  McpServerSchema,
+  McpServerTypeSchema,
+  type McpToolChange,
+  McpToolChangeSchema
+} from '../../types/mcpServer'
 import type { OffsetPaginationResponse } from '../types'
+
+export {
+  type BuiltinComponentOverrides,
+  type ComponentChange,
+  ComponentChangeSchema,
+  type McpComponentAccess,
+  type McpToolChange,
+  McpToolChangeSchema
+}
 
 /**
  * Mutable MCP server fields — explicit whitelist of everything a client may write.
@@ -26,6 +45,7 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   args: true,
   env: true,
   headers: true,
+  oauth: true,
   provider: true,
   providerUrl: true,
   logoUrl: true,
@@ -37,8 +57,7 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   reference: true,
   searchKey: true,
   configSample: true,
-  disabledTools: true,
-  disabledAutoApproveTools: true,
+  toolSettings: true,
   skillPermissions: true,
   shouldConfig: true,
   sortOrder: true,
@@ -58,6 +77,12 @@ const MCP_SERVER_MUTABLE_FIELDS = {
 export const CreateMcpServerSchema = McpServerSchema.pick(MCP_SERVER_MUTABLE_FIELDS).partial().required({ name: true })
 export type CreateMcpServerDto = z.infer<typeof CreateMcpServerSchema>
 
+export const ImportMcpServersSchema = z.strictObject({
+  servers: z.array(CreateMcpServerSchema).min(1),
+  idempotencyKey: z.string().min(1).max(128).optional()
+})
+export type ImportMcpServersDto = z.infer<typeof ImportMcpServersSchema>
+
 export const InstallMcpServerPresetSchema = z.strictObject({
   name: z.string().min(1),
   activate: z.boolean()
@@ -67,7 +92,9 @@ export type InstallMcpServerPresetDto = z.infer<typeof InstallMcpServerPresetSch
 /**
  * DTO for updating an existing MCP server. All fields optional, chain-derived from Create.
  */
-export const UpdateMcpServerSchema = CreateMcpServerSchema.partial()
+export const UpdateMcpServerSchema = CreateMcpServerSchema.partial().extend({
+  baseUrl: CreateMcpServerSchema.shape.baseUrl.nullable()
+})
 export type UpdateMcpServerDto = z.infer<typeof UpdateMcpServerSchema>
 
 /**
@@ -99,6 +126,10 @@ export type ReorderMcpServersBody = z.infer<typeof ReorderMcpServersSchema>
  * MCP Server API Schema definitions
  */
 export type McpServerSchemas = {
+  '/mcp-servers/:id/tool-access': {
+    PATCH: { params: { id: string }; body: McpToolChange; response: McpServer }
+  }
+
   /**
    * MCP servers collection endpoint
    * @example GET /mcp-servers?isActive=true
@@ -119,6 +150,13 @@ export type McpServerSchemas = {
     PATCH: {
       body: ReorderMcpServersBody
       response: void
+    }
+  }
+
+  '/mcp-servers/import': {
+    POST: {
+      body: ImportMcpServersDto
+      response: McpServer[]
     }
   }
 

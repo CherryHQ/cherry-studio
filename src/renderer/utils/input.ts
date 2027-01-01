@@ -5,6 +5,7 @@ import { isMac, isWin } from '@renderer/utils/platform'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 import {
   canonicalTriggerToken,
+  formatKeyDisplay,
   formatShortcutDisplay,
   getShortcutBindingFromKeyboardEvent,
   isShortcutBinding,
@@ -141,4 +142,9 @@ export const matchesComposerShortcut = (event: KeyboardEventLike, shortcut: Comp
   composerShortcutId(getShortcutBindingFromKeyboardEvent(event, shortcutPlatform).map(canonicalTriggerToken)) ===
   composerShortcutId(shortcut)
 
-export const getComposerShortcutLabel = (shortcut: ComposerShortcut): string => formatShortcutDisplay(shortcut, isMac)
+export const getComposerShortcutLabel = (shortcut: ComposerShortcut, hintLanguage?: string): string => {
+  if (!isMac || !hintLanguage?.startsWith('zh')) return formatShortcutDisplay(shortcut, isMac)
+
+  // Use the text-style Return glyph from QuickPanel in Chinese prose. Keypad Enter is a separate key.
+  return shortcut.map((key) => (key.toLowerCase() === 'enter' ? '↩︎' : formatKeyDisplay(key, isMac))).join('')
+}

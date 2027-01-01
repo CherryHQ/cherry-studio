@@ -26,7 +26,9 @@ import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSess
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { Message } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
+import type { DoctorAgentIncident, DoctorMessageIncident } from '@shared/types/doctorAgent'
+import { isOperationIncident } from '@shared/utils/doctor'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { redactForModel } from './doctorWrites'
 
@@ -58,7 +60,9 @@ const ERROR_FIELDS = [
 export type IncidentMessage = Message | AgentSessionMessageEntity
 
 export function truncateText(text: string, limit: number): string {
-  return text.length > limit ? `${text.slice(0, limit)}… [${text.length - limit} more chars]` : text
+  if (text.length <= limit) return text
+  const end = clampSurrogateBoundary(text, limit)
+  return `${text.slice(0, end)}… [${text.length - end} more chars]`
 }
 
 /** Redacts secrets, then neutralizes prompt-boundary tricks in every string. */
@@ -79,8 +83,9 @@ export function conversationIdOf(topicId: string): string {
   return isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : topicId
 }
 
-/** The incident message, or undefined once it was deleted. */
+/** The incident message, or undefined once it was deleted. Operation incidents have no message. */
 export function readIncidentMessage(incident: DoctorAgentIncident): IncidentMessage | undefined {
+  if (isOperationIncident(incident)) return undefined
   const conversationId = conversationIdOf(incident.topicId)
   try {
     if (temporaryChatService.hasTopic(conversationId)) {
@@ -118,7 +123,7 @@ export function incidentErrors(message: IncidentMessage): unknown[] {
   )
 }
 
-function conversationKind(incident: DoctorAgentIncident): 'agent' | 'temporary' | 'topic' {
+function conversationKind(incident: DoctorMessageIncident): 'agent' | 'temporary' | 'topic' {
   if (isAgentSessionTopic(incident.topicId)) return 'agent'
   return temporaryChatService.hasTopic(incident.topicId) ? 'temporary' : 'topic'
 }
@@ -148,6 +153,7 @@ function compactMessage(message: IncidentMessage): unknown {
 
 /** Where the failed message lives, which Agent or assistant produced it, and its errors. */
 export function incidentOverview(incident: DoctorAgentIncident): unknown {
+  if (isOperationIncident(incident)) return untrustedForModel({ operation: incident.context })
   const kind = conversationKind(incident)
   const conversationId = conversationIdOf(incident.topicId)
   const message = readIncidentMessage(incident)
@@ -180,7 +186,7 @@ export function incidentOverview(incident: DoctorAgentIncident): unknown {
   })
 }
 
-function precedingMessages(incident: DoctorAgentIncident, count: number): IncidentMessage[] {
+function precedingMessages(incident: DoctorMessageIncident, count: number): IncidentMessage[] {
   const conversationId = conversationIdOf(incident.topicId)
   const kind = conversationKind(incident)
   if (kind === 'topic') return messageService.getPathToNode(incident.messageId, { last: count + 1 })
@@ -198,6 +204,7 @@ function precedingMessages(incident: DoctorAgentIncident, count: number): Incide
 
 /** The failed message and the `before` messages leading up to it, oldest first. */
 export function incidentMessages(incident: DoctorAgentIncident, before: number): unknown {
+  if (isOperationIncident(incident)) return { unavailable: 'operation' }
   let messages: unknown[]
   try {
     messages = precedingMessages(incident, before).map(compactMessage)
@@ -236,32 +243,37 @@ function incidentLogFiles(incident: DoctorAgentIncident, logsDir: string): strin
  * parsed: text redaction on a raw JSON line treats a leading `agentSessionId` key as a secret and eats the line.
  */
 export async function incidentLogs(incident: DoctorAgentIncident, limit: number): Promise<unknown> {
+  if (isOperationIncident(incident)) return { unavailable: 'operation' }
   const ids = new Set([incident.topicId, conversationIdOf(incident.topicId)])
   const logsDir = application.getPath('app.logs')
   const files = fs.existsSync(logsDir) ? incidentLogFiles(incident, logsDir) : []
   const matches: Record<string, unknown>[] = []
+  let skippedFileCount = 0
   for (const file of files) {
-    const lines = readline.createInterface({
-      input: fs.createReadStream(path.join(logsDir, file), 'utf-8'),
-      crlfDelay: Infinity
-    })
-    for await (const line of lines) {
-      if (!line.startsWith('{')) continue
-      let entry: Record<string, unknown>
-      try {
-        entry = JSON.parse(line)
-      } catch {
-        continue
+    const input = fs.createReadStream(path.join(logsDir, file), 'utf-8')
+    const lines = readline.createInterface({ input, crlfDelay: Infinity })
+    try {
+      for await (const line of lines) {
+        if (!line.startsWith('{')) continue
+        let entry: Record<string, unknown>
+        try {
+          entry = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (![entry.topicId, entry.sessionId, entry.agentSessionId].some((id) => typeof id === 'string' && ids.has(id)))
+          continue
+        matches.push({ file, ...(truncateStrings(entry) as Record<string, unknown>) })
       }
-      if (![entry.topicId, entry.sessionId, entry.agentSessionId].some((id) => typeof id === 'string' && ids.has(id)))
-        continue
-      matches.push({ file, ...(truncateStrings(entry) as Record<string, unknown>) })
+    } catch (error) {
+      if (error !== input.errored) throw error
+      skippedFileCount += 1
     }
   }
   matches.sort((a, b) => String(a.timestamp ?? '').localeCompare(String(b.timestamp ?? '')))
   let entries = matches.slice(-limit)
   while (entries.length > 1 && JSON.stringify(entries).length > OUTPUT_LIMIT) entries = entries.slice(1)
-  return untrustedForModel({ count: matches.length, entries })
+  return untrustedForModel({ count: matches.length, entries, ...(skippedFileCount > 0 && { skippedFileCount }) })
 }
 
 function requestShape(body: unknown): unknown {
@@ -304,6 +316,7 @@ function originOf(url: unknown): string | undefined {
 
 /** Where the request went (now and at error time) and what it asked for, without any conversation text. */
 export function incidentRequest(incident: DoctorAgentIncident): unknown {
+  if (isOperationIncident(incident)) return { unavailable: 'operation' }
   const message = readIncidentMessage(incident)
   if (!message) return { missing: true }
   let route: { endpointType?: string; baseUrl?: string; optionsNamespace?: string; providerId: string } | undefined
@@ -339,6 +352,7 @@ export function incidentRequest(incident: DoctorAgentIncident): unknown {
 
 /** The Agent runtime's own transcript around the failure: API errors, retries, failing tools, hook errors. */
 export async function incidentTranscript(incident: DoctorAgentIncident, maxEntries: number): Promise<unknown> {
+  if (isOperationIncident(incident)) return { unavailable: 'operation' }
   if (conversationKind(incident) !== 'agent') return { unavailable: 'only Agent sessions keep a runtime transcript' }
   const sessionId = conversationIdOf(incident.topicId)
   const session = agentSessionService.getById(sessionId)

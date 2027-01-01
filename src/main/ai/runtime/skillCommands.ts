@@ -13,7 +13,8 @@ export type SkillChipDescriptorResolver = (folderName: string) => Promise<string
 
 export async function expandComposerSkillChips(
   message: AgentSessionMessageEntity,
-  createResolver: () => Promise<SkillChipDescriptorResolver | undefined>
+  createResolver: () => Promise<SkillChipDescriptorResolver | undefined>,
+  formatPrompt: (descriptor: string) => string = (descriptor) => buildSkillCommandPrompt(descriptor, '')
 ): Promise<AgentSessionMessageEntity> {
   const parts = message.data.parts
   if (!parts || message.delivery) return message
@@ -55,7 +56,7 @@ export async function expandComposerSkillChips(
       const descriptor = await resolveDescriptor(token.id.slice(SKILL_PREFIX.length))
       if (!descriptor) continue
 
-      text += part.text.slice(cursor, textOffset) + buildSkillCommandPrompt(descriptor, '')
+      text += part.text.slice(cursor, textOffset) + formatPrompt(descriptor)
       cursor = textOffset + promptText.length
     }
 

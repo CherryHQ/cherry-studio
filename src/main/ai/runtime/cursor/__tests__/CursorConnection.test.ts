@@ -5,12 +5,12 @@ import { join } from 'node:path'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { leaseResource } from '@cherrystudio/agent-runtime'
 import { openCursorSession, sendCursorTurn, type Run, type SDKAgent } from '@cherrystudio/agent-runtime-cursor'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 
-import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import { runtimeDriverRegistry } from '../../registry'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../../types'
@@ -33,10 +33,6 @@ vi.mock(import('@cherrystudio/agent-runtime-cursor'), async (importOriginal) => 
   sendCursorTurn: vi.fn()
 }))
 
-vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
-  acquireLocalAgentBrowserLease: vi.fn()
-}))
-
 function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
   return {
     message: {
@@ -48,15 +44,19 @@ function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
   } as unknown as AgentRuntimeUserInput
 }
 
-async function createCursorSession(nativeModel?: string, resume?: string) {
-  vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
+async function createCursorSession(nativeModel?: string, resume?: string, defaultModel?: SDKAgent['model']) {
   const agent: SDKAgent = {
     agentId: resume ?? 'cursor-agent-1',
     model: nativeModel ? { id: nativeModel } : undefined,
     close: vi.fn(),
     send: vi.fn()
   } as unknown as SDKAgent
-  vi.mocked(openCursorSession).mockResolvedValue({ agent, effort: undefined })
+  vi.mocked(openCursorSession).mockResolvedValue({
+    agent,
+    defaultModel,
+    effort: undefined,
+    lease: leaseResource('in-process', { ownership: 'owned', resource: agent, close: async () => agent.close() })
+  })
 
   const launch = localLaunch({
     presetId: 'cursor',
@@ -136,6 +136,19 @@ describe('CursorConnection', () => {
         changes: expect.arrayContaining([expect.objectContaining({ text: 'Reviewed with the selected Skill' })])
       })
     )
+  })
+
+  it('forwards the catalog defaults when the session has no effort control', async () => {
+    const model = { id: 'composer-2.5', params: [{ id: 'fast', value: 'false' }] }
+    const { connection, closeAndDrain } = await createCursorSession(model.id, undefined, model)
+    onTestFinished(closeAndDrain)
+    vi.mocked(sendCursorTurn).mockResolvedValueOnce({
+      status: 'completed',
+      wait: async () => ({ id: 'run-1', status: 'completed', model })
+    } as unknown as Run)
+
+    await connection.send(userInput('msg-1'))
+    expect(vi.mocked(sendCursorTurn).mock.calls[0][4]).toEqual(model)
   })
 
   it('reports the last model call as context usage and keeps the turn total for billing', async () => {

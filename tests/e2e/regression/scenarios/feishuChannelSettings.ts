@@ -54,7 +54,7 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
         .catch(() => undefined)
     }
     if (!(await settingsRoot.isVisible())) {
-      await selectSidebarApp(page, '设置')
+      await selectSidebarApp(page, 'Settings')
     }
     await expect(
       page.locator('[data-ui~="settings.navigation"] [data-slot="menu-item"]').filter({ hasText: '频道' })

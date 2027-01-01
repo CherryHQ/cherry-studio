@@ -44,7 +44,7 @@ import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
 import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
-import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingGroup, SettingsPageHeader, SettingTitle } from '@renderer/components/SettingsPrimitives'
 import { useGroupMutations } from '@renderer/hooks/useGroups'
 import { toast } from '@renderer/services/toast'
 import type { GroupItem, ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
@@ -59,7 +59,7 @@ const logger = loggerService.withContext('ResourceGrid')
 
 const GRID_GAP_PX = 12
 const RESOURCE_CARD_ROW_ESTIMATE_PX = 92
-const SKILL_LIST_ROW_ESTIMATE_PX = 64
+const SETTINGS_LIST_ROW_ESTIMATE_PX = 64
 
 interface Props {
   resources: ResourceItem[]
@@ -93,9 +93,13 @@ interface Props {
   variant?: 'library' | 'settings'
   /** Page heading for the settings layout. */
   title?: ReactNode
-  description?: ReactNode
   headerActions?: ReactNode
-  toolbarFooter?: ReactNode
+  addActions?: ReactNode
+  toolbarTabs?: ReactNode
+  splitSecondarySection?: {
+    title: string
+    predicate: (resource: ResourceItem) => boolean
+  }
 }
 
 function getGridColumnCount(width: number) {
@@ -138,33 +142,41 @@ interface AssistantAddActionsProps {
   onImport: () => void
   onExportAssistants: () => void
   onOpenLibrary?: () => void
+  isSettings: boolean
 }
 
 /**
  * Assistant creation actions are intentionally flat so each entry point stays visible in the toolbar.
  */
-function AssistantAddActions({ onNew, onImport, onExportAssistants, onOpenLibrary }: AssistantAddActionsProps) {
+function AssistantAddActions({
+  onNew,
+  onImport,
+  onExportAssistants,
+  onOpenLibrary,
+  isSettings
+}: AssistantAddActionsProps) {
   const { t } = useTranslation()
+  const buttonClassName = cn('shrink-0', isSettings ? 'h-8' : 'h-7')
 
   return (
     <>
-      <Button variant="default" size="sm" onClick={onNew} className="shrink-0">
-        <Plus size={12} className="lucide-custom" />
-        <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META.assistant.labelKey) })}</span>
-      </Button>
       {onOpenLibrary ? (
-        <Button variant="outline" size="sm" onClick={onOpenLibrary} className="shrink-0">
+        <Button variant="outline" size="sm" onClick={onOpenLibrary} className={buttonClassName}>
           <Library size={12} />
           <span>{t('library.assistant_catalog.title')}</span>
         </Button>
       ) : null}
-      <Button variant="outline" size="sm" onClick={onImport} className="shrink-0">
+      <Button variant="outline" size="sm" onClick={onImport} className={buttonClassName}>
         <Import size={12} />
         <span>{t('assistants.presets.import.action')}</span>
       </Button>
-      <Button variant="outline" size="sm" onClick={onExportAssistants} className="shrink-0">
+      <Button variant="outline" size="sm" onClick={onExportAssistants} className={buttonClassName}>
         <Download size={12} />
         <span>{t('assistants.presets.export.action')}</span>
+      </Button>
+      <Button variant="default" size="sm" onClick={onNew} className={buttonClassName}>
+        <Plus size={12} className="lucide-custom" />
+        <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META.assistant.labelKey) })}</span>
       </Button>
     </>
   )
@@ -250,9 +262,10 @@ export const ResourceGrid: FC<Props> = ({
   toolbarLeading,
   variant = 'library',
   title,
-  description,
   headerActions,
-  toolbarFooter
+  addActions: customAddActions,
+  toolbarTabs,
+  splitSecondarySection
 }) => {
   const { t } = useTranslation()
   const hasNoMatches = Boolean(search) || hasHiddenResources
@@ -272,6 +285,19 @@ export const ResourceGrid: FC<Props> = ({
   const [deletingGroup, setDeletingGroup] = useState<GroupItem | null>(null)
   const [deleting, setDeleting] = useState(false)
   const showGroupToolbar = activeResourceType === 'assistant'
+  const secondaryPredicate = isSettings ? splitSecondarySection?.predicate : undefined
+  const { primaryResources, secondaryResources } = useMemo(() => {
+    if (!secondaryPredicate) {
+      return { primaryResources: resources, secondaryResources: [] as ResourceItem[] }
+    }
+    const primary: ResourceItem[] = []
+    const secondary: ResourceItem[] = []
+    for (const resource of resources) {
+      if (secondaryPredicate(resource)) secondary.push(resource)
+      else primary.push(resource)
+    }
+    return { primaryResources: primary, secondaryResources: secondary }
+  }, [resources, secondaryPredicate])
   const unusedGroups = useMemo(() => {
     const usedIds = new Set(groups.map((group) => group.id))
     return allGroups
@@ -356,13 +382,15 @@ export const ResourceGrid: FC<Props> = ({
     }
   }, [activeGroupId, deleteGroup, deleting, deletingGroup, onGroupFilter, t])
 
-  const addActions =
-    activeResourceType === 'assistant' ? (
+  const resolvedAddActions =
+    customAddActions ??
+    (activeResourceType === 'assistant' ? (
       <AssistantAddActions
         onNew={() => onCreate('assistant')}
         onImport={onImportAssistant}
         onExportAssistants={onExportAssistants}
         onOpenLibrary={onOpenAssistantLibrary}
+        isSettings={isSettings}
       />
     ) : activeResourceType === 'skill' ? (
       <SkillAddActions
@@ -375,13 +403,13 @@ export const ResourceGrid: FC<Props> = ({
     ) : (
       <Button
         variant="default"
-        size={isSettings ? 'default' : 'sm'}
+        size="sm"
         onClick={() => onCreate(activeResourceType)}
-        className="shrink-0">
+        className={cn('shrink-0', isSettings && 'h-8')}>
         <Plus size={isSettings ? 16 : 12} className="lucide-custom" />
         <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META[activeResourceType].labelKey) })}</span>
       </Button>
-    )
+    ))
 
   const searchInput = (
     <ResourceCatalogSearchInput
@@ -397,7 +425,7 @@ export const ResourceGrid: FC<Props> = ({
       onSearch={onSearchChange}
       value={search}
       placeholder={t('common.search')}
-      tooltip={t('common.search')}
+      label={t('common.search')}
       variant="settings"
     />
   )
@@ -410,58 +438,45 @@ export const ResourceGrid: FC<Props> = ({
           isSettings ? 'mx-auto w-full max-w-5xl' : 'border-b border-border-subtle'
         )}>
         {isSettings ? (
-          <>
-            <SettingsPageHeader
-              title={title}
-              help={description}
-              className={toolbarFooter ? 'mb-3' : 'mb-0'}
-              actionLayout="toolbar"
-              action={
-                <>
-                  {headerActions}
-                  {toolbarLeading}
-                  {settingsSearchInput}
-                  {addActions}
-                </>
-              }
-            />
-            <div className="flex min-w-0 flex-col px-4">
-              {toolbarFooter}
-              <SettingDivider className={cn(settingsFlatDividerClassName, Boolean(toolbarFooter) && 'mt-0')} />
-            </div>
-          </>
+          <SettingsPageHeader
+            title={title}
+            leading={toolbarLeading}
+            tabs={toolbarTabs}
+            className="mb-0"
+            actionLayout="toolbar"
+            action={
+              <>
+                {headerActions}
+                {settingsSearchInput}
+                {resolvedAddActions}
+              </>
+            }
+          />
         ) : (
-          <>
-            <div className="flex h-12 shrink-0 items-center gap-2 px-5">
-              {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
-              {searchInput}
+          <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+            {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
+            {searchInput}
 
-              <div className="flex-1" />
+            <div className="flex-1" />
 
-              <div className="flex shrink-0 items-center gap-2">{addActions}</div>
-            </div>
-            {toolbarFooter ? (
-              <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
-                {toolbarFooter}
-              </div>
-            ) : null}
-          </>
+            <div className="flex shrink-0 items-center gap-2">{resolvedAddActions}</div>
+          </div>
         )}
         {showGroupToolbar && (
           <div
             className={cn(
               'flex items-center overflow-x-auto pt-1 pb-2 [&::-webkit-scrollbar]:h-0',
-              !isSettings && toolbarLeading ? 'px-5' : 'px-2'
+              isSettings ? 'px-4' : toolbarLeading ? 'px-5' : 'px-2'
             )}>
             <div
-              className={
-                toolbarLeading
-                  ? 'flex size-[30px] shrink-0 items-center justify-center'
-                  : 'flex size-3 shrink-0 items-center'
-              }>
+              className={cn(
+                'flex shrink-0 items-center',
+                toolbarLeading ? 'w-[30px] justify-center' : 'size-3',
+                !isSettings && Boolean(toolbarLeading) && 'h-[30px]'
+              )}>
               <Tag size={14} className="text-foreground-tertiary" />
             </div>
-            <div className="ml-2 flex shrink-0 items-center gap-1.5">
+            <div className={cn('flex shrink-0 items-center gap-1.5', isSettings && toolbarLeading ? 'ms-1.5' : 'ms-2')}>
               {visibleGroups.map((group) => (
                 <ContextMenu key={group.id}>
                   <ContextMenuTrigger asChild>
@@ -509,6 +524,11 @@ export const ResourceGrid: FC<Props> = ({
                 <Plus size={11} /> {t('library.toolbar.group_button')}
               </Button>
             </div>
+          </div>
+        )}
+        {isSettings && (
+          <div className="px-4">
+            <SettingDivider className={cn(settingsFlatDividerClassName, showGroupToolbar && 'mt-0')} />
           </div>
         )}
         <CreateGroupDialog
@@ -571,7 +591,7 @@ export const ResourceGrid: FC<Props> = ({
       {/* In settings, the top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
         viewportProps={{ ref: scrollRef }}
-        className={cn('min-h-0 flex-1', isSettings && '-mt-[3px]')}
+        className={cn('min-h-0 flex-1', isSettings && 'extensions-page-scroll -mt-[3px]')}
         contentProps={{ className: isSettings ? 'pt-[3px] pb-4' : 'px-5 py-4' }}>
         <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl px-4')}>
           {isLoading ? (
@@ -584,6 +604,48 @@ export const ResourceGrid: FC<Props> = ({
               }
               className="py-20"
             />
+          ) : isSettings && splitSecondarySection ? (
+            <>
+              {primaryResources.length > 0 && (
+                <VirtualizedResourceGrid
+                  scrollRef={scrollRef}
+                  columnCount={columnCount}
+                  resources={primaryResources}
+                  variant={variant}
+                  allGroups={allGroups}
+                  onDelete={onDelete}
+                  onDuplicate={onDuplicate}
+                  onEdit={onEdit}
+                  onExport={onExport}
+                  onLaunchSkill={onLaunchSkill}
+                  onManagePlugin={onManagePlugin}
+                />
+              )}
+              {secondaryResources.length > 0 && (
+                <SettingGroup
+                  variant="plain"
+                  className={cn('border-t-0 pt-0', primaryResources.length > 0 ? 'mt-6' : 'mt-0')}>
+                  <SettingTitle>{splitSecondarySection.title}</SettingTitle>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                  {secondaryResources.map((resource) => (
+                    <div key={resource.id}>
+                      <ResourceCard
+                        resource={resource}
+                        variant={variant}
+                        allGroups={allGroups}
+                        onDelete={onDelete}
+                        onDuplicate={onDuplicate}
+                        onEdit={onEdit}
+                        onExport={onExport}
+                        onLaunchSkill={onLaunchSkill}
+                        onManagePlugin={onManagePlugin}
+                      />
+                      <SettingDivider className={settingsFlatDividerClassName} />
+                    </div>
+                  ))}
+                </SettingGroup>
+              )}
+            </>
           ) : (
             <VirtualizedResourceGrid
               scrollRef={scrollRef}
@@ -615,30 +677,32 @@ function ResourceGridLoadingState({
   variant: NonNullable<Props['variant']>
 }) {
   const count = Math.max(columnCount, 1) * 4
-  const isSkillList = variant === 'settings' && resourceType === 'skill'
+  const isSettingsList = variant === 'settings'
 
   return (
     <div
-      className={cn('grid', !isSkillList && 'gap-3')}
+      className={cn('grid', !isSettingsList && 'gap-3')}
       data-testid="resource-grid-loading"
       style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className={cn(!isSkillList && 'rounded-lg border border-border-subtle bg-card p-3.5')}
+          className={cn(!isSettingsList && 'rounded-lg border border-border-subtle bg-card p-3.5')}
           style={
-            resourceType === 'skill' && !isSkillList
+            resourceType === 'skill' && !isSettingsList
               ? { backgroundColor: 'var(--settings-group-background, var(--card))' }
               : undefined
           }>
-          <div className={cn('flex items-center gap-3', isSkillList && 'py-1')}>
-            {!isSkillList && <Skeleton className="size-10 rounded-lg" />}
+          <div className={cn('flex items-center gap-3', isSettingsList && 'py-1')}>
+            {(!isSettingsList || resourceType !== 'skill') && (
+              <Skeleton className={cn('shrink-0 rounded-lg', isSettingsList ? 'size-8' : 'size-10')} />
+            )}
             <div className="min-w-0 flex-1 space-y-2">
               <Skeleton className="h-4 w-2/3" />
               <Skeleton className="h-3 w-full" />
             </div>
           </div>
-          {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
+          {isSettingsList && <SettingDivider className={settingsFlatDividerClassName} />}
         </div>
       ))}
     </div>
@@ -672,7 +736,7 @@ function VirtualizedResourceGrid({
   onLaunchSkill,
   onManagePlugin
 }: VirtualizedResourceGridProps) {
-  const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
+  const isSettingsList = variant === 'settings'
   const rows = useMemo(() => {
     const nextRows: ResourceItem[][] = []
     for (let i = 0; i < resources.length; i += columnCount) {
@@ -684,7 +748,7 @@ function VirtualizedResourceGrid({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => (isSkillList ? SKILL_LIST_ROW_ESTIMATE_PX : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
+    estimateSize: () => (isSettingsList ? SETTINGS_LIST_ROW_ESTIMATE_PX : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
     overscan: 4
   })
 
@@ -697,7 +761,7 @@ function VirtualizedResourceGrid({
             key={virtualRow.key}
             ref={rowVirtualizer.measureElement}
             data-index={virtualRow.index}
-            className={cn('grid', !isSkillList && 'gap-3 pb-3')}
+            className={cn('grid', !isSettingsList && 'gap-3 pb-3')}
             style={{
               position: 'absolute',
               top: 0,
@@ -720,13 +784,13 @@ function VirtualizedResourceGrid({
                 onManagePlugin={onManagePlugin}
               />
             ))}
-            {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
+            {isSettingsList && <SettingDivider className={settingsFlatDividerClassName} />}
           </div>
         )
       })}
     </div>
   )
-  return isSkillList ? (
+  return isSettingsList ? (
     <SettingGroup variant="plain" className="mt-0 border-t-0 pt-0">
       {grid}
     </SettingGroup>

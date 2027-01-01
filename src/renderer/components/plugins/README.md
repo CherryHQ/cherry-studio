@@ -1,9 +1,9 @@
 # Renderer Plugin Bridges (`src/renderer/components/plugins/`)
 
-Bridges `@cherrystudio/plugin-sdk/ui` hooks, error-isolated slot adapters, `CommandContextKeyProvider` scoping, and `plugin:<pluginId>` i18n loading into Cherry Studio's renderer.
+The renderer owns [slot tokens and contribution types](../../utils/pluginUi.ts), [Agent slots](../../utils/agentPluginSlots.ts) and [React scopes](../../hooks/plugins/pluginScope.ts). The [surface adapter](surfaceModule.tsx) mounts contributions from a plugin Server. Workers send GenUI documents. Packaged pages run in a separate WebView.
 
 ## Rules
 
-1. **Concrete UI plugins enter in one file only**: `src/renderer/services/plugins/registerBuiltinUiPlugins.ts` is the sole renderer file allowed by `.oxlintrc.json` to import `@cherrystudio/plugin-*` packages.
-2. **Automatic plugin scoping**: `CherryPluginUiHostProvider.tsx` must remain domain-agnostic; plugin context keys (`plugin.<pluginId>.<key>`), i18n namespaces (`plugin:<pluginId>`), and persist caches (`plugin:<pluginId>:<key>`) are scoped by `pluginId` without hardcoded domain prefix lists.
-3. **Domain slot bridges stay separate**: keep domain-specific slot adapters (such as `usePluginRightPanelCapabilities.tsx` consuming `@cherrystudio/plugin-sdk/ui/agent`) separate from the universal `CherryPluginUiHostProvider.tsx`.
+1. **Version control contracts** — [The adapter](versionControl/addVersionControls.tsx) binds published controls to the owner's typed RPC client. Render the [shared data](../../../../packages/protocol/src/domain/versionControl.ts) with native controls. Keep repository rules, choices, validation and diff scope IDs in the publishing package. Never import a plugin package into the renderer.
+2. **Scope each contribution** — Keep `CherryPluginUiHostProvider` domain-neutral. `PluginScopeProvider` binds context keys, translations, caches, RPC and events to the publishing plugin. The scoped hooks read this binding. An inactive contribution cannot borrow the host page’s authority.
+3. **Agent integration** — Keep [Agent providers and chat components](../../hooks/plugins/agentScope.ts) separate from the shared bridge. Only the renderer can mount these components. Keep slot tokens and providers out of the plugin SDK.

@@ -1,7 +1,25 @@
-import type { ScanRule } from '../types'
+import { SCAN_LEVELS, type ScanRule } from '../types'
+
+/** A gateway's own 403 page, or the message Cherry replaces it with (`PROXY_403_ERROR_MESSAGE`). */
+const GATEWAY_403_REJECTION = /<(?:title|h1)>\s*403 Forbidden\s*<|Upstream gateway rejected the request \(HTTP 403/i
 
 /** Model-provider API failures: credentials, quota, throttling, endpoints, request shape. */
+export const providerCredentialExposedRule: ScanRule = {
+  id: 'provider-credential-exposed',
+  domain: 'provider',
+  attribution: 'app-bug',
+  devMessage:
+    'A credential-shaped value appears in an application log; rotate it and review the log contents before sharing the bundle.',
+  levels: SCAN_LEVELS,
+  anchors: [
+    // `[\s"']*` is one merged run on purpose: two adjacent `\s*` runs around an
+    // optional quote backtrack quadratically on `key` + spaces without a separator.
+    /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bghp_[A-Za-z0-9]{36,}\b|\bBearer\s+[A-Za-z0-9_.~+/=-]{20,}|-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|(?:api[_-]?keys?|authorization|access[_-]?token|client[_-]?secret|secret[_-]?key)[\s"']*[:=]\s*["']?(?:Bearer\s+)?[A-Za-z0-9_~+/.=-]{20,}/i
+  ]
+}
+
 export const providerRules: readonly ScanRule[] = [
+  providerCredentialExposedRule,
   {
     id: 'provider-auth-rejected',
     domain: 'provider',
@@ -12,7 +30,16 @@ export const providerRules: readonly ScanRule[] = [
     // (`"outputTokens":401`) and timestamp milliseconds, whose neighbours satisfy the tail.
     anchors: [
       /(?:(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)40[13]\b|unauthorized|forbidden)[\s\S]*(?:api|key|token|auth|provider|model|request)|invalid.{0,3}api.{0,3}key|incorrect api key|authentication fail|invalid token/i
-    ]
+    ],
+    exclude: [GATEWAY_403_REJECTION]
+  },
+  {
+    id: 'provider-gateway-rejected',
+    domain: 'provider',
+    attribution: 'user-fixable',
+    devMessage:
+      'A gateway or firewall in front of the provider blocked the request with its own 403 page instead of a provider API error; this does not indicate an invalid API key. An oversized request body is a common cause: reduce images or attachments, or start a new session.',
+    anchors: [GATEWAY_403_REJECTION]
   },
   {
     id: 'provider-payment-required',

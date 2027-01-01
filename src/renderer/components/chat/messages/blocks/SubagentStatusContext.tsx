@@ -1,12 +1,14 @@
 import { isToolUIPart } from 'ai'
 import { createContext, type ReactNode, use, useMemo } from 'react'
 
+import { extractSubagentAvatarIdentity } from '@renderer/components/Avatar/SubagentAvatar'
 import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { messagePartsAt, type MessagePartRows, PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryCallMeta } from '@shared/data/types/uiParts'
+import { isPlainRecord } from '@shared/utils/type'
 
+import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 import type { ToolStatus } from '../tools/shared/GenericTools'
 import {
   collectSubagentIdentifiersFromPart,
@@ -19,7 +21,7 @@ const isTaskEvent = (part: CherryMessagePart): part is Extract<CherryMessagePart
 type TaskEvent = Extract<CherryMessagePart, { type: 'data-agent-task-event' }>
 type LifecycleStatus = NonNullable<TaskEvent['data']['status']>
 type TaskStatusLookup = (toolCallId?: string, toolStatus?: ToolStatus) => ToolStatus | undefined
-export type SubagentLinkTarget = { toolCallId: string; title?: string }
+export type SubagentLinkTarget = { toolCallId: string; title?: string; agentId?: string; role?: string }
 export type SubagentLinkLookup = (sessionId?: string) => SubagentLinkTarget | undefined
 
 interface SubagentLedger {
@@ -40,7 +42,7 @@ function isSubagentLifecyclePart(part: CherryMessagePart): boolean {
   const partType = part.type
   if (partType === 'data-agent-task-event') return true
   if (partType !== 'dynamic-tool' && !partType.startsWith('tool-')) return false
-  const canonical = readCherryCallMeta(part as { callProviderMetadata?: unknown })?.canonicalTool
+  const canonical = readCachedCherryCallMeta(part as { callProviderMetadata?: unknown })?.canonicalTool
   if (canonical?.kind === 'subagent_control') return true
   if (isSubagentCanonicalTool(canonical)) return true
   const rawName =
@@ -51,6 +53,14 @@ function isSubagentLifecyclePart(part: CherryMessagePart): boolean {
       : partType.slice(5)
   const trimmedName = rawName.trim()
   return trimmedName === 'Agent' || trimmedName === 'Task'
+}
+
+function didSubagentStopTakeEffect(output: unknown): boolean {
+  if (!isPlainRecord(output)) return true
+  if (output.isError === true) return false
+  if (output.stopped === false) return false
+  if (isPlainRecord(output.details) && output.details.stopped === false) return false
+  return true
 }
 
 export const SubagentStatusContext = createContext<TaskStatusLookup>(() => undefined)
@@ -101,7 +111,7 @@ function buildSubagentLedger(
       }
       if (!isToolUIPart(part)) continue
       const toolCallId = typeof part.toolCallId === 'string' ? part.toolCallId : undefined
-      const canonical = readCherryCallMeta(part)?.canonicalTool
+      const canonical = readCachedCherryCallMeta(part)?.canonicalTool
       const identifiers = collectSubagentIdentifiersFromPart(part)
 
       for (const id of identifiers) {
@@ -115,7 +125,10 @@ function buildSubagentLedger(
             canonical?.kind === 'subagent'
               ? canonical.title?.trim() || canonical.description?.trim() || undefined
               : undefined
-          const target = toolCallId ? { toolCallId, title } : undefined
+          const { agentId, role } = extractSubagentAvatarIdentity('input' in part ? part.input : undefined, canonical)
+          const target = toolCallId
+            ? { toolCallId, title, ...(agentId ? { agentId } : {}), ...(role ? { role } : {}) }
+            : undefined
           if (toolCallId && target) spawnTargetByCallId.set(toolCallId, target)
           for (const id of identifiers) {
             if (target && !linksBySessionId.has(id)) linksBySessionId.set(id, target)
@@ -143,8 +156,12 @@ function buildSubagentLedger(
         }
         case 'stop':
         case 'interrupt': {
-          if (part.state === 'output-available') {
-            for (const targetId of targetIds) recordStatus(targetId, 'stopped')
+          const isPreliminary = 'preliminary' in part && part.preliminary === true
+          if (part.state === 'output-available' && !isPreliminary) {
+            const output = ('output' in part ? part.output : undefined) ?? canonical.output
+            if (didSubagentStopTakeEffect(output)) {
+              for (const targetId of targetIds) recordStatus(targetId, 'stopped')
+            }
           }
           break
         }
@@ -165,7 +182,7 @@ function buildSubagentLedger(
     const spawnTarget = spawnTargetByCallId.get(toolUseId)
     if (!spawnTarget || linksBySessionId.has(taskId)) continue
     linksBySessionId.set(taskId, {
-      toolCallId: spawnTarget.toolCallId,
+      ...spawnTarget,
       title: spawnTarget.title || event.data.title?.trim() || event.data.description?.trim() || undefined
     })
   }

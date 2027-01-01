@@ -4,6 +4,7 @@ import type { IconComponent } from '@cherrystudio/ui/icons'
 import {
   ClineCli,
   KiloCli,
+  MimocodeCli,
   GooseCli,
   CodebuddyCodeCli,
   CommandCodeCli,
@@ -28,6 +29,7 @@ import {
   GithubCopilotCli,
   KimiCli,
   KiroCli,
+  MakiCli,
   TraeCli,
   OpenaiCodex,
   OpenCode,
@@ -66,6 +68,7 @@ const CLI_ARTWORK_COMPONENTS: Record<CliIconAsset, IconComponent> = {
   'providers/minimax': Minimax,
   'general/cline-cli': ClineCli,
   'general/kilo-cli': KiloCli,
+  'general/mimocode-cli': MimocodeCli,
   'general/goose-cli': GooseCli,
   'general/codebuddy-code-cli': CodebuddyCodeCli,
   'general/command-code-cli': CommandCodeCli,
@@ -88,7 +91,8 @@ const CLI_ARTWORK_COMPONENTS: Record<CliIconAsset, IconComponent> = {
   'general/cursor-cli': CursorCli,
   'general/kiro-cli': KiroCli,
   'general/trae-cli': TraeCli,
-  'general/atomcode-cli': AtomcodeCli
+  'general/atomcode-cli': AtomcodeCli,
+  'general/maki-cli': MakiCli
 }
 
 function cliTool<T extends CodeCli>(value: T, label: string) {
@@ -160,7 +164,7 @@ export const CliIcon: FC<CliIconProps> = ({
                 'size-full overflow-hidden [&_[data-slot=cli-icon-mark]]:origin-center [&_[data-slot=cli-icon-mark]]:scale-[0.8]',
                 // Center the K on the tile and keep the blue accent in place relative to it.
                 id === CodeCli.KIMI_CODE
-                  ? '[&_[data-slot=cli-icon-mark]]:[transform-box:fill-box] [&_[data-slot=cli-icon-mark]]:translate-x-[9%] [&_[data-slot=cli-icon-mark]]:-translate-y-[1.5%]'
+                  ? '[&_[data-slot=cli-icon-mark]]:translate-x-[9%] [&_[data-slot=cli-icon-mark]]:-translate-y-[1.5%] [&_[data-slot=cli-icon-mark]]:[transform-box:fill-box]'
                   : '[&_[data-slot=cli-icon-mark]]:[transform-box:view-box]'
               )}
               style={{ borderRadius: SETTINGS_LIST_TILE_RADIUS }}

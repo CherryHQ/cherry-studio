@@ -4,7 +4,7 @@ icon: folder-open
 
 # 文件库与共享工作区
 
-从侧边栏打开 **文件**，集中管理导入的附件、生成的文件和分享导出的成果。文件库支持文件夹、对话工作区和保留 30 天的回收站。
+打开 **更多 → 文件**，或点已固定的 **文件** 标签，集中管理导入的附件、生成的文件和分享导出的成果。文件库支持文件夹、对话工作区和保留 30 天的回收站。
 
 ## 用文件夹整理资料
 
@@ -16,11 +16,6 @@ icon: folder-open
 多选文件后可批量移动，先核对目标文件夹；文件库的批量分享使用原文件，转换 HTML 应先打开文件预览，见[分享与导出](sharing-and-export.md)。
 
 同一文件夹内重命名不能与已有条目冲突。移动、导入或恢复遇到重名时，应用可能在名称后加上编号，以最终显示的名称为准。
-
-<div data-mobile-gallery="pair">
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/new-folder.webp"><img src="../assets/mobile/zh/new-folder.webp" alt="在文件库目录页新建文件夹"></a><figcaption><p><strong>iPhone 操作演示</strong> · 在文件库目录页新建文件夹</p></figcaption></figure>
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/file-library.webp"><img src="../assets/mobile/zh/file-library.webp" alt="文件库按最近或目录浏览，可按类型筛选"></a><figcaption><p><strong>iPhone</strong> · 文件库按最近或目录浏览，可按类型筛选</p></figcaption></figure>
-</div>
 
 ## 让一段对话使用这个文件夹
 

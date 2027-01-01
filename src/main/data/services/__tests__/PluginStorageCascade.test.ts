@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Side-effect imports register cross-service lookups in dataServiceRegistry.
 import '@data/services/AgentGlobalSkillService'
@@ -10,8 +10,10 @@ import '@data/services/AgentTaskService'
 import '@data/services/MessageService'
 import '@data/services/ProviderRegistryService'
 import { application } from '@application'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
@@ -167,11 +169,46 @@ const CASCADE_SPECS = {
     permanentDelete(id) {
       agentSessionService.deleteWorkspaceCascade(id)
     }
+  },
+  workspace_environment: {
+    createPair() {
+      const ws = agentWorkspaceService.findOrCreateByPath(`/tmp/cherry-plugin-env-parent-${randomUUID()}`)
+      const [target, sibling] = application.get('DbService').withWriteTx((tx) => [
+        agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: ws.id,
+          path: `/tmp/cherry-plugin-env-target-${randomUUID()}`,
+          name: 'target-env',
+          pluginId: PLUGIN_ID,
+          provisionerId: 'worktree'
+        }),
+        agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: ws.id,
+          path: `/tmp/cherry-plugin-env-sibling-${randomUUID()}`,
+          name: 'sibling-env',
+          pluginId: PLUGIN_ID,
+          provisionerId: 'worktree'
+        })
+      ])
+      return { targetId: target.id, siblingId: sibling.id }
+    },
+    permanentDelete(id) {
+      agentWorkspaceEnvironmentService.deleteById(id)
+    }
   }
 } satisfies Record<EntityType, CascadeTestSpec>
 
 describe('PluginStorageService permanent-delete cascade across all EntityType owners', () => {
   setupTestDatabase()
+
+  beforeEach(() => {
+    application
+      .get('DbService')
+      .getDb()
+      .insert(pluginTable)
+      .values({ id: PLUGIN_ID, source: 'local', enabled: true })
+      .onConflictDoNothing()
+      .run()
+  })
 
   for (const [entityType, spec] of Object.entries(CASCADE_SPECS) as Array<[EntityType, CascadeTestSpec]>) {
     it(`purges plugin_entity_state on permanent ${entityType} deletion and preserves it on soft-delete`, () => {

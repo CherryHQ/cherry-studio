@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-note-filename-identity.md
+2026-12-14-note-filename-identity.md: dfe40a5f58460b710679679cb150ca3ee40e4de6
+2026-12-14-note-filename-identity.zh.md: 57ed1f9f7b93f989209aeb9d9923fafd5bb840fd

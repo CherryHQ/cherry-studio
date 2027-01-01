@@ -2,6 +2,7 @@ import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
 import { KeyedMutex } from '@shared/utils/async'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { getKnowledgeBaseFilePath } from '../../pathStorage'
 import {
@@ -35,7 +36,8 @@ function createPinnedDirectoryItem(relativePath: string) {
 // Real directory expansion creates files, never notes.
 function createExpandedFile(id: string, parent: string, status: 'processing' | 'deleting' = 'processing') {
   const file = createFileItem(id, status)
-  return { ...file, groupId: parent, data: { ...file.data, source: `/${parent}/${id}.pdf` } }
+  const relativePath = `${parent}/${id}.pdf` as PosixRelativeFilePath
+  return { ...file, groupId: parent, data: { source: `/${relativePath}`, relativePath } }
 }
 
 describe('prepare-root job handler', () => {
@@ -67,6 +69,27 @@ describe('prepare-root job handler', () => {
       )
     }
   )
+
+  it.each(['doc.md', 'nested/doc.md'])('protects individually added %s on prepare retry', async (source) => {
+    const root = createPinnedDirectoryItem('docs')
+    const nested = { ...createDirectoryItem('nested'), groupId: 'dir-1', data: { source: '/dir-1/nested' } }
+    const placedFile = {
+      ...createFileItem('approved-doc', 'completed'),
+      groupId: 'dir-1',
+      data: { source: `/dir-1/${source}`, relativePath: 'doc.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetByIdMock.mockReturnValue(root)
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([nested, placedFile])
+    const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }))).rejects.toThrow(
+      'independently added documents'
+    )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+    expect(removeDirMock).not.toHaveBeenCalled()
+    expect(expandDirectoryOwnerToTreeMock).not.toHaveBeenCalled()
+  })
 
   it('clears stale expansion and schedules recreated leaves', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)

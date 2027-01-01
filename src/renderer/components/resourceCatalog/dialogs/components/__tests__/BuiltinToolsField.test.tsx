@@ -1,12 +1,12 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { render, screen } from '@testing-library/react'
+import { render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 
-import { BuiltinToolsField } from '../BuiltinToolsField'
+import { BuiltinToolsField, useAgentBuiltinToolsSummary } from '../BuiltinToolsField'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -15,9 +15,9 @@ vi.mock('react-i18next', () => ({
 vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
 const INACTIVE = 'library.config.tools.inactive_badge'
-const SEARCH = 'agent.tools.builtin.CherryKbSearch.label'
-const MANAGE = 'agent.tools.builtin.CherryKbManage.label'
-const SEARCH_ID = 'mcp__cherry-tools__kb_search'
+const SEARCH = 'agent.tools.builtin.kb_search.label'
+const MANAGE = 'agent.tools.builtin.kb_manage.label'
+const SEARCH_ID = 'mcp__knowledge__kb_search'
 
 function Harness({ initial = [], hasKnowledgeScope = false }: { initial?: string[]; hasKnowledgeScope?: boolean }) {
   const [disabledTools, setDisabledTools] = useState(initial)
@@ -85,6 +85,18 @@ describe('BuiltinToolsField', () => {
     expect(screen.queryByRole('switch', { name: MANAGE })).not.toBeInTheDocument()
   })
 
+  it('recognizes a legacy disabled_tools alias and removes it when switched back on', async () => {
+    const user = userEvent.setup()
+    render(<Harness hasKnowledgeScope initial={['mcp__cherry-tools__kb_search']} />)
+
+    const search = screen.getByRole('switch', { name: SEARCH })
+    expect(search).not.toBeChecked()
+
+    await user.click(search)
+    expect(screen.getByTestId('disabled-tools')).toBeEmptyDOMElement()
+    expect(search).toBeChecked()
+  })
+
   it('opts browser control out of an Agent through disabledTools while the feature is on globally', async () => {
     const user = userEvent.setup()
     render(<Harness />)
@@ -101,5 +113,45 @@ describe('BuiltinToolsField', () => {
     expect(computerUse).not.toBeChecked()
     expect(computerUse).toBeDisabled()
     expect(screen.getAllByText(INACTIVE)).toHaveLength(1)
+  })
+
+  it('includes group switches, global availability, and local runtime capability bounds in useAgentBuiltinToolsSummary', () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    const { result: baseline } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: 'codex' })
+    )
+    const { result: browserOff } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [BROWSER_TOOL_GROUP], { presetId: 'codex' })
+    )
+    expect(browserOff.current.total).toBe(baseline.current.total)
+    expect(browserOff.current.enabled).toBe(baseline.current.total - 1)
+
+    MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
+    const { result: globalOff } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: 'codex' })
+    )
+    expect(globalOff.current.total).toBe(baseline.current.total)
+    expect(globalOff.current.enabled).toBe(baseline.current.total - 1)
+
+    MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    const { result: customAcpNoBrowser } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: undefined })
+    )
+    expect(customAcpNoBrowser.current.total).toBe(baseline.current.total - 1)
+
+    const { result: openClaw } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', true, [], { presetId: 'openclaw' })
+    )
+    expect(openClaw.current).toEqual({ enabled: 0, total: 0 })
+
+    // D1: Base local singleton exposes only browser group + knowledge when bound.
+    const { result: baseNoKb } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: 'codex', isCustomProfile: false })
+    )
+    const { result: baseWithKb } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', true, [], { presetId: 'codex', isCustomProfile: false })
+    )
+    expect(baseNoKb.current).toEqual({ enabled: 1, total: 1 })
+    expect(baseWithKb.current).toEqual({ enabled: 3, total: 3 })
   })
 })

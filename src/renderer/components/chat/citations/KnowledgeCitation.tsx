@@ -9,6 +9,7 @@
 import { FileSearch } from 'lucide-react'
 import React from 'react'
 
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
 import type { Citation } from '@renderer/types/message'
 
@@ -30,7 +31,7 @@ export const KnowledgeCitationCard: React.FC<{ citation: Citation; actions?: Cit
 
   return (
     <SelectionContextMenu openBrowserUrl={actions?.openBrowserUrl ?? providerActions?.openBrowserUrl}>
-      <div className="group relative flex w-full flex-col py-3 transition-all duration-300">
+      <div className="group relative flex w-full flex-col py-3 transition-colors duration-300">
         <div className="relative mb-1.5 flex w-full flex-row items-center gap-2">
           {citation.showFavicon && <FileSearch width={16} />}
           {citation.url ? (
@@ -51,7 +52,7 @@ export const KnowledgeCitationCard: React.FC<{ citation: Citation; actions?: Cit
           </div>
           {citation.content && <CopyButton content={citation.content} actions={actions} />}
         </div>
-        <div className="selectable-text text-muted-foreground cursor-text text-[13px] leading-[1.6] break-all select-text">
+        <div className="selectable-text cursor-text text-[13px] leading-[1.6] break-all text-muted-foreground select-text">
           {citation.content ?? ''}
         </div>
       </div>
@@ -72,19 +73,20 @@ export const KnowledgeCitationHoverContent: React.FC<{ citation: KnowledgeCitati
     <div style={{ userSelect: 'text' }}>
       {title && (
         <div className="mb-2 flex items-center gap-2">
-          <FileSearch size={16} className="text-muted-foreground shrink-0" />
-          <div
-            className="overflow-hidden text-sm leading-[1.4] text-ellipsis whitespace-nowrap text-foreground"
-            role="heading"
-            aria-level={3}
-            title={title}>
-            {title}
-          </div>
+          <FileSearch size={16} className="shrink-0 text-muted-foreground" />
+          <OverflowTitle title={title}>
+            <div
+              className="overflow-hidden text-sm leading-[1.4] text-ellipsis whitespace-nowrap text-foreground"
+              role="heading"
+              aria-level={3}>
+              {title}
+            </div>
+          </OverflowTitle>
         </div>
       )}
       {citation.content?.trim() && (
         <div
-          className="text-muted-foreground overflow-hidden text-[13px] leading-normal"
+          className="overflow-hidden text-[13px] leading-normal text-muted-foreground"
           role="article"
           style={{
             display: '-webkit-box',

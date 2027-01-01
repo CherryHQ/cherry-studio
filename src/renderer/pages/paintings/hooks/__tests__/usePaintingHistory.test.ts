@@ -42,6 +42,7 @@ function toStripEntry(record: Painting): PaintingStripEntry {
     providerId: record.providerId,
     mode: 'generate',
     prompt: record.prompt,
+    requestedSize: record.requestedSize,
     files: [],
     inputFiles: [],
     persistedAt: record.createdAt,
@@ -128,6 +129,16 @@ describe('usePaintingHistory', () => {
     expect(result.current.items).toEqual(initialItems)
     expect(result.current.items[0]).toBe(initialItems[0])
     expect(result.current.items[1]).toBe(initialItems[1])
+  })
+
+  it('refreshes the request size even when the file references are unchanged', async () => {
+    const record = { ...createRecord('painting-1'), files: { input: [], output: ['output-1'] } }
+    mockQueryRecords([record])
+    const { result, rerender } = renderHook(() => usePaintingHistory())
+    await waitFor(() => expect(result.current.items).toHaveLength(1))
+    mockQueryRecords([{ ...record, requestedSize: '1792x1024' }])
+    rerender()
+    await waitFor(() => expect(result.current.items[0].requestedSize).toBe('1792x1024'))
   })
 
   it('returns updated items when file references change', async () => {

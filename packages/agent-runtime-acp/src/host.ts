@@ -2,39 +2,48 @@ import { Readable, Writable } from 'node:stream'
 
 import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk'
 
-import type { BackendId, OperationResult } from '@cherrystudio/agent-runtime'
+import type { BackendId, OperationResult, RuntimeCapabilities } from '@cherrystudio/agent-runtime'
 
 import { acpAuthMethods, acpEffortOption, acpModelCatalog, connectAcpClient, type AcpClientOptions } from './client'
 import type { AcpModelCatalogReader } from './harness'
 import { unavailable } from './result'
-import { buildAcpRuntime, type DesktopOptions } from './runtime'
+import { buildAcpRuntime } from './runtime'
+import type { AcpSessionEvents } from './sessionEvents'
 import type { AcpSessionConfiguration } from './types'
 
 function stdioStream(stdin: Writable, stdout: Readable) {
   return ndJsonStream(Writable.toWeb(stdin), Readable.toWeb(stdout) as ReadableStream<Uint8Array>)
 }
 
-export function connectAcpStdio(
-  stdin: Writable,
-  stdout: Readable,
-  options: DesktopOptions & {
-    backendId: BackendId
-    closeAndJoin(): Promise<void>
-    report(error: unknown): void
-  }
-) {
-  const runtime = buildAcpRuntime(
-    {
-      backendId: options.backendId,
-      connect: async () => ({ stream: stdioStream(stdin, stdout), closeAndJoin: options.closeAndJoin }),
-      report: options.report
-    },
-    options
-  )
+export type AcpStdioOptions = Pick<
+  AcpClientOptions,
+  'clientInfo' | 'callbacks' | 'harness' | 'denyMutation' | 'authCapabilities'
+> & {
+  backendId: BackendId
+  capabilities?: RuntimeCapabilities
+  /** Synchronous session event sink, or `'per-session'` to bind one observer per `initialize(events)` call. */
+  events: AcpSessionEvents | 'per-session'
+  closeAndJoin(): Promise<void>
+  report(error: unknown): void
+}
+
+export function connectAcpStdio(stdin: Writable, stdout: Readable, options: AcpStdioOptions) {
+  const runtime = buildAcpRuntime({
+    backendId: options.backendId,
+    clientInfo: options.clientInfo,
+    capabilities: options.capabilities,
+    harness: options.harness,
+    events: options.events,
+    denyMutation: options.denyMutation,
+    authCapabilities: options.authCapabilities,
+    clientCallbacks: options.callbacks,
+    connect: async () => ({ stream: stdioStream(stdin, stdout), closeAndJoin: options.closeAndJoin }),
+    report: options.report
+  })
   return {
     signal: runtime.signal,
     close: runtime.disconnect,
-    initialize: runtime.initializeDesktop,
+    initialize: runtime.initializeSession,
     async shutdown() {
       const result = await runtime.replay.shutdown()
       if (result.status !== 'confirmed') throw new Error(result.error.message)
