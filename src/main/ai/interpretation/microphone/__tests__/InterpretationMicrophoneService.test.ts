@@ -750,6 +750,69 @@ describe('InterpretationMicrophoneService', () => {
         ])
       })
 
+      describe('when a reading cuts off somebody', () => {
+        const gaps = () => sessions.getSnapshot().gaps
+        const missed = (fromMs: number, toMs: number) => ({
+          fromMs,
+          toMs,
+          reason: 'reading-aloud',
+          missing: 'microphone'
+        })
+
+        it('reports what the room said during each reading, until somebody there has paused', async () => {
+          const { mic, call } = await startBoth()
+          speaking = true
+          await playFor(2_000, { [mic]: 0.3, [call]: 0 })
+          // The detector hears silence then, and needs a moment until it hears the voice again.
+          speaking = false
+          reading = { fromMs: 2_000, toMs: 5_000 }
+          await playFor(3_500, { [mic]: 0.3, [call]: 0 })
+          expect(gaps()).toEqual([missed(2_000, 5_000)])
+
+          reading = { fromMs: 5_500, toMs: 7_000 }
+          await playFor(1_600, { [mic]: 0.3, [call]: 0 })
+          expect(gaps().slice(1)).toEqual([missed(5_500, 7_000)])
+
+          await playFor(1_000, { [mic]: 0.001, [call]: 0 })
+          reading = { fromMs: 8_100, toMs: 9_000 }
+          await playFor(1_000, { [mic]: 0.3, [call]: 0 })
+          expect(gaps()).toHaveLength(2)
+        })
+
+        it('does not take a call that loudspeakers bring into the room for somebody there', async () => {
+          const { mic, call } = await startBoth()
+          speaking = true
+          await playFor(4_000, { [mic]: 0.1, [call]: 0.5 })
+          // The detector stays at speech for a moment, and so does the echo.
+          await playFor(700, { [mic]: 0.01, [call]: 0 })
+          await playFor(300, { [mic]: 0.1, [call]: 0.5 })
+          reading = { fromMs: 5_000, toMs: 8_000 }
+          await playFor(3_500, { [mic]: 0.1, [call]: 0.5 })
+          expect(gaps()).toEqual([])
+        })
+
+        it('remembers who spoke alone when the call joins in', async () => {
+          const { mic, call } = await startBoth()
+          speaking = true
+          await playFor(1_500, { [mic]: 0.3, [call]: 0 })
+          await playFor(1_500, { [mic]: 0.3, [call]: 0.5 })
+          reading = { fromMs: 3_000, toMs: 5_000 }
+          await playFor(2_500, { [mic]: 0.3, [call]: 0.5 })
+          expect(gaps()).toEqual([missed(3_000, 5_000)])
+        })
+
+        it('reports it also when the session stops before the microphone is heard again', async () => {
+          const { mic, call } = await startBoth()
+          speaking = true
+          await playFor(2_000, { [mic]: 0.3, [call]: 0 })
+          reading = { fromMs: 2_000, toMs: Infinity }
+          await playFor(1_500, { [mic]: 0.3, [call]: 0 })
+          expect(gaps()).toEqual([])
+          await sessions.stop(currentSessionId())
+          expect(gaps()).toEqual([missed(2_000, 3_500)])
+        })
+      })
+
       it('names the sources, and says that own sound is left out only when that is known', async () => {
         const sources = () => microphone.getSources(currentSessionId())
         const { call } = await startBoth()

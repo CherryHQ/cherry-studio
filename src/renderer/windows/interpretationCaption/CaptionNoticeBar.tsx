@@ -37,7 +37,8 @@ const PAUSED_KEYS = {
 const GAP_KEYS = {
   'connection-lost': 'interpretation.caption.notice.gap_connection_lost',
   'direction-change': 'interpretation.caption.notice.gap_direction_change',
-  'audio-lost': 'interpretation.caption.notice.gap_audio_lost'
+  'audio-lost': 'interpretation.caption.notice.gap_audio_lost',
+  'reading-aloud': 'interpretation.caption.notice.gap_reading_aloud'
 } as const
 
 const ONE_SIDED_GAP_KEYS = {
@@ -69,7 +70,9 @@ export function useCaptionMessage(
     case 'gap': {
       const seconds = Math.max(1, Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000))
       const { missing, reason } = notice.gap
-      return { icon: TriangleAlert, text: t(missing ? ONE_SIDED_GAP_KEYS[missing] : GAP_KEYS[reason], { seconds }) }
+      // Nothing went wrong with the microphone then, so this reason has its own words for what is missing.
+      const key = missing && reason !== 'reading-aloud' ? ONE_SIDED_GAP_KEYS[missing] : GAP_KEYS[reason]
+      return { icon: TriangleAlert, text: t(key, { seconds }) }
     }
     case 'lost':
       return { icon: TriangleAlert, text: t(LOST_KEYS[notice.source]) }

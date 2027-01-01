@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Âm thanh bị gián đoạn. {{seconds}} giây không có phụ đề.",
   "interpretation.caption.notice.gap_connection_lost": "Mất kết nối. {{seconds}} giây không có phụ đề.",
   "interpretation.caption.notice.gap_direction_change": "Đã đổi ngôn ngữ. {{seconds}} giây không có phụ đề.",
+  "interpretation.caption.notice.gap_reading_aloud": "Micrô tắt tiếng khi đọc bản dịch. Thiếu {{seconds}} giây lời của người trong phòng.",
   "interpretation.caption.notice.gap_microphone_missing": "Micrô bị gián đoạn. {{seconds}} giây chỉ có phụ đề từ máy tính.",
   "interpretation.caption.notice.gap_system_sound_missing": "Âm thanh máy tính bị gián đoạn. {{seconds}} giây chỉ có phụ đề từ micrô.",
   "interpretation.caption.notice.listening": "Đang nghe. Phụ đề xuất hiện khi có người nói.",

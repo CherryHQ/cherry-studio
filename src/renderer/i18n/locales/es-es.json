@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "El sonido se interrumpió. {{seconds}} s sin subtítulos.",
   "interpretation.caption.notice.gap_connection_lost": "Se perdió la conexión. {{seconds}} s sin subtítulos.",
   "interpretation.caption.notice.gap_direction_change": "Cambió el idioma. {{seconds}} s sin subtítulos.",
+  "interpretation.caption.notice.gap_reading_aloud": "El micrófono estaba en silencio durante la lectura. Faltan {{seconds}} s de alguien en la sala.",
   "interpretation.caption.notice.gap_microphone_missing": "El micrófono se interrumpió. {{seconds}} s solo con subtítulos del ordenador.",
   "interpretation.caption.notice.gap_system_sound_missing": "El sonido del ordenador se interrumpió. {{seconds}} s solo con subtítulos del micrófono.",
   "interpretation.caption.notice.listening": "Escuchando. Los subtítulos aparecen cuando alguien habla.",

@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Ses kesildi. {{seconds}} sn altyazı yok.",
   "interpretation.caption.notice.gap_connection_lost": "Bağlantı kesildi. {{seconds}} sn altyazı yok.",
   "interpretation.caption.notice.gap_direction_change": "Dil değişti. {{seconds}} sn altyazı yok.",
+  "interpretation.caption.notice.gap_reading_aloud": "Çeviri okunurken mikrofon sessizdi. Odadaki birinin {{seconds}} sn konuşması eksik.",
   "interpretation.caption.notice.gap_microphone_missing": "Mikrofon kesildi. {{seconds}} sn yalnızca bilgisayarın altyazıları var.",
   "interpretation.caption.notice.gap_system_sound_missing": "Bilgisayarın sesi kesildi. {{seconds}} sn yalnızca mikrofonun altyazıları var.",
   "interpretation.caption.notice.listening": "Dinleniyor. Biri konuştuğunda altyazılar görünür.",

@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "เสียงขาดหายไป มี {{seconds}} วินาทีที่ไม่มีคำบรรยาย",
   "interpretation.caption.notice.gap_connection_lost": "การเชื่อมต่อขาดหาย ไม่มีคำบรรยาย {{seconds}} วินาที",
   "interpretation.caption.notice.gap_direction_change": "เปลี่ยนภาษาแล้ว ไม่มีคำบรรยาย {{seconds}} วินาที",
+  "interpretation.caption.notice.gap_reading_aloud": "ไมโครโฟนปิดเสียงขณะอ่านคำแปล เสียงพูดของคนในห้องหายไป {{seconds}} วินาที",
   "interpretation.caption.notice.gap_microphone_missing": "ไมโครโฟนขาดหายไป มี {{seconds}} วินาทีที่มีเฉพาะคำบรรยายจากคอมพิวเตอร์",
   "interpretation.caption.notice.gap_system_sound_missing": "เสียงคอมพิวเตอร์ขาดหายไป มี {{seconds}} วินาทีที่มีเฉพาะคำบรรยายจากไมโครโฟน",
   "interpretation.caption.notice.listening": "กำลังฟัง คำบรรยายจะปรากฏเมื่อมีคนพูด",

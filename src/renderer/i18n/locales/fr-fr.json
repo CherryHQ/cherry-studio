@@ -2658,6 +2658,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Le son a été interrompu. {{seconds}} s sans sous-titres.",
   "interpretation.caption.notice.gap_connection_lost": "La connexion a été coupée. {{seconds}} s sans sous-titres.",
   "interpretation.caption.notice.gap_direction_change": "La langue a changé. {{seconds}} s sans sous-titres.",
+  "interpretation.caption.notice.gap_reading_aloud": "Le microphone était coupé pendant la lecture. Il manque {{seconds}} s d’une personne dans la pièce.",
   "interpretation.caption.notice.gap_microphone_missing": "Le micro a été interrompu. {{seconds}} s avec les sous-titres de l’ordinateur seulement.",
   "interpretation.caption.notice.gap_system_sound_missing": "Le son de l’ordinateur a été interrompu. {{seconds}} s avec les sous-titres du micro seulement.",
   "interpretation.caption.notice.listening": "À l’écoute. Les sous-titres s’affichent dès que quelqu’un parle.",
