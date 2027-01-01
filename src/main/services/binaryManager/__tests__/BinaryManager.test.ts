@@ -129,6 +129,7 @@ vi.mock('node:util', async (importOriginal) => {
 })
 
 const { BinaryManager, validateBinaryToolDefinition } = await import('../BinaryManager')
+const { LocalizableError } = await import('../localizableMessage')
 const { application } = await import('@application')
 const { findAllCommandsInEnv, findCommandInShellEnv, findExecutable, findMiseExecutable } =
   await import('@main/utils/commandResolver')
@@ -572,6 +573,35 @@ describe('BinaryManager', () => {
       })
 
       expect(mockExecFileAsync).toHaveBeenCalledWith('/mock/mise', ['ls', '--json'], expect.any(Object))
+    })
+
+    it('reports a recorded failure with its message re-rendered from the structured detail', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
+        later: {
+          status: 'failed',
+          action: 'install',
+          // Stale wording from the language the failure happened under: the
+          // snapshot must carry the detail's current-language render instead.
+          error: 'wording captured when the failure happened',
+          errorDetail: {
+            key: 'binary.verification.after_install',
+            params: { name: 'fd', reason: { key: 'binary.verification.no_runnable_shim' } }
+          }
+        }
+      })
+      mockExecFileAsync.mockResolvedValue({ stdout: JSON.stringify({}), stderr: '' })
+
+      const snapshots = await service.getToolSnapshots([])
+      // The snapshot carries the rendered text only — the structured detail
+      // stays internal to the stored record.
+      expect(snapshots.later?.operation).toEqual({
+        status: 'failed',
+        action: 'install',
+        error: 'Tool installed but not runnable: fd. No executable shim could be resolved to a runnable target'
+      })
     })
 
     it('reports a requested unowned preset when batched mise ls and its shim agree', async () => {
@@ -1972,7 +2002,7 @@ describe('BinaryManager', () => {
       await expect(service.removeTool({ name: 'mytool' })).rejects.toThrow('preference write failed')
       expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
       expect(operations()).toEqual({
-        mytool: { status: 'failed', action: 'remove', error: 'preference write failed' }
+        mytool: { status: 'failed', action: 'remove', error: 'preference write failed', seq: expect.any(Number) }
       })
 
       // Backend clean, definition still present: the retry re-enters the absent
@@ -2478,6 +2508,28 @@ describe('BinaryManager', () => {
       )
     })
 
+    it('carries the structured failure so a recorded operation can re-render it later', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls')
+          return { stdout: JSON.stringify({ fd: [{ version: '10.0.0', active: true }] }), stderr: '' }
+        if (args[0] === 'which') return { stdout: '', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const error = await (service as any)
+        .applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])
+        .catch((err: unknown) => err)
+
+      expect(error).toBeInstanceOf(LocalizableError)
+      expect((error as InstanceType<typeof LocalizableError>).detail).toEqual({
+        key: 'binary.verification.after_install',
+        params: { name: 'fd', reason: { key: 'binary.verification.no_runnable_shim' } }
+      })
+    })
+
     it('keeps a verified update successful when obsolete-version cleanup fails', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
@@ -2616,10 +2668,46 @@ describe('BinaryManager', () => {
           status: 'failed',
           action: 'install',
           error: message,
+          seq: expect.any(Number),
           ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {})
         })
       }
     )
+
+    it('re-renders a failure recorded in one language when it is later read in another', async () => {
+      const service = makeService()
+      const getPreference = mockPreferenceService.get.getMockImplementation()!
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'zh-CN' : getPreference(key)
+      )
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
+        if (args[0] === 'ls' && args.length === 2) return { stdout: '{}', stderr: '' }
+        if (args[0] === 'ls')
+          return { stdout: JSON.stringify({ fd: [{ version: '10.0.0', active: true }] }), stderr: '' }
+        if (args[0] === 'which') return { stdout: '', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      // The failure happens under zh-CN: the thrown text is captured in that
+      // language, and the record must carry the structured detail alongside it.
+      await expect(service.installByName({ name: 'fd' })).rejects.toThrow(
+        '工具已安装但无法运行：fd。无法将任何可执行垫片解析为可运行的目标'
+      )
+
+      // Reading afterwards under en-US shows the record's re-render instead of
+      // the captured wording — so the production install path (not a test-crafted
+      // cache entry) is what stored the structured detail.
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'en-US' : getPreference(key)
+      )
+      expect((await service.getToolSnapshots(['fd']))['fd']?.operation).toEqual({
+        status: 'failed',
+        action: 'install',
+        error: 'Tool installed but not runnable: fd. No executable shim could be resolved to a runnable target',
+        seq: expect.any(Number)
+      })
+    })
 
     it('converges as a no-op when a mid-session system install appears in the refreshed env', async () => {
       const service = makeService()
@@ -2737,6 +2825,7 @@ describe('BinaryManager', () => {
         status: 'failed',
         action: 'install',
         error: diagnostic,
+        seq: expect.any(Number),
         targetVersion: '11.0.0'
       })
     })
@@ -2787,7 +2876,7 @@ describe('BinaryManager', () => {
           operation: { status: 'failed', action: 'install', error, targetVersion }
         })
         expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({
-          uv: { status: 'failed', action: 'install', error, targetVersion }
+          uv: { status: 'failed', action: 'install', error, targetVersion, seq: expect.any(Number) }
         })
         await expect(service.getToolInventory()).resolves.toContainEqual({
           name: 'uv',
@@ -2835,7 +2924,7 @@ describe('BinaryManager', () => {
           operation: { status: 'failed', action: 'install', error, targetVersion: '11.0.0' }
         })
         expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({
-          fd: { status: 'failed', action: 'install', error, targetVersion: '11.0.0' }
+          fd: { status: 'failed', action: 'install', error, targetVersion: '11.0.0', seq: expect.any(Number) }
         })
         await expect(service.getToolInventory()).resolves.toContainEqual(
           expect.objectContaining({ name: 'fd', status: 'failed' })
@@ -2862,7 +2951,8 @@ describe('BinaryManager', () => {
       expect((await service.getToolSnapshots(['fd'])).fd.operation).toEqual({
         status: 'failed',
         action: 'install',
-        error: 'Tool fd resolves to a conflicting installation'
+        error: 'Tool fd resolves to a conflicting installation',
+        seq: expect.any(Number)
       })
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'fd@latest'])
       expect(manifestRef.value).toEqual([])
@@ -2907,6 +2997,9 @@ describe('BinaryManager', () => {
           status: 'failed',
           action: 'install',
           error: 'Command lookup exited with code 2',
+          // Each failed record is stamped with its own monotonic seq so a
+          // same-name retry's dialog diagnostic cannot be mistaken for it.
+          seq: expect.any(Number),
           ...(targetVersion ? { targetVersion } : {})
         }
         expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({ fd: failed })
@@ -3564,8 +3657,54 @@ describe('BinaryManager', () => {
         mytool: {
           status: 'failed',
           action: 'install',
-          error: expect.stringContaining('network down')
+          error: expect.stringContaining('network down'),
+          // A failed record carries its own seq stamp.
+          seq: expect.any(Number)
         }
+      })
+    })
+
+    it('re-renders a Custom Add failure recorded in one language when it is later read in another', async () => {
+      const service = makeService()
+      const getPreference = mockPreferenceService.get.getMockImplementation()!
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'zh-CN' : getPreference(key)
+      )
+      // The npm install itself succeeds but no runnable shim appears, so the
+      // post-install verification throws the structured failure — the exact
+      // Custom Add reproduction from the issue.
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls' && args.length === 2) return { stdout: JSON.stringify({}), stderr: '' }
+        if (args[0] === 'ls')
+          return { stdout: JSON.stringify({ 'npm:mytool': [{ version: '1.0.0', active: true }] }), stderr: '' }
+        if (args[0] === 'which') return { stdout: '', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      // Persist-first: the route still resolves, and the definition stays removable.
+      await service.addCustomTool({ name: 'mytool', tool: 'npm:mytool' })
+
+      expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
+      expect(operations()).toMatchObject({
+        mytool: {
+          status: 'failed',
+          action: 'install',
+          error: '工具已安装但无法运行：mytool。无法将任何可执行垫片解析为可运行的目标',
+          errorDetail: { key: 'binary.verification.after_install' }
+        }
+      })
+
+      // Reading afterwards under en-US shows the record's re-render instead of
+      // the captured wording — so the addCustomTool handoff (not only
+      // installByName) is what stored the structured detail.
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'en-US' : getPreference(key)
+      )
+      expect((await service.getToolSnapshots(['mytool']))['mytool']?.operation).toEqual({
+        status: 'failed',
+        action: 'install',
+        error: 'Tool installed but not runnable: mytool. No executable shim could be resolved to a runnable target',
+        seq: expect.any(Number)
       })
     })
 
@@ -4759,7 +4898,8 @@ describe('BinaryManager', () => {
         fd: {
           status: 'failed',
           action: 'install',
-          error: expect.stringContaining('timed out')
+          error: expect.stringContaining('timed out'),
+          seq: expect.any(Number)
         }
       })
 
@@ -4777,9 +4917,31 @@ describe('BinaryManager', () => {
         fd: {
           status: 'failed',
           action: 'install',
-          error: 'Binary backend not available'
+          error: 'Binary backend not available',
+          seq: expect.any(Number)
         }
       })
+    })
+
+    it('stamps each failed record with its own seq so a renderer can tell failures apart', async () => {
+      const service = new BinaryManager()
+
+      await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
+      const firstSeq = (
+        MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states') as { fd: { seq: number } }
+      ).fd.seq
+      expect((await service.getToolSnapshots(['fd'])).fd.operation).toMatchObject({ seq: firstSeq })
+
+      await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
+      const secondSeq = (
+        MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states') as { fd: { seq: number } }
+      ).fd.seq
+
+      // A later failure of the same tool is a different record: its seq moves,
+      // so a diagnostic held for the first failure is never reworded with the
+      // second one's text.
+      expect(firstSeq).toEqual(expect.any(Number))
+      expect(secondSeq).toBeGreaterThan(firstSeq)
     })
 
     it('does not track state for a request rejected by validation', async () => {
