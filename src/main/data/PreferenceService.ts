@@ -22,6 +22,9 @@ import type { BootConfigSchema } from '@shared/data/bootConfig/bootConfigSchemas
 import type { BootConfigKey } from '@shared/data/bootConfig/bootConfigTypes'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type {
+  FileProcessorCapabilityOverride,
+  FileProcessorCapabilityOverrides,
+  FileProcessorFeature,
   FileProcessorId,
   FileProcessorOptionEdit,
   FileProcessorOverride,
@@ -37,7 +40,7 @@ import {
   isPublicBootConfigKey,
   toBootConfigKey
 } from '@shared/data/preference/preferenceUtils'
-import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
+import { FileProcessorIdSchema, PRESETS_FILE_PROCESSORS } from '@shared/data/presets/fileProcessing'
 import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { RedactionPreferences } from '@shared/data/types/redaction'
 import { IpcChannel } from '@shared/IpcChannel'
@@ -203,6 +206,28 @@ const DefaultScope = 'default'
 type ResolvedPreferenceKey =
   | { readonly store: 'preference'; readonly key: PreferenceKeyType }
   | { readonly store: 'bootConfig'; readonly key: BootConfigKey }
+/** The preset's own value for a capability field, so an edit equal to it is not stored as an override. */
+function presetCapabilityValue(
+  processorId: FileProcessorId,
+  feature: FileProcessorFeature,
+  field: keyof FileProcessorCapabilityOverride
+): unknown {
+  const preset = PRESETS_FILE_PROCESSORS.find((processor) => processor.id === processorId)
+  return preset?.capabilities.find((capability) => capability.feature === feature)?.[field]
+}
+
+/** An empty capability entry is not an override: drop it so the preset keeps showing through. */
+function withCapability(
+  capabilities: FileProcessorCapabilityOverrides | undefined,
+  feature: FileProcessorFeature,
+  capability: FileProcessorCapabilityOverride
+): FileProcessorCapabilityOverrides {
+  const next = { ...capabilities }
+  if (Object.keys(capability).length === 0) delete next[feature]
+  else next[feature] = capability
+  return next
+}
+
 /**
  * PreferenceService manages preference data storage and synchronization across multiple windows
  *
@@ -605,17 +630,22 @@ export class PreferenceService extends BaseService {
     } else if (edit.type === 'clearCapabilityField') {
       const capability = { ...override.capabilities?.[edit.feature] }
       delete capability[edit.field]
-      next = { ...override, capabilities: { ...override.capabilities, [edit.feature]: capability } }
+      next = { ...override, capabilities: withCapability(override.capabilities, edit.feature, capability) }
     } else {
-      next = {
-        ...override,
-        capabilities: {
-          ...override.capabilities,
-          [edit.feature]: { ...override.capabilities?.[edit.feature], [edit.field]: edit.value }
-        }
+      const capability = { ...override.capabilities?.[edit.feature] }
+      // A value the preset already provides is not an override: storing it would pin the user to
+      // today's preset and hide later preset changes from them.
+      if (isEqual(edit.value, presetCapabilityValue(processorId, edit.feature, edit.field))) {
+        delete capability[edit.field]
+      } else {
+        capability[edit.field] = edit.value
       }
+      next = { ...override, capabilities: withCapability(override.capabilities, edit.feature, capability) }
     }
-    const merged = { ...current, [processorId]: next }
+    const merged = { ...current }
+    // An override that carries nothing is not an override either.
+    if (Object.keys(next).length === 0) delete merged[processorId]
+    else merged[processorId] = next
     // An edit that changes nothing must not reach the store: a sensitive preference would be
     // re-written (and its credentials re-encrypted) for a value the user never touched.
     if (isEqual(current, merged)) return
