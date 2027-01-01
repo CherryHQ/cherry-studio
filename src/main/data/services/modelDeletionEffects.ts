@@ -26,7 +26,7 @@ export function getUserDefaultModelIds(): Set<string> {
     preferenceService.get('feature.translate.model_id'),
     // A saved compression model that disappears leaves the setting pointing at nothing: the selector falls back
     // to "follow current model" while the runtime keeps resolving the stale id and skips compression.
-    preferenceService.get(COMPRESS_MODEL_PREFERENCE_KEY)
+    preferenceService.get('chat.context_settings.compress.model_id')
   ].filter((id): id is string => typeof id === 'string' && id.length > 0)
   return new Set(ids)
 }
