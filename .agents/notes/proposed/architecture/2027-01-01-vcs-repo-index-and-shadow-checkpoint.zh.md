@@ -89,7 +89,7 @@ flowchart TD
 | `plugins/vcs`（`RepoMetaIndex`、`CheckoutTracker`） | 内存元数据缓存、`dirtyGeneration`、单层 `.git` 目录 `fs.watch` 句柄 | `vcsProvider`、`changesReader`、`diffScopes`、`gitRefReader`、`agentContext`、`turnSnapshots` | 支撑现有 `ctx.query` 加载器与失效钩子；绝不跨 RPC 或向 `plugins/github` 暴露内部缓存句柄。 |
 | `plugins/vcs`（`RepoHealthAndMaintenance`） | `<commonDir>/objects` 内的派生索引文件（`multi-pack-index`、`commit-graph`）及显式门控的 `incremental-repack` / `pack-refs` | 同一仓库所有 worktree 上的 Git CLI 操作 | 绝不对用户仓库执行 `git gc --prune=now`；绝不修改 `~/.gitconfig`；严格遵守用户设置与活跃轮次空闲检查。 |
 | `plugins/vcs`（`ShadowCheckpointStore`） | `ctx.paths.data/checkpoints/<repoKey>.git` 私有裸仓与 `ctx.paths.cache/vcs/shadow-indexes/` 热影子索引 | `turnSnapshots`、未来 Turn Git Checkpoint 回滚接口、`diff.ts`（`turn` 范围） | 绝不向用户 `<commonDir>/objects` 或 `<commonDir>/refs` 写入 blob、tree、commit 或 ref；清理缓存或数据时绝不触碰 `ctx.paths.userAssets` 下的 worktree。 |
-| 宿主（`@cherrystudio/plugin-sdk/server`、[DirectoryTreeManager.ts](../../../../src/main/services/file/tree/DirectoryTreeManager.ts)） | 插件激活生命周期、`ctx.paths.{cache,data,userAssets}`、`ctx.query`、`ctx.cache` 以及后续可选的工作区文件变更订阅 | `plugins/vcs` 服务端激活实例 | 宿主保持领域无关；阶段 1–3 内 `plugins/vcs` 在不破坏 SDK `^1.0.0` 兼容性的前提下以官方包发布。 |
+| 宿主（`@cherrystudio/plugin-sdk/server`、[DirectoryTreeManager.ts](../../../../src/main/services/file/tree/DirectoryTreeManager.ts)） | 插件激活生命周期、`ctx.paths.{cache,data,userAssets}`、`ctx.query`、`ctx.cache` 以及后续可选的工作区文件变更订阅 | `plugins/vcs` 服务端激活实例 | 宿主保持领域无关；`plugins/vcs` 在保持既有 SDK `^1.1.0` 兼容性下限（`hostAccess: model.generate`）的前提下以官方包发布。 |
 | 编码智能体（Pi、Claude Code、Codex、ACP） | 代码修改与用户显式意图的 Git 操作 | 用户 worktree | 绝不承担仓库 packfile 清理、`multi-pack-index`、`commit-graph` 或影子 Checkpoint 存储职责。 |
 
 ## 不变量
@@ -130,9 +130,9 @@ flowchart TD
 ```
 
 - **影子索引损坏或被 `Clear Cache` 清除：** 若 `<ctx.paths.cache>/vcs/shadow-indexes/...` 缺失或被 Git 拒绝，`ShadowCheckpointStore` 删除损坏的索引文件、从 `HEAD`（或未出生分支上的空树）重新初始化一次并完成快照，不中断智能体轮次。
-- **用户移动仓库导致 `alternates` 失效：** 在读取或恢复 Checkpoint 前，`ShadowCheckpointStore` 校验 `<shadowRepo>/objects/info/alternates` 是否指向当前规范 `<commonDir>/objects`，若仓库已迁移则自动重写该文件；若所依赖的基础对象确实不可达（例如外部强制 GC 后），恢复操作快速失败并返回结构化错误，绝不半途覆写工作树。
-- **安全 Checkpoint 回滚：** 未来 Turn Git Checkpoint 恢复前会先在影子裸仓拍一张恢复前安全快照，在存在未解决合并冲突且未经明确确认时拒绝覆写，随后通过 `git --git-dir=<shadowRepo> --work-tree=<worktreeRoot> read-tree -u --reset <targetTree>` 恢复已跟踪与未跟踪状态，同时保持用户的 `HEAD`、分支引用与 reflog 完好无损。
-- **维护锁冲突或旧版 Git 不支持：** 若 `multi-pack-index` 或 `commit-graph` 因外部并发锁或旧版 Git 二进制（Git < 2.21 无 MIDX；Git < 2.30 无 `git maintenance`）失败，`RepoHealthAndMaintenance` 记录单次日志并进入按仓库退避冷却期（至少 30 分钟），既不向用户抛出阻塞错误，也不紧密重试。
+- **`alternates` 失效或外部 GC 回收对象：** 由于 `repoKey` 由规范 `commonDir` 路径派生，影子存储按路径绑定；移动仓库目录会打开新的路径绑定影子存储，而不会跨路径重映射历史 Checkpoint。在同一存储内，`ShadowCheckpointStore` 校验 `<shadowRepo>/objects/info/alternates` 是否指向当前 `<commonDir>/objects` 并在失效或缺失时自动修复。由于用户自行执行的 `git gc` 不在插件控制范围内且可能回收经 `alternates` 引用的用户对象，恢复与轮次差异路径显式校验对象可达性并快速安全报错，绝不静默破坏工作树（明确选择诚实缺口报告而非写时复制冗余副本）。
+- **安全 Checkpoint 回滚：** 未来 Turn Git Checkpoint 恢复前须先检查目标树路径与当前工作树中 `.gitignore` 忽略文件及超限未跟踪文件的碰撞。凡是 `read-tree` 可能覆写的碰撞路径，必须被无上限捕获进恢复前安全快照，否则在改动工作树前快速安全拒绝恢复。恢复同时在存在未解决合并冲突且未经明确确认时拒绝覆写，随后通过 `git --git-dir=<shadowRepo> --work-tree=<worktreeRoot> read-tree -u --reset <targetTree>` 恢复已跟踪与未跟踪状态，同时保持用户的 `HEAD`、分支引用与 reflog 完好无损。
+- **维护锁冲突或旧版 Git 不支持：** 若 `multi-pack-index`（Git ≥ 2.20）、`commit-graph` 或 `git maintenance`（Git ≥ 2.29）/ `repack --geometric --write-midx`（Git ≥ 2.34）因外部并发锁或旧版 Git 不支持而失败，`RepoHealthAndMaintenance` 记录单次日志，对不支持的二级 repack 显式报告能力缺失并跳过（同时保留受支持的一级派生索引维护），出错时进入按仓库退避冷却期（至少 30 分钟），绝不向用户抛出阻塞错误或紧密重试。
 - **`fs.watch` 不可用或触发 `EMFILE`：** 单层 `.git` 元数据监听优雅降级为焦点/轮次/写操作触发加有界 TTL，不导致插件激活崩溃。
 
 ## 可证伪假设与重审条件
@@ -164,7 +164,7 @@ flowchart TD
    - 将分散的 `git config --get` 调用（`readPushConfig`、`readBranchFetchSource`、`readBranchBaseRef`、`readRemoteFetchRefspecs`、`listRemotes`）合并为单次 `git config --list -z` 快照，按 `(commonDir/config, worktreeGitDir/config.worktree, ~/.gitconfig)` 的 `(mtimeMs, size)` 缓存失效。
    - 让 `agentContextProvider` 从 `RepoMetaIndex` 或直接读取 `HEAD` 文件获取分支/分离头信息（稳态 0 次 CLI 调用）。
 3. **单趟 `porcelain=v2` 状态、共享 `CheckoutStatusSnapshot` 与分支列表合并：**
-   - 用 1 条 `git status --porcelain=v2 --branch --ahead-behind -z --untracked-files=all`（未跟踪文件超阈值时自动降级为 `--untracked-files=normal`）替代原先的 `status --porcelain=v1` + `currentBranch` + `rev-parse HEAD` + `readTracking`（5 条合 1 条）。
+   - 用 1 条 `git status --porcelain=v2 --branch --ahead-behind -z --untracked-files=all` 替代原先的 `status --porcelain=v1` + `currentBranch` + `rev-parse HEAD` + `readTracking`（5 条合 1 条），在所有刷新中始终保留完整的文件级未跟踪路径，避免目录折叠（`--untracked-files=normal`）破坏审阅/提交修订校验或在模式间震荡。
    - 让 `changesReader`、`diffScopes.scopes` 与 `readDiffSummary` 共享同一份 `CheckoutStatusSnapshot`：直接复用 `untrackedPaths`（省去 2 次冗余 `ls-files --others`），缓存 `(headOid, targetRefOid) -> mergeBase`，并在 `mergeBase === headOid` 时让 `target` 差异复用 `working` 差异。
    - 将 `listCheckoutRefs` 合并为 1 条 `for-each-ref`（在 Git ≥ 2.23 上启用 `%(HEAD)`、`%(worktreepath)` 与涵盖 `refs/remotes/origin/HEAD` 的 `%(symref)`，低版本回退到 `worktree list`），并复用缓存的 fetch refspecs。
 
@@ -172,8 +172,8 @@ flowchart TD
 
 4. **`RepoHealthAndMaintenance` 后台调度器：**
    - 在引擎激活时以及每个 `commonDir` 每小时至多一次，通过纯 Node `fs` 调用检查 `objects/pack/*.pack`、`objects/pack/multi-pack-index` 与 `objects/info/commit-graph` / `commit-graphs/commit-graph-chain`。
-   - **一级维护（默认开启，可在 VCS 设置关闭）：** 当 `packCount >= 32` 且缺少最新 MIDX 时，在 `P3` 空闲窗口运行 `git multi-pack-index write`；当 `commit-graph` 缺失或过期时运行 `git commit-graph write --reachable --changed-paths`。
-   - **二级维护（显式策略或高阈值门控，如 `packCount >= 200` 且无活跃轮次/写锁）：** 执行 `git maintenance run --task=incremental-repack`（Git < 2.30 上退化为不带 prune 的 `git repack --geometric=2 --write-midx`）与 `git maintenance run --task=pack-refs`。
+   - **一级维护（默认开启，可在 VCS 设置关闭）：** 当 `packCount >= 32` 且缺少最新 MIDX（Git ≥ 2.20）时，在 `P3` 空闲窗口运行 `git multi-pack-index write`；当 `commit-graph` 缺失或过期时运行 `git commit-graph write --reachable --changed-paths`。
+   - **二级维护（显式配置 `git.autoIndexMaintenance = 'incremental-repack'` 且满足高阈值如 `packCount >= 200` 与零活跃轮次/写锁）：** 执行 `git maintenance run --task=incremental-repack`（Git ≥ 2.29）或仅在 Git ≥ 2.34 上使用 `git repack -d --geometric=2 --write-midx`，以及 `git maintenance run --task=pack-refs`；对不支持这些选项的旧版 Git，显式报告能力跳过二级 repack，同时继续执行受支持的一级派生索引维护。
 5. **托管 worktree 默认索引优化：**
    - [worktreeProvisioner.ts](../../../../plugins/vcs/src/server/worktreeProvisioner.ts) 创建 Cherry 托管 worktree 时，在 Git 版本支持的前提下写入 worktree 局部 `core.untrackedCache=true` 与 `index.version=4`，不启用 `core.fsmonitor`。
 
@@ -197,7 +197,7 @@ flowchart TD
 
 ## 兼容性与迁移
 
-- **`VcsProvider`、`VersionControlContract` 与宿主 IPC 零破坏性变更：** 阶段 1–3 完全封装在 `plugins/vcs/src/server/` 内部，沿用现有 `@cherrystudio/official-git` 官方包契约（`SDK ^1.0.0`）发布。
+- **`VcsProvider`、`VersionControlContract` 与宿主 IPC 零破坏性变更：** 阶段 1–4 完全封装在 `plugins/vcs/src/server/` 内部，沿用现有 `@cherrystudio/official-git` 官方包契约（`SDK ^1.1.0`，与 `plugins/vcs/plugin.json` 一致）发布。
 - **迁移前 `TurnVcsSnapshot` 历史记录无缝兼容：** 既有持久化在 `ctx.cache`（`turn-snapshots:workspace.*`）中、指向用户 `<commonDir>/objects` 的旧树 OID 仍可直接读取，因为影子裸仓库经由 `objects/info/alternates` 挂载了 `<commonDir>/objects`，`turn` 范围差异可同时解析新旧两类 OID。
 - **设置项默认值与迁移：** 新增的 VCS 设置项（如 `git.autoIndexMaintenance` 默认 `'derived-indexes'`，可选 `'off'` / `'incremental-repack'`；`turnSnapshot.maxUntrackedFileBytes` 默认 5 MiB）沿用 [settings.ts](../../../../plugins/vcs/src/server/settings.ts) 中既有的 `settings.<key>` KV 结构，无需新增 SQLite 迁移。
 - **叠栈落地计划：** 在本 Spec 之上分 4 层实现 PR 推进（PR 1：阶段 1 `RepoEngine` + `RepoScheduler` + CLI 合并；PR 2：阶段 2 `RepoHealthAndMaintenance` + 托管 worktree 索引默认值；PR 3：阶段 3 `ShadowCheckpointStore` + 增量 `turnSnapshots` + Checkpoint 原语；PR 4：阶段 4 `CheckoutTracker` 事件驱动失效并将本 Spec 转为 `implemented/`）。
@@ -210,9 +210,9 @@ flowchart TD
 - AC4 — `changesReader`、`diffScopes` 与 `readDiffSummary` 在同一代次内共享单份 `CheckoutStatusSnapshot`（消除重复 `ls-files --others` 扫描并在 `mergeBase === headOid` 时复用 `working` 差异），`listCheckoutRefs` 在 Git ≥ 2.23 上合并为 1 条 `for-each-ref`（低版本优雅回退），将稳态 `changes.overview` CLI 调用从 22–32 次降至 ≤ 3 次。（verification: VCS 插件真实 Git 集成测试与子进程计数基准）
 - AC5 — `RepoHealthAndMaintenance` 仅通过纯 Node `fs` 探测 packfile、`multi-pack-index` 与 `commit-graph` 健康度（健康仓库 0 次 `git` 调用），在空闲劣化仓库上默认仅执行无损派生索引命令（`multi-pack-index write`、`commit-graph write --reachable --changed-paths`），将 `incremental-repack` 置于显式策略与空闲锁检查之后，绝不执行 `git gc --prune=now` 且绝不修改 `~/.gitconfig`。（verification: VCS 插件真实 Git 多 packfile 退化夹具与并发锁竞争测试）
 - AC6 — `ShadowCheckpointStore` 将全部按轮快照对象写入通过 `objects/info/alternates` 关联至 `<commonDir>/objects` 的 `<ctx.paths.data>/checkpoints/<repoKey>.git`，并将热影子索引持久化于 `<ctx.paths.cache>/vcs/shadow-indexes/`；捕获快照在用户 `<commonDir>` 中产生 0 个新对象、pack 或引用，且在 `Clear Cache` 后可透明重建影子索引。（verification: 断言 `<commonDir>` 不变性与 Clear Cache 恢复的 VCS 真实 Git 快照测试）
-- AC7 — `turnSnapshots` 移除冗余的 `detectRepository()` 远端枚举，对干净工作区直接短路取 `HEAD^{tree}`，在 `worktreeGen` 未变时复用上一轮 `afterTreeOid`，跳过超字节上限的未跟踪文件并增量更新持久化影子索引，将稳态单轮快照 CLI 进程数从 19+ 降至 0–3 且产出完全一致的轮次差异。（verification: VCS 插件 `turnSnapshots` 测试与前后延迟及子进程数基准）
-- AC8 — `ShadowCheckpointStore` 支持在影子裸仓内创建、恢复与垃圾回收带引用锚定的 Turn Git Checkpoint（`commit-tree` + 私有 `refs/cherry/checkpoints/...`），恢复前自动拍安全快照，不修改用户分支引用或 reflog，并在仓库移动或基础对象丢失时自动修复 `alternates` 或快速安全报错。（verification: VCS 插件真实 Git Checkpoint 创建、恢复、GC 与仓库迁移测试）
-- AC9 — `CheckoutTracker` 在 `.git` 元数据变更与失效信号到来时推进 `dirtyGeneration`，使无变更时的 `changes.overview` 与 `scopes` 读取以 0 次 `git` 子进程完成，同时及时响应外部提交、切分支与写操作；插件禁用或释放时干净中止队列并关闭全部 watcher 与定时器。（verification: VCS 插件 watcher 与生命周期回收测试）
+- AC7 — `turnSnapshots` 移除冗余的 `detectRepository()` 远端枚举，对干净工作区直接短路取 `HEAD^{tree}`，在工作区指纹（含文件模式位与捕获上限）或 `worktreeGen` 未变时复用上一轮 `afterTreeOid`，跳过超字节上限的未跟踪文件并向快照元数据透传排除信息（`skippedOversizedPaths` / 非完整标记），同时增量更新持久化影子索引，将稳态单轮快照 CLI 进程数从 19+ 降至 0–4（接入工作树脏信号时为 0–3），并对全部完整捕获的输入产出一致的轮次差异。（verification: VCS 插件 `turnSnapshots` 测试与前后延迟及子进程数基准）
+- AC8 — `ShadowCheckpointStore` 支持在影子裸仓内创建、恢复与垃圾回收带引用锚定的 Turn Git Checkpoint（`commit-tree` + 私有 `refs/cherry/checkpoints/...`），恢复前安全快照对忽略/超限碰撞路径执行无上限备份或安全拒绝恢复，GC 时保护仍在保留中的按轮快照树对象，不修改用户分支引用或 reflog，并在同一存储内自动修复 `alternates` 或在基础对象不可达时快速安全报错。（verification: VCS 插件真实 Git Checkpoint 创建、恢复、GC、碰撞保护与 `alternates` 修复测试）
+- AC9 — `CheckoutTracker` 在单层 `.git` 元数据变更与失效信号到来时推进 `dirtyGeneration`，按所属仓库精准失效缓存（绝不波及无关仓库）并随引擎生命周期释放 watcher；当 `.git` 元数据监听与工作树脏信号均就绪时，无变更的 `changes.overview` 与 `scopes` 读取以 0 次 `git` 子进程完成；在未接入工作树脏信号的默认环境下保留实时工作树复核，同时及时响应外部提交、切分支与写操作，并在插件禁用或释放时干净中止队列并关闭全部 watcher 与定时器。（verification: VCS 插件 watcher、多仓隔离、引擎淘汰与生命周期回收测试）
 - AC10 — 托管 worktree 创建流程在 Git 支持时写入 worktree 局部 `core.untrackedCache=true` 与 `index.version=4`，不开启 `core.fsmonitor` 守护进程且不改动无关检出目录；禁用、Clear Cache、Clear Data 或卸载 `cherry.git` 均保持所有用户仓库与 worktree 完好无损。（verification: VCS worktree 供给器测试与官方插件打包试跑）
 
 ## 风险
