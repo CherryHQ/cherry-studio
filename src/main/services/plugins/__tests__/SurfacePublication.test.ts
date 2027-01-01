@@ -731,20 +731,31 @@ it('keeps compact badges single-line and binds a composed row only to its curren
   publication.dispose()
 })
 
-it('uses cached identity (refresh=false) for read-only page queries while forcing live revalidation on writes', async () => {
-  const { publication, provider } = fixture()
+it('establishes live identity on openPage and writes while reusing cached identity for read-only page queries', async () => {
+  const { publication, provider } = fixture({ id: 'new', labelKey: 'New', route: 'create' })
   const identityCalls: Array<boolean | undefined> = []
+  let activeAccount = 'alice'
   provider.identity = async (_signal, refresh) => {
     identityCalls.push(refresh)
-    return 'alice'
+    return refresh ? activeAccount : 'alice'
   }
-  provider.readPage = async () => ({ ok: true })
+  provider.readPage = async () => ({ account: activeAccount })
   provider.queryPage = async (_request, _model, input) => ({ echoed: input })
 
   const first = await publication.read(windowA, scope, signal)
   const token = await select(publication, windowA, first.revision, 'pr-42', signal)
+
+  identityCalls.length = 0
   const page = await publication.openPage('a', { kind: 'selection', scope, token }, signal)
+  expect(identityCalls).toEqual([true])
+
+  identityCalls.length = 0
   const model = await page.read(signal)
+  expect(identityCalls).toEqual([false, false])
+
+  identityCalls.length = 0
+  await page.read(signal, undefined, true)
+  expect(identityCalls).toEqual([true, false])
 
   identityCalls.length = 0
   await expect(page.query(model, { method: 'pr.overview' }, signal)).resolves.toEqual({
@@ -755,5 +766,11 @@ it('uses cached identity (refresh=false) for read-only page queries while forcin
   identityCalls.length = 0
   await page.revalidate(signal)
   expect(identityCalls).toEqual([true])
+
+  // Switching the external account must retire the earlier page when opening a new page within cache TTL.
+  activeAccount = 'bob'
+  const bobPage = await publication.openPage('a', { kind: 'header', scope }, signal)
+  expect(page.lifetime.aborted).toBe(true)
+  expect(bobPage.lifetime.aborted).toBe(false)
   publication.dispose()
 })

@@ -4090,6 +4090,38 @@ describe('review workflow mutations', () => {
     expect(tokenCalls).toBe(2)
   })
 
+  it('evicts cached credential queries on login revocation so a newly observed account obtains a fresh credential immediately', async () => {
+    let activeUser = 'alice'
+    let activeToken = 'fake-token-alice'
+    let tokenCalls = 0
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { stdout: `github.com\n  Logged in to github.com account ${activeUser} (keyring)\n` }
+      }
+      if (args[0] === 'auth' && args[1] === 'token') {
+        tokenCalls += 1
+        return { stdout: `${activeToken}\n` }
+      }
+      throw new Error(`Unexpected gh args: ${args.join(' ')}`)
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
+    await adapter.getAuthStatus(undefined, true, 'github.com')
+    const aliceCred = await adapter.getPrArtifactCredential('github.com', undefined, true)
+    expect(tokenCalls).toBe(1)
+
+    // External CLI login switch detected by a live auth check revokes Alice's cached credential query.
+    activeUser = 'bob'
+    activeToken = 'fake-token-bob'
+    const bobAuth = await adapter.getAuthStatus(undefined, true, 'github.com')
+    expect(bobAuth.username).toBe('bob')
+
+    // Even with refresh=false, the revoked credential query must probe live and return Bob's credential.
+    const bobCred = await adapter.getPrArtifactCredential('github.com', undefined, false)
+    expect(bobCred).not.toBe(aliceCred)
+    expect(tokenCalls).toBe(2)
+  })
+
   it.each(['revision', 'all'])('preserves usable reports when the %s query fails', async (failedQuery) => {
     const headRefOid = 'a'.repeat(40)
     const report = { number: 1, name: 'verification', body: '# Results', commit_oid: headRefOid }

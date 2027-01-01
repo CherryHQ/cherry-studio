@@ -1162,3 +1162,118 @@ it('refreshes workspace surfaces on manual target branch changes but ignores inf
   expect(matchEvent(basePayload)).toBe(true)
   expect(matchEvent({ ...basePayload, source: 'inferred' })).toBe(false)
 })
+
+it('rebinds server PR artifact observations after release so explicit Refresh invalidates a fresh server cache', async () => {
+  const { adapter, surfaces } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const headRefOid = 'a'.repeat(40)
+  const pr = makePrDetail(50, {
+    host: 'github.com',
+    owner: 'CherryHQ',
+    repo: 'cherry-studio',
+    headRefOid,
+    viewerLogin: 'alice'
+  })
+  let version = 1
+  let backendCalls = 0
+  const os = implement(githubRpcContract).$context<{ reader?: GitHubReader }>()
+  const router = {
+    pr: {
+      artifactCredential: os.pr.artifactCredential.handler(() => 'alice-credential'),
+      artifacts: os.pr.artifacts.handler(({ input, context }) =>
+        readGitHub(
+          server.query,
+          {
+            kind: 'reports',
+            host: input.host,
+            owner: input.owner,
+            repo: input.repo,
+            number: input.number,
+            revision: input.headRefOid,
+            params: input.credential
+          },
+          async () => {
+            backendCalls += 1
+            return {
+              reports: [
+                {
+                  number: version,
+                  name: 'verification',
+                  type: 'generic',
+                  body: `Report v${version}`,
+                  commitOid: headRefOid,
+                  author: 'alice'
+                }
+              ]
+            }
+          },
+          { reader: context.reader, staleTime: 120_000 }
+        )
+      )
+    },
+    inbox: {
+      detail: os.inbox.detail.handler(() => pr)
+    }
+  }
+  const pages = githubPages(surfaces, router, adapter, ctx)
+  const request = { route: 'inbox', locale: 'en-us', target: {} }
+  const model = await pages.readPage(request, signal)
+  const target = { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio', number: 50 }
+  const life = new AbortController()
+  const reader = { signal: life.signal, changed: vi.fn() }
+  await pages.queryPage(request, model, { method: 'inbox.detail', input: target }, signal, reader)
+
+  const credential = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifactCredential', input: { host: 'github.com' } },
+    signal,
+    reader
+  )) as string
+
+  const first = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifacts', input: { ...target, headRefOid, credential } },
+    signal,
+    reader
+  )) as { reports: Array<{ body: string }> }
+  expect(first.reports[0]?.body).toBe('Report v1')
+  expect(backendCalls).toBe(1)
+
+  // Activity hide releases the reports observer; returning rebinds from the 120s server cache without hitting GitHub.
+  await pages.queryPage(
+    request,
+    model,
+    {
+      method: 'list.release',
+      input: { part: 'reports', owner: target.owner, repo: target.repo, number: target.number }
+    },
+    signal
+  )
+  version = 2
+  const resumed = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifacts', input: { ...target, headRefOid, credential } },
+    signal,
+    reader
+  )) as { reports: Array<{ body: string }> }
+  expect(resumed.reports[0]?.body).toBe('Report v1')
+  expect(backendCalls).toBe(1)
+
+  // Explicit Refresh invalidates the rebound reports reading so the first refresh loads the new report from GitHub.
+  await pages.refreshPage(request, model, 'CherryHQ/cherry-studio#50')
+  const refreshed = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifacts', input: { ...target, headRefOid, credential } },
+    signal,
+    reader
+  )) as { reports: Array<{ body: string }> }
+  expect(refreshed.reports[0]?.body).toBe('Report v2')
+  expect(backendCalls).toBe(2)
+  life.abort()
+  server.dispose()
+})

@@ -290,46 +290,71 @@ describe('GitHubPrRightPanel', () => {
       expect(screen.getByText(old.name)).toBeTruthy()
     })
 
-    it('keeps the last report across tab switches and passive invalidations, and refreshes or retires on outage or credential change', async () => {
+    it('withholds reports until re-verified on tab return, ignores passive invalidations, and refreshes or retires on outage or credential failure', async () => {
       artifacts
+        .mockResolvedValueOnce({ reports: [old] })
         .mockResolvedValueOnce({ reports: [old] })
         .mockRejectedValueOnce(new Error('Offline'))
         .mockResolvedValueOnce({ reports: [current] })
       await openArtifacts()
       await screen.findByText(old.body)
 
-      // Switching tabs within freshness window reuses the verified snapshot without refetching or flashing.
+      // Returning to Artifacts withholds the snapshot while credential verification is pending, then rebinds.
       fireEvent.click(screen.getByText('pr.tabs.overview'))
+      const pendingReverify = Promise.withResolvers<string>()
+      mockRpcClient.pr.artifactCredential.mockReturnValueOnce(pendingReverify.promise)
       fireEvent.click(screen.getByText('pr.tabs.artifacts'))
-      expect(screen.getByText(old.body)).toBeTruthy()
-      await waitFor(() => expect(mockRpcClient.pr.artifactCredential).toHaveBeenCalledTimes(2))
-      expect(artifacts).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText(old.body)).toBeNull()
+      expect(screen.getByText('common.loading')).toBeTruthy()
+      await act(async () => pendingReverify.resolve('alice-credential'))
+      await screen.findByText(old.body)
+      await waitFor(() => expect(artifacts).toHaveBeenCalledTimes(2))
 
       // Passive 60s heartbeat or unrelated PR mutations must not clear or refetch a fresh artifact list.
       await act(async () => {
         for (const listener of pageInvalidationListeners) listener()
       })
       expect(screen.getByText(old.body)).toBeTruthy()
-      expect(artifacts).toHaveBeenCalledTimes(1)
+      expect(artifacts).toHaveBeenCalledTimes(2)
 
       // Explicit refresh checks immediately and keeps the last report and SHA visible during an outage.
       fireEvent.click(screen.getByRole('button', { name: 'pr.artifacts.refresh' }))
       await screen.findByText('pr.artifacts.error')
       expect(screen.getByText(old.body)).toBeTruthy()
       expect(screen.getByTitle(target.headRefOid)).toBeTruthy()
-      expect(artifacts).toHaveBeenCalledTimes(2)
+      expect(artifacts).toHaveBeenCalledTimes(3)
 
       fireEvent.click(screen.getByText('common.retry'))
       await screen.findByText(current.body)
 
-      // An external credential switch retires the previous account's report immediately after probing.
+      // Any credential-probe failure (even without a typed error code) withholds cached reports.
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      mockRpcClient.pr.artifactCredential.mockRejectedValueOnce(new Error('IPC transport failure'))
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      await screen.findByText('pr.artifacts.error')
+      expect(screen.queryByText(current.body)).toBeNull()
+
+      // An external credential switch withholds the previous account's report immediately before and after probing.
       fireEvent.click(screen.getByText('pr.tabs.overview'))
       mockRpcClient.pr.artifactCredential.mockResolvedValue('bob-credential')
       artifacts.mockRejectedValueOnce(new Error('Repository access denied'))
       fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      expect(screen.queryByText(current.body)).toBeNull()
       await screen.findByText('pr.artifacts.error')
       expect(screen.queryByText(current.body)).toBeNull()
       expect(artifacts.mock.lastCall?.[0]).toMatchObject({ credential: 'bob-credential' })
+    })
+
+    it('bypasses the UI freshness shortcut when headRefOid is missing', async () => {
+      artifacts.mockResolvedValueOnce({ reports: [old] }).mockResolvedValueOnce({ reports: [current] })
+      await openArtifacts({ headRefOid: undefined })
+      await screen.findByText(old.body)
+
+      await act(async () => {
+        for (const listener of pageInvalidationListeners) listener()
+      })
+      await screen.findByText(current.body)
+      expect(artifacts).toHaveBeenCalledTimes(2)
     })
 
     it('keeps source open for the same SHA and labels older reports after a push', async () => {

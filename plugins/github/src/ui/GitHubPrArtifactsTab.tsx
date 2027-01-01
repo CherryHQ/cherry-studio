@@ -120,6 +120,7 @@ export function GitHubPrArtifactsTab(props: ArtifactsTabProps) {
 }
 
 const ARTIFACTS_FRESH_MS = 120_000
+const COMMIT_OID_RE = /^[0-9a-f]{40}$/i
 
 function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   const { t } = usePluginTranslation()
@@ -132,10 +133,15 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState<number | null>()
   const explicitRefreshRef = useRef(false)
+  const needsRebindRef = useRef(true)
   const { host, owner, repo, number } = detail
+  const headRefOid = detail.headRefOid || undefined
+  const hasKnownRevision = Boolean(headRefOid && COMMIT_OID_RE.test(headRefOid))
   const triggerPageRefresh = usePageInvalidation(() => {
     const current = snapshotRef.current
-    const isFresh = current && !current.result.failedQuery && Date.now() - current.fetchedAt < ARTIFACTS_FRESH_MS
+    const isFresh =
+      hasKnownRevision &&
+      Boolean(current && !current.result.failedQuery && Date.now() - current.fetchedAt < ARTIFACTS_FRESH_MS)
     // Passive heartbeats and unrelated PR mutations must not clear or refetch a fresh artifact list.
     if (!explicitRefreshRef.current && isFresh) return
     setReload((value) => value + 1)
@@ -144,13 +150,15 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
     explicitRefreshRef.current = true
     void triggerPageRefresh()
   }
-  const headRefOid = detail.headRefOid || undefined
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    needsRebindRef.current = true
+    return () => {
+      // Withhold cached reports across Activity hide/show until the live credential is re-verified.
+      needsRebindRef.current = true
+      setVerifiedKey(undefined)
       if (owner && repo) void client.list.release({ part: 'reports', owner, repo, number }).catch(() => {})
-    },
-    [client, owner, repo, number]
-  )
+    }
+  }, [client, owner, repo, number])
 
   useLayoutEffect(() => {
     const isExplicit = explicitRefreshRef.current
@@ -161,27 +169,41 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
       return
     }
     const existing = snapshotRef.current
+    const mustRebind = needsRebindRef.current
+    if (mustRebind) setVerifiedKey(undefined)
     const controller = new AbortController()
     const { signal } = controller
     const load = async () => {
-      const credential = await client.pr.artifactCredential({ host }, { signal })
+      let credential: string
+      try {
+        credential = await client.pr.artifactCredential({ host }, { signal })
+      } catch {
+        if (!signal.aborted) {
+          // Any credential-verification failure must withhold cached reports even without a typed error code.
+          setVerifiedKey(undefined)
+          setStatus('error')
+        }
+        return
+      }
       if (signal.aborted) return
       const viewKey = revisionKey(credential, owner, repo, number, headRefOid ?? '')
       const sameKey = existing?.key === viewKey
-      // Keep the verified snapshot visible for the same credential; hide immediately if credential changed.
-      setVerifiedKey(viewKey)
-      if (
-        !isExplicit &&
+      const isFresh =
         sameKey &&
+        hasKnownRevision &&
         !existing.result.failedQuery &&
         Date.now() - existing.fetchedAt < ARTIFACTS_FRESH_MS
-      ) {
+      // Reveal the cached snapshot only after verifying the active credential matches it.
+      setVerifiedKey(viewKey)
+      if (!isExplicit && !mustRebind && isFresh) {
         setStatus('ready')
         return
       }
-      setStatus('loading')
+      // Rebind the active server reports reading on resume; a fresh server cache satisfies it in memory.
+      setStatus(mustRebind && isFresh && !isExplicit ? 'ready' : 'loading')
       const response = await client.pr.artifacts({ host, owner, repo, number, headRefOid, credential }, { signal })
       if (signal.aborted) return
+      needsRebindRef.current = false
       const fetchedAt = Date.now()
       setSnapshot((previous) => ({
         key: viewKey,
@@ -206,14 +228,14 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
       }))
       setStatus('ready')
     }
-    if (!existing) setStatus('loading')
+    if (!existing || mustRebind) setStatus('loading')
     void load().catch((error: unknown) => {
       if (signal.aborted) return
       if ((error as { code?: string })?.code === PR_ARTIFACT_CREDENTIAL_CHANGED) setVerifiedKey(undefined)
       setStatus('error')
     })
     return () => controller.abort()
-  }, [client, host, owner, repo, number, headRefOid, reload])
+  }, [client, host, owner, repo, number, headRefOid, hasKnownRevision, reload])
 
   const loading = status === 'loading'
   const result = verifiedKey && snapshot?.key === verifiedKey ? snapshot.result : undefined

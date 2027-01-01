@@ -2786,11 +2786,12 @@ export function createGhCliGitHubAdapter(
   const invalidateIssue = (target: GitHubItemTarget) => {
     void invalidate(client, (key, data) => affectsItem(key, data, 'issue', target))
   }
-  function revoke(host: string, login?: string | null) {
+  function revoke(host: string, login?: string | null, clearCredentialCache = true) {
     for (const query of client.getQueryCache().getAll()) {
       const key = query.queryKey[0] as Resource
       if (key.host !== host && !key.candidates?.some((candidate) => candidate.host === host)) continue
-      if (key.kind === 'auth' || key.kind === 'credential' || key.kind === 'checkout') continue
+      if (key.kind === 'auth' || key.kind === 'checkout') continue
+      if (key.kind === 'credential' && !clearCredentialCache) continue
       for (const observer of [...query.observers]) observer.destroy()
       client.getQueryCache().remove(query)
     }
@@ -2869,9 +2870,9 @@ export function createGhCliGitHubAdapter(
   // Keep the last observed credential per host. The renderer receives only its opaque ID.
   const artifactCredentials = new Map<string, { token: string; id: string }>()
   const ghVersionByBinary = new Map<string, string | null>()
-  function forgetCredential(host: string) {
+  function forgetCredential(host: string, clearCredentialCache = true) {
     if (!artifactCredentials.has(host)) return
-    revoke(host)
+    revoke(host, undefined, clearCredentialCache)
     client.removeQueries({ queryKey: [{ kind: 'auth', host }] })
   }
 
@@ -2906,7 +2907,8 @@ export function createGhCliGitHubAdapter(
     }
     const current = artifactCredentials.get(host)
     if (current?.token === token) return current
-    forgetCredential(host)
+    // Preserve the active credential query so this probe can publish the new ID.
+    forgetCredential(host, false)
     const credential = { token, id: randomUUID() }
     artifactCredentials.set(host, credential)
     return credential
