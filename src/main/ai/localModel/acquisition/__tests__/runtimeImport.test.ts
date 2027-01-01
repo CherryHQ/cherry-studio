@@ -97,6 +97,19 @@ describe('offline runtime import', () => {
     expect(isArtifactInstalled(artifact)).toBe(false)
   })
 
+  it('names only the files that are really absent from a half-populated platform folder', async () => {
+    const archive = baseArchive()
+    const parent = path.join(installDir, 'half')
+    const platformDir = path.join(parent, archive.installSubdir)
+    mkdirSync(platformDir, { recursive: true })
+    writeFileSync(path.join(platformDir, archive.entryFile), nativeEntryHeader())
+
+    const error = (await importArchiveFiles(artifact, parent, archive).catch((thrown: Error) => thrown)) as Error
+    // The entry file sits in the platform subdirectory, so only the support file is missing.
+    expect(error.message).toContain(archive.supportFiles[0])
+    expect(error.message).not.toContain(archive.entryFile)
+  })
+
   it('refuses a folder whose entry file is not a native binary for this machine', async () => {
     const archive = baseArchive()
     const sourceDir = path.join(installDir, 'text-entry')

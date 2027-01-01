@@ -314,7 +314,9 @@ export async function importArchiveFiles(
   const sourceRoots = [sourceDir, path.join(sourceDir, archive.installSubdir)]
   const sourceRoot = sourceRoots.find((root) => files.every((file) => fs.existsSync(path.join(root, file))))
   if (!sourceRoot) {
-    const missing = files.filter((file) => !fs.existsSync(path.join(sourceDir, file)))
+    // Name only what is genuinely absent: a file that sits in the platform subdirectory is present,
+    // so listing it against the selected root would misreport a half-populated folder.
+    const missing = files.filter((file) => !sourceRoots.some((root) => fs.existsSync(path.join(root, file))))
     throw new Error(`${artifact.id}: missing ${missing.join(', ')} in ${sourceDir}`)
   }
 
