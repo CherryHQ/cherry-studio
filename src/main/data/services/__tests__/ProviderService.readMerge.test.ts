@@ -597,4 +597,45 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     const config = providerService.getByProviderId('cherryin').endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
     expect(config).not.toHaveProperty('reasoningFormatType')
   })
+
+  it('keeps an endpoint revision across unrelated edits and rotates it when the URL changes', () => {
+    const providerId = 'endpoint-revision-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: 'openai',
+        name: 'Probe',
+        orderKey: 'a0',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const storedRevision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+
+    // A row written before revisions existed gains one on its first write back.
+    expect(storedRevision()).toBeUndefined()
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const first = storedRevision()
+    expect(first).toEqual(expect.any(String))
+
+    // Echoing the same configuration back - what a renderer PATCH does - keeps it.
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    expect(storedRevision()).toBe(first)
+
+    // A change to the URL rotates it, including one that only replaces a query credential.
+    providerService.update(providerId, {
+      endpointConfigs: {
+        ...providerService.getByProviderId(providerId).endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1?token=rotated' }
+      }
+    })
+    const rotated = storedRevision()
+    expect(rotated).toEqual(expect.any(String))
+    expect(rotated).not.toBe(first)
+  })
 })

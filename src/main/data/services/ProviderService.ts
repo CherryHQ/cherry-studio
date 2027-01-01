@@ -483,13 +483,21 @@ function projectEndpointConfigOverrides(
       )
     )
     if (Object.keys(dialect).length > 0) override.dialect = dialect
-    if (presetProviderId === null && storedConfigs?.[ep]?.adapterFamily !== undefined) {
-      override.adapterFamily = storedConfigs[ep].adapterFamily
+    const stored = storedConfigs?.[ep]
+    if (presetProviderId === null && stored?.adapterFamily !== undefined) {
+      override.adapterFamily = stored.adapterFamily
     }
     // Drop entries fully covered by the registry; keep empty entries for
     // endpoints the registry doesn't declare — key presence marks a
     // user-configured endpoint and feeds the read-time key union.
-    if (Object.keys(override).length === 0 && presetConfig) continue
+    if (Object.keys(override).length === 0 && presetConfig && !stored) continue
+    // The revision names the endpoint configuration. Rotate it when the effective base URL
+    // changes - a redacted query credential or userinfo edit included, since those live in the
+    // URL string - and keep it across unrelated edits. A stored entry that predates revisions
+    // gains one here, so durability starts at its first write.
+    const effectiveBaseUrl = override.baseUrl ?? presetConfig?.baseUrl ?? ''
+    const storedBaseUrl = stored ? (stored.baseUrl ?? presetConfig?.baseUrl ?? '') : undefined
+    override.revision = stored && effectiveBaseUrl === storedBaseUrl ? (stored.revision ?? uuidv4()) : uuidv4()
     result[ep] = override
   }
   return Object.keys(result).length > 0 ? result : null
