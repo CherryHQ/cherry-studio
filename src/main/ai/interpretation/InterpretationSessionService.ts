@@ -240,6 +240,19 @@ export class InterpretationSessionService extends BaseService {
   }
 
   /**
+   * Deletes what was said in the session that ended last; how and when it ended stays. Rejects for any other
+   * session, so it can delete neither text that is still being written nor that of a newer session.
+   */
+  clearTranscript(sessionId: string): void {
+    const state = this.sessionState
+    if (this.session || state.phase === 'idle' || state.sessionId !== sessionId) {
+      throw new InterpretationRuntimeError('invalid_request')
+    }
+    this.transcript = new CaptionTranscript()
+    this.publish(sessionId, { type: 'cleared' })
+  }
+
+  /**
    * Boundary for microphone capture. Returns whether the engine took the chunk: audio is ignored unless this
    * session is running, reconnecting or switching. `startFrame` counts captured frames only, so it continues
    * after a pause. Chunks that arrive while the engine restarts are lost and become a gap.
