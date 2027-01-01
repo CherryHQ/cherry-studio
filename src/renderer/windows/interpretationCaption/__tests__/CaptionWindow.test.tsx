@@ -499,6 +499,15 @@ describe('CaptionWindow', () => {
       expect(entries().at(-1)).toBe('01:10 LinAnd now?现在呢？')
     })
 
+    it('has the gap that only becomes known after the end', async () => {
+      await open(snapshot('running'))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+      await send({ type: 'gap', gap: { fromMs: 7_000, toMs: 9_000, reason: 'audio-lost' } })
+      await userEvent.click(opener())
+      expect(entries()).toEqual([expect.stringMatching(/^00:07 .*2 s/)])
+    })
+
     it('says that nothing is finished yet, and has nothing to copy', async () => {
       await open(snapshot('running', { segments: [segment('a', 1, 'Wel')] }))
       await userEvent.click(opener())

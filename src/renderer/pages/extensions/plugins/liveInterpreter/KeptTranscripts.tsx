@@ -108,7 +108,7 @@ interface OpenProps {
 export function KeptTranscript({ head, onClose, onDeleted }: OpenProps) {
   const { t } = useTranslation()
   const { titleOf, detailsOf } = useTranscriptLabels()
-  const { transcript, failed } = useKeptTranscript(head.sessionId)
+  const { transcript, failed } = useKeptTranscript(head)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
 

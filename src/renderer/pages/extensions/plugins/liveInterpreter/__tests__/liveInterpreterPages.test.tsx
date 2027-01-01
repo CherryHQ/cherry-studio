@@ -810,7 +810,7 @@ describe('transcript', () => {
     gapCount: 1
   }
   /** What the main process has on the disk. */
-  let kept: { sessionId: string; unreadable?: true }[]
+  let kept: { sessionId: string; gapCount?: number; unreadable?: true }[]
   const texts = (sessionId: string) => ({ ...HEAD, sessionId, segments: SEGMENTS, gaps: [GAP] })
   const changed = () => captionIpc.emit('ai.interpretation.transcript.changed', undefined)
   beforeEach(() => {
@@ -906,6 +906,18 @@ describe('transcript', () => {
     await user.click(await button('Back'))
     expect(await rows()).toHaveLength(2)
     expect(await button(/^Dec 30/)).toHaveFocus()
+  })
+
+  it('adds a gap to an open transcript that only became known after the end', async () => {
+    kept = [HEAD]
+    const user = openPage()
+    await user.click(await button(/^Dec 31/))
+    expect(await screen.findAllByText(/have no captions/)).toHaveLength(1)
+    const late = { fromMs: 78_000, toMs: 80_000, reason: 'audio-lost' }
+    captionIpc.answer('ai.interpretation.transcript.read', () => ({ ...texts(SESSION), gaps: [GAP, late] }))
+    kept = [{ ...HEAD, gapCount: 2 }]
+    await act(async () => changed())
+    expect(await screen.findAllByText(/have no captions/)).toHaveLength(2)
   })
 
   it('leaves an open transcript once it is deleted, here or elsewhere', async () => {

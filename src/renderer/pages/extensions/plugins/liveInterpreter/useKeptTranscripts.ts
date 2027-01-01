@@ -22,12 +22,15 @@ export function useKeptTranscripts() {
   return { items, failed: error !== undefined }
 }
 
-/** The text stays out of any cache, because it has to be gone once it is deleted. */
-export function useKeptTranscript(sessionId: string) {
+/**
+ * The text stays out of any cache, because it has to be gone once it is deleted. It is read again when the list has a
+ * new head: the last gap of a session can arrive after its end.
+ */
+export function useKeptTranscript(head: InterpretationTranscriptHead) {
   const [read, setRead] = useState<{ transcript?: InterpretationTranscript; failed?: boolean }>({})
   useEffect(() => {
     let current = true
-    ipcApi.request('ai.interpretation.transcript.read', { sessionId }).then(
+    ipcApi.request('ai.interpretation.transcript.read', { sessionId: head.sessionId }).then(
       (transcript) => current && setRead({ transcript }),
       (error: unknown) => {
         logger.warn('Failed to read a kept transcript', error as Error)
@@ -35,7 +38,7 @@ export function useKeptTranscript(sessionId: string) {
       }
     )
     return () => void (current = false)
-  }, [sessionId])
+  }, [head])
   return read
 }
 
