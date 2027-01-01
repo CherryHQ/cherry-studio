@@ -12,6 +12,7 @@ import {
   DialogTitle,
   Flex,
   HelpTooltip,
+  InfoTooltip,
   Label
 } from '@cherrystudio/ui'
 import { preferenceService } from '@data/PreferenceService'
@@ -102,11 +103,14 @@ type ContentSource =
   | { type: 'messages'; data: { title: string; messages: ExportableMessage[] } }
   | { type: 'topic'; data: Topic }
   | { type: 'note'; data: NotesTreeNode }
+  | { type: 'text'; data: { content: string } }
 
 interface ShowParams {
   dialogTitle?: string
   source: ContentSource
   sourceTitle?: string
+  /** What people should know before they save, behind an icon beside the title. */
+  hint?: string
 }
 
 interface SaveResult {
@@ -135,10 +139,14 @@ const getNoteSource = async (source: ContentSource, fallbackConversationTitle: s
     return source.data.title.trim() || fallbackConversationTitle
   }
 
+  if (source.type === 'text') {
+    return fallbackConversationTitle
+  }
+
   return getMessageTitle(source.data)
 }
 
-const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, open, resolve }) => {
+const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, hint, open, resolve }) => {
   const [loading, setLoading] = useState(false)
   const [analysisLoading, setAnalysisLoading] = useState(true)
   const [selectedBaseId, setSelectedBaseId] = useState<string>()
@@ -155,7 +163,8 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
   const isTopicMode = source?.type === 'topic'
   const isMessagesMode = source?.type === 'messages'
   const isConversationMode = isTopicMode || isMessagesMode
-  const isNoteMode = source?.type === 'note'
+  // Both are saved as a whole, so there is nothing to choose from.
+  const isNoteMode = source?.type === 'note' || source?.type === 'text'
 
   // 异步分析内容统计
   useEffect(() => {
@@ -332,19 +341,22 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       const noteSource = await getNoteSource(source, t('chat.save.topic.knowledge.source_fallback'), sourceTitle)
 
       if (isNoteMode) {
-        const note = source.data
-        if (!note.externalPath) {
-          throw new Error('Note external path is required for export')
-        }
-
         let content = ''
-        try {
-          content = await readNote(note.externalPath)
-        } catch (error) {
-          logger.error('Failed to read note file:', error as Error)
-          toast.error(t('chat.save.knowledge.error.note_read_failed'))
-          resolve({ success: false, savedCount: 0 })
-          return
+        if (source.type === 'text') {
+          content = source.data.content
+        } else {
+          const note = source.data
+          if (!note.externalPath) {
+            throw new Error('Note external path is required for export')
+          }
+          try {
+            content = await readNote(note.externalPath)
+          } catch (error) {
+            logger.error('Failed to read note file:', error as Error)
+            toast.error(t('chat.save.knowledge.error.note_read_failed'))
+            resolve({ success: false, savedCount: 0 })
+            return
+          }
         }
 
         if (!content || content.trim() === '') {
@@ -530,7 +542,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onCancel()}>
       <DialogContent closeOnOverlayClick={false} className="sm:max-w-[500px]">
-        <DialogHeader>
+        <DialogHeader className="flex-row items-center gap-1.5">
           <DialogTitle>
             {dialogTitle ||
               t(
@@ -541,6 +553,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
                     : 'chat.save.knowledge.title'
               )}
           </DialogTitle>
+          {hint && <InfoTooltip content={hint} />}
         </DialogHeader>
         {uiState.type === 'form' ? renderFormContent() : renderEmptyState()}
         <DialogFooter>
@@ -567,7 +580,13 @@ const SaveToKnowledgePopup = {
   showForTopic: (topic: Topic, title?: string): Promise<SaveResult | null> =>
     popup.show({ dialogTitle: title, source: { type: 'topic', data: topic }, sourceTitle: title }),
   showForNote: (note: NotesTreeNode, title?: string): Promise<SaveResult | null> =>
-    popup.show({ dialogTitle: title, source: { type: 'note', data: note }, sourceTitle: title })
+    popup.show({ dialogTitle: title, source: { type: 'note', data: note }, sourceTitle: title }),
+  /** For text that is stored nowhere else, for example what a plugin wrote. */
+  showForText: (
+    content: string,
+    { sourceTitle, dialogTitle, hint }: Pick<ShowParams, 'sourceTitle' | 'dialogTitle' | 'hint'>
+  ): Promise<SaveResult | null> =>
+    popup.show({ dialogTitle, source: { type: 'text', data: { content } }, sourceTitle, hint })
 }
 
 export default SaveToKnowledgePopup

@@ -272,6 +272,26 @@ describe('SaveToKnowledgePopup', () => {
     vi.useRealTimers()
   })
 
+  it('adds text that is stored nowhere else, under its own title', async () => {
+    vi.mocked(useKnowledgeBases).mockReturnValue({
+      bases: [{ id: 'base-1', name: 'Base 1', status: 'completed' }]
+    } as never)
+    render(<PopupHost />)
+    let promise!: ReturnType<typeof SaveToKnowledgePopup.showForText>
+    act(() => {
+      promise = SaveToKnowledgePopup.showForText('# Minutes', { sourceTitle: 'Minutes 2026-12-31' })
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'common.save' })).not.toBeDisabled())
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+      await promise
+    })
+    await expect(promise).resolves.toMatchObject({ success: true })
+    expect(mocks.submitKnowledgeItems).toHaveBeenCalledWith([
+      { type: 'note', data: expect.objectContaining({ source: 'Minutes 2026-12-31', content: '# Minutes' }) }
+    ])
+  })
+
   it('uses the translated conversation fallback for blank message group source titles', async () => {
     const message = createMessageWithFiles([])
 

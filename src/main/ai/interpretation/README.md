@@ -241,6 +241,10 @@ by themselves when the text would go to a service that nobody has agreed to.
 `InterpretationTranscriptService.onDeleted` is the only signal that a text is gone. It stops a run for it and deletes its
 minutes. Switching the plugin off stops a run as well, but leaves what is kept.
 
+The page is in `src/renderer/pages/extensions/plugins/liveInterpreter/minutes`: `MinutesPanel` beside a transcript that has
+ended, and `MinutesTopic` for the settings. Only `withConsent` sends `confirm`. Call it from a button or a question that
+names the service, and from nowhere else. Like transcripts, minutes stay out of every cache, so that deleting them is enough.
+
 Everything in [`minutes`](minutes) that writes and checks is a plain function. `writeMinutes.ts` leads through it:
 `planParts` splits, `minutesRequest` asks, `readAnswer` reads, `checkPoints` checks, `correctLines` asks once more, and
 `mergeParts` joins. Only `minutesModel.ts` reaches a model. Its requests keep `maxRetries: 0`, because any other number

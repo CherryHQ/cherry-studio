@@ -17,6 +17,8 @@ export type MinutesTemplate = keyof typeof MINUTES_TEMPLATE_SECTIONS
 export const MINUTES_REQUEST_MAX_LENGTH = 400
 /** Later ones take the place of the oldest. */
 export const MINUTES_CHANGES_MAX = 10
+/** Shorter meetings are quicker to read than their minutes, so those are written only if the person insists. */
+export const MINUTES_MIN_SENTENCES = 4
 
 export interface MinutesOptions {
   readonly template: MinutesTemplate

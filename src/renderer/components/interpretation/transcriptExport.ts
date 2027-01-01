@@ -48,7 +48,7 @@ export function transcriptSubtitles(
 }
 
 /** What was said is no markup. */
-function markdownText(text: string): string {
+export function markdownText(text: string): string {
   return text
     .replace(/\s+/g, ' ')
     .replace(/[\\`*_[\]<>|~$&]/g, '\\$&')

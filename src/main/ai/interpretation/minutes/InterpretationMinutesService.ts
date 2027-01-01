@@ -2,14 +2,15 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { InterpretationPhase } from '@shared/ai/interpretation'
-import type {
-  InterpretationMinutes,
-  KeptMinutes,
-  MinutesOptions,
-  MinutesPointEdit,
-  MinutesReceiver,
-  MinutesRunState,
-  MinutesTranscript
+import {
+  type InterpretationMinutes,
+  type KeptMinutes,
+  MINUTES_MIN_SENTENCES,
+  type MinutesOptions,
+  type MinutesPointEdit,
+  type MinutesReceiver,
+  type MinutesRunState,
+  type MinutesTranscript
 } from '@shared/ai/interpretationMinutes'
 
 import { TranscriptReadError } from '../transcripts/TranscriptReadError'
@@ -23,8 +24,6 @@ import { type MeetingPart, writeMinutes } from './writeMinutes'
 
 const logger = loggerService.withContext('InterpretationMinutesService')
 
-/** In sentences. Shorter ones are quicker to read than their minutes. */
-const SHORTEST_MEETING = 4
 const ENDED: readonly InterpretationPhase[] = ['stopped', 'failed']
 
 interface ReceiverAgreement {
@@ -169,7 +168,7 @@ export class InterpretationMinutesService extends BaseService {
     this.assertFree()
     const { length } = prepareMeeting(transcript).sentences
     if (!length) throw new MinutesRefusedError('transcript_empty')
-    if (length < SHORTEST_MEETING && !allowShort) throw new MinutesRefusedError('transcript_short')
+    if (length < MINUTES_MIN_SENTENCES && !allowShort) throw new MinutesRefusedError('transcript_short')
     return this.launch(this.agreedReceiver(agreement), { transcript, options, before })
   }
 
