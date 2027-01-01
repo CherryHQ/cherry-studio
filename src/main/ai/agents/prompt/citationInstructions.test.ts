@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { builtinMcpGuidance } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinChatGuidance, builtinMcpGuidance } from '@main/services/plugins/builtinAgentPlugins'
 
 function citationSection(
   referenceTool: (server: string, tool: string) => string | undefined,
   includeKnowledgeCitations: boolean
 ) {
   return builtinMcpGuidance({ referenceTool, includeKnowledgeCitations }).find(([key]) => key === 'citations')?.[2]
+}
+
+// Native AI SDK chat shape from assembleSystemPrompt: the citations-derived citable set plus the
+// kb_manage availability it resolves from the final tool set (`citableTools` can never hold kb_manage).
+function nativeCitationSection(citableTools: readonly string[], manageCallable = false) {
+  return builtinChatGuidance({
+    citableTools,
+    knowledgeManageTool: manageCallable ? 'kb_manage' : undefined,
+    webSearchEnabled: false
+  }).find((text) => text.includes('## Citations'))
 }
 
 const ref = (server: string, name: string) => `<${server}/${name}>`
@@ -63,16 +73,26 @@ describe('synthesis file-back guidance (issue #31408 review)', () => {
     expect(prompt).not.toContain('Synthesis')
   })
 
-  // Codemode sessions get bare tool names: the offer follows the citable set, not the citation list.
-  it('uses bare names and follows the citable set in the codemode form', () => {
-    const section = (tools: readonly string[]) =>
-      builtinMcpGuidance({ citableTools: tools, includeKnowledgeCitations: true }).find(
-        ([key]) => key === 'citations'
-      )?.[2]
+  // Codemode/native sessions call bare tool names, and the write gate is the resolved tool set:
+  // the citations list excludes prompt tools, so kb_manage never arrives through citableTools.
+  it('offers the save with bare names when the final tool set carries kb_manage', () => {
+    const prompt = nativeCitationSection(['kb_search', 'kb_read'], true)
 
-    expect(section(['kb_search', 'kb_read', 'kb_manage'])).toContain(' kb_manage ')
-    const readOnly = section(['kb_search', 'kb_read'])
-    expect(readOnly).toContain('single source')
-    expect(readOnly).not.toContain('kb_manage')
+    expect(prompt).toContain('Synthesis')
+    expect(prompt).toContain(' kb_manage ')
+  })
+
+  it('keeps the discipline without the save offer when kb_manage is not callable', () => {
+    const prompt = nativeCitationSection(['kb_search', 'kb_read'])
+
+    expect(prompt).toContain('single source')
+    expect(prompt).not.toContain('kb_manage')
+  })
+
+  it('keeps the synthesis section out of web-only native sessions', () => {
+    const prompt = nativeCitationSection(['web_search', 'web_fetch'])
+
+    expect(prompt).toContain('web_search / web_fetch')
+    expect(prompt).not.toContain('Synthesis')
   })
 })

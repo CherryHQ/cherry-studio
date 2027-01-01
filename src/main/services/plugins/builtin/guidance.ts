@@ -13,5 +13,10 @@ export type GuidanceContext = {
   webSearchEnabled?: boolean
   includeKnowledgeCitations?: boolean
   citableTools?: readonly string[]
+  /**
+   * Native sessions: the knowledge write tool in its call form, present only when kb_manage is in
+   * the final tool set — `citableTools` is citations-derived and excludes prompt tools.
+   */
+  knowledgeManageTool?: string
   askTool?: string
 }

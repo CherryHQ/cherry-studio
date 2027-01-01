@@ -52,14 +52,6 @@ describe('serializeOkfFrontmatter', () => {
     expect(block).not.toContain('resource:')
     expect(block).not.toContain('timestamp:')
   })
-
-  it('passes an entry id through for §5.1 footnote attribution', () => {
-    const block = serializeOkfFrontmatter({
-      type: 'Synthesis',
-      sources: [{ resource: '/a.md', id: 'a-concept' }]
-    })
-    expect(block).toContain('sources: [{"resource":"/a.md","id":"a-concept"}]')
-  })
 })
 
 describe('stripOkfFrontmatter', () => {
@@ -104,10 +96,7 @@ describe('stripOkfFrontmatter', () => {
         type: 'Synthesis',
         title: 'a "---" title',
         timestamp: '2026-06-11T00:00:00.000Z',
-        sources: [
-          { resource: '/weird---name.md', id: 'id"with---dash', title: 'T #1' },
-          { resource: 'kb://other base/x.md' }
-        ],
+        sources: [{ resource: '/weird---name.md', title: 'T #1' }, { resource: 'kb://other base/x.md' }],
         generated: { by: 'cherry-agent', at: '2026-06-11T00:00:00.000Z' },
         verified: { by: 'human:owner', at: '2026-06-11T00:01:00.000Z' }
       }) + body

@@ -15,12 +15,10 @@
 
 /** One §5.1 `sources` entry. `resource` is REQUIRED inside the entry by the spec. */
 // Data-layer counterpart (persisted item metadata): `KnowledgeSynthesisMeta` in
-// `@shared/data/types/knowledge` — the format layer may accept a superset (`id`).
+// `@shared/data/types/knowledge` — the persisted schema is the strict {resource,title} shape.
 export interface OkfSourceEntry {
   /** Bundle-relative path (`/concept.md`) for same-base material, or a cross-base kb URI (`kb://<baseId>/<concept>.md`). */
   resource: string
-  /** Stable id for §5.1 per-claim footnote attribution (optional). */
-  id?: string
   /** Human-readable label of the referenced material. */
   title?: string
 }

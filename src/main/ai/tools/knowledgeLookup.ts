@@ -666,8 +666,8 @@ export type SynthesisApprovalEvidence = { humanApproved: boolean }
  * Same-base entries become bundle-relative `/<concept id>`; a different `baseId` becomes the
  * cross-base `kb://<baseId>/<concept id>` form (kb:// is a Cherry-owned scheme — only Cherry
  * consumers resolve it). The id is carried verbatim: kb_search reports the exact material path,
- * and rewriting it (e.g. appending `.md`) would merge distinct documents — `report.txt` and
- * `report.txt.md` — onto one provenance identity.
+ * and rewriting it (appending `.md`, or trimming) would merge distinct documents — `report.txt`
+ * and `report.txt.md`, or ` report.pdf` and `report.pdf` — onto one provenance identity.
  */
 function buildSynthesisMeta(
   refs: readonly KbManageSynthesisSource[],
@@ -683,8 +683,10 @@ function buildSynthesisMeta(
   }
   const entries: KnowledgeSynthesisSource[] = []
   for (const ref of refs) {
-    const conceptId = ref.conceptId?.trim()
-    if (!conceptId) {
+    // Never trimmed: a leading/trailing space is a legal POSIX filename character, so
+    // ` report.pdf` is a distinct document. Whitespace-only ids steer as missing instead.
+    const conceptId = ref.conceptId
+    if (!conceptId?.trim()) {
       return {
         ok: false,
         error: 'kb_manage add `sources` entries each require `conceptId` — the exact id from a kb_search hit.'
@@ -693,18 +695,17 @@ function buildSynthesisMeta(
     // The existing knowledge path rules (KnowledgeRelativePathSchema): a base-relative POSIX
     // path that stays inside the base. Canonical spelling is required on top — `docs/../a.md`
     // and `a//b.md` resolve onto other documents' identities. Directory imports legitimately
-    // carry folders (`docs/a.md`); backslashes stay rejected because the storage contract is
-    // POSIX and a `\` id means different files per platform.
+    // carry folders (`docs/a.md`), and `\` is an ordinary filename character under POSIX (a
+    // Linux file named `a\b.txt` must round-trip), so it is accepted inside a segment.
     const segments = resolvePosixRelativeSegments(conceptId)
     if (
       !KnowledgeRelativePathSchema.safeParse(conceptId).success ||
       segments === null ||
-      segments.join('/') !== conceptId ||
-      conceptId.includes('\\')
+      segments.join('/') !== conceptId
     ) {
       return {
         ok: false,
-        error: `kb_manage add \`sources\` conceptId "${conceptId}" is not a base-relative document path — pass the id exactly as kb_search reports it (no "..", no leading "/", no "\\", no empty segments).`
+        error: `kb_manage add \`sources\` conceptId "${conceptId}" is not a base-relative document path — pass the id exactly as kb_search reports it (no "..", no leading "/", no empty segments).`
       }
     }
     const refBaseId = ref.baseId?.trim()

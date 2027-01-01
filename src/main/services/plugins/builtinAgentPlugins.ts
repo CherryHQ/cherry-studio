@@ -96,14 +96,12 @@ export function builtinMcpGuidanceWithServers(context: GuidanceContext) {
   }
   // Request-local: the file-back discipline quotes kb_search concept ids, so it must not ride
   // kb_read-only or web-only citation sections (assembleSystemPrompt keeps those tool-scope
-  // clean). Both tool references resolve through the same availability mechanism as the rest of
-  // the section: the discipline only advertises a write tool the session can actually call,
-  // spelled in the runtime's call form (PR #31408 review finding 5).
+  // clean), and it only advertises a write tool the session can call, in that runtime's call form
+  // (PR #31408 review finding 5). Native sessions resolve kb_manage from the final tool set like
+  // gen_ui does: the citations-derived citable set excludes prompt tools (PR #31408 gating defect).
   let knowledgeSearchRef: string | undefined
   const knowledgeManageRef = context.citableTools
-    ? context.citableTools.includes(KB_MANAGE_TOOL_NAME)
-      ? KB_MANAGE_TOOL_NAME
-      : undefined
+    ? context.knowledgeManageTool
     : context.referenceTool?.(knowledgeMcp.name, KB_MANAGE_TOOL_NAME)
   const lookups = citationSources.flatMap((mcp) => {
     if (mcp === knowledgeMcp && !context.includeKnowledgeCitations && !context.citableTools) return []
@@ -143,7 +141,7 @@ export function builtinMcpGuidance(context: GuidanceContext) {
 
 // Native search still needs a local date when the user has switched off Cherry's web tools.
 export function builtinChatGuidance(
-  context: Pick<GuidanceContext, 'citableTools' | 'genUiTool' | 'webSearchEnabled'>,
+  context: Pick<GuidanceContext, 'citableTools' | 'genUiTool' | 'knowledgeManageTool' | 'webSearchEnabled'>,
   now?: Date
 ) {
   const sections = builtinMcpGuidance({

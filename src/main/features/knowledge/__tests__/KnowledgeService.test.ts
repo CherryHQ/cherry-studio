@@ -18,7 +18,8 @@ import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
   type KnowledgeBase,
-  type KnowledgeItemOf
+  type KnowledgeItemOf,
+  type KnowledgeSynthesisMeta
 } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
@@ -743,6 +744,49 @@ describe('KnowledgeService', () => {
       'knowledge.index-documents',
       expect.objectContaining({ baseId: 'restored-kb' }),
       expect.objectContaining({ idempotencyKey: expect.stringContaining('knowledge:restored-kb:') })
+    )
+  })
+
+  it('carries synthesis provenance through restore instead of downgrading the page to a plain note', async () => {
+    // Regression (PR #31408 review): `toRestoreRuntimeInput` rebuilt note data as
+    // { source, content }, dropping the persisted `data.synthesis` — the restored base
+    // then re-captured the page as a plain Note, losing its §5.1 sources and §5.2 trust
+    // records. The snapshot relativePath stays intentionally dropped alongside it.
+    const service = new KnowledgeService()
+    const sourceBase = createBase({ id: 'source-kb' })
+    const restoredBase = createBase({ id: 'restored-kb' })
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(sourceBase).mockReturnValue(restoredBase)
+    knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
+    const synthesis: KnowledgeSynthesisMeta = {
+      sources: [{ resource: '/docs/a.md', title: 'A' }, { resource: 'kb://other/x.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' },
+      verified: { by: 'human:owner', at: '2026-06-11T10:05:00.000Z' }
+    }
+    const sourceNote: KnowledgeItemOf<'note'> = {
+      ...createNoteItem('source-note', 'source-kb'),
+      data: {
+        source: 'source-note',
+        content: 'synthesis body',
+        synthesis,
+        relativePath: 'source-note.md' as PosixRelativeFilePath
+      }
+    }
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([sourceNote])
+
+    await service.restoreBase({
+      sourceBaseId: 'source-kb',
+      name: 'Restored KB',
+      embeddingModelId: 'provider::embed',
+      dimensions: 3
+    })
+
+    expect(knowledgeItemCreateActiveMock).toHaveBeenCalledWith(
+      'restored-kb',
+      expect.objectContaining({
+        type: 'note',
+        data: { source: 'source-note', content: 'synthesis body', synthesis }
+      }),
+      expect.anything()
     )
   })
 

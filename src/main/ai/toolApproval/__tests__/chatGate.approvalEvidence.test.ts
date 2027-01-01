@@ -73,7 +73,7 @@ function bindKbManage(inner: (input: unknown) => Promise<unknown>): Tool {
     'knowledge',
     'kb_manage',
     'kb_manage',
-    { execute: async (input) => inner(input) } as Tool,
+    { execute: async (input) => inner(input) } as unknown as Tool,
     () => true
   )!
 }

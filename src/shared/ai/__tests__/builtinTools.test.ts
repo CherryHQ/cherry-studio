@@ -126,6 +126,21 @@ describe('builtin tool contracts', () => {
     expect(batch.success && batch.data.items?.[0].sources?.[0].conceptId).toBe('docs/a.md')
   })
 
+  // Review finding G2: the conceptId schema must not trim — ` report.pdf` is a legal POSIX material
+  // path distinct from `report.pdf`, and a parse-time trim would rewrite the id (the core steers on
+  // whitespace-only ids instead, without mutating them).
+  it('carries synthesis source conceptIds through the schema verbatim', () => {
+    const parsed = kbManageInputSchema.parse({
+      baseId: 'kb-1',
+      action: 'add',
+      type: 'note',
+      content: 'x',
+      sources: [{ conceptId: ' report.pdf' }, { conceptId: 'a\\b.txt' }]
+    })
+
+    expect(parsed.sources?.map((source) => source.conceptId)).toEqual([' report.pdf', 'a\\b.txt'])
+  })
+
   it('lets kb_read omit mode-specific fields', () => {
     expect(kbReadInputSchema.safeParse({ baseId: 'kb-1', conceptId: 'docs/intro.md' }).success).toBe(true)
   })

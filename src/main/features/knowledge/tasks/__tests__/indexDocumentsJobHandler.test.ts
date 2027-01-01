@@ -3,6 +3,7 @@ import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
+import type { KnowledgeSynthesisMeta } from '@shared/data/types/knowledge'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { hashEmbeddingText } from '../../pipeline/vectorstore/indexStore/hashing'
@@ -626,6 +627,34 @@ describe('index-documents job handler', () => {
     // The material's relative_path is the real snapshot path under `raw/`, not the
     // item-id virtual placeholder — so it points at the bytes captureNoteSnapshotFile wrote.
     expect(lastRebuildInput().material.relativePath).toBe('My note.md')
+  })
+
+  it('passes synthesis provenance through to the snapshot builder on first index', async () => {
+    // Positive counterpart of the plain-note pass-through above: if the handler stopped
+    // forwarding `item.data.synthesis`, the fifth argument would fall back to undefined
+    // and first index would silently write a plain Note snapshot, losing §5.1/§5.2 provenance.
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    const synthesis: KnowledgeSynthesisMeta = {
+      sources: [{ resource: '/docs/a.md', title: 'A' }, { resource: 'kb://other/x.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' }
+    }
+    const synthesisNote = {
+      ...createNoteItem(NOTE_ITEM_ID),
+      data: { source: 'Synthesis note', content: 'synth body', synthesis }
+    }
+    knowledgeItemGetByIdMock.mockReturnValue(synthesisNote)
+    captureNoteSnapshotFileMock.mockResolvedValue('Synthesis note.md')
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+
+    // The fifth argument is the synthesis provenance pass-through — the exact metadata here.
+    expect(captureNoteSnapshotFileMock).toHaveBeenCalledWith(
+      'kb-1',
+      'Synthesis note',
+      'synth body',
+      expect.any(Set),
+      synthesis
+    )
   })
 
   it('does not capture a note that already has a snapshot', async () => {

@@ -266,6 +266,71 @@ describe('manageKnowledge add for synthesis notes', () => {
     expect(call[1][0].data.synthesis.sources.map((entry) => entry.resource)).toEqual(['/report.txt', '/report.txt.md'])
   })
 
+  // Review finding G2: a material path may legitimately begin with a space on POSIX (` report.pdf`),
+  // so `KnowledgeRelativePathSchema` accepts it; trimming rewrote it onto `report.pdf`'s identity.
+  it('carries a space-leading conceptId verbatim into the resource', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: 'body',
+        title: 'Spaced',
+        sources: [{ conceptId: ' report.pdf' }]
+      },
+      [],
+      { humanApproved: true }
+    )
+
+    const call = addItemsMock.mock.calls.at(-1) as unknown as [
+      string,
+      { data: { synthesis: { sources: { resource: string }[] } } }[]
+    ]
+    expect(call[1][0].data.synthesis.sources.map((entry) => entry.resource)).toEqual(['/ report.pdf'])
+  })
+
+  // G2 guard: without a trim, a whitespace-only id would survive the non-empty checks. It steers as
+  // a missing conceptId (never mutated, never written) instead of reaching `KnowledgeRelativePathSchema`,
+  // which legitimately accepts a POSIX filename of spaces.
+  it('steers a whitespace-only conceptId and writes nothing', async () => {
+    addItemsMock.mockClear()
+
+    const result = await manageKnowledge(
+      { action: 'add', baseId: 'base-1', type: 'note', content: 'body', sources: [{ conceptId: '   ' }] },
+      []
+    )
+
+    expect(result).toEqual({ error: expect.stringContaining('sources') })
+    expect(addItemsMock).not.toHaveBeenCalled()
+  })
+
+  // Review finding G4: `a\b.txt` is one legal Linux filename segment (KnowledgeRelativePathSchema
+  // accepts it — `\` is not a POSIX separator), so the blanket rejection broke round-tripping.
+  it('carries a backslash conceptId verbatim into the resource', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: 'body',
+        title: 'Backslash',
+        sources: [{ conceptId: 'a\\b.txt' }]
+      },
+      [],
+      { humanApproved: true }
+    )
+
+    const call = addItemsMock.mock.calls.at(-1) as unknown as [
+      string,
+      { data: { synthesis: { sources: { resource: string }[] } } }[]
+    ]
+    expect(call[1][0].data.synthesis.sources.map((entry) => entry.resource)).toEqual(['/a\\b.txt'])
+  })
+
   // Review finding 1: the prompt's single-note form must survive the actual tool schema
   // (`kbManageInputSchema` — the input schema both adapters parse with). Previously `sources`
   // existed only on the batch-entry schema, so Zod stripped it and the approved synthesis
@@ -320,7 +385,6 @@ describe('manageKnowledge add for synthesis notes', () => {
     ['conceptId climbing out of the base', { sources: [{ conceptId: '../secret' }] }],
     ['conceptId climbing out after a folder', { sources: [{ conceptId: 'a/../../b' }] }],
     ['absolute conceptId', { sources: [{ conceptId: '/etc/passwd' }] }],
-    ['backslash conceptId', { sources: [{ conceptId: 'a\\b.md' }] }],
     ['non-canonical conceptId', { sources: [{ conceptId: 'docs/../a.md' }] }],
     ['non-canonical empty segment', { sources: [{ conceptId: 'docs//a.md' }] }],
     ['cross-base id carrying a path separator', { sources: [{ baseId: 'a/b', conceptId: 'a.md' }] }]

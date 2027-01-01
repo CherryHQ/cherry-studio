@@ -254,7 +254,13 @@ export class KnowledgeBaseAdminService {
           // The snapshot relativePath is intentionally dropped: the content is the
           // source of truth and re-capturing it into the new base on first index is
           // free and deterministic, so there is no snapshot file to carry across.
-          data: { source: item.data.source, content: item.data.content }
+          // `synthesis` IS carried (the add surface accepts it): dropping it would
+          // silently downgrade a restored Synthesis page to a plain Note.
+          data: {
+            source: item.data.source,
+            content: item.data.content,
+            ...(item.data.synthesis ? { synthesis: item.data.synthesis } : {})
+          }
         })
       }
 

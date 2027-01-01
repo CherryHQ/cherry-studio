@@ -73,7 +73,7 @@ Status: proposed
 1. OKF frontmatter 增加可选 `sources` / `generated` / `verified` 键，一律单行 JSON（flow 风格）编码，使 `strip` 逻辑零改动、任意取值往返成立。
 2. kb_manage add 面在批量条目与顶层单 note 两种形状上都接受可选 `sources` 概念引用（提示词教的正是单 note 形状；只在批量 schema 声明会在解析时被剥离）；工具核心按知识库路径规则校验后把每条解析成定稿 `resource`（同库 `/材料路径`、跨库 `kb://<baseId>/材料路径`，逐字保留），以批准时刻盖章 `generated`，仅在审批层证明人工批准被消费时追加 `verified`，随 note 条目持久化。
 3. 元数据存在时，快照写入器输出 `type: "Synthesis"` 与来源键；普通 note 与 URL 捕获字节不变。刷新复用已存元数据。
-4. 引用指导里加一段 Synthesis file-back：仅当 kb_search 可引用时出现——写工具的保存提议经运行时的可用性与命名机制解析（只读会话不会看到一个调不到的工具，每种会话看到自己的调用形式）；写作纪律（综合 2+ 结果后提议存回、单源结论首引标低置信、来源冲突在合并点明写、跨源连接写成普通陈述句）对只读会话保留。
+4. 引用指导里加一段 Synthesis file-back：仅当 kb_search 可引用时出现——写工具的保存提议经运行时的可用性与命名机制解析（只读会话不会看到一个调不到的工具，每种会话看到自己的调用形式）；写作纪律（综合 2+ 结果后提议存回、单源结论首引标低置信、来源冲突在合并点明写、跨源连接写成普通陈述句）对只读会话保留。本条接管并扩展[内置 agent 组件记录](../../implemented/architecture/2026-12-18-builtin-agent-components.md)（AC16）拥有的引用节贡献；该记录其余内容仍然有效。
 
 ## Compatibility and migration
 

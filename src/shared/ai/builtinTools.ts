@@ -342,9 +342,11 @@ export const kbManageSynthesisSourceSchema = z.object({
     .min(1)
     .optional()
     .describe('Omit for material inside the target base; set it for a reference to another knowledge base.'),
+  // No `.trim()`: material paths may legitimately begin or end with a space on POSIX
+  // (` report.pdf`), and a parse-time trim would rewrite the id onto another document's
+  // identity. The core steers on whitespace-only ids without mutating the value.
   conceptId: z
     .string()
-    .trim()
     .min(1)
     .describe(
       'The concept id a kb_search hit carried for the contributing document — pass it exactly as reported ' +
