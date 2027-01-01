@@ -193,8 +193,9 @@ function impliedNumbers(text: string): number[] {
   const numbers: number[] = []
   const decimal = /([零一二三四五六七八九十百千]+|\d+)点([零一二三四五六七八九]+|\d+)([百千万亿]*)/g
   for (const [, whole, fraction, unit] of spoken.matchAll(decimal)) {
-    const digits = hanValues(fraction)[0]
-    const value = Number(`${hanValues(whole)[0]}.${fraction.startsWith('零') ? '0' : ''}${digits}`)
+    // 点零五 is .05: the leading zero is lost when the digits are read as a number.
+    const digits = String(hanValues(fraction)[0]).padStart(fraction.length, '0')
+    const value = Number(`${hanValues(whole)[0]}.${digits}`)
     numbers.push(exact([...unit].reduce((product, character) => product * HAN_UNITS[character], value)))
   }
   const oneToNine = ENGLISH_ONES.split(' ').slice(0, 10)
@@ -217,17 +218,17 @@ function impliedNumbers(text: string): number[] {
   return numbers
 }
 
-const WEEK = '(?:周|週|星期|礼拜|禮拜)'
 const ENGLISH_WEEKDAYS = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ')
-const ANY_ENGLISH_WEEKDAY = `(?:${ENGLISH_WEEKDAYS.join('|')})`
+const HAN_WEEKDAY = /(?:周|週|星期|礼拜|禮拜)([一二三四五六日天])/g
+const JAPANESE_WEEKDAY = /([日月火水木金土])曜日?/g
 /** Longer expressions come first: "the day after tomorrow" is not tomorrow. */
 const RELATIVE_DATES: readonly (readonly [string, RegExp])[] = [
   ['day+2', /(?<!大)[后後]天|明後日|あさって|\bday after tomorrow\b/gi],
   ['day-2', /(?<!大)前天|一昨日|おととい|\bday before yesterday\b/gi],
   ['day+1', /明[天日早晚]|明儿|あした|\btomorrow\b/gi],
   ['day-1', /昨[天日晚夜]|きのう|\byesterday\b|\blast night\b/gi],
-  ['week+1', new RegExp(`下[个個一]?${WEEK}|来週|\\bnext (?:week|${ANY_ENGLISH_WEEKDAY})\\b`, 'gi')],
-  ['week-1', new RegExp(`上[个個一]?${WEEK}|先週|\\blast (?:week|${ANY_ENGLISH_WEEKDAY})\\b`, 'gi')],
+  ['week+1', /下[个個一]?(?:周|週|星期|礼拜|禮拜)|来週|\bnext (?:week|(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/gi],
+  ['week-1', /上[个個一]?(?:周|週|星期|礼拜|禮拜)|先週|\blast (?:week|(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/gi],
   ['month+1', /下[个個]?月|来月|\bnext month\b/gi],
   ['month-1', /上[个個]?月|先月|\blast month\b/gi],
   ['year+1', /明年|来年|\bnext year\b/gi],
@@ -240,13 +241,13 @@ const RELATIVE_DATES: readonly (readonly [string, RegExp])[] = [
  */
 function readDates(text: string, language?: string): Map<string, string> {
   const dates = new Map<string, string>()
-  for (const [words, day] of text.matchAll(new RegExp(`${WEEK}([一二三四五六日天])`, 'g')))
-    dates.set(`weekday-${day === '日' || day === '天' ? 0 : HAN_DIGITS[day]}`, words)
-  for (const [words, day] of text.matchAll(/([日月火水木金土])曜/g))
-    dates.set(`weekday-${'日月火水木金土'.indexOf(day)}`, `${words}日`)
+  const add = (day: number, words: string) => dates.set(`weekday-${day}`, words)
+  // 星期天 and 星期日 are both Sunday.
+  for (const [words, day] of text.matchAll(HAN_WEEKDAY)) add(HAN_DIGITS[day] ?? 0, words)
+  for (const [words, day] of text.matchAll(JAPANESE_WEEKDAY)) add('日月火水木金土'.indexOf(day), words)
   ENGLISH_WEEKDAYS.forEach((name, index) => {
     const words = new RegExp(`\\b${name}s?\\b`, 'i').exec(text)
-    if (words) dates.set(`weekday-${index}`, words[0])
+    if (words) add(index, words[0])
   })
   if (language && !canReadValues(language)) {
     const format = new Intl.DateTimeFormat(language, { weekday: 'long', timeZone: 'UTC' })
@@ -254,7 +255,7 @@ function readDates(text: string, language?: string): Map<string, string> {
     for (let day = 0; day < 7; day++) {
       // 7 January 2024 was a Sunday.
       const name = format.format(Date.UTC(2024, 0, 7 + day))
-      if (words.has(name.toLowerCase())) dates.set(`weekday-${day}`, name)
+      if (words.has(name.toLowerCase())) add(day, name)
     }
   }
   let rest = text
