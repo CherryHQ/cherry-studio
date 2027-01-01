@@ -195,6 +195,25 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
   gives up on all of them together after five seconds.
 - An engine whose models people can choose lists them with `listModels`.
 
+## Captions from recognised words
+
+An engine that recognises speech and has its text translated by something else uses `captions/`. Nothing in there knows
+a model, a service or a pair of languages.
+
+| File | Does |
+| --- | --- |
+| `clauses.ts` | `ClauseSplitter` cuts recognised words into clauses that are worth translating |
+| `CaptionWriter.ts` | Shows the words after the last clause, turns clauses into segments, and has them translated |
+| `TranslationQueue.ts` | Keeps the order of translations and applies what the engine decides after a failure |
+
+- Give `take()` all words of a stretch each time there are more. A cut is final, so leave out words that may still
+  change, and pass those to `show()` as `changing`. Call `flush()` where nobody goes on.
+- The engine says which language a clause is in, with the same tag as the `source` of a direction. Any other language is
+  shown as it is. Until the language is certain, keep the words from `take()` and show all of them as `changing`.
+- A `ClauseTranslator` makes one attempt and brings its own time limit. `afterFailure` answers `retry`, `skip` or
+  `end`, and may wait first. The queue logs nothing, because an error can repeat the text.
+- The length limits were measured with Chinese and English. Those for other scripts are estimates.
+
 ## The local engine
 
 `localEngine/` recognises with X-ASR and translates with Hy-MT3 on this computer. The
@@ -205,9 +224,9 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
 | `localModels.ts` | Reads the two preferences, says whether both models can run and are installed, and lists the choices |
 | `localEngine.ts` | Loads both models and maps their failures to reasons |
 | `RecognitionFeed.ts` | Holds audio back, gives it to the recogniser, restarts it, and accounts for what was lost |
-| `clauses.ts` | Cuts recognised words into clauses |
-| `TranslationQueue.ts` | Translates one clause after another and tries once more after a failure |
-| `LocalEngineRun.ts` | Ties these together and turns clauses into segments |
+| `spokenLanguage.ts` | Tells Chinese from English by the letters |
+| `localTranslator.ts` | Translates one clause with the local model and decides what follows a failure |
+| `LocalEngineRun.ts` | Ties these to `captions/` and ends a sentence when nobody goes on |
 
 - It needs continuous audio and no host voice detection. The recogniser brings its own, which only decides what to
   listen to. Clauses end by their text, or when no new word follows.

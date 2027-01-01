@@ -1348,7 +1348,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 426
+ * - 总配置项: 427
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

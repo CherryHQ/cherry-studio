@@ -1,14 +1,17 @@
 import type { RecognizedWord } from './protocol'
 
-const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u
+/** Scripts without spaces between words, for use in a character class. The last one is the long vowel of Katakana. */
+export const UNSPACED_SCRIPTS =
+  '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}\u30fc'
+const UNSPACED = new RegExp(`[${UNSPACED_SCRIPTS}\\u3000-\\u303f\\uff00-\\uffef]`, 'u')
 const CJK_PUNCTUATION = /[\u3000-\u303f\uff00-\uff0f\uff1a-\uff20]$/u
 const CLOSING_PUNCTUATION = /^[\p{Pe}\p{Pf}\p{Po}]/u
 const PUNCTUATION_ONLY = /^\p{P}+$/u
 
-/** What belongs between two pieces of recognised speech. Chinese text needs no space, other text does. */
+/** What belongs between two pieces of recognised speech. Scripts like Chinese or Thai need no space, others do. */
 export function speechSeparator(before: string, after: string): '' | ' ' {
   if (!before || !after || CLOSING_PUNCTUATION.test(after) || CJK_PUNCTUATION.test(before)) return ''
-  return CJK.test(before.slice(-1)) && CJK.test(after[0]) ? '' : ' '
+  return UNSPACED.test(before.slice(-1)) && UNSPACED.test(after[0]) ? '' : ' '
 }
 
 /**

@@ -79,7 +79,7 @@ The engine needs no separate speech detector. It expects continuous sound. The r
 | The recogniser falls 30 s behind | The waiting audio is dropped as a `not-recognized` gap. If it has not answered for 10 s, it counts as failed. | Automatic |
 | A translation fails | It is tried once more, which loads the model again if its process is gone | Automatic |
 | More than ten clauses wait for a translation, or a clause is too long | The oldest ones keep their original only, with a `not-translated` gap | Automatic |
-| The same model fails twice within a minute | `failed` with a reason. The captions stay. | Start again |
+| The same model fails twice within a minute, or the same clause twice | What was not recognised or translated becomes a gap, then `failed` with a reason. The captions stay. | Start again |
 | Stop | Everything heard is recognised and translated. What is not ready after 4.5 s becomes a gap, because the service waits for five. | None needed |
 | The session ends in any way | Both models are released at once | None needed |
 
@@ -98,7 +98,7 @@ A stretch in which voice detection heard something but the recogniser wrote noth
 - **Cut at every pause.** Simplest, and what voice detection suggests. In the trial it cut most stretches in the middle of a sentence, and half sentences are what the translator gets wrong.
 - **Wait for a sentence mark only.** Speakers who hesitate would wait for a long time, and the recogniser often leaves the last mark out.
 - **Use the shared speech detector for cutting.** It would be a second opinion on the same sound, with settings that nobody measured together with this recogniser.
-- **Wait for the engine's work in `pause` and `setDirections`.** The service lets a stop wait for them and ends the session after five seconds, so a slow recogniser could hide what is missing. Both return at once, and the work keeps its order.
+- **Wait for the engine's work in `pause` and `setDirections`.** The service lets a stop wait for them and ends the session after five seconds, so a slow recogniser could hide what is missing. Both return at once, and the work keeps its order, so the contract lets an engine resolve before the open segment is settled.
 - **Measure waiting on a clock.** On a slow computer the recogniser lags behind, and sentences would be cut because text is late, not because the speaker stopped.
 - **Translate while a sentence is still open.** The translation would appear sooner and then change. The recogniser is stable but the translation of half a sentence is not.
 - **Replay the last seconds after a failure.** It could recover some words, but might write others twice. A reported gap is honest and simple.
