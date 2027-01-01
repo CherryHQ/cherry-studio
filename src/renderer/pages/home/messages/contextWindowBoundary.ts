@@ -25,9 +25,11 @@ export function findContextWindowBoundary(
 ): ContextWindowBoundary | null {
   const limit = normalizeMaxMessages(maxMessages)
   if (limit === null) return null
-  // With a valid compression window the rounds above the count window are summarised, not dropped, so the
+  // With an active compression window the rounds above the count window are summarised, not dropped, so the
   // "not sent to the model" divider would mislabel them. Keep it off until Home can show that split.
-  if (isValidCompressionWindow(limit, options.compressWindow ?? null)) return null
+  // `isValidCompressionWindow` treats a missing window as valid, so test for an actual window first.
+  const compressWindowTotal = options.compressWindow ?? null
+  if (compressWindowTotal != null && isValidCompressionWindow(limit, compressWindowTotal)) return null
 
   const lastClearIndex = path.findLastIndex((row) => hasClearContextPart(row.data.parts))
   const rows = path.slice(lastClearIndex + 1)
