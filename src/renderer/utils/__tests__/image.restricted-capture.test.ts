@@ -243,3 +243,234 @@ describe('neutralizeCssText', () => {
     expect(neutralizeCssText(`myurl(${REMOTE})`, base)).toBe(`myurl(${REMOTE})`)
   })
 })
+
+describe('captureScrollableIframe inner scroll preservation with the real html-to-image library', () => {
+  afterEach(() => {
+    document.querySelectorAll('iframe').forEach((iframe) => iframe.remove())
+    vi.unstubAllGlobals()
+    restoreImageSurface()
+  })
+
+  async function captureSerializedSvg(
+    bodyHtml: string,
+    setup: (doc: Document, win: Window) => void,
+    options: { restrictToLocalResources?: boolean } = {}
+  ) {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const ref = createIframeRef(bodyHtml)
+    const doc = ref.current.contentDocument!
+    const win = ref.current.contentWindow!
+    stubImageSurface(win)
+
+    const capturedSvgs: string[] = []
+    for (const targetWin of [window, win] as unknown as Array<typeof globalThis>) {
+      Object.defineProperty(targetWin.HTMLImageElement.prototype, 'src', {
+        configurable: true,
+        get(this: HTMLImageElement) {
+          return this.getAttribute('src') ?? ''
+        },
+        set(this: HTMLImageElement, value: string) {
+          if (value.startsWith('data:image/svg+xml')) {
+            const comma = value.indexOf(',')
+            capturedSvgs.push(decodeURIComponent(value.slice(comma + 1)))
+          }
+          this.setAttribute('src', value)
+          setTimeout(() => this.dispatchEvent(new Event('load')), 0)
+        }
+      })
+    }
+
+    setup(doc, win)
+    await captureScrollableIframe(ref, options)
+
+    expect(capturedSvgs.length).toBeGreaterThan(0)
+    const svgXml = capturedSvgs.at(-1)!
+    const svgDoc = new DOMParser().parseFromString(svgXml, 'image/svg+xml')
+    return {
+      svgDoc,
+      doc,
+      ref,
+      fetchUrls: fetchMock.mock.calls.map((call) => String(call[0]))
+    }
+  }
+
+  function trackClampedScroll(el: Element, initialLeft: number, initialTop: number) {
+    let left = initialLeft
+    let top = initialTop
+    Object.defineProperty(el, 'scrollLeft', {
+      configurable: true,
+      get: () => left,
+      set: (value: number) => {
+        left = value
+      }
+    })
+    Object.defineProperty(el, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = value
+      }
+    })
+    return {
+      clampToZero: () => {
+        left = 0
+        top = 0
+      },
+      get: () => ({ left, top })
+    }
+  }
+
+  it('translates direct children of a scrolled table container and restores scroll after clamping', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<div id="wrap" style="height:120px;overflow-y:auto"><table id="report-table"><tbody><tr><td>W2</td></tr></tbody></table></div>',
+      (iframeDoc) => {
+        const wrap = iframeDoc.querySelector('#wrap')!
+        const table = iframeDoc.querySelector<HTMLElement>('#report-table')!
+        const scroll = trackClampedScroll(wrap, 0, 89)
+        const originalSetProperty = table.style.setProperty.bind(table.style)
+        table.style.setProperty = (prop, value, priority) => {
+          originalSetProperty(prop, value, priority)
+          // Simulate Chromium clamping container scrollTop when negative translate reduces overflow.
+          if (prop === 'transform') scroll.clampToZero()
+        }
+      }
+    )
+
+    const clonedStyle = svgDoc.querySelector('#report-table')?.getAttribute('style') ?? ''
+    expect(clonedStyle).toContain('translate(0px, -89px)')
+    expect(doc.querySelector('#report-table')?.getAttribute('style')).toBeNull()
+    expect(doc.querySelector('#wrap')!.scrollTop).toBe(89)
+  })
+
+  it('preserves both horizontal and vertical scroll offsets and restores inline styles', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<div id="wrap" style="width:200px;height:120px;overflow:auto"><div id="inner">wide</div></div>',
+      (iframeDoc) => {
+        const wrap = iframeDoc.querySelector('#wrap')!
+        wrap.scrollLeft = 45
+        wrap.scrollTop = 89
+      }
+    )
+
+    const clonedStyle = svgDoc.querySelector('#inner')?.getAttribute('style') ?? ''
+    expect(clonedStyle).toContain('translate(-45px, -89px)')
+    expect(doc.querySelector('#inner')?.getAttribute('style')).toBeNull()
+    expect(doc.querySelector('#wrap')!.scrollLeft).toBe(45)
+    expect(doc.querySelector('#wrap')!.scrollTop).toBe(89)
+  })
+
+  it('translates direct row children of a scrollable tbody without shifting thead', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<table id="t"><thead id="head"><tr><th>Col</th></tr></thead><tbody id="body-scroll" style="display:block;height:100px;overflow-y:auto"><tr id="row-1"><td>W1</td></tr><tr id="row-2"><td>W2</td></tr></tbody></table>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#body-scroll')!.scrollTop = 89
+      }
+    )
+
+    expect(svgDoc.querySelector('#row-1')?.getAttribute('style') ?? '').toContain('translate(0px, -89px)')
+    expect(svgDoc.querySelector('#row-2')?.getAttribute('style') ?? '').toContain('translate(0px, -89px)')
+    expect(svgDoc.querySelector('#head')?.getAttribute('style') ?? '').not.toContain('translate(')
+    expect(doc.querySelector('#row-1')?.getAttribute('style')).toBeNull()
+    expect(doc.querySelector('#body-scroll')!.scrollTop).toBe(89)
+  })
+
+  it('applies independent offsets to nested scroll containers', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<div id="outer" style="height:150px;overflow-y:auto"><div id="inner" style="height:120px;overflow-y:auto"><div id="inner-content">row</div></div></div>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#outer')!.scrollTop = 40
+        iframeDoc.querySelector('#inner')!.scrollTop = 60
+      }
+    )
+
+    expect(svgDoc.querySelector('#inner')?.getAttribute('style') ?? '').toContain('translate(0px, -40px)')
+    expect(svgDoc.querySelector('#inner-content')?.getAttribute('style') ?? '').toContain('translate(0px, -60px)')
+    expect(doc.querySelector('#inner')!.scrollTop).toBe(60)
+    expect(doc.querySelector('#outer')!.scrollTop).toBe(40)
+  })
+
+  it('left-multiplies scroll translation before an existing transform and restores original style', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<div id="wrap" style="height:120px;overflow-y:auto"><div id="scaled" style="transform: scale(0.9)">data</div></div>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#wrap')!.scrollTop = 89
+      }
+    )
+
+    expect(svgDoc.querySelector('#scaled')?.getAttribute('style') ?? '').toContain('translate(0px, -89px) scale(0.9)')
+    expect(doc.querySelector('#scaled')?.getAttribute('style')).toBe('transform: scale(0.9)')
+  })
+
+  it('neutralizes position:sticky headers and counter-translates them by measured sticky delta', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<div id="wrap" style="height:120px;overflow-y:auto"><table id="report-table"><thead><tr><th id="sticky-th" style="position:sticky;top:0">Header</th></tr></thead><tbody><tr><td>W2</td></tr></tbody></table></div>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#wrap')!.scrollTop = 89
+        const th = iframeDoc.querySelector<HTMLElement>('#sticky-th')!
+        th.getBoundingClientRect = () => ({
+          left: 0,
+          top: th.style.position === 'static' ? -79 : 10,
+          width: 100,
+          height: 30,
+          right: 100,
+          bottom: th.style.position === 'static' ? -49 : 40,
+          x: 0,
+          y: th.style.position === 'static' ? -79 : 10,
+          toJSON: () => ({})
+        })
+      }
+    )
+
+    expect(svgDoc.querySelector('#report-table')?.getAttribute('style') ?? '').toContain('translate(0px, -89px)')
+    const stickyStyle = svgDoc.querySelector('#sticky-th')?.getAttribute('style') ?? ''
+    expect(stickyStyle).toMatch(/position:\s*relative/)
+    expect(stickyStyle).toMatch(/top:\s*auto/)
+    expect(stickyStyle).toContain('translate(0px, 89px)')
+    expect(doc.querySelector('#sticky-th')?.getAttribute('style')).toBe('position:sticky;top:0')
+  })
+
+  it('leaves unscrolled containers untouched', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<div id="wrap" style="height:120px;overflow-y:auto"><table id="report-table"><tbody><tr><td>W1</td></tr></tbody></table></div>',
+      () => {}
+    )
+
+    expect(svgDoc.querySelector('#report-table')?.getAttribute('style') ?? '').not.toContain('translate(')
+    expect(doc.querySelector('#report-table')?.getAttribute('style')).toBeNull()
+  })
+
+  it('excludes root document scroll and preserves local-only resource restriction', async () => {
+    const remote = uniqueRemote()
+    const { svgDoc, fetchUrls } = await captureSerializedSvg(
+      `<div id="wrap" style="height:120px;overflow-y:auto"><div id="inner">W2</div></div><img src="${remote}">`,
+      (iframeDoc) => {
+        iframeDoc.documentElement.scrollTop = 120
+        iframeDoc.querySelector('#wrap')!.scrollTop = 89
+      },
+      { restrictToLocalResources: true }
+    )
+
+    expect(svgDoc.querySelector('body')?.getAttribute('style') ?? '').not.toContain('translate(0px, -120px)')
+    expect(svgDoc.querySelector('#inner')?.getAttribute('style') ?? '').toContain('translate(0px, -89px)')
+    expect(fetchUrls.filter((url) => url.includes('example.com'))).toEqual([])
+  })
+
+  it('skips position:fixed children and unwraps temporary direct-text wrapper after capture', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<div id="wrap" style="height:120px;overflow-y:auto"><div id="fixed-badge" style="position:fixed;top:0">F</div><div id="flow">row</div></div><pre id="log" style="height:60px;overflow:auto">line1\nline2</pre>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#wrap')!.scrollTop = 89
+        iframeDoc.querySelector('#log')!.scrollTop = 50
+      }
+    )
+
+    expect(svgDoc.querySelector('#fixed-badge')?.getAttribute('style') ?? '').not.toContain('translate(')
+    expect(svgDoc.querySelector('#flow')?.getAttribute('style') ?? '').toContain('translate(0px, -89px)')
+    expect(svgDoc.querySelector('#log div')?.getAttribute('style') ?? '').toContain('translate(0px, -50px)')
+    const liveLog = doc.querySelector('#log')!
+    expect(liveLog.children).toHaveLength(0)
+    expect(liveLog.textContent).toBe('line1\nline2')
+    expect(liveLog.scrollTop).toBe(50)
+  })
+})
