@@ -3090,6 +3090,45 @@
           "baseUrl": "https://api.commandcode.ai/provider/v1",
           "modelsApiUrls": {
             "default": "https://api.commandcode.ai/provider/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat",
+            "wire": {
+              "auto": {
+                "effortMap": {
+                  "auto": "medium"
+                },
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "effort": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "off": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "literal",
+                      "value": "off"
+                    }
+                  }
+                ]
+              }
+            }
           }
         },
         "openai-responses": {
@@ -3109,5 +3148,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "58f620cbc1caf47f"
+  "version": "7dc81364b9218131"
 }

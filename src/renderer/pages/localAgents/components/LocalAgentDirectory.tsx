@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Download,
+  Ellipsis,
   GripVertical,
   Loader2,
   MessageSquare,
@@ -23,8 +24,12 @@ import { gt, valid } from 'semver'
 
 import {
   Badge,
-  Checkbox,
-  ControlRow,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   ReorderableList,
   Button,
   ScrollArea,
@@ -65,6 +70,7 @@ import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversation
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
+import { isBaseLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
 import {
   getLocalAgentCliToolId,
   getLocalAgentProtocol,
@@ -126,6 +132,7 @@ const DEFAULT_AGENT_ORDER = new Map(
     'qwen',
     'cline',
     'kilo',
+    'mimocode',
     'omp',
     'minimax',
     'antigravity-acp',
@@ -272,10 +279,11 @@ export function LocalAgentDirectory({
   useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
     if (phase === 'ready') void refresh()
   })
-  const localAgents = [
+  const allAgents = [
     ...agents,
     ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
-  ].filter((a) => a.type === 'local')
+  ]
+  const localAgents = allAgents.filter((a) => isBaseLocalAgent(a))
   const getPriority = (entry: { id: string; agent?: AgentEntity; preset?: LocalAgentPreset }) =>
     !entry.agent?.deletedAt && entry.agent?.localRuntime?.enabled
       ? 2
@@ -304,7 +312,13 @@ export function LocalAgentDirectory({
   )
   const listedEntries = entries.filter(({ preset, agent }) => preset || !agent?.deletedAt)
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
-  const entry = entries.find((e) => e.id === selected || e.agent?.id === selected)
+  const selectedAgent = allAgents.find((a) => a.id === selected)
+  const baseOwner =
+    selectedAgent && !isBaseLocalAgent(selectedAgent)
+      ? resolveBaseLocalRuntimeAgent(localAgents, selectedAgent.localRuntime)
+      : undefined
+  const effectiveSelected = baseOwner?.localRuntime?.presetId ?? baseOwner?.id ?? selected
+  const entry = entries.find((e) => e.id === effectiveSelected || e.agent?.id === effectiveSelected)
   const sharedInstallEntry =
     entry?.preset && entry.preset.protocol !== 'cursor' && !entry.agent?.localRuntime?.executableOverride
       ? sharedInstallingAgents?.[entry.preset.id]
@@ -372,7 +386,7 @@ export function LocalAgentDirectory({
                 }
               }}
             />
-            <InputGroupAddon align="inline-end" className="gap-0 pr-1">
+            <InputGroupAddon align="inline-end" className="gap-0">
               {query && (
                 <InputGroupButton
                   size="icon-xs"
@@ -382,17 +396,37 @@ export function LocalAgentDirectory({
                   <X className="lucide-custom size-3 text-muted-foreground" />
                 </InputGroupButton>
               )}
-              <Tooltip content={t('local_agents.detect')}>
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label={t('local_agents.detect')}
-                  disabled={detecting}
-                  onClick={() => void refresh(true)}>
-                  <RefreshCw
-                    className={cn('lucide-custom size-3.5 text-muted-foreground', detecting && 'animate-spin')}
-                  />
-                </InputGroupButton>
-              </Tooltip>
+              <DropdownMenu modal={false}>
+                <Tooltip content={t('common.more')} asChild>
+                  <DropdownMenuTrigger asChild>
+                    <InputGroupButton size="icon-xs" className={workspaceToolClassName} aria-label={t('common.more')}>
+                      <Ellipsis className="size-4" />
+                    </InputGroupButton>
+                  </DropdownMenuTrigger>
+                </Tooltip>
+                <DropdownMenuContent align="end" sideOffset={8} className="min-w-40">
+                  <DropdownMenuItem
+                    className="gap-2.5"
+                    disabled={detecting}
+                    aria-busy={detecting}
+                    onSelect={() => void refresh(true)}>
+                    <RefreshCw className={cn(detecting && 'animate-spin')} />
+                    {t('local_agents.detect')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem
+                    checked={autoUpdate}
+                    aria-description={t('local_agents.auto_update_hint')}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(checked) => {
+                      void setAutoUpdate(checked).catch((error) => {
+                        toast.error(formatErrorMessage(error))
+                      })
+                    }}>
+                    {t('local_agents.auto_update')}
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </InputGroupAddon>
           </InputGroup>
         </div>
@@ -570,25 +604,7 @@ export function LocalAgentDirectory({
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t('common.no_results')}</p>
           )}
         </ScrollArea>
-        <div className="shrink-0 space-y-2 border-t-[0.5px] border-border px-2 py-2">
-          <Tooltip content={t('local_agents.auto_update_hint')} asChild>
-            <ControlRow
-              className="rounded-md px-1.5 py-1 text-xs leading-4 text-muted-foreground transition-colors select-none hover:text-foreground"
-              control={
-                <Checkbox
-                  size="sm"
-                  checked={autoUpdate}
-                  aria-description={t('local_agents.auto_update_hint')}
-                  onCheckedChange={(checked) => {
-                    void setAutoUpdate(checked === true).catch((error) => {
-                      toast.error(formatErrorMessage(error))
-                    })
-                  }}
-                />
-              }>
-              <span className="min-w-0 flex-1 truncate">{t('local_agents.auto_update')}</span>
-            </ControlRow>
-          </Tooltip>
+        <div className="shrink-0 border-t-[0.5px] border-border p-2">
           <Button
             variant="outline"
             size="sm"
@@ -712,7 +728,9 @@ export function LocalAgentDetails({
     !modelList && available && initial.enabled,
     agent
   )
-  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
+  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [], undefined, {
+    profileEnv: agent?.configuration?.env_vars
+  })
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath, {
     autoUpgrade: true
   })
@@ -1293,7 +1311,7 @@ export function LocalAgentDetails({
                           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(0, splitIndex)}
                           </span>
-                          <span className="shrink-0 max-w-full overflow-hidden text-ellipsis whitespace-pre">
+                          <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(splitIndex)}
                           </span>
                         </span>

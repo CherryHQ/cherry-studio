@@ -46,6 +46,7 @@ const {
   knowledgeBasesState,
   mcpStatusState,
   openSettingsTabMock,
+  openRouteMock,
   promptProcessorMock,
   settingsNavigateMock,
   skillCatalogPickerMock,
@@ -84,6 +85,7 @@ const {
   },
   mcpStatusState: { current: {} },
   openSettingsTabMock: vi.fn(),
+  openRouteMock: vi.fn(),
   promptProcessorMock: vi.fn(({ prompt }: { prompt: string }) => prompt),
   settingsNavigateMock: vi.fn(),
   skillCatalogPickerMock: vi.fn(),
@@ -303,6 +305,20 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequestMock }
 }))
 
+vi.mock('@renderer/hooks/agent/useLocalAgentModelCatalog', () => ({
+  useLocalAgentModelCatalog: () => ({ catalog: { models: [{ id: 'sonnet', name: 'Sonnet' }] }, loading: false })
+}))
+const localModelSelectionState = {
+  current: {
+    models: [{ id: 'sonnet', name: 'Sonnet', source: 'native' }],
+    value: undefined as string | undefined,
+    followCliLabel: 'Follow CLI' as string | undefined,
+    select: vi.fn().mockResolvedValue(undefined)
+  }
+}
+vi.mock('@renderer/hooks/agent/useLocalAgentModelSelection', () => ({
+  useLocalAgentModelSelection: () => localModelSelectionState.current
+}))
 vi.mock('@renderer/hooks/useSkills', () => ({
   useReconcileSkillsOnOpen: vi.fn(),
   useInstalledSkills: () => ({
@@ -328,7 +344,8 @@ vi.mock('@renderer/hooks/useModel', async (importOriginal) => {
 })
 
 vi.mock('@renderer/services/mainWindowNavigation', () => ({
-  openSettingsTab: openSettingsTabMock
+  openSettingsTab: openSettingsTabMock,
+  openRoute: openRouteMock
 }))
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -382,6 +399,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'common.undo': 'Undo',
           'error.no_response': 'No response',
           'library.action.enable': 'Enable',
+          'library.config.agent.field.bootstrap_disabled.label': 'Disable setup prompt',
           'library.config.agent.field.description.hint': 'Short agent summary.',
           'library.config.agent.field.description.label': 'Description',
           'library.config.agent.field.description.placeholder': 'Describe this agent',
@@ -546,7 +564,9 @@ vi.mock('react-i18next', async (importOriginal) => {
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'settings.title': 'Settings'
         })[key] ??
-        (key.startsWith('agent.memory.') || key.startsWith('library.config.dialogs.edit.')
+        (key.startsWith('agent.memory.') ||
+        key.startsWith('agent.preview_pane.edit.conflict.') ||
+        key.startsWith('library.config.dialogs.edit.')
           ? memoryI18n.t(key, typeof fallbackOrOptions === 'object' ? fallbackOrOptions : {})
           : undefined) ??
         (typeof fallbackOrOptions === 'string' ? fallbackOrOptions : undefined) ??
@@ -1388,6 +1408,29 @@ describe('edit dialogs', () => {
     )
   })
 
+  it('saves the setup opt-out switch and restores it from persisted agent configuration', async () => {
+    const user = userEvent.setup()
+    const props = { open: true, onOpenChange: vi.fn() }
+    const { unmount } = render(<AgentEditDialog {...props} resource={AGENT} />)
+    const toggle = screen.getByRole('switch', { name: 'Disable setup prompt' })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { configuration: { bootstrap_disabled: true } }
+      })
+    )
+    expect(toggle).toBeChecked()
+    unmount()
+    render(
+      <AgentEditDialog
+        {...props}
+        resource={{ ...AGENT, configuration: { ...AGENT.configuration, bootstrap_disabled: true } }}
+      />
+    )
+    expect(screen.getByRole('switch', { name: 'Disable setup prompt' })).toBeChecked()
+  })
+
   it('saves the Claude Code native prompt switch independently of the Agent prompt', async () => {
     vi.useFakeTimers()
     render(
@@ -1400,6 +1443,18 @@ describe('edit dialogs', () => {
     expect(updateAgentMock).toHaveBeenCalledWith({
       body: { configuration: { claude_code_native_prompt_enabled: false } }
     })
+  })
+
+  it('shows the inherited auto compact setting only for Claude agents', () => {
+    const props = { open: true, onOpenChange: vi.fn() }
+    const { rerender } = render(<AgentEditDialog {...props} resource={{ ...AGENT, type: 'claude-code' }} />)
+    expect(screen.getByRole('spinbutton', { name: 'library.config.agent.field.auto_compact_pct.label' })).toHaveValue(
+      ''
+    )
+    rerender(<AgentEditDialog {...props} resource={PI_AGENT} />)
+    expect(
+      screen.queryByRole('spinbutton', { name: 'library.config.agent.field.auto_compact_pct.label' })
+    ).not.toBeInTheDocument()
   })
 
   it.each([
@@ -1505,6 +1560,29 @@ describe('edit dialogs', () => {
     rerender(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
 
     expect(screen.queryByText(warning)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['assistant', true],
+    ['support', false],
+    [undefined, false]
+  ] as const)('says who can have the Agent run commands in its channels (role %s: %s)', async (role, shown) => {
+    const user = userEvent.setup()
+    const baseQuery = useQueryMock.getMockImplementation()!
+    const channels = [{ id: 'c1', agentId: AGENT.id, name: 'Team bot', type: 'telegram', config: {}, isActive: false }]
+    useQueryMock.mockImplementation((path: string, ...rest: unknown[]) =>
+      path === '/agent-channels'
+        ? { data: channels, isLoading: false, refetch: vi.fn(), mutate: vi.fn() }
+        : baseQuery(path, ...rest)
+    )
+    const agent = role ? { ...AGENT, configuration: { ...AGENT.configuration, builtin_role: role } } : AGENT
+    render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} />)
+
+    await openSubPage(user, 'Channels')
+    await user.click(screen.getByRole('button', { name: 'Edit Team bot' }))
+
+    expect(await screen.findByText('agent.channels.security.permissionMode')).toBeInTheDocument()
+    expect(screen.queryAllByText('agent.channels.security.assistantCommandsAnyone')).toHaveLength(shown ? 1 : 0)
   })
 
   it('does not turn externally refreshed agent fields into stale PATCH values', async () => {
@@ -2178,7 +2256,7 @@ describe('edit dialogs', () => {
       ...AGENT,
       knowledgeBaseIds: ['kb-1', 'kb-deleted'],
       mcps: ['mcp-1', 'browser'],
-      // Browser control is its own group, so disabling it does not change the tool count.
+      // Group switches like Browser control are counted alongside categorized built-in tools.
       disabledTools: ['Bash', 'mcp__browser']
     }
     render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} initialTab="advanced" />)
@@ -2189,7 +2267,7 @@ describe('edit dialogs', () => {
       return { on, total }
     }
     const withKnowledge = toolCount()
-    expect(withKnowledge.on).toBe(withKnowledge.total - 1)
+    expect(withKnowledge.on).toBe(withKnowledge.total - 2)
     expect(screen.getByRole('button', { name: '技能: Enabled 1 / 3' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Knowledge: Linked 1 / 2' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'MCP servers: Enabled 1 / 2' })).toBeInTheDocument()
@@ -2202,6 +2280,136 @@ describe('edit dialogs', () => {
     await user.click(screen.getByRole('switch', { name: 'Knowledge One' }))
     await back(user)
     expect(toolCount().total).toBeLessThan(withKnowledge.total)
+  })
+
+  it('hides session-MCP sub-pages for OpenClaw local profiles and hides env vars for Cursor local profiles', () => {
+    const openClawAgent = {
+      ...AGENT,
+      type: 'local' as const,
+      model: null,
+      configuration: { local_profile: true },
+      localRuntime: {
+        providerId: 'prov-openclaw',
+        presetId: 'openclaw' as const,
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    const { rerender } = render(<AgentEditDialog open resource={openClawAgent} onOpenChange={vi.fn()} />)
+
+    expect(screen.queryByRole('button', { name: /^Built-in tools:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^技能:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Knowledge:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^MCP servers:/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Environment variables')).toBeInTheDocument()
+
+    const cursorAgent = {
+      ...openClawAgent,
+      localRuntime: {
+        providerId: 'prov-cursor',
+        presetId: 'cursor' as const,
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    const previousSelection = localModelSelectionState.current
+    localModelSelectionState.current = {
+      models: [{ id: 'auto', name: 'Auto', source: 'native' }],
+      value: undefined,
+      followCliLabel: undefined,
+      select: vi.fn().mockResolvedValue(undefined)
+    }
+    try {
+      rerender(<AgentEditDialog open resource={cursorAgent} onOpenChange={vi.fn()} />)
+
+      expect(screen.getByRole('button', { name: /^Built-in tools:/ })).toBeInTheDocument()
+      expect(screen.queryByLabelText('Environment variables')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Runtime settings' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
+      ).toBeInTheDocument()
+      const modelCombo = screen.getByRole('combobox', {
+        name: /Model|模型|library\.config\.agent\.field\.model\.label/
+      })
+      expect(modelCombo).toBeInTheDocument()
+      expect(modelCombo).toHaveTextContent('Auto')
+      expect(modelCombo).not.toHaveTextContent('Follow CLI')
+      expect(modelCombo).not.toHaveTextContent('local_agents.follow_cli')
+
+      // Disabling browser control must keep the selector visible so users can recover to inherit/readonly.
+      const disabledCodex = {
+        ...openClawAgent,
+        localRuntime: {
+          providerId: 'prov-codex',
+          presetId: 'codex' as const,
+          enabled: true,
+          browserControl: 'disabled' as const,
+          args: [],
+          env: {}
+        }
+      }
+      rerender(<AgentEditDialog open resource={disabledCodex} onOpenChange={vi.fn()} />)
+      expect(
+        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
+      ).toBeInTheDocument()
+
+      // Custom ACP profiles (no presetId, default disabled browser policy) still show the recovery selector.
+      const customAcpDefault = {
+        ...openClawAgent,
+        localRuntime: {
+          providerId: 'prov-custom-acp',
+          enabled: true,
+          executableOverride: '/usr/local/bin/my-acp',
+          args: [],
+          env: {}
+        }
+      }
+      rerender(<AgentEditDialog open resource={customAcpDefault} onOpenChange={vi.fn()} />)
+      expect(
+        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
+      ).toBeInTheDocument()
+
+      // OpenClaw lacks session MCP support so browser control stays hidden.
+      rerender(<AgentEditDialog open resource={openClawAgent} onOpenChange={vi.fn()} />)
+      expect(
+        screen.queryByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
+      ).not.toBeInTheDocument()
+    } finally {
+      localModelSelectionState.current = previousSelection
+    }
+  })
+
+  it('calls onCloseImmediate synchronously before navigating to Runtime settings', async () => {
+    const order: string[] = []
+    const onCloseImmediate = vi.fn(() => {
+      order.push('close')
+    })
+    openRouteMock.mockImplementationOnce(() => {
+      order.push('openRoute')
+    })
+    const onOpenChange = vi.fn()
+    const localAgent = {
+      ...AGENT,
+      type: 'local' as const,
+      model: null,
+      configuration: { local_profile: true },
+      localRuntime: {
+        providerId: 'prov-codex',
+        presetId: 'codex' as const,
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    render(
+      <AgentEditDialog open resource={localAgent} onOpenChange={onOpenChange} onCloseImmediate={onCloseImmediate} />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Runtime settings' }))
+    await waitFor(() => expect(openRouteMock).toHaveBeenCalledWith('/settings/local-agents', { id: localAgent.id }))
+    expect(order).toEqual(['close', 'openRoute'])
+    expect(onOpenChange).not.toHaveBeenCalled()
   })
 
   // Catches a request queued in this window, which a detached window's main-window composer never receives.
@@ -2962,6 +3170,40 @@ describe('Agent configuration memory', () => {
     expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
     writeClipboard.mockRestore()
   })
+
+  it.each(['save', 'refresh'] as const)(
+    'keeps an unsaved memory draft when %s detects a newer file',
+    async (source) => {
+      const user = userEvent.setup()
+      render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="memory" />)
+      await user.click(await screen.findByRole('button', { name: 'Durable knowledge' }))
+      const editor = await screen.findByRole('textbox', { name: 'Edit FACT.md' })
+      await user.type(editor, ' draft')
+      ipcRequestMock.mockImplementation(async (route: string) => {
+        if (route === 'agent.memory.write') throw new Error('AGENT_MEMORY_CONFLICT')
+        if (route === 'agent.memory.read')
+          return {
+            files: files.map((file) =>
+              file.key === 'fact' ? { ...file, version: 'v2', content: 'Agent update' } : file
+            )
+          }
+        return undefined
+      })
+      if (source === 'refresh') await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await user.click(await screen.findByRole('button', { name: 'Keep draft' }))
+      expect(editor).toHaveValue('Durable facts draft')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await user.click(await screen.findByRole('button', { name: 'Reload file' }))
+      await waitFor(() => expect(editor).toHaveValue('Agent update'))
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+      expect(ipcRequestMock).not.toHaveBeenCalledWith(
+        'agent.memory.write',
+        expect.objectContaining({ expectedVersion: 'v2' })
+      )
+    }
+  )
 
   // Catches a Refresh that read the file before a Save and resolves after it, putting the old revision back.
   it('keeps the saved revision when a refresh started before the save resolves after it', async () => {

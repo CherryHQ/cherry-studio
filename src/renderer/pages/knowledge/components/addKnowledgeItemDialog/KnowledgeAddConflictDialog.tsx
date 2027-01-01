@@ -13,6 +13,8 @@ import {
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import type { KnowledgeAddItemConflict, KnowledgeItemType } from '@shared/data/types/knowledge'
 
+import { formatKnowledgePathName } from '../../panels/dataSource/utils/models'
+
 type ConflictResolution = 'rename' | 'replace'
 
 const CONFLICT_TYPE_ICON: Record<Exclude<KnowledgeItemType, 'file'>, LucideIcon> = {
@@ -67,7 +69,11 @@ const KnowledgeAddConflictDialog = ({
                 ) : (
                   <FileIcon path={conflict.title} className="size-4 shrink-0" />
                 )}
-                <span className="truncate">{conflict.title}</span>
+                <span className="truncate">
+                  {conflict.type === 'file' || conflict.type === 'directory'
+                    ? formatKnowledgePathName(conflict.title)
+                    : conflict.title}
+                </span>
               </li>
             )
           })}

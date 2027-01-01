@@ -46,14 +46,13 @@ import {
 } from '@modelcontextprotocol/core'
 import { ListSkillsResultSchema, SKILLS_GET_METHOD, SKILLS_LIST_METHOD } from '@modelcontextprotocol/core/ext/skills'
 
+import type { McpSkill, McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 import { validateStructuredContent } from '@main/ai/mcp/toolResult'
 import { validateMcpSkill } from '@main/ai/skills/mcpSkillContent'
-import type { McpSkill } from '@shared/types/mcpSkills'
 
 import {
   awaitEventRequest,
   EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
-  type EventDescriptor,
   EventListChangedParamsSchema,
   EVENTS_EXTENSION_ID,
   EventsClientExtension
@@ -131,6 +130,7 @@ export class ClientMcpConnection implements McpConnection {
   private readonly eventsExtension: EventsClientExtension
   private readonly interactionStorage = new AsyncLocalStorage<ActiveInteraction>()
   private readonly closeHooks: Array<() => Promise<void>> = [() => this.client.close()]
+  private readonly pending = new Map<string | number, { active: ActiveInteraction; cleanup: () => void }>()
   private readonly activeRequests = new Map<ActiveInteraction, AbortController>()
   private closePromise: Promise<void> | undefined
   private healthCatalogMethod: HealthCatalogMethod | undefined
@@ -246,7 +246,7 @@ export class ClientMcpConnection implements McpConnection {
     await this.client.connect(transport, options)
     const subscriptions = this.recoverCatalogSubscription()
     this.addCloseHook(() => subscriptions)
-    const pending = new Map<string | number, { active: ActiveInteraction; cleanup: () => void }>()
+    const pending = this.pending
     const send = transport.send.bind(transport)
     const onmessage = transport.onmessage
     transport.send = async (message, sendOptions) => {
@@ -281,7 +281,8 @@ export class ClientMcpConnection implements McpConnection {
           const active = this.activeRequests.keys().next().value!
           return this.interactionStorage.run(active, () => onmessage?.(message, extra))
         }
-        return onmessage?.(message, extra)
+        // An in-memory notification may start a catalog refresh while its originating request is ending.
+        return this.interactionStorage.exit(() => onmessage?.(message, extra))
       }
       request.cleanup()
       // Stdio delivers responses from its connect-time listener, outside the caller's async context.
@@ -444,6 +445,10 @@ export class ClientMcpConnection implements McpConnection {
     this.closeHooks.push(hook)
   }
 
+  public getPendingRequest(id: string | number) {
+    return this.pending.get(id)?.active
+  }
+
   public getInteractionContext(): McpInteractionContext | undefined {
     return this.interactionStorage.getStore()?.context
   }
@@ -483,7 +488,9 @@ export class ClientMcpConnection implements McpConnection {
         ...(typeof params._meta === 'object' && params._meta !== null ? params._meta : {}),
         [LOG_LEVEL_META_KEY]: 'info',
         [CLIENT_CAPABILITIES_META_KEY]: {
-          ...(context?.requestElicitation ? { elicitation: { form: {}, url: {} } } : {}),
+          ...(context?.requestElicitation
+            ? { elicitation: context.elicitationCapabilities ?? { form: {}, url: {} } }
+            : {}),
           ...(context?.model && context.sample ? { sampling: {} } : {}),
           ...(context?.roots && context.requestRoots ? { roots: {} } : {}),
           extensions: {
@@ -495,7 +502,7 @@ export class ClientMcpConnection implements McpConnection {
     }
   }
 
-  public async listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]> {
+  public async listEvents(options?: McpRequestOptions): Promise<McpEventDescriptor[]> {
     if (!this.supportsEvents) return []
     return this.withRequestContext(options, async (signal) => {
       signal.throwIfAborted()

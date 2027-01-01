@@ -1,15 +1,20 @@
 import { stat } from 'node:fs/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 
-import { application } from '@application'
 import { loggerService } from '@logger'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
-import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
+import { isScheduledRunReportPart } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
+import { createLocalError } from '@shared/utils/localError'
 
-import { appendAgentAttachmentPaths, withAgentContext, wrapAgentSessionDeliveryContent } from './agentUserContent'
+import {
+  appendAgentAttachmentPaths,
+  localFilePath,
+  withAgentContext,
+  wrapAgentSessionDeliveryContent
+} from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
 
 const logger = loggerService.withContext('ai:localContent')
@@ -48,7 +53,7 @@ export async function buildLocalPromptContent(
   const mediaBlocks: Array<Exclude<LocalPromptBlock, { type: 'text' }>> = []
   const attachments: Array<{ filename?: string; path: string }> = []
 
-  for (const part of message.data.parts ?? []) {
+  for (const [index, part] of (message.data.parts ?? []).entries()) {
     if (part.type === 'data-knowledge-scope') continue
     if (part.type === 'text') {
       textParts.push(part.text)
@@ -62,10 +67,12 @@ export async function buildLocalPromptContent(
       throw new Error(`Unsupported local agent input: ${part.type}`)
     }
 
+    // withAgentContext prepends history. A missing old file must not block the new turn.
+    const historical = index < (input.context?.length ?? 0)
     const rawPath = localFilePath(part)
     const readablePath = rawPath ? await verifyLocalFile(rawPath) : undefined
     const unavailable = () =>
-      new Error(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
+      createLocalError(t('agent.session.attachment.unavailable', { name: part.filename ?? part.mediaType }))
     const kind = part.mediaType.startsWith('image/')
       ? 'image'
       : part.mediaType.startsWith('audio/')
@@ -91,29 +98,20 @@ export async function buildLocalPromptContent(
           }
           continue
         }
-        // Un-inlinable local media (e.g. HEIC/TIFF/SVG) falls back to its local path when available.
-        if (readablePath) {
-          attachments.push({ filename: part.filename, path: readablePath })
-          continue
-        }
-        throw unavailable()
+      } else if (!rawPath && !historical) {
+        throw new Error(
+          kind === 'image'
+            ? t('agent.session.attachment.image_unsupported')
+            : t('agent.session.attachment.audio_unsupported')
+        )
       }
-
-      if (readablePath) {
-        attachments.push({ filename: part.filename, path: readablePath })
-        continue
-      }
-      if (rawPath) {
-        throw unavailable()
-      }
-      throw new Error(
-        kind === 'image'
-          ? t('agent.session.attachment.image_unsupported')
-          : t('agent.session.attachment.audio_unsupported')
-      )
     }
 
     if (!readablePath) {
+      if (historical) {
+        textParts.push(`Unavailable historical attachment: ${JSON.stringify(part.filename || part.mediaType)}`)
+        continue
+      }
       throw unavailable()
     }
     attachments.push({ filename: part.filename, path: readablePath })
@@ -158,20 +156,4 @@ export async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType
     })
     await new Promise((resolve) => setTimeout(resolve, delayMs))
   }
-}
-
-export function localFilePath(part: FileUIPart): string | undefined {
-  const meta = readCherryMeta(part)
-  if (meta?.remoteAttachment && part.url.startsWith('file://')) {
-    return fileURLToPath(part.url)
-  }
-  if (meta?.fileEntryId) {
-    try {
-      const physicalPath = application.get('FileManager').getPhysicalPath(meta.fileEntryId)
-      return typeof physicalPath === 'string' && physicalPath.length > 0 ? physicalPath : undefined
-    } catch {
-      return undefined
-    }
-  }
-  return part.url.startsWith('file://') ? fileURLToPath(part.url) : undefined
 }

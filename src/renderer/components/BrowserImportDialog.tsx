@@ -174,13 +174,13 @@ function BrowserImportContent({
         </DialogDescription>
       </DialogHeader>
       {loading ? (
-        <p role="status" className="flex items-center gap-2 py-6 text-muted-foreground text-sm">
+        <p role="status" className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
           {t('common.loading')}
         </p>
       ) : result ? (
         <div role="status" className="space-y-4 py-2">
-          <p className="flex items-center gap-2 font-medium text-sm">
+          <p className="flex items-center gap-2 text-sm font-medium">
             {!incomplete && <Check aria-hidden="true" className="size-4" />}
             {t(incomplete ? 'settings.browser.importPartial' : 'settings.browser.importComplete')}
           </p>
@@ -192,7 +192,7 @@ function BrowserImportContent({
                 {(Object.keys(reasonKeys) as BrowserImportReason[]).map((reason) => {
                   const count = item.reasons?.[reason]
                   return count ? (
-                    <p key={reason} className="text-muted-foreground leading-relaxed">
+                    <p key={reason} className="leading-relaxed text-muted-foreground">
                       {t(reasonKeys[reason], { count })}
                     </p>
                   ) : null
@@ -203,7 +203,7 @@ function BrowserImportContent({
               </div>
             ))
           ) : (
-            <p className="text-muted-foreground text-sm">{t('settings.browser.importEmpty')}</p>
+            <p className="text-sm text-muted-foreground">{t('settings.browser.importEmpty')}</p>
           )}
         </div>
       ) : (
@@ -227,7 +227,7 @@ function BrowserImportContent({
                 </SelectContent>
               </Select>
               {profiles.length === 1 && source && (source.displayName || source.account) && (
-                <p className="break-words text-muted-foreground text-sm">{profileLabel(source)}</p>
+                <p className="text-sm break-words text-muted-foreground">{profileLabel(source)}</p>
               )}
               {profiles.length > 1 && (
                 <div className="space-y-2 pt-2">
@@ -261,12 +261,12 @@ function BrowserImportContent({
           {file ? (
             <div className="space-y-2 text-sm">
               <p className="font-medium">{t('settings.browser.file')}</p>
-              <p className="text-muted-foreground leading-relaxed">{t('settings.browser.fileHelp')}</p>
+              <p className="leading-relaxed text-muted-foreground">{t('settings.browser.fileHelp')}</p>
             </div>
           ) : (
             source && (
               <>
-                <p className="text-muted-foreground text-sm">
+                <p className="text-sm text-muted-foreground">
                   {t(history || siteData ? 'settings.browser.importIncludes' : 'settings.browser.importOptions', {
                     items: [history && t('settings.browser.history'), siteData && t('settings.browser.site_data')]
                       .filter(Boolean)
@@ -313,7 +313,7 @@ function BrowserImportContent({
             )
           )}
           {siteData && source?.cookies === 'requires_authorization' && (
-            <p className="text-muted-foreground text-sm leading-relaxed">{t('settings.browser.encrypted')}</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">{t('settings.browser.encrypted')}</p>
           )}
           {(!file || sources.length > 0) && (
             <Button
@@ -328,7 +328,7 @@ function BrowserImportContent({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-error text-sm">
+        <p role="alert" className="text-sm text-error">
           {t('settings.browser.error')}
           {!sourceId && (
             <Button variant="ghost" onClick={() => setScan((value) => value + 1)}>

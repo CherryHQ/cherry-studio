@@ -23,12 +23,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  type DiffLineAnnotation,
-  type DiffLineRange,
-  PluginDiffView,
-  usePluginTranslation
-} from '@cherrystudio/plugin-sdk/ui'
-import {
   Badge,
   Button,
   Checkbox,
@@ -43,8 +37,8 @@ import {
   Textarea,
   Tooltip
 } from '@cherrystudio/ui'
+import { PatchDiff, type DiffLineAnnotation, type DiffLineRange } from '@cherrystudio/ui/diff'
 
-import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
 import {
   buildCompactedDiffFileTree,
   collectDirectoryPaths,
@@ -56,11 +50,13 @@ import {
   isTestFilePath,
   type ParsedUnifiedFileDiff,
   parseUnifiedDiffFiles
-} from './diffFileTreeModel'
+} from '../diffFileTreeModel'
+import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
 import { EditButton, InlineMarkdownEditor } from './GitHubPrInlineEditors'
 import { GitHubPrReactionBar } from './GitHubPrReactions'
 import { MERGED_TEXT_CLASS } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
+import { useGitHubPage, usePluginTranslation } from './pageApi'
 import { type PendingReviewComment, reviewDraftStore, useReviewDraft } from './prReviewDraftStore'
 import { type DraftAnchor, countUnresolvedThreadsByFile, selectionToDraftAnchor } from './prReviewLogic'
 
@@ -132,6 +128,7 @@ export function GitHubPrCodeTab({
   readonly onCopyText: (text: string) => void
 }) {
   const { t } = usePluginTranslation()
+  const { dark } = useGitHubPage()
   const draft = useReviewDraft(prKey)
 
   // Toolbar controls state matching T3 Code
@@ -955,21 +952,11 @@ export function GitHubPrCodeTab({
                       </div>
 
                       {!collapsed && (
-                        <PluginDiffView<CodeTabAnnotation>
-                          source={{
-                            kind: 'patch',
-                            filePath: file.path,
-                            previousPath: file.prevPath,
-                            patch: file.patch
-                          }}
+                        <PatchDiff<CodeTabAnnotation>
+                          patch={file.patch}
+                          themeType={dark ? 'dark' : 'light'}
                           diffStyle={diffStyle}
                           overflow={wrapLines ? 'wrap' : 'scroll'}
-                          diffIndicators="bars"
-                          lineDiffType="word-alt"
-                          hunkSeparators="line-info"
-                          disableFileHeader
-                          enableLineSelection
-                          fontSize={12}
                           lineAnnotations={lineAnnotations}
                           renderAnnotation={(annotation) => renderCodeAnnotation(annotation.metadata)}
                           onGutterAction={canDraftInlineComment ? gutterHandlersByFile.get(file.path) : undefined}

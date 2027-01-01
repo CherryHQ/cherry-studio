@@ -20,6 +20,7 @@ import { KnowledgeBaseSelector } from '@renderer/components/KnowledgeBaseSelecto
 import CustomTag from '@renderer/components/tags/CustomTag'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
+import { useReadNoteForExport } from '@renderer/hooks/useNote'
 import { getMessageTitle } from '@renderer/services/ExportService'
 import {
   analyzeMessagesContent,
@@ -32,7 +33,6 @@ import { toast } from '@renderer/services/toast'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import type { NotesTreeNode } from '@renderer/types/note'
 import type { Topic } from '@renderer/types/topic'
-import { readTextFile } from '@renderer/utils/file'
 import type { ContentType, MessageContentStats, TopicContentStats } from '@renderer/utils/knowledge'
 import { analyzeMessageContent, CONTENT_TYPES, processMessageContent } from '@renderer/utils/knowledge'
 import {
@@ -150,6 +150,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
   const { bases } = useKnowledgeBases()
   const { submit: submitKnowledgeItems } = useAddKnowledgeItems(selectedBaseId || '')
   const { t } = useTranslation()
+  const readNote = useReadNoteForExport()
 
   const isTopicMode = source?.type === 'topic'
   const isMessagesMode = source?.type === 'messages'
@@ -338,7 +339,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
 
         let content = ''
         try {
-          content = await readTextFile(note.externalPath)
+          content = await readNote(note.externalPath)
         } catch (error) {
           logger.error('Failed to read note file:', error as Error)
           toast.error(t('chat.save.knowledge.error.note_read_failed'))
@@ -366,10 +367,10 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
         const result = isTopicMode
           ? await processTopicContent(source?.data, selectedTypes)
           : isMessagesMode
-            ? processMessagesContent(source.data.title, source.data.messages, selectedTypes)
-            : processMessageContent(source?.data, selectedTypes)
+            ? await processMessagesContent(source.data.title, source.data.messages, selectedTypes)
+            : await processMessageContent(source?.data, selectedTypes)
 
-        logger.debug('Processed content:', result)
+        logger.debug('Processed content', { contentLength: result.text.length, fileCount: result.files.length })
         if (result.text.trim() && selectedTypes.some((type) => type !== CONTENT_TYPES.FILE)) {
           items.push({
             type: 'note',

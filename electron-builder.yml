@@ -101,12 +101,13 @@ files:
   - "!node_modules/@huggingface/transformers/node_modules/onnxruntime-web/**" # same package, nested copy
   - "!node_modules/onnxruntime-node/bin/**" # native binary is downloaded on first use (Toolchain/onnxruntime), never bundled — see OnnxRuntimeBinaryService
   - "!node_modules/sherpa-onnx-{darwin,linux,win}-*/**" # binaries are downloaded on first use; only the JS wrapper ships
+  - "!**/node_modules/@webrtc-node/webrtc/src/**" # drop C++ sources and native build scripts; prebuilt addon ships in the platform package
   - "!**/*.{h,iobj,ipdb,tlog,recipe,vcxproj,vcxproj.filters,Makefile,*.Makefile}" # filter .node build files
   - "resources/**/*"
   - "!resources/terminal/shellIntegration/**"
   - "!resources/devtools/**" # dev-only extensions are loaded from source in development
 asarUnpack:
-  - "**/node_modules/@node-datachannel/*/**"
+  - "**/node_modules/@webrtc-node/webrtc-*/**"
   - resources/**
   - "!resources/devtools/**"
   - "**/*.{metal,exp,lib}"
@@ -122,6 +123,7 @@ asarUnpack:
   - "node_modules/@koromix/koffi-*/**"
   - "node_modules/yaml/**"
   - "node_modules/@silvia-odwyer/photon-node/**" # pi SDK WASM dep: photon_rs.js does fs.readFileSync(__dirname/photon_rs_bg.wasm)
+  - "node_modules/@earendil-works/pi-images/**" # pi-durable WASM dep: installedPiImages resolves pi-images.wasm by package path
   - "node_modules/@aiany/sqlite-vec-*/**" # sqlite-vec extension (.dylib/.so/.dll) is dlopen'd at runtime — must live on disk
   - "node_modules/@node-rs/xxhash-*/**" # native N-API binary must be unpacked for runtime loading
   - "node_modules/@firecrawl/anydoc-*/**" # native N-API binary must be unpacked for runtime loading

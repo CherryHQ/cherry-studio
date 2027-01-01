@@ -1,11 +1,19 @@
 import type { GhosttyCell, GhosttyRow, TerminalCellStyle, TerminalWireRow } from '@shared/types/terminal'
 
-export function encodeTerminalRows(rows: readonly GhosttyRow[]) {
+const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
+/** The JSON bytes that `items` add to an array of `length` items: no brackets, but a comma after earlier items. */
+const appendedBytes = (items: readonly unknown[], length: number) =>
+  items.length ? jsonBytes(items) - 2 + Number(length > 0) : 0
+
+/** Encodes rows from the first one until the next row would push the JSON past `maxBytes`. */
+export function encodeTerminalRows(rows: readonly GhosttyRow[], maxBytes = Infinity) {
   const styles: TerminalCellStyle[] = []
   const ids = new Map<string, number>()
-  const rowData: TerminalWireRow[] = rows.map((row) => ({
-    ...row,
-    cells: row.cells.map((cell) => {
+  const rowData: TerminalWireRow[] = []
+  let bytes = jsonBytes({ styles, rowData })
+  for (const row of rows) {
+    const knownStyles = styles.length
+    const cells = row.cells.map((cell) => {
       const flags =
         Number(cell.bold) |
         (Number(cell.italic) << 1) |
@@ -34,7 +42,15 @@ export function encodeTerminalRows(rows: readonly GhosttyRow[]) {
       }
       return [index, cell.text, cell.wide] as const
     })
-  }))
+    const encoded = { ...row, cells }
+    // Styles are numbered in order of first use, so a new row never changes the size of earlier ones.
+    bytes += appendedBytes([encoded], rowData.length) + appendedBytes(styles.slice(knownStyles), knownStyles)
+    if (bytes > maxBytes) {
+      styles.length = knownStyles
+      break
+    }
+    rowData.push(encoded)
+  }
   return { styles, rowData }
 }
 

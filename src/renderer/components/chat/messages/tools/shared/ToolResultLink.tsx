@@ -35,7 +35,7 @@ export function ToolResultLink({ url, isImage, name }: ToolResultLinkData) {
     <Button
       variant="link"
       asChild
-      className="my-1 h-auto max-w-full justify-start whitespace-normal p-0 text-left break-all">
+      className="my-1 h-auto max-w-full justify-start p-0 text-left break-all whitespace-normal">
       <a
         href={url}
         target="_blank"
@@ -43,9 +43,13 @@ export function ToolResultLink({ url, isImage, name }: ToolResultLinkData) {
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          void (actions?.openExternalUrl
-            ? actions.openExternalUrl(url)
-            : ipcApi.request('system.shell.open_external_website', url))
+          if (!actions?.openExternalUrl) {
+            void ipcApi.request('system.shell.open_external_website', url)
+          } else if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+            void actions.openExternalUrl(url)
+          } else {
+            void actions.openExternalUrl(url, { preserveDefaultRouting: true })
+          }
         }}>
         {name ?? url}
       </a>

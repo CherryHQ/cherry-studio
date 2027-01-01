@@ -209,6 +209,34 @@ describe('routeCherryCloudAutoTurn', () => {
     expect(route.fallbackModelIds).toEqual([])
   })
 
+  it('keeps tool screenshots on vision models across saved, inline and SDK history', async () => {
+    mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
+    const data = 'iVBORw0KGgo'.repeat(256)
+    const saved = { type: 'image_ref', fileEntryId: 'shot', mimeType: 'image/png', bytes: 2112 }
+    const inline = { type: 'image', mimeType: 'image/png', data }
+    const tool = { type: 'tool-screenshot', toolCallId: 'shot', state: 'output-available', input: {} }
+    const output = { type: 'content', value: [{ type: 'image-data', mediaType: 'image/png', data }] }
+
+    for (const message of [
+      { role: 'assistant', parts: [{ ...tool, output: { content: [saved] } }] },
+      { role: 'assistant', parts: [{ ...tool, output: { content: [inline] } }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'shot', toolName: 'screenshot', output }] }
+    ]) {
+      const content = measureTurnMessages([message], 'What does the screenshot show?', undefined)
+      const route = await routeCherryCloudAutoTurn(turn({ content, usesTools: true }))
+      expect(route.uniqueModelId).toBe(id('vision'))
+      expect(route.fallbackModelIds).toEqual([])
+      expect(content.inputTokens).toBeLessThan(200)
+    }
+  })
+
+  it('keeps image-shaped metadata out of the vision requirement', () => {
+    const image = { type: 'image', data: 'AQID', mimeType: 'image/png' }
+    const output = { content: [{ type: 'text', text: 'ok' }], structuredContent: { image } }
+    const parts = [{ type: 'dynamic-tool', state: 'output-available', input: image, output }]
+    expect(measureTurnMessages([{ role: 'assistant', parts }], undefined, undefined).sendsImages).toBe(false)
+  })
+
   it('refuses the turn and forgets every choice when the policy turns Auto off', async () => {
     mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
     const route = await routeCherryCloudAutoTurn(turn())
@@ -219,6 +247,26 @@ describe('routeCherryCloudAutoTurn', () => {
 
     mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
     expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('text-only'))
+  })
+
+  it('routes the same inline image to a larger vision model when CSV text exceeds the small window', async () => {
+    const capabilities = ['image-recognition']
+    const candidates = [
+      candidate('small', { contextWindow: 1024, maxOutputTokens: 512, capabilities }),
+      candidate('large', { capabilities })
+    ]
+    mocks.syncEntitledModelsIfStale.mockResolvedValue(
+      sync(policy({ profiles: { chat: { candidates, fallbackModelIds: [] } } }), ['small', 'large'])
+    )
+
+    const image = { type: 'image_url', image_url: { url: 'DaTa:IMAGE/PNG;BASE64,' + 'a'.repeat(12000) } }
+    const route = (text: string) => {
+      const content = measureTurnBody({ messages: [{ role: 'user', content: [{ type: 'text', text }, image] }] })
+      return routeCherryCloudAutoTurn(turn({ agent: true, content, maxOutputTokens: 512 }))
+    }
+
+    expect((await route('Describe this image.')).uniqueModelId).toBe(id('small'))
+    expect((await route('Data: name,score\n' + 'Alice,42\n'.repeat(1000))).uniqueModelId).toBe(id('large'))
   })
 
   it('counts the system prompt toward the context a model must hold', async () => {

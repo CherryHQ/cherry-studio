@@ -1,6 +1,32 @@
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { describe, expect, it } from 'vitest'
 
-import { buildEntityReferencePromptText } from '../entityReferenceContext'
+import { buildEntityReferencePromptText, fetchEntityReferencePromptText } from '../entityReferenceContext'
+
+it('quotes only the selected question and answer after edits and retries', async () => {
+  const message = (role: string, text: string) => ({ id: text, role, data: { parts: [{ type: 'text', text }] } })
+  mockDataApiService.get.mockImplementationOnce(async (_, options) => {
+    const includeSiblings = options?.query?.includeSiblings ?? true
+    return {
+      items: [
+        {
+          message: message('user', 'Friday'),
+          siblingsGroup: includeSiblings ? [message('user', 'Monday')] : undefined
+        },
+        {
+          message: message('assistant', '3 PM'),
+          siblingsGroup: includeSiblings ? [message('assistant', '9 AM')] : undefined
+        }
+      ]
+    }
+  })
+
+  const prompt = await fetchEntityReferencePromptText({ entityType: 'topic', id: 'launch', name: 'Launch' })
+
+  expect(prompt).toContain('[user]\nFriday\n\n[assistant]\n3 PM')
+  expect(prompt).not.toContain('Monday')
+  expect(prompt).not.toContain('9 AM')
+})
 
 describe('buildEntityReferencePromptText', () => {
   it('drops non user/assistant roles and empty texts', () => {

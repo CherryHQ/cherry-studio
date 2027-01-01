@@ -250,6 +250,7 @@ describe('withReasoningParamFallback', () => {
     { message: 'The ‘top_p’ parameter is not supported.' },
     { message: 'The top_p argument is not supported.' },
     { message: 'The reasoning_effort_extra argument is invalid.' },
+    { code: 'invalid_reasoning_effort', param: 'model', message: 'Invalid model' },
     { param: 'top_p', message: curlySingleMessage },
     { param: 'top_p', message: argumentMessage },
     { message: 'Unsupported parameter for this endpoint.' },
@@ -283,6 +284,31 @@ describe('withReasoningParamFallback', () => {
 
     expect(result).toBe(rejection)
     expect(baseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a Copilot invalid_reasoning_effort rejection even without a parameter path', async () => {
+    const payload = {
+      model: 'CD-PSR/GV_COM/deepseek-v4-pro',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+      temperature: 1
+    }
+    const error = {
+      code: 'invalid_reasoning_effort',
+      message: `reasoning_effort "max" was provided, but model ${payload.model} does not support reasoning effort.`
+    }
+    const ok = jsonResponse(200, {})
+    const baseFetch = vi.fn().mockResolvedValueOnce(jsonResponse(400, { error })).mockResolvedValueOnce(ok)
+    const wrapped = withReasoningParamFallback(baseFetch)
+
+    const result = await wrapped('https://api.githubcopilot.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, reasoning_effort: 'max' })
+    })
+
+    expect(result).toBe(ok)
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(baseFetch.mock.calls[1][1].body)).toEqual(payload)
   })
 
   it('retries on a structured envelope naming reasoning_effort as the rejected parameter', async () => {

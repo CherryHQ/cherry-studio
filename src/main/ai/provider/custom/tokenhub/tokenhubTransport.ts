@@ -3,6 +3,7 @@ import { Agent } from 'undici'
 
 import { t } from '@main/i18n'
 import { createPaintingGenerateError, PaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   DEFAULT_IMAGE_REQUEST_TIMEOUT_MS,
@@ -317,7 +318,8 @@ class TokenhubTransport implements ImageGenerationTransport {
           const message = await readErrorMessage(response, t('paintings.generate_failed'))
           throw createPaintingGenerateError('REMOTE_ERROR', { message })
         }
-        const errorText = (await response.text().catch(() => '')).slice(0, 500)
+        const rawErrorText = await response.text().catch(() => '')
+        const errorText = rawErrorText.slice(0, clampSurrogateBoundary(rawErrorText, 500))
         throw new TokenhubApiError(`TokenHub API error: ${response.status} - ${errorText}`, response.status)
       }
       return (await response.json()) as T

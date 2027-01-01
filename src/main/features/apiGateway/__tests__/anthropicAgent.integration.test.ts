@@ -40,6 +40,7 @@ import type { ProviderSettings } from '@shared/data/types/provider'
 import type { ApiGatewayService } from '../ApiGatewayService'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
+import { estimateAnthropicRequestTokens } from '../tokens/estimateAnthropicRequestTokens'
 import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
 
 const mocks = vi.hoisted(() => ({
@@ -238,6 +239,46 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       .run()
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it.each([false, true])(
+    'keeps Messages-first mixed rows on the forced generation and counting wire (stream=%s)',
+    async (stream) => {
+      dbh.db
+        .update(userModelTable)
+        .set({ endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+        .where(eq(userModelTable.id, 'wire::wire-model'))
+        .run()
+      const sent: Array<{ url: string; body: Record<string, unknown> }> = []
+      mocks.transport.mockImplementation(async (url, init) => {
+        sent.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+        return String(url).includes('count_tokens') ? Response.json({ input_tokens: 1234 }) : anthropicResponse(false)
+      })
+      const marker = { type: 'ephemeral' } as const
+      await request([{ role: 'user', content: [{ type: 'text', text: 'Hello', cache_control: marker }] }], stream)
+      expect(sent[0].url).toContain('https://anthropic.test/v1/messages')
+      expect(sent[0].body.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            content: expect.arrayContaining([
+              expect.objectContaining({ type: 'text', text: 'Hello', cache_control: marker })
+            ])
+          })
+        ])
+      )
+      expect(
+        await estimateAnthropicRequestTokens(
+          { model: 'wire:wire-model', messages: [{ role: 'user', content: 'Hello' }] } as never,
+          undefined,
+          true
+        )
+      ).toBe(1234)
+      expect(sent.at(-1)?.url).toContain('https://anthropic.test/v1/messages/count_tokens')
+      expect(modelService.getByKey('wire', 'wire-model').endpointTypes).toEqual([
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      ])
+    }
+  )
 
   function addModel(modelId: string, endpointType: (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE]) {
     dbh.db
@@ -1052,6 +1093,34 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(rows[0]).toMatchObject({ inputTokens: 10, outputTokens: 5 })
     expect(rows[0].cost).toBeCloseTo(0.00004, 8)
     expect(modelService.getByKey('wire', 'wire-model').pricing?.input?.perMillionTokens).toBe(200)
+  })
+
+  it('pairs missing tool IDs across assistant fragments on the upstream wire', async () => {
+    let body: { messages: MessageParam[] } = { messages: [] }
+    mocks.transport.mockImplementation(async (_url, init) => {
+      body = JSON.parse(String(init?.body))
+      return anthropicResponse(false)
+    })
+    // A broken provider can leave null IDs and names in an otherwise replayable transcript.
+    const missing = null as unknown as string
+    const reply = await request([
+      { role: 'user', content: 'Check both results' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: missing, name: missing, input: {} }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: missing, name: 'echo', input: { value: 2 } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: missing, content: 'first' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: missing, content: 'second' }] }
+    ])
+
+    const blocks = body.messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    const calls = blocks.filter((block) => block.type === 'tool_use')
+    expect(calls.map((call) => call.name)).toEqual(['unknown_tool', 'echo'])
+    expect(calls.map((call) => call.id)).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/)])
+    expect(calls[0].id).not.toBe(calls[1].id)
+    expect(blocks.filter((block) => block.type === 'tool_result')).toMatchObject([
+      { tool_use_id: calls[0].id, content: 'first' },
+      { tool_use_id: calls[1].id, content: 'second' }
+    ])
+    expect(reply.content).toMatchObject([{ type: 'text', text: 'Done' }])
   })
 
   it('does not duplicate a tool-call cache marker onto its unmarked result', async () => {

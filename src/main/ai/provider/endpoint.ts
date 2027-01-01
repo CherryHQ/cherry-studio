@@ -3,15 +3,19 @@
  * `docs/dev/references/ai/adapter-family.md` for design rationale.
  */
 
+import { resolveAihubmixChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { resolveEffectiveEndpointType, type ResolveEndpointIntent } from '@shared/utils/endpointResolution'
 import { getRawModelId } from '@shared/utils/model'
+import { isNewApiProvider } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type AppProviderId, appProviderIds } from '../types'
 import { getBaseUrl } from '../utils/provider'
-import { resolveGatewayRoute } from './gatewayRouting'
+
+export type { ResolveEndpointIntent }
 
 export interface ResolvedEndpoint {
   /** `undefined` when neither model nor provider declares an endpoint. */
@@ -37,45 +41,77 @@ export function resolveWireModelId(model: Model, endpointType: EndpointType | un
   return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? rawId.replace(/^models\//, '') : rawId
 }
 
-/**
- * Priority: `preferredEndpointType` → `model.endpointTypes[0]` → gateway per-model route →
- * `provider.defaultChatEndpoint` → `undefined`. The gateway step resolves the wire endpoint from the
- * model id for multi-backend gateways (AiHubMix, …) whose models carry no explicit `endpointTypes`
- * (see `gatewayRouting`). `getBaseUrl` applies its own fallback among `endpointConfigs`.
- *
- * `preferredEndpointType` serves callers that speak exactly one dialect — the Claude Agent SDK speaks
- * Anthropic Messages and nothing else, so it asks for that rather than the in-app-chat default
- * `endpointTypes[0]` expresses. It wins only when the model declares that endpoint AND the provider
- * configures a base URL for it; otherwise the normal order applies and the caller sees the declined
- * preference in the returned `endpointType`. The base-URL condition is not redundant: `getBaseUrl`
- * cascades across `endpointConfigs`, so an unconfigured preference would resolve to another
- * endpoint's host instead of failing.
- */
+/** Image transports whose URL a New API preset may leave blank. */
+const isImageEndpoint = (endpointType: EndpointType | undefined): boolean =>
+  endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION || endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+
+const isImageIntent = (intent: ResolveEndpointIntent): boolean => intent === 'image' || intent === 'image-edit'
+
+/** Blank New API image URLs inherit the model's primary host, not a saved chat default on another server. */
+function newApiImageHost(provider: Provider, model: Model, endpointType: EndpointType | undefined): string | undefined {
+  if (!endpointType || !isImageEndpoint(endpointType) || !isNewApiProvider(provider)) return undefined
+  if (provider.endpointConfigs?.[endpointType]?.baseUrl) return undefined
+  const primaryEndpoint = model.endpointTypes?.[0]
+  return primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.baseUrl : undefined
+}
+
 export function resolveEffectiveEndpoint(
   provider: Provider,
   model: Model,
-  preferredEndpointType?: EndpointType
+  preferredEndpointType?: EndpointType,
+  intent: ResolveEndpointIntent = 'chat'
 ): ResolvedEndpoint {
-  const gatewayRoute = resolveGatewayRoute(provider, model)
-  const preferred =
-    preferredEndpointType &&
-    model.endpointTypes?.includes(preferredEndpointType) &&
-    provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
-      ? preferredEndpointType
-      : undefined
-  const endpointType =
-    preferred ?? model.endpointTypes?.[0] ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
-  const providerOptionsKey =
+  const { endpointType, gatewayRoute } = resolveEffectiveEndpointType(provider, model, preferredEndpointType, intent)
+  let providerOptionsKey =
     gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
-  return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
+  // An older AiHubMix row may only have a chat URL. Its adapter still sends GPT
+  // models through the Responses SDK, which reads options from the OpenAI namespace.
+  if (
+    !providerOptionsKey &&
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    provider.endpointConfigs?.[endpointType]?.adapterFamily === 'aihubmix'
+  ) {
+    const route = resolveAihubmixChatRoute(model.apiModelId ?? model.id)
+    if (route.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) providerOptionsKey = route.providerOptionsKey
+  }
+  // Blank New API image URLs inherit the model's primary host, not a saved
+  // chat default on another server. Keep single-host relay presets working.
+  const imageHost = isImageIntent(intent) ? newApiImageHost(provider, model, endpointType) : undefined
+  return { endpointType, baseUrl: imageHost || getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
-export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {
-  const endpointType = ENDPOINT_TYPE.OPENAI_EMBEDDINGS
-  if (model.endpointTypes?.includes(endpointType)) {
-    return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
+/** The operation an explicit endpoint type stands for, so fallback resolution keeps it. */
+const intentForEndpointType = (endpointType: EndpointType | undefined): ResolveEndpointIntent => {
+  switch (endpointType) {
+    case ENDPOINT_TYPE.OPENAI_IMAGE_EDIT:
+      return 'image-edit'
+    case ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION:
+      return 'image'
+    case ENDPOINT_TYPE.OPENAI_EMBEDDINGS:
+      return 'embedding'
+    case ENDPOINT_TYPE.JINA_RERANK:
+      return 'rerank'
+    default:
+      return 'chat'
   }
-  return resolveEffectiveEndpoint(provider, model)
+}
+
+/** A declared modality uses its own URL or the provider default, even if a different endpoint comes first. */
+export function resolveModalityEndpoint(
+  provider: Provider,
+  model: Model,
+  endpointType?: EndpointType
+): ResolvedEndpoint {
+  if (endpointType && model.endpointTypes?.includes(endpointType)) {
+    return {
+      endpointType,
+      baseUrl: newApiImageHost(provider, model, endpointType) || getBaseUrl(provider, endpointType)
+    }
+  }
+  // The dedicated endpoint is not declared. Keep the modality so the fallback cannot promote a
+  // chat default to a vendor-native endpoint that does not serve this operation (a New API relay
+  // serves /v1/embeddings, not the Gemini /v1beta/embeddings route).
+  return resolveEffectiveEndpoint(provider, model, undefined, intentForEndpointType(endpointType))
 }
 
 /** Maps base id → variant id (`openai` + `openai-chat-completions` → `openai-chat`). No-op when no variant exists. */

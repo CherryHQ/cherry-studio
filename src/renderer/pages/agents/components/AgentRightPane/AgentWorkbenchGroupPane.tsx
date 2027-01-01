@@ -1,7 +1,6 @@
 import {
   FileDiff,
   FolderOpen,
-  GitBranch,
   Globe,
   LoaderCircle,
   MessageSquare,
@@ -10,23 +9,27 @@ import {
   Plus,
   Puzzle,
   TerminalSquare,
-  Waypoints
+  Waypoints,
+  Workflow
 } from 'lucide-react'
-import { Activity, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, type ReactNode, use, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface } from '@cherrystudio/ui'
 import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { SubagentAvatar } from '@renderer/components/Avatar/SubagentAvatar'
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
 import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
+import { PluginStatusIcon } from '@renderer/components/plugins/PluginIcon'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { cn } from '@renderer/utils/style'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
 
 import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import { TaskStatusIcon } from './AgentSessionDetailsSections'
@@ -56,6 +59,38 @@ function retainWhenHidden(tab: WorkbenchOpenTab): boolean {
   return tab.kind === 'file-browser' || (tab.kind === 'plugin' && tab.whenHidden === 'keep')
 }
 
+function usePluginTabSnapshots(
+  groupKeys: readonly string[],
+  tabMap: ReadonlyMap<string, WorkbenchOpenTab>
+): ReadonlyMap<string, SurfacePageTab> {
+  const [, bump] = useReducer((count: number) => count + 1, 0)
+  const snapshots = new Map<string, SurfacePageTab>()
+  for (const key of groupKeys) {
+    const tab = tabMap.get(key)
+    if (tab?.kind !== 'plugin' || !tab.tab) continue
+    const snapshot = tab.tab.getSnapshot()
+    if (snapshot) snapshots.set(tab.key, snapshot)
+  }
+  const latestRef = useRef(snapshots)
+  useLayoutEffect(() => {
+    latestRef.current = snapshots
+  })
+  useEffect(() => {
+    const unsubscribes: (() => void)[] = []
+    for (const key of groupKeys) {
+      const tab = tabMap.get(key)
+      if (tab?.kind !== 'plugin' || !tab.tab) continue
+      const store = tab.tab
+      unsubscribes.push(store.subscribe(bump))
+      if ((store.getSnapshot() ?? undefined) !== latestRef.current.get(tab.key)) bump()
+    }
+    return () => {
+      for (const off of unsubscribes) off()
+    }
+  }, [groupKeys, tabMap])
+  return snapshots
+}
+
 function AgentControlStatus({ avatar, label }: { avatar?: string; label: string }) {
   return (
     <span role="status" className="flex shrink-0 items-center gap-1 text-xs text-primary">
@@ -70,6 +105,7 @@ function getTabIconAndStatus(
   t: ReturnType<typeof useTranslation>['t'],
   terminal: ReturnType<typeof useTerminalResources>,
   pluginIcons: ReadonlyMap<string, React.ComponentType<{ readonly className?: string }>>,
+  pluginTabs: ReadonlyMap<string, SurfacePageTab>,
   agentAvatar?: string
 ): Pick<RightPaneTab, 'title' | 'path' | 'icon' | 'status' | 'dirty'> {
   switch (tab.kind) {
@@ -153,10 +189,34 @@ function getTabIconAndStatus(
             stopped: t('message.tools.cancelled')
           }[tab.status]
         : undefined
+      let icon: ReactNode
+      switch (tab.flowKind) {
+        case 'shell':
+          icon = <TerminalSquare className="size-3.5 shrink-0" aria-hidden />
+          break
+        case 'workflow':
+          icon = <Workflow className="size-3.5 shrink-0" aria-hidden />
+          break
+        case 'subagent':
+          icon = (
+            <SubagentAvatar
+              toolCallId={tab.toolCallId}
+              title={tab.label}
+              agentId={tab.agentId}
+              role={tab.role}
+              size={16}
+            />
+          )
+          break
+        default: {
+          const exhaustive: never = tab.flowKind
+          icon = exhaustive
+        }
+      }
       return {
         title: tab.label,
         path: tab.label,
-        icon: <GitBranch className="size-3.5 shrink-0" aria-hidden />,
+        icon,
         status: tab.status ? (
           <span
             role="status"
@@ -169,10 +229,16 @@ function getTabIconAndStatus(
     }
     case 'plugin': {
       const PluginIcon = pluginIcons.get(tab.id) ?? Puzzle
+      const pluginTab = pluginTabs.get(tab.key)
+      const title = pluginTab?.label ?? tab.label
       return {
-        title: tab.label,
-        path: tab.label,
-        icon: <WorkbenchToolIcon icon={PluginIcon} pluginId={tab.pluginId} className="size-3.5 shrink-0" />
+        title,
+        path: title,
+        icon: pluginTab?.icon ? (
+          <PluginStatusIcon icon={pluginTab.icon} className="size-3.5" />
+        ) : (
+          <WorkbenchToolIcon icon={PluginIcon} pluginId={tab.pluginId} className="size-3.5 shrink-0" />
+        )
       }
     }
   }
@@ -232,6 +298,7 @@ function WorkbenchGroupPaneInner({
   const activeKey = dockState.activeKeyByGroup[group]
   const activeTab = activeKey && !isNewTabKey(activeKey) ? (tabMap.get(activeKey) ?? null) : null
   const activeCanMaximize = workbench.canTabMaximize(activeKey)
+  const pluginTabs = usePluginTabSnapshots(groupKeys, tabMap)
 
   const pluginIcons = useMemo(() => {
     const map = new Map<string, React.ComponentType<{ readonly className?: string }>>()
@@ -257,11 +324,11 @@ function WorkbenchGroupPaneInner({
       if (!tab) continue
       items.push({
         key: tab.key,
-        ...getTabIconAndStatus(tab, t, terminal, pluginIcons, agentAvatar)
+        ...getTabIconAndStatus(tab, t, terminal, pluginIcons, pluginTabs, agentAvatar)
       })
     }
     return items
-  }, [agentAvatar, groupKeys, pluginIcons, t, tabMap, terminal])
+  }, [agentAvatar, groupKeys, pluginIcons, pluginTabs, t, tabMap, terminal])
 
   const getBrowserMenuItems = useSessionBrowserTabMenu({
     runtime: browserRuntime,
@@ -408,6 +475,7 @@ function WorkbenchGroupPaneInner({
                         side="bottom"
                         sideOffset={8}
                         data-testid="workbench-terminal-dock-hint"
+                        data-onboarding-guide="terminal-dock"
                         className="w-72 p-3"
                         onOpenAutoFocus={(event) => event.preventDefault()}
                         onCloseAutoFocus={(event) => event.preventDefault()}

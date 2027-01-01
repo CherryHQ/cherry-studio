@@ -1,3 +1,4 @@
+import '@renderer/components/layout/ShellNavigation.css'
 import { Activity, type CSSProperties, useCallback, useEffect, useRef } from 'react'
 
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
@@ -16,6 +17,7 @@ import { ipcApi } from '@renderer/ipc'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isLinux, isWin } from '@renderer/utils/platform'
 import { getDefaultRouteTitle, isPageTitledRoute } from '@renderer/utils/routeTitle'
+import { cn } from '@renderer/utils/style'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 import type { SubWindowInitData } from '@shared/types/subWindow'
 
@@ -40,8 +42,9 @@ export const SubWindowAppShell = () => {
   const url = activeTab?.url
   const path = parseAppRouteUrl(url ?? '')?.pathname.replace(/\/$/, '')
   const homeTabId = minimal && path === '/app/agents' ? activeTabId : undefined
+  const isMinimalSettings = minimal && isSettingsPath(url)
   const settingsParent = useMinimalSettingsParent(minimal ? url : undefined)
-  const showSettingsBack = minimal && isSettingsPath(url) && path !== '/settings'
+  const showSettingsBack = isMinimalSettings && path !== '/settings'
   const initialized = useRef(false)
   const init = useWindowInitData<SubWindowInitData>()
   const isFullscreen = useNativeFullscreen()
@@ -91,7 +94,10 @@ export const SubWindowAppShell = () => {
     <WindowFrameProvider value={WINDOW_FRAME}>
       <div
         data-ui="app.detached-window"
-        className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground"
+        className={cn(
+          'relative flex h-screen w-screen flex-col overflow-hidden text-foreground',
+          homeTabId ? 'bg-sidebar' : isMinimalSettings ? 'bg-(--shell-background-solid)' : 'bg-background'
+        )}
         style={
           {
             '--window-controls-width': !isFullscreen && (isWin || isLinux) ? WINDOW_CONTROLS_OVERLAY_WIDTH : '0px'

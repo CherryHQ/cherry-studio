@@ -30,7 +30,7 @@ vi.mock('../internal/system/shell', () => ({
 const writer = vi.hoisted(() => vi.fn())
 vi.mock('../internal/system/clipboard', () => ({ writeFileToClipboard: writer }))
 
-import { copyFileToClipboard, getClipboardCopyStatus, safeOpen } from '../system'
+import { copyFileToClipboard, getClipboardCopyStatus, safeOpen, showInFolder } from '../system'
 
 describe('file system helpers', () => {
   beforeEach(() => {
@@ -173,6 +173,28 @@ describe('file system helpers', () => {
     await expect(safeOpen('/tmp/deleted/report.md' as AbsoluteFilePath)).rejects.toBe(error)
     expect(internalOpenMock).not.toHaveBeenCalled()
     expect(mockMainLoggerService.info).not.toHaveBeenCalled()
+  })
+
+  it('showInFolder verifies availability without blocking unsafe extensions', async () => {
+    const path = '/tmp/payload.cmd' as AbsoluteFilePath
+    await showInFolder(path)
+
+    expect(assertSafePathForDefaultOpenMock).not.toHaveBeenCalled()
+    expect(assertOpenableTargetMock).toHaveBeenCalledExactlyOnceWith(path)
+    expect(internalShowInFolderMock).toHaveBeenCalledExactlyOnceWith(path)
+    expect(assertOpenableTargetMock.mock.invocationCallOrder[0]).toBeLessThan(
+      internalShowInFolderMock.mock.invocationCallOrder[0]
+    )
+  })
+
+  it.each(['missing', 'inaccessible'])('showInFolder refuses a %s target without calling shell', async (reason) => {
+    const { IpcError } = await import('@shared/ipc/errors/IpcError')
+    const path = '/tmp/deleted/report.md' as AbsoluteFilePath
+    const error = new IpcError('FILE_OPEN_TARGET_UNAVAILABLE', 'unavailable', { path, reason })
+    assertOpenableTargetMock.mockRejectedValueOnce(error)
+
+    await expect(showInFolder(path)).rejects.toBe(error)
+    expect(internalShowInFolderMock).not.toHaveBeenCalled()
   })
 })
 

@@ -6,7 +6,7 @@ import type { DbType, ISeeder } from '@data/db/types'
 export class PhoneRemoteShortcutRemovalSeeder implements ISeeder {
   readonly name = 'phone-remote-shortcut-removal'
   readonly version = '1'
-  readonly description = 'Remove the phone remote shortcut that v2.2.10 appended to the sidebar, once'
+  readonly description = 'Remove the phone_remote shortcut that v2.2.10 appended to the sidebar, once'
 
   run(db: DbType): void {
     const scope = and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, 'ui.sidebar_shortcut'))

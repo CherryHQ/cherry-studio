@@ -64,7 +64,7 @@ export function ModelCustomParameters({
     <fieldset disabled={saving} className="min-w-0 space-y-2">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-medium text-sm">{t('library.config.basic.custom_params')}</p>
+          <p className="text-sm font-medium">{t('library.config.basic.custom_params')}</p>
           <ProviderHelpText>{t('library.config.basic.field.custom_params.hint')}</ProviderHelpText>
         </div>
         <Button type="button" variant="secondary" size="sm" onClick={add} className="h-7 gap-1 px-2.5 text-xs">
@@ -218,7 +218,7 @@ function CustomParameterRow({
             placeholder='{"key": "value"}'
             hasError={jsonInvalid}
           />
-          {jsonInvalid ? <p className="mt-1 text-error text-xs">{t('library.config.basic.json_invalid')}</p> : null}
+          {jsonInvalid ? <p className="mt-1 text-xs text-error">{t('library.config.basic.json_invalid')}</p> : null}
         </div>
       ) : null}
     </div>

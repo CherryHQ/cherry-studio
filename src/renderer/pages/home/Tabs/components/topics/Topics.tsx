@@ -372,6 +372,7 @@ export function Topics({
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
   const deletingAssistantGroupIdRef = useRef<string | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
+  const editDialogTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
   const [pendingGroupTopicId, setPendingGroupTopicId] = useState<string | null>(null)
   const [renamingTopicGroup, setRenamingTopicGroup] = useState<CustomGroupMenuTarget | null>(null)
@@ -1048,7 +1049,8 @@ export function Topics({
         : 'idle'
   const dragReady = isFullyLoaded && !isLoadingAll && !isRefreshing
   const hasActiveCenterSurface = manageAssistantsActive || historyRecordsActive
-  const openAssistantEditor = useCallback((assistantId: string) => {
+  const openAssistantEditor = useCallback((assistantId: string, trigger: HTMLButtonElement | null = null) => {
+    editDialogTriggerRef.current = trigger
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
   }, [])
   const openTopicInNewTab = useCallback(
@@ -1496,7 +1498,7 @@ export function Topics({
         if (assistantIconType === 'none') return undefined
 
         return (
-          <span className="text-muted-foreground flex size-6 items-center justify-center rounded-full bg-background-subtle">
+          <span className="flex size-6 items-center justify-center rounded-full bg-background-subtle text-muted-foreground">
             <Unlink aria-hidden="true" />
           </span>
         )
@@ -2116,7 +2118,7 @@ export function Topics({
         </SessionHoverPreviewGroup>
 
         {historyLoading && visibleFilteredTopics.length > 0 && (
-          <div className="text-foreground-tertiary shrink-0 px-3 py-2 text-center text-[11px]">
+          <div className="shrink-0 px-3 py-2 text-center text-[11px] text-foreground-tertiary">
             {t('common.loading')}
           </div>
         )}
@@ -2127,7 +2129,11 @@ export function Topics({
           <ResourceEditDialogHost
             target={editDialogTarget}
             onOpenChange={(open) => {
-              if (!open) setEditDialogTarget(null)
+              if (open) return
+              setEditDialogTarget(null)
+              const trigger = editDialogTriggerRef.current
+              editDialogTriggerRef.current = null
+              if (trigger?.isConnected) trigger.focus()
             }}
           />
         </Suspense>

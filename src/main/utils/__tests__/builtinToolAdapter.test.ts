@@ -34,4 +34,68 @@ describe('builtinToolAdapter', () => {
     expect(projectBuiltinToolCall('custom_tool', {})).toBeUndefined()
     expect(projectPiCanonicalToolCall('custom_tool', {})).toMatchObject({ kind: 'generic', category: 'other' })
   })
+
+  it('projects cherry_studio gateway-wrapped built-in tools to canonical UI cards', () => {
+    expect(projectBuiltinToolCall('mcp__cherry_studio__knowledge__kb_search', { query: 'roadmap' })).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:kb_search'
+    })
+    expect(projectBuiltinToolCall('mcp__cherry_studio_ab12__automation__js', { code: '1+1' })).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:automation_repl'
+    })
+    expect(projectBuiltinToolCall('mcp__cherry_studio__web_search__web_search', { query: 'cherry' })).toMatchObject({
+      kind: 'web_search'
+    })
+  })
+
+  it('uses resolveGatewayToolDisplayInfo to restore truncated external and built-in tool names', () => {
+    const resolver = (wireName: string) => {
+      if (wireName === 'ext_github__create_pu_a1b2c3') {
+        return {
+          serverName: 'GitHub',
+          toolName: 'create_pull_request',
+          displayName: 'GitHub: Create Pull Request'
+        }
+      }
+      if (wireName === 'knowledge__kb_se_deadbe') {
+        return {
+          serverName: 'knowledge',
+          toolName: 'kb_search',
+          displayName: 'Search KB'
+        }
+      }
+      return undefined
+    }
+
+    expect(
+      projectBuiltinToolCall('mcp__cherry_studio__ext_github__create_pu_a1b2c3', { title: 'PR' }, undefined, {
+        resolveGatewayToolDisplayInfo: resolver
+      })
+    ).toMatchObject({
+      kind: 'generic',
+      name: 'mcp__GitHub__create_pull_request',
+      title: 'GitHub: Create Pull Request'
+    })
+
+    expect(
+      projectBuiltinToolCall('mcp__cherry_studio_abcdef__knowledge__kb_se_deadbe', { query: 'x' }, undefined, {
+        resolveGatewayToolDisplayInfo: resolver
+      })
+    ).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:kb_search'
+    })
+  })
+
+  it('projects gateway tool_search and tool_invoke meta-tools as META custom cards', () => {
+    expect(projectBuiltinToolCall('mcp__cherry_studio__tool_search', { query: 'kb' })).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:meta'
+    })
+    expect(projectBuiltinToolCall('mcp__cherry_studio__tool_invoke', { name: 'ext_srv__x' })).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:meta'
+    })
+  })
 })

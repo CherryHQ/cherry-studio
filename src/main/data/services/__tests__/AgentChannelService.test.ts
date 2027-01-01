@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,10 +8,13 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelSessionTable, agentChannelTable, agentChannelTaskTable } from '@data/db/schemas/agentChannel'
 import { jobScheduleTable } from '@data/db/schemas/job'
+import { seeders } from '@data/db/seeding/seederRegistry'
+import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { ErrorCode } from '@shared/data/api/errors'
 import { UpdateAgentChannelSchema } from '@shared/data/api/schemas/agentChannels'
+import type { AgentConfiguration, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 const notifyDataApiDataChange = vi.hoisted(() => vi.fn())
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange }))
@@ -19,21 +24,26 @@ const DISCORD_CONFIG = { bot_token: 'test-token-123', allowed_channel_ids: [] }
 const SYSTEM_WORKSPACE = { type: 'system' as const }
 
 describe('AgentChannelService', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
   /** Insert a minimal agent row directly so agentId FK constraints are satisfied. */
-  async function insertAgent(id: string, type: 'claude-code' | 'pi-durable' = 'claude-code'): Promise<void> {
+  async function insertAgent(
+    id: string,
+    type: 'claude-code' | 'pi-durable' = 'claude-code',
+    configuration: AgentConfiguration = {}
+  ): Promise<void> {
     await dbh.db.insert(agentTable).values({
       id,
       type,
       name: `Agent ${id}`,
       instructions: 'test',
       model: null,
-      orderKey: 'a0'
+      orderKey: 'a0',
+      configuration
     })
   }
 
@@ -48,6 +58,37 @@ describe('AgentChannelService', () => {
     })
   }
 
+  it('stores channel credentials by owner and rejects references borrowed from another channel', () => {
+    const input = {
+      type: 'telegram' as const,
+      name: 'Bot',
+      workspace: SYSTEM_WORKSPACE,
+      isActive: false,
+      config: { bot_token: 'fixture-channel-token' }
+    }
+    const original = agentChannelService.createChannel(input)
+    const other = agentChannelService.createChannel({ ...input, config: { bot_token: '' } })
+    const row = application.get('DbService').getDb().select().from(agentChannelTable).get()
+    const ref = (row?.config as Record<string, string> | undefined)?.bot_token
+    expect(ref).toMatch(/^__cherry_vault_v1__:/)
+    expect(JSON.stringify(original)).not.toMatch(/fixture-channel-token|__cherry_vault_v1__/)
+    expect(() => agentChannelService.updateChannel(other.id, { configPatch: { bot_token: ref! } })).toThrow()
+    expect(agentChannelService.getChannelWithSecrets(original.id)?.config).toMatchObject(input.config)
+  })
+
+  it('replaces omitted channel settings on a full config update', () => {
+    const channel = agentChannelService.createChannel({
+      type: 'wecom',
+      name: 'WeCom',
+      workspace: SYSTEM_WORKSPACE,
+      isActive: false,
+      config: { bot_id: 'old', secret: 'old', allowed_chat_ids: ['dm:alice'], allowed_user_ids: [] }
+    })
+    agentChannelService.updateChannel(channel.id, { config: { bot_id: 'replacement', secret: 'new' } })
+    expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).not.toMatchObject({
+      allowed_chat_ids: ['dm:alice']
+    })
+  })
   it('applies separate configuration field patches to the latest persisted channel', () => {
     const channel = agentChannelService.createChannel({
       type: 'wecom',
@@ -61,7 +102,7 @@ describe('AgentChannelService', () => {
       channel.id,
       UpdateAgentChannelSchema.parse({ configPatch: { secret: ' secret ' } })
     )
-    expect(agentChannelService.getChannel(channel.id)?.config).toEqual({
+    expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).toEqual({
       bot_id: 'new',
       secret: ' secret ',
       allowed_chat_ids: ['dm:alice'],
@@ -71,7 +112,10 @@ describe('AgentChannelService', () => {
     expect(
       UpdateAgentChannelSchema.safeParse({ config: channel.config, configPatch: { bot_id: 'ambiguous' } }).success
     ).toBe(false)
-    expect(agentChannelService.getChannel(channel.id)?.config).toMatchObject({ bot_id: 'new', secret: ' secret ' })
+    expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).toMatchObject({
+      bot_id: 'new',
+      secret: ' secret '
+    })
   })
 
   describe('createChannel', () => {
@@ -88,7 +132,7 @@ describe('AgentChannelService', () => {
       expect(channel.type).toBe('telegram')
       expect(channel.name).toBe('My Bot')
       expect(channel.isActive).toBe(true)
-      expect(channel.config).toMatchObject({ bot_token: 'test-token-123' })
+      expect(channel.config).toMatchObject({ bot_token: '••••••••-123' })
       expect(notifyDataApiDataChange).toHaveBeenCalledWith([
         { endpoint: '/agent-workspaces', kind: 'membership' },
         { endpoint: '/agent-channels', kind: 'membership', entityIds: [channel.id] },
@@ -278,6 +322,126 @@ describe('AgentChannelService', () => {
     })
   })
 
+  // Cherry Assistant's own mode runs commands for anyone its channels admit, so binding one starts stricter.
+  describe('default permission of a channel bound to Cherry Assistant', () => {
+    const ASSISTANT: AgentConfiguration = { builtin_role: 'assistant', permission_mode: 'auto' }
+    const create = (agentId?: string, permissionMode?: AgentPermissionMode | null) =>
+      agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Bot',
+        agentId,
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        isActive: false,
+        permissionMode
+      })
+    const storedMode = (id: string) =>
+      dbh.db.select().from(agentChannelTable).where(eq(agentChannelTable.id, id)).get()!.permissionMode
+
+    beforeEach(async () => {
+      await insertAgent('assistant', 'pi-durable', ASSISTANT)
+      await insertAgent('other', 'claude-code', { permission_mode: 'auto' })
+      await insertAgent('support', 'pi-durable', { builtin_role: 'support', permission_mode: 'auto' })
+    })
+
+    it.each(['other', 'support', undefined])('stores no mode on a new channel of %s', (agentId) => {
+      expect(storedMode(create(agentId, null).id)).toBeNull()
+      expect(storedMode(create(agentId).id)).toBeNull()
+    })
+
+    // The Agent's own page sends an explicit null; Settings › Channels creates first and binds afterwards.
+    it('stores Ask Before Acting whether the channel is created bound or bound later', () => {
+      expect(create('assistant', null).permissionMode).toBe('default')
+      expect(storedMode(create('assistant').id)).toBe('default')
+
+      const unbound = create()
+      expect(agentChannelService.updateChannel(unbound.id, { agentId: 'assistant' })?.permissionMode).toBe('default')
+      expect(storedMode(unbound.id)).toBe('default')
+    })
+
+    it('keeps a mode given while binding', () => {
+      expect(storedMode(create('assistant', 'auto').id)).toBe('auto')
+      const unbound = create()
+      agentChannelService.updateChannel(unbound.id, { agentId: 'assistant', permissionMode: 'acceptEdits' })
+      expect(storedMode(unbound.id)).toBe('acceptEdits')
+    })
+
+    it.each([
+      ['a stored mode', 'bypassPermissions', 'bypassPermissions'],
+      ['Inherit from Agent', null, 'default'],
+      ['a mode its runtime cannot run', 'plan', 'default']
+    ] as const)('moving a channel to the Assistant with %s', (_case, before, after) => {
+      const channel = create('other', before)
+      agentChannelService.updateChannel(channel.id, { agentId: 'assistant' })
+      expect(storedMode(channel.id)).toBe(after)
+    })
+
+    it('keeps the stored mode when the channel moves on to another Agent', () => {
+      const channel = create('assistant')
+      agentChannelService.updateChannel(channel.id, { agentId: 'other' })
+      expect(storedMode(channel.id)).toBe('default')
+    })
+
+    it('keeps Inherit from Agent once it is chosen on a bound channel', () => {
+      const channel = create('assistant')
+      agentChannelService.updateChannel(channel.id, { permissionMode: null })
+      expect(storedMode(channel.id)).toBeNull()
+
+      agentChannelService.updateChannel(channel.id, { name: 'Renamed' })
+      agentChannelService.updateChannel(channel.id, { configPatch: { allowed_chat_ids: ['1'] }, isActive: true })
+      // Settings saves the Agent select even when the same Agent is picked again.
+      agentChannelService.updateChannel(channel.id, { agentId: 'assistant' })
+      agentChannelService.addActiveChatId(channel.id, 'chat-1')
+      expect(storedMode(channel.id)).toBeNull()
+    })
+
+    // A restored backup opens through the same startup, so this covers it too.
+    it('leaves existing channels as stored when a new version starts on the database', async () => {
+      const modes = [null, 'default', 'auto', 'bypassPermissions'] as const
+      dbh.db
+        .insert(agentChannelTable)
+        .values(
+          modes.map((permissionMode) => ({
+            type: 'telegram' as const,
+            name: String(permissionMode),
+            agentId: 'assistant',
+            workspace: SYSTEM_WORKSPACE,
+            config: TELEGRAM_CONFIG,
+            permissionMode
+          }))
+        )
+        .run()
+      const before = dbh.db.select().from(agentChannelTable).all()
+
+      vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
+        const root =
+          key === 'feature.provider_registry.data'
+            ? resolve('packages/provider-registry/data')
+            : key === 'feature.agents.builtin'
+              ? resolve('resources/builtin-agents')
+              : `/mock/${key}`
+        return filename ? resolve(root, filename) : root
+      })
+      new SeedRunner(dbh.db).runAll(seeders)
+
+      expect(dbh.db.select().from(agentChannelTable).all()).toEqual(before)
+    })
+
+    it('applies again after the Assistant was permanently deleted and the channel is bound to a new one', async () => {
+      const channel = create('assistant', null)
+      agentChannelService.updateChannel(channel.id, { permissionMode: null })
+      dbh.db.delete(agentTable).where(eq(agentTable.id, 'assistant')).run()
+      expect(agentChannelService.getChannel(channel.id)).toMatchObject({
+        agentId: undefined,
+        permissionMode: undefined
+      })
+
+      await insertAgent('assistant-2', 'pi-durable', ASSISTANT)
+      agentChannelService.updateChannel(channel.id, { agentId: 'assistant-2' })
+      expect(storedMode(channel.id)).toBe('default')
+    })
+  })
+
   describe('updateChannel', () => {
     it('updates channel name', async () => {
       const channel = agentChannelService.createChannel({
@@ -367,7 +531,7 @@ describe('AgentChannelService', () => {
         }
       })
 
-      expect(agentChannelService.getChannel(channel.id)?.config).toEqual({
+      expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).toEqual({
         app_id: 'app-id',
         app_secret: 'app-secret',
         encrypt_key: 'encrypt-key',
@@ -378,6 +542,25 @@ describe('AgentChannelService', () => {
       })
     })
 
+    it('clears only the optional Feishu encryption key', () => {
+      const channel = agentChannelService.createChannel({
+        type: 'feishu',
+        name: 'Feishu',
+        workspace: SYSTEM_WORKSPACE,
+        config: {
+          app_id: 'id',
+          app_secret: 'fixture',
+          encrypt_key: 'optional',
+          verification_token: '',
+          domain: 'feishu'
+        }
+      })
+      agentChannelService.updateChannel(channel.id, { configPatch: { encrypt_key: null } })
+      expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).toMatchObject({
+        app_secret: 'fixture',
+        encrypt_key: ''
+      })
+    })
     it('updates a legacy Feishu channel from mention-only to all-user messages and back', () => {
       const config = {
         app_id: 'app-id',
@@ -395,12 +578,12 @@ describe('AgentChannelService', () => {
       })
 
       for (const mentionOnly of [false, true]) {
-        const existing = agentChannelService.getChannel(channel.id)!
+        const existing = agentChannelService.getChannelWithSecrets(channel.id)!
         agentChannelService.updateChannel(
           channel.id,
           UpdateAgentChannelSchema.parse({ config: { ...existing.config, mention_only: mentionOnly } })
         )
-        expect(agentChannelService.getChannel(channel.id)?.config).toEqual({
+        expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).toEqual({
           app_id: 'app-id',
           app_secret: 'app-secret',
           encrypt_key: 'encrypt-key',
@@ -421,7 +604,7 @@ describe('AgentChannelService', () => {
       })
 
       expect(channel.config).not.toHaveProperty('type')
-      expect((channel.config as any).bot_token).toBe('tok')
+      expect(agentChannelService.getChannelWithSecrets(channel.id)?.config).toMatchObject({ bot_token: 'tok' })
     })
 
     it('rejects a non-object config before writing', () => {
@@ -448,7 +631,7 @@ describe('AgentChannelService', () => {
       const deleted = agentChannelService.deleteChannel(channel.id)
       expect(deleted).toBe(true)
 
-      const found = agentChannelService.getChannel(channel.id)
+      const found = agentChannelService.getChannelWithSecrets(channel.id)
       expect(found).toBeNull()
     })
 
@@ -494,7 +677,7 @@ describe('AgentChannelService', () => {
       expect(agentChannelService.getActiveSessionId(channel.id, 'dm-alice')).toBe(second.id)
       const channelRows = agentSessionService.listByCursor({ ids: [first.id, second.id] }).items
       expect(channelRows.map((row) => row.linkedSource)).toEqual(['channel', 'channel'])
-      expect(agentChannelService.findBySessionId(first.id)?.id).toBe(channel.id)
+      expect(agentChannelService.findBySessionId(first.id)).toBeNull()
       expect(agentChannelService.findBySessionId(second.id)?.id).toBe(channel.id)
       const rows = dbh.db
         .select()
