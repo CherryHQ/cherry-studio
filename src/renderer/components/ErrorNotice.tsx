@@ -101,7 +101,7 @@ export function ErrorNotice({
       {onDismiss ? (
         <button
           type="button"
-          className="absolute top-2 right-2 flex size-5.5 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+          className="absolute top-2 right-2 flex size-5.5 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
           onClick={(event) => {
             stop(event)
             onDismiss()
@@ -112,11 +112,11 @@ export function ErrorNotice({
       ) : null}
       {variant === 'card' ? (
         <>
-          <div className={cn('font-medium text-[13px] leading-5', onDismiss && 'pr-5')}>{title}</div>
+          <div className={cn('text-[13px] leading-5 font-medium', onDismiss && 'pr-5')}>{title}</div>
           {info ? (
             <div
               className={cn(
-                'mt-0.5 text-muted-foreground text-xs leading-[18px] [overflow-wrap:anywhere] [&_a]:text-link',
+                'mt-0.5 text-xs leading-[18px] [overflow-wrap:anywhere] text-muted-foreground [&_a]:text-link',
                 !wrapInfo && 'line-clamp-2'
               )}>
               {info}

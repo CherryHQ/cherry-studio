@@ -234,6 +234,7 @@ vi.mock('@application', async () => {
 // ── Import after mocks ──────────────────────────────────────────────
 
 const { AiStreamManager } = await import('../AiStreamManager')
+const { ClaudeCodeResultError } = await import('@main/ai/runtime/claudeCode')
 const pipeStreamLoopModule = await import('../pipeStreamLoop')
 const { PersistenceListener, TerminalPersistenceError } = await import('../listeners/PersistenceListener')
 const { TraceFlushListener } = await import('../listeners/TraceFlushListener')
@@ -4936,6 +4937,45 @@ describe('AiStreamManager', () => {
         expect(listener.errorResults[0].error).toMatchObject({ statusCode, isRetryable, message })
       }
     )
+
+    it.each(['start', 'consume'])('preserves Claude Code rate-limit diagnostics at stream %s', async (phase) => {
+      const message = 'API Error: Request rejected (429) · Organization TPM rate limit reached'
+      const failure = new ClaudeCodeResultError({
+        message,
+        subtype: 'success',
+        errors: [message],
+        terminalReason: 'api_error',
+        statusCode: 429
+      })
+      if (phase === 'start') {
+        mockStreamText.mockRejectedValueOnce(failure)
+      } else {
+        const feed = controlledMessageSource()
+        feed.enqueue({ type: 'error', error: failure })
+        mockStreamText.mockResolvedValueOnce(feed.source)
+      }
+
+      const listener = new FakeListener('agent')
+      startSingle(mgr, { topicId: 'a', modelId: 'provider::model', request: req('a'), listeners: [listener] })
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+
+      const { error } = listener.errorResults[0]
+      expect(error).toMatchObject({ message, statusCode: 429, reportingHandled: true })
+      expect(error.streamStage).toBe(phase === 'consume' ? 'response-stream' : undefined)
+      expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          operation: `chat.stream.${phase}`,
+          failure: {
+            runtime: 'claude-code',
+            source: 'provider',
+            kind: 'expected',
+            reason: 'rate_limit',
+            outcome: 'failed'
+          }
+        })
+      )
+    })
 
     it('does not treat an undefined stream rejection as successful completion', async () => {
       vi.useRealTimers()

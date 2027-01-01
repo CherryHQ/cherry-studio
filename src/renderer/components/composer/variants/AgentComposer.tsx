@@ -1298,6 +1298,11 @@ const AgentComposerInner = ({
     applyDraft: applyHistoryDraft
   })
   const ordinaryDraftPersistenceEnabled = draftPersistenceEnabled && !queuedEdit
+  const hasTemporaryEdit = isEditing || Boolean(queuedEdit)
+  useEffect(() => {
+    return hasTemporaryEdit ? composerDraftService.protectEdit(draftCacheKey) : undefined
+  }, [draftCacheKey, hasTemporaryEdit])
+
   const handleInputHistoryNavigate = useCallback(
     (direction: InputHistoryDirection) => navigateHistory(direction, temporaryDraft),
     [navigateHistory, temporaryDraft]

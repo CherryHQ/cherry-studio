@@ -173,11 +173,12 @@ can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the vis
 Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
 
 When `reader?.supportsBadgeAction` is true, set `badge.actionRef` to a unique page action
-in the snapshot's `actions` to open your panel from the entire badge. Give the badge its own
-reference even when a summary button opens the same page. The content stays read-only.
-The optional leading `badge.icon` takes a semantic symbol and tone. Omit both new fields and
-their action on older hosts, which reject unknown badge fields. Keep any fallback icon in
-`badge.content` on those hosts.
+in the snapshot's `actions` to open your panel from the entire badge. When `reader?.supportsBadgeSummary`
+is also true, set `badge.opensSummary` instead of `badge.actionRef` to open the panel's summary list
+(for example when multiple items share one badge). Give the badge its own reference when needed;
+the content stays read-only. The optional leading `badge.icon` takes a semantic symbol and tone.
+Omit unsupported badge fields on older hosts, which reject unknown badge fields. Keep any fallback
+icon in `badge.content` on those hosts.
 
 The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
 workspace source by itself. Set `labelKey` to a translation key or a literal if there is no language bundle.
@@ -225,7 +226,7 @@ settings: {
 ```
 
 The first page lists the topics below the plugin's status and fields. The host adds a Permissions page
-for permissions, updates and package details, so the ID `permissions` is reserved. Keep topic IDs stable
+for permissions and package details, so the ID `permissions` is reserved. Keep topic IDs stable
 because they are part of a page's address.
 
 Implement `readTopics(locale, signal)` to show the current values beside each name. Return localized text

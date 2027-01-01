@@ -161,15 +161,17 @@ describe('useActiveSession', () => {
 
   it('does not serve an initial session after the canonical query reports not found', () => {
     const initialSession = createSession({ id: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: undefined, isLoading: true })
+
+    const { result, rerender } = renderHook(() =>
+      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId, initialSession })
+    )
     MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
       data: undefined,
       error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
       isLoading: false
     })
-
-    const { result } = renderHook(() =>
-      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId, initialSession })
-    )
+    rerender()
 
     expect(result.current.session).toBeUndefined()
     expect(result.current.sessionSource).toBe('none')
@@ -177,13 +179,17 @@ describe('useActiveSession', () => {
 
   it('does not serve cached query data after the canonical query reports not found', () => {
     const cachedSession = createSession({ id: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: cachedSession, isLoading: false })
+
+    const { result, rerender } = renderHook(() =>
+      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId })
+    )
     MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
       data: cachedSession,
       error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
       isLoading: false
     })
-
-    const { result } = renderHook(() => useActiveSession({ activeSessionId: 'session-1', setActiveSessionId }))
+    rerender()
 
     expect(result.current.session).toBeUndefined()
     expect(result.current.sessionSource).toBe('none')
@@ -191,11 +197,7 @@ describe('useActiveSession', () => {
 
   it('does not serve an explicitly pending session after the canonical query reports not found', () => {
     const pendingSession = createSession({ id: 'session-1', name: 'Pending Session' })
-    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
-      data: undefined,
-      error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
-      isLoading: false
-    })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: undefined, isLoading: true })
 
     const { result, rerender } = renderHook(
       ({ activeSessionId }) => useActiveSession({ activeSessionId, setActiveSessionId }),
@@ -203,6 +205,12 @@ describe('useActiveSession', () => {
     )
 
     act(() => result.current.setActiveSession(pendingSession))
+    rerender({ activeSessionId: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
+      data: undefined,
+      error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
+      isLoading: false
+    })
     rerender({ activeSessionId: 'session-1' })
 
     expect(result.current.session).toBeUndefined()
