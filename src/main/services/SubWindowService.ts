@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain, type IpcMainEvent, nativeImage, nativeTheme } from 'electron'
+import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -14,6 +15,7 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import type { WindowId } from '@shared/ipc/types'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { SubWindowInitData } from '@shared/types/subWindow'
+import type { PaintingDraftTransfer, TabTransfer } from '@shared/types/tabTransfer'
 
 import iconPath from '../../../build/icon.png?asset'
 
@@ -195,6 +197,7 @@ export class SubWindowService extends BaseService {
     x?: number
     y?: number
     metadata?: Tab['metadata']
+    paintingDraft?: PaintingDraftTransfer | null
   }): string {
     const wm = application.get('WindowManager')
     const { id: tabId, url, title, icon, type, isPinned, x, y } = payload
@@ -210,7 +213,8 @@ export class SubWindowService extends BaseService {
       ...(icon && { icon }),
       type: type === 'route' || type === 'webview' ? type : 'route',
       isPinned,
-      metadata: payload.metadata
+      metadata: payload.metadata,
+      paintingDraft: payload.paintingDraft
     }
 
     // Dynamic options injected per-call (registry carries platform-static defaults only).
@@ -272,11 +276,19 @@ export class SubWindowService extends BaseService {
     application.get('WindowManager').getWindow(windowId)?.show()
   }
 
-  public attachTab(tab: Tab, senderId: WindowId | null): void {
+  public attachTab(tab: TabTransfer, senderId: WindowId | null): void {
     if (!this.isSubWindowSender(senderId)) throw new Error('Only a detached window can return a tab')
     openTabInMainWindow(tab)
     this.tabIdToWindowId.delete(tab.id)
     application.get('WindowManager').close(senderId)
+  }
+
+  public acknowledgeTransfer(tabId: string, senderId: WindowId | null): void {
+    if (!this.isSubWindowSender(senderId)) return
+    const wm = application.get('WindowManager')
+    const init = wm.getInitData(senderId) as SubWindowInitData | null
+    if (init?.tabId !== tabId) return
+    wm.setInitData(senderId, omit(init, ['paintingDraft']))
   }
 
   /**

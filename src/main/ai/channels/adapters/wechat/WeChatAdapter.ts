@@ -215,8 +215,9 @@ class WeChatAdapter extends ChannelAdapter {
       if (this.bot !== bot) return
 
       const text = msg.text.trim()
-      const hasContent = !!(text || images || files)
       const expectedAttachments = (msg._imageItems?.length ?? 0) + (msg._fileItems?.length ?? 0)
+      const hasBodyText = msg.hasBodyText ?? !!text
+      const hasContent = !!((expectedAttachments > 0 ? hasBodyText : text) || images || files)
       const receivedAttachments = (images?.length ?? 0) + (files?.length ?? 0)
       if (receivedAttachments < expectedAttachments || (!hasContent && msg.type !== 'text')) {
         const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')

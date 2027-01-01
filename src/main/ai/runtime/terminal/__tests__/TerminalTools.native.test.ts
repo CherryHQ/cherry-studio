@@ -62,6 +62,22 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     return bashTool.execute({ command, ...args }, api, BACKGROUND_CONTEXT)
   }
 
+  // A tool wrapped without the background option cannot return a running receipt, so a promoted call has to settle
+  // before the tool row does. This is the shape the PowerShell tool is installed with on Windows.
+  const unmanagedBash = (command: string) => {
+    const bashTool = tools.bindDurable(createBashTool())
+    const api = {
+      env: new NodeExecutionEnv({ cwd: root }),
+      conversationId: 'native-root',
+      taskId: 'unmanaged-task',
+      callId: 'unmanaged-call',
+      output: vi.fn(),
+      retainedOutput: () => ({ text: '', truncated: false }),
+      diagnostic: vi.fn()
+    } as unknown as ToolExecutionApi
+    return bashTool.execute({ command }, api, BACKGROUND_CONTEXT)
+  }
+
   it('promotes one live command and reports its actual nonzero exit once to its owner', async () => {
     const result = await managedBash(
       0.15,
@@ -224,6 +240,21 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
       process: { kind: 'running' },
       retention: { kind: 'session' }
     })
+  })
+  it('keeps a promoted call on a tool without background support running until it settles', async () => {
+    const pending = unmanagedBash('printf START; sleep 0.4; printf DONE; exit 5')
+    await vi.waitFor(() =>
+      expect(
+        service.listForView(tools.conversationId).resources.find((item) => item.toolCallId === 'unmanaged-call')
+          ?.process.kind
+      ).toBe('running')
+    )
+    const resource = service.list(tools.conversationId)[0]
+    await service.mutate(
+      { host: resource.host, id: resource.id },
+      { kind: 'promote', id: resource.id, context: resource.context, cancelRevision: resource.cancelRevision }
+    )
+    expect(await pending).toMatchObject({ structuredOutput: { exitCode: 5 } })
   })
   it('returns a typed running receipt and survives cancellation of its former foreground signal', async () => {
     const abort = new AbortController()

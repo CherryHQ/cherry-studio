@@ -25,7 +25,6 @@ interface View {
   owner: WebContents
   windowId: WindowId
   claimed: boolean
-  decide: (token: string, accept: boolean, signal: AbortSignal) => ReturnType<PageActions['decide']>
   complete: PageActions['complete']
   close: () => void
 }
@@ -126,9 +125,16 @@ export class PluginPageService extends BaseService {
     const lifetime = AbortSignal.any([service, page.lifetime, controller.signal])
     signal.throwIfAborted()
     lifetime.throwIfAborted()
+    const openLink = async (raw: string) => {
+      const parsed = new URL(raw)
+      if (raw.length > 4096 || parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password)
+        throw new Error('Invalid external link')
+      await application.get('MainWindowService').openWebsite(parsed.href, true)
+    }
     const actions = new PageActions(
       page,
-      (action) => application.get('IpcApiService').send(windowId, 'plugin.page.pending', { id, action }),
+      (payload) => application.get('IpcApiService').send(windowId, 'plugin.page.action', { id, ...payload }),
+      openLink,
       refreshOnOpen
     )
     const slot = this.reserve(owner)
@@ -149,6 +155,14 @@ export class PluginPageService extends BaseService {
     }
     let guest: WebContents | undefined
     let refreshUntil = 0
+    let intentUntil = 0
+    const consumeGesture = (kind: 'refresh' | 'intent') => {
+      const deadline = kind === 'refresh' ? refreshUntil : intentUntil
+      if (performance.now() >= deadline) return false
+      refreshUntil = 0
+      intentUntil = 0
+      return true
+    }
     const deny = (event: Electron.Event) => event.preventDefault()
     isolated.setPermissionCheckHandler(() => false)
     isolated.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
@@ -172,8 +186,7 @@ export class PluginPageService extends BaseService {
       if (request.method === 'POST') {
         try {
           if (request.url === src + 'refresh') {
-            if (performance.now() >= refreshUntil) return new Response(null, { status: 403 })
-            refreshUntil = 0
+            if (!consumeGesture('refresh')) return new Response(null, { status: 403 })
             await registry.runPluginOperation(pluginId, (ctx) => actions.refresh(request, ctx.signal), signal)
             return new Response(null, { status: 204 })
           }
@@ -199,12 +212,13 @@ export class PluginPageService extends BaseService {
             })
           }
           if (request.url !== src + 'intent') return new Response(null, { status: 403 })
+          if (!consumeGesture('intent')) return new Response(null, { status: 403 })
           const { result } = await registry.runPluginOperation(
             pluginId,
-            (ctx) => actions.propose(request, ctx.signal),
+            (ctx) => actions.execute(request, ctx.signal),
             signal
           )
-          // End plugin dispatch before the user decides. The guest receives only its own result.
+          // Release plugin dispatch before any renderer host action waits for user input.
           const body = new ReadableStream({
             async pull(controller) {
               controller.enqueue(new TextEncoder().encode(JSON.stringify(await result)))
@@ -277,16 +291,18 @@ export class PluginPageService extends BaseService {
       guest.on('will-frame-navigate', deny)
       guest.on('will-redirect', deny)
       // WebView requests carry no proof of a user gesture. Consume each activation at most once.
-      const allowRefresh = () => {
-        refreshUntil = performance.now() + 1000
+      const allowGesture = () => {
+        const now = performance.now()
+        refreshUntil = now + 1000
+        intentUntil = now + 5000
       }
       guest.on('before-mouse-event', (_, mouse) => {
-        if (mouse.type === 'mouseUp' && mouse.button === 'left') allowRefresh()
+        if (mouse.type === 'mouseUp' && mouse.button === 'left') allowGesture()
       })
       guest.on('before-input-event', (_, input) => {
         if (input.isAutoRepeat) return
         if ((input.key === 'Enter' && input.type === 'keyDown') || (input.key === ' ' && input.type === 'keyUp'))
-          allowRefresh()
+          allowGesture()
       })
       guest.once('render-process-gone', close)
       guest.once('destroyed', close)
@@ -301,26 +317,12 @@ export class PluginPageService extends BaseService {
       owner,
       claimed: false,
       close,
-      complete: (input) => actions.complete(input),
-      decide: (token, accept, signal) => {
-        if (lifetime.aborted || registry.getSurfaces(pluginId, generation) !== publication)
-          throw new Error('Retired page')
-        return registry.runPluginOperation(
-          pluginId,
-          (ctx) => actions.decide(token, accept, AbortSignal.any([lifetime, ctx.signal])),
-          signal
-        )
-      }
+      complete: (input) => actions.complete(input)
     })
     lifetime.addEventListener('abort', close, { once: true })
     owner.once('destroyed', close)
     owner.on('did-attach-webview', attach)
     return { id, src, partition }
-  }
-  async decide(windowId: WindowId, { id, token, accept }: InputFor<'plugin.page.decide'>, signal: AbortSignal) {
-    const view = this.views.get(id)
-    if (!view?.claimed || view.windowId !== windowId) throw new Error('Unknown page')
-    return view.decide(token, accept, signal)
   }
   complete(windowId: WindowId, input: InputFor<'plugin.page.complete'>) {
     const view = this.views.get(input.id)

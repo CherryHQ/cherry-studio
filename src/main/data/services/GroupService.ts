@@ -52,6 +52,23 @@ function rowToGroup(row: GroupRow): Group {
   }
 }
 
+/**
+ * The broadcast effects a group mutation produces, so a caller composing a composite write can publish
+ * the group and its sibling entities in one post-commit notification instead of two.
+ */
+export function groupChangeEffects(
+  kind: 'membership' | 'projection' | 'order',
+  groupIds: readonly string[]
+): DataApiDataChangeEffect[] {
+  const uniqueIds = [...new Set(groupIds)]
+  return [
+    kind === 'order'
+      ? { endpoint: '/groups', kind: 'order', dimension: 'orderKey', entityIds: uniqueIds }
+      : { endpoint: '/groups', kind, entityIds: uniqueIds },
+    { endpoint: '/groups/:id', entityIds: uniqueIds }
+  ]
+}
+
 function notifyGroupChange(
   entityType: EntityType | undefined,
   groupIds: readonly string[],
@@ -62,12 +79,7 @@ function notifyGroupChange(
   if (groupIds.length === 0) return
 
   const uniqueIds = [...new Set(groupIds)]
-  const effects: DataApiDataChangeEffect[] = [
-    kind === 'order'
-      ? { endpoint: '/groups', kind: 'order', dimension: 'orderKey', entityIds: uniqueIds }
-      : { endpoint: '/groups', kind, entityIds: uniqueIds },
-    { endpoint: '/groups/:id', entityIds: uniqueIds }
-  ]
+  const effects: DataApiDataChangeEffect[] = groupChangeEffects(kind, uniqueIds)
 
   if (deleted) {
     const memberIds = [...new Set(affectedMemberIds)]
@@ -197,6 +209,32 @@ export class GroupService {
     notifyGroupChange(mapped.entityType, [mapped.id], 'membership')
     logger.info('Created group', { id: mapped.id, entityType: mapped.entityType })
     return mapped
+  }
+
+  /**
+   * Insert a group with a caller-supplied id inside the caller's write transaction.
+   *
+   * Publication belongs to the outer operation: a composite write composes the group effects with its
+   * own and broadcasts once after commit.
+   */
+  insertWithIdTx(tx: DbOrTx, dto: { id: string; entityType: EntityType; name: string }): Group {
+    const inserted = insertWithOrderKey(
+      tx,
+      groupTable,
+      { id: dto.id, entityType: dto.entityType, name: dto.name },
+      { pkColumn: groupTable.id, scope: eq(groupTable.entityType, dto.entityType) }
+    )
+    return rowToGroup(inserted as GroupRow)
+  }
+
+  /**
+   * Rename a group inside the caller's write transaction and return the stored row, so the caller sees
+   * the persisted name and updatedAt. Publication belongs to the outer operation.
+   */
+  renameTx(tx: DbOrTx, id: string, name: string): Group {
+    const [row] = tx.update(groupTable).set({ name }).where(eq(groupTable.id, id)).returning().all()
+    if (!row) throw DataApiErrorFactory.notFound('Group', id)
+    return rowToGroup(row)
   }
 
   /**

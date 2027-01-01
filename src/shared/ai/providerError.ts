@@ -11,7 +11,13 @@ import {
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import {
+  classifyErrorCategory,
+  extractProviderServerStatus,
+  isDashScopeModerationError,
+  stripProviderServerStatusPrefix,
+  type ErrorCategory
+} from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 import { clampSurrogateBoundary } from '../utils/text'
 
@@ -369,7 +375,10 @@ function prefixedPayload(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return undefined
   const trimmed = value.trimStart()
   const stripped = trimmed.replace(HTTP_STATUS_JSON_PREFIX, '')
-  return stripped !== trimmed ? stripped : undefined
+  if (stripped !== trimmed) return stripped
+  if (extractProviderServerStatus(trimmed) === undefined) return undefined
+  const providerStripped = stripProviderServerStatusPrefix(trimmed)
+  return providerStripped !== trimmed ? providerStripped : undefined
 }
 
 function framedMessagePayload(value: unknown): string | undefined {

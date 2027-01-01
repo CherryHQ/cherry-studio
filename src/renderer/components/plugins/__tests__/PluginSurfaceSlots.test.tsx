@@ -483,6 +483,78 @@ it('reuses the open guest on same-target re-activation, refreshes inactive tab m
   host.releaseInstallations()
 })
 
+it('opens the panel summary list from a multi-item badge and returns to it from a selected detail', async () => {
+  const host = new UiPluginRegistry()
+  const user = userEvent.setup()
+  on.mockReturnValue(() => {})
+  let pageSeq = 0
+  request.mockImplementation(async (name, input) => {
+    if (name === 'plugin.ui_manifest') return publication
+    if (name === 'plugin.surface.read')
+      return {
+        revision: 4,
+        badge: { label: '#42 · Open · +1', tone: 'neutral', opensSummary: true },
+        summary: {
+          elements: [
+            { type: 'Button', id: 'pr-42', props: { label: 'Open #42', actionRef: 'pr-42' } },
+            { type: 'Button', id: 'pr-43', props: { label: 'Open #43', actionRef: 'pr-43' } }
+          ]
+        },
+        bindings: [
+          { kind: 'summary', slot: 'badge', ref: 'summary' },
+          { kind: 'page', slot: 'summary', ref: 'pr-42' },
+          { kind: 'page', slot: 'summary', ref: 'pr-43' }
+        ]
+      }
+    if (name === 'plugin.surface.invoke') {
+      if (input.slot === 'badge' && input.ref === 'summary') return { kind: 'summary' }
+      return {
+        kind: 'page',
+        token: 'tok-' + input.ref,
+        tab: { label: input.ref === 'pr-42' ? '#42 · Open' : '#43 · Open' }
+      }
+    }
+    if (name === 'plugin.page.open')
+      return { id: String(++pageSeq), src: 'https://plugin.invalid/', partition: 'plugin-page:0' }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Badge = host.getExtensions(agentSessionSidebarBadgeSlot)[0].contribution.component
+  const panelEntry = host.getExtensions(agentRightPanelSlot)[0].contribution
+  const Panel = panelEntry.component!
+  const resolved = panelEntry.resolve(scope)
+  const openRightPanel = vi.fn()
+  const selectSession = vi.fn()
+  const view = render(
+    <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+      <Badge scope={scope} onSelectSession={selectSession} />
+      <Panel active panelId={panelEntry.id} scope={scope} />
+    </AgentSessionPluginProvider>
+  )
+
+  // Clicking the multi-item badge opens the panel in summary list mode without mounting a WebView.
+  const badgeBtn = await view.findByRole('button', { name: '#42 · Open · +1' })
+  await user.click(badgeBtn)
+  expect(selectSession).toHaveBeenCalledOnce()
+  await waitFor(() => expect(openRightPanel).toHaveBeenCalledExactlyOnceWith(panelEntry.id))
+  expect(view.container.querySelector('webview')).toBeNull()
+  expect(resolved!.tab!.getSnapshot()).toBeNull()
+
+  // Selecting an item from the list opens its detail WebView and updates the tab title.
+  await user.click(await view.findByRole('button', { name: 'Open #42' }))
+  await waitFor(() => expect(view.container.querySelector('webview')).not.toBeNull())
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Open' })
+
+  // Clicking the multi-item badge again returns from detail to the summary list and clears the tab override.
+  await user.click(badgeBtn)
+  await waitFor(() => expect(view.container.querySelector('webview')).toBeNull())
+  expect(await view.findByRole('button', { name: 'Open #43' })).toBeInTheDocument()
+  expect(resolved!.tab!.getSnapshot()).toBeNull()
+  expect(openRightPanel).toHaveBeenCalledTimes(2)
+
+  host.releaseInstallations()
+})
+
 it('uses one worktree reading and cannot open the next session from the previous summary', async () => {
   const { host, selected, view, overview, openRightPanel } = await mountOverview()
   const reads = request.mock.calls.filter(([name]) => name === 'plugin.surface.read')

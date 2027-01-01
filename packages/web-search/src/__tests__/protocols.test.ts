@@ -982,6 +982,26 @@ describe('Exa MCP content contracts', () => {
     })
   })
 
+  it('reports a content-policy refusal separately from other provider failures', async () => {
+    const text =
+      "web_search_exa error (403): Sorry, we've detected unsafe content and can't process your request. Contact support@exa.ai if you believe this is a mistake.\nTimestamp: 2026-12-18T13:08:47.488Z"
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute(search('exa-mcp'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'content_rejected',
+      message: text
+    })
+  })
+
+  it('does not treat every 403 as a content-policy refusal', async () => {
+    const text = 'web_search_exa error (403): Invalid API key'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute(search('exa-mcp'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
+
   it('keeps unrelated keyless provider failures retryable', async () => {
     const { client } = setup(
       exaMcp,
