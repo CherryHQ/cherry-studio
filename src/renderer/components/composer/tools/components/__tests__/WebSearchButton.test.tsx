@@ -375,7 +375,8 @@ describe('WebSearchButton', () => {
       serverTools: [{ id: 'web-search', modelScope: 'all-chat-models' }]
     }
     mocks.assistant.modelId = 'anthropic::claude-a'
-    const submitted = { ...mocks.model!, id: 'anthropic::claude-3-5-sonnet' }
+    // The default fixture is already the submitted model; spreading it widens `id` off its template type.
+    const submitted = mocks.model!
 
     render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} model={submitted} />)
     fireEvent.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
