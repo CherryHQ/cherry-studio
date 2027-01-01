@@ -2,7 +2,7 @@ import { loggerService } from '@logger'
 import type { LiveRecognition, RecognitionUpdate } from '@main/ai/localModel'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
-import type { TimedWord } from './clauses'
+import type { TimedWord } from '../captions/clauses'
 import { RestartLimit } from './RestartLimit'
 
 const logger = loggerService.withContext('InterpretationRecognitionFeed')
