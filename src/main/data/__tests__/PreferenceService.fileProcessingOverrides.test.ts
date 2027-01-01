@@ -110,16 +110,13 @@ describe('file processor override edits', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
-  it('clears a field so the preset inherits again', async () => {
+  it('clears a field so the preset inherits again without leaving an empty capability', async () => {
     await service.applyFileProcessorOptionEdit('mistral', {
       type: 'clearCapabilityField',
       feature: 'image_to_text',
       field: 'apiHost'
     })
 
-    expect(service.get(key).mistral).toEqual({
-      apiKeys: ['saved-key'],
-      capabilities: { image_to_text: {} }
-    })
+    expect(service.get(key).mistral).toEqual({ apiKeys: ['saved-key'] })
   })
 })

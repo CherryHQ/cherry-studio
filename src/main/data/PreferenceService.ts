@@ -632,7 +632,7 @@ export class PreferenceService extends BaseService {
       delete capability[edit.field]
       next = { ...override, capabilities: withCapability(override.capabilities, edit.feature, capability) }
     } else {
-      const capability = { ...override.capabilities?.[edit.feature] }
+      const capability: Record<string, unknown> = { ...override.capabilities?.[edit.feature] }
       // A value the preset already provides is not an override: storing it would pin the user to
       // today's preset and hide later preset changes from them.
       if (isEqual(edit.value, presetCapabilityValue(processorId, edit.feature, edit.field))) {
@@ -640,7 +640,10 @@ export class PreferenceService extends BaseService {
       } else {
         capability[edit.field] = edit.value
       }
-      next = { ...override, capabilities: withCapability(override.capabilities, edit.feature, capability) }
+      next = {
+        ...override,
+        capabilities: withCapability(override.capabilities, edit.feature, capability as FileProcessorCapabilityOverride)
+      }
     }
     const merged = { ...current }
     // An override that carries nothing is not an override either.
