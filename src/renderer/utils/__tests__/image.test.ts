@@ -623,6 +623,106 @@ describe('utils/image', () => {
     })
   })
 
+  describe('captureScrollableIframe checkable input sync', () => {
+    function createIframeRef(bodyHtml: string) {
+      const iframe = document.createElement('iframe')
+      document.body.appendChild(iframe)
+      const doc = iframe.contentDocument!
+      doc.body.innerHTML = bodyHtml
+      iframe.contentWindow!.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        cb(0)
+        return 0
+      }
+      return { current: iframe }
+    }
+
+    afterEach(() => {
+      document.querySelectorAll('iframe').forEach((iframe) => iframe.remove())
+      vi.unstubAllGlobals()
+    })
+
+    it('restores original checked attributes and live state when toCanvas rejects', async () => {
+      const iframeRef = createIframeRef(
+        '<input id="unchecked" type="checkbox"><input id="checked" type="checkbox" checked="checked">'
+      )
+      const doc = iframeRef.current.contentDocument!
+      const unchecked = doc.querySelector<HTMLInputElement>('#unchecked')!
+      const checked = doc.querySelector<HTMLInputElement>('#checked')!
+      unchecked.click()
+      checked.click()
+      expect(unchecked.checked).toBe(true)
+      expect(checked.checked).toBe(false)
+
+      let uncheckedAttrDuringCapture: boolean | undefined
+      let checkedAttrDuringCapture: boolean | undefined
+      vi.mocked(htmlToImage.toCanvas).mockImplementationOnce(async (node) => {
+        const root = node as ParentNode
+        uncheckedAttrDuringCapture = root.querySelector('#unchecked')!.hasAttribute('checked')
+        checkedAttrDuringCapture = root.querySelector('#checked')!.hasAttribute('checked')
+        throw new Error('toCanvas failed')
+      })
+
+      await expect(captureScrollableIframe(iframeRef, { restrictToLocalResources: true })).resolves.toBeUndefined()
+
+      expect(uncheckedAttrDuringCapture).toBe(true)
+      expect(checkedAttrDuringCapture).toBe(false)
+      expect(unchecked.hasAttribute('checked')).toBe(false)
+      expect(unchecked.checked).toBe(true)
+      expect(checked.getAttribute('checked')).toBe('checked')
+      expect(checked.checked).toBe(false)
+    })
+
+    it('does not mutate input attributes when restricted capture rejects unsafe markup', async () => {
+      const iframeRef = createIframeRef('<iframe></iframe><input id="cb" type="checkbox">')
+      const cb = iframeRef.current.contentDocument!.querySelector<HTMLInputElement>('#cb')!
+      cb.click()
+      expect(cb.checked).toBe(true)
+      expect(cb.hasAttribute('checked')).toBe(false)
+      const setAttrSpy = vi.spyOn(cb, 'setAttribute')
+      const removeAttrSpy = vi.spyOn(cb, 'removeAttribute')
+
+      await expect(captureScrollableIframe(iframeRef, { restrictToLocalResources: true })).resolves.toBeUndefined()
+
+      expect(htmlToImage.toCanvas).not.toHaveBeenCalled()
+      expect(setAttrSpy).not.toHaveBeenCalled()
+      expect(removeAttrSpy).not.toHaveBeenCalled()
+      expect(cb.hasAttribute('checked')).toBe(false)
+      expect(cb.checked).toBe(true)
+    })
+
+    it('rejects capture and restores input and SVG state when synced attributes activate a remote pseudo-element', async () => {
+      const remoteSvgHref = 'https://example.com/svg.png'
+      const iframeRef = createIframeRef(
+        `<input id="cb" type="checkbox"><div id="target">box</div><svg><image href="${remoteSvgHref}"/></svg>`
+      )
+      const doc = iframeRef.current.contentDocument!
+      const win = iframeRef.current.contentWindow!
+      const cb = doc.querySelector<HTMLInputElement>('#cb')!
+      const target = doc.querySelector<HTMLDivElement>('#target')!
+      const svgImage = doc.querySelector('image')!
+      cb.click()
+      expect(cb.checked).toBe(true)
+      expect(cb.hasAttribute('checked')).toBe(false)
+
+      const originalGetComputedStyle = win.getComputedStyle.bind(win)
+      win.getComputedStyle = (el: Element, pseudo?: string | null) => {
+        if (el === target && pseudo === '::before' && cb.hasAttribute('checked')) {
+          return Object.assign(['content'], {
+            getPropertyValue: (prop: string) => (prop === 'content' ? 'url("https://example.com/pseudo.png")' : '')
+          }) as unknown as CSSStyleDeclaration
+        }
+        return originalGetComputedStyle(el, pseudo)
+      }
+
+      await expect(captureScrollableIframe(iframeRef, { restrictToLocalResources: true })).resolves.toBeUndefined()
+
+      expect(htmlToImage.toCanvas).not.toHaveBeenCalled()
+      expect(cb.hasAttribute('checked')).toBe(false)
+      expect(cb.checked).toBe(true)
+      expect(svgImage.getAttribute('href')).toBe(remoteSvgHref)
+    })
+  })
+
   describe('captureScrollableImage pipeline routing', () => {
     const makeEl = (left: number, top: number) => {
       const div = document.createElement('div')

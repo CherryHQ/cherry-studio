@@ -977,6 +977,47 @@ function assertRestrictedCaptureIsSafe(doc: Document, win: Window): void {
   }
 }
 
+/**
+ * XMLSerializer drops live `.checked` IDL properties on cloned `<input>` elements.
+ * Temporarily mirrors checkbox/radio live state into `checked` attributes for rasterization.
+ */
+function syncCheckableInputAttributes(doc: Document, win: Window): () => void {
+  const InputElement = (win as Window & typeof globalThis).HTMLInputElement
+  const checkables: HTMLInputElement[] = []
+  const synced: Array<{ input: HTMLInputElement; previousAttr: string | null }> = []
+
+  for (const el of doc.querySelectorAll('input')) {
+    if (!(el instanceof InputElement)) continue
+    if (el.type !== 'checkbox' && el.type !== 'radio') continue
+    checkables.push(el)
+    const liveChecked = el.checked
+    const previousAttr = el.getAttribute('checked')
+    const hadAttr = previousAttr !== null
+    if (liveChecked === hadAttr) continue
+    synced.push({ input: el, previousAttr })
+    if (liveChecked) el.setAttribute('checked', '')
+    else el.removeAttribute('checked')
+  }
+
+  if (synced.length === 0) return () => {}
+
+  return () => {
+    const liveStates = checkables.map((input) => ({ input, checked: input.checked }))
+    for (const { input, previousAttr } of synced) {
+      if (previousAttr !== null) input.setAttribute('checked', previousAttr)
+      else input.removeAttribute('checked')
+    }
+    // Apply false before true so restoring attributes cannot unselect the active radio button.
+    for (const targetState of [false, true]) {
+      for (const { input, checked } of liveStates) {
+        if (checked === targetState && input.checked !== checked) {
+          input.checked = checked
+        }
+      }
+    }
+  }
+}
+
 export async function captureScrollableIframe(
   iframeRef: React.RefObject<HTMLIFrameElement | null>,
   options: CaptureScrollableIframeOptions = {}
@@ -1098,6 +1139,7 @@ export async function captureScrollableIframe(
   let injectedFontStyle: HTMLStyleElement | null = null
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
+  let restoreCheckableInputs: (() => void) | undefined
 
   const createFontStyle = (css: string): HTMLStyleElement => {
     const style = doc.createElement('style')
@@ -1113,7 +1155,6 @@ export async function captureScrollableIframe(
 
     if (restrictToLocalResources) {
       assertRestrictedCaptureIsSafe(doc, win)
-      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
       restoreSvgResources = neutralizeNonLocalSvgResources(doc)
     }
 
@@ -1155,6 +1196,11 @@ export async function captureScrollableIframe(
     const color = styles.color || '#000000'
 
     const htmlToImage = await loadHtmlToImage()
+    restoreCheckableInputs = syncCheckableInputAttributes(doc, win)
+    if (restrictToLocalResources) {
+      assertRestrictedCaptureIsSafe(doc, win)
+      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
+    }
 
     return await htmlToImage.toCanvas(de, {
       fontEmbedCSS,
@@ -1181,8 +1227,9 @@ export async function captureScrollableIframe(
     logger.error('Error capturing iframe:', error as Error)
     return undefined
   } finally {
-    restoreSvgResources?.()
+    restoreCheckableInputs?.()
     restoreCssUrls?.()
+    restoreSvgResources?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()
