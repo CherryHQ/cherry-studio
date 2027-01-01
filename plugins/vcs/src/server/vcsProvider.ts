@@ -1312,7 +1312,13 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
             },
             runSignal
           )
-          return { treeOid: captured.treeOid, headOid: captured.headOid }
+          return {
+            treeOid: captured.treeOid,
+            headOid: captured.headOid,
+            ...(captured.skippedOversizedPaths.length > 0
+              ? { skippedOversizedPaths: captured.skippedOversizedPaths }
+              : {})
+          }
         },
         signal
       )

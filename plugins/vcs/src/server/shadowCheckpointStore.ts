@@ -6,10 +6,14 @@ import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 
 import { type Git, GitCommandError } from './git'
 import { type GitRepo, normalizeWorkspaceKeyPath } from './repo'
+import type { RepoEngineRegistry } from './repoEngine'
 import { type PorcelainEntry, readPorcelainV2Status } from './status'
 
 export const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+export const EMPTY_TREE_OID_SHA256 = '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321'
 export const DEFAULT_MAX_UNTRACKED_FILE_BYTES = 5 * 1024 * 1024
+
+type GitObjectFormat = 'sha1' | 'sha256'
 
 const SHADOW_COMMIT_ENV = {
   GIT_AUTHOR_NAME: 'Cherry Studio Checkpoint',
@@ -32,6 +36,11 @@ export interface CaptureWorktreeTreeInput {
   /** Pre-collected status entries & HEAD OID when caller already inspected the checkout. */
   readonly knownHeadOid?: string | null
   readonly knownEntries?: readonly PorcelainEntry[]
+  /**
+   * Worktree-relative paths that must be captured unconditionally (bypassing `.gitignore` and byte caps),
+   * used by pre-restore safety snapshots to preserve colliding ignored or oversized files.
+   */
+  readonly forceIncludePaths?: readonly string[]
 }
 
 export interface CaptureWorktreeTreeResult {
@@ -75,17 +84,45 @@ function sanitizeRefSegment(value: string): string {
   return cleaned
 }
 
-async function computeDirtyFingerprint(root: string, entries: readonly PorcelainEntry[]): Promise<string> {
-  if (entries.length === 0) return 'clean'
+function emptyTreeOidForFormat(format: GitObjectFormat): string {
+  return format === 'sha256' ? EMPTY_TREE_OID_SHA256 : EMPTY_TREE_OID
+}
+
+async function detectRepoObjectFormat(commonDir: string): Promise<GitObjectFormat> {
+  const configText = await readFile(path.join(commonDir, 'config'), 'utf8').catch(() => '')
+  if (/^\s*objectformat\s*=\s*sha256\b/im.test(configText)) {
+    return 'sha256'
+  }
+  return 'sha1'
+}
+
+async function computeDirtyFingerprint(
+  root: string,
+  entries: readonly PorcelainEntry[],
+  maxUntrackedFileBytes: number,
+  forceIncludePaths: readonly string[] = []
+): Promise<string> {
+  if (entries.length === 0 && forceIncludePaths.length === 0) return `clean:${maxUntrackedFileBytes}`
   const sorted = [...entries].sort((a, b) => a.path.localeCompare(b.path))
   const parts = await Promise.all(
     sorted.map(async (entry) => {
       const info = await lstat(path.join(root, entry.path), { bigint: true }).catch(() => null)
-      const statPart = info ? `${info.size}:${info.mtimeNs}` : 'missing'
+      // Include file mode bits so executable-permission or symlink changes never hit a stale tree.
+      const statPart = info ? `${info.mode}:${info.size}:${info.mtimeNs}` : 'missing'
       return `${entry.index}${entry.worktree}:${entry.path}:${statPart}`
     })
   )
-  return createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, 20)
+  const extraParts = await Promise.all(
+    [...forceIncludePaths].sort().map(async (p) => {
+      const info = await lstat(path.join(root, p), { bigint: true }).catch(() => null)
+      const statPart = info ? `${info.mode}:${info.size}:${info.mtimeNs}` : 'missing'
+      return `F:${p}:${statPart}`
+    })
+  )
+  return createHash('sha1')
+    .update(`cap=${maxUntrackedFileBytes}\0${parts.join('\0')}\0${extraParts.join('\0')}`)
+    .digest('hex')
+    .slice(0, 20)
 }
 
 async function fileExists(target: string): Promise<boolean> {
@@ -97,6 +134,22 @@ async function fileExists(target: string): Promise<boolean> {
   }
 }
 
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size))
+  }
+  return chunks
+}
+
+interface CachedCapture {
+  readonly commonDir: string
+  readonly headOid: string | null
+  readonly dirtyFingerprint: string
+  readonly treeOid: string
+  readonly skippedOversizedPaths: readonly string[]
+}
+
 /**
  * Manages plugin-private shadow bare repositories (`ctx.paths.data/checkpoints/<repoKey>.git`)
  * linked read-only to user `<commonDir>/objects` via `objects/info/alternates`, paired with
@@ -106,17 +159,16 @@ async function fileExists(target: string): Promise<boolean> {
  */
 export class ShadowCheckpointStore {
   private readonly initLocks = new Map<string, Promise<string>>()
+  private readonly objectFormatByRepoKey = new Map<string, GitObjectFormat>()
   private readonly headTreeCache = new Map<string, string>()
   private readonly seededHeadByIndex = new Map<string, string | null>()
   private readonly lastDirtyPathsByIndex = new Map<string, Set<string>>()
-  private readonly lastCaptureByWorktree = new Map<
-    string,
-    { readonly headOid: string | null; readonly dirtyFingerprint: string; readonly treeOid: string }
-  >()
+  private readonly lastCaptureByWorktree = new Map<string, CachedCapture>()
 
   constructor(
     private readonly git: Git,
-    private readonly paths: ShadowCheckpointStorePaths
+    private readonly paths: ShadowCheckpointStorePaths,
+    private readonly engines?: RepoEngineRegistry
   ) {}
 
   async shadowRepoDirForCommonDir(commonDir: string): Promise<string> {
@@ -134,8 +186,8 @@ export class ShadowCheckpointStore {
   }
 
   /**
-   * Ensures the shadow bare repo exists and its `objects/info/alternates` points to
-   * the repository's current canonical `<commonDir>/objects` directory.
+   * Ensures the shadow bare repo exists (matching the user repository's object format) and its
+   * `objects/info/alternates` points to the repository's current canonical `<commonDir>/objects`.
    */
   async ensureShadowRepo(commonDir: string, signal?: AbortSignal): Promise<string> {
     const canonicalCommonDir = await realpath(commonDir).catch(() => path.resolve(commonDir))
@@ -150,10 +202,17 @@ export class ShadowCheckpointStore {
       const userObjectsDir = await realpath(path.join(canonicalCommonDir, 'objects')).catch(() =>
         path.join(canonicalCommonDir, 'objects')
       )
+      const objectFormat = await detectRepoObjectFormat(canonicalCommonDir)
+      this.objectFormatByRepoKey.set(key, objectFormat)
 
       if (!(await fileExists(headPath)) || !(await fileExists(objectsDir))) {
         await mkdir(shadowDir, { recursive: true })
-        await this.git.run(['-c', 'init.defaultBranch=main', 'init', '--bare', '--quiet', shadowDir], {
+        const initArgs = ['-c', 'init.defaultBranch=main', 'init', '--bare', '--quiet']
+        if (objectFormat === 'sha256') {
+          initArgs.push('--object-format=sha256')
+        }
+        initArgs.push(shadowDir)
+        await this.git.run(initArgs, {
           cwd: shadowDir,
           signal,
           timeoutMs: 15_000,
@@ -183,6 +242,63 @@ export class ShadowCheckpointStore {
 
     this.initLocks.set(key, work)
     return work
+  }
+
+  /**
+   * Anchors retained turn-snapshot tree OIDs under `refs/cherry/turns/...` inside the shadow bare
+   * repository so `pruneCheckpoints` GC never reclaims objects still referenced by saved turns.
+   */
+  async anchorTurnTrees(
+    repo: GitRepo,
+    turnId: string,
+    treeOids: readonly string[],
+    signal?: AbortSignal
+  ): Promise<void> {
+    const distinct = [...new Set(treeOids.filter(Boolean))]
+    if (distinct.length === 0) return
+    const shadowRepoDir = await this.ensureShadowRepo(repo.commonDir, signal)
+    const wtHash = worktreeHashForRoot(repo.root)
+    const safeTurn = sanitizeRefSegment(turnId)
+    const commands = distinct
+      .map((oid, idx) => `update refs/cherry/turns/${wtHash}/${safeTurn}/${idx} ${oid}\n`)
+      .join('')
+    await this.git
+      .run(['--git-dir', shadowRepoDir, 'update-ref', '--stdin'], {
+        cwd: shadowRepoDir,
+        signal,
+        input: commands,
+        timeoutMs: 10_000
+      })
+      .catch(() => {})
+  }
+
+  /** Releases shadow GC anchor refs for evicted turns so subsequent shadow GC can reclaim them. */
+  async releaseTurnTrees(repo: GitRepo, turnIds: readonly string[], signal?: AbortSignal): Promise<void> {
+    if (turnIds.length === 0) return
+    const shadowRepoDir = await this.ensureShadowRepo(repo.commonDir, signal)
+    const wtHash = worktreeHashForRoot(repo.root)
+    const prefixes = turnIds.map((id) => `refs/cherry/turns/${wtHash}/${sanitizeRefSegment(id)}/`)
+    const stdout = await this.git
+      .run(['--git-dir', shadowRepoDir, 'for-each-ref', '--format=%(refname)', ...prefixes], {
+        cwd: shadowRepoDir,
+        signal,
+        timeoutMs: 10_000
+      })
+      .catch(() => '')
+    const refs = stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+    if (refs.length === 0) return
+    const commands = refs.map((ref) => `delete ${ref}\n`).join('')
+    await this.git
+      .run(['--git-dir', shadowRepoDir, 'update-ref', '--stdin'], {
+        cwd: shadowRepoDir,
+        signal,
+        input: commands,
+        timeoutMs: 10_000
+      })
+      .catch(() => {})
   }
 
   /**
@@ -216,7 +332,14 @@ export class ShadowCheckpointStore {
     }
 
     try {
-      const shadowRepoDir = await this.ensureShadowRepo(repo.commonDir, effectiveSignal)
+      const canonicalCommonDir = await realpath(repo.commonDir).catch(() => path.resolve(repo.commonDir))
+      const repoKey = repoKeyForCommonDir(canonicalCommonDir)
+      const shadowRepoDir = await this.ensureShadowRepo(canonicalCommonDir, effectiveSignal)
+      const objectFormat = this.objectFormatByRepoKey.get(repoKey) ?? 'sha1'
+      const emptyTreeOid = emptyTreeOidForFormat(objectFormat)
+      const maxUntrackedBytes = input.maxUntrackedFileBytes ?? DEFAULT_MAX_UNTRACKED_FILE_BYTES
+      const forceIncludePaths = input.forceIncludePaths ? [...new Set(input.forceIncludePaths)] : []
+      const forceIncludeSet = new Set(forceIncludePaths)
 
       let headOid: string | null
       let entries: readonly PorcelainEntry[]
@@ -241,23 +364,27 @@ export class ShadowCheckpointStore {
 
       const worktreeKey = normalizeWorkspaceKeyPath(repo.root)
 
-      // Fast path: clean working tree resolves directly to HEAD^{tree} (or empty tree when unborn).
-      if (entries.length === 0) {
+      // Fast path: clean working tree with no forced-include paths resolves directly to HEAD^{tree}.
+      if (entries.length === 0 && forceIncludePaths.length === 0) {
+        const cleanFp = `clean:${maxUntrackedBytes}`
         if (!headOid) {
           this.lastCaptureByWorktree.set(worktreeKey, {
+            commonDir: canonicalCommonDir,
             headOid: null,
-            dirtyFingerprint: 'clean',
-            treeOid: EMPTY_TREE_OID
+            dirtyFingerprint: cleanFp,
+            treeOid: emptyTreeOid,
+            skippedOversizedPaths: []
           })
           return {
-            treeOid: EMPTY_TREE_OID,
+            treeOid: emptyTreeOid,
             headOid: null,
             shadowRepoDir,
             skippedOversizedPaths: [],
-            dirtyFingerprint: 'clean'
+            dirtyFingerprint: cleanFp
           }
         }
-        let headTree = this.headTreeCache.get(headOid)
+        const headTreeKey = `${repoKey}:${headOid}`
+        let headTree = this.headTreeCache.get(headTreeKey)
         if (!headTree) {
           headTree = (
             await this.git.run(['--git-dir', shadowRepoDir, 'rev-parse', '--verify', `${headOid}^{tree}`], {
@@ -267,55 +394,89 @@ export class ShadowCheckpointStore {
             })
           ).trim()
           if (this.headTreeCache.size >= 256) this.headTreeCache.clear()
-          this.headTreeCache.set(headOid, headTree)
+          this.headTreeCache.set(headTreeKey, headTree)
         }
         this.lastCaptureByWorktree.set(worktreeKey, {
+          commonDir: canonicalCommonDir,
           headOid,
-          dirtyFingerprint: 'clean',
-          treeOid: headTree
+          dirtyFingerprint: cleanFp,
+          treeOid: headTree,
+          skippedOversizedPaths: []
         })
         return {
           treeOid: headTree,
           headOid,
           shadowRepoDir,
           skippedOversizedPaths: [],
-          dirtyFingerprint: 'clean'
+          dirtyFingerprint: cleanFp
         }
       }
 
-      // Fast path: unchanged dirty file fingerprint reuses the previous tree OID without re-indexing.
-      const dirtyFingerprint = await computeDirtyFingerprint(repo.root, entries)
+      // Fast path: unchanged dirty file fingerprint (including mode bits and byte cap) reuses prior tree OID.
+      const dirtyFingerprint = await computeDirtyFingerprint(repo.root, entries, maxUntrackedBytes, forceIncludePaths)
       const prev = this.lastCaptureByWorktree.get(worktreeKey)
-      if (prev && prev.headOid === headOid && prev.dirtyFingerprint === dirtyFingerprint) {
+      if (
+        forceIncludePaths.length === 0 &&
+        prev &&
+        prev.headOid === headOid &&
+        prev.dirtyFingerprint === dirtyFingerprint
+      ) {
         return {
           treeOid: prev.treeOid,
           headOid,
           shadowRepoDir,
-          skippedOversizedPaths: [],
+          skippedOversizedPaths: prev.skippedOversizedPaths,
           dirtyFingerprint
         }
       }
 
-      const maxUntrackedBytes = input.maxUntrackedFileBytes ?? DEFAULT_MAX_UNTRACKED_FILE_BYTES
+      // Partition every path by actual disk presence and eligibility so tracked edits, renames,
+      // staged-then-deleted paths, newly ignored files, and oversized files are handled cleanly.
+      const shadowIndexPath = await this.shadowIndexPathForCheckout(canonicalCommonDir, repo.root)
+      const prevStagedSet = this.lastDirtyPathsByIndex.get(shadowIndexPath)
       const skippedOversizedPaths: string[] = []
-      const allowedUntracked: string[] = []
-      const trackedChanged: string[] = []
+      const presentToStage = new Set<string>()
+      const absentToRemove = new Set<string>()
+      const currentSeenPaths = new Set<string>()
 
       for (const entry of entries) {
+        currentSeenPaths.add(entry.path)
+        const info = await lstat(path.join(repo.root, entry.path)).catch(() => null)
         if (entry.untracked) {
-          const info = await lstat(path.join(repo.root, entry.path)).catch(() => null)
-          if (info?.isFile() && info.size > maxUntrackedBytes) {
+          if (!info) {
+            if (prevStagedSet?.has(entry.path)) absentToRemove.add(entry.path)
+          } else if (info.isFile() && info.size > maxUntrackedBytes && !forceIncludeSet.has(entry.path)) {
             skippedOversizedPaths.push(entry.path)
-            continue
+            // Only invoke `rm --cached` if this file was previously staged in the warm shadow index.
+            if (prevStagedSet?.has(entry.path)) absentToRemove.add(entry.path)
+          } else {
+            presentToStage.add(entry.path)
           }
-          allowedUntracked.push(entry.path)
         } else {
-          trackedChanged.push(entry.path)
-          if (entry.previousPath) trackedChanged.push(entry.previousPath)
+          if (info) {
+            presentToStage.add(entry.path)
+          } else {
+            // Handles deleted tracked files and staged additions subsequently removed from disk (`AD`).
+            absentToRemove.add(entry.path)
+          }
+          if (entry.previousPath) {
+            currentSeenPaths.add(entry.previousPath)
+            const prevInfo = await lstat(path.join(repo.root, entry.previousPath)).catch(() => null)
+            if (prevInfo) presentToStage.add(entry.previousPath)
+            else absentToRemove.add(entry.previousPath)
+          }
         }
       }
 
-      const shadowIndexPath = await this.shadowIndexPathForCheckout(repo.commonDir, repo.root)
+      for (const forced of forceIncludePaths) {
+        currentSeenPaths.add(forced)
+        const info = await lstat(path.join(repo.root, forced)).catch(() => null)
+        if (info) {
+          absentToRemove.delete(forced)
+          presentToStage.add(forced)
+        }
+      }
+
       const captureWithIndex = async (forceRebuild: boolean): Promise<string> => {
         await mkdir(path.dirname(shadowIndexPath), { recursive: true })
         const indexExists = !forceRebuild && (await fileExists(shadowIndexPath))
@@ -350,33 +511,59 @@ export class ShadowCheckpointStore {
           this.lastDirtyPathsByIndex.delete(shadowIndexPath)
         }
 
-        const currentDirtySet = new Set<string>([...trackedChanged, ...allowedUntracked])
         const prevDirtySet = this.lastDirtyPathsByIndex.get(shadowIndexPath)
-        const deltaPaths = new Set<string>(currentDirtySet)
+        const revertedOrNewlyIgnored: string[] = []
         if (prevDirtySet) {
-          for (const p of prevDirtySet) deltaPaths.add(p)
+          for (const p of prevDirtySet) {
+            if (!currentSeenPaths.has(p)) {
+              revertedOrNewlyIgnored.push(p)
+            }
+          }
         }
 
-        if (skippedOversizedPaths.length === 0 && (needsSeed || prevDirtySet !== undefined) && deltaPaths.size > 0) {
-          // Incremental update: only stat/hash paths changed or reverted since last capture.
-          await runShadow(['--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-            input: `${[...deltaPaths].join('\0')}\0`
+        // Remove absent tracked paths, oversized untracked paths, and previously-dirty paths
+        // that disappeared or became `.gitignore`d so stale shadow-only entries never leak.
+        const toRemoveFromIndex = [...new Set([...absentToRemove, ...revertedOrNewlyIgnored])]
+        if (toRemoveFromIndex.length > 0) {
+          for (const batch of chunkArray(toRemoveFromIndex, 200)) {
+            await runShadow(['--literal-pathspecs', 'rm', '-f', '--cached', '--ignore-unmatch', '--', ...batch])
+          }
+        }
+
+        // Restore any reverted paths that exist in HEAD back to their HEAD index entry.
+        if (headOid && revertedOrNewlyIgnored.length > 0) {
+          const inHead: string[] = []
+          for (const batch of chunkArray(revertedOrNewlyIgnored, 200)) {
+            const lsOut = await runShadow([
+              '--literal-pathspecs',
+              'ls-tree',
+              '-z',
+              '--name-only',
+              headOid,
+              '--',
+              ...batch
+            ])
+            for (const item of lsOut.split('\0')) {
+              if (item) inHead.push(item)
+            }
+          }
+          for (const batch of chunkArray(inHead, 200)) {
+            await runShadow(['--literal-pathspecs', 'reset', headOid, '--', ...batch])
+          }
+        }
+
+        if (presentToStage.size > 0) {
+          await runShadow(['--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+            input: `${[...presentToStage].join('\0')}\0`
           })
-        } else if (skippedOversizedPaths.length === 0) {
-          await runShadow(['add', '-A'])
-        } else {
-          // Exclude oversized untracked artifacts while staging all tracked edits and allowed untracked files.
-          if (trackedChanged.length > 0 || (prevDirtySet && prevDirtySet.size > 0)) {
-            await runShadow(['add', '-u'])
-          }
-          if (allowedUntracked.length > 0) {
-            await runShadow(['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-              input: `${allowedUntracked.join('\0')}\0`
-            })
-          }
         }
 
-        this.lastDirtyPathsByIndex.set(shadowIndexPath, currentDirtySet)
+        // Remember staged and removed-tracked paths so subsequent captures reconcile newly ignored or reverted files.
+        const nextDirtySet = new Set<string>(presentToStage)
+        for (const p of absentToRemove) {
+          if (!skippedOversizedPaths.includes(p)) nextDirtySet.add(p)
+        }
+        this.lastDirtyPathsByIndex.set(shadowIndexPath, nextDirtySet)
         return (await runShadow(['write-tree'])).trim()
       }
 
@@ -391,7 +578,15 @@ export class ShadowCheckpointStore {
         treeOid = await captureWithIndex(true)
       }
 
-      this.lastCaptureByWorktree.set(worktreeKey, { headOid, dirtyFingerprint, treeOid })
+      if (forceIncludePaths.length === 0) {
+        this.lastCaptureByWorktree.set(worktreeKey, {
+          commonDir: canonicalCommonDir,
+          headOid,
+          dirtyFingerprint,
+          treeOid,
+          skippedOversizedPaths
+        })
+      }
       return { treeOid, headOid, shadowRepoDir, skippedOversizedPaths, dirtyFingerprint }
     } catch (error) {
       if (timeoutController.signal.aborted && !(error instanceof PluginError)) {
@@ -510,8 +705,9 @@ export class ShadowCheckpointStore {
 
   /**
    * Restores the working tree of `repo` to an anchored checkpoint inside the shadow bare repo.
-   * Captures a pre-restore safety checkpoint first, verifies all base objects are reachable
-   * (repairing `alternates` if the repository moved), refuses unresolved conflicts unless
+   * Captures a pre-restore safety checkpoint first (unconditionally backing up every colliding
+   * ignored or oversized path that `read-tree` could overwrite), verifies all target objects are
+   * reachable (repairing `alternates` within the store), refuses unresolved conflicts unless
    * confirmed, and never touches user `HEAD`, branch refs, user `.git/index`, or reflogs.
    */
   async restoreCheckpoint(
@@ -560,7 +756,9 @@ export class ShadowCheckpointStore {
       })
     }
 
-    // Fail closed if any blob/tree referenced by the checkpoint is unreachable (e.g. after external force-GC).
+    // Fail closed if any blob/tree referenced by the checkpoint is unreachable (e.g. after user-side `git gc`),
+    // and collect target file paths so any colliding ignored/oversized file is backed up before overwriting.
+    const targetPaths: string[] = []
     try {
       const lsOut = await this.git.run(['--git-dir', shadowRepoDir, 'ls-tree', '-r', '-z', targetTreeOid], {
         cwd: shadowRepoDir,
@@ -573,7 +771,9 @@ export class ShadowCheckpointStore {
         const tab = record.indexOf('\t')
         if (tab < 0) continue
         const oid = record.slice(0, tab).split(' ')[2]
+        const relPath = record.slice(tab + 1)
         if (oid) oids.push(oid)
+        if (relPath) targetPaths.push(relPath)
       }
       if (oids.length > 0) {
         const batchOut = await this.git.run(['--git-dir', shadowRepoDir, 'cat-file', '--batch-check'], {
@@ -598,13 +798,24 @@ export class ShadowCheckpointStore {
       })
     }
 
-    // Capture a pre-restore safety checkpoint before touching any working-tree file.
+    // Detect every target path currently on disk so ignored or oversized colliding files are
+    // captured unconditionally in the pre-restore safety checkpoint before `read-tree` runs.
+    const collidingPathsOnDisk: string[] = []
+    for (const relPath of targetPaths) {
+      const info = await lstat(path.join(repo.root, relPath)).catch(() => null)
+      if (info && !info.isDirectory()) {
+        collidingPathsOnDisk.push(relPath)
+      }
+    }
+
+    // Capture an uncapped pre-restore safety checkpoint before touching any working-tree file.
     const safetySnap = await this.captureWorktreeTree(
       repo,
       {
         maxFiles: input.maxFiles ?? 10_000,
-        timeoutMs: 15_000,
-        maxUntrackedFileBytes: input.maxUntrackedFileBytes
+        timeoutMs: 30_000,
+        maxUntrackedFileBytes: input.maxUntrackedFileBytes,
+        forceIncludePaths: collidingPathsOnDisk
       },
       signal
     )
@@ -653,7 +864,8 @@ export class ShadowCheckpointStore {
 
   /**
    * Prunes old checkpoint refs and optionally runs `repack -ad` + `prune --expire=now`
-   * strictly inside the plugin-private shadow bare repo (never touching user `<commonDir>`).
+   * strictly inside the plugin-private shadow bare repo (never touching user `<commonDir>`
+   * and preserving all retained `refs/cherry/turns/*` turn-snapshot anchors).
    */
   async pruneCheckpoints(
     repo: GitRepo,
@@ -665,72 +877,94 @@ export class ShadowCheckpointStore {
     },
     signal?: AbortSignal
   ): Promise<{ readonly deletedRefs: readonly string[] }> {
-    const shadowRepoDir = await this.ensureShadowRepo(repo.commonDir, signal)
-    const stdout = await this.git
-      .run(
-        [
-          '--git-dir',
-          shadowRepoDir,
-          'for-each-ref',
-          '--sort=-committerdate',
-          '--format=%(refname)%09%(committerdate:unix)',
-          'refs/cherry/checkpoints/'
-        ],
-        { cwd: shadowRepoDir, signal, timeoutMs: 15_000 }
-      )
-      .catch(() => '')
+    const runPrune = async (runSignal?: AbortSignal): Promise<{ readonly deletedRefs: readonly string[] }> => {
+      const canonicalCommonDir = await realpath(repo.commonDir).catch(() => path.resolve(repo.commonDir))
+      const shadowRepoDir = await this.ensureShadowRepo(canonicalCommonDir, runSignal)
+      const stdout = await this.git
+        .run(
+          [
+            '--git-dir',
+            shadowRepoDir,
+            'for-each-ref',
+            '--sort=-committerdate',
+            '--format=%(refname)%09%(committerdate:unix)',
+            'refs/cherry/checkpoints/'
+          ],
+          { cwd: shadowRepoDir, signal: runSignal, timeoutMs: 15_000 }
+        )
+        .catch(() => '')
 
-    const bySession = new Map<string, Array<{ readonly ref: string; readonly createdAt: number }>>()
-    for (const line of stdout.split('\n')) {
-      if (!line.trim()) continue
-      const [ref, unixRaw] = line.split('\t')
-      if (!ref) continue
-      const rest = ref.slice('refs/cherry/checkpoints/'.length)
-      const slash = rest.indexOf('/')
-      const sessionKey = slash > 0 ? rest.slice(0, slash) : rest
-      const createdAt = (Number.parseInt(unixRaw ?? '0', 10) || 0) * 1000
-      const list = bySession.get(sessionKey) ?? []
-      list.push({ ref, createdAt })
-      bySession.set(sessionKey, list)
-    }
-
-    const now = opts?.now ?? Date.now()
-    const deletedRefs: string[] = []
-    for (const entries of bySession.values()) {
-      entries.forEach((entry, index) => {
-        const overCount = opts?.maxPerSession !== undefined && index >= opts.maxPerSession
-        const overAge = opts?.maxAgeMs !== undefined && now - entry.createdAt > opts.maxAgeMs
-        if (overCount || overAge) deletedRefs.push(entry.ref)
-      })
-    }
-
-    for (const ref of deletedRefs) {
-      await this.git
-        .run(['--git-dir', shadowRepoDir, 'update-ref', '-d', ref], {
-          cwd: shadowRepoDir,
-          signal,
-          timeoutMs: 10_000
-        })
-        .catch(() => {})
-    }
-
-    if (opts?.runGc !== false && deletedRefs.length > 0) {
-      try {
-        await this.git.run(['--git-dir', shadowRepoDir, 'repack', '-ad', '--quiet'], {
-          cwd: shadowRepoDir,
-          signal,
-          timeoutMs: 60_000
-        })
-        await this.git.run(['--git-dir', shadowRepoDir, 'prune', '--expire=now'], {
-          cwd: shadowRepoDir,
-          signal,
-          timeoutMs: 60_000
-        })
-      } catch (error) {
-        if (!(error instanceof GitCommandError)) throw error
+      const bySession = new Map<string, Array<{ readonly ref: string; readonly createdAt: number }>>()
+      for (const line of stdout.split('\n')) {
+        if (!line.trim()) continue
+        const [ref, unixRaw] = line.split('\t')
+        if (!ref) continue
+        const rest = ref.slice('refs/cherry/checkpoints/'.length)
+        const slash = rest.indexOf('/')
+        const sessionKey = slash > 0 ? rest.slice(0, slash) : rest
+        const createdAt = (Number.parseInt(unixRaw ?? '0', 10) || 0) * 1000
+        const list = bySession.get(sessionKey) ?? []
+        list.push({ ref, createdAt })
+        bySession.set(sessionKey, list)
       }
+
+      const now = opts?.now ?? Date.now()
+      const deletedRefs: string[] = []
+      for (const entries of bySession.values()) {
+        entries.forEach((entry, index) => {
+          const overCount = opts?.maxPerSession !== undefined && index >= opts.maxPerSession
+          const overAge = opts?.maxAgeMs !== undefined && now - entry.createdAt > opts.maxAgeMs
+          if (overCount || overAge) deletedRefs.push(entry.ref)
+        })
+      }
+
+      for (const ref of deletedRefs) {
+        await this.git
+          .run(['--git-dir', shadowRepoDir, 'update-ref', '-d', ref], {
+            cwd: shadowRepoDir,
+            signal: runSignal,
+            timeoutMs: 10_000
+          })
+          .catch(() => {})
+      }
+
+      if (opts?.runGc !== false && deletedRefs.length > 0) {
+        try {
+          await this.git.run(['--git-dir', shadowRepoDir, 'repack', '-ad', '--quiet'], {
+            cwd: shadowRepoDir,
+            signal: runSignal,
+            timeoutMs: 60_000
+          })
+          await this.git.run(['--git-dir', shadowRepoDir, 'prune', '--expire=now'], {
+            cwd: shadowRepoDir,
+            signal: runSignal,
+            timeoutMs: 60_000
+          })
+        } catch (error) {
+          if (!(error instanceof GitCommandError)) throw error
+        } finally {
+          // Clear cached tree OIDs for this repository so subsequent captures never reuse a pruned object.
+          for (const [wtKey, cached] of this.lastCaptureByWorktree) {
+            if (cached.commonDir === canonicalCommonDir) {
+              this.lastCaptureByWorktree.delete(wtKey)
+            }
+          }
+          const repoPrefix = `${repoKeyForCommonDir(canonicalCommonDir)}:`
+          for (const cacheKey of this.headTreeCache.keys()) {
+            if (cacheKey.startsWith(repoPrefix)) {
+              this.headTreeCache.delete(cacheKey)
+            }
+          }
+        }
+      }
+
+      return { deletedRefs }
     }
 
-    return { deletedRefs }
+    if (this.engines) {
+      const engine = await this.engines.getEngineForRepo(repo)
+      return engine.scheduler.runWrite((runSignal) => runPrune(runSignal), signal)
+    }
+    return runPrune(signal)
   }
 }
