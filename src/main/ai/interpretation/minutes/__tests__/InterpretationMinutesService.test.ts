@@ -813,6 +813,8 @@ describe('InterpretationMinutesService', () => {
       await expect(service.restorePrevious(sessionId)).rejects.toThrow(refusal('minutes_not_found'))
       await start(sessionId)
       await ended()
+      const { writtenAt } = (await read()).current
+      await edit(pointsOf(current.minutes, 'decisions')[0].id, { text: ['Mine again'] }, writtenAt)
       const { current: second } = await read()
       await service.restorePrevious(sessionId)
       expect(await read()).toEqual({ stored: true, current: edited, previous: second })
@@ -887,6 +889,16 @@ describe('InterpretationMinutesService', () => {
       await hold(sample, { end: false })
       await vi.waitFor(async () => expect(await service.readMinutes(sessionId)).toBeUndefined())
       expect(existsSync(root)).toBe(false)
+    })
+
+    it('keeps its text when somebody deletes only the minutes', async () => {
+      const sessionId = await hold(sample)
+      await start(sessionId)
+      await ended()
+      await service.deleteMinutes(sessionId)
+      expect(await service.readMinutes(sessionId)).toBeUndefined()
+      await start(sessionId)
+      expect(await ended()).toMatchObject({ phase: 'done' })
     })
 
     it('gets its minutes stored as soon as it is kept after all', async () => {

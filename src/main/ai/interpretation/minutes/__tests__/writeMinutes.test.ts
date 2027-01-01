@@ -398,6 +398,19 @@ describe('minutes that somebody wants changed', () => {
     expectComplete(sample, result, 'en')
   })
 
+  it('splits a meeting that only fits without the points from before', async () => {
+    const sample = museumMeeting('en')
+    const size = ({ system, prompt }: { system: string; prompt: string }) => countTokens(system + prompt)
+    const alone = standInModel(sample)
+    await write(sample, alone, { options: changed })
+    expect(alone.requests).toHaveLength(1)
+    const limit = size(alone.requests[0])
+    const { model } = await again(sample, { limit })
+    const parts = model.requests.filter(({ kind }) => kind === 'part')
+    expect(parts.length).toBeGreaterThan(1)
+    expect(Math.max(...parts.map(size))).toBeLessThanOrEqual(limit)
+  })
+
   it('leaves out a point whose sentence is gone', async () => {
     const sample = workshopMeeting('en')
     const model = standInModel(sample)
