@@ -212,7 +212,8 @@ beforeEach(async () => {
     host: { diskFreeBytes },
     models: [
       { id: 'hears-files', weightBytes: 200 * MB },
-      { id: 'translates-files', weightBytes: 1000 * MB }
+      { id: 'translates-files', weightBytes: 1000 * MB },
+      { id: 'nemotron-3-diarization-q4', weightBytes: 83 * MB }
     ]
   }))
   captionIpc.answer('ai.interpretation.session.get_snapshot', () => ({
@@ -568,6 +569,83 @@ describe('sound', () => {
     await userEvent.click(await button('Test microphone'))
     expect(await screen.findByRole('alert')).toHaveTextContent('Another recording or interpretation')
     expect(await button('Test microphone')).toBeVisible()
+  })
+
+  describe('speakers', () => {
+    const MODEL = { id: 'nemotron-3-diarization-q4' }
+    const SWITCH = 'feature.interpretation.speakers.enabled'
+    const toggle = () => screen.findByRole('switch', { name: 'Show speakers in the captions' })
+    const modelIs = (status: object) =>
+      act(async () => MockUseCacheUtils.setSharedCacheValue('local_model.statuses', { [MODEL.id]: status } as never))
+
+    it('leads to the download of the model once switched on, but does not start it', async () => {
+      await modelIs(MISSING)
+      openAt(SOUND)
+      expect(await toggle()).not.toBeChecked()
+      expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
+
+      await userEvent.click(await toggle())
+      await waitFor(() => expect(read(SWITCH)).toBe(true))
+      expect(await screen.findByRole('alert')).toHaveTextContent('until the speaker model is installed')
+      expect(requestsTo('local_model.download')).toEqual([])
+      await userEvent.click(await button('Install (83 MB)'))
+      await waitFor(() => expect(requestsTo('local_model.download')).toEqual([MODEL]))
+    })
+
+    it('follows the download, can cancel it, and offers another try after a failure', async () => {
+      storedPreferences.values = { [SWITCH]: true }
+      await modelIs({ status: 'downloading', percent: 41.6 })
+      openAt(SOUND)
+      expect(await screen.findByText('42%')).toBeVisible()
+      await userEvent.click(await button('Cancel installation'))
+      expect(requestsTo('local_model.cancel')).toEqual([MODEL])
+
+      await modelIs({ status: 'error', percent: 0, errorCode: 'download_failed' })
+      expect(await screen.findByRole('alert')).toHaveTextContent('Speaker model could not be downloaded.')
+      await userEvent.click(await button('Retry'))
+      await waitFor(() => expect(requestsTo('local_model.download')).toEqual([MODEL]))
+    })
+
+    it('deletes the model after asking, also while switched off, and the keyboard goes on at the switch', async () => {
+      await modelIs(READY)
+      captionIpc.answer('local_model.remove', async () => {
+        await modelIs(MISSING)
+        return { removed: true }
+      })
+      openAt(SOUND)
+      render(<PopupHost />)
+      await userEvent.click(await button('Delete'))
+      expect(requestsTo('local_model.remove')).toEqual([])
+      await userEvent.click(
+        within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete local files' })
+      )
+      await waitFor(() => expect(requestsTo('local_model.remove')).toEqual([MODEL]))
+      await waitFor(() => expect(screen.queryByText('Installed')).toBeNull())
+      await waitFor(async () => expect(await toggle()).toHaveFocus())
+    })
+
+    it('says why the model of a running session stays', async () => {
+      await modelIs(READY)
+      captionIpc.answer('local_model.remove', () => ({ removed: false, reason: 'interpretation' }))
+      const error = vi.spyOn(toast, 'error')
+      openAt(SOUND)
+      render(<PopupHost />)
+      await userEvent.click(await button('Delete'))
+      await userEvent.click(
+        within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete local files' })
+      )
+      await waitFor(() =>
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('Live captions are using this model'))
+      )
+      expect(screen.getByText('Installed')).toBeVisible()
+    })
+
+    it('cannot be switched on where the model does not work', async () => {
+      await modelIs({ status: 'unsupported', percent: 0 })
+      openAt(SOUND)
+      expect(await screen.findByText('This computer cannot tell speakers apart.')).toBeVisible()
+      expect(await toggle()).toBeDisabled()
+    })
   })
 })
 
