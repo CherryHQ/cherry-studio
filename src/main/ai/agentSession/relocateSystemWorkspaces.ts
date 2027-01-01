@@ -368,6 +368,81 @@ export async function relocateSystemWorkspaces(): Promise<Set<string>> {
     }
     return protectedSessions
   }
+  const oldRoots = new Set<string>()
+  for (const workspace of workspaces) {
+    if (workspace.type !== 'system') continue
+    try {
+      const { agents } = workspaceLayout(workspace.path)
+      if (agents !== root) oldRoots.add(agents)
+    } catch {
+      // Invalid system layouts are handled by the system relocation below.
+    }
+  }
+  const claudeRelocation = runtimeDriverRegistry.getAgentSessionDriver('claude-code')?.workspaceRelocation
+  if (claudeRelocation && oldRoots.size) {
+    for (const workspace of workspaces) {
+      if (workspace.type !== 'user') continue
+      let rows: ReturnType<typeof agentSessionMessageService.readWorkspaceRelocationHistory>
+      try {
+        rows = agentSessionMessageService.readWorkspaceRelocationHistory(workspace.id)
+      } catch (error) {
+        logger.error('Failed to read folder Claude relocation history', { workspaceId: workspace.id, error })
+        continue
+      }
+      for (const oldDataRoot of oldRoots) {
+        const oldConfig = path.join(oldDataRoot, '.claude')
+        try {
+          const history = rows
+            .map((row) => ({
+              ...row,
+              checkpoint: row.checkpoint
+                ? RuntimeForkAnchorSchema.shape.checkpoint.parse(JSON.parse(row.checkpoint))
+                : undefined
+            }))
+            .filter(
+              (row) =>
+                (row.configDir === oldConfig || row.checkpoint?.configDir === oldConfig) &&
+                (typeof row.checkpoint?.runtimeSessionId === 'string' || typeof row.resumeToken === 'string')
+            )
+          if (!history.length) continue
+          if (
+            history.some(
+              (row) =>
+                row.configDir !== oldConfig ||
+                (row.checkpoint && (row.checkpoint.runtime !== 'claude-code' || row.checkpoint.configDir !== oldConfig))
+            )
+          ) {
+            throw new Error('Claude context and checkpoint configurations disagree')
+          }
+          const checkpoints = await claudeRelocation.prepare({
+            oldPath: workspace.path,
+            newPath: workspace.path,
+            oldDataRoot,
+            directory: root,
+            history: history.map((row) => ({ ...row, runtime: 'claude-code' })),
+            assertAvailable: async () => {},
+            stage: async () => {
+              throw new Error('Folder relocation must not change native files')
+            }
+          })
+          application.get('DbService').withWriteTx((tx) => {
+            agentSessionContextService.relocateWorkspaceContextsTx(tx, workspace.id, oldDataRoot, [
+              ...new Set(history.flatMap((row) => (row.contextId ? [row.contextId] : [])))
+            ])
+            agentSessionMessageService.relocateCheckpointsTx(tx, workspace.id, checkpoints)
+          })
+        } catch (error) {
+          logger.error('Failed to relocate folder Claude contexts; original history retained', {
+            workspaceId: workspace.id,
+            error
+          })
+          for (const row of rows) {
+            if (row.configDir === oldConfig) protectedSessions.add(row.sessionId)
+          }
+        }
+      }
+    }
+  }
   for (const workspace of workspaces) {
     if (workspace.type !== 'system') continue
     const relative = path.relative(systemRoot, workspace.path)

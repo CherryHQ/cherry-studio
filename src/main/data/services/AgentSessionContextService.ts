@@ -905,7 +905,12 @@ class AgentSessionContextService {
   }
 
   /** Claude resume matches the context's config directory even when the turn has no fork checkpoint. */
-  relocateWorkspaceContextsTx(tx: DbOrTx, workspaceId: string, oldDataRoot: string): void {
+  relocateWorkspaceContextsTx(
+    tx: DbOrTx,
+    workspaceId: string,
+    oldDataRoot: string,
+    contextIds?: readonly string[]
+  ): void {
     const oldConfigDir = path.join(oldDataRoot, '.claude')
     const newConfigDir = application.getPath('feature.agents.claude.root')
     tx.update(contexts)
@@ -920,7 +925,8 @@ class AgentSessionContextService {
             contexts.sessionId,
             tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.workspaceId, workspaceId))
           ),
-          sql`json_extract(${contexts.runtimeMeta}, '$.configDir') = ${oldConfigDir}`
+          sql`json_extract(${contexts.runtimeMeta}, '$.configDir') = ${oldConfigDir}`,
+          contextIds ? inArray(contexts.id, contextIds) : undefined
         )
       )
       .run()

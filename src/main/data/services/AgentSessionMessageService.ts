@@ -998,6 +998,9 @@ export class AgentSessionMessageService {
         resumeToken: sql<
           string | null
         >`case when ${agentSessionContextTable.status} = 'active' then ${agentSessionContextTable.nativeThreadId} end`,
+        configDir: sql<
+          string | null
+        >`case when ${agentSessionContextTable.runtimeKind} = 'claude-code' then json_extract(${agentSessionContextTable.runtimeMeta}, '$.configDir') end`,
         checkpoint: sql<
           string | null
         >`(SELECT json_extract(c.checkpoint, '$.checkpoint') FROM agent_session_context_checkpoint c WHERE c.context_id = ${sessionMessagesTable.contextId} AND c.message_id = ${sessionMessagesTable.id})`
