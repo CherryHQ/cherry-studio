@@ -50,7 +50,7 @@ function svgHrefAccessor(el: Element) {
   }
 }
 
-function stubImageSurface(iframeWindow: Window) {
+function stubImageSurface(iframeWindow: Window, onImageSrc?: (value: string) => void) {
   class FakeSvgImageElement {
     static [Symbol.hasInstance](value: unknown) {
       try {
@@ -81,6 +81,7 @@ function stubImageSurface(iframeWindow: Window) {
         return this.getAttribute('src') ?? ''
       },
       set(this: HTMLImageElement, value: string) {
+        onImageSrc?.(value)
         this.setAttribute('src', value)
         setTimeout(() => this.dispatchEvent(new Event('load')), 0)
       }
@@ -164,6 +165,105 @@ describe('captureScrollableIframe restricted capture with the real html-to-image
     const { urls } = await capturedFetchUrls(buildCases(uniqueRemote())['svg image href'], false)
     expect(urls.some((url) => url.includes('example.com'))).toBe(true)
   })
+})
+
+const SVG_DATA_URL_PREFIX = 'data:image/svg+xml;charset=utf-8,'
+
+async function captureSerializedSvg(
+  ref: { current: HTMLIFrameElement },
+  options?: { restrictToLocalResources?: boolean }
+) {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 404 })))
+  const svgDataUrls: string[] = []
+  stubImageSurface(ref.current.contentWindow!, (value) => {
+    if (value.startsWith(SVG_DATA_URL_PREFIX)) svgDataUrls.push(value)
+  })
+  await captureScrollableIframe(ref, options)
+  expect(svgDataUrls.length).toBeGreaterThan(0)
+  const svgMarkup = decodeURIComponent(svgDataUrls[0].slice(SVG_DATA_URL_PREFIX.length))
+  return new DOMParser().parseFromString(svgMarkup, 'image/svg+xml')
+}
+
+describe('captureScrollableIframe live checkable input state with the real html-to-image library', () => {
+  afterEach(() => {
+    document.querySelectorAll('iframe').forEach((iframe) => iframe.remove())
+    vi.unstubAllGlobals()
+    restoreImageSurface()
+  })
+
+  it.each([true, false])(
+    'serializes a clicked unchecked checkbox as checked and restores the live DOM (restrict=%s)',
+    async (restrict) => {
+      const ref = createIframeRef('<input id="cb" type="checkbox">')
+      const cb = ref.current.contentDocument!.querySelector<HTMLInputElement>('#cb')!
+      cb.click()
+      expect(cb.checked).toBe(true)
+      expect(cb.hasAttribute('checked')).toBe(false)
+
+      const svgDoc = await captureSerializedSvg(ref, restrict ? { restrictToLocalResources: true } : {})
+
+      expect(svgDoc.querySelector('#cb')?.hasAttribute('checked')).toBe(true)
+      expect(cb.hasAttribute('checked')).toBe(false)
+      expect(cb.checked).toBe(true)
+    }
+  )
+
+  it.each([true, false])(
+    'serializes a clicked checked checkbox as unchecked and restores the live DOM (restrict=%s)',
+    async (restrict) => {
+      const ref = createIframeRef('<input id="cb" type="checkbox" checked="checked">')
+      const cb = ref.current.contentDocument!.querySelector<HTMLInputElement>('#cb')!
+      cb.click()
+      expect(cb.checked).toBe(false)
+      expect(cb.getAttribute('checked')).toBe('checked')
+
+      const svgDoc = await captureSerializedSvg(ref, restrict ? { restrictToLocalResources: true } : {})
+
+      expect(svgDoc.querySelector('#cb')?.hasAttribute('checked')).toBe(false)
+      expect(cb.getAttribute('checked')).toBe('checked')
+      expect(cb.checked).toBe(false)
+    }
+  )
+
+  it.each([true, false])(
+    'preserves an untouched initially checked checkbox control group (restrict=%s)',
+    async (restrict) => {
+      const ref = createIframeRef('<input id="cb" type="checkbox" checked>')
+      const cb = ref.current.contentDocument!.querySelector<HTMLInputElement>('#cb')!
+
+      const svgDoc = await captureSerializedSvg(ref, restrict ? { restrictToLocalResources: true } : {})
+
+      expect(svgDoc.querySelector('#cb')?.hasAttribute('checked')).toBe(true)
+      expect(cb.hasAttribute('checked')).toBe(true)
+      expect(cb.checked).toBe(true)
+    }
+  )
+
+  it.each([true, false])(
+    'serializes a switched native radio group and restores original attributes and selection (restrict=%s)',
+    async (restrict) => {
+      const ref = createIframeRef(
+        '<input id="r1" type="radio" name="choice" checked><input id="r2" type="radio" name="choice">'
+      )
+      const doc = ref.current.contentDocument!
+      const r1 = doc.querySelector<HTMLInputElement>('#r1')!
+      const r2 = doc.querySelector<HTMLInputElement>('#r2')!
+      r2.click()
+      expect(r1.checked).toBe(false)
+      expect(r1.hasAttribute('checked')).toBe(true)
+      expect(r2.checked).toBe(true)
+      expect(r2.hasAttribute('checked')).toBe(false)
+
+      const svgDoc = await captureSerializedSvg(ref, restrict ? { restrictToLocalResources: true } : {})
+
+      expect(svgDoc.querySelector('#r1')?.hasAttribute('checked')).toBe(false)
+      expect(svgDoc.querySelector('#r2')?.hasAttribute('checked')).toBe(true)
+      expect(r1.hasAttribute('checked')).toBe(true)
+      expect(r1.checked).toBe(false)
+      expect(r2.hasAttribute('checked')).toBe(false)
+      expect(r2.checked).toBe(true)
+    }
+  )
 })
 
 describe('parseCssUrlTokens', () => {
