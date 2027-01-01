@@ -6495,6 +6495,7 @@
   "settings.mcp.argsTooltip": "Ein Parameter pro Zeile",
   "settings.mcp.baseUrlTooltip": "Remote-URL-Adresse",
   "settings.mcp.builtinServers": "Integrierter Server",
+  "settings.mcp.builtinServersDescriptions.automatio": "Ein KI-Agent für Automatisierung, Programmierung und Recherche. Erfordert ein Automatio-Konto (kostenloser Start). Tool-Aufrufe verbrauchen Credits.",
   "settings.mcp.builtinServersDescriptions.brave_search": "MCP-Server-Implementierung mit Brave-Search-API, die sowohl Web- als auch lokale Suchfunktionen bietet. BRAVE_API_KEY-Umgebungsvariable muss konfiguriert werden",
   "settings.mcp.builtinServersDescriptions.browser": "Webseiten per Snapshot durchsuchen, Elemente anklicken und ausfüllen, Tabs wechseln und Dialoge bedienen. Läuft standardmäßig im Hintergrund.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "CloudBase MCP-Server für Datenbanken, Cloud-Funktionen, Objektspeicher, statisches Hosting und Deployments. Erfordert die Anmeldung mit einem CloudBase-Konto",

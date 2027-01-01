@@ -6495,6 +6495,7 @@
   "settings.mcp.argsTooltip": "每个参数占一行",
   "settings.mcp.baseUrlTooltip": "远程 URL 地址",
   "settings.mcp.builtinServers": "内置服务器",
+  "settings.mcp.builtinServersDescriptions.automatio": "用于自动化、编程和研究的 AI 智能体。需要 Automatio 账号（可免费开始）。工具调用会消耗积分。",
   "settings.mcp.builtinServersDescriptions.brave_search": "一个集成了Brave 搜索 API 的 MCP 服务器实现，提供网页与本地搜索双重功能。需要配置 BRAVE_API_KEY 环境变量",
   "settings.mcp.builtinServersDescriptions.browser": "通过页面快照浏览网页，点击和输入、切换标签页及处理对话框。默认在后台运行。",
   "settings.mcp.builtinServersDescriptions.cloudbase": "腾讯云开发 CloudBase 的 MCP 服务器，提供数据库、云函数、云存储、静态托管与部署能力。需要通过 CloudBase 账号完成登录授权",
