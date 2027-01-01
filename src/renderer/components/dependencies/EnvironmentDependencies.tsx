@@ -1593,6 +1593,8 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
   const [draft, setDraft] = useState(settings)
   // The open dialog traps focus, so a failed write is shown inside it; the window toast is unreachable.
   const [saveError, setSaveError] = useState<unknown>(null)
+  // Other fields save without the typed token, so only a later token write may clear its failure.
+  const [tokenSaveError, setTokenSaveError] = useState<unknown>(null)
   // A fresh token per open session; a write that settles once it is gone reports through the toast.
   const sessionRef = useRef<object | null>(null)
   const settingsRef = useRef(settings)
@@ -1613,6 +1615,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
       draftRef.current = settingsRef.current
       setDraft(settingsRef.current)
       setSaveError(null)
+      setTokenSaveError(null)
       sessionRef.current = {}
     }
     return () => {
@@ -1620,9 +1623,9 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
     }
   }, [open])
 
-  const reportSaveFailure = (session: object | null, error: unknown) => {
+  const reportSaveFailure = (session: object | null, error: unknown, show: (error: unknown) => void) => {
     if (session && session === sessionRef.current) {
-      setSaveError(error)
+      show(error)
       return
     }
     toast.error({
@@ -1640,10 +1643,12 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
       .then(() => setSettings(next))
       .then(
         () => {
-          if (session && session === sessionRef.current) setSaveError(null)
+          if (!session || session !== sessionRef.current) return
+          setSaveError(null)
+          setTokenSaveError(null)
         },
         (error) => {
-          reportSaveFailure(session, error)
+          reportSaveFailure(session, error, setTokenSaveError)
           // The input keeps the typed token only when its commit rejects.
           throw error
         }
@@ -1662,7 +1667,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
         () => {
           if (session && session === sessionRef.current) setSaveError(null)
         },
-        (error) => reportSaveFailure(session, error)
+        (error) => reportSaveFailure(session, error, setSaveError)
       )
   }
   const commitUrl = (key: 'githubMirror' | 'npmRegistry' | 'pipIndexUrl', value: string) => {
@@ -1671,6 +1676,21 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
     updateDraft(key, trimmed)
     if (trimmed !== settingsRef.current[key]) commit({ [key]: trimmed })
   }
+  const saveFailureNotice = (error: unknown) =>
+    error ? (
+      <ErrorNotice
+        variant="inline"
+        title={t('common.save_failed')}
+        detail={
+          <ErrorDetailAction
+            error={error}
+            message={t('common.save_failed')}
+            operation="binary.save_install_settings"
+            source="settings.dependencies"
+          />
+        }
+      />
+    ) : null
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1723,6 +1743,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
               onCommit={commitToken}
               ownerReportsFailure
             />
+            {saveFailureNotice(tokenSaveError)}
             <FieldDescription>{t('settings.dependencies.installSettings.githubToken.help')}</FieldDescription>
           </Field>
           <DescriptionSwitch
@@ -1733,20 +1754,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
             checked={draft.verifySignatures}
             onCheckedChange={(verifySignatures) => commit({ verifySignatures })}
           />
-          {saveError ? (
-            <ErrorNotice
-              variant="inline"
-              title={t('common.save_failed')}
-              detail={
-                <ErrorDetailAction
-                  error={saveError}
-                  message={t('common.save_failed')}
-                  operation="binary.save_install_settings"
-                  source="settings.dependencies"
-                />
-              }
-            />
-          ) : null}
+          {saveFailureNotice(saveError)}
         </div>
       </DialogContent>
     </Dialog>

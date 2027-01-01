@@ -311,6 +311,30 @@ describe('EnvironmentDependencies', () => {
     expect(JSON.stringify(context)).not.toContain('typed-token')
   })
 
+  // Other fields save without the typed token, so their success used to hide that the token was never stored.
+  it('keeps the token failure visible while other settings save and clears it once the token saves', async () => {
+    setInstallSettingsMock.mockRejectedValueOnce(new Error('token preference write failed'))
+    render(<EnvironmentDependencies />)
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
+    const dialog = screen.getByRole('dialog')
+    const token = screen.getByLabelText('settings.dependencies.installSettings.githubToken.label')
+    fireEvent.change(token, { target: { value: 'typed-token' } })
+    fireEvent.blur(token)
+    fireEvent.click(screen.getByText('settings.dependencies.installSettings.verifySignatures.label'))
+
+    await waitFor(() => expect(setInstallSettingsMock).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(setInstallSettingsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ githubToken: '', verifySignatures: false })
+    )
+    expect(within(dialog).getByText('common.save_failed')).toBeInTheDocument()
+    expect(token).toHaveValue('typed-token')
+
+    fireEvent.blur(token)
+    await waitFor(() => expect(within(dialog).queryByText('common.save_failed')).not.toBeInTheDocument())
+    expect(setInstallSettingsMock).toHaveBeenLastCalledWith(expect.objectContaining({ githubToken: 'typed-token' }))
+  })
+
   it('reports a token write that fails after the dialog closed through one toast with the cause', async () => {
     const write = Promise.withResolvers<void>()
     setInstallSettingsMock.mockImplementationOnce(() => write.promise)
