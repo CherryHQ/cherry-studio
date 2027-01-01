@@ -31,6 +31,7 @@ function metricsFromAggregate(stats: AgentSessionStats): AgentSessionMetrics {
     // no measurement, leaves the sums as lower bounds.
     usageIncomplete:
       stats.invocationCount < stats.turnCount ||
+      stats.cacheCoveredTurnCount < stats.turnCount ||
       stats.inputMeasurementCount < stats.invocationCount ||
       stats.outputMeasurementCount < stats.invocationCount,
     turns: stats.turnCount,
@@ -39,7 +40,7 @@ function metricsFromAggregate(stats: AgentSessionStats): AgentSessionMetrics {
     ...(stats.totalOutputTokens !== null ? { outputTokens: stats.totalOutputTokens } : {}),
     cacheReadTokens: stats.cacheReadTokens,
     cacheWriteTokens: stats.cacheWriteTokens,
-    // A hit rate is only shown when every invocation reported a cache breakdown.
+    // A hit rate is only shown when every completed turn reported a cache breakdown.
     ...(stats.cacheCoverageComplete && stats.cacheHitRate !== null ? { cacheHitRate: stats.cacheHitRate } : {}),
     ...(stats.avgTimeFirstTokenMs !== null ? { timeFirstTokenMs: stats.avgTimeFirstTokenMs } : {}),
     ...(stats.tokensPerSecond !== null ? { tokensPerSecond: stats.tokensPerSecond } : {})

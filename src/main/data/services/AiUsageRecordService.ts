@@ -2653,7 +2653,6 @@ export class AiUsageRecordService {
       total_output_tokens: number
       input_measurements: number
       output_measurements: number
-      cache_telemetry_count: number
       cache_read_tokens: number
       cache_write_tokens: number
       no_cache_tokens: number
@@ -2668,12 +2667,6 @@ export class AiUsageRecordService {
         COALESCE(SUM(COALESCE(r.output_tokens, 0)), 0) AS total_output_tokens,
         COALESCE(SUM(CASE WHEN r.input_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS input_measurements,
         COALESCE(SUM(CASE WHEN r.output_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS output_measurements,
-        COALESCE(SUM(
-          CASE
-            WHEN r.cache_read_tokens IS NOT NULL OR r.cache_write_tokens IS NOT NULL THEN r.request_count
-            ELSE 0
-          END
-        ), 0) AS cache_telemetry_count,
         COALESCE(SUM(COALESCE(r.cache_read_tokens, 0)), 0) AS cache_read_tokens,
         COALESCE(SUM(COALESCE(r.cache_write_tokens, 0)), 0) AS cache_write_tokens,
         COALESCE(SUM(
@@ -2756,7 +2749,6 @@ export class AiUsageRecordService {
       total_output_tokens: number
       input_measurements: number
       output_measurements: number
-      cache_telemetry_count: number
       cache_read_tokens: number
       cache_write_tokens: number
       no_cache_tokens: number
@@ -2771,13 +2763,6 @@ export class AiUsageRecordService {
           CASE WHEN json_extract(m.data, '$.localTurnUsage.usage.outputTokens') IS NOT NULL THEN 1 ELSE 0 END
         ), 0) AS output_measurements,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0)), 0) AS total_output_tokens,
-        COALESCE(SUM(
-          CASE
-            WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
-              OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL THEN 1
-            ELSE 0
-          END
-        ), 0) AS cache_telemetry_count,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)), 0) AS cache_read_tokens,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)), 0) AS cache_write_tokens,
         COALESCE(SUM(${localTurnUsageNoCacheTokensSql(sql`m.data`, false)}), 0) AS no_cache_tokens
@@ -2814,6 +2799,46 @@ export class AiUsageRecordService {
         AND (p.type = 'dynamic-tool' OR p.type LIKE 'tool-%')
     `)
 
+    // Coverage is decided per completed message rather than by comparing invocation and turn totals: a
+    // forked or copied turn carries no usage of its own, and one turn can hold several invocations.
+    const coverageRow = db.get<{ covered_turns: number }>(sql`
+      SELECT COALESCE(SUM(covered), 0) AS covered_turns
+      FROM (
+        SELECT
+          CASE
+            WHEN EXISTS (
+              SELECT 1
+              FROM ai_usage_record r
+              WHERE r.message_kind = 'agent-session'
+                AND r.message_id = m.id
+            ) THEN
+              CASE
+                WHEN EXISTS (
+                  SELECT 1
+                  FROM ai_usage_record r
+                  WHERE r.message_kind = 'agent-session'
+                    AND r.message_id = m.id
+                    AND r.cache_read_tokens IS NULL
+                    AND r.cache_write_tokens IS NULL
+                ) THEN 0
+                ELSE 1
+              END
+            WHEN json_valid(m.data)
+              AND json_type(m.data, '$.localTurnUsage') = 'object'
+              AND COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') != 'gateway'
+              AND (
+                json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
+                OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
+              ) THEN 1
+            ELSE 0
+          END AS covered
+        FROM agent_session_message m INDEXED BY agent_session_message_session_id_uniq
+        WHERE m.session_id = ${sessionId}
+          AND m.role = 'assistant'
+          AND m.status = 'success'
+      )
+    `)
+
     const invocationCount = (providerRow?.invocation_count ?? 0) + (localRow?.turn_count ?? 0)
     const turnCount = turnRow?.turn_count ?? 0
     const toolStepCount = toolStepRow?.tool_step_count ?? 0
@@ -2830,9 +2855,10 @@ export class AiUsageRecordService {
     const tokensPerSecond =
       measuredOutputTokens > 0 && generationDurationMs > 0 ? measuredOutputTokens / (generationDurationMs / 1000) : null
 
-    const cacheTelemetryInvocations = (providerRow?.cache_telemetry_count ?? 0) + (localRow?.cache_telemetry_count ?? 0)
-    // A hit rate is only meaningful when every invocation reported a cache breakdown.
-    const cacheCoverageComplete = invocationCount > 0 && cacheTelemetryInvocations >= invocationCount
+    // A hit rate is only meaningful when every completed turn reported a cache breakdown, so a turn that
+    // was copied in from a fork keeps the rate suppressed until its own usage exists.
+    const cacheCoveredTurnCount = Math.min(coverageRow?.covered_turns ?? 0, turnCount)
+    const cacheCoverageComplete = turnCount > 0 && cacheCoveredTurnCount >= turnCount
     // A missing measurement stays unavailable instead of becoming an observed zero, and the counts let
     // the reader tell a complete total from a partial one.
     const inputMeasurementCount = (providerRow?.input_measurements ?? 0) + (localRow?.input_measurements ?? 0)
@@ -2855,6 +2881,7 @@ export class AiUsageRecordService {
       totalOutputTokens,
       inputMeasurementCount,
       outputMeasurementCount,
+      cacheCoveredTurnCount,
       cacheCoverageComplete,
       cacheHitRate,
       cacheReadTokens,

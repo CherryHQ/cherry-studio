@@ -20,7 +20,9 @@ export interface AgentSessionStats {
   readonly inputMeasurementCount: number
   /** Invocations that reported an output measurement; fewer than `invocationCount` makes the total partial. */
   readonly outputMeasurementCount: number
-  /** False when some invocation reported no cache breakdown, so the hit rate is only a sample. */
+  /** Completed turns that reported a cache breakdown; fewer than `turnCount` makes the cache figures partial. */
+  readonly cacheCoveredTurnCount: number
+  /** False when some completed turn reported no cache breakdown, so the hit rate is only a sample. */
   readonly cacheCoverageComplete: boolean
   /** Cache hit rate in [0, 1]; null when no observable cache tokens exist. */
   readonly cacheHitRate: number | null
@@ -47,6 +49,7 @@ export const EMPTY_AGENT_SESSION_STATS: AgentSessionStats = {
   totalOutputTokens: null,
   inputMeasurementCount: 0,
   outputMeasurementCount: 0,
+  cacheCoveredTurnCount: 0,
   cacheCoverageComplete: false,
   cacheHitRate: null,
   cacheReadTokens: 0,

@@ -1302,9 +1302,22 @@ describe('AiUsageRecordService', () => {
       ])
       .run()
 
+    // Tool steps come from the persisted part rows the writer stores, not from the usage records, so a
+    // text part has to stay out of the count.
+    const insertPart = dbh.sqlite.prepare(
+      `INSERT INTO agent_session_message_part (id, message_id, session_id, seq, type, payload, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, '{}', 0, 0)`
+    )
+    insertPart.run('part-stats-tool-1', msg1, 'session-stats-1', 0, 'dynamic-tool')
+    insertPart.run('part-stats-tool-2', msg1, 'session-stats-1', 1, 'tool-result')
+    insertPart.run('part-stats-text-1', msg1, 'session-stats-1', 2, 'text')
+
     // Empty before any invocations in session-stats-2.
     expect(aiUsageRecordService.getAgentSessionStats('session-stats-2')).toMatchObject({
       invocationCount: 0,
+      turnCount: 1,
+      cacheCoveredTurnCount: 0,
+      cacheCoverageComplete: false,
       cacheHitRate: null,
       tokensPerSecond: null,
       avgTimeFirstTokenMs: null,
@@ -1374,9 +1387,19 @@ describe('AiUsageRecordService', () => {
     // - cacheHitRate = 2400 / 3000 = 0.8
     // - TPS = (100 + 200) / ((2000 + 2000) / 1000) = 300 / 4 = 75
     // - avgTTFT = (400 + 200) / 2 = 300ms, latestTTFT = 200ms, ttftCount = 2
+    // The gateway turn is a completed turn but reports no cache breakdown of its own (its usage is
+    // normalized elsewhere), so the rate stays a sample for this session.
     const stats1 = aiUsageRecordService.getAgentSessionStats('session-stats-1')
-    expect(stats1).toMatchObject({
+    expect(stats1).toEqual({
       invocationCount: 3,
+      turnCount: 3,
+      toolStepCount: 2,
+      totalInputTokens: 3_000,
+      totalOutputTokens: 500,
+      inputMeasurementCount: 3,
+      outputMeasurementCount: 3,
+      cacheCoveredTurnCount: 2,
+      cacheCoverageComplete: false,
       cacheHitRate: 0.8,
       cacheReadTokens: 2_400,
       cacheWriteTokens: 200,
@@ -1389,10 +1412,19 @@ describe('AiUsageRecordService', () => {
       ttftInvocationCount: 2
     })
 
-    // Session 2 keeps explicit 0% cache hit rate isolated from session 1.
+    // Session 2 keeps explicit 0% cache hit rate isolated from session 1, and its one completed turn
+    // reported a breakdown, so its rate is complete.
     const stats2 = aiUsageRecordService.getAgentSessionStats('session-stats-2')
-    expect(stats2).toMatchObject({
+    expect(stats2).toEqual({
       invocationCount: 1,
+      turnCount: 1,
+      toolStepCount: 0,
+      totalInputTokens: 500,
+      totalOutputTokens: 50,
+      inputMeasurementCount: 1,
+      outputMeasurementCount: 1,
+      cacheCoveredTurnCount: 1,
+      cacheCoverageComplete: true,
       cacheHitRate: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
@@ -1426,10 +1458,11 @@ describe('AiUsageRecordService', () => {
       spy.mockRestore()
     }
 
-    // The session projection prepares five statements: provider usage, latest TTFT, non-gateway local
-    // turns, and the two session-scoped counts (completed turns and their tool steps).
-    expect(plans).toHaveLength(5)
-    const [providerPlan, latestTtftPlan, localPlan] = plans
+    // The session projection prepares six statements: provider usage, latest TTFT, non-gateway local
+    // turns, the two session-scoped counts (completed turns and their tool steps), and the per-turn
+    // cache coverage probe.
+    expect(plans).toHaveLength(6)
+    const [providerPlan, latestTtftPlan, localPlan, , , coveragePlan] = plans
 
     // Both provider queries must drive from agent_session_message (session_id=?) before probing ai_usage_record.
     for (const plan of [providerPlan, latestTtftPlan]) {
@@ -1448,6 +1481,12 @@ describe('AiUsageRecordService', () => {
       )
     ).toBe(true)
     expect(localPlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+
+    // The coverage probe walks only this session's messages and reaches usage records by message.
+    expect(coveragePlan.some((detail) => detail.includes('agent_session_message_session_id_uniq (session_id=?)'))).toBe(
+      true
+    )
+    expect(coveragePlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
   })
 
   it('reconciles historical exclusive-input ACP localTurnUsage rows across session stats and usage queries', () => {
