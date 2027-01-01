@@ -125,6 +125,7 @@ import { type AssistantGroupActionContext, assistantGroupMenu } from './assistan
 import { AssistantGroupMoreMenu } from './AssistantGroupMoreMenu'
 import { TopicListBody } from './TopicListBody'
 import { EMPTY_TOPIC_LIST_ITEM_RECONCILIATION, reconcileTopicListItems } from './topicListItemSharing'
+import { useTopicSelection } from './useTopicSelection'
 
 const logger = loggerService.withContext('Topics')
 
@@ -372,9 +373,6 @@ export function Topics({
   const listRef = useRef<HTMLDivElement>(null)
   const [deletingAssistantGroupId, setDeletingAssistantGroupId] = useState<string | null>(null)
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
-  const [isTopicSelectionMode, setIsTopicSelectionMode] = useState(false)
-  const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set())
-  const [isBulkArchivingTopics, setIsBulkArchivingTopics] = useState(false)
   const bulkArchivingTopicsRef = useRef(false)
   const deletingAssistantGroupIdRef = useRef<string | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
@@ -754,97 +752,25 @@ export function Topics({
     [clearActiveTopic, deleteTopicById, refreshTopics, restoreTopic, setActiveTopic, t]
   )
 
-  const handleToggleTopicSelection = useCallback((topicId: string, selected: boolean) => {
-    setSelectedTopicIds((current) => {
-      const next = new Set(current)
-      if (selected) next.add(topicId)
-      else next.delete(topicId)
-      return next
-    })
-  }, [])
-
-  const handleSelectAllFilteredTopics = useCallback((filteredItems: readonly Topic[]) => {
-    setSelectedTopicIds((current) => {
-      const next = new Set(current)
-      for (const topic of filteredItems) {
-        if (!topic.pinned) next.add(topic.id)
-      }
-      return next
-    })
-  }, [])
-
-  const handleCancelTopicSelection = useCallback(() => {
-    setSelectedTopicIds(new Set())
-    setIsTopicSelectionMode(false)
-  }, [])
-
-  const handleArchiveSelectedTopics = useCallback(async () => {
-    if (bulkArchivingTopicsRef.current) return
-
-    const topicsToArchive = topicsRef.current.filter((topic) => selectedTopicIds.has(topic.id) && !topic.pinned)
-    if (topicsToArchive.length === 0) return
-
-    bulkArchivingTopicsRef.current = true
-    setIsBulkArchivingTopics(true)
-    const topicIds = topicsToArchive.map((topic) => topic.id)
-    const topicIdSet = new Set(topicIds)
-    const activeTopicId = activeTopicIdRef.current
-    const replacement = topicIdSet.has(activeTopicId)
-      ? findLatestActive(topicsRef.current.filter((topic) => !topicIdSet.has(topic.id)))
-      : undefined
-
-    try {
-      const result = await deleteTopicsByIds(topicIds)
-      const deletedIds = [...result.deletedIds]
-      if (deletedIds.length === 0) {
-        await refreshTopics().catch((err) => {
-          logger.warn('Failed to refresh after stale topic batch archive', { err })
-        })
-        toast.info(t('recycle_bin.already_moved'))
-        return
-      }
-
-      showRecycleBinBatchUndo({
-        itemCount: deletedIds.length,
-        onUndo: () =>
-          restoreRecycleBinItems({
-            ids: deletedIds,
-            restore: restoreTopic,
-            getActive: (id) => dataApiService.get(`/topics/${id}`),
-            refresh: refreshTopics
-          })
-      })
-
-      await refreshTopics().catch((err) => {
-        logger.warn('Failed to refresh topics after batch archive', { err })
-      })
-
-      const deletedIdSet = new Set(deletedIds)
-      const currentActiveTopicId = activeTopicIdRef.current
-      if (deletedIdSet.has(activeTopicId) && (!currentActiveTopicId || deletedIdSet.has(currentActiveTopicId))) {
-        if (replacement) setActiveTopic(replacement)
-        else clearActiveTopic()
-      }
-      handleCancelTopicSelection()
-    } catch (err) {
-      logger.error('Failed to batch archive topics', { topicIds, err })
-      if (isTrashTargetNotFoundError(err)) toast.info(t('recycle_bin.already_moved'))
-      else if (isTrashTopicBusyError(err)) toast.info(t('recycle_bin.move.blocked_generation'))
-      else toast.error(t('recycle_bin.move_failed'))
-    } finally {
-      bulkArchivingTopicsRef.current = false
-      setIsBulkArchivingTopics(false)
-    }
-  }, [
+  const {
+    isTopicSelectionMode,
+    setIsTopicSelectionMode,
+    selectedTopicIds,
+    isBulkArchivingTopics,
+    handleToggleTopicSelection,
+    handleSelectAllFilteredTopics,
+    handleCancelTopicSelection,
+    handleArchiveSelectedTopics
+  } = useTopicSelection({
+    activeTopicIdRef,
     clearActiveTopic,
     deleteTopicsByIds,
-    handleCancelTopicSelection,
     refreshTopics,
     restoreTopic,
-    selectedTopicIds,
     setActiveTopic,
-    t
-  ])
+    t,
+    topicsRef
+  })
   const handlePermanentDeleteTopic = useCallback(
     async (topic: Topic) => {
       if (permanentDeleteLockRef.current) return
