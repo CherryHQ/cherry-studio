@@ -2,7 +2,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { TerminalJobStatus } from '@shared/data/api/schemas/jobs'
-import type { FileProcessorId } from '@shared/data/preference/preferenceTypes'
+import type { FileProcessorId, FileProcessorOverride } from '@shared/data/preference/preferenceTypes'
 import type { FileHandle } from '@shared/data/types/file'
 import { ListAvailableFileProcessorsResultSchema } from '@shared/data/types/fileProcessing'
 
@@ -173,6 +173,35 @@ export class FileProcessingService extends BaseService {
       .filter(([, processor]) => processor.isSupported())
       .map(([processorId]) => processorId as FileProcessorId)
     return ListAvailableFileProcessorsResultSchema.parse({ processorIds })
+  }
+
+  /**
+   * Clear one processor's saved recognition options back to its preset, keeping the credentials
+   * and the hosts that identify where it points: resetting a form must not make the user re-enter
+   * a working key. Which fields survive is a file-processing decision, so it lives here rather
+   * than in the preference service that stores the map.
+   */
+  async resetProcessorOptions(processorId: FileProcessorId): Promise<void> {
+    const preferences = application.get('PreferenceService')
+    const key = 'feature.file_processing.overrides' as const
+    const current = preferences.get(key)
+    const override = current[processorId]
+    if (!override) return
+    const next = { ...current }
+    const kept: FileProcessorOverride = {}
+    if (override.apiKeys?.length) {
+      kept.apiKeys = override.apiKeys
+      for (const feature of ['image_to_text', 'document_to_markdown'] as const) {
+        const apiHost = override.capabilities?.[feature]?.apiHost
+        if (typeof apiHost === 'string') {
+          kept.capabilities ??= {}
+          kept.capabilities[feature] = { apiHost }
+        }
+      }
+    }
+    if (Object.keys(kept).length) next[processorId] = kept
+    else delete next[processorId]
+    await preferences.set(key, next)
   }
 
   /** Reachability is distinct from a successful protocol or authentication check. */

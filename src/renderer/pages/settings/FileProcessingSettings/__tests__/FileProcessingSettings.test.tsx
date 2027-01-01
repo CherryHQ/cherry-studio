@@ -335,7 +335,10 @@ describe('processing settings pages', () => {
     await user.click(await screen.findByRole('button', { name: 'settings.tool.file_processing.reset_options' }))
     const params = show.mock.calls.at(-1)?.[0]
     expect(params).toBeDefined()
-    vi.mocked(preferenceService.resetFileProcessorOptions).mockRejectedValueOnce(new Error('reset write failed'))
+    ipcRequestMock.mockImplementation((route: string) => {
+      if (route === 'file_processing.reset_processor_options') return Promise.reject(new Error('reset write failed'))
+      return Promise.resolve(undefined)
+    })
     await expect(params!.action()).rejects.toThrow('reset write failed')
     show.mockRestore()
   })

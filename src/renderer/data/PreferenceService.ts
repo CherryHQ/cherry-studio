@@ -2,7 +2,6 @@ import { isEqual } from 'es-toolkit/compat'
 
 import { loggerService } from '@logger'
 import type {
-  FileProcessorId,
   PreferenceUpdateOptions,
   UnifiedPreferenceKeyType,
   UnifiedPreferenceMultipleResultType,
@@ -243,10 +242,6 @@ export class PreferenceService {
       logger.error(`Pessimistic update failed for ${key}`)
       throw error
     }
-  }
-
-  public async resetFileProcessorOptions(processorId: FileProcessorId): Promise<void> {
-    await window.api.preference.resetFileProcessorOptions(processorId)
   }
 
   // Read the source of truth without changing the cache or subscriptions.

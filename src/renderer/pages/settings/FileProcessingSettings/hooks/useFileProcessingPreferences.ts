@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react'
 
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
+import { ipcApi } from '@renderer/ipc'
 import type {
   FileProcessorFeature,
   FileProcessorId,
@@ -133,7 +134,7 @@ export function useFileProcessingPreferences() {
     // Queue behind pending whole-map writes: an edit that lands after the reset would put the
     // cleared override back, so the reset runs in the same order the user made the changes.
     await overrideWrites.queue(async () => {
-      await preferenceService.resetFileProcessorOptions(processorId)
+      await ipcApi.request('file_processing.reset_processor_options', { processorId })
     })
   }, [])
 

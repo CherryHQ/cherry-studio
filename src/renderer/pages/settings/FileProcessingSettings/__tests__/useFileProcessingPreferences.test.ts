@@ -13,6 +13,12 @@ const preferencesMock = vi.hoisted(() => ({
 }))
 const overridesMock = vi.hoisted(() => ({ value: {} as FileProcessorOverrides }))
 
+const ipcRequestMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: ipcRequestMock }
+}))
+
 vi.mock('@data/hooks/usePreference', () => ({
   useMultiplePreferences: () => [preferencesMock, setPreferencesMock],
   usePreference: () => [overridesMock.value, setOverridesMock]
@@ -90,8 +96,7 @@ describe('useFileProcessingPreferences', () => {
   })
 
   it('runs a reset behind an option write that is still in flight', async () => {
-    const { preferenceService } = await import('@data/PreferenceService')
-    const reset = vi.spyOn(preferenceService, 'resetFileProcessorOptions').mockResolvedValue(undefined)
+    const reset = ipcRequestMock.mockResolvedValue(undefined)
     let releaseWrite: () => void = () => {}
     setOverridesMock.mockReturnValueOnce(
       new Promise<void>((resolve) => {
@@ -108,8 +113,8 @@ describe('useFileProcessingPreferences', () => {
 
     releaseWrite()
     await Promise.all([write, resetPromise])
-    expect(reset).toHaveBeenCalledWith('minicpm')
-    reset.mockRestore()
+    expect(reset).toHaveBeenCalledWith('file_processing.reset_processor_options', { processorId: 'minicpm' })
+    ipcRequestMock.mockReset()
   })
 
   it('writes language options from the current overrides', async () => {

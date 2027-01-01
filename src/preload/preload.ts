@@ -6,7 +6,6 @@ import type { CreateDirectoryOptions } from 'webdav'
 import type { DataApiDataChangeEffect, DataRequest, DataResponse } from '@shared/data/api/types'
 import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes'
 import type {
-  FileProcessorId,
   UnifiedPreferenceKeyType,
   UnifiedPreferenceMultipleResultType,
   UnifiedPreferenceType
@@ -150,8 +149,6 @@ const api = {
       key: K,
       value: UnifiedPreferenceType[K]
     ): Promise<UnifiedPreferenceType[K]> => ipcRenderer.invoke(IpcChannel.Preference_Set, key, value),
-    resetFileProcessorOptions: (processorId: FileProcessorId): Promise<void> =>
-      ipcRenderer.invoke(IpcChannel.Preference_ResetFileProcessorOptions, processorId),
     getMultipleRaw: <K extends UnifiedPreferenceKeyType>(keys: K[]): Promise<UnifiedPreferenceMultipleResultType<K>> =>
       ipcRenderer.invoke(IpcChannel.Preference_GetMultipleRaw, keys),
     setMultiple: (updates: Partial<UnifiedPreferenceType>): Promise<Partial<UnifiedPreferenceType>> =>
