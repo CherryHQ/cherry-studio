@@ -2028,6 +2028,7 @@ describe('AgentSessionMessageService', () => {
       } else {
         agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
       }
+      // Deleting a completed turn also republishes the session statistics, which no longer count it.
       expect(notifyDataApiDataChangeMock.mock.calls).toEqual([
         [
           [
@@ -2035,7 +2036,15 @@ describe('AgentSessionMessageService', () => {
               endpoint: '/agent-sessions/:sessionId/messages',
               kind: operation === 'edit' ? 'projection' : 'membership',
               routeParams: { sessionId: SESSION_ID }
-            }
+            },
+            ...(operation === 'delete'
+              ? [
+                  {
+                    endpoint: '/agent-sessions/:sessionId/stats',
+                    routeParams: { sessionId: SESSION_ID }
+                  }
+                ]
+              : [])
           ]
         ]
       ])
