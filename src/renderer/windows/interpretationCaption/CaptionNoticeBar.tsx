@@ -6,6 +6,7 @@ import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
 import { gapText } from '@renderer/components/interpretation/captionLabels'
 import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
 import { cn } from '@renderer/utils/style'
+import type { InterpretationSoundSource } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
 import { type CaptionNotice, captionNotice } from './captionNotice'
@@ -30,17 +31,25 @@ const PAUSED_KEYS = {
   user: 'interpretation.caption.notice.paused',
   'screen-locked': 'interpretation.caption.notice.paused_screen_locked',
   'system-sleep': 'interpretation.caption.notice.paused_system_sleep',
-  'microphone-unavailable': 'interpretation.caption.notice.paused_microphone_unavailable'
+  'microphone-unavailable': 'interpretation.caption.notice.paused_microphone_unavailable',
+  'system-sound-unavailable': 'interpretation.caption.notice.paused_system_sound_unavailable',
+  'sound-unavailable': 'interpretation.caption.notice.paused_sound_unavailable'
+} as const
+
+const LOST_KEYS = {
+  microphone: 'interpretation.caption.notice.lost_microphone',
+  system: 'interpretation.caption.notice.lost_system_sound'
 } as const
 
 /** What the session is doing, in words. A refused command comes first: someone is waiting for its result. */
 export function useCaptionMessage(
   session: CaptionSession,
   hasCaptions: boolean,
-  refusal: InterpretationErrorReason | undefined
+  refusal: InterpretationErrorReason | undefined,
+  lost?: InterpretationSoundSource
 ): CaptionMessage | undefined {
   const { t } = useTranslation()
-  const notice = useCaptionNotice(session, hasCaptions)
+  const notice = useCaptionNotice(session, hasCaptions, lost)
   if (refusal) return { icon: TriangleAlert, text: t(ERROR_KEYS[refusal]) }
   if (!notice) return undefined
   switch (notice.type) {
@@ -52,6 +61,8 @@ export function useCaptionMessage(
       return { icon: Pause, text: t(PAUSED_KEYS[notice.reason]) }
     case 'gap':
       return { icon: TriangleAlert, text: gapText(t, notice.gap) }
+    case 'lost':
+      return { icon: TriangleAlert, text: t(LOST_KEYS[notice.source]) }
     default:
       return { icon: LoaderCircle, text: t(PHASE_KEYS[notice.type]) }
   }
@@ -75,9 +86,13 @@ export const CaptionNoticeBar: FC<{ message: CaptionMessage }> = ({ message }) =
   </div>
 )
 
-function useCaptionNotice(session: CaptionSession, hasCaptions: boolean): CaptionNotice | undefined {
+function useCaptionNotice(
+  session: CaptionSession,
+  hasCaptions: boolean,
+  lost?: InterpretationSoundSource
+): CaptionNotice | undefined {
   const [now, setNow] = useState(() => performance.now())
-  const { notice, changesAt } = captionNotice(session, hasCaptions, now)
+  const { notice, changesAt } = captionNotice(session, hasCaptions, now, lost)
 
   useEffect(() => {
     if (changesAt === undefined) return

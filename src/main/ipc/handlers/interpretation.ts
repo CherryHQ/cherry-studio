@@ -1,5 +1,5 @@
 import { application } from '@application'
-import { interpretationIpcError, InterpretationRuntimeError } from '@main/ai/interpretation/InterpretationRuntimeError'
+import { interpretationIpcError } from '@main/ai/interpretation/InterpretationRuntimeError'
 import type { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import type { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
 import type { interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
@@ -21,11 +21,6 @@ async function callMicrophone<T>(operation: (service: InterpretationMicrophoneSe
   }
 }
 
-/** Sessions only hear the microphone so far. Without an answer, the settings offer no other source. */
-async function refuseSystemSound(): Promise<never> {
-  throw interpretationIpcError(new InterpretationRuntimeError('system_sound_unsupported'))
-}
-
 export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequestSchemas> = {
   'ai.interpretation.engine.list': () => callInterpretation((service) => service.listEngines()),
   'ai.interpretation.engine.list_models': () => callInterpretation((service) => service.listModels()),
@@ -40,10 +35,12 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
     callInterpretation((service) => service.clearTranscript(sessionId)),
   'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
   'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
-  'ai.interpretation.system_sound.get_state': refuseSystemSound,
-  'ai.interpretation.system_sound.open_settings': refuseSystemSound,
-  'ai.interpretation.system_sound.begin_check': refuseSystemSound,
-  'ai.interpretation.system_sound.finish_check': refuseSystemSound,
+  'ai.interpretation.system_sound.get_state': () => callMicrophone((service) => service.getSystemSoundState()),
+  'ai.interpretation.system_sound.open_settings': () => callMicrophone((service) => service.openSystemSoundSettings()),
+  'ai.interpretation.system_sound.begin_check': (_input, { senderId }) =>
+    callMicrophone((service) => service.beginSystemSoundCheck(senderId)),
+  'ai.interpretation.system_sound.finish_check': (input, { senderId }) =>
+    callMicrophone((service) => service.finishSystemSoundCheck(senderId, input)),
   'ai.interpretation.caption_window.open_session': () =>
     application.get('InterpretationCaptionWindowService').openSession(),
   'ai.interpretation.caption_window.get_place': async () =>

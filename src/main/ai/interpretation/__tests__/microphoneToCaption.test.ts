@@ -54,8 +54,8 @@ beforeEach(async () => {
       onWindowDestroyedByType: () => ({ dispose: () => {} })
     }),
     IpcApiService: () => ({
-      send: (_id: string, name: string, payload: InterpretationCaptureRequest) => {
-        if (name === 'ai.interpretation.capture.requested') capture = payload
+      send: (_id: string, name: string, payload: InterpretationCaptureRequest[]) => {
+        if (name === 'ai.interpretation.capture.requested') [capture] = payload
       },
       broadcastToType: vi.fn(),
       broadcast: (name: string, payload: InterpretationSessionEvent) => {
@@ -117,7 +117,7 @@ it('turns sound from the microphone into captions and says which sound was lost 
       const value = Math.fround((spoken.length + 1) / 1_000)
       spoken.push(value)
       const samples = new Float32Array(CAPTURE_CHUNK_FRAMES).fill(value)
-      expect(microphone.write(WINDOW_ID, { captureId, startFrame, samples })).toBe(true)
+      expect(microphone.write(WINDOW_ID, { captureId, startFrame, capturedAt: Date.now(), samples })).toBe(true)
       startFrame += CAPTURE_CHUNK_FRAMES
       await settleTasks()
     }

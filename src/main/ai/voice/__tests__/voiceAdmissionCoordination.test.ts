@@ -194,7 +194,8 @@ describe('voice admission coordination through the renderer coordinators', () =>
     native.releases.length = 0
     Object.assign(session.defaultSession, {
       setPermissionCheckHandler: vi.fn(),
-      setPermissionRequestHandler: vi.fn()
+      setPermissionRequestHandler: vi.fn(),
+      setDisplayMediaRequestHandler: vi.fn()
     })
     native.speech.mockReset().mockImplementation((_model, _text, _options, signal: AbortSignal) => {
       return new Promise((resolve, reject) => {

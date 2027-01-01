@@ -10,7 +10,7 @@ import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
-import { session, shell, systemPreferences } from 'electron'
+import { session, shell, systemPreferences, type WebContents } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -75,7 +75,8 @@ const runtime = {
   preventSleepDispose: vi.fn(),
   sleepHolds: new Set<symbol>(),
   permissionCheck: undefined as ((...args: any[]) => boolean) | null | undefined,
-  permissionRequest: undefined as ((...args: any[]) => void) | null | undefined
+  permissionRequest: undefined as ((...args: any[]) => void) | null | undefined,
+  displayMediaRequest: undefined as ((...args: any[]) => void) | null | undefined
 }
 
 function owner(): VoiceOwner {
@@ -84,6 +85,7 @@ function owner(): VoiceOwner {
     windowId: randomUUID(),
     webContents: Object.assign(events, {
       id: Math.random(),
+      mainFrame: {},
       isDestroyed: () => false
     }) as unknown as VoiceOwner['webContents']
   }
@@ -168,6 +170,9 @@ describe('VoiceSessionService file and admission contract', () => {
       }),
       setPermissionRequestHandler: vi.fn((handler) => {
         runtime.permissionRequest = handler
+      }),
+      setDisplayMediaRequestHandler: vi.fn((handler) => {
+        runtime.displayMediaRequest = handler
       })
     })
     MockMainDbServiceUtils.setDb(db.db)
@@ -795,6 +800,43 @@ describe('VoiceSessionService file and admission contract', () => {
     await service._doStop()
     expect(canDiscover()).toBe(false)
     expect(canCapture()).toBe(false)
+  })
+
+  it('gives what the computer plays only to the named window, without a picture, while audio is reserved', async () => {
+    const trustedUrl = pathToFileURL(path.join(root, 'renderer', 'index.html')).href
+    const details = { isMainFrame: true, requestingUrl: trustedUrl }
+    const mayAsk = (from: VoiceOwner) =>
+      runtime.permissionCheck!(from.webContents, 'display-capture', trustedUrl, details)
+    const sound = { audioRequested: true, videoRequested: false }
+    const answerTo = (request: object) => {
+      const callback = vi.fn()
+      runtime.displayMediaRequest!({ ...sound, ...request }, callback)
+      return callback.mock.calls[0][0]
+    }
+    const contentsOf = (from: VoiceOwner) => from.webContents as unknown as WebContents
+    const other = owner()
+    const frame = contentsOf(a).mainFrame
+
+    expect(() => service.grantReservedSystemSound(contentsOf(a))).toThrow()
+    const reservation = await service.reserveAudio()
+    expect([mayAsk(a), answerTo({ frame })]).toEqual([false, null])
+
+    const grant = service.grantReservedSystemSound(contentsOf(a))
+    expect([mayAsk(a), answerTo({ frame })]).toEqual([true, { audio: 'loopback' }])
+    expect([mayAsk(other), answerTo({ frame: contentsOf(other).mainFrame })]).toEqual([false, null])
+    expect(answerTo({ frame: null })).toBeNull()
+    expect(answerTo({ frame, videoRequested: true })).toBeNull()
+    expect(answerTo({ frame, audioRequested: false })).toBeNull()
+
+    // The grant of a capture that was replaced must not end the next one.
+    service.grantReservedSystemSound(contentsOf(a))
+    grant.dispose()
+    expect(answerTo({ frame })).toEqual({ audio: 'loopback' })
+    reservation.dispose()
+    expect([mayAsk(a), answerTo({ frame })]).toEqual([false, null])
+
+    await service._doStop()
+    expect(runtime.displayMediaRequest).toBeNull()
   })
 
   it('limits authorized device discovery to live managed app main frames and audio', () => {

@@ -131,6 +131,7 @@ export class VoiceSessionService extends BaseService {
   private lease?: Session
   private audioReserved = false
   private reservedMicrophone?: { readonly token: symbol; readonly webContents: WebContents }
+  private reservedSystemSound?: { readonly token: symbol; readonly webContents: WebContents }
   private sleepHold?: Disposable
   private powerEpoch = 0
   private revision = 0
@@ -981,6 +982,7 @@ export class VoiceSessionService extends BaseService {
     const reservation = toDisposable(() => {
       this.audioReserved = false
       this.reservedMicrophone = undefined
+      this.reservedSystemSound = undefined
     })
     try {
       for (const session of sessions) {
@@ -1002,6 +1004,17 @@ export class VoiceSessionService extends BaseService {
     this.reservedMicrophone = { token, webContents }
     return toDisposable(() => {
       if (this.reservedMicrophone?.token === token) this.reservedMicrophone = undefined
+    })
+  }
+
+  /** Allows one window to hear what the computer plays while audio is reserved by another service. */
+  grantReservedSystemSound(webContents: WebContents): Disposable {
+    this.requireAdmission()
+    if (!this.audioReserved) throw new VoiceRuntimeError('invalid_request')
+    const token = Symbol('reserved-system-sound')
+    this.reservedSystemSound = { token, webContents }
+    return toDisposable(() => {
+      if (this.reservedSystemSound?.token === token) this.reservedSystemSound = undefined
     })
   }
 
@@ -1403,9 +1416,24 @@ export class VoiceSessionService extends BaseService {
     }
     electronSession.defaultSession.setPermissionCheckHandler(check)
     electronSession.defaultSession.setPermissionRequestHandler(request)
+    electronSession.defaultSession.setDisplayMediaRequestHandler(
+      ({ frame, audioRequested, videoRequested }, callback) => {
+        const granted = this.reservedSystemSound?.webContents
+        const allowed =
+          this.audioReserved &&
+          granted !== undefined &&
+          !granted.isDestroyed() &&
+          frame !== null &&
+          frame === granted.mainFrame &&
+          audioRequested &&
+          !videoRequested
+        callback(allowed ? { audio: 'loopback' } : null)
+      }
+    )
     this.registerDisposable(() => {
       electronSession.defaultSession.setPermissionCheckHandler(null)
       electronSession.defaultSession.setPermissionRequestHandler(null)
+      electronSession.defaultSession.setDisplayMediaRequestHandler(null)
     })
   }
 
@@ -1417,6 +1445,12 @@ export class VoiceSessionService extends BaseService {
   ): boolean {
     // Electron's default check grants every permission except this deprecated sync read.
     if (permission === 'deprecated-sync-clipboard-read') return false
+    // The screen and what the computer plays.
+    if (
+      permission === 'display-capture' &&
+      !(this.audioReserved && this.reservedSystemSound?.webContents === webContents)
+    )
+      return false
     return this.isTrustedLiveAppMainFrame(webContents, requestingUrl, isMainFrame)
   }
 

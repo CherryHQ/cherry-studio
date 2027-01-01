@@ -99,12 +99,20 @@ export interface CaptionSegment {
 /** What voice detection hears. `noise` is sound without speech; `no-signal` is no sound at all. */
 export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-signal'
 
-/** A stretch of session time that has no captions, or no translation when the reason is `not-translated`. */
+/** One thing that a session can listen to. `system` is what the computer plays. */
+export type InterpretationSoundSource = 'microphone' | 'system'
+
+/**
+ * A stretch of session time that has no captions, or no translation when the reason is `not-translated`. Only the
+ * captions of the other source are there if `missing` names one.
+ */
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
-  /** `audio-lost` means that the microphone was not heard, whatever the engine did. */
+  /** `audio-lost` means that the session was not listening to its sources, whatever the engine did. */
   readonly reason: 'connection-lost' | 'direction-change' | 'audio-lost' | 'not-recognized' | 'not-translated'
+  /** Only in a session with two sources. Nothing was heard where the gaps of both overlap. */
+  readonly missing?: InterpretationSoundSource
 }
 
 /** Session time, without pauses. While `running`, it advances from the moment it was received. */
@@ -122,7 +130,14 @@ interface InterpretationSessionIdentity {
 }
 
 /** What paused the session. It stays until the session is resumed, whatever happens in between. */
-export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep' | 'microphone-unavailable'
+export type InterpretationPauseReason =
+  | 'user'
+  | 'screen-locked'
+  | 'system-sleep'
+  | 'microphone-unavailable'
+  | 'system-sound-unavailable'
+  /** The session had both sources and lost both. */
+  | 'sound-unavailable'
 
 export type InterpretationSessionState =
   | { readonly phase: 'idle' }
@@ -158,8 +173,7 @@ export type InterpretationCaptureStatus = 'off' | 'opening' | 'on' | 'lost'
 
 export interface InterpretationMicrophoneState {
   readonly permission: MicrophonePermission
-  /** `opening` lasts until the device delivers, also while a lost one is opened again. */
-  readonly capture: 'off' | 'opening' | 'on'
+  readonly capture: InterpretationCaptureStatus
   /** Name of the device in use, once it is on. Empty if the system gives none. */
   readonly device?: string
 }
@@ -176,20 +190,35 @@ export interface InterpretationSystemSoundState {
   readonly ownSound: 'unknown' | 'excluded' | 'included'
 }
 
-/** What the caption window has to capture. A new ID replaces the capture before it. */
+/** Something that the caption window has to capture. A new ID replaces the capture of the same source before it. */
 export interface InterpretationCaptureRequest {
   readonly captureId: string
-  /** Null for the system default. */
+  readonly source: InterpretationSoundSource
+  /** Null for the system default, and for system sound. */
   readonly deviceId: string | null
 }
 
 /**
  * What became of a capture. Every event but `opened` ends it: `default-changed` when the system default is another
- * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing.
+ * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing, and
+ * `closed` when the main process had asked for the end.
  */
 export type InterpretationCaptureEvent =
-  | { readonly type: 'opened'; readonly device: string }
-  | { readonly type: 'default-changed' | 'unavailable' | 'denied' }
+  /**
+   * `device` is its name and `deviceId` the physical device, if the system tells. `ownSoundExcluded` is what the
+   * browser says about opened system sound.
+   */
+  | {
+      readonly type: 'opened'
+      readonly device: string
+      readonly deviceId?: string
+      readonly ownSoundExcluded?: boolean
+    }
+  | { readonly type: 'default-changed' | 'denied' }
+  /** `quietSince`: `Date.now()` when the open device last delivered. What arrived after it was not its sound. */
+  | { readonly type: 'unavailable'; readonly quietSince?: number }
+  /** `frames`: all that were captured in whole chunks, delivered or not. */
+  | { readonly type: 'closed'; readonly frames: number }
 
 /** In the pixels of the desktop, which all displays share. */
 export interface ScreenRect {

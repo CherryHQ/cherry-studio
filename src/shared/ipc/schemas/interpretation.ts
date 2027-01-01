@@ -138,13 +138,20 @@ export const interpretationRequestSchemas = {
   /** Says that the page can capture now. Returns what to capture; later requests arrive as events. */
   'ai.interpretation.capture.attach': defineRoute({
     input: z.void(),
-    output: z.custom<InterpretationCaptureRequest | null>()
+    output: z.custom<readonly InterpretationCaptureRequest[]>()
   }),
   'ai.interpretation.capture.report': defineRoute({
     input: capture.extend({
       event: z.discriminatedUnion('type', [
-        z.strictObject({ type: z.literal('opened'), device: z.string().max(512) }),
-        z.strictObject({ type: z.enum(['default-changed', 'unavailable', 'denied']) })
+        z.strictObject({
+          type: z.literal('opened'),
+          device: z.string().max(512),
+          deviceId: z.string().max(512).optional(),
+          ownSoundExcluded: z.boolean().optional()
+        }),
+        z.strictObject({ type: z.enum(['default-changed', 'denied']) }),
+        z.strictObject({ type: z.literal('unavailable'), quietSince: z.number().int().nonnegative().optional() }),
+        z.strictObject({ type: z.literal('closed'), frames: z.number().int().nonnegative() })
       ])
     }),
     output: z.void()
@@ -153,6 +160,8 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.capture.write': defineRoute({
     input: capture.extend({
       startFrame: z.number().int().nonnegative(),
+      /** `Date.now()` when its last frame was captured. */
+      capturedAt: z.number().int().nonnegative(),
       samples: z
         .instanceof(Float32Array)
         .refine((samples) => samples.length === CAPTURE_CHUNK_FRAMES && samples.every(Number.isFinite))
@@ -173,6 +182,8 @@ export type InterpretationEventSchemas = {
   'ai.interpretation.system_sound.state_changed': InterpretationSystemSoundState
   /** From 0 to 1, before gain, ten times a second while system sound is on. */
   'ai.interpretation.system_sound.level': number
-  /** Sent to the caption window. Null when nothing is wanted any more. */
-  'ai.interpretation.capture.requested': InterpretationCaptureRequest | null
+  /** Sent to the caption window before a session starts its engine. It answers with `finish_check`. */
+  'ai.interpretation.system_sound.check_requested': { readonly checkId: string }
+  /** Sent to the caption window: everything that is wanted now. What is not in the list ends. */
+  'ai.interpretation.capture.requested': readonly InterpretationCaptureRequest[]
 }

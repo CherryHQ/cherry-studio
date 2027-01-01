@@ -12,7 +12,7 @@ import {
   storedPreferences
 } from '@renderer/components/interpretation/__tests__/captionFixtures'
 import i18n from '@renderer/i18n/resolver'
-import type { CaptionSpeaker, InterpretationSnapshot } from '@shared/ai/interpretation'
+import type { CaptionSpeaker, InterpretationCaptureStatus, InterpretationSnapshot } from '@shared/ai/interpretation'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -43,6 +43,13 @@ const GUEST: CaptionSpeaker = { id: 's2', match: 'none' }
 const ADA: CaptionSpeaker = { id: 's3', name: 'Ada', match: 'unsure' }
 const zh = (settled: string, tentative = '') => ({ lang: 'zh', settled, tentative })
 
+const systemSound = (capture: InterpretationCaptureStatus) => ({
+  supported: true,
+  permission: 'granted',
+  capture,
+  ownSound: 'excluded'
+})
+
 let sequence = 0
 
 describe('CaptionWindow', () => {
@@ -72,6 +79,8 @@ describe('CaptionWindow', () => {
         ]
       }
     ])
+    captionIpc.answer('ai.interpretation.microphone.get_state', () => ({ permission: 'granted', capture: 'on' }))
+    captionIpc.answer('ai.interpretation.system_sound.get_state', () => systemSound('off'))
     vi.stubGlobal('api', { preference: storedPreferences.api })
     storedPreferences.values = {}
     platform.isLinux = false
@@ -188,7 +197,9 @@ describe('CaptionWindow', () => {
       ['paused', { reason: 'user' }, 'Paused'],
       ['paused', { reason: 'screen-locked' }, 'Paused because the screen was locked'],
       ['paused', { reason: 'system-sleep' }, 'Paused because the computer went to sleep'],
-      ['paused', { reason: 'microphone-unavailable' }, 'Paused because the microphone is unavailable']
+      ['paused', { reason: 'microphone-unavailable' }, 'Paused because the microphone is unavailable'],
+      ['paused', { reason: 'system-sound-unavailable' }, "Paused because the computer's sound is unavailable"],
+      ['paused', { reason: 'sound-unavailable' }, 'Paused because neither the microphone nor the computer can be heard']
     ] as const)('says what happens while %s %o', async (phase, state, text) => {
       await open(snapshot(phase, { state }))
       expect(status()).toBe(text)
@@ -225,13 +236,38 @@ describe('CaptionWindow', () => {
       expect(status()).toBe('')
     })
 
-    it('tells for a while how much is missing after lost microphone audio', async () => {
+    it('tells for a while how much is missing after lost sound', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
       await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
       await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 4_200, reason: 'audio-lost' } })
-      expect(status()).toBe('The microphone cut out. 3 s have no captions.')
+      expect(status()).toBe('The sound cut out. 3 s have no captions.')
       await act(() => vi.advanceTimersByTimeAsync(6_100))
       expect(status()).toBe('')
+    })
+
+    it('says for as long as it lasts which of two sources is missing, then how much of it', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      captionIpc.answer('ai.interpretation.system_sound.get_state', () => systemSound('lost'))
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      const missing = 'The computer cannot be heard, only the microphone.'
+      expect(status()).toBe(missing)
+      await send({ type: 'segment', segment: segment('b', 1, 'Still here', { final: true }) })
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(status()).toBe(missing)
+
+      await act(async () => captionIpc.emit('ai.interpretation.system_sound.state_changed', systemSound('on')))
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 61_000, reason: 'audio-lost', missing: 'system' } })
+      expect(status()).toBe("The computer's sound cut out. 60 s have captions of the microphone only.")
+      await act(() => vi.advanceTimersByTimeAsync(6_100))
+      expect(status()).toBe('')
+    })
+
+    it('offers the page for system sound when that permission is missing', async () => {
+      await open(snapshot('failed', { state: { reason: 'system_sound_permission' } }))
+      expect(screen.getByRole('alert')).toHaveTextContent("Permission to record the computer's sound is required.")
+      await userEvent.click(screen.getByRole('button', { name: 'Open system settings' }))
+      expect(captionIpc.requestsTo('ai.interpretation.system_sound.open_settings')).toHaveLength(1)
+      expect(captionIpc.requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(0)
     })
 
     it('offers system settings when microphone permission is denied', async () => {
