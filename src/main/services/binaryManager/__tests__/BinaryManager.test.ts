@@ -138,7 +138,7 @@ const { MockMainCacheServiceUtils } = await import('@test-mocks/main/CacheServic
 const { mockMainLoggerService } = await import('@test-mocks/MainLoggerService')
 const { getBinaryExecutionEnv, getBinaryIsolatedHomeEnv } = await import('@main/utils/binaryEnv')
 
-const NODE_RUNTIME_BIN = path.join('/mock/mise/installs/node', '22.23.2', 'bin')
+const NODE_RUNTIME_BIN = path.join('/mock/mise/installs/node', '24.22.3', 'bin')
 
 const DEFAULT_INSTALL_PREFERENCES = {
   githubMirror: '',
@@ -2571,7 +2571,7 @@ describe('BinaryManager', () => {
         )
         mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
           if (args[0] === 'prune') pruned = true
-          if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
+          if (args[0] === 'latest') return { stdout: '24.22.3\n', stderr: '' }
           if (args[0] === 'which' && (args[1] === 'node' || args[1] === 'npm')) {
             return { stdout: `/mock/runtime/bin/${args[1]}\n`, stderr: '' }
           }
@@ -3000,6 +3000,192 @@ describe('BinaryManager', () => {
       await expect(makeService().installByName({ name: 'dsh' })).rejects.toThrow('system installer')
       expect(miseArgs()).toEqual([])
     })
+
+    it('installs dsh via installManagedNpmCli using Node 24 and engine-strict even when custom node@22 is pinned', async () => {
+      const service = makeService()
+      const node24Bin = path.join('/mock/mise/installs/node', '24.22.3', 'bin')
+      ;(service as any).isolatedEnv = {
+        env: { PATH: ['/mock/mise/shims', '/usr/bin'].join(path.delimiter) },
+        usesDefaultChinaPipIndex: false
+      }
+      manifestRef.value = [{ name: 'node', tool: 'core:node', requestedVersion: '22.23.2' }]
+      let installed = false
+
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'latest') return { stdout: '24.22.3\n', stderr: '' }
+        if (args[0] === 'ls' && args.length === 2) {
+          return {
+            stdout: JSON.stringify({
+              node: [{ version: '22.23.2', active: true }],
+              ...(installed ? { 'npm:@deepseek-ai/dsh': [{ version: '0.4.0-rc.2', active: true }] } : {})
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version: '0.4.0-rc.2', active: true }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'use' && args.includes('npm:@deepseek-ai/dsh@latest')) {
+          installed = true
+          return { stdout: '', stderr: '' }
+        }
+        if (args[0] === 'which' && args[1] === 'node') {
+          return { stdout: `${path.join(node24Bin, 'node')}\n`, stderr: '' }
+        }
+        if (args[0] === 'which' && args[1] === 'npm') {
+          return { stdout: `${path.join(node24Bin, 'npm')}\n`, stderr: '' }
+        }
+        if (args[0] === 'which') return { stdout: '/mock/mise/shims/dsh\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.installManagedNpmCli('dsh')).resolves.toBeUndefined()
+
+      expect(miseArgs()).toContainEqual(['latest', '--minimum-release-age', '0s', 'node@24'])
+      expect(miseArgs()).not.toContainEqual(['use', '-g', '--pin', 'core:node@22.23.2'])
+      const installCall = mockExecFileAsync.mock.calls.find((call: any[]) =>
+        call[1].includes('npm:@deepseek-ai/dsh@latest')
+      )
+      expect(installCall?.[1]).toEqual(['use', '-g', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh@latest'])
+      expect(installCall?.[2].env).toMatchObject({
+        MISE_PRERELEASES: '1',
+        MISE_NPM_SHELL_OUT: '1',
+        MISE_NPM_PACKAGE_MANAGER: 'npm',
+        NPM_CONFIG_ENGINE_STRICT: 'true',
+        PATH: [node24Bin, '/mock/mise/shims', '/usr/bin'].join(path.delimiter)
+      })
+    })
+
+    it('re-applies dsh on Node 24 via installManagedNpmCli even when already applied', async () => {
+      const service = makeService()
+      const node24Bin = path.join('/mock/mise/installs/node', '24.22.3', 'bin')
+      ;(service as any).isolatedEnv = {
+        env: { PATH: ['/mock/mise/shims', '/usr/bin'].join(path.delimiter) },
+        usesDefaultChinaPipIndex: false
+      }
+      let version = '0.4.0-rc.1'
+
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'latest') return { stdout: '24.22.3\n', stderr: '' }
+        if (args[0] === 'ls' && args.length === 2) {
+          return {
+            stdout: JSON.stringify({
+              node: [{ version: '22.23.2', active: true }],
+              'npm:@deepseek-ai/dsh': [{ version, active: true }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version, active: true }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'use' && args.includes('npm:@deepseek-ai/dsh@latest')) {
+          version = '0.4.0-rc.2'
+          return { stdout: '', stderr: '' }
+        }
+        if (args[0] === 'which' && args[1] === 'node') {
+          return { stdout: `${path.join(node24Bin, 'node')}\n`, stderr: '' }
+        }
+        if (args[0] === 'which' && args[1] === 'npm') {
+          return { stdout: `${path.join(node24Bin, 'npm')}\n`, stderr: '' }
+        }
+        if (args[0] === 'which') return { stdout: '/mock/mise/shims/dsh\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      expect((await service.getToolSnapshots(['dsh'])).dsh.application).toEqual({
+        status: 'applied',
+        version: '0.4.0-rc.1'
+      })
+      mockExecFileAsync.mockClear()
+
+      await expect(service.installManagedNpmCli('dsh')).resolves.toBeUndefined()
+
+      expect(miseArgs()).toContainEqual(['latest', '--minimum-release-age', '0s', 'node@24'])
+      const installCall = mockExecFileAsync.mock.calls.find((call: any[]) =>
+        call[1].includes('npm:@deepseek-ai/dsh@latest')
+      )
+      expect(installCall?.[1]).toEqual(['use', '-g', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh@latest'])
+      expect(installCall?.[2].env).toMatchObject({
+        MISE_PRERELEASES: '1',
+        MISE_NPM_SHELL_OUT: '1',
+        MISE_NPM_PACKAGE_MANAGER: 'npm',
+        NPM_CONFIG_ENGINE_STRICT: 'true',
+        PATH: [node24Bin, '/mock/mise/shims', '/usr/bin'].join(path.delimiter)
+      })
+    })
+
+    it('rejects non-npm Code CLIs in installManagedNpmCli', async () => {
+      await expect(makeService().installManagedNpmCli('claude')).rejects.toThrow('does not support managed npm')
+      expect(miseArgs()).toEqual([])
+    })
+
+    it('supports targeted managed npm CLI upgrades with pruning and preserves EBADENGINE diagnostics', async () => {
+      const service = makeService()
+      const node24Bin = path.join('/mock/mise/installs/node', '24.22.3', 'bin')
+      ;(service as any).isolatedEnv = {
+        env: { PATH: ['/mock/mise/shims', '/usr/bin'].join(path.delimiter) },
+        usesDefaultChinaPipIndex: false
+      }
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'latest') return { stdout: '24.22.3\n', stderr: '' }
+        if (args[0] === 'ls' && args.length === 2) {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version: '0.4.0-rc.2', active: true }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version: '0.4.0-rc.3', active: true }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which' && args[1] === 'node') {
+          return { stdout: `${path.join(node24Bin, 'node')}\n`, stderr: '' }
+        }
+        if (args[0] === 'which' && args[1] === 'npm') {
+          return { stdout: `${path.join(node24Bin, 'npm')}\n`, stderr: '' }
+        }
+        if (args[0] === 'which') return { stdout: '/mock/mise/shims/dsh\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.installManagedNpmCli('dsh', '0.4.0-rc.3')).resolves.toBeUndefined()
+      expect(miseArgs()).toContainEqual(['prune', 'npm:@deepseek-ai/dsh'])
+
+      const ebadengine = 'npm error code EBADENGINE\nnpm error engine Unsupported engine'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'latest') return { stdout: '24.22.3\n', stderr: '' }
+        if (args[0] === 'ls' && args.length === 2) return { stdout: '{}', stderr: '' }
+        if (args[0] === 'which' && args[1] === 'node') {
+          return { stdout: `${path.join(node24Bin, 'node')}\n`, stderr: '' }
+        }
+        if (args[0] === 'which' && args[1] === 'npm') {
+          return { stdout: `${path.join(node24Bin, 'npm')}\n`, stderr: '' }
+        }
+        if (args[0] === 'use' && args.includes('npm:@deepseek-ai/dsh@0.4.0-rc.4')) {
+          throw Object.assign(new Error('Command failed'), { stdout: ebadengine, stderr: '' })
+        }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.installManagedNpmCli('dsh', '0.4.0-rc.4')).rejects.toThrow(ebadengine)
+    })
   })
 
   describe('prefer64BitWindowsAsset (64-bit asset on 64-bit Windows, #24608)', () => {
@@ -3406,7 +3592,7 @@ describe('BinaryManager', () => {
 
       await expect(installGithubTool(makeService(), tool)).resolves.toBeUndefined()
 
-      expect(miseUseCommands()).toEqual([['use', '-g', ...(tool === 'npm:foo' ? ['node@22'] : []), `${tool}@latest`]])
+      expect(miseUseCommands()).toEqual([['use', '-g', ...(tool === 'npm:foo' ? ['node@24'] : []), `${tool}@latest`]])
     })
 
     it.each(['null', 'throw'])('leaves the install successful when shim resolution returns %s', async (result) => {
@@ -4288,7 +4474,7 @@ describe('BinaryManager', () => {
     })
 
     it.each([
-      { name: 'resolved latest', definitions: [], runtimeSpec: 'node@22.23.2', resolvesLatest: true },
+      { name: 'resolved latest', definitions: [], runtimeSpec: 'node@24.22.3', resolvesLatest: true },
       {
         name: 'applied custom pin',
         definitions: [{ name: 'node', tool: 'core:node', requestedVersion: '22.23.2' }],
@@ -4305,7 +4491,7 @@ describe('BinaryManager', () => {
       let runtimeReinstalled = false
 
       mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
-        if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
+        if (args[0] === 'latest') return { stdout: '24.22.3\n', stderr: '' }
         if (args[0] === 'install' && args[1] === '--force') {
           runtimeReinstalled = true
           return { stdout: '', stderr: '' }

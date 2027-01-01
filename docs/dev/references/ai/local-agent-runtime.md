@@ -514,9 +514,14 @@ own executable names, arguments and package sources.
   environment. Explicit overrides apply last and participate in executable lookup.
   Windows matches environment keys case-insensitively. Arguments stay structured
   and logs and DataApi devtools redact argument and environment values.
-- Agent Services uses system package managers, official installers or registry
-  archives. It rejects package manager targets inside Cherry-managed paths, and
-  refuses a registry archive without a `sha256` digest before downloading it.
+- Agent Services remains system-first and uses system package managers, official
+  installers or registry archives. It rejects package manager targets inside
+  Cherry-managed paths, and refuses a registry archive without a `sha256` digest
+  before downloading it. When system `npm` is absent or rejects an npm Code CLI
+  preset with `EBADENGINE` (and `systemOnly` is not set), installation falls back
+  to `BinaryManager.installManagedNpmCli()` on Cherry's isolated Node 24 runtime
+  while keeping `--engine-strict` (`NPM_CONFIG_ENGINE_STRICT=true`); those managed
+  npm Code CLIs also support in-place upgrades and removal through `BinaryManager`.
   Version checks include installations below the runtime's ACP minimum. A newer
   package release is shown even when the active package manager cannot upgrade
   the detected executable in place.

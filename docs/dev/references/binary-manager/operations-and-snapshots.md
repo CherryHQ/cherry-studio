@@ -19,8 +19,12 @@ This companion guide holds the full operational reference for `BinaryManager` â€
 ## Scope
 
 Agent Services installation is a domain-owned exception: `LocalAgentInstallService`
-installs Code CLI presets into the user system using their supported recipes.
-Do not route those installs through `installByName()` or create a shadow mise copy.
+installs Code CLI presets into the user system first using their supported recipes.
+Do not route those installs through `installByName()` or create a shadow mise copy;
+only when system `npm` is missing or rejects an npm Code CLI preset with `EBADENGINE`,
+or when upgrading an existing mise-managed npm Code CLI, may it call the controlled
+`BinaryManager.installManagedNpmCli()` fallback (isolated Node 24 runtime with
+`NPM_CONFIG_ENGINE_STRICT=true`).
 BinaryManager snapshots still discover their runnable `availability`; managed-only
 inventory is not proof of system installation. MCP CLI listing and post-install
 checks combine that inventory with live Code CLI availability.
