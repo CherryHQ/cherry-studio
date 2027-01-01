@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2027-01-01-vcs-repo-index-and-shadow-checkpoint.md
-2027-01-01-vcs-repo-index-and-shadow-checkpoint.md: 9b82f99fc41f24ff3584788f52b2dc7483651507
-2027-01-01-vcs-repo-index-and-shadow-checkpoint.zh.md: be10751039045c7b1aa503163148f3a8f6dc4811
+2027-01-01-vcs-repo-index-and-shadow-checkpoint.md: 339194badcb0950d7b5acb6ef7dd895b5779eedb
+2027-01-01-vcs-repo-index-and-shadow-checkpoint.zh.md: 8e5445f6593ca91c9fa8960eaf4a1c9e0708b078

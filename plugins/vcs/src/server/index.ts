@@ -62,20 +62,27 @@ export default defineServerPlugin({
     const metadataWatcher = new CheckoutMetadataWatcher({
       onGitMetaChanged: ({ commonDir, worktreeRoot }) => {
         const engine = engines.getEngineByCommonDir(commonDir)
-        engine?.invalidateCheckout(worktreeRoot)
-        refs.invalidate()
-        if (worktreeRoot) {
-          ctx.query.removeQueries({
-            queryKey: ['changes', worktreeRoot],
-            predicate: (q) => q.state.fetchStatus === 'idle'
-          })
-          ctx.events.emit(
-            versionControlEvents.changes,
-            { workspacePath: worktreeRoot },
-            { workspacePath: worktreeRoot }
-          )
-        } else {
-          ctx.query.removeQueries({ queryKey: ['changes'], predicate: (q) => q.state.fetchStatus === 'idle' })
+        if (!engine) return
+        const trackedWorkspaces = engine.getTrackedWorkspaces()
+        const affectedPaths = worktreeRoot
+          ? [
+              ...new Set([
+                worktreeRoot,
+                ...trackedWorkspaces.filter((ws) => ws === worktreeRoot || ws.startsWith(`${worktreeRoot}${path.sep}`))
+              ])
+            ]
+          : trackedWorkspaces
+
+        engine.invalidateCheckout(worktreeRoot)
+        if (affectedPaths.length > 0) {
+          refs.invalidate(affectedPaths)
+          for (const wsPath of affectedPaths) {
+            ctx.query.removeQueries({
+              queryKey: ['changes', wsPath],
+              predicate: (q) => q.state.fetchStatus === 'idle'
+            })
+            ctx.events.emit(versionControlEvents.changes, { workspacePath: wsPath }, { workspacePath: wsPath })
+          }
         }
       }
     })
@@ -85,6 +92,9 @@ export default defineServerPlugin({
         const tracker = engine.tracker(repo.root, repo.gitDir)
         const watched = metadataWatcher.watchCheckout(engine.commonDir, repo.gitDir, repo.root)
         tracker.setWatchingGitMeta(watched)
+      },
+      onEngineEvicted: (commonDir) => {
+        metadataWatcher.unwatchRepo(commonDir)
       }
     })
     const maintenance = new RepoHealthAndMaintenance(git, engines, {
@@ -197,8 +207,10 @@ export default defineServerPlugin({
           if (repoAfter) metadataWatcher.suppress(repoAfter.commonDir)
         }
         // A failed push or checkout can still leave committed changes on disk.
+        const engine = repoBefore ? engines.getEngineByCommonDir(repoBefore.commonDir) : undefined
+        const scopedPaths = engine ? [...new Set([workspacePath, ...engine.getTrackedWorkspaces()])] : [workspacePath]
         engines.invalidate(workspacePath)
-        refs.invalidate()
+        refs.invalidate(scopedPaths)
         changes.invalidate(workspacePath)
         ctx.events.emit(versionControlEvents.changes, { workspacePath }, { workspacePath }, { source: 'mutation' })
       }

@@ -23,7 +23,7 @@ Status: implemented
 | `readRepo`（[repo.ts](../../../../plugins/vcs/src/server/repo.ts)） | 3 | 0（纯 Node `.git` 向上遍历 + `git rev-parse` 回退） |
 | `getStatus`（[vcsProvider.ts](../../../../plugins/vcs/src/server/vcsProvider.ts)） | 11–18 | 1（`status --porcelain=v2 --branch --ahead-behind -z` + 纳秒级 mtime `config --list --show-scope -z` 缓存） |
 | `changes.overview` + `diffScopes.scopes`（[changesReader.ts](../../../../plugins/vcs/src/server/changesReader.ts)、[diffScopes.ts](../../../../plugins/vcs/src/server/diffScopes.ts)、[diff.ts](../../../../plugins/vcs/src/server/diff.ts)） | 22–32 | 启用 `CheckoutTracker` 且无变更时 0，脏刷新 ≤ 3（0 次 `ls-files --others`；`mergeBase === headOid` 时 `target` 复用 `working`） |
-| `turnSnapshots`（`before` + `after`）（[turnSnapshots.ts](../../../../plugins/vcs/src/server/turnSnapshots.ts)、[shadowCheckpointStore.ts](../../../../plugins/vcs/src/server/shadowCheckpointStore.ts)） | 19+ | 0–3 次捕获调用（监听无变更 `before` 为 0；干净工作区 `before` ≤ 2；向用户 `<commonDir>/objects` 写入 0 个对象） |
+| `turnSnapshots`（`before` + `after`）（[turnSnapshots.ts](../../../../plugins/vcs/src/server/turnSnapshots.ts)、[shadowCheckpointStore.ts](../../../../plugins/vcs/src/server/shadowCheckpointStore.ts)） | 19+ | 默认生产模式下 0–4 次捕获调用（接入工作树脏信号时为 0–3；干净工作区 `before` ≤ 2；向用户 `<commonDir>/objects` 写入 0 个对象） |
 | `listCheckoutRefs`（[refs.ts](../../../../plugins/vcs/src/server/refs.ts)） | 8 | 1（带 `%(HEAD)`、`%(worktreepath)`、`%(symref)` 的单条 `for-each-ref` + 缓存的 fetch refspecs） |
 | `agentContextProvider`（[agentContext.ts](../../../../plugins/vcs/src/server/agentContext.ts)） | 4–5 | 0（纯 Node `resolveRepoFast` + `readHeadFast`） |
 | 对象库健康巡检（[repoMaintenance.ts](../../../../plugins/vcs/src/server/repoMaintenance.ts)） | 无 | 健康仓库 0（纯 Node `fs` 探测 + 空闲无损派生索引维护） |
@@ -89,7 +89,7 @@ flowchart TD
 | `plugins/vcs`（[checkoutWatcher.ts](../../../../plugins/vcs/src/server/checkoutWatcher.ts)、[changesReader.ts](../../../../plugins/vcs/src/server/changesReader.ts)） | 单层 `.git` `fs.watch` 句柄、防抖定时器、写操作回声抑制与 `dirtyGeneration` 状态 | `vcsProvider`、`changesReader`、`diffScopes`、`gitRefReader`、`agentContext`、`turnSnapshots` | 支撑现有 `ctx.query` 加载器，且仅移除 `idle` 查询以避免打断在途请求。 |
 | `plugins/vcs`（[repoMaintenance.ts](../../../../plugins/vcs/src/server/repoMaintenance.ts)、[worktreeProvisioner.ts](../../../../plugins/vcs/src/server/worktreeProvisioner.ts)） | `<commonDir>/objects` 内的派生索引文件（`multi-pack-index`、`commit-graph`）、策略门控的 `incremental-repack` / `pack-refs` 以及托管 worktree 索引标志 | 同一仓库所有 worktree 上的 Git CLI 操作 | 绝不对用户仓库执行 `git gc --prune=now`；绝不修改 `~/.gitconfig`；绝不开启 `core.fsmonitor` 守护进程。 |
 | `plugins/vcs`（[shadowCheckpointStore.ts](../../../../plugins/vcs/src/server/shadowCheckpointStore.ts)、[turnSnapshots.ts](../../../../plugins/vcs/src/server/turnSnapshots.ts)） | `ctx.paths.data/checkpoints/<repoKey>.git` 私有裸仓与 `ctx.paths.cache/vcs/shadow-indexes/` 热影子索引 | `turnSnapshots`、Turn Git Checkpoint 原语、`diff.ts`（`turn` 范围） | 绝不向用户 `<commonDir>/objects` 或 `<commonDir>/refs` 写入 blob、tree、commit 或 ref；清理缓存或数据时绝不触碰 `ctx.paths.userAssets` 下的 worktree。 |
-| 宿主（`@cherrystudio/plugin-sdk/server`、[DirectoryTreeManager.ts](../../../../src/main/services/file/tree/DirectoryTreeManager.ts)） | 插件激活生命周期、`ctx.paths.{cache,data,userAssets}`、`ctx.query`、`ctx.cache` | `plugins/vcs` 服务端激活实例 | 宿主保持领域无关；`plugins/vcs` 在 `SDK ^1.0.0` 契约内平稳发布。 |
+| 宿主（`@cherrystudio/plugin-sdk/server`、[DirectoryTreeManager.ts](../../../../src/main/services/file/tree/DirectoryTreeManager.ts)） | 插件激活生命周期、`ctx.paths.{cache,data,userAssets}`、`ctx.query`、`ctx.cache` | `plugins/vcs` 服务端激活实例 | 宿主保持领域无关；`plugins/vcs` 在既有 `SDK ^1.1.0` 兼容性下限（`hostAccess: model.generate`）内平稳发布。 |
 | 编码智能体（Pi、Claude Code、Codex、ACP） | 代码修改与用户显式意图的 Git 操作 | 用户 worktree | 绝不承担仓库 packfile 清理、`multi-pack-index`、`commit-graph` 或影子 Checkpoint 存储职责。 |
 
 ## 不变量
@@ -129,11 +129,11 @@ flowchart TD
   Maintain -->|Lock error or new turn starts| Defer["Abort / defer to next idle window"]
 ```
 
-- **影子索引损坏或被 `Clear Cache` 清除：** 若 `<ctx.paths.cache>/vcs/shadow-indexes/...` 缺失或被 Git 拒绝，`ShadowCheckpointStore` 删除损坏的索引文件、从 `HEAD`（或未出生分支上的空树）重新初始化一次并完成快照，不中断智能体轮次。
-- **用户移动仓库导致 `alternates` 失效：** 在读取或恢复 Checkpoint 前，`ShadowCheckpointStore` 校验 `<shadowRepo>/objects/info/alternates` 是否指向当前规范 `<commonDir>/objects`，若仓库已迁移则自动重写该文件；基础对象缺失时以 `NOT_FOUND` 快速安全报错，绝不修改工作树。
-- **安全 Checkpoint 回滚：** `restoreCheckpoint` 先检查无未解决合并冲突（除非传入 `allowOverwriteConflicts`），在影子裸仓拍一张恢复前安全快照，随后基于安全树种子化的一次性恢复索引执行 `git --git-dir=<shadowRepo> --work-tree=<worktreeRoot> read-tree --reset -u <targetTree>` 恢复已跟踪与未跟踪状态，同时保持 `.gitignore` 忽略文件、用户 `HEAD`、分支引用、用户 `.git/index` 与 reflog 完好无损。
-- **维护锁冲突或旧版 Git 不支持：** 遇到锁错误或旧版 Git 时，`RepoHealthAndMaintenance` 记录单次日志并进入 30 分钟按仓库退避冷却期，绝不抛出阻塞错误。
-- **`fs.watch` 不可用或触发 `EMFILE`：** `CheckoutMetadataWatcher` 标记自身降级、关闭失败句柄，并回退至读取时的 `HEAD`/`index` mtime 核验，不导致激活崩溃。
+- **影子索引损坏或被 `Clear Cache` 清除：** 若 `<ctx.paths.cache>/vcs/shadow-indexes/...` 缺失或被 Git 拒绝，`ShadowCheckpointStore` 删除损坏的索引文件、从 `HEAD`（或未出生分支上与仓库对象格式对应的空树）重新初始化一次并完成快照，不中断智能体轮次。
+- **路径绑定影子身份、`alternates` 修复与外部 GC 对象丢失：** 由于 `repoKey` 由规范 `commonDir` 路径派生，影子存储按路径绑定；移动仓库目录会打开新的影子存储而非跨路径重映射 Checkpoint。在同一存储内，`ensureShadowRepo` 自动修复缺失或陈旧的 `<shadowRepo>/objects/info/alternates` 条目。若用户自行执行的 `git gc` 回收了经 `alternates` 引用的对象，`restoreCheckpoint` 在改动工作树前校验对象可达性并以 `NOT_FOUND` 快速安全报错。
+- **安全 Checkpoint 回滚：** `restoreCheckpoint` 先检查无未解决合并冲突（除非传入 `allowOverwriteConflicts`），检测目标树中与磁盘文件（含 `.gitignore` 忽略文件与超限文件）碰撞的路径，通过 `forceIncludePaths` 拍一张无上限恢复前安全快照以确保每个碰撞文件均可恢复，随后在一次性恢复索引上执行 `git --git-dir=<shadowRepo> --work-tree=<worktreeRoot> read-tree --reset -u <targetTree>`，同时保持非碰撞 `.gitignore` 文件、用户 `HEAD`、分支引用、用户 `.git/index` 与 reflog 完好无损。
+- **维护锁冲突或旧版 Git 不支持：** `RepoHealthAndMaintenance` 将 `multi-pack-index` 门控在 Git ≥ 2.20、`git maintenance` 门控在 Git ≥ 2.29、`repack --geometric --write-midx` 门控在 Git ≥ 2.34，对不支持的二级 repack 显式报告能力跳过并保留一级派生索引维护；探测遇忙时保留待执行报告并在下一次空闲窗口立即重试而不浪费 1 小时探针配额；锁冲突进入 30 分钟按仓库退避冷却期。
+- **`fs.watch` 不可用或触发 `EMFILE`：** `CheckoutMetadataWatcher` 标记自身降级、关闭失败句柄、施加有界重试退避（默认 30 秒）以避免反复重试风暴，并回退至读取时的 `HEAD`/`index` mtime 核验，不导致激活崩溃。
 
 ## 可证伪假设与重审条件
 
@@ -169,26 +169,26 @@ flowchart TD
 
 ## 兼容性与迁移
 
-- **`VcsProvider`、`VersionControlContract` 与宿主 IPC 零破坏性变更：** 全部 4 个阶段均封装在 `plugins/vcs/src/server/` 内部，沿用 `SDK ^1.0.0`。
+- **`VcsProvider`、`VersionControlContract` 与宿主 IPC 零破坏性变更：** 全部 4 个阶段均封装在 `plugins/vcs/src/server/` 内部，保持既有 `SDK ^1.1.0` 契约（`plugins/vcs/plugin.json`）。
 - **迁移前 `TurnVcsSnapshot` 历史记录无缝兼容：** 既有持久化在 `ctx.cache`（`turn-snapshots:workspace.*`）中、指向用户 `<commonDir>/objects` 的旧树 OID 通过影子裸仓库的 `objects/info/alternates` 透明可读。
-- **设置项默认值：** `git.autoIndexMaintenance`（`'derived-indexes'`）与 `turnSnapshot.maxUntrackedFileBytes`（`5 MiB`）沿用 [settings.ts](../../../../plugins/vcs/src/server/settings.ts) 的 `settings.<key>` KV 结构，零 SQLite 迁移。
+- **设置项默认值：** `git.autoIndexMaintenance`（`'derived-indexes'`，已在 [surfaces.ts](../../../../plugins/vcs/src/server/surfaces.ts) 与全部插件语言包中暴露）与 `turnSnapshot.maxUntrackedFileBytes`（`5 MiB`）沿用 [settings.ts](../../../../plugins/vcs/src/server/settings.ts) 的 `settings.<key>` KV 结构，零 SQLite 迁移。
 
 ## 后果
 
-- 稳态 Git CLI 进程数整体下降约 90%：`getStatus`（11–18 → 1）、`changes.overview`（22–32 → 无变更 0 / 脏刷新 ≤ 3）、`listCheckoutRefs`（8 → 1）、`agentContextProvider`（4–5 → 0）、按轮快照捕获（19+ → 0–3）。
+- 稳态 Git CLI 进程数整体下降约 90%：`getStatus`（11–18 → 1）、`changes.overview`（22–32 → 已监听且无变更 0 / 脏刷新 ≤ 3）、`listCheckoutRefs`（8 → 1）、`agentContextProvider`（4–5 → 0）、按轮快照捕获（19+ → 默认 0–4 / 接入工作树脏信号 0–3）。
 - 按轮快照与未来 Turn Git Checkpoint 对用户仓库写入 0 个松散对象、pack 或引用；退化的多 packfile 仓库在空闲期自动获得无损 `multi-pack-index` 与 `commit-graph` 加速，彻底无需编码智能体介入。
-- 影子裸仓库在 `ctx.paths.data/checkpoints/` 下占用有界空间（由 5 MiB 未跟踪文件上限与影子侧 `pruneCheckpoints` GC 控制），并依赖 `ensureShadowRepo` 维持 `objects/info/alternates` 同步。
-- 单层 `.git` 元数据监听保持极低 FD 占用；待后续宿主接入工作区文件变更信号并调用 `tracker.setWatchingWorktree(true)` + `tracker.bumpWorktree()` 时，即可自动激活 Cherry 外部文件编辑场景下的全零进程稳态缓存。
+- 影子裸仓库将快照与 Checkpoint 对象隔离于 `ctx.paths.data/checkpoints/`（配合 5 MiB 单文件上限、随 50 轮淘汰释放的 `refs/cherry/turns/*` GC 锚点及 `pruneCheckpoints` API）；周期性后台自动清理定时任务尚未启用，将随未来 Turn Git Checkpoint UI 一并接入。
+- 单层 `.git` 元数据监听保持极低 FD 占用，严格按 `commonDir` 隔离失效范围（绝不波及无关仓库）、在空闲引擎淘汰时释放句柄，并为主检出与 linked worktree 均发出原生变更事件；待后续宿主接入工作区文件变更信号并调用 `tracker.setWatchingWorktree(true)` + `tracker.bumpWorktree()` 时，即可自动激活 Cherry 外部文件编辑场景下的全零进程稳态缓存。
 
 ## 验证
 
-- AC1 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts`：验证单 `commonDir` 读并发 ≤ 2、全局读并发 ≤ 4、`P0`–`P3` 优先级抢占、single-flight 去重与最后等待者取消、按仓库严格写串行以及非活跃后台 worktree 保持静默。
-- AC2 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts` 与 `plugins/vcs/src/server/__tests__/refs.test.ts`：验证纯 Node `resolveRepoFast` 在标准仓库、linked worktree 及含空格/换行路径下以 0 次 Git 进程解析，符号链接 `.git` 回退至 CLI，以及 `agentContextProvider` 以 0 次进程读取分支/分离头上下文。
-- AC3 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts` 与 `plugins/vcs/src/server/__tests__/vcsProvider.test.ts`（54/54 通过）：验证稳态 `getStatus` 仅 1 次 `porcelain=v2` 调用、纳秒级 mtime `git config --list --show-scope -z` 缓存与外部编辑失效，以及未出生分支、分离头指针、合并冲突、重命名、标签重名与 linked worktree 完整等价性。
-- AC4 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts`、`plugins/vcs/src/server/__tests__/refs.test.ts`（40/40 通过）与 `plugins/vcs/src/server/__tests__/gitRefReader.test.ts`（7/7 通过）：验证共享 `CheckoutStatusSnapshot` 下 0 次 `ls-files --others`、`mergeBase === headOid` 时 `target` 复用 `working`、稳态 `changes.overview` ≤ 3 次调用，以及单条 `listCheckoutRefs` 与 exit-129 回退。
-- AC5 — `plugins/vcs/src/server/__tests__/repoMaintenance.test.ts`（4/4 通过）：验证健康仓库 0 次进程纯 Node 探测、退化多 packfile 夹具无损生成 `multi-pack-index` 与 `commit-graph` 且保留悬空松散对象、活跃轮次让路、30 分钟锁冲突退避、策略门控 `incremental-repack` 以及零 `gc`/`prune`/`--global` 调用。
-- AC6 — `plugins/vcs/src/server/__tests__/shadowCheckpointStore.test.ts`：验证 `checkpointsRoot` 影子裸仓与 `objects/info/alternates` → `<commonDir>/objects`、`shadowIndexRoot` 热影子索引、用户 `<commonDir>` 零新增对象/pack/引用，以及 `Clear Cache` 删除或索引损坏后的透明重建恢复。
-- AC7 — `plugins/vcs/src/server/__tests__/shadowCheckpointStore.test.ts` 与 `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts`（13/13 通过）：验证移除 `detectRepository()` 远端枚举、干净工作区 `HEAD^{tree}` 短路、`worktreeGen` 未变时 `turn.before` 0 次进程复用、超限未跟踪文件排除，以及稳态 0–3 次捕获调用且轮次差异一致。
-- AC8 — `plugins/vcs/src/server/__tests__/shadowCheckpointStore.test.ts`：验证带引用锚定的 `createCheckpoint`、带恢复前安全快照且保留 `.gitignore` 忽略文件 / 用户 `HEAD` / reflog 的 `restoreCheckpoint`、仓库迁移后 `alternates` 自动修复、缺失 Checkpoint 时 `NOT_FOUND` 快速安全报错以及仅作用于影子裸仓的 `pruneCheckpoints`。
-- AC9 — `plugins/vcs/src/server/__tests__/checkoutWatcher.test.ts`（2/2 通过）与 `plugins/vcs/src/server/__tests__/refs.test.ts`（40/40 通过）：验证 `dirtyGeneration` 下无变更 `changes.overview` 与 `scopes` 0 次进程完成、外部提交/切分支/脏信号及时刷新、自身写操作回声抑制、`EMFILE` 优雅降级及 `dispose()` 时队列/watcher/定时器彻底回收。
-- AC10 — `plugins/vcs/src/server/__tests__/repoMaintenance.test.ts`、`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts` 与 `pnpm --filter @cherrystudio/plugin-vcs run build`：验证托管 worktree 启用 `index.version=4` + `untrackedCache` 且不启用 `core.fsmonitor` 或改动主检出目录、仅在 `extensions.worktreeConfig=true` 时写 `--worktree` 配置、独立服务端包干净构建及无损停用回收。
+- AC1 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts`：验证单 `commonDir` 读并发 ≤ 2、全局读并发 ≤ 4、`P0`–`P3` 优先级抢占、single-flight 去重与最后等待者取消、按仓库严格写串行（含 `branch.switch` 与 `worktreeProvisioner`）以及非活跃后台 worktree 保持静默。
+- AC2 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts` 与 `plugins/vcs/src/server/__tests__/refs.test.ts`：验证纯 Node `resolveRepoFast` 在标准仓库、linked worktree、嵌套新建子仓库重验及含空格/换行路径下以 0 次 Git 进程解析，符号链接 `.git` 回退至 CLI，以及 `agentContextProvider` 以 0 次进程读取分支/分离头上下文。
+- AC3 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts` 与 `plugins/vcs/src/server/__tests__/vcsProvider.test.ts`（54/54 通过）：验证稳态 `getStatus` 仅 1 次 `porcelain=v2 --untracked-files=all` 调用、纳秒级 mtime `git config --list --show-scope -z` 缓存与 `config.worktree` 隔离、多 URL 首选语义、删远端 ref 保留 Publish 动作，以及未出生分支、分离头指针、合并冲突、重命名、标签重名与 linked worktree 完整等价性。
+- AC4 — `plugins/vcs/src/server/__tests__/repoEngine.test.ts`、`plugins/vcs/src/server/__tests__/refs.test.ts`（40/40 通过）与 `plugins/vcs/src/server/__tests__/gitRefReader.test.ts`（7/7 通过）：验证共享 `CheckoutStatusSnapshot` 下保留完整文件级未跟踪路径、0 次 `ls-files --others`、取消安全的 `merge-base` 缓存、`mergeBase === headOid` 时 `target` 复用 `working`、稳态 `changes.overview` ≤ 3 次调用，以及单条 `listCheckoutRefs` 与 exit-129 回退。
+- AC5 — `plugins/vcs/src/server/__tests__/repoMaintenance.test.ts`（7/7 通过）：验证健康仓库 0 次进程纯 Node 探测、退化多 packfile 夹具无损生成 `multi-pack-index` 与 `commit-graph` 且保留悬空松散对象、活跃轮次让路并在 1 小时探针节流下于空闲时立即重试、30 分钟锁冲突退避、旧版 Git 能力门控、UI 设置表单注册以及零 `gc`/`prune`/`--global` 调用。
+- AC6 — `plugins/vcs/src/server/__tests__/shadowCheckpointStore.test.ts`（4/4 通过）：验证 `checkpointsRoot` 影子裸仓（同时支持 SHA-1 与 SHA-256 仓库）与 `objects/info/alternates` → `<commonDir>/objects`、`shadowIndexRoot` 热影子索引、用户 `<commonDir>` 零新增对象/pack/引用，以及 `Clear Cache` 删除或索引损坏后的透明重建恢复。
+- AC7 — `plugins/vcs/src/server/__tests__/shadowCheckpointStore.test.ts` 与 `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts`（13/13 通过）：验证移除 `detectRepository()` 远端枚举、干净工作区 `HEAD^{tree}` 短路、包含权限位与上限的指纹复用、`skippedOversizedPaths` 透传（纯超限轮次标记为 `incomplete`）、已跟踪变更/重命名/`AD`/新忽略文件的热索引对账，以及默认 0–4（监听时 0–3）次捕获调用且完整捕获输入差异一致。
+- AC8 — `plugins/vcs/src/server/__tests__/shadowCheckpointStore.test.ts`：验证带引用锚定的 `createCheckpoint`、对碰撞忽略/超限文件执行无上限备份且可完整回滚的 `restoreCheckpoint`、`pruneCheckpoints` 期间 `refs/cherry/turns/*` 保护、同存储 `alternates` 自动修复、缺失 Checkpoint 时 `NOT_FOUND` 快速安全报错以及仅作用于影子裸仓的 GC。
+- AC9 — `plugins/vcs/src/server/__tests__/checkoutWatcher.test.ts`（3/3 通过）与 `plugins/vcs/src/server/__tests__/refs.test.ts`（40/40 通过）：验证同时具备元数据与工作树信号时无变更 `changes.overview` 与 `scopes` 0 次进程完成、多仓失效隔离、主检出与 linked worktree 原生变更事件、空闲引擎淘汰时释放 watcher、有界 `EMFILE` 退避恢复及 `dispose()` 时队列/watcher/定时器彻底回收。
+- AC10 — `plugins/vcs/src/server/__tests__/repoMaintenance.test.ts`、`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts` 与 `pnpm typecheck:node` / `pnpm --filter @cherrystudio/plugin-vcs run build`：验证托管 worktree 启用 `index.version=4` + `untrackedCache` 且不启用 `core.fsmonitor` 或改动主检出目录、仅在 `extensions.worktreeConfig=true` 时写 `--worktree` 配置、独立服务端包干净构建及无损停用回收。

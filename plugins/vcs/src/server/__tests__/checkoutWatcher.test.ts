@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import type { FSWatcher, watch } from 'node:fs'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -66,6 +67,8 @@ describe('CheckoutTracker dirtyGeneration freshness, metadata watching, and disp
     tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'vcs-watch-')))
     repo = path.join(tmp, 'repo')
     sh(tmp, 'init', '-b', 'main', repo)
+    sh(repo, 'config', 'maintenance.auto', 'false')
+    sh(repo, 'config', 'gc.auto', '0')
     await writeFile(path.join(repo, 'a.txt'), 'v1\n')
     sh(repo, 'add', '.')
     sh(repo, 'commit', '-m', 'init')
@@ -196,5 +199,153 @@ describe('CheckoutTracker dirtyGeneration freshness, metadata watching, and disp
     sh(repo, 'checkout', '-b', 'after-dispose')
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(onGitMetaChanged).not.toHaveBeenCalled()
+  })
+
+  it('isolates multi-repo metadata invalidation, emits change events for main and linked checkouts, releases watchers on engine eviction, and backs off on EMFILE (F3–F6)', async () => {
+    // 1. F3 + F5: Two independent repositories — external branch switch in Repo A must not evict Repo B
+    //    and must emit change events for both ordinary main checkouts and linked worktrees.
+    const repoB = path.join(tmp, 'repo-b')
+    sh(tmp, 'init', '-b', 'main', repoB)
+    sh(repoB, 'config', 'maintenance.auto', 'false')
+    await writeFile(path.join(repoB, 'b.txt'), 'repo-b-v1\n')
+    sh(repoB, 'add', '.')
+    sh(repoB, 'commit', '-m', 'init b')
+
+    const linkedA = path.join(tmp, 'repo-a-wt')
+    sh(repo, 'worktree', 'add', '-b', 'feat/wt-a', linkedA, 'main')
+
+    const { query, cache } = pluginServerFixture()
+    const lifetime = new AbortController()
+    const emittedWorkspaces: string[] = []
+    const readerBCalls = vi.fn()
+
+    const watcher = new CheckoutMetadataWatcher({
+      debounceMs: 25,
+      onGitMetaChanged: ({ commonDir, worktreeRoot }) => {
+        const engine = engines.getEngineByCommonDir(commonDir)
+        if (!engine) return
+        const tracked = engine.getTrackedWorkspaces()
+        const affected = worktreeRoot ? [worktreeRoot] : tracked
+        engine.invalidateCheckout(worktreeRoot)
+        if (affected.length > 0) {
+          refs.invalidate(affected)
+          for (const wsPath of affected) {
+            query.removeQueries({
+              queryKey: ['changes', wsPath],
+              predicate: (q) => q.state.fetchStatus === 'idle'
+            })
+            emittedWorkspaces.push(wsPath)
+          }
+        }
+      }
+    })
+    const engines = new RepoEngineRegistry(baseGit, {
+      idleEvictMs: 0,
+      onRepoResolved: (resolvedRepo, engine) => {
+        const tracker = engine.tracker(resolvedRepo.root, resolvedRepo.gitDir)
+        tracker.setWatchingGitMeta(watcher.watchCheckout(engine.commonDir, resolvedRepo.gitDir, resolvedRepo.root))
+      },
+      onEngineEvicted: (commonDir) => {
+        watcher.unwatchRepo(commonDir)
+      }
+    })
+    const refs = createGitRefReader(baseGit, query, lifetime.signal, engines)
+    const provider = createGitVcsProvider(baseGit, { tempDir: path.join(tmp, 'tmp-multi'), engines })
+    const turns = createTurnSnapshotManager({ provider, engines, cache })
+    const diff = createDiffScopes(provider, refs, turns, {
+      readStatus: (workspacePath, signal) => changes.status(workspacePath, signal)
+    })
+    const changes = createChangesReader(query, provider, diff, { engines })
+
+    try {
+      await changes.overview(repo, 's-a', lifetime.signal)
+      await changes.overview(linkedA, 's-wt', lifetime.signal)
+      await changes.overview(repoB, 's-b', lifetime.signal)
+      await refs.listRefs({ parentPath: repo, limit: 20 }, lifetime.signal)
+      await refs.listRefs({ parentPath: repoB, limit: 20 }, lifetime.signal)
+
+      // Mount surface reader on Repo B and confirm its queries survive Repo A branch switch untouched.
+      changes.watch(repoB, {
+        demand: ['summary'],
+        signal: lifetime.signal,
+        changed: readerBCalls
+      })
+      const repoBQueriesBefore = query
+        .getQueryCache()
+        .getAll()
+        .filter((q) => q.queryKey[1] === repoB).length
+      expect(repoBQueriesBefore).toBeGreaterThan(0)
+
+      // Switch branch externally in Repo A (ordinary main checkout).
+      sh(repo, 'checkout', '-b', 'feat/switch-a')
+      await vi.waitFor(() => expect(emittedWorkspaces).toContain(repo), { timeout: 2_000 })
+      expect(emittedWorkspaces).not.toContain(repoB)
+      expect(readerBCalls).not.toHaveBeenCalled()
+      const repoBQueriesAfter = query
+        .getQueryCache()
+        .getAll()
+        .filter((q) => q.queryKey[1] === repoB).length
+      expect(repoBQueriesAfter).toBe(repoBQueriesBefore)
+
+      // Stage file in linked worktree A -> emits change event for linked worktree A too.
+      emittedWorkspaces.length = 0
+      await writeFile(path.join(linkedA, 'wt.txt'), 'wt\n')
+      sh(linkedA, 'add', 'wt.txt')
+      await vi.waitFor(() => expect(emittedWorkspaces).toContain(linkedA), { timeout: 2_000 })
+      expect(readerBCalls).not.toHaveBeenCalled()
+
+      // 2. F4: Idle engine eviction closes ALL watchers owned by evicted engines, and next resolve reattaches.
+      expect(watcher.activeWatcherCount).toBeGreaterThan(0)
+      engines.evictIdleEngines()
+      expect(engines.size).toBe(0)
+      expect(watcher.activeWatcherCount).toBe(0)
+
+      await engines.resolve(repo)
+      expect(engines.size).toBe(1)
+      expect(watcher.activeWatcherCount).toBeGreaterThan(0)
+    } finally {
+      lifetime.abort()
+      watcher.dispose()
+      engines.dispose()
+    }
+
+    // 3. F6: Bounded backoff on EMFILE prevents repeated fs.watch storms across consecutive reads,
+    //    and recovers once the backoff window elapses.
+    let fakeNow = 10_000
+    let shouldFail = true
+    let watchAttempts = 0
+    const mockClose = vi.fn()
+    const flakyWatcher = new CheckoutMetadataWatcher({
+      debounceMs: 20,
+      retryBackoffMs: 30_000,
+      now: () => fakeNow,
+      watchFn: ((_dir: string) => {
+        watchAttempts += 1
+        if (shouldFail) {
+          throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })
+        }
+        return { on: () => {}, close: mockClose } as unknown as FSWatcher
+      }) as typeof watch,
+      onGitMetaChanged: () => {}
+    })
+
+    try {
+      for (let i = 0; i < 5; i++) {
+        expect(flakyWatcher.watchCheckout(path.join(repo, '.git'), path.join(repo, '.git'), repo)).toBe(false)
+        fakeNow += 1_000
+      }
+      // Only the very first attempt hit fs.watch; all subsequent reads during backoff made 0 attempts.
+      expect(watchAttempts).toBe(1)
+      expect(flakyWatcher.isDegraded).toBe(true)
+
+      // Advance past retryBackoffMs and allow attachment to succeed -> recovers cleanly.
+      shouldFail = false
+      fakeNow += 30_000
+      expect(flakyWatcher.watchCheckout(path.join(repo, '.git'), path.join(repo, '.git'), repo)).toBe(true)
+      expect(flakyWatcher.isDegraded).toBe(false)
+      expect(flakyWatcher.activeWatcherCount).toBeGreaterThan(0)
+    } finally {
+      flakyWatcher.dispose()
+    }
   })
 })
