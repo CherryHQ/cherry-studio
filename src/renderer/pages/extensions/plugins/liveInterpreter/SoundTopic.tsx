@@ -1,19 +1,23 @@
 import { AudioLines, Square, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Switch } from '@cherrystudio/ui'
+import { Button, SegmentedControl, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { cn } from '@renderer/utils/style'
 import type { InterpretationListeningState, MicrophonePermission } from '@shared/ai/interpretation'
+import type { InterpretationMicrophoneSensitivity } from '@shared/data/preference/preferenceTypes'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
 import { RadioDot } from './RadioDot'
+import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { Setting, SettingPanel } from './Setting'
 import { SHOWN_LEVELS, type SoundLevel, useMicrophones, useMicrophoneState, useSoundLevels } from './useMicrophone'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
+
+const SENSITIVITIES = Object.keys(SENSITIVITY_LABELS) as InterpretationMicrophoneSensitivity[]
 
 const TEST_ERRORS: Partial<Record<VoiceErrorReason, string>> = {
   busy: 'settings.voice.status.busy',
@@ -25,15 +29,17 @@ const TEST_ERRORS: Partial<Record<VoiceErrorReason, string>> = {
 const save = (saving: Promise<void>) =>
   void saving.catch((error: unknown) => logger.error('Failed to save a microphone setting', error as Error))
 
-/** Which microphone is used, next to a picture of what it hears. */
+/** Which microphone is used, and what counts as speech, next to a picture of what it hears. */
 export function SoundTopic() {
   const { t } = useTranslation()
   const [deviceId, saveDeviceId] = usePreference('feature.interpretation.microphone.device_id')
   const [autoGain, saveAutoGain] = usePreference('feature.interpretation.microphone.auto_gain')
+  const [sensitivity, saveSensitivity] = usePreference('feature.interpretation.microphone.sensitivity')
   const state = useMicrophoneState()
   const { levels, testing, error, start, stop } = useSoundLevels(deviceId)
   const microphones = useMicrophones(`${state?.permission} ${testing}`)
   const inUse = testing === 'running' || state?.capture === 'on'
+  const sensitivityLabel = t('interpretation.settings.sensitivity')
 
   return (
     <div className="space-y-3">
@@ -90,6 +96,18 @@ export function SoundTopic() {
       </SettingPanel>
       <SettingPanel title={t('interpretation.settings.speech_detection')}>
         <SoundPicture levels={levels} />
+        <Setting
+          label={sensitivityLabel}
+          hint={t('interpretation.settings.sensitivity_hint')}
+          onReset={sensitivity === 'sensitive' ? undefined : () => save(saveSensitivity('sensitive'))}>
+          <SegmentedControl<InterpretationMicrophoneSensitivity>
+            size="sm"
+            aria-label={sensitivityLabel}
+            value={sensitivity}
+            options={SENSITIVITIES.map((value) => ({ value, label: t(SENSITIVITY_LABELS[value]) }))}
+            onValueChange={(next) => save(saveSensitivity(next))}
+          />
+        </Setting>
       </SettingPanel>
     </div>
   )

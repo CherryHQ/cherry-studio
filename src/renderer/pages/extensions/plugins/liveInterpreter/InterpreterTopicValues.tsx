@@ -13,6 +13,7 @@ import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { useLanguageName } from './LanguagePairPicker'
 import { useProblemText } from './problemText'
+import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { isActive, useInterpreterSetup } from './useInterpreterSetup'
 import { useMicrophones, useMicrophoneState } from './useMicrophone'
 
@@ -26,6 +27,7 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const session = useCaptionSession()
   const [toggle] = usePreference('shortcut.interpretation.toggle')
   const [deviceId] = usePreference('feature.interpretation.microphone.device_id')
+  const [sensitivity] = usePreference('feature.interpretation.microphone.sensitivity')
   const permission = useMicrophoneState()?.permission
   const device = useMicrophones(permission)?.devices.find((microphone) => microphone.deviceId === deviceId)
 
@@ -44,7 +46,12 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
       ...(problem && !installing && { attention: problemText(problem) })
     },
     sound: {
-      label: deviceId === null ? t('settings.voice.microphone.system_default') : device?.label,
+      label: [
+        deviceId === null ? t('settings.voice.microphone.system_default') : device?.label,
+        t(SENSITIVITY_LABELS[sensitivity])
+      ]
+        .filter(Boolean)
+        .join(' · '),
       ...((permission === 'denied' || permission === 'restricted') && {
         attention: t('interpretation.error.microphone_permission')
       })

@@ -501,10 +501,14 @@ describe('sound', () => {
     expect(await device('The chosen microphone is not connected')).toBeChecked()
   })
 
-  it('saves the gain', async () => {
+  it('saves gain and sensitivity, with a way back to the default', async () => {
     openAt(SOUND)
     await userEvent.click(await screen.findByRole('switch', { name: 'Automatic gain' }))
     await waitFor(() => expect(read('feature.interpretation.microphone.auto_gain')).toBe(false))
+    await userEvent.click(screen.getByRole('radio', { name: 'Noise-resistant' }))
+    await waitFor(() => expect(read('feature.interpretation.microphone.sensitivity')).toBe('noise-resistant'))
+    await userEvent.click(await button('Reset to default: Sensitivity'))
+    await waitFor(() => expect(read('feature.interpretation.microphone.sensitivity')).toBe('sensitive'))
   })
 
   it('leads to the system settings when the permission is missing', async () => {
