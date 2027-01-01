@@ -54,7 +54,7 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
   expect(servers.status).toBe(200)
   const existing = (servers.data as McpServerSchemas['/mcp-servers']['GET']['response']).items
   if (!existing.some(({ name }) => name === 'everything')) {
-    await management.getByRole('button', { name: 'Add', exact: true }).click()
+    await management.getByRole('button', { name: 'Custom', exact: true }).click()
     await page.getByRole('menuitem', { name: /^Add custom MCP server\b/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Add custom MCP server', exact: true })
     await dialog.locator('input[name="name"]').fill('everything')
@@ -63,7 +63,7 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
     await dialog.getByRole('button', { name: 'Add', exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
   } else {
-    await management.locator('[data-slot="mcp-server-row"]').getByText('everything', { exact: true }).click()
+    await management.getByTestId('mcp-server-row').getByText('everything', { exact: true }).click()
   }
   await expect(management.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
   const enabled = management.getByRole('switch').first()
@@ -236,7 +236,7 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
     page = await app.restart('authenticated')
     await dismissOnboarding(page)
     const restartedManagement = await openMcpServers(page)
-    await restartedManagement.locator('[data-slot="mcp-server-row"]').getByText('everything', { exact: true }).click()
+    await restartedManagement.getByTestId('mcp-server-row').getByText('everything', { exact: true }).click()
     await expect(restartedManagement.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
     const restartedEnabled = restartedManagement.getByRole('switch').first()
     if ((await restartedEnabled.getAttribute('aria-checked')) !== 'true') await restartedEnabled.click()
@@ -273,7 +273,7 @@ test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
   const library = await openSkillsLibrary(page)
   const installedSkill = library.getByRole('heading', { name: 'cherry-regression-fixture', exact: true })
   if (!(await installedSkill.isVisible().catch(() => false))) {
-    await library.getByRole('button', { name: 'Add', exact: true }).click()
+    await library.getByRole('button', { name: 'Custom', exact: true }).click()
     await page.getByRole('menuitem', { name: /^Install from link or file\b/ }).click()
     const importDialog = page.getByTestId('install-extension-dialog')
     await importDialog.getByRole('tab', { name: 'Local Folder', exact: true }).click()

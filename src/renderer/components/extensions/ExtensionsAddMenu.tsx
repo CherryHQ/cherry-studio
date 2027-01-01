@@ -1,5 +1,5 @@
-import { ChevronDown, FileJson, Package, Plus, Rss, ScanSearch, Sparkles } from 'lucide-react'
-import { useRef } from 'react'
+import { FileJson, Package, Plus, Rss, ScanSearch, Sparkles } from 'lucide-react'
+import { type ReactNode, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -14,27 +14,20 @@ import { McpLogo } from '@renderer/components/icons/SvgIcon'
 
 import { useExtensionsContext } from './ExtensionsContext'
 
-export type ExtensionsAddMenuContext = 'plugins' | 'skills' | 'mcp' | 'sources'
+export type ExtensionsAddMenuContext = 'plugins' | 'skills' | 'sources'
 
-export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuContext } = {}) {
+export function ExtensionsAddMenu({
+  context,
+  children
+}: {
+  context?: ExtensionsAddMenuContext
+  /** Items for the current page, shown after the shared ones. */
+  children?: ReactNode
+} = {}) {
   const { t } = useTranslation()
   const { openInstallPackage, openAddCustomMcp, openCreateSkill, openLocalScan, openAddSource } = useExtensionsContext()
 
   const dropdownTriggerRef = useRef<HTMLButtonElement>(null)
-
-  if (context === 'plugins') {
-    return (
-      <Button
-        variant="default"
-        size="sm"
-        className="h-8 gap-1.5"
-        onClick={() => openInstallPackage()}
-        data-testid="extensions-add-menu-trigger">
-        <Plus className="size-3.5" aria-hidden />
-        <span>{t('settings.plugins.install')}</span>
-      </Button>
-    )
-  }
 
   if (context === 'sources') {
     return (
@@ -56,13 +49,12 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
       <DropdownMenuTrigger asChild>
         <Button
           ref={dropdownTriggerRef}
-          variant="default"
+          variant="secondary"
           size="sm"
-          className="h-8 gap-1.5"
+          className="h-8.5 shrink-0 gap-1.5 rounded-full px-3.5"
           data-testid="extensions-add-menu-trigger">
-          <Plus className="size-3.5" aria-hidden />
-          <span>{t('common.add')}</span>
-          <ChevronDown className="size-3.5" aria-hidden />
+          <Plus className="size-4" aria-hidden />
+          <span>{t('extensions.add_menu.custom')}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
@@ -95,7 +87,7 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
               </div>
             </DropdownMenuItem>
           </>
-        ) : context === 'mcp' ? (
+        ) : context === 'plugins' ? (
           <>
             <DropdownMenuItem onSelect={() => openAddCustomMcp({ tab: 'form' })} data-testid="extensions-add-mcp">
               <McpLogo className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />
@@ -111,13 +103,13 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
                 <div className="text-xs text-muted-foreground">{t('extensions.add_menu.import_mcp_json_desc')}</div>
               </div>
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => openInstallPackage({ tab: 'zip' })}
-              data-testid="extensions-add-mcp-package">
+            <DropdownMenuItem onSelect={() => openInstallPackage()} data-testid="extensions-add-package">
               <Package className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />
               <div className="min-w-0">
-                <div className="text-sm font-medium">{t('extensions.add_menu.install_mcp_package')}</div>
-                <div className="text-xs text-muted-foreground">{t('extensions.add_menu.install_mcp_package_desc')}</div>
+                <div className="text-sm font-medium">{t('extensions.add_menu.install_package')}</div>
+                <div className="text-xs text-muted-foreground">
+                  {t('extensions.add_menu.install_plugin_package_desc')}
+                </div>
               </div>
             </DropdownMenuItem>
           </>
@@ -167,6 +159,7 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
             </DropdownMenuItem>
           </>
         )}
+        {children}
       </DropdownMenuContent>
     </DropdownMenu>
   )

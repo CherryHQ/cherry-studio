@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, MenuDivider, MenuList, ScrollArea, SegmentedControl } from '@cherrystudio/ui'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
-import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import {
   settingsSubmenuDividerClassName,
   settingsSubmenuListClassName,
@@ -25,9 +24,8 @@ import { ExtensionsSettingsPopover } from './ExtensionsSettingsPopover'
 import './extensions-layout.css'
 
 const RESOURCE_ENTRIES = [
-  { type: 'skill', label: 'settings.skills.title', icon: ToolCase, path: '/app/marketplace/skills' },
-  { type: 'mcp', label: 'settings.mcp.shortTitle', icon: McpLogo, path: '/app/marketplace/mcp' },
   { type: 'plugin', label: 'settings.plugins.title', icon: Puzzle, path: '/app/marketplace/plugins' },
+  { type: 'skill', label: 'settings.skills.title', icon: ToolCase, path: '/app/marketplace/skills' },
   { type: 'agent', label: 'agent.sidebar_title', icon: Bot, path: '/app/marketplace/agents' }
 ] as const
 
@@ -42,9 +40,10 @@ function ExtensionsShell() {
   const { counts } = useExtensionsContext()
 
   const { agents } = useAgents({ includeDisabledLocal: true })
-  const installedCounts = { skill: counts.skills, mcp: counts.mcp, plugin: counts.plugins, agent: agents.length }
+  const installedCounts = { plugin: counts.plugins, skill: counts.skills, agent: agents.length }
   const lastView = useRef<Partial<Record<MarketplaceResourceType, ResourceView>>>({})
-  const pagePath = pathname.replace(/\/$/, '')
+  // MCP server pages belong to the Plugins entry.
+  const pagePath = pathname.replace(/\/$/, '').replace(/^\/app\/marketplace\/mcp(?=\/|$)/, '/app/marketplace/plugins')
   const isCatalog = pagePath === EXTENSIONS_ROUTE_PREFIX
   const catalogType = isCatalog ? getMarketplaceResourceType(search) : undefined
   const activeEntry = RESOURCE_ENTRIES.find((entry) =>
@@ -66,11 +65,7 @@ function ExtensionsShell() {
       void navigate({ to: entry.path })
       return
     }
-    const { type } = entry
-    void navigate({
-      to: '/app/marketplace',
-      search: type === 'mcp' ? { mcpView: 'curated' } : { type }
-    })
+    void navigate({ to: '/app/marketplace', search: { type: entry.type } })
   }
 
   const openExternalLink = (event: MouseEvent<HTMLDivElement>) => {

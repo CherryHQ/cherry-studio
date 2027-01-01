@@ -7,11 +7,13 @@ const MCP_PROVIDER_KEY_SET = new Set<string>(MCP_PROVIDER_ENTRIES.map((entry) =>
 
 export function getMarketplaceResourceType({
   type,
+  source,
   mcpView,
   mcpProvider
 }: MarketplaceSearchParams): MarketplaceResourceType {
-  if (mcpView || mcpProvider) return 'mcp'
-  return type && type !== 'all' ? type : 'skill'
+  if (type === 'skill' || type === 'agent') return type
+  // A source without a type is a skill source.
+  return source && !type && !mcpView && !mcpProvider ? 'skill' : 'plugin'
 }
 
 /** True when `url` points at the Extensions Center root or any of its nested sub-views. */

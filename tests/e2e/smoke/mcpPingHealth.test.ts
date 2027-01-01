@@ -119,7 +119,7 @@ test('MCP server remains usable when legacy ping returns extra fields', async ({
     preferences = await prepare()
     await mainWindow.reload()
     const content = await openMcpServers(mainWindow)
-    await content.getByRole('button', { name: 'Add', exact: true }).click()
+    await content.getByRole('button', { name: 'Custom', exact: true }).click()
     await mainWindow.getByRole('menuitem', { name: /^Add custom MCP server\b/ }).click()
     const create = mainWindow.getByRole('dialog', { name: 'Add custom MCP server', exact: true })
     await create.locator('input[name="name"]').fill(name)

@@ -1,5 +1,6 @@
-export type MarketplaceResourceType = 'skill' | 'agent' | 'mcp' | 'plugin'
-export type MarketplaceView = 'all' | MarketplaceResourceType
+export type MarketplaceResourceType = 'skill' | 'agent' | 'plugin'
+/** Links from before MCP servers and plugins shared one catalog still carry `mcp`. */
+export type MarketplaceView = 'all' | 'mcp' | MarketplaceResourceType
 
 export type MarketplaceSearchParams = {
   mcpView?: 'curated' | 'sources'

@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Activity, type ReactElement, useEffect, useEffectEvent } from 'react'
 import { SWRConfig } from 'swr'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type * as CherryUi from '@cherrystudio/ui'
@@ -24,7 +24,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { defineUiPlugin } from '@renderer/utils/pluginUi'
-import type { McpComponentAccess, ComponentChange } from '@shared/data/types/mcpServer'
+import type { ComponentChange, McpComponentAccess, McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 import { ExtensionsLayout } from '../../ExtensionsLayout'
@@ -84,9 +84,25 @@ vi.mock('@renderer/data/hooks/useDataApi', async () => {
   }
 })
 
+const mcpServers = vi.hoisted(() => ({ current: [] as McpServer[] }))
 vi.mock('@renderer/hooks/useMcpServer', () => ({
-  useMcpServers: () => ({ mcpServers: [], addMcpServer: vi.fn() })
+  useMcpServers: () => ({
+    mcpServers: mcpServers.current,
+    isLoading: false,
+    addMcpServer: vi.fn(),
+    reorderMcpServers: vi.fn()
+  }),
+  useMcpServerMutations: () => ({ updateMcpServer: vi.fn(), deleteMcpServer: vi.fn() })
 }))
+
+vi.mock('../../mcp/McpServerCard', () => ({
+  default: ({ displayName, description }: { displayName: string; description?: string }) => (
+    <div data-testid="mcp-server-row">
+      {displayName} {description}
+    </div>
+  )
+}))
+vi.mock('../../mcp/McpProtocolInstalls', () => ({ McpProtocolInstalls: () => null }))
 
 vi.mock('@renderer/hooks/useSkills', () => ({
   useInvalidateSkills: () => vi.fn(),
@@ -537,18 +553,19 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(screen.getByText('fixture.server-only')).toBeInTheDocument()
       expect(screen.queryByText('Orphan Ui Only')).not.toBeInTheDocument()
 
-      const remotePlugin = screen.getByRole('button', { name: 'Fixture Remote' })
-      fireEvent.click(within(remotePlugin).getByRole('button', { name: 'Configure' }))
+      const user = userEvent.setup()
+      await user.click(screen.getByRole('button', { name: 'More: Fixture Remote' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Configure' }))
       expect(navigateMock).toHaveBeenCalledWith({
         to: '/app/marketplace/plugins/$pluginId',
         params: { pluginId: 'fixture.remote' }
       })
 
-      const remoteSwitch = within(remotePlugin).getByRole('switch', { name: 'Fixture Remote' })
-      expect(remoteSwitch).toBeChecked()
+      const toggle = screen.getByRole('switch', { name: 'Fixture Remote' })
+      expect(toggle).toBeChecked()
 
       await act(async () => {
-        fireEvent.click(remoteSwitch)
+        fireEvent.click(toggle)
       })
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', {
@@ -569,7 +586,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       })
 
       await waitFor(() => {
-        expect(remoteSwitch).toBeChecked()
+        expect(toggle).toBeChecked()
       })
     } finally {
       bridge.dispose()
@@ -1559,17 +1576,16 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }) as typeof ipcApi.request)
 
     renderWithSWR(<PluginsSettings registry={registry} />)
-    const badge = await screen.findByText('2 competenze')
-    const row = badge.closest('[role=button]')
-    const settingRow = row?.firstElementChild
-    expect(settingRow).toBeTruthy()
+    await screen.findByText('2 competenze')
+    const controls = screen.getByRole('switch', { name: 'QA' }).parentElement
+    const row = controls?.parentElement
 
     // At the minimum window size with 200% zoom the row is ~174 CSS px wide and the badge cannot shrink,
     // so the controls must be able to wrap instead of squeezing the badge into the toggle.
-    expect(settingRow).not.toHaveClass('flex-nowrap')
-    expect(settingRow).toHaveClass('flex-wrap')
-    expect(settingRow?.firstElementChild?.className).toMatch(/\bbasis-/)
-    expect(settingRow?.lastElementChild).toHaveClass('ml-auto')
+    expect(row).not.toHaveClass('flex-nowrap')
+    expect(row).toHaveClass('flex-wrap')
+    expect(row?.firstElementChild?.className).toMatch(/\bbasis-/)
+    expect(controls).toHaveClass('ml-auto')
   })
 
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
@@ -1637,7 +1653,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       </ExtensionsProvider>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /(install plugin|安装插件)/i }))
+    const menu = userEvent.setup()
+    await menu.click(screen.getByRole('button', { name: i18n.t('extensions.add_menu.custom') }))
+    await menu.click(await screen.findByTestId('extensions-add-package'))
     const urlInput = await screen.findByRole('textbox', { name: /^(URL|链接)$/i })
     fireEvent.change(urlInput, { target: { value: 'https://example.com/cloudflare/skills' } })
     fireEvent.click(screen.getByRole('button', { name: /(preview|预览)/i }))
@@ -1717,8 +1735,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     const list = renderWithSWR(<PluginsSettings registry={registry} />)
     const row = { name: '文件与文档' }
     await screen.findByRole('button', row)
-    fireEvent.click(screen.getByRole('button', { name: /搜索/ }))
-    const input = await screen.findByRole('searchbox')
+    const input = await screen.findByRole('textbox')
     for (const value of ['文档', 'Documents']) {
       fireEvent.change(input, { target: { value: 'xxx' } })
       await waitFor(() => expect(screen.queryByRole('button', row)).toBeNull())
@@ -1768,21 +1785,20 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     renderWithSWR(<PluginsSettings registry={registry} />)
 
-    const alphaRow = await screen.findByRole('button', { name: 'Alpha Toolkit' })
-    expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
+    const alphaRow = await screen.findByRole('button', { name: /^Alpha Toolkit/ })
+    expect(screen.getByRole('button', { name: /^Beta Utilities/ })).toBeInTheDocument()
     fireEvent.click(alphaRow)
     expect(navigateMock).toHaveBeenCalledWith({
       to: '/app/marketplace/plugins/$pluginId',
       params: { pluginId: 'alpha-tools' }
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /(search|搜索)/i }))
-    const searchInput = await screen.findByRole('searchbox')
+    const searchInput = await screen.findByRole('textbox')
     fireEvent.change(searchInput, { target: { value: 'Beta' } })
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Alpha Toolkit' })).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Alpha Toolkit/ })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^Beta Utilities/ })).toBeInTheDocument()
     })
   })
 
@@ -1845,9 +1861,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
-  it('places externally installed plugins first, excludes single-skill wrappers, and filters the list', async () => {
+  it('filters out standalone single-skill wrappers, hides synthetic v0.0.0, and supports search without component tabs', async () => {
     const registry = new UiPluginRegistry()
-    const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') {
         return [
@@ -1859,7 +1874,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
             runtimeState: 'active' as const,
             generation: 1,
             source: 'builtin' as const,
-            display: { displayName: 'Builtin Plugin', shortDescription: 'Developer utilities' },
+            display: { displayName: 'Builtin Plugin' },
             skills: [{ id: 's1', name: 'Builtin Skill', relativeDir: 'skills/s1' }],
             mcpServers: [],
             diagnostics: []
@@ -1873,7 +1888,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
             generation: 1,
             source: 'remote' as const,
             manifestSource: 'plugin.json',
-            display: { displayName: 'Full Bundle', shortDescription: 'Developer utilities' },
+            display: { displayName: 'Full Bundle' },
             skills: [{ id: 's2', name: 'Bundled Skill', relativeDir: 'skills/s2' }],
             mcpServers: [{ key: 'm1', name: 'Bundled MCP', type: 'stdio' as const, sourceFile: 'mcp.json' }],
             diagnostics: []
@@ -1932,19 +1947,12 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.queryByRole('button', { name: 'Standalone Skill' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skill Pack' })).toBeInTheDocument()
-    const listedPluginNames = () =>
-      screen
-        .getAllByRole('button', { name: /^(Full Bundle|Skill Pack|DXT Server|Builtin Plugin)$/ })
-        .map((row) => row.getAttribute('aria-label'))
-    expect(listedPluginNames()).toEqual(['Full Bundle', 'Skill Pack', 'DXT Server', 'Builtin Plugin'])
+    expect(screen.getByRole('button', { name: 'DXT Server' })).toBeInTheDocument()
     expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
     expect(screen.getByText('v1.2.0')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /(search|搜索)/i }))
-    const searchInput = await screen.findByRole('searchbox')
-    await user.type(searchInput, 'Developer utilities')
-    await waitFor(() => expect(listedPluginNames()).toEqual(['Full Bundle', 'Builtin Plugin']))
-
+    // Search yielding empty filtered state
+    const searchInput = await screen.findByRole('textbox')
     fireEvent.change(searchInput, { target: { value: 'nonexistent-keyword' } })
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
@@ -2065,8 +2073,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
       renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
       expect(await screen.findByRole('button', { name: 'Weather 0010' })).toBeVisible()
-      await user.click(screen.getByRole('button', { name: /search/i }))
-      await user.type(await screen.findByRole('searchbox'), 'Thermometer')
+      await user.type(await screen.findByRole('textbox'), 'Thermometer')
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Weather 0010' })).not.toBeInTheDocument())
 
       latestItem = updated
@@ -2334,5 +2341,108 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     } finally {
       bridge.dispose()
     }
+  })
+})
+
+describe('MCP servers in the installed list', () => {
+  const plugin = {
+    id: 'acme-tools',
+    version: '1.0.0',
+    builtin: false,
+    installState: 'installed-enabled',
+    display: { displayName: 'Acme Tools' },
+    skills: [],
+    mcpServers: []
+  }
+  const server = (over: Partial<McpServer>): McpServer => ({
+    id: 'user-mcp',
+    name: 'My MCP',
+    type: 'stdio',
+    command: 'node',
+    isActive: true,
+    ...over
+  })
+  const names = () => screen.queryAllByTestId('mcp-server-row').map((row) => row.textContent?.trim())
+  const chooseFilter = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.click(await screen.findByRole('menuitemradio', { name }))
+  }
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('en-us')
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) =>
+      route === 'plugin.catalog' ? [plugin] : undefined) as typeof ipcApi.request)
+    mcpServers.current = [
+      server({}),
+      server({ id: 'fetch', name: '@cherry/fetch', type: 'inMemory', installSource: 'builtin', isActive: false }),
+      server({ id: 'bundled', name: 'Bundled MCP', sourcePluginId: plugin.id })
+    ]
+  })
+  afterEach(() => {
+    mcpServers.current = []
+  })
+
+  it('lists servers next to plugins and shows a plugin’s own servers only when asked for MCP', async () => {
+    const user = userEvent.setup()
+    renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('switch', { name: 'Acme Tools' })).toBeVisible()
+    expect(names()).toEqual(['My MCP', 'Fetch Read web pages'])
+
+    await chooseFilter(user, 'MCP')
+    expect(names()).toEqual(['My MCP', 'Fetch Read web pages', 'Bundled MCP'])
+    expect(screen.getByRole('heading', { name: /From Plugins/i })).toBeVisible()
+    expect(screen.queryByRole('switch', { name: 'Acme Tools' })).toBeNull()
+
+    await chooseFilter(user, 'Disabled')
+    expect(names()).toEqual(['Fetch Read web pages'])
+  })
+
+  it('opens on MCP servers from the address of the former MCP page', async () => {
+    renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} initialFilter="mcp" />)
+    await waitFor(() => expect(names()).toContain('Bundled MCP'))
+    expect(screen.queryByRole('switch', { name: 'Acme Tools' })).toBeNull()
+  })
+
+  it('exports every user server even when the search hides them, once at a time', async () => {
+    const user = userEvent.setup()
+    const saving = Promise.withResolvers<string | null>()
+    const save = vi.fn((_name: string, _content: Uint8Array) => saving.promise)
+    Object.assign(window.api.file, { save })
+    mcpServers.current = [
+      server({ id: 'builtin', name: '@cherry/filesystem', installSource: 'builtin' }),
+      server({ id: 'a', name: 'same' }),
+      server({ id: 'b', name: 'same' })
+    ]
+    renderWithSWR(
+      <ExtensionsProvider>
+        <PluginsSettings registry={new UiPluginRegistry()} />
+      </ExtensionsProvider>
+    )
+    await user.type(await screen.findByRole('textbox', { name: 'Search plugins' }), 'nothing matches this')
+    await waitFor(() => expect(names()).toEqual([]))
+
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(await screen.findByTestId('extensions-export-mcp-json'))
+    expect(save).toHaveBeenCalledOnce()
+    const [fileName, content] = save.mock.calls[0]
+    expect(fileName).toBe('mcp-servers.json')
+    expect(Object.keys(JSON.parse(new TextDecoder().decode(content)).mcpServers)).toEqual(['same', 'same-2'])
+
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(await screen.findByTestId('extensions-export-mcp-json')).toHaveAttribute('aria-disabled', 'true')
+    await act(async () => saving.resolve(null))
+    expect(screen.getByTestId('extensions-export-mcp-json')).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('has nothing to export when only built-in servers are installed', async () => {
+    const user = userEvent.setup()
+    mcpServers.current = [server({ id: 'builtin', name: '@cherry/filesystem', installSource: 'builtin' })]
+    renderWithSWR(
+      <ExtensionsProvider>
+        <PluginsSettings registry={new UiPluginRegistry()} />
+      </ExtensionsProvider>
+    )
+    await user.click(await screen.findByTestId('extensions-add-menu-trigger'))
+    expect(await screen.findByTestId('extensions-export-mcp-json')).toHaveAttribute('aria-disabled', 'true')
   })
 })

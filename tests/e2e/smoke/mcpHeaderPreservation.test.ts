@@ -127,7 +127,7 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
     preferences = await prepare()
     await mainWindow.reload()
     const content = await openMcpServers(mainWindow)
-    await content.getByRole('button', { name: 'Add', exact: true }).click()
+    await content.getByRole('button', { name: 'Custom', exact: true }).click()
     await mainWindow.getByRole('menuitem', { name: /^Add custom MCP server\b/ }).click()
     const create = mainWindow.getByRole('dialog', { name: 'Add custom MCP server', exact: true })
     await create.locator('input[name="name"]').fill(name)
@@ -177,7 +177,7 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
     await testInfo.attach('MCP tools connected', { path: toolsPath, contentType: 'image/png' })
     await content.getByRole('button', { name: 'Back', exact: true }).click()
     await content
-      .locator('[data-slot="mcp-server-row"]')
+      .getByTestId('mcp-server-row')
       .filter({ has: mainWindow.getByText(name, { exact: true }) })
       .click()
     await content.getByRole('radio', { name: 'General', exact: true }).click()

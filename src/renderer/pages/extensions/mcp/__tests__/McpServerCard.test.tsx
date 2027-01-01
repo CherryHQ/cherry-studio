@@ -12,6 +12,7 @@ import McpServerCard from '../McpServerCard'
 
 const mocks = vi.hoisted(() => ({
   invalidate: vi.fn(),
+  navigate: vi.fn(),
   request: vi.fn(),
   runtimeStatus: { state: 'disabled', lastCheckedAt: 0, lastError: undefined } as {
     state: 'disabled' | 'connecting' | 'connected' | 'error'
@@ -20,6 +21,8 @@ const mocks = vi.hoisted(() => ({
     authRequired?: boolean
   }
 }))
+
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }))
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.request }
@@ -40,6 +43,7 @@ vi.mock('@renderer/services/website', () => ({ openExternalWebsite: vi.fn() }))
 describe('McpServerCard', () => {
   beforeEach(async () => {
     await i18next.changeLanguage('en-us')
+    mocks.navigate.mockReset()
   })
 
   it('keeps the child switch disabled until its parent plugin is enabled', () => {
@@ -52,15 +56,14 @@ describe('McpServerCard', () => {
       sourcePluginId: 'acme-tools',
       sourcePluginEnabled: false
     }
-    const view = render(<McpServerCard server={server} onEdit={vi.fn()} />)
+    const view = render(<McpServerCard server={server} />)
     expect(screen.getByRole('switch', { name: 'Managed' })).toBeDisabled()
-    view.rerender(<McpServerCard server={{ ...server, sourcePluginEnabled: true }} onEdit={vi.fn()} />)
+    view.rerender(<McpServerCard server={{ ...server, sourcePluginEnabled: true }} />)
     expect(screen.getByRole('switch', { name: 'Managed' })).toBeEnabled()
   })
 
-  it('opens the provider website without navigating to the server editor', async () => {
+  it('opens the server page from the row and the provider website from its menu', async () => {
     const user = userEvent.setup()
-    const onEdit = vi.fn()
     const server: McpServer = {
       id: 'provider-server',
       name: 'Example',
@@ -69,52 +72,40 @@ describe('McpServerCard', () => {
       providerUrl: 'https://example.com/servers/example'
     }
 
-    render(<McpServerCard server={server} onEdit={onEdit} />)
-    const website = screen.getByRole('button', { name: 'Open website' })
-    await user.hover(website)
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Open website')
-    await user.click(website)
+    render(<McpServerCard server={server} />)
+    await user.click(screen.getByRole('button', { name: 'More: Example' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Open website' }))
     expect(openExternalWebsite).toHaveBeenCalledWith(server.providerUrl)
-    expect(onEdit).not.toHaveBeenCalled()
+    expect(mocks.navigate).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /^Example/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace/mcp/$serverId',
+      params: { serverId: 'provider-server' }
+    })
   })
 
-  it('reads an active server version without asking the runtime to connect', async () => {
+  it('says when an enabled server failed and why', async () => {
+    const user = userEvent.setup()
+    mocks.runtimeStatus = { state: 'error', lastError: 'spawn npx ENOENT' }
+    render(<McpServerCard server={{ id: 'broken', name: 'Broken', type: 'stdio', isActive: true }} />)
+    await user.hover(screen.getByText('Error'))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('spawn npx ENOENT')
     mocks.runtimeStatus = { state: 'disabled', lastError: undefined }
-    mocks.request.mockReset().mockResolvedValue('1.2.3')
-    const server: McpServer = { id: 'oauth-server', name: 'OAuth', type: 'streamableHttp', isActive: true }
-
-    render(<McpServerCard server={server} onEdit={vi.fn()} />)
-
-    expect(await screen.findByText('1.2.3')).toBeInTheDocument()
-    expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', { serverId: 'oauth-server', connect: false })
-  })
-
-  it('refreshes the displayed version when runtimeStatus.lastCheckedAt advances after a restart', async () => {
-    mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 100, lastError: undefined }
-    mocks.request.mockReset().mockResolvedValueOnce('1.0.0').mockResolvedValueOnce('1.1.0')
-    const server: McpServer = { id: 'plugin-server', name: 'Plugin', type: 'stdio', isActive: true }
-
-    const { rerender } = render(<McpServerCard server={server} onEdit={vi.fn()} />)
-    expect(await screen.findByText('1.0.0')).toBeInTheDocument()
-
-    mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 200, lastError: undefined }
-    rerender(<McpServerCard server={server} onEdit={vi.fn()} />)
-    expect(await screen.findByText('1.1.0')).toBeInTheDocument()
   })
 
   it('renders an explicit Sign in button when authRequired is set without triggering row navigation', async () => {
     mocks.runtimeStatus = { state: 'error', lastError: 'OAuth required', authRequired: true }
     mocks.request.mockReset().mockResolvedValue(undefined)
-    const onEdit = vi.fn()
     const server: McpServer = { id: 'oauth-server', name: 'OAuth', type: 'streamableHttp', isActive: true }
     const user = userEvent.setup()
 
-    render(<McpServerCard server={server} onEdit={onEdit} />)
+    render(<McpServerCard server={server} />)
 
     const signInButton = await screen.findByRole('button', { name: 'Sign in' })
     await user.click(signInButton)
 
-    expect(onEdit).not.toHaveBeenCalled()
+    expect(mocks.navigate).not.toHaveBeenCalled()
     await waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith('mcp.server.authorize', { serverId: 'oauth-server' })
     )
@@ -130,7 +121,7 @@ describe('McpServerCard', () => {
       isActive: false
     }
 
-    render(<McpServerCard server={server} onEdit={vi.fn()} />)
+    render(<McpServerCard server={server} />)
 
     expect(screen.queryByRole('button', { name: 'Add to Sidebar' })).not.toBeInTheDocument()
   })
@@ -152,7 +143,7 @@ describe('McpServerCard', () => {
     }
 
     const user = userEvent.setup()
-    render(<McpServerCard server={brokenServer} onEdit={vi.fn()} />)
+    render(<McpServerCard server={brokenServer} />)
 
     await user.click(screen.getByRole('button', { name: /Delete/ }))
 
@@ -178,7 +169,7 @@ describe('McpServerCard', () => {
     }
 
     const user = userEvent.setup()
-    render(<McpServerCard server={untrustedManualServer} onEdit={vi.fn()} />)
+    render(<McpServerCard server={untrustedManualServer} />)
 
     await user.click(screen.getByRole('switch'))
 

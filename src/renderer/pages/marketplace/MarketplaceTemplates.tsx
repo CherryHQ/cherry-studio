@@ -104,7 +104,6 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
     <MarketplaceCard
       name={item.name}
       description={description}
-      separateDescription
       icon={
         <div className="size-10 shrink-0">
           <AvatarGlyph emoji={item.avatar} className="rounded-xl" />
