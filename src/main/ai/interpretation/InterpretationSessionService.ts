@@ -50,6 +50,7 @@ const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, In
   installing: 'model_installing',
   'needs-key': 'key_required',
   'unsupported-provider': 'provider_unsupported',
+  'needs-translation-model': 'translation_model_required',
   unsupported: 'unsupported'
 }
 

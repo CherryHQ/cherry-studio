@@ -39,7 +39,8 @@ export type InterpretationEngineIdentity = InterpretationEngineLocation & {
 
 /**
  * `installing` means that waiting is enough; `needs-download` that something still has to be installed.
- * `unsupported-provider` means that the address in the provider's settings does not offer interpretation.
+ * `unsupported-provider` means that the address in the provider's settings does not offer interpretation, and
+ * `needs-translation-model` that the one in Cherry's settings is missing or of no use to this engine.
  */
 export type InterpretationEngineStatus =
   | 'ready'
@@ -47,6 +48,7 @@ export type InterpretationEngineStatus =
   | 'installing'
   | 'needs-key'
   | 'unsupported-provider'
+  | 'needs-translation-model'
   | 'unsupported'
 
 export type InterpretationEngineInfo = InterpretationEngineIdentity & {
