@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "중지 중",
   "tray.computer_use.title": "데스크톱 제어",
   "tray.computer_use.unconfirmed": "정리 완료 미확인",
+  "tray.interpretation.pause": "통역 일시 중지",
+  "tray.interpretation.resume": "통역 계속",
+  "tray.interpretation.start": "통역 시작",
+  "tray.interpretation.stop": "통역 중지",
   "tray.quit": "종료",
   "tray.show_quick_assistant": "빠른 어시스턴트",
   "tray.show_window": "창 표시"

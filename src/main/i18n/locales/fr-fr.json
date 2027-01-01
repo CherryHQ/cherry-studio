@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Arrêt en cours",
   "tray.computer_use.title": "Contrôle du bureau",
   "tray.computer_use.unconfirmed": "Nettoyage non confirmé",
+  "tray.interpretation.pause": "Mettre l’interprétation en pause",
+  "tray.interpretation.resume": "Reprendre l’interprétation",
+  "tray.interpretation.start": "Démarrer l’interprétation",
+  "tray.interpretation.stop": "Arrêter l’interprétation",
   "tray.quit": "Quitter",
   "tray.show_quick_assistant": "Assistant Rapide",
   "tray.show_window": "Afficher la fenêtre"

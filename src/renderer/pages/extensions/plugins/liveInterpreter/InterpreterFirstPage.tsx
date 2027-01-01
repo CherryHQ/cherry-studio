@@ -4,11 +4,16 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, SegmentedControl } from '@cherrystudio/ui'
+import { usePreference } from '@data/hooks/usePreference'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
+import { ShortcutKeycaps } from '@renderer/components/ShortcutKeycaps'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { isMac } from '@renderer/utils/platform'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { directionsOf } from '@shared/utils/interpretationSetup'
+import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { CaptionPreview } from './CaptionPreview'
 import { canInterpret } from './interpreterSetup'
@@ -147,21 +152,48 @@ function StartBar({ setup, session }: PanelProps) {
           </p>
         )
       )}
-      {active ? (
-        <Button
-          variant="outline"
-          className="ml-auto min-w-28"
-          disabled={active.phase === 'stopping'}
-          onClick={() => void stop()}>
-          <Square aria-hidden className="size-3.5 fill-current" />
-          {t('interpretation.caption.action.stop')}
-        </Button>
-      ) : (
-        <Button className="ml-auto min-w-28" disabled={!engine || problem !== undefined} onClick={() => void start()}>
-          <Play aria-hidden className="size-3.5 fill-current" />
-          {t('interpretation.settings.start')}
-        </Button>
-      )}
+      <div className="ml-auto flex items-center gap-3">
+        <ToggleShortcut />
+        {active ? (
+          <Button
+            variant="outline"
+            className="min-w-28"
+            disabled={active.phase === 'stopping'}
+            onClick={() => void stop()}>
+            <Square aria-hidden className="size-3.5 fill-current" />
+            {t('interpretation.caption.action.stop')}
+          </Button>
+        ) : (
+          <Button className="min-w-28" disabled={!engine || problem !== undefined} onClick={() => void start()}>
+            <Play aria-hidden className="size-3.5 fill-current" />
+            {t('interpretation.settings.start')}
+          </Button>
+        )}
+      </div>
     </div>
+  )
+}
+
+/** The keys that start and stop from any application, or the way to set them: no default is free everywhere. */
+function ToggleShortcut() {
+  const { t } = useTranslation()
+  const [{ binding, enabled }] = usePreference('shortcut.interpretation.toggle')
+  const label = t('settings.shortcuts.interpretation_toggle')
+  if (enabled && binding.length > 0) {
+    return (
+      <span role="img" aria-label={`${label}: ${formatShortcutDisplay(binding, isMac)}`} className="flex gap-1">
+        <ShortcutKeycaps binding={binding} />
+      </span>
+    )
+  }
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="font-normal text-muted-foreground"
+      aria-label={`${label}: ${t('settings.screenshot.shortcut.link')}`}
+      onClick={() => openSettingsTab('/settings/shortcut?command=interpretation.toggle')}>
+      {t('settings.screenshot.shortcut.link')}
+    </Button>
   )
 }

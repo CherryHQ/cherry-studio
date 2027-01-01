@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "停止中",
   "tray.computer_use.title": "デスクトップ操作",
   "tray.computer_use.unconfirmed": "リソース解放を確認できません",
+  "tray.interpretation.pause": "通訳を一時停止",
+  "tray.interpretation.resume": "通訳を再開",
+  "tray.interpretation.start": "通訳を開始",
+  "tray.interpretation.stop": "通訳を停止",
   "tray.quit": "終了",
   "tray.show_quick_assistant": "クイックアシスタント",
   "tray.show_window": "ウィンドウを表示"

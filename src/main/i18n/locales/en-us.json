@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Stopping",
   "tray.computer_use.title": "Desktop control",
   "tray.computer_use.unconfirmed": "Cleanup unconfirmed",
+  "tray.interpretation.pause": "Pause Interpretation",
+  "tray.interpretation.resume": "Resume Interpretation",
+  "tray.interpretation.start": "Start Interpretation",
+  "tray.interpretation.stop": "Stop Interpretation",
   "tray.quit": "Quit",
   "tray.show_quick_assistant": "Quick Assistant",
   "tray.show_window": "Show Window"

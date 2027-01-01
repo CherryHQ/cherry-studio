@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Interruzione in corso",
   "tray.computer_use.title": "Controllo del desktop",
   "tray.computer_use.unconfirmed": "Pulizia non confermata",
+  "tray.interpretation.pause": "Metti in pausa l’interpretazione",
+  "tray.interpretation.resume": "Riprendi interpretazione",
+  "tray.interpretation.start": "Avvia interpretazione",
+  "tray.interpretation.stop": "Interrompi interpretazione",
   "tray.quit": "Esci",
   "tray.show_quick_assistant": "Assistente rapido",
   "tray.show_window": "Mostra finestra"
