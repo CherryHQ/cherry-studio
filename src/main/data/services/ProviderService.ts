@@ -66,7 +66,7 @@ import { resolveEndpointDialect } from '@shared/utils/provider'
 import { isSensitiveKey } from '@shared/utils/redaction'
 import { providerApiKey, providerAuthConfig, providerHeader } from '@shared/utils/vault'
 import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
-import { isVaultRef } from '@shared/utils/vault'
+import { isCredentialPlaceholder, isVaultRef } from '@shared/utils/vault'
 
 import { isRetiredProvider } from '../retiredProviders'
 
@@ -395,6 +395,61 @@ function mapProviderHeaders(
       Object.entries(settings.extraHeaders).map(([name, value]) => [
         name,
         isSensitiveKey(name) && typeof value === 'string' ? visit([providerId, 'headers', name], value) : value
+      ])
+    )
+  }
+}
+
+/**
+ * Resolve a provider's stored sensitive-header refs to plaintext so a before/after comparison can
+ * see a value swap. `setSecretTx` stores such a value behind a ref derived from the provider id and
+ * the header name alone, so swapping secret A for secret B leaves the identical stored string and
+ * `requestConfigurationChanged` would see nothing.
+ */
+function resolveProviderSettingsPlaintext(
+  tx: Pick<DbType, 'select'>,
+  id: string,
+  settings: ProviderSettings | null
+): ProviderSettings | null {
+  if (!settings?.extraHeaders) return settings
+  return {
+    ...settings,
+    extraHeaders: Object.fromEntries(
+      Object.entries(settings.extraHeaders).map(([name, value]) => [
+        name,
+        typeof value === 'string' ? resolveHeaderPlaintext(tx, id, name, value) : value
+      ])
+    )
+  }
+}
+
+function resolveHeaderPlaintext(tx: Pick<DbType, 'select'>, id: string, name: string, value: string): string {
+  if (!isVaultRef(value)) return value
+  try {
+    return application.get('VaultService').getSecretTx(tx, providerHeader(id, name), value)
+  } catch {
+    // A missing secret already breaks this provider's reads; compare the stored ref rather than
+    // failing the update, and let a false "changed" rotate evidence - the safe direction.
+    return value
+  }
+}
+
+/**
+ * Read an incoming settings patch as the caller meant it: a masked value or a stored ref is the
+ * renderer echoing what it was shown, not a new secret, so it stands for the previous plaintext.
+ */
+function resolveIncomingSettingsPlaintext(
+  previous: ProviderSettings | null,
+  incoming: Partial<ProviderSettings>
+): Partial<ProviderSettings> {
+  if (!incoming.extraHeaders) return incoming
+  const previousHeaders = previous?.extraHeaders ?? {}
+  return {
+    ...incoming,
+    extraHeaders: Object.fromEntries(
+      Object.entries(incoming.extraHeaders).map(([name, value]) => [
+        name,
+        typeof value === 'string' && isCredentialPlaceholder(value) ? (previousHeaders[name] ?? value) : value
       ])
     )
   }
@@ -953,6 +1008,14 @@ class ProviderService {
           dto.providerSettings
         ) as Partial<ProviderSettings>
         if (updates.providerSettings?.billing) ProviderBillingSchema.parse(updates.providerSettings.billing)
+        // A sensitive header is stored behind a ref built from the provider id and header name, so a
+        // replaced secret stores identically and the post-store comparison below cannot see it.
+        // Resolve both sides to plaintext before the vault write overwrites the previous value.
+        const previousPlaintext = resolveProviderSettingsPlaintext(tx, providerId, current.providerSettings)
+        const requestConfigurationChangedBeforeStore = requestConfigurationChanged(
+          previousPlaintext,
+          resolveIncomingSettingsPlaintext(previousPlaintext, updates.providerSettings)
+        )
         updates.providerSettings = storeProviderSettings(
           tx,
           providerId,
@@ -961,7 +1024,10 @@ class ProviderService {
         )
         // A change to what the probe sends has to stale evidence even when the URL, key and model
         // are untouched, which is the case a URL-only identity cannot see.
-        if (requestConfigurationChanged(current.providerSettings, updates.providerSettings)) {
+        if (
+          requestConfigurationChangedBeforeStore ||
+          requestConfigurationChanged(current.providerSettings, updates.providerSettings)
+        ) {
           const rotated = rotateEndpointRevisions(updates.endpointConfigs ?? current.endpointConfigs)
           if (rotated) updates.endpointConfigs = rotated
         }

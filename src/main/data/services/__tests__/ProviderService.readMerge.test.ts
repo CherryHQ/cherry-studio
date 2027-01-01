@@ -676,6 +676,43 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     expect(afterHeaders).not.toBe(first)
   })
 
+  it('rotates endpoint revisions when a vaulted sensitive header value is replaced', () => {
+    const providerId = 'endpoint-sensitive-header-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Probe',
+        orderKey: 'a6',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    providerService.update(providerId, { providerSettings: { extraHeaders: { Authorization: 'Bearer secret-a' } } })
+    const first = revision()
+    expect(first).toEqual(expect.any(String))
+
+    // The stored value is a vault ref derived from the provider id and header name, so both secrets
+    // store the identical string; only the resolved plaintext shows that the probe now sends another
+    // credential.
+    providerService.update(providerId, { providerSettings: { extraHeaders: { Authorization: 'Bearer secret-b' } } })
+    const second = revision()
+    expect(second).toEqual(expect.any(String))
+    expect(second).not.toBe(first)
+
+    // Re-saving the same plaintext changes nothing the probe sends, so evidence stays current.
+    providerService.update(providerId, { providerSettings: { extraHeaders: { Authorization: 'Bearer secret-b' } } })
+    expect(revision()).toBe(second)
+  })
+
   it('rotates the endpoint revision when only the dialect changes', () => {
     const providerId = 'endpoint-dialect-probe'
     dbh.db
