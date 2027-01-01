@@ -538,7 +538,11 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
               onInstall={() =>
                 installTool(
                   snapshot.name,
-                  snapshot.operation?.status === 'failed' ? snapshot.operation.targetVersion : undefined
+                  // Only an explicitly requested target is replayed: an inherited one is diagnostic, and
+                  // replaying it turns a repair into an update, which prunes the versions it kept.
+                  snapshot.operation?.status === 'failed' && !snapshot.operation.targetInherited
+                    ? snapshot.operation.targetVersion
+                    : undefined
                 )
               }
               onUpdate={() => installTool(snapshot.name, latestVersion ?? 'latest')}

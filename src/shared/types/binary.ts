@@ -29,6 +29,12 @@ export type BinaryOperation =
       action: 'install' | 'remove'
       error: string
       targetVersion?: string
+      /**
+       * The target came from the in-flight operation rather than an explicit request, so it is a
+       * diagnostic fact, not an update request: Retry must not replay it as one, or the cleanup that
+       * only explicit updates run would prune the older versions a pinned repair left alone.
+       */
+      targetInherited?: boolean
       stage?: BinaryInstallStage
       elapsedMs?: number
     } & BinaryInstallDetails)

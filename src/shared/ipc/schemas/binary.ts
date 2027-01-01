@@ -101,8 +101,10 @@ const binaryOperationSchema: z.ZodType<BinaryOperation> = z.discriminatedUnion('
     status: z.literal('failed'),
     action: z.enum(['install', 'remove']),
     error: z.string(),
-    // Retained only for a failed one-shot update so Retry repeats the same target.
+    // Retained for diagnostics; `targetInherited` marks a target the operation inherited rather than
+    // one an explicit update asked for, so Retry does not replay it as an update.
     targetVersion: z.string().optional(),
+    targetInherited: z.boolean().optional(),
     stage: binaryInstallStageSchema.optional(),
     startedAt: z.number().optional(),
     elapsedMs: z.number().optional(),

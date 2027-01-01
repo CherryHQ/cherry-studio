@@ -2132,6 +2132,7 @@ export class BinaryManager extends BaseService {
     // An explicit one-shot target wins; otherwise inherit the in-flight
     // operation's target (e.g. a pinned Custom Add) so the failure keeps the
     // known target version for diagnostics and Retry.
+    const explicitTarget = targetVersion !== undefined
     const target = targetVersion ?? progress?.targetVersion
     const elapsedMs = progress?.startedAt === undefined ? undefined : Date.now() - progress.startedAt
     const failed: BinaryOperation = {
@@ -2139,6 +2140,7 @@ export class BinaryManager extends BaseService {
       action: 'install',
       error,
       ...(target ? { targetVersion: target } : {}),
+      ...(target && !explicitTarget ? { targetInherited: true } : {}),
       ...(progress?.stage ? { stage: progress.stage } : {}),
       ...(progress?.startedAt === undefined ? {} : { startedAt: progress.startedAt }),
       ...(elapsedMs === undefined ? {} : { elapsedMs }),
