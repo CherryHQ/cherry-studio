@@ -1558,6 +1558,7 @@ describe('TopicService', () => {
             },
             status: 'success',
             siblingsGroupId: 77,
+            compactionSummary: 'Summary of the selected path',
             createdAt: 2,
             updatedAt: 2
           },
@@ -1569,6 +1570,7 @@ describe('TopicService', () => {
             data: { parts: [{ type: 'text', text: 'sibling answer' }] },
             status: 'success',
             siblingsGroupId: 77,
+            compactionSummary: 'Summary of the alternate path',
             createdAt: 3,
             updatedAt: 3
           },
@@ -1629,6 +1631,7 @@ describe('TopicService', () => {
 
       const copiedLeaf = copiedRows.find((row) => row.parentId === copiedRoot?.id)
       expect(copiedLeaf?.data.parts?.[0]).toEqual({ type: 'text', text: 'selected answer' })
+      expect(copiedLeaf?.compactionSummary).toBe('Summary of the selected path')
       expect(copiedLeaf?.siblingsGroupId).toBe(0)
       expect(result.activeNodeId).toBe(copiedLeaf?.id)
       expect(copiedLeaf?.data.parts?.[1]).toMatchObject({
