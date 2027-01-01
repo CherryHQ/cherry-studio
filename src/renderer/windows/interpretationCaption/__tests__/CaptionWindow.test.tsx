@@ -929,8 +929,14 @@ describe('CaptionWindow', () => {
       expect(groups()).toEqual(['Interrupted', 'Hello'])
     })
 
-    it('says that it listens until there is something to show in the chosen language', async () => {
-      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+    it.each([
+      ['with a background', 74],
+      ['without a background', 0]
+    ])('says that it listens until there is something to show in the chosen language, %s', async (_, opacity) => {
+      storedPreferences.values = {
+        'feature.interpretation.caption.content': 'translation',
+        'feature.interpretation.caption.background_opacity': opacity
+      }
       await open(snapshot('running', { segments: [segment('a', 1, 'Hello')] }))
       expect(status()).toBe('Listening. Captions appear when someone speaks.')
       await send({ type: 'segment', segment: segment('a', 2, 'Hello', { translation: zh('你好') }) })
