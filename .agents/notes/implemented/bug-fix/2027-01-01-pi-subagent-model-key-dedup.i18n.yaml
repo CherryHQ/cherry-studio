@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-pi-subagent-model-key-dedup.md
+2027-01-01-pi-subagent-model-key-dedup.md: bad7340c4520b3b15f522131149922bd708c2ece
+2027-01-01-pi-subagent-model-key-dedup.zh.md: 8c16b73b4325fa7d8824cfd14e249a9cc2286fce
