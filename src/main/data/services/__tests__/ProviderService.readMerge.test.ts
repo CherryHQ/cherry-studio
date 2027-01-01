@@ -571,7 +571,10 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     const [row] = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'cherryin'))
     expect(row.endpointConfigs).toEqual({
-      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://proxy.corp.example' }
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+        baseUrl: 'https://proxy.corp.example',
+        revision: expect.any(String)
+      }
     })
     // The runtime still sees both endpoints — the dropped one from the registry.
     const runtime = providerService.getByProviderId('cherryin')
