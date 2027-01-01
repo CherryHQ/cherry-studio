@@ -302,6 +302,24 @@ export async function installExtractedFiles(
   await recordFiles(artifact, platform, { signal })
 }
 
+/**
+ * The source folder's own receipt, when it describes exactly this release. A copied runtime directory
+ * carries one from the machine it came from; a receipt for another release proves nothing about these
+ * bytes, so it is ignored rather than treated as a mismatch.
+ */
+function readSourceReceipt(
+  sourceRoot: string,
+  artifact: SharedArtifact,
+  archive: RuntimeArchive
+): VerifiedFiles | undefined {
+  try {
+    const receipt = receiptSchema.parse(JSON.parse(fs.readFileSync(path.join(sourceRoot, receiptName), 'utf8')))
+    return receipt.release === releaseKey(artifact, archive) ? receipt.files : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Copies a user-supplied copy of one archive into place, for machines that cannot reach the
  * download sources. `sourceDir` may be the archive folder itself or its parent (for example
  * `Toolchain/onnxruntime`, which holds the platform subdirectory). */
@@ -330,6 +348,20 @@ export async function importArchiveFiles(
     for (const file of files) {
       await fs.promises.copyFile(path.join(sourceRoot, file), path.join(stagingDir, file))
     }
+    // A copied folder carries its own receipt. When it describes this release, every copied file must
+    // match the digest it records: a truncated or half-copied support library would otherwise be
+    // installed and pinned as this runtime, and the arch check below only reads the entry binary.
+    const sourceReceipt = readSourceReceipt(sourceRoot, artifact, archive)
+    if (sourceReceipt) {
+      for (const file of files) {
+        const expected = sourceReceipt[file]
+        const actual = await hashFileSha256(path.join(stagingDir, file))
+        if (!expected || expected.sha256 !== actual) {
+          throw new Error(`${artifact.id}: ${file} does not match the runtime receipt in ${sourceRoot}`)
+        }
+      }
+    }
+
     // The download path trusts the tarball's checksum; an imported folder has no such proof, so the
     // entry binary itself has to show it targets this machine before it earns an installation receipt.
     const arch = currentArch()
