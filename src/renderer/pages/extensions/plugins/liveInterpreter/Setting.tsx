@@ -1,5 +1,5 @@
 import { RotateCcw } from 'lucide-react'
-import { type ReactNode, useRef } from 'react'
+import { type ReactNode, type RefObject, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, InfoTooltip, SegmentedControl, type SegmentedControlProps, Slider } from '@cherrystudio/ui'
@@ -10,20 +10,28 @@ import { ClickableIconTooltip } from '../ClickableIconTooltip'
 interface PanelProps {
   readonly title: string
   readonly hint?: string
+  /** Absent while the setting has its default. */
+  readonly onReset?: () => void
   /** Opposite the title. */
   readonly action?: ReactNode
   readonly children: ReactNode
 }
 
 /** Settings that belong together. */
-export function SettingPanel({ title, hint, action, children }: PanelProps) {
+export function SettingPanel({ title, hint, onReset, action, children }: PanelProps) {
+  const panel = useRef<HTMLElement>(null)
   return (
-    <section aria-label={title} className="min-w-0 rounded-xl border border-border-subtle p-4">
+    <section ref={panel} aria-label={title} className="min-w-0 rounded-xl border border-border-subtle p-4">
       <div className={cn('mb-3 flex flex-wrap items-center gap-x-3 gap-y-1', Boolean(action) && 'min-h-8')}>
         <h2 className="flex items-center gap-1.5 text-sm font-medium">
           {title}
           {hint && <ClickableIconTooltip icon={InfoTooltip} content={hint} />}
         </h2>
+        {onReset && (
+          <span className="-ml-2 flex">
+            <ResetButton name={title} control={panel} onReset={onReset} />
+          </span>
+        )}
         {action && <div className="ml-auto shrink-0">{action}</div>}
       </div>
       {children}
@@ -42,9 +50,36 @@ interface Props {
 
 const CONTROL = '[role=slider], [role=radio][aria-checked=true], input:checked'
 
+interface ResetProps {
+  readonly name: string
+  readonly control: RefObject<HTMLElement | null>
+  readonly onReset: () => void
+}
+
+function ResetButton({ name, control, onReset }: ResetProps) {
+  const { t } = useTranslation()
+  const label = t('interpretation.settings.reset', { name })
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      // Its height must not move the page when it appears.
+      className="-my-1.5 text-muted-foreground hover:text-foreground"
+      aria-label={label}
+      title={label}
+      onClick={() => {
+        onReset()
+        // This button goes away, so the keyboard continues at the control.
+        const { current } = control
+        ;(current?.querySelector<HTMLElement>(CONTROL) ?? current?.querySelector('input'))?.focus()
+      }}>
+      <RotateCcw className="size-3.5" />
+    </Button>
+  )
+}
+
 /** One setting: its name, a way back to the default once it was changed, and its control. */
 export function Setting({ label, hint, onReset, children }: Props) {
-  const { t } = useTranslation()
   const control = useRef<HTMLDivElement>(null)
   return (
     // Where both do not fit on one line, the control goes below its name.
@@ -54,22 +89,7 @@ export function Setting({ label, hint, onReset, children }: Props) {
         {hint && <ClickableIconTooltip icon={InfoTooltip} content={hint} />}
       </span>
       <div className="ml-auto flex max-w-full items-center gap-1">
-        {onReset && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground"
-            aria-label={t('interpretation.settings.reset', { name: label })}
-            title={t('interpretation.settings.reset', { name: label })}
-            onClick={() => {
-              onReset()
-              // This button goes away, so the keyboard continues at the control.
-              const { current } = control
-              ;(current?.querySelector<HTMLElement>(CONTROL) ?? current?.querySelector('input'))?.focus()
-            }}>
-            <RotateCcw className="size-3.5" />
-          </Button>
-        )}
+        {onReset && <ResetButton name={label} control={control} onReset={onReset} />}
         <div ref={control} className="flex min-w-0">
           {children}
         </div>
@@ -78,12 +98,20 @@ export function Setting({ label, hint, onReset, children }: Props) {
   )
 }
 
+interface SegmentsProps<TValue extends string> extends Omit<SegmentedControlProps<TValue>, 'className' | 'size'> {
+  /** Takes the whole line, each choice with the same share. */
+  readonly wide?: boolean
+}
+
 /** A few choices side by side. Where even a line of their own is too short, they scroll. */
-export function Segments<TValue extends string>(props: Omit<SegmentedControlProps<TValue>, 'className' | 'size'>) {
+export function Segments<TValue extends string>({ wide, ...props }: SegmentsProps<TValue>) {
   return (
     <SegmentedControl<TValue>
-      size="sm"
-      className="max-w-full overflow-x-auto [&_[role=radio]]:px-2 [&::-webkit-scrollbar]:hidden"
+      size={wide ? 'default' : 'sm'}
+      className={cn(
+        'max-w-full overflow-x-auto [&_[role=radio]]:px-2 [&::-webkit-scrollbar]:hidden',
+        wide && 'flex [&_[role=radio]]:flex-1 @max-md/settings:[&_[role=radio]]:text-xs'
+      )}
       {...props}
     />
   )

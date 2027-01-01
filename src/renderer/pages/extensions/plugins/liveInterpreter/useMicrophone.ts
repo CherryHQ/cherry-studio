@@ -62,47 +62,77 @@ export interface SoundLevel {
   readonly heard?: InterpretationListeningState
 }
 
-/** The latest levels of the microphone, from a session or from a test on this page. */
-export function useSoundLevels(deviceId: string | null) {
+interface LevelSources {
+  readonly deviceId: string | null
+  readonly usesMicrophone: boolean
+  /** Whether a session hears the computer's sound now. */
+  readonly systemOn: boolean
+}
+
+/**
+ * The latest levels, from a session or from a test of the microphone on this page. `levels` is what the detector
+ * hears: the louder one of two sources.
+ */
+export function useSoundLevels({ deviceId, usesMicrophone, systemOn }: LevelSources) {
   const heard = useCaptionSession()?.listening
+  const microphoneOn = useMicrophoneState()?.capture === 'on'
   const [levels, setLevels] = useState<readonly SoundLevel[]>([])
+  const [microphone, setMicrophone] = useState(0)
+  const [system, setSystem] = useState(0)
   const [testing, setTesting] = useState<'starting' | 'running'>()
   const [error, setError] = useState<VoiceErrorReason>()
-  const running = useRef<AbortController>(undefined)
+  const running = useRef<{ readonly control: AbortController; readonly ended: Promise<void> }>(undefined)
 
   const add = (level: number, kind?: InterpretationListeningState) =>
     setLevels((before) => [
       ...before.slice(1 - SHOWN_LEVELS),
       { id: (before.at(-1)?.id ?? 0) + 1, level, ...(kind && { heard: kind }) }
     ])
-  useIpcOn('ai.interpretation.microphone.level', (level) => add(level, heard))
+  useIpcOn('ai.interpretation.microphone.level', (level) => {
+    setMicrophone(level)
+    add(systemOn ? Math.max(level, system) : level, heard)
+  })
+  useIpcOn('ai.interpretation.system_sound.level', (level) => {
+    setSystem(level)
+    // While both are on, each level of the microphone brings the other one along.
+    if (!microphoneOn) add(level, heard)
+  })
 
-  const stop = () => running.current?.abort()
+  /** Resolves once the microphone is free again. */
+  const stop = async () => {
+    running.current?.control.abort()
+    await running.current?.ended
+  }
   // A test measures the microphone it began with, so another choice ends it.
-  useEffect(() => stop, [deviceId])
+  useEffect(() => () => void stop(), [deviceId, usesMicrophone])
 
-  const start = async () => {
-    const test = new AbortController()
-    running.current = test
+  const test = async ({ signal }: AbortController) => {
     setTesting('starting')
     setError(undefined)
     setLevels([])
     try {
       await voiceService.testMicrophone(
-        test.signal,
+        signal,
         deviceId,
         () => setTesting('running'),
-        (percent) => add(percent / 100)
+        (percent) => {
+          setMicrophone(percent / 100)
+          add(percent / 100)
+        }
       )
     } catch (failure) {
-      if (!test.signal.aborted) setError(failure instanceof VoiceDomainError ? failure.reason : 'recording_failed')
+      if (!signal.aborted) setError(failure instanceof VoiceDomainError ? failure.reason : 'recording_failed')
     } finally {
-      if (running.current === test) {
+      if (running.current?.control.signal === signal) {
         running.current = undefined
         setTesting(undefined)
       }
     }
   }
+  const start = () => {
+    const control = new AbortController()
+    running.current = { control, ended: test(control) }
+  }
 
-  return { levels, testing, error, start, stop }
+  return { levels, microphone, system, testing, error, start, stop }
 }
