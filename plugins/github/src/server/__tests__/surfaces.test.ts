@@ -1406,12 +1406,10 @@ it('refreshes all four host-qualified session detail slices, keeps open commands
         readGitHub(
           server.query,
           {
-            kind: 'detail',
+            kind: 'prOverview',
             host: input.host ?? 'github.com',
-            owner: input.owner,
-            repo: input.repo,
-            number: input.number,
-            params: 'overview'
+            repository: `${input.owner}/${input.repo}`.toLowerCase(),
+            number: input.number
           },
           async () => {
             upstreamReads.overview += 1
@@ -1430,12 +1428,10 @@ it('refreshes all four host-qualified session detail slices, keeps open commands
         readGitHub(
           server.query,
           {
-            kind: 'detail',
+            kind: 'prTimeline',
             host: input.host ?? 'github.com',
-            owner: input.owner,
-            repo: input.repo,
-            number: input.number,
-            params: 'timeline'
+            repository: `${input.owner}/${input.repo}`.toLowerCase(),
+            number: input.number
           },
           async () => {
             upstreamReads.timeline += 1
@@ -1458,12 +1454,10 @@ it('refreshes all four host-qualified session detail slices, keeps open commands
         readGitHub(
           server.query,
           {
-            kind: 'detail',
+            kind: 'prChecks',
             host: input.host ?? 'github.com',
-            owner: input.owner,
-            repo: input.repo,
-            number: input.number,
-            params: 'checks'
+            repository: `${input.owner}/${input.repo}`.toLowerCase(),
+            number: input.number
           },
           async () => {
             upstreamReads.checks += 1
@@ -1482,12 +1476,10 @@ it('refreshes all four host-qualified session detail slices, keeps open commands
         readGitHub(
           server.query,
           {
-            kind: 'detail',
+            kind: 'prFiles',
             host: input.host ?? 'github.com',
-            owner: input.owner,
-            repo: input.repo,
-            number: input.number,
-            params: 'files'
+            repository: `${input.owner}/${input.repo}`.toLowerCase(),
+            number: input.number
           },
           async () => {
             upstreamReads.files += 1
@@ -1547,7 +1539,7 @@ it('refreshes all four host-qualified session detail slices, keeps open commands
   expect(upstreamReads).toEqual({ overview: 1, timeline: 1, checks: 1, files: 1 })
 
   // F5: Default detail refresh (without host in focus) must invalidate all four host-qualified slices.
-  await pages.refreshPage(request, model)
+  await pages.refreshPage(request, model, undefined)
   await pages.queryPage(request, model, { method: 'pr.overview', input: target }, signal, reader)
   await pages.queryPage(request, model, { method: 'pr.timeline', input: target }, signal, reader)
   await pages.queryPage(request, model, { method: 'pr.checks', input: target }, signal, reader)
@@ -1556,7 +1548,7 @@ it('refreshes all four host-qualified session detail slices, keeps open commands
 
   // F2: A newer pr.files revision must not advance stored headRefOid ahead of overview/diff.
   currentHead = headB
-  await pages.refreshPage(request, model)
+  await pages.refreshPage(request, model, undefined)
   await pages.queryPage(request, model, { method: 'pr.files', input: target }, signal, reader)
   await expect(
     pages.preparePageAction(
