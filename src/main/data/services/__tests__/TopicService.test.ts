@@ -34,6 +34,12 @@ describe('TopicService', () => {
         .insert(topicTable)
         .values({ id: 'topic-group-assign', name: 'Grouped', orderKey: 'a0', lastActivityAt: 100, updatedAt: 100 })
       notifyDataApiDataChangeMock.mockClear()
+      // Publication has to happen after commit: a subscriber that reloads mid-transaction would read
+      // the pre-write state. Capturing inTransaction at call time catches a refactor that moves it in.
+      const inTransactionAtNotify: boolean[] = []
+      notifyDataApiDataChangeMock.mockImplementation(() => {
+        inTransactionAtNotify.push(dbh.sqlite.inTransaction)
+      })
 
       const result = service.createGroupAndAssign('topic-group-assign', { groupId: 'group-assign', name: 'Grouped' })
 
@@ -42,6 +48,7 @@ describe('TopicService', () => {
       // One write, one broadcast: two notifications would make the renderer apply the same commit twice,
       // and the group's by-id effect has to travel with its collection effect.
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
+      expect(inTransactionAtNotify).toEqual([false])
       const endpoints = (notifyDataApiDataChangeMock.mock.calls[0][0] as { endpoint: string }[]).map(
         (effect) => effect.endpoint
       )
