@@ -371,7 +371,9 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     },
     Tooltip: actual.Tooltip,
     Separator: () => <div />,
-    ScrollArea: MockCherrystudioUI.ScrollArea,
+    ScrollArea: (props: ComponentProps<typeof MockCherrystudioUI.ScrollArea>) => (
+      <MockCherrystudioUI.ScrollArea {...props} data-testid="catalog-scroll" data-scroll-type={props.type} />
+    ),
     Skeleton: (props: ComponentProps<'div'>) => <div data-testid="skeleton" {...props} />,
     Switch: actual.Switch,
     Tabs: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -531,6 +533,20 @@ function getResourceCardProps(overrides: Partial<ComponentProps<typeof ResourceC
     ...overrides
   }
 }
+
+describe('ResourceGrid scrollbar visibility', () => {
+  it('offers a scrollbar before wheel input when installed skills overflow', () => {
+    renderResourceGrid({ activeResourceType: 'skill', variant: 'settings' })
+
+    expect(screen.getByTestId('catalog-scroll')).toHaveAttribute('data-scroll-type', 'auto')
+  })
+
+  it('keeps scroll-triggered visibility for other settings catalogs', () => {
+    renderResourceGrid({ activeResourceType: 'assistant', variant: 'settings' })
+
+    expect(screen.getByTestId('catalog-scroll')).toHaveAttribute('data-scroll-type', 'scroll')
+  })
+})
 
 describe('ResourceGrid empty state copy', () => {
   it('searches resources from both the library and settings toolbars', async () => {
