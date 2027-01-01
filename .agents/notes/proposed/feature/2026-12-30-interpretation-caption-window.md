@@ -25,10 +25,10 @@ Building that window showed three things the session contract cannot express. Th
 - **Session clock** — the elapsed session time and whether it is advancing. It advances while the session listens and stands still while it is paused.
 - **Caption box** — the visible rectangle with the captions. Its position is what the user chose and what is remembered.
 - **Strip** — the transparent area beside the caption box that holds the toolbar or a short notice. It is above the box, or below it when there is more room there.
-- **Group** — one utterance on the screen: speaker, original and translation. It appears, moves and leaves as one unit.
+- **Group** — one utterance on the screen: speaker, original and translation. It appears, moves and leaves as one unit; only its original may leave earlier, to make room for newer words.
 - **Complete** — a group whose final text is on the screen.
 
-For example, Lin speaks while the previous group is still being translated. Lin's words collect unseen. The translation completes; if showing Lin's group would push the previous one out, it stays for one more second. Then Lin's group appears at the bottom with everything collected so far, and the previous one moves up or leaves whole.
+For example, Lin speaks while the previous group is still being translated. Lin's words collect unseen. The translation completes; if showing Lin's group would push the previous one out, it stays until there was time to read it, at most three seconds, or for half that time if Lin's words have already waited for 0.7 seconds. Then Lin's group appears at the bottom with everything collected so far, and the previous one moves up or leaves whole.
 
 ## Ownership and boundaries
 
@@ -49,7 +49,7 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 - Audio that no run received is recorded as a gap. A direction change that loses none records none.
 - A paused session never takes audio because its direction changed.
 - The caption box lies inside the work area of a connected display, and does not change height while people speak.
-- A group is never shown in part beside another one, and its number of lines never shrinks.
+- A group is never cut off beside another one, and its number of lines never shrinks, except when its whole original leaves early.
 - Caption text is at least 50% opaque, and its larger line at least 16 pixels high.
 
 ## Lifecycle, failure, and recovery
@@ -68,12 +68,17 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 | A display is unplugged or changes size | The caption box moves into the nearest work area | Drag it elsewhere |
 | A translation never completes | The next group waits at most three seconds | None needed |
 | Nobody speaks for ten seconds | A notice tells silence, noise and a missing signal apart | Check the microphone |
+| A gap is recorded | From one second on, a notice gives the reason and the length, rounded to the nearest second; a shorter gap stays in the record without a notice | None needed |
 
 ## Falsifiable assumptions and revisit conditions
 
 - **Losing the audio of a restart is acceptable when it is marked.** Revisit if a chosen engine takes longer than a second or two to restart; the service could then hold the audio back and replay it.
 - **One strip is enough.** The toolbar shows the state in words, so a notice and the toolbar never need to be visible together. Revisit if a notice needs more than one line.
-- **The strip may block clicks.** Clicks beside the toolbar do not reach the application below. Revisit with click-through, which needs the same mechanism.
+- **A gap below one second needs no notice.** It costs a word or two, and the notice takes longer to read than the gap lasted. Revisit if an engine loses speech in many short pieces, which nobody would then be told about.
+- **Seventeen letters a second are read comfortably.** Subtitles go by about this speed; a Chinese, Japanese or Korean character counts as two letters. Revisit when people say that captions leave too early or lag behind.
+- **Once a translation is on the screen, its original may go.** The original shows that the captions keep up; what people read is the translation. An older group therefore gives up its original, half a second after its translation appeared at the earliest, and only when newer words have no room otherwise. Revisit when people who follow both languages miss it.
+- **It is enough that the toolbar says where the audio goes.** The toolbar hides after a few seconds. That is acceptable while the audio stays on this computer. Decide this again before the first cloud engine arrives: the destination should then stay visible.
+- **The strip may block clicks.** Clicks beside the toolbar do not reach the application below. Revisit with click-through, which needs the same mechanism. The [controls proposal](2026-12-31-interpretation-caption-controls.md) replaces this on macOS and Windows, where clicks will pass wherever the window shows nothing; on Linux it stays.
 - **Captions on the screen need no correction after they are final.** Revisit when an engine often corrects finished utterances; the record already keeps the correction.
 
 ## Alternatives considered
@@ -83,6 +88,9 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 - **Always restart the engine.** One path less, but an engine that can switch in place would lose audio for no reason.
 - **Send a start time and the paused time.** The window would subtract wall-clock times, which jump when the computer's clock is corrected. A duration measured in the main process needs no shared clock.
 - **Let whoever starts a session open the window.** Each entry point could forget, and the session would then listen unseen.
+- **Always leave captions until they have been read.** In fast speech one sentence in twenty then appears at least 1.6 seconds late and some more than three, and the captions seem to be stuck. The empty line of a translation that is still to come would take even more room, so it is left out.
+- **Never take an original off.** Groups then have to leave sooner instead: in fast speech almost twice as many translations are gone before they could be read, and some new sentences still appear two seconds late.
+- **Add a row while people speak fast.** Nothing would have to wait, but the box would grow and shrink about five times a minute.
 - **Scroll the original and the translation separately.** Each uses the space better, but at a change of speaker the screen shows one person's words above another person's translation.
 - **Use a system drag region.** Dragging would be free, but the toolbar could not appear on hover.
 - **Reserve room for the open style panel all the time.** The window would never change size, but a large invisible area would block clicks permanently.
@@ -115,13 +123,13 @@ The session types change shape before anything outside their own layer uses them
 - AC8 — The caption box opens where it was left, stays inside a connected display when displays change, and keeps its nearest screen edge in place when its height changes. (verification: unit)
 - AC9 — In the running application the window is transparent, stays above full-screen applications, opens without taking focus, and moves with the pointer and the arrow keys. (verification: Electron)
 - AC10 — A window that reads the snapshot in the middle of a session shows the captions, state and gaps that later events lead to, and ignores events the snapshot already contains. (verification: renderer)
-- AC11 — Speaker, original and translation appear, move and leave as one group; the next group waits for the previous translation, but no longer than three seconds if it does not come, and leaves a complete group on the screen for one second before pushing it out. (verification: renderer)
-- AC12 — The caption area keeps its height while text arrives; a long utterance keeps its last lines, lines never shrink, and tentative text looks different from settled text. (verification: renderer)
-- AC13 — Starting, listening without speech, switching, each pause reason, reconnecting, a gap, failure and stopped are each shown with their next step. (verification: renderer)
+- AC11 — Speaker, original and translation appear, move and leave as one group; when the next group has no room, complete older groups first give up their originals, oldest first and only as many as needed, at least half a second after their translation appeared. The next group waits for the previous translation, but no longer than three seconds if it does not come, and pushes out a complete group only after the time it takes to read it, at least one and at most three seconds, or after half that reading time once it has waited for 0.7 seconds. A new line of the current group only waits for that half. The empty line of a translation that is still to come pushes out nobody who has not stayed that long. (verification: renderer)
+- AC12 — The caption area keeps its height while text arrives; a long utterance keeps its last lines, lines never shrink except when a whole original leaves early, and tentative text looks different from settled text. (verification: renderer)
+- AC13 — Starting, listening without speech, switching, each pause reason, reconnecting, a gap of one second or longer, failure and stopped are each shown with their next step; a gap's length is rounded to the nearest second, and a shorter gap is not mentioned. (verification: renderer)
 - AC14 — The toolbar appears on hover and keyboard focus, stays while the session is paused, offers only commands that fit the current state, and always says where the audio goes. (verification: renderer)
 - AC15 — Presets, size and both opacities stay within their limits and survive a restart, and text on a faint background is outlined. (verification: renderer)
 - AC16 — With reduced motion nothing slides, and the toolbar, notices and cards follow the light and dark themes. (verification: renderer)
 
 ## Risks
 
-A transparent window that grows for the style panel may show one stretched frame on some systems; the window then has to reserve the room instead. Dragging from a script sends the pointer's movement through the main process, so a busy main process makes it lag. Stopping a session when its window closes ends a meeting's captions after an accidental close; the alternative is listening unseen. Restarting an engine loses speech for as long as the restart takes. Waiting for the previous translation adds up to four seconds to the delay people notice, which latency measurements have to include.
+A transparent window that grows for the style panel may show one stretched frame on some systems; the window then has to reserve the room instead. Dragging from a script sends the pointer's movement through the main process, so a busy main process makes it lag. Stopping a session when its window closes ends a meeting's captions after an accidental close; the alternative is listening unseen. Restarting an engine loses speech for as long as the restart takes. Waiting for the previous translation adds up to six seconds to the delay people notice, which latency measurements have to include.

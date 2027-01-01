@@ -33,6 +33,8 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
   const { t } = useTranslation()
   const Icon = problem ? TriangleAlert : CircleCheck
   const failed = session.state.phase === 'failed'
+  const duration = formatDuration(session.clock.elapsedMs)
+  const sentences = session.segments.length
   const needsPermission = problem === 'microphone_permission' && onOpenMicrophoneSettings !== undefined
 
   return (
@@ -43,15 +45,15 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
           {failed ? t('interpretation.caption.end.failed') : t('interpretation.caption.end.stopped')}
         </p>
         <p className="text-xs text-muted-foreground">
+          {/* The text may have been cleared, so a count of 0 could be untrue. */}
           {problem
             ? t(ERROR_KEYS[problem])
-            : t('interpretation.caption.end.summary', {
-                duration: formatDuration(session.clock.elapsedMs),
-                sentences: session.segments.length
-              })}
+            : sentences > 0
+              ? t('interpretation.caption.end.summary', { duration, sentences })
+              : duration}
         </p>
       </div>
-      {(session.segments.length > 0 || session.gaps.length > 0) && (
+      {(sentences > 0 || session.gaps.length > 0) && (
         <Button size="sm" variant="outline" aria-expanded={transcriptOpen} onClick={onTranscript}>
           {t('interpretation.caption.transcript.title')}
         </Button>

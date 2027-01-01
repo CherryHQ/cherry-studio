@@ -6,18 +6,32 @@ import type { InterpretationGap, InterpretationSessionEvent, InterpretationSnaps
 
 const logger = loggerService.withContext('InterpretationCaption')
 
+/** A shorter gap costs a word or two, and a notice about it takes longer to read. */
+const MIN_TOLD_GAP_MS = 1_000
+
 /** The session as this window knows it. Moments are `performance.now()` values of this window. */
 export interface CaptionSession extends InterpretationSnapshot {
   /** When `clock` was received. */
   readonly clockAt: number
   /** Since when voice detection has heard no speech. */
   readonly quietSince?: number
+  /** The last gap that is long enough to tell. */
   readonly lastGap?: { readonly gap: InterpretationGap; readonly at: number }
 }
 
+const NOTHING_SAID = { segments: [], gaps: [], lastGap: undefined }
+
+export const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
+
 export function openCaptionSession(snapshot: InterpretationSnapshot, now: number): CaptionSession {
   const quiet = snapshot.listening !== undefined && snapshot.listening !== 'speech'
-  return { ...snapshot, clockAt: now, ...(quiet && { quietSince: now }) }
+  const gap = snapshot.gaps.findLast(isToldGap)
+  return {
+    ...snapshot,
+    clockAt: now,
+    ...(quiet && { quietSince: now }),
+    ...(gap && { lastGap: { gap, at: now - (snapshot.clock.elapsedMs - gap.toMs) } })
+  }
 }
 
 /** Events that the snapshot already contains change nothing. */
@@ -39,7 +53,7 @@ export function applyCaptionEvent(
         clockAt: now,
         listening: listens ? session.listening : undefined,
         quietSince: listens ? session.quietSince : undefined,
-        ...(state.phase === 'starting' && { segments: [], gaps: [], lastGap: undefined })
+        ...(state.phase === 'starting' && NOTHING_SAID)
       }
     }
     case 'segment': {
@@ -55,7 +69,13 @@ export function applyCaptionEvent(
         quietSince: event.listening === 'speech' ? undefined : (session.quietSince ?? now)
       }
     case 'gap':
-      return { ...next, gaps: [...session.gaps, event.gap], lastGap: { gap: event.gap, at: now } }
+      return {
+        ...next,
+        gaps: [...session.gaps, event.gap],
+        ...(isToldGap(event.gap) && { lastGap: { gap: event.gap, at: now } })
+      }
+    case 'cleared':
+      return { ...next, ...NOTHING_SAID }
   }
 }
 
