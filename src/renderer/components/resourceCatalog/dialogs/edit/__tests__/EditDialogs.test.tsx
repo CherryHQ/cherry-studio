@@ -1897,24 +1897,25 @@ describe('edit dialogs', () => {
     const previousRecent = MockUsePreferenceUtils.getPreferenceValue('chat.context_settings.max_messages')
     const previousWindow = MockUsePreferenceUtils.getPreferenceValue('chat.context_settings.compress_window')
     try {
+      // Start from a pair that is valid, so selecting Follow global really queues a save. The global
+      // window then drops below the saved recent limit before that save flushes: the field cannot
+      // reject the selection itself, because at selection time the pair was valid, so the guard at
+      // PATCH time is the only thing that can stop the write.
       MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.max_messages', 3)
-      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress_window', 4)
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress_window', 6)
       const user = userEvent.setup()
-      render(
-        <AssistantEditDialog
-          open
-          resource={{
-            ...ASSISTANT,
-            settings: { ...ASSISTANT.settings, contextSettings: { maxMessages: 5, compressWindow: 8 } }
-          }}
-          onOpenChange={vi.fn()}
-        />
-      )
+      const resource = {
+        ...ASSISTANT,
+        settings: { ...ASSISTANT.settings, contextSettings: { maxMessages: 5, compressWindow: 8 } }
+      }
+      const view = render(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
       fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
       await user.click(screen.getByRole('combobox', { name: 'Compression window' }))
       await user.click(await screen.findByRole('option', { name: 'Follow global' }))
-      // Wait past the 500 ms autosave debounce, so the absence of a PATCH proves the guard rejected
-      // the pair rather than that the write had not been flushed yet.
+      MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress_window', 4)
+      view.rerender(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
+      // Wait past the 500 ms autosave debounce: the absence of a PATCH now proves the guard rejected
+      // the pair, not that the write had not been flushed yet.
       await new Promise((resolve) => setTimeout(resolve, 700))
       expect(updateAssistantMock).not.toHaveBeenCalled()
     } finally {
