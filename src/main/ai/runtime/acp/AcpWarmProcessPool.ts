@@ -74,6 +74,7 @@ type WarmEntry = {
   resource?: WarmAcpProcessResource
   settled: boolean
   claimed: boolean
+  usageReleased?: boolean
   timer?: ReturnType<typeof setTimeout>
   closePromise?: Promise<void>
   touchedAt: number
@@ -147,12 +148,18 @@ export class AcpWarmProcessPool {
     if (index >= 0) this.entries.splice(index, 1)
   }
 
-  private disposeEntry(entry: WarmEntry, options?: { throwOnError?: boolean }): Promise<void> {
+  private releaseEntryUsage(entry: WarmEntry, usageId = entry.usageId): void {
+    if (entry.usageReleased || !usageId) return
+    entry.usageReleased = true
+    releaseWarmUsage(usageId)
+  }
+
+  private disposeEntry(entry: WarmEntry, options?: { throwOnError?: boolean; force?: boolean }): Promise<void> {
     this.removeEntry(entry)
     if (entry.closePromise) {
       return options?.throwOnError ? entry.closePromise : entry.closePromise.catch(() => {})
     }
-    if (entry.claimed && !entry.resource) return Promise.resolve()
+    if (!options?.force && entry.claimed && !entry.resource) return Promise.resolve()
     entry.claimed = true
     entry.controller.abort()
 
@@ -161,13 +168,13 @@ export class AcpWarmProcessPool {
       const usageId = resource?.usageId ?? entry.usageId
       const sessionId = resource?.sessionId ?? entry.sessionId
       if (!resource) {
-        releaseWarmUsage(usageId)
+        this.releaseEntryUsage(entry, usageId)
         if (usageId) this.failedClosures.delete(usageId)
         return
       }
       try {
         await resource.client.shutdown()
-        releaseWarmUsage(usageId)
+        this.releaseEntryUsage(entry, usageId)
         if (usageId) this.failedClosures.delete(usageId)
       } catch (error) {
         markWarmUsageUnconfirmed(usageId)
@@ -182,7 +189,9 @@ export class AcpWarmProcessPool {
 
     const tracker: ClosingTracker = {
       cwd: entry.scope.cwd,
-      sessionId: entry.sessionId,
+      get sessionId() {
+        return entry.sessionId
+      },
       promise: closing
     }
     this.closingEntries.add(tracker)
@@ -261,7 +270,7 @@ export class AcpWarmProcessPool {
       .catch((error) => {
         entry.settled = true
         this.removeEntry(entry)
-        releaseWarmUsage(entry.usageId)
+        this.releaseEntryUsage(entry)
         throw error
       })
 
@@ -302,37 +311,18 @@ export class AcpWarmProcessPool {
         : entry.promise)
       const usageId = resource.usageId ?? entry.usageId
       if (resource.client.signal.aborted) {
-        releaseWarmUsage(usageId)
+        this.releaseEntryUsage(entry, usageId)
         return undefined
       }
       // Handoff: the claiming connection already holds its own workspace usage registration.
-      releaseWarmUsage(usageId)
+      this.releaseEntryUsage(entry, usageId)
       return resource
     } catch (error) {
       if (signal?.aborted) {
-        entry.controller.abort()
-        void entry.promise.then(
-          (resource) =>
-            resource.client
-              .shutdown()
-              .then(() => releaseWarmUsage(resource.usageId ?? entry.usageId))
-              .catch(() => {
-                const usageId = resource.usageId ?? entry.usageId
-                markWarmUsageUnconfirmed(usageId)
-                if (usageId) {
-                  this.failedClosures.set(usageId, {
-                    usageId,
-                    cwd: entry.scope.cwd,
-                    sessionId: resource.sessionId ?? entry.sessionId,
-                    entry
-                  })
-                }
-              }),
-          () => releaseWarmUsage(entry.usageId)
-        )
+        void this.disposeEntry(entry, { force: true })
         throw error
       }
-      releaseWarmUsage(entry.usageId)
+      this.releaseEntryUsage(entry)
       return undefined
     }
   }

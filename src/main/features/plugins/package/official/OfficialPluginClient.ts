@@ -9,8 +9,10 @@ import { application } from '@application'
 import { npmPackage } from '@cherrystudio/agent-plugin-format/archive'
 import {
   listingFiles,
+  maxChangelogBytes,
   maxReadmeBytes,
   officialDirectory,
+  readChangelog,
   readIntroduction
 } from '@cherrystudio/agent-plugin-format/listing'
 import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
@@ -132,6 +134,7 @@ export class OfficialPluginClient {
   private session: {
     stop: AbortController
     refreshing?: Promise<Release[]>
+    compatible?: Promise<Release[]>
   } = {
     stop: new AbortController()
   }
@@ -143,6 +146,10 @@ export class OfficialPluginClient {
 
   get signal() {
     return this.session.stop.signal
+  }
+
+  isCompatible(release: Release) {
+    return compatible(this.host, release)
   }
 
   close() {
@@ -160,12 +167,21 @@ export class OfficialPluginClient {
     return false
   }
 
-  refresh() {
+  refreshAvailable() {
     const session = this.session
     session.refreshing ??= this.refreshOnce().finally(() => {
       session.refreshing = undefined
+      session.compatible = undefined
     })
     return session.refreshing
+  }
+
+  refresh() {
+    const session = this.session
+    session.compatible ??= this.refreshAvailable().then((releases) =>
+      releases.filter((release) => compatible(this.host, release))
+    )
+    return session.compatible
   }
 
   private async refreshOnce() {
@@ -186,9 +202,7 @@ export class OfficialPluginClient {
         await atomicWriteFile(checkpoint(), JSON.stringify(data), { mode: 0o600 })
       }
       lifetime.throwIfAborted()
-      return catalog.releases.filter(
-        (release) => releaseAvailable(catalog, release, this.host) && compatible(this.host, release)
-      )
+      return catalog.releases.filter((release) => releaseAvailable(catalog, release, this.host))
     })
   }
 
@@ -212,9 +226,12 @@ export class OfficialPluginClient {
         const path = release.sourceSha + '/' + metadata.repository.directory + '/'
         const raw = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path
         const base = 'https://github.com/CherryHQ/cherry-studio/blob/' + path
-        const [introduction, icon, manifest] = await Promise.all([
+        const [introduction, changelogEntries, icon, manifest] = await Promise.all([
           download(this.request, raw + readme, maxReadmeBytes, signal)
             .then((file) => file && readIntroduction(file.raw))
+            .catch(() => undefined),
+          download(this.request, raw + changelog, maxChangelogBytes, signal)
+            .then((file) => file && readChangelog(file.raw, release.version))
             .catch(() => undefined),
           download(this.request, raw + 'src/assets/icon.svg', 32 * 1024, signal).catch(() => undefined),
           download(this.request, raw + 'plugin.json', maxManifestBytes, signal)
@@ -227,8 +244,9 @@ export class OfficialPluginClient {
               manifest: { ...manifest, hostAccess: manifest.hostAccess && officialHostAccess(manifest.hostAccess) }
             }),
           ...(introduction && {
-            introduction: { ...introduction, readme: base + readme, changelog: base + changelog }
+            introduction: { ...introduction, readme: base + readme }
           }),
+          ...(changelogEntries && { changelog: changelogEntries }),
           ...(icon?.raw.length && { logoDataUrl: 'data:image/svg+xml;base64,' + icon.raw.toString('base64') })
         }
       })

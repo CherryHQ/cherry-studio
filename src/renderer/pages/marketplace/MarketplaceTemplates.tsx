@@ -1,15 +1,20 @@
-import { Check, Copy, FileText, Plus } from 'lucide-react'
+import { Check, Copy, FileText, Loader2, Plus } from 'lucide-react'
 import { memo, type MouseEvent, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Dialog, EmojiIcon } from '@cherrystudio/ui'
+import { Button, Dialog } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
+import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ResourceCreateWizard } from '@renderer/components/resourceCatalog/dialogs/create'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { MarketplaceTemplate } from '@renderer/types/marketplace'
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 
 import {
   MarketplaceCard,
@@ -28,6 +33,18 @@ import {
 } from './MarketplaceComponents'
 import { GROUP_LABEL_KEYS } from './marketplaceGroupTranslations'
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
+
+const logger = loggerService.withContext('MarketplaceTemplates')
+
+/** Templates can always be added again. Cherry Assistant can be active only once. */
+type AddState = 'loading' | 'available' | 'adding' | 'added'
+
+const addLabelKey = (state: AddState) => (state === 'added' ? 'marketplace.added' : 'common.add')
+
+function AddIcon({ state }: { state: AddState }) {
+  if (state === 'adding') return <Loader2 className="size-4 animate-spin" />
+  return state === 'added' ? <Check className="size-4" /> : <Plus className="size-4" />
+}
 
 function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemplate; detail?: boolean }) {
   const { t } = useTranslation()
@@ -64,12 +81,14 @@ function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemp
 
 const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
   item,
+  addState,
   addLabel,
   categoryLabel,
   onOpen,
   onAdd
 }: {
   item: MarketplaceTemplate
+  addState: AddState
   addLabel: string
   categoryLabel: (group: string) => string
   onOpen: (item: MarketplaceTemplate, event: MouseEvent<HTMLButtonElement>) => void
@@ -88,7 +107,7 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
       separateDescription
       icon={
         <div className="size-10 shrink-0">
-          <EmojiIcon emoji={item.avatar} fluid className="rounded-xl" />
+          <AvatarGlyph emoji={item.avatar} className="rounded-xl" />
         </div>
       }
       onOpen={(event) => onOpen(item, event)}
@@ -98,8 +117,10 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
           <MarketplaceCardAction
             title={addLabel}
             aria-label={addLabel + ': ' + item.name}
+            aria-busy={addState === 'adding'}
+            disabled={addState !== 'available'}
             onClick={(event) => onAdd(item, event)}>
-            <Plus className="size-4" />
+            <AddIcon state={addState} />
           </MarketplaceCardAction>
         </>
       }>
@@ -139,6 +160,26 @@ export function MarketplaceTemplates({
 }) {
   const { t } = useTranslation()
   const { createAgent, isCreatingAgent } = useAgentMutations()
+  // Read by role, so a large library cannot page the Assistant out.
+  const {
+    data: activeAssistants,
+    isLoading: isLoadingAssistant,
+    refetch: refetchAssistant
+  } = useQuery('/agents', { query: { builtinRole: BUILTIN_AGENT_ROLE.ASSISTANT } })
+  useDataChange('/agents', () => void refetchAssistant())
+  const [isAddingAssistant, setIsAddingAssistant] = useState(false)
+  const hasAssistant = (activeAssistants?.items ?? []).length > 0
+  const assistantState: AddState = isAddingAssistant
+    ? 'adding'
+    : hasAssistant
+      ? 'added'
+      : isLoadingAssistant
+        ? 'loading'
+        : 'available'
+  const addStateOf = useCallback(
+    (item: MarketplaceTemplate): AddState => (item.isCherryAssistant ? assistantState : 'available'),
+    [assistantState]
+  )
   const [selected, setSelected] = useState<MarketplaceTemplate | null>(null)
   const [creating, setCreating] = useState<MarketplaceTemplate | null>(null)
   // Mounted from the first add on, so the wizard's edit dialog outlives the wizard closing.
@@ -179,11 +220,32 @@ export function MarketplaceTemplates({
       .map(({ item }) => item)
     return preview ? matched.slice(0, 6) : matched
   }, [searchableItems, query, preview, category, categories])
-  const add = useCallback((item: MarketplaceTemplate) => {
-    setSelected(null)
-    setCreating(item)
-    setWizardMounted(true)
-  }, [])
+  const addAssistant = useCallback(async () => {
+    setIsAddingAssistant(true)
+    try {
+      await ipcApi.request('ai.agent.assistant.add_back', { createSession: true })
+      // Refresh first, so the button goes straight to Added.
+      await refetchAssistant()
+      toast.success(t('common.add_success'))
+    } catch (error) {
+      logger.error('Failed to add Cherry Assistant', error as Error)
+      toast.error(t('agent.add.error.failed'))
+    } finally {
+      setIsAddingAssistant(false)
+    }
+  }, [refetchAssistant, t])
+  const add = useCallback(
+    (item: MarketplaceTemplate) => {
+      if (item.isCherryAssistant) {
+        void addAssistant()
+        return
+      }
+      setSelected(null)
+      setCreating(item)
+      setWizardMounted(true)
+    },
+    [addAssistant]
+  )
   const handleOpenTemplate = useCallback((item: MarketplaceTemplate, event: MouseEvent<HTMLButtonElement>) => {
     trigger.current = event.currentTarget
     setSelected(item)
@@ -195,19 +257,23 @@ export function MarketplaceTemplates({
     },
     [add]
   )
-  const addLabel = t('common.add')
   const renderTemplateItem = useCallback(
-    (item: MarketplaceTemplate) => (
-      <MarketplaceTemplateCard
-        item={item}
-        addLabel={addLabel}
-        categoryLabel={categoryLabel}
-        onOpen={handleOpenTemplate}
-        onAdd={handleAddTemplate}
-      />
-    ),
-    [addLabel, categoryLabel, handleAddTemplate, handleOpenTemplate]
+    (item: MarketplaceTemplate) => {
+      const addState = addStateOf(item)
+      return (
+        <MarketplaceTemplateCard
+          item={item}
+          addState={addState}
+          addLabel={t(addLabelKey(addState))}
+          categoryLabel={categoryLabel}
+          onOpen={handleOpenTemplate}
+          onAdd={handleAddTemplate}
+        />
+      )
+    },
+    [addStateOf, categoryLabel, handleAddTemplate, handleOpenTemplate, t]
   )
+  const selectedAddState = selected ? addStateOf(selected) : 'available'
   return (
     <div className={preview ? '' : 'flex h-full min-h-0 flex-col'}>
       {!preview && categories && onCategoryChange ? (
@@ -258,9 +324,8 @@ export function MarketplaceTemplates({
                 type={t('marketplace.type.agent')}
                 icon={
                   <div className="size-11 shrink-0">
-                    <EmojiIcon
+                    <AvatarGlyph
                       emoji={selected.avatar}
-                      fluid
                       className="rounded-xl border border-border-subtle bg-background"
                     />
                   </div>
@@ -292,9 +357,13 @@ export function MarketplaceTemplates({
               </MarketplaceDetailBody>
               <MarketplaceDetailFooter>
                 <CopyDescriptionButton item={selected} detail />
-                <Button size="sm" onClick={() => add(selected)}>
-                  <Plus className="size-4" />
-                  {t('common.add')}
+                <Button
+                  size="sm"
+                  aria-busy={selectedAddState === 'adding'}
+                  disabled={selectedAddState !== 'available'}
+                  onClick={() => add(selected)}>
+                  <AddIcon state={selectedAddState} />
+                  {t(addLabelKey(selectedAddState))}
                 </Button>
               </MarketplaceDetailFooter>
             </>

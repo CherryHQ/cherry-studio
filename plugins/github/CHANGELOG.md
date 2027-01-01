@@ -2,6 +2,10 @@
 
 English | [中文](CHANGELOG.zh.md)
 
+## 1.1.5
+
+- Restrict open pull request target branch hints to remotes pointing to the pull request's target repository so fork workspaces do not fall back to a same-named branch on `origin`.
+
 ## 1.1.4
 
 - Sync the open pull request's base branch to the Git comparison target automatically without overriding a manual selection, and clear the hint once no open pull request remains.

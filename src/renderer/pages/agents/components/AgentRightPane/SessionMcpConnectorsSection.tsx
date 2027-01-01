@@ -3,7 +3,7 @@ import { createContext, type ReactNode, use, useEffect, useEffectEvent, useMemo,
 import { useTranslation } from 'react-i18next'
 
 import type { McpEventSubscriptionSummary, McpTaskDetail, McpTaskSummary } from '@cherrystudio/protocol/domain/mcp'
-import { Button } from '@cherrystudio/ui'
+import { Button, Icon } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
@@ -69,18 +69,18 @@ function taskStatusLabelKey(status: McpTaskSummary['status']): string {
 
 function renderTaskIcon(status: McpTaskSummary['status']) {
   if (status === 'input_required') {
-    return <AlertCircle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+    return <Icon icon={AlertCircle} size="sm" tone="warning" />
   }
   if (status === 'working') {
-    return <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
+    return <Icon icon={Loader2} size="sm" tone="primary" className="animate-spin" />
   }
   if (status === 'completed') {
-    return <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+    return <Icon icon={CheckCircle2} size="sm" tone="success" />
   }
   if (status === 'failed') {
-    return <XCircle aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
+    return <Icon icon={XCircle} size="sm" tone="destructive" />
   }
-  return <XCircle aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+  return <Icon icon={XCircle} size="sm" tone="muted" />
 }
 
 export const WATCH_STATUS_LABEL_KEYS: Record<McpEventSubscriptionSummary['status'], string> = {
