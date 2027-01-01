@@ -217,25 +217,26 @@ describe.skipIf(process.platform !== 'linux')(
       manager = new PluginManagerService()
       const persistStore: Record<string, unknown> = {}
       const container = application.getContainer()
-      restoreGet = vi.spyOn(application, 'get').mockImplementation((name: string) => {
-        if (name === 'PluginRegistryService') return registry as never
-        if (name === 'PluginManagerService') return manager as never
+      const resolveService = (name: string) => {
+        if (name === 'PluginRegistryService') return registry
+        if (name === 'PluginManagerService') return manager
         if (name === 'McpRuntimeService')
           return {
             reconcilePluginServers: vi.fn().mockResolvedValue(undefined),
             removePluginServers: (_id: string, commit: () => Promise<unknown>) => commit()
-          } as never
-        if (name === 'IpcApiService') return { broadcast: vi.fn() } as never
+          }
+        if (name === 'IpcApiService') return { broadcast: vi.fn() }
         if (name === 'CacheService')
           return {
             getPersist: (key: string) => persistStore[key],
             setPersist: (key: string, value: unknown) => {
               persistStore[key] = value
             }
-          } as never
-        if (name === 'PreferenceService') return { get: () => undefined, set: vi.fn() } as never
-        return container.get(name) as never
-      })
+          }
+        if (name === 'PreferenceService') return { get: () => undefined, set: vi.fn() }
+        return container.get(name)
+      }
+      restoreGet = vi.spyOn(application, 'get').mockImplementation((name: string) => resolveService(name) as never)
     })
     afterEach(async () => {
       restorePath?.mockRestore()
