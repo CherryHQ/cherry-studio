@@ -68,7 +68,7 @@ describe('interpretation routes', () => {
     await expect(
       router.dispatch(
         'ai.interpretation.capture.write',
-        { captureId, startFrame: 0, samples: new Float32Array(CAPTURE_CHUNK_FRAMES) },
+        { captureId, startFrame: 0, capturedAt: 1_700_000_000_000, samples: new Float32Array(CAPTURE_CHUNK_FRAMES) },
         { senderId: 'caption' }
       )
     ).resolves.toBe(true)

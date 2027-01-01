@@ -113,12 +113,9 @@ counters moving so lost audio is reported as an `audio-lost` gap.
   reserved for interpretation; dictation's lease rules and `PcmCapture` stay unchanged.
 - `reportGap` and `getClock` also accept the session that ended last, so audio that never arrived before a stop or
   a failure is still reported.
-- `InterpretationSpeechDetectionService` connects the shared voice activity detector with `connectSpeechDetector` for
-  the length of a session. It gets the same chunks as the engine, in session frames, and only listens along. The
-  `listening` state comes from its `reading.speaking` and the level before gain. When it cannot be loaded or throws,
-  the session goes on without a `listening` state.
-- `feature.interpretation.microphone.sensitivity` (`sensitive` by default, `medium`, `noise-resistant`) picks its
-  values from `SPEECH_THRESHOLDS`. They only suit the listening state: `noise-resistant` misses sentence starts. A change applies to a running session without opening the device again.
+- `connectSpeechDetector(detector)` connects a speech detector. It gets the same chunks as the engine, in session
+  frames, and only listens along. The `listening` state comes from its `reading.speaking` and the level before
+  gain. Without a detector, no `listening` state is reported; one that throws is disconnected.
 - Every engine gets continuous audio, silence included. Never hold audio back because nobody seems to speak.
   The local engine ends a sentence wherever frames are missing.
 

@@ -562,8 +562,6 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.microphone.device_id': string | null
     // target-key-definitions/complex/complex
-    'feature.interpretation.microphone.sensitivity': PreferenceTypes.InterpretationMicrophoneSensitivity
-    // target-key-definitions/complex/complex
     'feature.local_model.chat_settings': PreferenceTypes.LocalChatModelSettings
     // target-key-definitions/complex/complex
     'feature.local_model.download_source': PreferenceTypes.LocalModelDownloadSource
@@ -1148,7 +1146,6 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.local.translation_model': 'hy-mt3-1.8b-q4_k_m',
     'feature.interpretation.microphone.auto_gain': true,
     'feature.interpretation.microphone.device_id': null,
-    'feature.interpretation.microphone.sensitivity': 'sensitive',
     'feature.local_model.chat_settings': {  },
     'feature.local_model.download_source': 'auto',
     'feature.local_model.hardware_acceleration.enabled': true,
@@ -1333,7 +1330,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 422
+ * - 总配置项: 421
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

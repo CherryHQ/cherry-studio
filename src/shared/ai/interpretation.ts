@@ -167,11 +167,17 @@ export interface InterpretationCaptureRequest {
 
 /**
  * What became of a capture. Every event but `opened` ends it: `default-changed` when the system default is another
- * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing.
+ * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing, and
+ * `closed` when the main process had asked for the end.
  */
 export type InterpretationCaptureEvent =
-  | { readonly type: 'opened'; readonly device: string }
-  | { readonly type: 'default-changed' | 'unavailable' | 'denied' }
+  /** `device` is its name and `deviceId` the physical device, if the system tells. */
+  | { readonly type: 'opened'; readonly device: string; readonly deviceId?: string }
+  | { readonly type: 'default-changed' | 'denied' }
+  /** `quietSince`: `Date.now()` when the open device last delivered. What arrived after it was not its sound. */
+  | { readonly type: 'unavailable'; readonly quietSince?: number }
+  /** `frames`: all that were captured in whole chunks, delivered or not. */
+  | { readonly type: 'closed'; readonly frames: number }
 
 /** In the pixels of the desktop, which all displays share. */
 export interface ScreenRect {

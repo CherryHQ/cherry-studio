@@ -407,12 +407,6 @@ export function buildPathRegistry() {
       'voice',
       createHash('sha256').update(path.resolve(appUserData)).digest('hex')
     ),
-    'feature.voice.activity_model_file': path.join(
-      appRootResources,
-      'voice',
-      'silero-vad',
-      'silero_vad_16k.safetensors'
-    ),
     'feature.voice.helper_file': app.isPackaged
       ? process.platform === 'darwin'
         ? path.join(appExtraResources, '..', 'Helpers', voiceHelperFilename)
@@ -594,7 +588,6 @@ const NO_ENSURE = [
   'app.exe_file',
   'app.portable_executable',
   'app.extra_resources',
-  'feature.voice.activity_model_file',
   'feature.voice.helper_file',
   'feature.terminal.scope_helper_file',
   'feature.terminal.ghostty',
