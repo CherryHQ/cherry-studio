@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'
-import { Check, ChevronDown, Copy, Download, NotebookPen } from 'lucide-react'
+import { Check, ChevronDown, Copy, Download, Info, NotebookPen } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,7 +13,8 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { CONTENT_LABELS, gapText } from '@renderer/components/interpretation/captionLabels'
@@ -153,15 +154,14 @@ export function ExportTranscript({ startedAt, entries, speakers }: ExportTranscr
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="items-start" onSelect={() => void saveNote()}>
-          <NotebookPen aria-hidden className="mt-0.5" />
-          <span className="min-w-0 pl-0.5">
-            {t('notes.save')}
-            <span className="block text-xs text-muted-foreground">
-              {t('interpretation.settings.transcript.notes_hint')}
-            </span>
-          </span>
-        </DropdownMenuItem>
+        {/* On the whole entry, so that the keyboard reaches it too. */}
+        <Tooltip content={t('interpretation.settings.transcript.notes_hint')} placement="left" asChild>
+          <DropdownMenuItem onSelect={() => void saveNote()}>
+            <NotebookPen aria-hidden />
+            <span className="min-w-0 flex-1 pl-0.5">{t('notes.save')}</span>
+            <Info aria-hidden className="size-3.5" />
+          </DropdownMenuItem>
+        </Tooltip>
       </DropdownMenuContent>
     </DropdownMenu>
   )

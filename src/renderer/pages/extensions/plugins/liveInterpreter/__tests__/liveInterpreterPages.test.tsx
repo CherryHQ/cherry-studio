@@ -872,9 +872,6 @@ describe('transcript', () => {
     const user = openPage()
     const keep = await screen.findByRole('switch', { name: 'Keep transcripts on this computer' })
     expect(keep).not.toBeChecked()
-    expect(
-      screen.getByText('They stay until you delete them, even when this plugin is turned off.')
-    ).toBeInTheDocument()
     await user.click(keep)
     expect(keep).toBeChecked()
     expect(read('feature.interpretation.transcript.keep')).toBe('on')
@@ -882,8 +879,11 @@ describe('transcript', () => {
     expect(read('feature.interpretation.transcript.keep')).toBe('off')
 
     const setting = within(screen.getByRole('region', { name: 'Keep transcripts on this computer' }))
+    expect(setting.queryByText(/until you delete them/)).toBeNull()
     await user.click(setting.getByRole('button', { name: /backups/i }))
-    expect(await screen.findByRole('tooltip')).toHaveTextContent("Cherry Studio backups don't contain the transcripts")
+    const explanation = await screen.findByRole('tooltip')
+    expect(explanation).toHaveTextContent('They stay until you delete them, even when this plugin is turned off.')
+    expect(explanation).toHaveTextContent("Cherry Studio backups don't contain the transcripts")
   })
 
   it('lists what is kept, and opens one in place of the list', async () => {
@@ -1133,7 +1133,11 @@ describe('transcript', () => {
       await screen.findByText('很好。')
       expect(write).not.toHaveBeenCalled()
 
-      await exportAs('Save to Notes Notes may be synchronized or backed up.')
+      await userEvent.click(await button('Export'))
+      await userEvent.keyboard('{End}')
+      expect(await screen.findByRole('menuitem', { name: 'Save to Notes' })).toHaveFocus()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Notes may be synchronized or backed up.')
+      await userEvent.keyboard('{Enter}')
       await waitFor(() => expect(write).toHaveBeenCalledOnce())
       expect(write).toHaveBeenCalledWith(
         '/notes/Interpretation 2026-12-31 09-05 (1).md',
