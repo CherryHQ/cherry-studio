@@ -52,6 +52,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'agent.session.hidden_filters': PreferenceTypes.AgentSessionFilter[]
     // target-key-definitions/complex/complex
+    'agent.session.idle_ttl_minutes': number
+    // target-key-definitions/complex/complex
     'agent.session.panel_hidden_filters': PreferenceTypes.AgentSessionFilter[]
     // target-key-definitions/complex/complex
     'agent.session.position': PreferenceTypes.TopicTabPosition
@@ -849,6 +851,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'agent.language': null,
     'agent.session.display_mode': 'agent',
     'agent.session.hidden_filters': ['scheduled'],
+    'agent.session.idle_ttl_minutes': 5,
     'agent.session.panel_hidden_filters': ['scheduled'],
     'agent.session.position': 'left',
     'agent.session.show': { agentAvatar: true, time: false, project: false, model: false, slots: {  } },
@@ -1267,7 +1270,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 401
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

@@ -128,6 +128,9 @@ beforeEach(() => {
     if (name === 'ClaudeCodeWarmQueryManager') {
       return { closeAll: mocks.closeWarmQueries }
     }
+    if (name === 'PreferenceService') {
+      return { get: (key: string) => (key === 'agent.session.idle_ttl_minutes' ? 5 : null) }
+    }
     if (name === 'ComposerFollowupQueueService') {
       return { hasQueuedItemsForSession: () => false }
     }

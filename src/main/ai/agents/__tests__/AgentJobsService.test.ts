@@ -26,6 +26,7 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
 import { agentTaskService, taskPauseReason, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -438,6 +439,20 @@ describe('AgentJobsService', () => {
   })
 
   describe('createTask', () => {
+    it.each([
+      [undefined, DEFAULT_AGENT_TASK_TIMEOUT_MINUTES],
+      [null, 0],
+      [0, 0],
+      [5, 5]
+    ] as const)('stores timeout %s as %s minutes and preserves it on unrelated edits', (timeoutMinutes, expected) => {
+      const task = service.createTask(AGENT_ID, { ...form, timeoutMinutes })
+      expect(task.timeoutMinutes).toBe(expected)
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ timeoutMinutes: expected })
+      const updated = service.updateTask(AGENT_ID, task.id, { name: 'renamed task' })
+      expect(updated?.timeoutMinutes).toBe(expected)
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ timeoutMinutes: expected })
+    })
+
     it.each([
       ['codex', true, true],
       ['codex', false, false],
