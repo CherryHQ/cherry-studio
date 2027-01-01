@@ -806,7 +806,24 @@ const RuntimeNoteItemDataSchema = KnowledgeItemSharedSchema.extend({
   content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.'),
   // Accepted on the add surface for synthesis file-back: already-resolved §5.1/§5.2 metadata
   // (see KnowledgeSynthesisMetaSchema); the writer never mutates it afterwards.
-  synthesis: KnowledgeSynthesisMetaSchema.optional()
+  synthesis: KnowledgeSynthesisMetaSchema.optional(),
+  // Restore-only (mirrors the URL `snapshotPath`): absolute path to a captured note snapshot
+  // markdown in the source base. When present, Knowledge copies it in and pins the item to the
+  // original name, so material-path citations recorded in a synthesis page's `sources` keep
+  // identifying the same document (a lazily re-captured name is re-allocated against the current
+  // reserved names and shifts after deletions). Omitted by a normal add, which captures lazily.
+  snapshotPath: AbsoluteFilePathSchema.optional().describe(
+    'Absolute path to a captured note snapshot markdown to copy in, pinning the original path name.'
+  ),
+  // Restore-only fallback for a note that was indexed (it has an original snapshot name) but whose
+  // snapshot bytes the disk no longer holds: there is no file to copy, so Knowledge deterministically
+  // rebuilds the snapshot markdown from `content`/`synthesis` and pins it to this original name.
+  // Pinning the name (rather than lazily re-capturing) is what keeps material-path citations stable
+  // when same-titled notes both lose their bytes — a re-capture would re-allocate `_<n>` by schedule
+  // order and let two notes swap identities. Never set together with `snapshotPath`.
+  snapshotName: KnowledgeRelativePathSchema.optional().describe(
+    'Original snapshot path name to rebuild and pin when the snapshot bytes are unreadable.'
+  )
 })
 
 const RuntimeNoteItemMemberSchema = CreateKnowledgeItemBaseSchema.extend({
