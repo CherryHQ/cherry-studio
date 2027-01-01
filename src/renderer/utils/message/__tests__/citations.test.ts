@@ -118,9 +118,27 @@ describe('resolveMessageCitations', () => {
     }
   )
 
-  it('ignores third-party MCP tools sharing the builtin name', () => {
-    const mc = resolveMessageCitations([dynamicMcpPart('mcp__other-server__web_search', webResults('abc'))])
-    expect(mc.all).toHaveLength(0)
+  it.each(['mcp__other-server__web_search', 'mcp__cherry_studio__ext_other__web_search'])(
+    'ignores the third-party lookup %s',
+    (name) => {
+      const mc = resolveMessageCitations([dynamicMcpPart(name, webResults('abc'))])
+      expect(mc.all).toHaveLength(0)
+    }
+  )
+
+  it.each([
+    ['mcp__cherry_studio__knowledge__kb_search', kbResults('abc'), 'knowledge'],
+    ['mcp_cherry_studio_abc123.knowledge__kb_read', kbReadOutput('abc-1'), 'knowledge'],
+    ['mcp__cherry_studio__web_search__web_search', webResults('abc'), 'websearch'],
+    ['cherry_studio:web_search__web_fetch', webResults('abc'), 'websearch']
+  ])('keeps references from %s in replies and exports', (name, output, type) => {
+    const part = dynamicMcpPart(name, output, 'cherry_studio')
+    const answer = 'Opening hours [cite:abc-1]'
+    const { content } = withToolCitationTags(answer, resolveMessageCitations([part]))
+    expect(content).toContain("data-citation='1'")
+    const exported = toExportableCitations(answer, [], [part])
+    expect(exported.content).toBe('Opening hours [1]')
+    expect(exported.cited).toEqual([expect.objectContaining({ type })])
   })
 
   it('requires cherry-tools metadata for raw same-named dynamic tools', () => {

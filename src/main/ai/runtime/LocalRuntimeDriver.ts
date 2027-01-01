@@ -252,7 +252,8 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
     const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead, {
-      headless: Boolean(input.headless)
+      headless: Boolean(input.headless),
+      excludeContextId: input.excludeContextId
     })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
     const isCrossBackendOrigin = launch?.latestContext !== undefined && launch.latestContext.row.runtimeKind !== 'local'

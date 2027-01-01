@@ -847,11 +847,16 @@ export async function readSessionHistoryWithManifest(
   if (isDelta && (afterIndex < 0 || afterIndex < boundary)) return
 
   let locallyHandled = false
+  let handoffSuppressed = false
   const prefix = path.slice(boundary + 1, sliceEnd).filter((row, index) => {
-    if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
+    if (row.role === 'user') {
+      locallyHandled = row.data.locallyHandled === true
+      handoffSuppressed = row.data.handoffSuppressed === true
+    }
     if (isDelta && boundary + 1 + index <= afterIndex) return false
+    if (row.data.handoffSuppressed === true) return false
     if (row.role === 'system' && row.data.parts?.some(isCompactionCheckpointPart)) return true
-    return !locallyHandled
+    return !locallyHandled && !handoffSuppressed
   })
   if (!isDelta && prefix.some((row) => Boolean(row.contextId || row.inputContextId)) && !hasPendingHandoff) {
     return

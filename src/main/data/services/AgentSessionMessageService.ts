@@ -446,7 +446,7 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     'sessionId', ${sessionMessagesTable.sessionId},
     'role', ${sessionMessagesTable.role},
     'data', json_set(
-      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced'),
+      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.handoffSuppressed', '$.nativePlaced'),
       '$.parts',
       json((
         select json_group_array(json(ordered.payload)) from (
@@ -778,6 +778,7 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.deliveryReplyAnchor
   delete result.nativePlaced
   delete result.locallyHandled
+  delete result.handoffSuppressed
   delete result.stagedFollowup
   return result
 }
@@ -1157,6 +1158,23 @@ export class AgentSessionMessageService {
         )
       )
       .run()
+  }
+
+  /**
+   * Mark messages from a delta-handoff-suppressed maintenance turn (e.g. inline `/compact`)
+   * so branch resolution keeps `lastSeenMessageId` ahead of the undelivered cross-agent delta.
+   */
+  markHandoffSuppressed(sessionId: string, messageIds: readonly string[]): void {
+    const ids = [...new Set(messageIds.filter(Boolean))]
+    if (ids.length === 0) return
+    application.get('DbService').withWriteTx((tx) => {
+      tx.update(sessionMessagesTable)
+        .set({
+          data: sql`json_set(CASE WHEN json_valid(${sessionMessagesTable.data}) THEN ${sessionMessagesTable.data} ELSE '{}' END, '$.handoffSuppressed', json('true'))`
+        })
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), inArray(sessionMessagesTable.id, ids)))
+        .run()
+    })
   }
 
   inputBinding(sessionId: string, messageId: string) {
@@ -4896,6 +4914,7 @@ export class AgentSessionMessageService {
       if (existingRow.data.deliveryReplyAnchor) data.deliveryReplyAnchor = existingRow.data.deliveryReplyAnchor
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
+      if (existingRow.data.handoffSuppressed) data.handoffSuppressed = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,

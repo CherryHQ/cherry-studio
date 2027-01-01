@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-handoff-history-budgeting-and-repair.md
-2026-12-29-handoff-history-budgeting-and-repair.md: 05b69141e73d5ca9759f68054abec2bc7d28f1ff
-2026-12-29-handoff-history-budgeting-and-repair.zh.md: 727db680d2dbb2aac723e58c830c21d372bd37dc
+2026-12-29-handoff-history-budgeting-and-repair.md: 699d679c374b21b8d02975d855523cee5dcddb75
+2026-12-29-handoff-history-budgeting-and-repair.zh.md: 7c6a4119744570ffe919991a02c505a65e3b68e9
