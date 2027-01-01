@@ -1222,7 +1222,8 @@ describe('CaptionWindow', () => {
 
         await userEvent.click(swap)
         await userEvent.click(screen.getByRole('switch', { name: 'Both directions' }))
-        await choose(userEvent, 'Spoken language', 'Japanese')
+        await userEvent.click(await field('Spoken language'))
+        for (const option of await screen.findAllByRole('option')) expect(option).toHaveAttribute('data-disabled')
         expect(requested()).toEqual(['zh>en'])
       })
     })
