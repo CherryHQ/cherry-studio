@@ -6,16 +6,9 @@ import { vi } from 'vitest'
 
 import { workerEntries } from '@cherrystudio/agent-plugin-format/extension'
 
-import { type Catalog, type ExecutionApprovals, type Release } from '../package/official/contracts'
+import { type Catalog, type Release } from '../package/official/contracts'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
-import {
-  approvalsHeader,
-  approvalsUrl,
-  assetUrl,
-  capabilityDigest,
-  catalogUrl,
-  catalogHeader
-} from '../package/official/trust'
+import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
 export async function officialFixture(
@@ -94,12 +87,6 @@ export async function officialFixture(
       .sign(catalog.privateKey)
     assets.set(catalogUrl, Buffer.from(JSON.stringify(signed)))
   }
-  async function approve(sequence: number, entries: (ExecutionApprovals['entries'][number] & { worker?: boolean })[]) {
-    const signed = await new FlattenedSign(Buffer.from(JSON.stringify({ sequence, entries })))
-      .setProtectedHeader(approvalsHeader)
-      .sign(catalog.privateKey)
-    assets.set(approvalsUrl, Buffer.from(JSON.stringify(signed)))
-  }
   await publish(1)
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
     const raw = assets.get(String(url))
@@ -109,7 +96,6 @@ export async function officialFixture(
   return {
     publicKey: catalog.publicKey,
     client: (request?: typeof globalThis.fetch) => new OfficialPluginClient(catalog.publicKey, host, request),
-    approve,
     publish,
     releases,
     fetch,

@@ -6,18 +6,10 @@ import { FlattenedSign } from 'jose'
 import semver from 'semver'
 
 import { maxTarballBytes, npmPackage } from '@cherrystudio/agent-plugin-format/archive'
-import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
+import { officialDirectory } from '@cherrystudio/agent-plugin-format/listing'
 
+import { type Catalog, type Release } from '../../src/main/features/plugins/package/official/contracts'
 import {
-  approvals,
-  type Catalog,
-  type ExecutionApprovals,
-  type Release
-} from '../../src/main/features/plugins/package/official/contracts'
-import {
-  approvalsHeader,
-  eligibleApprovals,
-  verifyApprovals,
   assetUrl,
   capabilityDigest,
   catalogHeader,
@@ -27,7 +19,7 @@ import {
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { inspectReleaseArchive, npmMetadata, readRegularFile } from './package'
-import { releaseTarget, versionedPlugins } from './target'
+import { versionedPlugins } from './target'
 
 function required(name: string) {
   const value = process.env[name]
@@ -39,11 +31,11 @@ function publicKey() {
   return createPublicKey(required('PLUGIN_CATALOG_PUBLIC_KEY'))
 }
 
-async function sign(payload: Buffer, header: typeof approvalsHeader | typeof catalogHeader = catalogHeader) {
+async function sign(payload: Buffer) {
   const key = createPrivateKey(required('PLUGIN_SIGNING_KEY'))
   if (key.asymmetricKeyType !== 'ed25519' || !createPublicKey(key).equals(publicKey()))
     throw new Error('Wrong catalog signing key')
-  return new FlattenedSign(payload).setProtectedHeader(header).sign(key)
+  return new FlattenedSign(payload).setProtectedHeader(catalogHeader).sign(key)
 }
 
 function packageRelease(path: string, sourceSha: string): Release {
@@ -51,9 +43,10 @@ function packageRelease(path: string, sourceSha: string): Release {
   const bytes = readRegularFile(path, maxTarballBytes)
   const archive = inspectReleaseArchive(bytes)
   const { manifest, integrity } = archive
-  const target = process.env.PLUGIN_ID !== undefined ? releaseTarget(required('PLUGIN_ID')) : undefined
-  target?.check(archive.inventory)
-  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha, target?.directory)))
+  const repo = (archive.metadata as { repository?: { directory?: unknown } }).repository
+  const directory =
+    typeof repo?.directory === 'string' && officialDirectory.test(repo.directory) ? repo.directory : undefined
+  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha, directory)))
     throw new Error('Unexpected npm package identity')
   return {
     pluginId: manifest.pluginId,
@@ -142,27 +135,6 @@ async function updateCatalog(action: string, previous: string, out: string, args
   return { sequence: current.sequence, expiresAt: current.expiresAt }
 }
 
-async function signApprovals(path: string, out: string, previous: string[]) {
-  const key = publicKey()
-  const current = await verifyCatalog(readRegularFile(path, maxCatalogBytes), key)
-  const input = process.env.PLUGIN_APPROVALS
-  let entries: ExecutionApprovals['entries'] = []
-  if (input) {
-    entries = approvals.shape.entries.parse(readOfficialJson(Buffer.from(input), maxCatalogBytes))
-    if (eligibleApprovals(current, entries).length !== entries.length) throw new Error('Unavailable approval target')
-  } else if (previous.length) {
-    const old = await readCatalogCheckpoint(readRegularFile(previous[0], maxCatalogBytes), key)
-    if (old.sequence + 1 !== current.sequence) throw new Error('Unexpected prior catalog')
-    const prior = await verifyApprovals(readRegularFile(previous[1], maxCatalogBytes), key, old)
-    entries = eligibleApprovals(current, prior.entries)
-  }
-  const payload = Buffer.from(JSON.stringify({ sequence: current.sequence, entries }))
-  const bytes = Buffer.from(JSON.stringify(await sign(payload, approvalsHeader)))
-  await verifyApprovals(bytes, key, current)
-  writeFileSync(out, bytes, { flag: 'wx' })
-  return { sequence: current.sequence, approved: entries.length }
-}
-
 async function run([command, ...args]: string[]) {
   if (command === 'targets' && args.length === 0) return versionedPlugins()
   if (command === 'verify-pin' && args.length === 0) {
@@ -170,7 +142,6 @@ async function run([command, ...args]: string[]) {
     return { verified: true }
   }
   const [first, second, ...rest] = args
-  if (command === 'approvals' && (args.length === 2 || args.length === 4)) return signApprovals(first, second, rest)
   if (command === 'sequence' && args.length === 1) {
     return (await readCatalogCheckpoint(readRegularFile(first, maxCatalogBytes), publicKey())).sequence
   }
@@ -182,7 +153,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected targets, verify-pin, approvals <catalog> <output> [previous-catalog previous-approvals], sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected targets, verify-pin, sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 

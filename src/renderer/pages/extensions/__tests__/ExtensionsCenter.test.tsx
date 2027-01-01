@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { SWRConfig } from 'swr'
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -148,8 +148,11 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
 import { MarketplacePlugins } from '@renderer/pages/marketplace/MarketplacePlugins'
+import { OPEN_MAIN_ROUTE_EVENT } from '@renderer/services/mainWindowNavigation'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
+import type { OfficialPluginRelease } from '@shared/ipc/schemas/plugin'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
 import { ExtensionsScanPage } from '../ExtensionsScanPage'
@@ -573,10 +576,11 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
 })
 
 describe('Official plugin discovery', () => {
-  function renderPlugins() {
+  function renderPlugins(withInstalled = false) {
+    const page = <MarketplacePlugins query="" />
     return render(
       <SWRConfig value={{ provider: () => new Map() }}>
-        <MarketplacePlugins query="" />
+        {withInstalled ? <ExtensionsProvider>{page}</ExtensionsProvider> : page}
       </SWRConfig>
     )
   }
@@ -584,7 +588,8 @@ describe('Official plugin discovery', () => {
   /** Renders with the package installed, which is the only state that offers an update. */
   async function openUpdate(
     user: ReturnType<typeof userEvent.setup>,
-    release: { pluginId: string; version: string; base: { version: string; digest: string } },
+    release: Required<Pick<OfficialPluginRelease, 'pluginId' | 'version' | 'base'>> &
+      Pick<OfficialPluginRelease, 'changelog'>,
     preview: unknown,
     result: unknown
   ) {
@@ -596,13 +601,7 @@ describe('Official plugin discovery', () => {
       'plugin.official.confirm_update': result
     }
     mocks.ipcRequest.mockImplementation(async (route: string) => replies[route] ?? [])
-    render(
-      <SWRConfig value={{ provider: () => new Map() }}>
-        <ExtensionsProvider>
-          <MarketplacePlugins query="" />
-        </ExtensionsProvider>
-      </SWRConfig>
-    )
+    renderPlugins(true)
     await user.click(await screen.findByRole('button', { name: 'More: GitHub' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Update' }))
   }
@@ -611,10 +610,14 @@ describe('Official plugin discovery', () => {
     const user = userEvent.setup()
     const base = { version: '1.0.0', digest: 'f'.repeat(128) }
     const target = { pluginId: 'cherry.github', version: '1.1.0', base }
+    const changelog = [
+      { version: '1.1.0', notes: '- Improved review workflow.' },
+      { version: '1.0.0', notes: '- Initial release.' }
+    ]
     const consent = { previewId: 'second', capabilityDigest: 'c'.repeat(64) }
     await openUpdate(
       user,
-      target,
+      { ...target, changelog },
       {
         ...target,
         ...consent,
@@ -624,9 +627,12 @@ describe('Official plugin discovery', () => {
       },
       { version: base.version, installState: 'installed-enabled', runtimeState: 'active' }
     )
-    const submit = await screen.findByRole('button', { name: 'Update' })
-    expect(screen.getByRole('dialog')).toHaveTextContent(/1\.0\.0.*1\.1\.0/)
+    const dialog = await screen.findByRole('dialog')
+    const submit = await within(dialog).findByRole('button', { name: 'Update' })
+    expect(dialog).toHaveTextContent(/1\.0\.0.*1\.1\.0/)
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
+    expect(within(dialog).getByText('Improved review workflow.')).toBeVisible()
+    expect(within(dialog).queryByText('Initial release.')).not.toBeInTheDocument()
     expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
     expect(screen.getByText('workspace.list').closest('li')).toHaveTextContent('Removed')
     expect(screen.getByText('agent.context.provide').closest('li')).toHaveTextContent('Disabled')
@@ -665,6 +671,91 @@ describe('Official plugin discovery', () => {
     )
     await user.click(await screen.findByRole('button', { name: 'Update' }))
     expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: 'Updated GitHub to 1.1.0' })
+  })
+
+  it('points incompatible releases to an app upgrade instead of an install', async () => {
+    const user = userEvent.setup()
+    const openedRoutes: string[] = []
+    const handleOpenRoute = (event: Event) => {
+      event.preventDefault()
+      openedRoutes.push((event as CustomEvent<{ path: string }>).detail.path)
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, handleOpenRoute)
+    onTestFinished(() => window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, handleOpenRoute))
+    const git = {
+      pluginId: 'cherry.git',
+      version: '1.2.1',
+      tarballLength: 2048,
+      base: { version: '1.2.0', digest: 'f'.repeat(128) },
+      managed: true,
+      incompatible: { cherry: '>=2.3.0 <3', sdk: '^1.1.0' },
+      changelog: [
+        { version: '1.2.1', notes: '- Requires newer SDK.' },
+        { version: '1.2.0', notes: '- Previous release.' }
+      ],
+      manifest: { name: 'cherry.git', version: '1.2.1', display: { displayName: 'Git' } }
+    }
+    const github = {
+      pluginId: 'cherry.github',
+      version: '2.0.0',
+      tarballLength: 4096,
+      incompatible: { cherry: '>=2.4.0 <3', sdk: '^2.0.0' }
+    }
+    const installed = { ...mocks.pluginsCatalog[0], id: git.pluginId, version: git.base.version, display: {} }
+    const replies: Record<string, unknown> = { 'plugin.catalog': [installed], 'plugin.official.list': [git, github] }
+    mocks.ipcRequest.mockImplementation(async (route: string) => replies[route] ?? [])
+    renderPlugins(true)
+
+    await user.click(await screen.findByRole('button', { name: 'Upgrade app: GitHub' }))
+    expect(screen.getByText('Requires newer Cherry Studio')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Install: GitHub' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'More: Git' }))
+    expect(screen.queryByRole('menuitem', { name: 'Update' })).toBeNull()
+    await user.click(await screen.findByRole('menuitem', { name: 'Upgrade app' }))
+
+    await user.click(screen.getByRole('button', { name: /^Git\s/ }))
+    const detail = within(await screen.findByRole('dialog', { name: 'Git' }))
+    expect(detail.getByText(/requires a newer version of Cherry Studio/i)).toBeVisible()
+    expect(detail.getByText('Requires newer SDK.')).toBeVisible()
+    expect(detail.queryByRole('button', { name: 'Update' })).toBeNull()
+    await user.click(detail.getByRole('button', { name: 'Upgrade app' }))
+
+    expect(openedRoutes).toEqual(['/settings/about', '/settings/about', '/settings/about'])
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route.startsWith('plugin.official.preview'))).toEqual([])
+  })
+
+  it('shows Update and Upgrade app actions with local changelogs in OfficialPluginInstaller', async () => {
+    const user = userEvent.setup()
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    mocks.ipcRequest.mockResolvedValueOnce([
+      {
+        pluginId: 'cherry.github',
+        version: '1.1.0',
+        tarballLength: 2048,
+        base,
+        managed: true,
+        incompatible: { cherry: '>=2.3.0 <3', sdk: '^1.1.0' },
+        changelog: [{ version: '1.1.0', notes: '- Needs newer desktop.' }]
+      }
+    ])
+    const onCancel = vi.fn()
+    render(
+      <OfficialPluginInstaller
+        onlyPlugin="cherry.github"
+        displayName="GitHub"
+        installing={false}
+        setInstalling={vi.fn()}
+        onCancel={onCancel}
+        onInstalled={vi.fn()}
+      />
+    )
+    expect(await screen.findByText(/Needs newer desktop\./)).toBeVisible()
+    expect(screen.getByText(/requires a newer version of Cherry Studio/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Upgrade app' }))
+    expect(onCancel).toHaveBeenCalledOnce()
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.list', { language: 'en' })
   })
 
   it('recovers the official catalog, waits for the permission review, then leaves enablement to the user', async () => {

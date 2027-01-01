@@ -145,25 +145,52 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
   )
 })
 
-it('opens the numbered pull request when the badge also counts another saved review', async () => {
+it('opens the PR list when multiple reviews share a badge and keeps single-PR badges opening detail', async () => {
   const { bound, surfaces, getRepoPullRequestDetail, detail } = fixture()
+  const single = await surfaces.read(scope, signal, {
+    signal,
+    changed: vi.fn(),
+    demand: ['badge'],
+    supportsBadgeAction: true,
+    supportsBadgeSummary: true
+  })
+  expect(single.badge?.opensSummary).toBeUndefined()
+  expect(single.actions.find(({ ref }) => ref === single.badge?.actionRef)).toMatchObject({
+    route: 'detail',
+    target: selected
+  })
+
   bound.mockResolvedValue([{ ...repo, number: 41 }])
   getRepoPullRequestDetail.mockResolvedValue({ ...detail, number: 41 })
-  const result = await surfaces.read(scope, signal, {
+  const multi = await surfaces.read(scope, signal, {
+    signal,
+    changed: vi.fn(),
+    demand: ['badge'],
+    supportsBadgeAction: true,
+    supportsBadgeSummary: true
+  })
+  expect(multi.badge?.label).toBe('#42 · 2 checks failed · +1')
+  expect(multi.badge?.content?.elements.filter((node) => node.type === 'Text').map((node) => node.props.text)).toEqual([
+    '#42',
+    '+1'
+  ])
+  expect(multi.badge?.opensSummary).toBe(true)
+  expect(multi.badge?.actionRef).toBeUndefined()
+
+  // Older hosts without supportsBadgeSummary still receive the primary detail action.
+  const fallback = await surfaces.read(scope, signal, {
     signal,
     changed: vi.fn(),
     demand: ['badge'],
     supportsBadgeAction: true
   })
-  expect(result.badge?.label).toBe('#42 · 2 checks failed · +1')
-  expect(result.badge?.content?.elements.filter((node) => node.type === 'Text').map((node) => node.props.text)).toEqual(
-    ['#42', '+1']
-  )
-  expect(result.actions.find(({ ref }) => ref === result.badge?.actionRef)).toMatchObject({
+  expect(fallback.badge?.opensSummary).toBeUndefined()
+  expect(fallback.actions.find(({ ref }) => ref === fallback.badge?.actionRef)).toMatchObject({
     route: 'detail',
     target: selected
   })
   expect((await surfaces.read(scope, signal)).badge).not.toHaveProperty('actionRef')
+  expect((await surfaces.read(scope, signal)).badge).not.toHaveProperty('opensSummary')
 })
 
 it.each([

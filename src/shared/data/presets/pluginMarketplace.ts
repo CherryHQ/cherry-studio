@@ -210,6 +210,13 @@ const PRESET_ENTRIES: readonly PluginMarketplaceItem[] = [
     server(BuiltinMcpServerNames.qveris, { auth: 'oauth', params: [apiKey('QVERIS_API_KEY', false)] })
   ),
   entry(
+    'markdownregistry',
+    'Markdown Registry',
+    'dev-data',
+    { zh: '查找智能体技能和它们的改动', en: 'Find agent skills and see what changed' },
+    server(BuiltinMcpServerNames.markdownregistry)
+  ),
+  entry(
     'mcp-auto-install',
     'MCP Auto Install',
     null,

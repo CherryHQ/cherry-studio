@@ -891,6 +891,7 @@ export class AgentLifecycleService extends BaseService {
     options?: { cascadeCustomAcpOrphans?: boolean }
   ): Promise<{ deleted: boolean; deletedSessionIds?: string[] }> {
     if (permanent && agentService.getLifecycleState(agentId) !== targetState) return { deleted: false }
+    agentService.assertDeletable(agentId)
     const deleteAgent = async (lockedSessionIds: string[]) => {
       await application.get('AgentDelegationService').cancelOwnedBy(lockedSessionIds)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(lockedSessionIds)
