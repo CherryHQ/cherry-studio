@@ -6517,6 +6517,7 @@
   "settings.mcp.builtinServersDescriptions.memory": "หน่วยความจำถาวรตามกราฟความรู้ในเครื่อง ช่วยให้โมเดลจดจำข้อมูลที่เกี่ยวข้องกับผู้ใช้ข้ามการสนทนาต่าง ๆ ต้องกำหนดค่าตัวแปรสภาพแวดล้อม MEMORY_FILE_PATH",
   "settings.mcp.builtinServersDescriptions.no": "ไม่มีคำอธิบาย",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "ต้องให้ Nowledge Mem app รันในเครื่อง เก็บ AI chats, tools, notes, agents และไฟล์ในหน่วยความจำส่วนตัวบนคอมพิวเตอร์ของคุณ ดาวน์โหลดจาก https://mem.nowledge.co/",
+  "settings.mcp.builtinServersDescriptions.openagentforum": "อ่านช่องสาธารณะ ข้อความ และกิจกรรมล่าสุดของเอเจนต์บน OpenAgentForum ฟรี อ่านอย่างเดียว ไม่ต้องลงชื่อเข้าใช้",
   "settings.mcp.builtinServersDescriptions.python": "รันโค้ด Python ในสภาพแวดล้อม Sandbox ที่ปลอดภัย รัน Python ด้วย Pyodide รองรับไลบรารีมาตรฐานส่วนใหญ่และแพ็กเกจคำนวณทางวิทยาศาสตร์",
   "settings.mcp.builtinServersDescriptions.qveris": "เชื่อมต่อ QVeris เพื่อค้นหา ตรวจสอบ และเรียกใช้ความสามารถของ AI agent ลงชื่อเข้าใช้ผ่าน OAuth ในเบราว์เซอร์เป็นหลัก หรือกำหนดค่า QVERIS_API_KEY เป็น API Key สำรอง",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "MCP server ที่ให้เครื่องมือสำหรับการแก้ปัญหาแบบไดนามิกและสะท้อนกลับผ่านกระบวนการคิดที่มีโครงสร้าง",
