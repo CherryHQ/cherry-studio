@@ -2214,7 +2214,7 @@ describe('LocalModelsSection', () => {
       route === 'local_model.list' ? { host: HOST, models: [listedChat(chat)] } : null
     )
     renderSection()
-    const card = await openModel(listedChat(chat).display.name)
+    const card = await openModel()
     expect(
       within(card).queryByRole('button', { name: 'settings.dependencies.localModels.importRuntime' })
     ).not.toBeInTheDocument()
