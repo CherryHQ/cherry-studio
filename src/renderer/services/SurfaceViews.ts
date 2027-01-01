@@ -136,7 +136,12 @@ export class SurfaceViews {
     return entry.target === this.epoch.selected.get(key) ? entry.tab : null
   }
 
-  private syncTab(epoch: SurfaceEpochState, key: string, target: string | null, tab: SurfacePageTab | null) {
+  private syncTab(
+    epoch: SurfaceEpochState,
+    key: string,
+    target: string | null | undefined,
+    tab: SurfacePageTab | null
+  ) {
     if (this.retired || this.epoch !== epoch || epoch.selected.get(key) !== target) return false
     const current = epoch.tabs.get(key)
     if (!tab) {
@@ -144,8 +149,8 @@ export class SurfaceViews {
       epoch.tabs.delete(key)
       return true
     }
-    if (current?.target === target && isEqual(current.tab, tab)) return false
-    epoch.tabs.set(key, { target, tab })
+    if (current && current.target === target && isEqual(current.tab, tab)) return false
+    epoch.tabs.set(key, { target: target ?? null, tab })
     return true
   }
 
@@ -229,16 +234,21 @@ export class SurfaceViews {
     let tabChanged = false
     try {
       const result = gesture && (await this.invoke(scope, gesture))
-      if (result && result.kind !== 'page') return false
+      if (result && result.kind !== 'page' && result.kind !== 'summary') return false
       if (
         this.epoch !== epoch ||
         epoch.pending.get(key) !== request ||
         (gesture && this.current(scope)?.owner.instance !== gesture.instance)
       )
         return false
-      const next = result?.token ?? null
-      epoch.selected.set(key, next)
-      tabChanged = this.syncTab(epoch, key, next, result?.tab ?? null)
+      if (result?.kind === 'summary') {
+        epoch.selected.delete(key)
+        tabChanged = this.syncTab(epoch, key, undefined, null)
+      } else {
+        const next = result?.token ?? null
+        epoch.selected.set(key, next)
+        tabChanged = this.syncTab(epoch, key, next, result?.tab ?? null)
+      }
     } catch (error) {
       if (this.epoch !== epoch || epoch.pending.get(key) !== request) return false
       throw error

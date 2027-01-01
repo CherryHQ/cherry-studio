@@ -261,6 +261,9 @@ export function CherryPluginUiHostProvider({
     void registry.sync(summary, false, loadSurfaces)
   })
 
+  // Listens here because settings can be closed while the account changes.
+  useIpcOn('plugin.surface.reset', ({ pluginId }) => registry.changeAccount(pluginId))
+
   useIpcOn('plugin.storage_cleared', (event) => {
     // Main broadcast already reaches every window; clear local caches without rebroadcast loops.
     clearPluginUiCaches(event.pluginId, event.scope, registry, event.cacheEpoch, {

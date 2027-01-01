@@ -494,6 +494,173 @@ describe('ACP connection speed & capability cache optimizations', () => {
     expect(shutdowns).toContain('a3')
   })
 
+  it('tracks aborted warm-process claim shutdown in closingEntries so closeByWorkspace fails closed and supports retry', async () => {
+    const releaseUsage = vi.fn()
+    const markUsageUnconfirmed = vi.fn()
+    vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
+      if (name === 'AgentWorkspaceStorageService') return { releaseUsage, markUsageUnconfirmed }
+      if (name === 'CacheService') return { getPersist: getSpy, setPersist: setSpy }
+      return undefined
+    }) as typeof application.getExisting)
+
+    const pool = new AcpWarmProcessPool({ idleTtlMs: 60_000, maxGlobalEntries: 2 })
+    const scope: WarmAcpProcessScope = {
+      agentId: 'a-abort-drain',
+      presetId: 'cline',
+      cwd: '/workspaces/sys-abort',
+      executable: '/bin/cline',
+      args: ['--acp'],
+      env: {},
+      launchBypass: false
+    }
+
+    let resolveStart!: (resource: WarmAcpProcessResource) => void
+    const startPromise = new Promise<WarmAcpProcessResource>((resolve) => {
+      resolveStart = resolve
+    })
+    let rejectFirstShutdown!: (error: Error) => void
+    let shutdownCalls = 0
+    const clientController = new AbortController()
+    const shutdown = vi.fn(() => {
+      shutdownCalls += 1
+      if (shutdownCalls === 1) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectFirstShutdown = reject
+        })
+      }
+      clientController.abort()
+      return Promise.resolve()
+    })
+
+    void pool.prewarm(scope, () => startPromise, { sessionId: 'session-abort', usageId: 'usage-abort-1' })
+
+    const claimAbort = new AbortController()
+    const claimPromise = pool.claim(scope, claimAbort.signal)
+    claimAbort.abort(new Error('turn cancelled'))
+    await expect(claimPromise).rejects.toThrow('turn cancelled')
+
+    // Complete startup after claim aborted -> shutdown starts in background and stays pending.
+    resolveStart({
+      process: { stderr: '' } as WarmAcpProcessResource['process'],
+      router: { callbacks: {}, register: () => () => {} },
+      decisionRouter: createHarnessDecisionRouter(),
+      client: {
+        signal: clientController.signal,
+        close: () => clientController.abort(),
+        initialize: vi.fn(),
+        shutdown
+      },
+      sessionId: 'session-abort',
+      usageId: 'usage-abort-1'
+    })
+    await vi.waitFor(() => expect(shutdown).toHaveBeenCalledTimes(1))
+
+    // Archive drain must wait for the in-flight shutdown and fail closed when it rejects.
+    let drainSettled = false
+    const drainPromise = pool.closeByWorkspace(scope.cwd, 'session-abort').finally(() => {
+      drainSettled = true
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(drainSettled).toBe(false)
+
+    rejectFirstShutdown(new Error('shutdown busy'))
+    await expect(drainPromise).rejects.toThrow('shutdown busy')
+    expect(markUsageUnconfirmed).toHaveBeenCalledWith('usage-abort-1')
+    expect(releaseUsage).not.toHaveBeenCalled()
+
+    // Retrying cleanup completes shutdown and releases usage exactly once.
+    await expect(pool.retryWorkspaceCleanup('usage-abort-1')).resolves.toBe(true)
+    expect(releaseUsage).toHaveBeenCalledTimes(1)
+    expect(releaseUsage).toHaveBeenCalledWith('usage-abort-1')
+  })
+
+  it('drains aborted ready-entry claim shutdown during closeAll and releases failed prewarm usage only once', async () => {
+    const releaseUsage = vi.fn()
+    const markUsageUnconfirmed = vi.fn()
+    vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
+      if (name === 'AgentWorkspaceStorageService') return { releaseUsage, markUsageUnconfirmed }
+      if (name === 'CacheService') return { getPersist: getSpy, setPersist: setSpy }
+      return undefined
+    }) as typeof application.getExisting)
+
+    const pool = new AcpWarmProcessPool({ idleTtlMs: 60_000, maxGlobalEntries: 2 })
+    const scopeReady: WarmAcpProcessScope = {
+      agentId: 'a-ready-abort',
+      presetId: 'cline',
+      cwd: '/workspaces/sys-ready',
+      executable: '/bin/cline',
+      args: ['--acp'],
+      env: {},
+      launchBypass: false
+    }
+    let resolveShutdown!: () => void
+    const clientController = new AbortController()
+    const shutdown = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveShutdown = () => {
+            clientController.abort()
+            resolve()
+          }
+        })
+    )
+    await pool.prewarm(
+      scopeReady,
+      async () => ({
+        process: { stderr: '' } as WarmAcpProcessResource['process'],
+        router: { callbacks: {}, register: () => () => {} },
+        decisionRouter: createHarnessDecisionRouter(),
+        client: {
+          signal: clientController.signal,
+          close: () => clientController.abort(),
+          initialize: vi.fn(),
+          shutdown
+        },
+        sessionId: 'session-ready',
+        usageId: 'usage-ready'
+      }),
+      { sessionId: 'session-ready', usageId: 'usage-ready' }
+    )
+
+    const preAborted = new AbortController()
+    preAborted.abort(new Error('already aborted'))
+    await expect(pool.claim(scopeReady, preAborted.signal)).rejects.toThrow('already aborted')
+    await vi.waitFor(() => expect(shutdown).toHaveBeenCalledTimes(1))
+
+    let closeAllSettled = false
+    const closeAllPromise = pool.closeAll().then(() => {
+      closeAllSettled = true
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(closeAllSettled).toBe(false)
+
+    resolveShutdown()
+    await closeAllPromise
+    expect(closeAllSettled).toBe(true)
+    expect(releaseUsage).toHaveBeenCalledTimes(1)
+    expect(releaseUsage).toHaveBeenCalledWith('usage-ready')
+
+    // Non-abort prewarm failure during claim must release warm usage at most once.
+    releaseUsage.mockClear()
+    const scopeFail: WarmAcpProcessScope = { ...scopeReady, agentId: 'a-fail', cwd: '/workspaces/sys-fail' }
+    let rejectStart!: (error: Error) => void
+    void pool.prewarm(
+      scopeFail,
+      () =>
+        new Promise<WarmAcpProcessResource>((_resolve, reject) => {
+          rejectStart = reject
+        }),
+      { sessionId: 'session-fail', usageId: 'usage-fail' }
+    )
+    const claimFailed = pool.claim(scopeFail)
+    rejectStart(new Error('spawn failed'))
+    await expect(claimFailed).resolves.toBeUndefined()
+    expect(releaseUsage).toHaveBeenCalledTimes(1)
+    expect(releaseUsage).toHaveBeenCalledWith('usage-fail')
+  })
+
   it('strips transient data-runtime-status parts before persistence and treats them as incomplete', () => {
     const runtimePart: CherryMessagePart = {
       type: 'data-runtime-status',

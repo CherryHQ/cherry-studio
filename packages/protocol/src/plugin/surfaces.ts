@@ -194,6 +194,8 @@ export interface SurfaceBadgeData<TContent = unknown> {
   readonly content?: TContent
   /** A page action for the whole badge; may share a page actionRef with another slot. */
   readonly actionRef?: string
+  /** Open the panel's summary view instead of a specific page action. Mutually exclusive with actionRef. */
+  readonly opensSummary?: boolean
   readonly tone: SurfaceBadgeTone
 }
 
