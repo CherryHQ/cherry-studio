@@ -122,6 +122,9 @@ export function cacheResource<T extends DisposableResource>(key: string, load: (
   return promise
 }
 
+/** Leaves a resource that is not wanted any more to the garbage collector. */
+export const forgetResource = (key: string): boolean => cachedResources.delete(key)
+
 export async function disposeCachedResources(logger: UtilityProcessLogger): Promise<void> {
   const resources = [...cachedResources.values()]
   cachedResources.clear()

@@ -3,7 +3,7 @@ import { wordsFromTokens } from '@main/ai/localModel/capabilities/asr/recognized
 import type { UtilityProcessStreamHandlers } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
 import type { AsrInferenceContract } from '../inferenceProcess'
-import { cacheResource, getSherpa } from './inferenceRuntime'
+import { cacheResource, forgetResource, getSherpa } from './inferenceRuntime'
 
 const SAMPLE_RATE = 16_000
 const VAD_WINDOW_SIZE = 512
@@ -52,9 +52,16 @@ function loadEngine(paths: StreamingAsrModelPaths): Promise<Engine> {
   })
 }
 
-/** One detector for each threshold, because it cannot be changed later. */
+let detectorKey: string | undefined
+
+/** Keeps one detector. Its threshold cannot be changed later, so another one replaces it. */
 function loadDetector(model: string, threshold: number): Promise<any> {
-  return cacheResource(`streaming-asr-detector|${threshold}|${model}`, async () => {
+  // The native library takes other values without an error and then hears nothing.
+  if (!(threshold >= 0.01 && threshold < 1)) throw new RangeError('The threshold has to be from 0.01 to below 1')
+  const key = `streaming-asr-detector|${threshold}|${model}`
+  if (detectorKey && detectorKey !== key) forgetResource(detectorKey)
+  detectorKey = key
+  return cacheResource(key, async () => {
     try {
       const { Vad } = getSherpa()
       return new Vad(
