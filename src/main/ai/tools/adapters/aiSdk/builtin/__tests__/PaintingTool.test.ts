@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 
 import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
-import type { Tool } from 'ai'
+import { APICallError, RetryError, type Tool } from 'ai'
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -47,6 +47,8 @@ import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
 
 import {
   generateImageFromPrompt,
+  PAINTING_ERROR_NOTE,
+  PAINTING_NON_RETRYABLE_ERROR_NOTE,
   PAINTING_UNUSABLE_RESPONSE_NOTE,
   PAINTING_MODEL_NOT_CONFIGURED_NOTE
 } from '../../../../painting'
@@ -368,6 +370,57 @@ describe('generate_image', () => {
     const result = await callExecute({ prompt: 'a cat' })
 
     expect(result).toEqual({ error: expect.any(String) })
+  })
+
+  it('tells the model not to retry a non-retryable provider rejection', async () => {
+    getPreference.mockReturnValue('openai::dall-e-3')
+    const rejection = new APICallError({
+      message: 'Unprocessable Entity',
+      url: 'https://provider.example/v1/images/edits',
+      requestBodyValues: {},
+      statusCode: 422,
+      isRetryable: false
+    })
+    generateImage.mockRejectedValue(rejection)
+
+    const result = await callExecute({ prompt: 'a cat' })
+
+    expect(result).toEqual({ error: PAINTING_NON_RETRYABLE_ERROR_NOTE })
+  })
+
+  it('unwraps a retry wrapper to detect a non-retryable provider rejection', async () => {
+    getPreference.mockReturnValue('openai::dall-e-3')
+    const rejection = new APICallError({
+      message: 'Unprocessable Entity',
+      url: 'https://provider.example/v1/images/edits',
+      requestBodyValues: {},
+      statusCode: 422,
+      isRetryable: false
+    })
+    generateImage.mockRejectedValue(
+      new RetryError({ message: 'Failed after 0 retries', reason: 'errorNotRetryable', errors: [rejection] })
+    )
+
+    const result = await callExecute({ prompt: 'a cat' })
+
+    expect(result).toEqual({ error: PAINTING_NON_RETRYABLE_ERROR_NOTE })
+  })
+
+  it('keeps retry advice for a retryable provider error', async () => {
+    getPreference.mockReturnValue('openai::dall-e-3')
+    generateImage.mockRejectedValue(
+      new APICallError({
+        message: 'Service Unavailable',
+        url: 'https://provider.example/v1/images/edits',
+        requestBodyValues: {},
+        statusCode: 503,
+        isRetryable: true
+      })
+    )
+
+    const result = await callExecute({ prompt: 'a cat' })
+
+    expect(result).toEqual({ error: PAINTING_ERROR_NOTE })
   })
 
   it('tells the model not to retry when the provider returned no usable image', async () => {
