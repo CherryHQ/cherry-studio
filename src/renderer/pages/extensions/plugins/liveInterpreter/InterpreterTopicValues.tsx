@@ -4,6 +4,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import { CONTENT_LABELS, PRESET_LABELS } from '@renderer/components/interpretation/captionLabels'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { engineName } from '@renderer/components/interpretation/engineName'
+import { receiverNames } from '@renderer/components/interpretation/receivers'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { isMac } from '@renderer/utils/platform'
 import type { PluginTopicValuesProps } from '@renderer/utils/pluginUi'
@@ -36,7 +37,7 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const installing = problem === 'model_installing'
   const place = (info: InterpretationEngineInfo) => {
     if (info.demo) return engineName(info, t)
-    return info.kind === 'cloud' ? info.service : t('interpretation.settings.on_this_computer')
+    return info.kind === 'cloud' ? receiverNames(info).join(' + ') : t('interpretation.settings.on_this_computer')
   }
 
   return children({

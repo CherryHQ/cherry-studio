@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, InfoTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { engineName } from '@renderer/components/interpretation/engineName'
+import { receiverNames, receiversText } from '@renderer/components/interpretation/receivers'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { ShortcutKeycaps } from '@renderer/components/ShortcutKeycaps'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -132,7 +133,7 @@ export function EngineSummary({ id, engine }: { readonly id?: string; readonly e
       <span id={id} className="min-w-0">
         <span className="block truncate text-sm leading-6 font-medium">{engineName(engine, t)}</span>
         <span className="block truncate text-xs leading-4 text-muted-foreground">
-          {engine.kind === 'cloud' ? engine.service : t('interpretation.settings.on_this_computer')}
+          {engine.kind === 'cloud' ? receiverNames(engine).join(' + ') : t('interpretation.settings.on_this_computer')}
         </span>
       </span>
     </>
@@ -154,7 +155,7 @@ function StartBar({ setup, session }: PanelProps) {
             {engine.demo
               ? t('interpretation.settings.demo_notice')
               : engine.kind === 'cloud'
-                ? t('interpretation.caption.audio.cloud', { service: engine.service })
+                ? receiversText(engine, t)
                 : t('interpretation.caption.audio.local')}
           </p>
         )

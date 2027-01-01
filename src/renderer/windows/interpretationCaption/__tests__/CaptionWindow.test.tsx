@@ -865,6 +865,55 @@ describe('CaptionWindow', () => {
         expect(screen.queryByText(NOT_SENT)).not.toBeInTheDocument()
       })
 
+      describe('that leaves the translation to another model', () => {
+        const TRANSLATOR = { model: 'Writer', provider: 'Example Text', providerId: 'text', local: false }
+        const withTranslator = (rest: object = {}) => ({ ...CLOUD, translator: { ...TRANSLATOR, ...rest } })
+        const names = () => screen.getAllByText(/^(\+ )?Example/, visible).map((name) => name.textContent)
+
+        it.each([
+          ['another service', {}, `${SENT}, text to Example Text`, ['Example Cloud', '+ Example Text']],
+          [
+            'the same service',
+            { providerId: 'example' },
+            'Audio and text are sent to Example Cloud',
+            ['Example Cloud']
+          ],
+          ['this computer', { local: true }, `${SENT}, text stays on this computer`, ['Example Cloud']]
+        ])('names who receives the audio and the text: %s', async (_case, rest, sentence, receivers) => {
+          await openWithTimers(snapshot('running', { state: { engine: withTranslator(rest) } }))
+          expect(screen.getByText(sentence, read)).toBeInTheDocument()
+
+          await act(() => vi.advanceTimersByTimeAsync(600_000))
+          expect(toolbar()).not.toBeInTheDocument()
+          expect(screen.getByText(sentence, read)).toBeInTheDocument()
+          expect(names()).toEqual(receivers)
+        })
+
+        it('says only that no audio is sent while paused', async () => {
+          await open(snapshot('paused', { state: { reason: 'user', engine: withTranslator() } }))
+          expect(screen.getByText(NOT_SENT, read)).toBeInTheDocument()
+          expect(screen.queryByText(/Example/)).not.toBeInTheDocument()
+        })
+
+        it.each([
+          ['translation_refused', 'Open provider settings', '/settings/provider?id=text'],
+          ['key_invalid', 'Open provider settings', '/settings/provider?id=example'],
+          ['translation_model_required', 'Choose translation model', '/settings/model?focus=translate']
+        ])('leads to what can put %s right', async (reason, action, path) => {
+          await open(snapshot('failed', { state: { reason, engine: withTranslator() } }))
+          await userEvent.click(screen.getByRole('button', { name: action }))
+          expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([{ path }])
+        })
+
+        it('offers no settings when nothing could be translated for a while', async () => {
+          await open(snapshot('failed', { state: { reason: 'translation_unavailable', engine: withTranslator() } }))
+          expect(screen.getByRole('button', { name: 'Start again' })).toBeVisible()
+          expect(
+            screen.queryByRole('button', { name: /^(Open provider settings|Choose translation model)$/ })
+          ).not.toBeInTheDocument()
+        })
+      })
+
       it('calls a demo a demo, because it hears no audio', async () => {
         await open(snapshot('running', { state: { engine: { ...CLOUD, demo: 'conversation' } } }))
         expect(screen.getByText('Demo engine in the cloud', read)).toBeInTheDocument()

@@ -17,6 +17,7 @@ export type SetupProblem =
       | 'model_installing'
       | 'key_required'
       | 'provider_unsupported'
+      | 'translation_model_required'
       | 'unsupported'
       | 'language_unsupported'
     >
@@ -26,6 +27,7 @@ const NOT_READY = {
   installing: 'model_installing',
   'needs-key': 'key_required',
   'unsupported-provider': 'provider_unsupported',
+  'needs-translation-model': 'translation_model_required',
   unsupported: 'unsupported'
 } as const satisfies Record<Exclude<InterpretationEngineInfo['status'], 'ready'>, SetupProblem>
 
@@ -50,13 +52,16 @@ const isService = (engine: InterpretationEngineInfo): engine is CloudEngine & { 
   engine.kind === 'cloud' && engine.providerId !== undefined
 
 /**
- * The engines to choose from. A service that runs in two regions has two engines that look alike, so each appears
- * only once it has a key. If none has one, `services` are the ones to set up.
+ * The engines to choose from. A service that runs in two regions has engines that look alike, so each appears only
+ * once it has a key. If none has one, `services` are the ones to set up, each once however many engines it has.
  */
 export function engineOffer(engines: readonly InterpretationEngineInfo[], chosenId: string | undefined) {
   const lacksKey = (engine: InterpretationEngineInfo) => isService(engine) && engine.status === 'needs-key'
   const offered = engines.filter((engine) => engine.id === chosenId || !lacksKey(engine))
-  return { offered, services: offered.some(isService) ? [] : engines.filter(isService) }
+  const services = new Map(
+    offered.some(isService) ? [] : engines.filter(isService).map(({ providerId, service }) => [providerId, service])
+  )
+  return { offered, services: [...services].map(([providerId, service]) => ({ providerId, service })) }
 }
 
 /** Every language it hears or translates into. */

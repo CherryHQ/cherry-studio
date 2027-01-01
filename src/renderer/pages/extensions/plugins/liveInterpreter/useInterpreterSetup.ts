@@ -32,8 +32,10 @@ function useEngines() {
   )
   // Cloud engines use the address and key of a provider.
   const { providers } = useProviders()
+  // Some of them have the text translated by the model that translates everywhere in Cherry.
+  const [translator] = usePreference('feature.translate.model_id')
   const { data: engines } = useSWR(
-    [ENGINES, recognition, translation, installed, providers],
+    [ENGINES, recognition, translation, installed, providers, translator],
     () => ipcApi.request(ENGINES),
     { keepPreviousData: true }
   )
