@@ -100,6 +100,28 @@ export const surfaces: SurfaceDeclaration = {
         defaultValue: DEFAULT_VCS_SETTINGS.gitCommitPrompt
       },
       {
+        key: VCS_SETTING_KEYS.gitAutoIndexMaintenance,
+        type: 'select',
+        sectionKey: 'settings.section.git',
+        labelKey: 'settings.git.auto_index_maintenance.label',
+        descriptionKey: 'settings.git.auto_index_maintenance.description',
+        defaultValue: DEFAULT_VCS_SETTINGS.gitAutoIndexMaintenance,
+        options: [
+          {
+            value: 'derived-indexes',
+            labelKey: 'settings.git.auto_index_maintenance.derived_indexes'
+          },
+          {
+            value: 'incremental-repack',
+            labelKey: 'settings.git.auto_index_maintenance.incremental_repack'
+          },
+          {
+            value: 'off',
+            labelKey: 'settings.git.auto_index_maintenance.off'
+          }
+        ]
+      },
+      {
         key: 'git.executablePath',
         type: 'string',
         sectionKey: 'settings.section.git',

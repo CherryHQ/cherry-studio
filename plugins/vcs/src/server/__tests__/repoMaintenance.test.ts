@@ -5,10 +5,21 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import type { PluginStorageHandle, ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
+
 import { createGit, type Git, GitCommandError } from '../git'
 import { RepoEngineRegistry } from '../repoEngine'
 import { configureManagedWorktreeIndex, probeRepoHealth, RepoHealthAndMaintenance } from '../repoMaintenance'
+import { readVcsSettings, VCS_SETTING_KEYS } from '../settings'
+import { surfaces } from '../surfaces'
 import { createWorktreeProvisioner } from '../worktreeProvisioner'
+
+const noopLogger: ServerPluginLogger = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {}
+}
 
 const env: Record<string, string> = {
   ...Object.fromEntries(
@@ -61,6 +72,8 @@ describe('RepoHealthAndMaintenance and managed worktree index acceleration (AC5 
     tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'vcs-maint-')))
     repo = path.join(tmp, 'repo')
     sh(tmp, 'init', '-b', 'main', repo)
+    sh(repo, 'config', 'maintenance.auto', 'false')
+    sh(repo, 'config', 'gc.auto', '0')
     await writeFile(path.join(repo, 'a.txt'), 'v1\n')
     sh(repo, 'add', '.')
     sh(repo, 'commit', '-m', 'init')
@@ -233,7 +246,8 @@ describe('RepoHealthAndMaintenance and managed worktree index acceleration (AC5 
     const worktreesRoot = path.join(tmp, 'managed-worktrees')
     const provisioner = createWorktreeProvisioner({
       git: baseGit,
-      worktreesRoot
+      worktreesRoot,
+      logger: noopLogger
     })
 
     const mainIndexVersionBefore = sh(repo, 'update-index', '--show-index-version')
@@ -244,13 +258,126 @@ describe('RepoHealthAndMaintenance and managed worktree index acceleration (AC5 
         options: { branch: 'feat/indexed-wt', baseRef: 'main' },
         onProgress: () => {}
       },
-      { signal: new AbortController().signal }
+      { signal: new AbortController().signal, pluginId: 'cherry.git', generation: 1 }
     )
 
     expect(sh(created.path, 'update-index', '--show-index-version')).toBe('4')
     // Main checkout index version is untouched and fsmonitor is never enabled.
     expect(sh(repo, 'update-index', '--show-index-version')).toBe(mainIndexVersionBefore)
     expect(() => sh(created.path, 'config', '--get', 'core.fsmonitor')).toThrow()
+  })
+
+  it('retries pending maintenance on the next idle opportunity under production hourly probe throttle', async () => {
+    await createDistinctPacks(4)
+    const inst = instrumentGit(baseGit)
+    const engines = new RepoEngineRegistry(inst.git)
+    let fakeNow = Date.now() + 10_000
+    const maint = new RepoHealthAndMaintenance(inst.git, engines, {
+      thresholds: { midxPackThreshold: 3, repackPackThreshold: 100 },
+      minProbeIntervalMs: 60 * 60 * 1000,
+      now: () => fakeNow
+    })
+
+    try {
+      const resolved = (await engines.resolve(repo))!
+      const endTurn = resolved.engine.scheduler.markTurnActive()
+      const busy = await maint.runIfNeeded(resolved.repo, resolved.engine)
+      expect(busy).toMatchObject({ ran: false, reason: 'busy' })
+      expect(inst.calls).toHaveLength(0)
+      endTurn()
+
+      // Immediately after the turn ends (still within the 1-hour probe window), pending maintenance executes.
+      fakeNow += 5_000
+      const completed = await maint.runIfNeeded(resolved.repo, resolved.engine)
+      expect(completed.ran).toBe(true)
+      if (completed.ran) {
+        expect(completed.tasks).toEqual(['commit-graph', 'multi-pack-index'])
+      }
+
+      // Subsequent call within the same 1-hour window is now throttled.
+      const throttled = await maint.runIfNeeded(resolved.repo, resolved.engine)
+      expect(throttled).toEqual({ ran: false, reason: 'throttled' })
+    } finally {
+      maint.dispose()
+      engines.dispose()
+    }
+  })
+
+  it('skips unsupported Level 2 repack on legacy Git while still executing Level 1 derived indexes', async () => {
+    await createDistinctPacks(4)
+    const legacyGit: Git = {
+      ...baseGit,
+      getEnvironmentStatus: async () => ({
+        ...(await baseGit.getEnvironmentStatus()),
+        version: '2.28.0'
+      })
+    }
+    const inst = instrumentGit(legacyGit)
+    const engines = new RepoEngineRegistry(inst.git)
+    const maint = new RepoHealthAndMaintenance(inst.git, engines, {
+      thresholds: { midxPackThreshold: 2, repackPackThreshold: 3 },
+      minProbeIntervalMs: 0
+    })
+
+    try {
+      const resolved = (await engines.resolve(repo))!
+      const result = await maint.runIfNeeded(resolved.repo, resolved.engine, {
+        modeOverride: 'incremental-repack'
+      })
+      expect(result.ran).toBe(true)
+      if (result.ran) {
+        expect(result.tasks).toEqual(['commit-graph', 'multi-pack-index'])
+        expect(result.skippedTasks).toEqual(['incremental-repack:unsupported'])
+      }
+      expect(inst.calls.some((args) => args.includes('repack'))).toBe(false)
+    } finally {
+      maint.dispose()
+      engines.dispose()
+    }
+  })
+
+  it('exposes git.autoIndexMaintenance in plugin settings schema and honors persisted selection', async () => {
+    const field = surfaces.settings?.schema.find((entry) => entry.key === VCS_SETTING_KEYS.gitAutoIndexMaintenance)
+    expect(field).toBeDefined()
+    expect(field?.type).toBe('select')
+    expect(field?.defaultValue).toBe('derived-indexes')
+    if (field?.type === 'select') {
+      expect(field.options?.map((opt) => opt.value)).toEqual(['derived-indexes', 'incremental-repack', 'off'])
+    }
+
+    const store = new Map<string, unknown>()
+    const kv = {
+      get: async <T>(key: string) =>
+        store.has(key) ? { value: store.get(key) as T, updatedAt: Date.now() } : undefined,
+      set: async <T>(key: string, value: T) => {
+        store.set(key, value)
+      },
+      delete: async (key: string) => {
+        store.delete(key)
+      },
+      list: async (prefix?: string) =>
+        [...store.entries()]
+          .filter(([key]) => !prefix || key.startsWith(prefix))
+          .map(([key, value]) => ({ key, record: { value, updatedAt: Date.now() } }))
+    }
+    const storage = { kv } as unknown as PluginStorageHandle
+
+    expect((await readVcsSettings(storage)).gitAutoIndexMaintenance).toBe('derived-indexes')
+    await kv.set(`settings.${VCS_SETTING_KEYS.gitAutoIndexMaintenance}`, 'off')
+    expect((await readVcsSettings(storage)).gitAutoIndexMaintenance).toBe('off')
+
+    const engines = new RepoEngineRegistry(baseGit)
+    const maint = new RepoHealthAndMaintenance(baseGit, engines, {
+      getMode: async () => (await readVcsSettings(storage)).gitAutoIndexMaintenance,
+      minProbeIntervalMs: 0
+    })
+    try {
+      const resolved = (await engines.resolve(repo))!
+      expect(await maint.runIfNeeded(resolved.repo, resolved.engine)).toEqual({ ran: false, reason: 'disabled' })
+    } finally {
+      maint.dispose()
+      engines.dispose()
+    }
   })
 
   it('writes worktree-local config keys when extensions.worktreeConfig is already enabled (AC10)', async () => {

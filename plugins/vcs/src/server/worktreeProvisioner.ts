@@ -19,6 +19,7 @@ import type { WorktreeProjectDefaultBase, WorktreeProjectSettings } from './proj
 import { readRemoteFetchRefspecs, resolveTrackingRefForFetchSource } from './refs'
 import { currentHeadRef, readRepo } from './repo'
 import type { RepoEngineRegistry } from './repoEngine'
+import { configureManagedWorktreeIndex } from './repoMaintenance'
 import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
 
 // Reconstruct known Git diagnostics. Remote messages, paths, ref names and commit subjects can contain secrets.
@@ -759,6 +760,7 @@ export function createWorktreeProvisioner(deps: {
                 }
               }
               await reportSubmodules(git, worktreePath, signal, onProgress)
+              await configureManagedWorktreeIndex(git, worktreePath, signal)
             } catch (error) {
               // Fork cleanup belongs to the host, which can prove ownership even after a restart.
               if (source) throw error

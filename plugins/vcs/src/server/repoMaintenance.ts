@@ -42,8 +42,14 @@ export type MaintenanceOutcome =
       readonly ran: false
       readonly reason: 'disabled' | 'cooldown' | 'throttled' | 'in-flight' | 'busy' | 'healthy'
       readonly report?: RepoHealthReport
+      readonly skippedTasks?: readonly string[]
     }
-  | { readonly ran: true; readonly tasks: readonly string[]; readonly report: RepoHealthReport }
+  | {
+      readonly ran: true
+      readonly tasks: readonly string[]
+      readonly report: RepoHealthReport
+      readonly skippedTasks?: readonly string[]
+    }
   | { readonly ran: false; readonly reason: 'failed'; readonly error: string; readonly report: RepoHealthReport }
 
 /**
@@ -117,6 +123,8 @@ interface RepoMaintenanceState {
   lastProbeAt: number
   cooldownUntil: number
   inFlight: boolean
+  /** Pending degraded report deferred while the repository was busy; retried at next idle window without re-probing. */
+  pendingReport: RepoHealthReport | null
 }
 
 export interface RepoHealthAndMaintenanceOptions {
@@ -190,38 +198,59 @@ export class RepoHealthAndMaintenance {
     const key = engine.commonDir
     let state = this.states.get(key)
     if (!state) {
-      state = { lastProbeAt: 0, cooldownUntil: 0, inFlight: false }
+      state = { lastProbeAt: 0, cooldownUntil: 0, inFlight: false, pendingReport: null }
       this.states.set(key, state)
     }
 
     const currentTime = this.now()
     if (state.inFlight) return { ran: false, reason: 'in-flight' }
     if (!opts?.force && currentTime < state.cooldownUntil) return { ran: false, reason: 'cooldown' }
-    if (!opts?.force && state.lastProbeAt > 0 && currentTime - state.lastProbeAt < this.minProbeIntervalMs) {
+
+    const withinProbeWindow =
+      !opts?.force && state.lastProbeAt > 0 && currentTime - state.lastProbeAt < this.minProbeIntervalMs
+    if (withinProbeWindow && !state.pendingReport) {
       return { ran: false, reason: 'throttled' }
     }
 
-    const report = await probeRepoHealth(engine.commonDir, this.opts.thresholds, currentTime)
-    state.lastProbeAt = currentTime
+    const report =
+      withinProbeWindow && state.pendingReport
+        ? state.pendingReport
+        : await probeRepoHealth(engine.commonDir, this.opts.thresholds, currentTime)
+    if (!withinProbeWindow) {
+      state.lastProbeAt = currentTime
+    }
 
-    const shouldRunRepack = mode === 'incremental-repack' && report.needsIncrementalRepack
-    const shouldRunMidx = !shouldRunRepack && report.needsMidx
+    const signal = opts?.signal ? AbortSignal.any([this.controller.signal, opts.signal]) : this.controller.signal
+    const capabilities = await this.engines.getGitCapabilities(signal)
+    const canRunLevel2Repack = capabilities.supportsMaintenance || capabilities.supportsRepackGeometricMidx
+    const wantsRepack = mode === 'incremental-repack' && report.needsIncrementalRepack
+    const shouldRunRepack = wantsRepack && canRunLevel2Repack
+    const skippedTasks: string[] = []
+    if (wantsRepack && !canRunLevel2Repack) {
+      skippedTasks.push('incremental-repack:unsupported')
+    }
+    const shouldRunMidx = !shouldRunRepack && report.needsMidx && capabilities.supportsMidx
     const shouldRunCommitGraph = report.needsCommitGraph
 
     if (!shouldRunRepack && !shouldRunMidx && !shouldRunCommitGraph) {
-      return { ran: false, reason: 'healthy', report }
+      state.pendingReport = null
+      return {
+        ran: false,
+        reason: 'healthy',
+        report,
+        ...(skippedTasks.length > 0 ? { skippedTasks } : {})
+      }
     }
 
     if (!engine.scheduler.isIdle) {
+      state.pendingReport = report
       return { ran: false, reason: 'busy', report }
     }
 
     state.inFlight = true
-    const signal = opts?.signal ? AbortSignal.any([this.controller.signal, opts.signal]) : this.controller.signal
     const executedTasks: string[] = []
 
     try {
-      const capabilities = await this.engines.getGitCapabilities(signal)
       const outcome = await engine.scheduler.runWrite(async (runSignal) => {
         // Re-check active turn count inside the serialized write boundary before touching object indexes.
         if (engine.scheduler.activeTurnCount > 0) {
@@ -240,13 +269,13 @@ export class RepoHealthAndMaintenance {
             await this.git.run(['-c', 'gc.auto=0', 'maintenance', 'run', '--task=incremental-repack'], runOpts)
             await this.git.run(['-c', 'gc.auto=0', 'maintenance', 'run', '--task=pack-refs'], runOpts)
             executedTasks.push('incremental-repack', 'pack-refs')
-          } else {
-            // Non-destructive geometric repack without pruning unreferenced objects.
+          } else if (capabilities.supportsRepackGeometricMidx) {
+            // Non-destructive geometric repack without pruning unreferenced objects (Git >= 2.34).
             await this.git.run(['-c', 'gc.auto=0', 'repack', '--geometric=2', '--write-midx'], runOpts)
             await this.git.run(['-c', 'gc.auto=0', 'pack-refs', '--all'], runOpts)
             executedTasks.push('repack-geometric', 'pack-refs')
           }
-        } else if (shouldRunMidx && capabilities.supportsMidx) {
+        } else if (shouldRunMidx) {
           await this.git.run(['-c', 'gc.auto=0', 'multi-pack-index', 'write'], runOpts)
           executedTasks.push('multi-pack-index')
         }
@@ -255,12 +284,25 @@ export class RepoHealthAndMaintenance {
       }, signal)
 
       if (outcome === 'busy') {
+        state.pendingReport = report
         return { ran: false, reason: 'busy', report }
       }
+      state.pendingReport = null
       return executedTasks.length > 0
-        ? { ran: true, tasks: executedTasks, report }
-        : { ran: false, reason: 'healthy', report }
+        ? {
+            ran: true,
+            tasks: executedTasks,
+            report,
+            ...(skippedTasks.length > 0 ? { skippedTasks } : {})
+          }
+        : {
+            ran: false,
+            reason: 'healthy',
+            report,
+            ...(skippedTasks.length > 0 ? { skippedTasks } : {})
+          }
     } catch (error) {
+      state.pendingReport = null
       state.cooldownUntil = this.now() + this.cooldownMs
       const message = error instanceof GitCommandError ? error.stderr || error.message : String(error)
       this.opts.logger?.debug('Deferred repository index maintenance after failure', {
