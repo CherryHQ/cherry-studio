@@ -88,8 +88,9 @@ interface SessionItemProps {
   agent?: Parameters<typeof renderAgentEntityIcon>[1]
   agentIconType?: AssistantIconType
   channelType?: string
-  isSelected: boolean
-  isSelectionMode: boolean
+  /** Selection affordances are opt-in: a row rendered outside a selecting list has neither. */
+  isSelected?: boolean
+  isSelectionMode?: boolean
   customGroupTargets?: readonly SessionCustomGroupTarget[]
   defaultModelId?: string | null
   onCreateCustomGroup?: (session: AgentSessionEntity) => void
@@ -105,7 +106,7 @@ interface SessionItemProps {
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onToggleDone?: (session: AgentSessionEntity, completed: boolean) => void | Promise<void>
   onTogglePin?: (id: string) => void | Promise<unknown>
-  onToggleSelection: (sessionId: string, selected: boolean) => void
+  onToggleSelection?: (sessionId: string, selected: boolean) => void
   onToggleSidebar?: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
   pinned?: boolean
@@ -132,8 +133,8 @@ const SessionItem = ({
   agent,
   agentIconType,
   channelType,
-  isSelected,
-  isSelectionMode,
+  isSelected = false,
+  isSelectionMode = false,
   customGroupTargets,
   defaultModelId,
   onCreateCustomGroup,
@@ -150,7 +151,7 @@ const SessionItem = ({
   panePosition,
   onToggleDone,
   onTogglePin,
-  onToggleSelection,
+  onToggleSelection = () => {},
   onToggleSidebar,
   pinned = false,
   reserveLeadingIconSlot = true,
