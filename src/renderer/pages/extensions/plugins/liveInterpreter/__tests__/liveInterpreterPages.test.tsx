@@ -1,5 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,17 +13,19 @@ import {
   stateOf,
   storedPreferences
 } from '@renderer/components/interpretation/__tests__/captionFixtures'
+import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { openAt } from '../../__tests__/pluginPages'
+import { openAt, openPages } from '../../__tests__/pluginPages'
 import { getBuiltinUiPlugins } from '../../builtinUiPlugins'
 import type { PlaceChange } from '../useCaptionPlace'
 
@@ -199,6 +201,7 @@ beforeEach(async () => {
     skills: [],
     mcpServers: []
   })
+  captionIpc.answer('plugin.list', () => [item()])
   captionIpc.answer('plugin.catalog', () => [item()])
   captionIpc.answer('plugin.get', item)
   captionIpc.answer('plugin.set_enabled', (input) => {
@@ -254,6 +257,34 @@ describe('while the plugin is off', () => {
     const { address } = openAt(CAPTIONS)
     expect(await screen.findByText('Live Interpretation is off')).toBeVisible()
     expect(address()).toBe(PAGE)
+  })
+})
+
+describe('the icon in Launchpad', () => {
+  const icon = () => uiPluginRegistry.getExtensions(appLaunchpadPageSlot).at(0)?.contribution
+
+  it('is there only while the plugin is on', async () => {
+    enabled = false
+    openAt(PAGE)
+    expect(await screen.findByText('Live Interpretation is off')).toBeVisible()
+    expect(icon()).toBeUndefined()
+    await userEvent.click(await button('Turn on'))
+    await waitFor(() => expect(icon()).toBeDefined())
+  })
+
+  it('is there after a start of the app, opens a session and shows whether one is active', async () => {
+    // The host of the window activates the plugins that were on.
+    openPages([PAGE], CherryPluginUiHostProvider)
+    await waitFor(() => expect(icon()).toBeDefined())
+    icon()!.run!()
+    expect(requestsTo('ai.interpretation.caption_window.open_session')).toHaveLength(1)
+
+    const { result: running } = renderHook(() => icon()!.useRunning!())
+    expect(running.current).toBe(false)
+    await session('paused', { reason: 'user' })
+    expect(running.current).toBe(true)
+    await session('stopped')
+    expect(running.current).toBe(false)
   })
 })
 

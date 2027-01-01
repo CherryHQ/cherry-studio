@@ -31,7 +31,7 @@ The session service and the caption window of live interpretation exist, but not
 
 | Owner | Decides |
 | --- | --- |
-| Preference `feature.interpretation.enabled` | Whether the plugin is on. The plugin list, both services, the shortcuts and the tray menu read this one value. |
+| Preference `feature.interpretation.enabled` | Whether the plugin is on. The plugin list, both services, the shortcuts, the tray menu and the icon in Launchpad follow this one value. |
 | `InterpretationSessionService` | Whether a session may start, and the end of a session and of its text when the plugin is switched off |
 | `InterpretationCaptionWindowService` | The window, including closing it when the plugin is switched off |
 | Preferences | Chosen engine, language pair, caption look and caption width |
@@ -42,7 +42,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 
 ## Invariants
 
-1. While the plugin is off there is no session, no caption window, no shortcut and no entry in the tray menu, whichever window or shortcut asks.
+1. While the plugin is off there is no session, no caption window, no shortcut, no entry in the tray menu and no icon in Launchpad, whichever window or shortcut asks.
 2. Switching the plugin off ends a running session, closes its window and deletes the text of the last session. Switching it on starts nothing.
 3. The plugin is off until a person switches it on. That choice survives an update and a restart.
 4. Only code that ships with Cherry Studio can put a component on a settings page. A package, signed or not, still sends data.
@@ -57,7 +57,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 | Start while the plugin is off | The main process refuses with its own reason. |
 | Plugin is switched off while an engine starts | The engine's signal aborts, no caption appears and the window closes. |
 | Plugin is switched off during a session | The session ends at once and its text is deleted. The window closes instead of showing the end of the session. |
-| A shortcut or the tray menu cannot start a session | The plugin's page opens and shows the reason. |
+| A shortcut, the tray menu or the icon cannot start a session | The plugin's page opens and shows the reason. |
 | Chosen engine is missing or not ready | The choice stays. The first page and the topic name the engine and the reason, and Start is not available. |
 | No engine at all | The first page says that no engine is installed. |
 | A model is missing | The first page and the topic say so and offer the installation. Start becomes available by itself afterwards. |
@@ -91,6 +91,14 @@ The settings pages stay a consumer. The session does not know them, and every wa
 `cherry.live-interpreter` joins the built-in catalog without skills or MCP servers. Its switch is the preference `feature.interpretation.enabled`, the same mechanism that browser use and computer use have. It is off by default. While it is off, the plugin's page says so and offers to turn it on. The page shows no version, as the list of plugins does for every built-in plugin, because these update together with Cherry.
 
 `InterpretationSessionService.start` refuses with the new reason `plugin_disabled`. It checks again after each wait before the session begins. Both services follow the preference: the session service ends the session and the window service closes the window.
+
+### The icon in Launchpad
+
+Launchpad lists pages of plugins. An entry of a plugin that ships with Cherry may run an action instead. A package declares its entries as data, and that data has no field for an action.
+
+The icon of the interpreter starts a session with the saved engine and languages, and it can be pinned to the sidebar. While a session is active, a click brings the captions to the front. It neither ends nor resumes the session, so nobody ends a meeting by accident. In Launchpad, the icon then carries the same light as an open mini app.
+
+A page that starts a session when it opens was rejected, because restoring the tabs after a restart would open the microphone.
 
 ### Panels for built-in plugins
 
@@ -151,6 +159,7 @@ No table or column changes, and other built-in plugins keep their state. The int
 - AC14 — The tray menu starts, pauses, resumes and stops a session, offers only what is possible at that moment, and has no such entry while the plugin is off. (verification: unit)
 - AC15 — When the local models cannot run, the first page and the topic name the reason. They offer another model only where one can be used. (verification: renderer)
 - AC16 — Each local model shows its size, and its version in a tooltip, installed or not. (verification: renderer)
+- AC17 — The icon in Launchpad and its pin in the sidebar start a session or show the captions of the active one, and never end or resume it. A double click starts one session. The icon is gone while the plugin is off. (verification: unit and renderer)
 
 ## Risks
 

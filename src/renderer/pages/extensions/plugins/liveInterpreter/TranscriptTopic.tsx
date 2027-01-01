@@ -19,7 +19,7 @@ import { cn } from '@renderer/utils/style'
 import type { CaptionText } from '@shared/ai/interpretation'
 
 import { ClickableIconTooltip } from '../ClickableIconTooltip'
-import { isActive } from './useInterpreterSetup'
+import { isActive } from './interpreterSetup'
 
 const logger = loggerService.withContext('LiveInterpreterTranscript')
 

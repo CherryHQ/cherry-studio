@@ -28,6 +28,8 @@ const logger = loggerService.withContext('InterpretationCaptionWindowService')
 const INITIAL_HEIGHT = 160
 /** Phases in which the session listens or is about to. */
 const LISTENING_PHASES: readonly InterpretationPhase[] = ['starting', 'running', 'switching', 'reconnecting']
+/** Phases in which nothing is left to show but the text. */
+const ENDED_PHASES: readonly InterpretationPhase[] = ['idle', 'stopped', 'failed']
 
 type Layout = InputFor<'ai.interpretation.caption_window.set_layout'>
 type CaptionView = {
@@ -85,6 +87,12 @@ export class InterpretationCaptionWindowService extends BaseService {
       screen.removeListener('display-removed', onDisplayChange)
       screen.removeListener('display-metrics-changed', onDisplayChange)
     })
+  }
+
+  /** For the icon of the plugin: starts a session, or brings the captions of the active one to the front. */
+  async openSession(): Promise<void> {
+    if (!ENDED_PHASES.includes(this.session.phase)) this.show().moveTop()
+    else await application.get('InterpretationSessionService').startSaved()
   }
 
   setLayout(senderId: string | null, layout: Layout): CaptionWindowPlacement | null {
@@ -164,9 +172,11 @@ export class InterpretationCaptionWindowService extends BaseService {
     }
   }
 
-  private show(): void {
+  private show(): BrowserWindow {
     this.view ??= this.open()
-    if (!this.view.window.isVisible()) this.view.window.showInactive()
+    const { window } = this.view
+    if (!window.isVisible()) window.showInactive()
+    return window
   }
 
   private open(): CaptionView {

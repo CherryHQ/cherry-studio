@@ -70,9 +70,17 @@ export function resolvePluginSvgIconSrc(svgIcon: string): string | null {
   return null
 }
 
-export interface AppLaunchpadPageSlotContributionBase extends LaunchpadSlot {
-  readonly component: ComponentType
-}
+/** Most entries open a page. A plugin that ships with Cherry may act on the click instead. */
+export type AppLaunchpadPageSlotContributionBase = LaunchpadSlot &
+  (
+    | { readonly component: ComponentType; readonly run?: undefined; readonly useRunning?: undefined }
+    | {
+        readonly component?: undefined
+        readonly run: () => void
+        /** A hook. While it returns true, the icon carries the light of an open mini app. */
+        readonly useRunning?: () => boolean
+      }
+  )
 
 export type AppLaunchpadPageSlotContribution =
   | (AppLaunchpadPageSlotContributionBase & {
