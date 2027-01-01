@@ -51,6 +51,19 @@ describe('ProviderLogoPicker', () => {
 
     fireEvent.change(search, { target: { value: 'bailian' } })
     expect(screen.getByTestId('avatar-bailian')).toBeInTheDocument()
-    expect(screen.queryByTestId('avatar-dashscope')).not.toBeInTheDocument()
+    expect(screen.getByTestId('avatar-dashscope')).toBeInTheDocument()
+  })
+
+  it('matches curated provider aliases while keeping non-system icon keys separate', () => {
+    render(<ProviderLogoPicker onProviderClick={vi.fn()} />)
+    const search = screen.getByPlaceholderText('搜索')
+
+    fireEvent.change(search, { target: { value: '阿里云百炼' } })
+    expect(screen.getByTestId('avatar-dashscope')).toBeInTheDocument()
+    expect(screen.queryByTestId('avatar-bailian')).not.toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: '百炼' } })
+    expect(screen.getByTestId('avatar-dashscope')).toBeInTheDocument()
+    expect(screen.queryByTestId('avatar-bailian')).not.toBeInTheDocument()
   })
 })

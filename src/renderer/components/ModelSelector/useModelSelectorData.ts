@@ -6,6 +6,7 @@ import { useModels } from '@renderer/hooks/useModel'
 import { usePins } from '@renderer/hooks/usePins'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { getSearchMatchScore } from '@renderer/utils/model'
+import { getProviderSearchAliases } from '@renderer/utils/providerAliases'
 import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -33,7 +34,13 @@ const EMPTY_CATALOG_LISTS = {
   modelItems: [] as ModelSelectorModelItem[],
   navigableItems: [] as ModelSelectorNavigableItem[]
 }
-function getModelSearchScore(keywords: string, model: Model, provider: Provider, providerDisplayName: string) {
+function getModelSearchScore(
+  keywords: string,
+  model: Model,
+  provider: Provider,
+  providerDisplayName: string,
+  providerAliases: string
+) {
   return getSearchMatchScore(keywords, [
     { value: model.name, weight: 0, allowAbbreviation: true },
     { value: model.apiModelId, weight: 1, allowAbbreviation: true },
@@ -42,7 +49,8 @@ function getModelSearchScore(keywords: string, model: Model, provider: Provider,
     { value: provider.id, weight: 2, allowAbbreviation: false },
     { value: provider.presetProviderId, weight: 2, allowAbbreviation: false },
     // UI 展示的 provider 名（内置 provider 走 i18n 翻译），确保用户按界面上看到的名字搜索能命中
-    { value: providerDisplayName, weight: 2, allowAbbreviation: false, allowPinyin: true }
+    { value: providerDisplayName, weight: 2, allowAbbreviation: false, allowPinyin: true },
+    { value: providerAliases, weight: 2, allowAbbreviation: false, allowPinyin: true }
   ])
 }
 
@@ -250,9 +258,10 @@ export function useModelSelectorData({
 
       if (searchText.trim()) {
         const providerDisplayName = getProviderDisplayName(provider)
+        const providerAliases = getProviderSearchAliases(provider).join(' ')
         return sortBy(
           providerModels.flatMap((model) => {
-            const searchScore = getModelSearchScore(searchText, model, provider, providerDisplayName)
+            const searchScore = getModelSearchScore(searchText, model, provider, providerDisplayName, providerAliases)
             return searchScore === null ? [] : [{ model, searchScore }]
           }),
           ['searchScore', 'model.group', 'model.name']
@@ -347,7 +356,13 @@ export function useModelSelectorData({
           { value: provider.name, weight: 2, allowAbbreviation: false, allowPinyin: true },
           { value: provider.id, weight: 2, allowAbbreviation: false },
           { value: provider.presetProviderId, weight: 2, allowAbbreviation: false },
-          { value: getProviderDisplayName(provider), weight: 2, allowAbbreviation: false, allowPinyin: true }
+          { value: getProviderDisplayName(provider), weight: 2, allowAbbreviation: false, allowPinyin: true },
+          {
+            value: getProviderSearchAliases(provider).join(' '),
+            weight: 2,
+            allowAbbreviation: false,
+            allowPinyin: true
+          }
         ]) === null
       )
         continue

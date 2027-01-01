@@ -1,6 +1,6 @@
 # Agent Note: Provider search aliases
 
-Status: proposed
+Status: implemented
 
 English | [中文](2027-01-01-provider-search-aliases.zh.md)
 
@@ -8,19 +8,7 @@ English | [中文](2027-01-01-provider-search-aliases.zh.md)
 
 The mainland Alibaba provider preset was rebranded from Alibaba Cloud Bailian to Qwen AI Platform (#19811, #23704). Its display label no longer contains the names users know (`阿里云百炼`, `Bailian`, `Model Studio`, `通义千问`, `DashScope`, `灵积`), and provider search only matches the current-locale label and provider id. Users typing former names, English brand names, company names, or model-family names get no result.
 
-This Spec defines the curated alias policy, alias-table data, and alias integration across provider search surfaces. Whitespace/punctuation normalization and the unification of provider matchers are a separate bug-fix PR, not part of this Spec; this Spec only defines the alias terms and where they are searched.
-
-## Current behavior and evidence
-
-- `provider.dashscope` is `千问 AI 平台` in [zh-cn.json](../../../../src/renderer/i18n/locales/zh-cn.json), `Qianwen AI platform - CN` in [en-us.json](../../../../src/renderer/i18n/locales/en-us.json), and `千問 AI 平台` in [zh-tw.json](../../../../src/renderer/i18n/locales/zh-tw.json). PR #19811 first added "（原阿里云百炼）"; PR #23704 removed the suffix.
-- [providerDisplay.ts](../../../../src/renderer/pages/settings/ProviderSettings/utils/providerDisplay.ts) builds `${label} ${provider.id}` for canonical presets and `${provider.id} ${provider.name}` for other rows. Canonical search omits the catalog `provider.name`, and there is no alias source anywhere.
-- Provider search surfaces are ProviderList and MinimalModelConnection (through `matchKeywordsInProvider`), [ProviderLogoPicker.tsx](../../../../src/renderer/components/ProviderLogoPicker.tsx), `PresetInstancePicker` in [ProviderEditorDrawer.tsx](../../../../src/renderer/pages/settings/ProviderSettings/ProviderList/ProviderEditorDrawer.tsx), the Redaction Exemptions provider picker in [RulesConfigTab.tsx](../../../../src/renderer/pages/settings/ToolSettings/RedactionSettings/RulesConfigTab.tsx), [useModelSelectorData.ts](../../../../src/renderer/components/ModelSelector/useModelSelectorData.ts), and [groupLocalAgentModels.ts](../../../../src/renderer/components/localAgent/groupLocalAgentModels.ts).
-- Settings global search only indexes `settingsMenu` plus static `*.search.ts` entries ([aggregate.ts](../../../../src/renderer/pages/settings/settingsSearch/aggregate.ts), [provider.search.ts](../../../../src/renderer/pages/settings/ProviderSettings/provider.search.ts)). It never loads providers; its cross-language `tEn` and alias tiers in [searchEngine.ts](../../../../src/renderer/pages/settings/settingsSearch/searchEngine.ts) only score indexed settings rows.
-- `SystemProviderId` excludes CLI-only ids `claude-code`, `openai-codex`, and `grok-cli` ([generate-system-provider-ids.ts](../../../../scripts/generate-system-provider-ids.ts), [systemProviderId.ts](../../../../src/shared/utils/systemProviderId.ts)). `Provider.presetProviderId` is an arbitrary string, and existing tests use `__proto__`, so a plain object lookup requires an own-property guard.
-- [qwen-token-plan.ts](../../../../packages/provider-registry/src/providers/qwen-token-plan.ts) currently declares `presetProviderId: 'qwencloud'`. The unmerged branch `origin/fix/29672-qwen-token-plan-instance-preset` (commit `29d12b3dd8`) removes it and adds an upgrade seeder. Its metadata links `bailian.console.aliyun.com/.../token-plan` and `help.aliyun.com/zh/model-studio/token-plan-*`; PR #23261 records Alibaba Cloud Model Studio as the vendor.
-- `dashscope` metadata points to `qianwenai.com`; `qwencloud` metadata points to `qwencloud.com` ([dashscope.ts](../../../../packages/provider-registry/src/providers/dashscope.ts), [qwencloud.ts](../../../../packages/provider-registry/src/providers/qwencloud.ts)). Alibaba Cloud launched the mainland site 千问云 at `qianwenai.com` on 2026-05-20; its overseas counterpart is Qwen Cloud.
-- The [provider quick reference](../../../../docs/website/content/pre-basic/providers/quick-reference.md) and provider pages use common names that current search does not find: `Moonshot AI (Kimi)`, `硅基流动` / SiliconCloud, `火山引擎` / 豆包, `ZhiPu` / GLM, `Baidu Cloud (文心一言)`, and `腾讯云` TokenHub.
-- The prerequisite normalization bug fix is recorded separately in an implemented `bug-fix` note. It introduces the shared provider matcher used by the later alias integration; it does not define aliases.
+Provider search needs a curated alias policy, alias-table data, and alias integration across its search surfaces. Whitespace/punctuation normalization and provider matcher unification are owned by the separate bug-fix note; this note covers the alias terms and where they are searched.
 
 ## Bounded context and domain model
 
@@ -88,11 +76,9 @@ Alias data is static renderer data with pure lookup. There is no persistence, mi
 - **Add aliases for every parent company and model family.** This bloats the table and increases noise; only high-confidence names documented by provider metadata, docs, or product naming are included.
 - **Fold alias policy and data into the normalization bug fix.** Normalization is a direct behavior repair; alias naming policy and the curated table need their own review and can grow later, so it stays a separate Spec.
 
-## Proposal
+## Decision
 
-This is delivered as one implementation PR stacked above the prerequisite normalization bug-fix PR and this Spec PR, after explicit human approval of the current Spec head.
-
-Add `src/renderer/utils/providerAliases.ts` with alias keys typed as `SystemProviderId | 'claude-code' | 'openai-codex' | 'grok-cli'` and `getProviderSearchAliases` using `Object.hasOwn` guards, id + `presetProviderId` merge, and stable dedupe.
+Added `src/renderer/utils/providerAliases.ts` with alias keys typed as `SystemProviderId | 'claude-code' | 'openai-codex' | 'grok-cli'` and `getProviderSearchAliases` using `Object.hasOwn` guards, id + `presetProviderId` merge, and stable dedupe.
 
 Alias data (global, curated):
 
@@ -109,34 +95,24 @@ Integration:
 4. ProviderList, MinimalModelConnection, PresetInstancePicker, and the Redaction Exemptions provider picker inherit aliases through the shared provider search text and matcher established by the prerequisite bug fix.
 5. Tests: alias lookup/dedupe/preset inheritance/prototype safety/unknown ids; `qwen-token-plan` explicit lookup without preset; dashscope alias matrix in simplified/traditional/English/pinyin queries; qwencloud positive and `阿里云百炼` negative; other provider alias matrix and openai non-match; derived instance, catalog name, ModelSelector ordering and alias matches; group local Agent alias; ProviderLogoPicker alias and `bailian` icon-key limitation; Redaction alias search.
 
-## Compatibility and migration
+## Consequences
 
-- No database migration, persisted schema change, locale key change, registry wire change, or endpoint/icon change. Existing provider ids, credentials, model bindings, and endpoint overrides are untouched.
-- Search behavior changes: provider lists may return additional matches via catalog name and curated aliases; ModelSelector matches provider aliases for unpunctuated queries (which expands all models of that provider in the same way its display-name field already does).
-- `ProviderLogoPicker` non-system icon keys (`bailian`, `qwen`, etc.) do not inherit provider aliases.
-- Reverting the implementation PR restores prior search terms without data cleanup. The prerequisite normalization bug-fix PR is independent and can merge before this alias implementation.
+Alias data is renderer-only static data; no database migration, persisted schema change, locale key change, registry wire change, endpoint or icon change is needed. Existing provider ids, credentials, model bindings, and endpoint overrides are untouched.
 
-## Acceptance criteria
+Provider lists, provider pickers, ModelSelector, and local Agent model groups now resolve curated aliases in every UI language, and canonical provider search includes the catalog `provider.name`. ModelSelector matches provider aliases for unpunctuated queries, expanding all models of that provider in the same way its display-name field already does while model-name matches rank ahead.
 
-- AC1 — ProviderList and MinimalModelConnection find dashscope by its curated aliases including 阿里云百炼, 阿里百炼, Bailian, Model Studio, DashScope, 灵积, 通义千问, 千问云, Qwen, Qwen AI Platform, Tongyi, and Lingji in simplified, traditional, and English UI while display labels remain unchanged (verification: renderer)
-- AC2 — Alias lookup merges id and presetProviderId with dedupe and is safe for unknown, empty, __proto__, and constructor keys; derived preset instances inherit aliases; qwen-token-plan explicit aliases work without presetProviderId (verification: unit)
-- AC3 — qwencloud matches 通义千问/通义 but not 阿里云百炼/百炼; 千问云 belongs only to dashscope; platform-level aliases are not attached to qwen-token-plan (verification: unit)
-- AC4 — Documented aliases for Kimi/moonshot, Claude/anthropic, 腾讯云/Tencent Cloud/tokenhub, SiliconFlow/SiliconCloud/硅基流动/silicon, 火山引擎/火山方舟/Volcengine/doubao, 智谱/GLM/zhipu, 文心一言/ERNIE/baidu-cloud, Google/Gemini, 深度求索/deepseek, 小米/mimo, 魔搭/modelscope, and the other listed providers match across UI locales without an openai false positive (verification: unit)
-- AC5 — Canonical provider search includes catalog provider.name such as Moonshot AI and curated aliases; non-canonical search keeps id and name and adds aliases; derived instances and catalog names are searchable (verification: unit)
-- AC6 — Alias terms are searchable through ProviderList, MinimalModelConnection, ProviderLogoPicker, PresetInstancePicker, the Redaction Exemptions provider picker, ModelSelector provider fields/actions, and groupLocalAgentModels through the shared matcher from the prerequisite normalization fix (verification: renderer)
-- AC7 — ModelSelector matches provider aliases with model-name matches ranking ahead of provider-alias-only matches (verification: renderer)
-- AC8 — ProviderLogoPicker non-system icon keys (bailian and qwen) do not inherit provider aliases; searching 百炼 finds the dashscope entry and not the bailian icon key (verification: renderer)
-- AC9 — Settings global search remains unchanged and does not index provider entities; no display label, i18n locale catalog, provider-registry schema/data, endpoint, or icon changes (verification: unit)
-- AC10 — Each implementation PR runs scoped tests, oxlint/oxfmt on changed files, pnpm change:scope, and pnpm docs:affected; note format and pairing checks pass; the final layer moves this note to implemented with every AC mapped to actual verification evidence (verification: docs gate)
-- AC11 — Regression tests cover alias lookup/prototype safety/preset inheritance, dashscope and other provider alias matrices, qwen-token-plan, canonical/derived/catalog name, and ModelSelector/groupLocalAgentModels/ProviderLogoPicker/Redaction alias matching (verification: unit | renderer)
+`ProviderLogoPicker` non-system icon keys (`bailian`, `qwen`, etc.) do not inherit provider aliases. Reverting the alias layer restores prior search terms without data cleanup; the prerequisite normalization bug fix remains independent.
 
-## Risks
+## Verification
 
-- The alias table can grow stale or noisy. Broad terms such as `GPT`, `Google`, `Amazon`, or parent-company names may match more than one provider or expand many ModelSelector results; keep curated sources in comments and revisit based on reports.
-- Global aliases mean English UI users can match Chinese aliases such as `灵积` and Chinese UI users can match `Tencent Cloud`. This is intended for curated proper nouns but differs from locale-scoped keyword resources; optional locale scoping can be added later if needed.
-- ModelSelector accepts all provider aliases, which can surface third-party models hosted by the same provider when a model-family alias is typed; model-name matches stay higher ranked. Revisit if reports show noise.
-- ProviderLogoPicker non-system icon keys remain outside alias coverage.
-- Alias facts can drift with vendor rebranding; tests lock the current list and require updates with source notes.
-- The pending `qwen-token-plan` preset-identity branch changes canonical-vs-derived behavior; explicit aliases avoid depending on the link, but tests should cover both shapes.
-- The alias implementation depends on the prerequisite normalization bug fix for the non-ProviderList search surfaces; the Spec does not own normalization semantics.
-- Spec-first process: implementation waits for explicit human APPROVED review on the current Spec PR head, and material edits to this note require renewed approval.
+- AC1 — `ProviderList.test.tsx`, `MinimalModelConnection.test.tsx`, and `providerDisplay.test.ts` verify dashscope is found via 阿里云百炼, 阿里百炼, Bailian, Model Studio, DashScope, 灵积, 通义千问, 千问云, Qwen, Qwen AI Platform, Tongyi, and Lingji in simplified, traditional, and English forms while display labels remain unchanged (verification: renderer)
+- AC2 — `providerAliases.test.ts` and `providerDisplay.test.ts` verify merged id/presetProviderId lookup, dedupe, prototype safety for unknown/empty/__proto__/constructor keys, derived-instance inheritance, and qwen-token-plan explicit aliases without presetProviderId (verification: unit)
+- AC3 — `providerAliases.test.ts` and `providerDisplay.test.ts` verify qwencloud matches 通义千问/通义 but not 阿里云百炼/百炼, 千问云 belongs only to dashscope, and platform-level aliases are not attached to qwen-token-plan (verification: unit)
+- AC4 — `providerAliases.test.ts` and provider search tests verify documented aliases for Kimi/moonshot, Claude/anthropic, 腾讯云/Tencent Cloud/tokenhub, SiliconFlow/SiliconCloud/硅基流动/silicon, 火山引擎/火山方舟/Volcengine/doubao, 智谱/GLM/zhipu, 文心一言/ERNIE/baidu-cloud, Google/Gemini, 深度求索/deepseek, 小米/mimo, 魔搭/modelscope, and other listed providers across UI locales without an openai false positive (verification: unit)
+- AC5 — `providerDisplay.test.ts` verifies canonical search includes catalog provider.name such as Moonshot AI plus aliases, non-canonical search keeps id/name/aliases, and derived instances and catalog names are searchable (verification: unit)
+- AC6 — `ProviderList.test.tsx`, `MinimalModelConnection.test.tsx`, `ProviderLogoPicker.test.tsx`, `providerDisplay.test.ts`, `RedactionSettings.test.tsx`, `useModelSelectorData.test.ts`, and `groupLocalAgentModels.test.ts` verify aliases resolve through ProviderList, MinimalModelConnection, ProviderLogoPicker, PresetInstancePicker matching, the Redaction Exemptions provider picker, ModelSelector provider fields/actions, and groupLocalAgentModels (verification: renderer)
+- AC7 — `useModelSelectorData.test.ts` verifies ModelSelector matches provider aliases and ranks model-name matches ahead of provider-alias-only matches (verification: renderer)
+- AC8 — `ProviderLogoPicker.test.tsx` verifies non-system icon keys (bailian and qwen) do not inherit provider aliases and searching 百炼 finds dashscope but not the bailian icon key (verification: renderer)
+- AC9 — `pnpm change:scope --base origin/main` and unchanged code paths verify settings global search still excludes provider entities and no display label, i18n locale catalog, provider-registry schema/data, endpoint, or icon changes (verification: unit and docs gate)
+- AC10 — `pnpm docs:check`, scoped oxlint/oxfmt, `pnpm change:scope --base origin/main`, `pnpm docs:affected --base origin/main`, and `pnpm agent-notes:check-transition --base origin/docs/provider-search-aliases-spec` verify note format, pairing, and the proposed-to-implemented transition (verification: docs gate)
+- AC11 — 10 targeted renderer test files (including `providerAliases.test.ts`, `providerSearch.test.ts`, `providerDisplay.test.ts`, `ProviderLogoPicker.test.tsx`, `useModelSelectorData.test.ts`, `groupLocalAgentModels.test.ts`, `RedactionSettings.test.tsx`, `ProviderList.test.tsx`, `MinimalModelConnection.test.tsx`, and `ProviderEditorDrawer.test.tsx`) verify alias lookup, matrices, qwen-token-plan, canonical/derived/catalog names, and surface alias matching (verification: unit and renderer)

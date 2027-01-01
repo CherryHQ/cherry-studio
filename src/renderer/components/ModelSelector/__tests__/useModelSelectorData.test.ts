@@ -567,4 +567,32 @@ describe('useModelSelectorData', () => {
 
     expect(result.current.modelItems.map((item) => item.modelId)).toEqual(['p::qwen3'])
   })
+
+  it('matches provider aliases and ranks model-name hits ahead of provider-alias-only hits', () => {
+    wireDeps({
+      providers: [
+        makeProvider('dashscope', { presetProviderId: 'dashscope', name: 'Qianwen AI platform - CN' }),
+        makeProvider('openai')
+      ],
+      models: [
+        makeModel('deepseek-v3', 'dashscope', { name: 'DeepSeek V3' }),
+        makeModel('qwen3', 'dashscope', { name: 'Qwen3' }),
+        makeModel('gpt-4o', 'openai', { name: 'GPT-4o' })
+      ]
+    })
+
+    const { result, rerender } = renderHook(({ searchText }) => useModelSelectorData({ searchText }), {
+      initialProps: { searchText: '阿里云百炼' }
+    })
+    expect(result.current.modelItems.map((item) => item.modelId).sort()).toEqual([
+      'dashscope::deepseek-v3',
+      'dashscope::qwen3'
+    ])
+
+    rerender({ searchText: 'qwen' })
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual([
+      'dashscope::qwen3',
+      'dashscope::deepseek-v3'
+    ])
+  })
 })
