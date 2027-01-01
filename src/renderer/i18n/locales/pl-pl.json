@@ -2810,7 +2810,7 @@
   "interpretation.minutes.goes_to": "Zapis rozmowy trafi do {{service}}, razem z nazwami mówców.",
   "interpretation.minutes.knowledge": "Dodaj do bazy wiedzy",
   "interpretation.minutes.knowledge_hint": "Jeśli baza wiedzy używa modelu osadzania w chmurze, protokół też tam trafi.",
-  "interpretation.minutes.language_spoken": "Język, w którym mówiono najwięcej",
+  "interpretation.minutes.language_spoken": "Główny język rozmowy",
   "interpretation.minutes.missing": "Pisanie przerwano. W protokole brakuje: {{stretches}}",
   "interpretation.minutes.more_sources": "Pokaż więcej zdań: {{count}}",
   "interpretation.minutes.no_owner": "Nie wskazano osoby",

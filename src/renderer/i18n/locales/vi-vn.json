@@ -2770,7 +2770,7 @@
   "interpretation.minutes.goes_to": "Bản ghi lời nói sẽ được gửi đến {{service}}, kể cả tên người nói.",
   "interpretation.minutes.knowledge": "Thêm vào cơ sở kiến thức",
   "interpretation.minutes.knowledge_hint": "Nếu cơ sở kiến thức dùng mô hình nhúng trên đám mây, biên bản cũng được gửi đến đó.",
-  "interpretation.minutes.language_spoken": "Ngôn ngữ được nói nhiều nhất",
+  "interpretation.minutes.language_spoken": "Ngôn ngữ nói nhiều nhất",
   "interpretation.minutes.missing": "Việc viết bị gián đoạn. Biên bản thiếu: {{stretches}}",
   "interpretation.minutes.more_sources": "Hiện thêm câu: {{count}}",
   "interpretation.minutes.no_owner": "Chưa nêu người phụ trách",

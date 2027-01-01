@@ -2770,7 +2770,7 @@
   "interpretation.minutes.goes_to": "Η απομαγνητοφώνηση θα σταλεί στο {{service}}, μαζί με τα ονόματα των ομιλητών.",
   "interpretation.minutes.knowledge": "Προσθήκη σε βάση γνώσεων",
   "interpretation.minutes.knowledge_hint": "Αν η βάση γνώσεων χρησιμοποιεί μοντέλο ενσωμάτωσης στο cloud, τα πρακτικά στέλνονται και εκεί.",
-  "interpretation.minutes.language_spoken": "Η γλώσσα που μιλήθηκε περισσότερο",
+  "interpretation.minutes.language_spoken": "Κύρια γλώσσα",
   "interpretation.minutes.missing": "Η σύνταξη διακόπηκε. Λείπει από τα πρακτικά: {{stretches}}",
   "interpretation.minutes.more_sources": "Εμφάνιση περισσότερων προτάσεων: {{count}}",
   "interpretation.minutes.no_owner": "Δεν ορίστηκε υπεύθυνος",

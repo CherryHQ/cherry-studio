@@ -2773,7 +2773,7 @@
   "interpretation.minutes.goes_to": "Transcrierea va ajunge la {{service}}, inclusiv numele vorbitorilor.",
   "interpretation.minutes.knowledge": "Adaugă într-o bază de cunoștințe",
   "interpretation.minutes.knowledge_hint": "Dacă baza de cunoștințe folosește un model de embedding din cloud, și minuta ajunge acolo.",
-  "interpretation.minutes.language_spoken": "Limba vorbită cel mai mult",
+  "interpretation.minutes.language_spoken": "Limba cea mai vorbită",
   "interpretation.minutes.missing": "Scrierea a fost întreruptă. Lipsește din minută: {{stretches}}",
   "interpretation.minutes.more_sources": "Arată mai multe propoziții: {{count}}",
   "interpretation.minutes.no_owner": "Niciun responsabil numit",

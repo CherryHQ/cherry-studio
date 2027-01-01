@@ -2810,7 +2810,7 @@
   "interpretation.minutes.goes_to": "Расшифровка будет отправлена в {{service}}, включая имена говорящих.",
   "interpretation.minutes.knowledge": "Добавить в базу знаний",
   "interpretation.minutes.knowledge_hint": "Если база знаний использует облачную модель эмбеддингов, протокол отправится и туда.",
-  "interpretation.minutes.language_spoken": "Язык, на котором говорили больше всего",
+  "interpretation.minutes.language_spoken": "Основной язык беседы",
   "interpretation.minutes.missing": "Составление прервано. В протоколе нет: {{stretches}}",
   "interpretation.minutes.more_sources": "Показать ещё фразы: {{count}}",
   "interpretation.minutes.no_owner": "Ответственный не назван",

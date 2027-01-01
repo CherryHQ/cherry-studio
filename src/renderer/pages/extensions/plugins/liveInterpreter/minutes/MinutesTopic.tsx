@@ -157,9 +157,9 @@ function Templates({ options, change }: OptionsProps) {
         onReset={isUsual ? undefined : () => change({ template: USUAL.template, without: USUAL.without })}>
         {null}
       </Setting>
-      <div role="radiogroup" aria-label={label} className="grid grid-cols-5 gap-1.5">
+      <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
         {TEMPLATES.map((template) => (
-          <label key={template} className="min-w-0 cursor-pointer">
+          <label key={template} className="max-w-28 min-w-18 shrink-0 grow cursor-pointer">
             <input
               type="radio"
               name="interpreter-minutes-template"

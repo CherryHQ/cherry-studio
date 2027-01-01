@@ -2770,7 +2770,7 @@
   "interpretation.minutes.goes_to": "The transcript will go to {{service}}, including the names of the speakers.",
   "interpretation.minutes.knowledge": "Add to a knowledge base",
   "interpretation.minutes.knowledge_hint": "If the knowledge base uses an embedding model in the cloud, the minutes go there, too.",
-  "interpretation.minutes.language_spoken": "The language spoken most",
+  "interpretation.minutes.language_spoken": "Most spoken language",
   "interpretation.minutes.missing": "Writing was interrupted. Not in the minutes: {{stretches}}",
   "interpretation.minutes.more_sources": "Show more sentences: {{count}}",
   "interpretation.minutes.no_owner": "No owner named",

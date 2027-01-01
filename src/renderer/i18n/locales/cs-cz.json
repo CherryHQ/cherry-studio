@@ -2773,7 +2773,7 @@
   "interpretation.minutes.goes_to": "Přepis půjde do {{service}}, včetně jmen mluvčích.",
   "interpretation.minutes.knowledge": "Přidat do znalostní báze",
   "interpretation.minutes.knowledge_hint": "Pokud znalostní báze používá cloudový embeddingový model, půjde tam i zápis.",
-  "interpretation.minutes.language_spoken": "Jazyk, kterým se mluvilo nejvíc",
+  "interpretation.minutes.language_spoken": "Hlavní jazyk hovoru",
   "interpretation.minutes.missing": "Psaní bylo přerušeno. V zápisu chybí: {{stretches}}",
   "interpretation.minutes.more_sources": "Zobrazit další věty: {{count}}",
   "interpretation.minutes.no_owner": "Nikdo neuveden",

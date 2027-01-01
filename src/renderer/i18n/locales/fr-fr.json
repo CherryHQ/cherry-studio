@@ -2770,7 +2770,7 @@
   "interpretation.minutes.goes_to": "La transcription sera envoyée à {{service}}, y compris les noms des intervenants.",
   "interpretation.minutes.knowledge": "Ajouter à une base de connaissances",
   "interpretation.minutes.knowledge_hint": "Si la base utilise un modèle d’embedding dans le cloud, le compte rendu y est envoyé aussi.",
-  "interpretation.minutes.language_spoken": "La langue la plus parlée",
+  "interpretation.minutes.language_spoken": "Langue la plus parlée",
   "interpretation.minutes.missing": "La rédaction a été interrompue. Il manque : {{stretches}}",
   "interpretation.minutes.more_sources": "Afficher d’autres phrases : {{count}}",
   "interpretation.minutes.no_owner": "Aucun responsable cité",

@@ -2770,7 +2770,7 @@
   "interpretation.minutes.goes_to": "Die Mitschrift geht an {{service}}, auch die Namen der Sprecher.",
   "interpretation.minutes.knowledge": "Zu einer Wissensdatenbank hinzufügen",
   "interpretation.minutes.knowledge_hint": "Nutzt die Wissensdatenbank ein Einbettungsmodell in der Cloud, geht auch das Protokoll dorthin.",
-  "interpretation.minutes.language_spoken": "Die meistgesprochene Sprache",
+  "interpretation.minutes.language_spoken": "Hauptsprache",
   "interpretation.minutes.missing": "Das Schreiben wurde unterbrochen. Im Protokoll fehlt: {{stretches}}",
   "interpretation.minutes.more_sources": "Weitere Sätze anzeigen: {{count}}",
   "interpretation.minutes.no_owner": "Niemand genannt",
