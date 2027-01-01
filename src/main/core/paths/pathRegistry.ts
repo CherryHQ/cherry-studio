@@ -275,6 +275,13 @@ export function buildPathRegistry() {
 
     // Cherry Cloud account credentials (device identity is retained when the session is cleared)
     'feature.cherry_account.credentials_file': path.join(appUserData, 'Credentials', 'cherry-account.json'),
+    'feature.preference_sync.credentials_file': path.join(appUserData, 'Credentials', 'self-hosted-sync.enc'),
+    'feature.preference_sync.bootstrap_file': path.join(appUserData, 'Credentials', 'official-sync-bootstrap.enc'),
+    'feature.preference_sync.pairing_file': path.join(appUserData, 'Credentials', 'official-sync-pairing.enc'),
+    'feature.preference_sync.account_hold_file': path.join(appUserData, 'Credentials', 'official-sync-account-hold'),
+    'feature.preference_sync.recovery': path.join(appUserData, 'SyncRecovery'),
+    'feature.preference_sync.profile_registry': path.join(CHERRY_HOME, 'sync-profiles'),
+    'feature.preference_sync.profile_root': path.join(app.getPath('appData'), 'Cherry Studio Sync Profiles'),
 
     // Trace
     'feature.trace': path.join(appUserDataRuntime, 'trace'),
@@ -575,6 +582,10 @@ const NO_ENSURE = [
   'feature.agents.local_avatar_sources',
   'feature.agents.pi.sessions',
   'feature.agents.durable.stores',
+  'feature.preference_sync.profile_registry',
+  'feature.preference_sync.profile_root',
+  'feature.preference_sync.pairing_file',
+  'feature.preference_sync.account_hold_file',
   // Namespace prefixes
   'sys.',
   'external.',

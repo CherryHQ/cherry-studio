@@ -7,22 +7,68 @@
  * - Registry import support
  */
 
-import { and, asc, eq, inArray, type SQL } from 'drizzle-orm'
+import { createHash } from 'node:crypto'
+
+import { and, asc, eq, inArray, isNotNull, isNull, type SQL } from 'drizzle-orm'
 import { isEqual } from 'es-toolkit/compat'
+import * as z from 'zod'
 
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
 import { inferReasoningOwnedBy, REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { appStateTable } from '@data/db/schemas/appState'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
-import type { DbType } from '@data/db/types'
+import type { DbOrTx, DbType } from '@data/db/types'
+import { type PresetDefaultModelReference, presetDefaultModelReference } from '@data/preferenceSyncReferences'
+import {
+  archiveModelSyncConflict,
+  discardPendingModelReferences,
+  discardModelSettingsForPurge,
+  enqueueSyncRecord,
+  findFrozenSyncEdit,
+  getSyncModelLocalId,
+  getSyncModelWireId,
+  getSyncProviderLocalId,
+  getSyncProviderWireId,
+  isModelLifecycleSyncRecord,
+  isModelSettingSyncRecord,
+  isModelSyncRecord,
+  isSyncEntityTracked,
+  isPresetModelSyncRecord,
+  modelSettingId,
+  markSyncModelRemoved,
+  portableProviderUrl,
+  overlayPresetModelOverrides,
+  type PreferenceSyncState,
+  presetModelOverrides,
+  presetModelSyncId,
+  readPreferenceSyncState,
+  type SyncModel,
+  type SyncModelLifecycle,
+  type SyncModelSetting,
+  type SyncPresetModel,
+  syncModel,
+  syncModelConfiguration,
+  syncModelLifecycle,
+  syncModelSetting,
+  syncPresetModel,
+  writePreferenceSyncState
+} from '@data/preferenceSyncState'
+import { registerDataService } from '@data/services/dataServiceRegistry'
 import {
   clearDeletedLocalAgentModelsTx,
   clearDeletedModelReferencesTx,
   createModelDeletionReferenceChanges,
   getUserDefaultModelIds,
+  assertModelsNotUsedByKnowledgeBasesTx,
+  createLifecycleDeletionEffects,
+  findModelsUsedByKnowledgeBasesTx,
+  type LifecycleDeletionEffects,
+  notifyLifecycleDeletionEffects,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -45,9 +91,19 @@ import {
   providerService
 } from '@data/services/ProviderService'
 import { insertManyWithOrderKey } from '@data/services/utils/orderKey'
+import { timestampToISOOrUndefined } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { CreateModelDto, ListModelsQuery, UpdateModelDto } from '@shared/data/api/schemas/models'
+import type {
+  CreateModelDto,
+  DeleteModelQuery,
+  RestoreModelDto,
+  ListModelsQuery,
+  ModelSyncConflict,
+  ModelSyncConflictField,
+  ResolveModelSyncConflictDto,
+  UpdateModelDto
+} from '@shared/data/api/schemas/models'
 import {
   CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
   CHERRYAI_PROVIDER_ID,
@@ -68,12 +124,66 @@ import type {
   RuntimeParameterSupport,
   RuntimeReasoning
 } from '@shared/data/types/model'
-import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
-import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
+import {
+  createUniqueModelId,
+  MODEL_CAPABILITY,
+  parseUniqueModelId,
+  ReasoningConfigSchema,
+  UNIQUE_MODEL_ID_SEPARATOR,
+  UniqueModelIdSchema
+} from '@shared/data/types/model'
+import {
+  getRawModelId,
+  isAvailablePaintingModel,
+  isGenerateImageModel,
+  isNonChatModel,
+  projectModelParameterSupport
+} from '@shared/utils/model'
 import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
+
+function syncModelCore({
+  name,
+  capabilities,
+  supportsStreaming,
+  contextWindow,
+  maxInputTokens,
+  maxOutputTokens
+}: UserModelRow) {
+  return { name, capabilities, supportsStreaming, contextWindow, maxInputTokens, maxOutputTokens }
+}
+
+function displayModelConflictValue(value: unknown): string {
+  if (typeof value === 'string' && value) return value
+  if (value === undefined) return ''
+  return JSON.stringify(value, null, 2)
+}
+
+function conflictFieldsToPublish(
+  local: Record<string, unknown> | undefined,
+  remote: Record<string, unknown> | undefined,
+  keepLocal: boolean
+) {
+  return Object.fromEntries(
+    Object.entries(local ?? {}).filter(([field, value]) =>
+      keepLocal ? !isEqual(value, remote?.[field]) : !remote || !Object.hasOwn(remote, field)
+    )
+  )
+}
+
+const savedModelConfiguration = z.strictObject({ binding: z.string(), preference: syncModel })
+const savedModelConfigurationKey = (key: SyncModel['key']) => `sync.model-identity-previous.v1.${key}`
+
+function linkPresetModelFields(state: PreferenceSyncState, record: SyncPresetModel): void {
+  const {
+    key,
+    value: { overrides }
+  } = record
+  const fields = Object.keys(overrides) as Array<keyof typeof overrides>
+  state.linkedPresetModelFields[key] = [...new Set([...(state.linkedPresetModelFields[key] ?? []), ...fields])]
+}
 
 /**
  * Model rows joined to their provider's identity columns, so retired provider filtering
@@ -507,10 +617,13 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
     pricing: row.pricing ?? undefined,
     customParameters: row.customParameters ?? undefined,
     hasCustomPricing: row.pricing != null,
-    isEnabled: row.isEnabled,
+    isEnabled: row.isEnabled && !row.needsRebind,
     isHidden: row.isHidden,
     isDeprecated: row.isDeprecated,
-    notes: row.notes ?? undefined
+    notes: row.notes ?? undefined,
+    ...(row.deletedAt != null ? { deletedAt: timestampToISOOrUndefined(row.deletedAt) } : {}),
+    ...(row.deletedRevision != null ? { deletedRevision: row.deletedRevision } : {}),
+    ...(row.needsRebind ? { needsRebind: true } : {})
   }
 }
 
@@ -527,10 +640,13 @@ function applyStoredModelState(model: Model, row: UserModelRow): Model {
     providerId: row.providerId,
     apiModelId: row.modelId,
     presetModelId: row.presetModelId,
-    isEnabled: row.isEnabled,
+    isEnabled: row.isEnabled && !row.needsRebind,
     isHidden: row.isHidden,
     isDeprecated: row.isDeprecated,
-    notes: row.notes ?? undefined
+    notes: row.notes ?? undefined,
+    ...(row.deletedAt != null ? { deletedAt: timestampToISOOrUndefined(row.deletedAt) } : {}),
+    ...(row.deletedRevision != null ? { deletedRevision: row.deletedRevision } : {}),
+    ...(row.needsRebind ? { needsRebind: true } : {})
   }
 }
 
@@ -607,6 +723,1155 @@ class ModelService {
     const membershipChanged = !isEqual(this.availableLocalModels, next)
     this.availableLocalModels = next
     return changed || membershipChanged
+  }
+
+  private syncBinding?: string
+
+  bindModelSync(binding: string): () => void {
+    if (this.syncBinding) throw new Error('Model sync is already bound')
+    this.syncBinding = binding
+    return () => {
+      this.syncBinding = undefined
+    }
+  }
+
+  private clearModelNeedsRebindTx(tx: DbOrTx, id: string): void {
+    if (!this.syncBinding) return
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const wireId = getSyncModelWireId(state, id)
+    if (!wireId) return
+    const key = `model/${wireId}` as const
+    if (!state.needsRebindModels[key]) return
+    delete state.needsRebindModels[key]
+    writePreferenceSyncState(tx, state)
+  }
+
+  private enqueueModelSyncTx(tx: DbOrTx, row: UserModelRow, previous?: UserModelRow): void {
+    if (!this.syncBinding || row.deletedAt != null) return
+    if (row.presetModelId !== null) {
+      if (previous) this.enqueuePresetModelOverrideTx(tx, this.syncBinding, row, previous)
+      return
+    }
+    const value = syncModelCore(row)
+    const changes = this.getPortableModelChanges(row, previous)
+    const coreChanged = !previous || !isEqual(value, syncModelCore(previous)) || Object.keys(changes).length > 0
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const wireProviderId = getSyncProviderWireId(state, row.providerId)
+    if (!wireProviderId) return
+    const wireId = createUniqueModelId(wireProviderId, row.modelId)
+    const parsed = syncModel.safeParse({ key: `model/${wireId}`, value })
+    if (!parsed.success) return
+    const { key } = parsed.data
+    const membership = state.models[key]
+    const provider = state.providers[`provider/${wireProviderId}`]
+    if (
+      !isSyncEntityTracked(provider) ||
+      state.heldModels[key] ||
+      state.purgedModels[key] ||
+      state.deletedModels[key] ||
+      membership === 'removed' ||
+      (previous && !isSyncEntityTracked(membership))
+    )
+      return
+
+    const settingsChanged = this.enqueueModelSettings(state, row, previous)
+    if (!coreChanged) {
+      if (settingsChanged) writePreferenceSyncState(tx, state)
+      return
+    }
+
+    const queued = state.conflicts[key]?.local ?? state.pending[key]?.preference
+    const prior = queued && isModelSyncRecord(queued) ? queued.value.configuration : undefined
+    const configuration = Object.fromEntries(
+      Object.entries({ ...prior, ...changes }).filter(([, field]) => field !== undefined)
+    )
+    if (Object.keys(configuration).length || state.modelsAtSchema2[key]) {
+      parsed.data.value.configuration = syncModelConfiguration.parse(configuration)
+    }
+
+    state.models[key] ??= provider === 'importing' ? 'importing' : 'linked'
+    enqueueSyncRecord(state, parsed.data)
+    writePreferenceSyncState(tx, state)
+  }
+
+  private enqueueModelSettings(state: PreferenceSyncState, row: UserModelRow, previous?: UserModelRow): boolean {
+    const wireId = getSyncModelWireId(state, row.id)
+    if (!wireId) return false
+    const settings: Array<{ key: string; value: SyncModelSetting['value'] }> = []
+    if (!isEqual(row.endpointTypes, previous?.endpointTypes ?? null)) {
+      settings.push({ key: `model_setting/${wireId}/endpoints`, value: row.endpointTypes })
+    }
+    if (row.isEnabled !== (previous?.isEnabled ?? true)) {
+      settings.push({ key: `model_setting/${wireId}/enabled`, value: row.isEnabled })
+    }
+    let changed = false
+    for (const setting of settings) {
+      const parsed = syncModelSetting.safeParse(setting)
+      if (!parsed.success) continue
+      const { key, value } = parsed.data
+      const review = state.modelSettingReviews[key]
+      if (review) {
+        delete state.modelSettingReviews[key]
+        if (!isEqual(review.value, value)) state.conflicts[key] = { local: parsed.data, remote: review }
+      }
+      if (!review || state.conflicts[key]) enqueueSyncRecord(state, parsed.data)
+      changed = true
+    }
+    return changed
+  }
+
+  enqueueModelImportSettingsTx(tx: DbOrTx, state: PreferenceSyncState, model: SyncModel): void {
+    const row = tx
+      .select()
+      .from(userModelTable)
+      .where(eq(userModelTable.id, getSyncModelLocalId(state, model.key.slice('model/'.length))))
+      .get()
+    if (row) this.enqueueModelSettings(state, row)
+  }
+
+  canPublishModelSettingTx(tx: DbOrTx, state: PreferenceSyncState, record: SyncModelSetting): boolean {
+    const wireId = modelSettingId(record.key)
+    const id = getSyncModelLocalId(state, wireId)
+    const key = `model/${wireId}` as const
+    if (!state.revisions[key] || state.models[key] !== 'linked' || state.heldModels[key]) return false
+    const row = tx.select().from(userModelTable).where(eq(userModelTable.id, id)).get()
+    return Boolean(
+      row &&
+      this.isModelSettingReviewable(state, row) &&
+      providerService.canPublishProviderSettingsTx(
+        tx,
+        state,
+        parseUniqueModelId(UniqueModelIdSchema.parse(wireId)).providerId
+      )
+    )
+  }
+
+  private isModelSettingReviewable(state: PreferenceSyncState, row: UserModelRow): boolean {
+    const wireProviderId = getSyncProviderWireId(state, row.providerId)
+    if (!wireProviderId) return false
+    const key = `model/${createUniqueModelId(wireProviderId, row.modelId)}` as const
+    const providerKey = `provider/${wireProviderId}` as const
+    return (
+      row.presetModelId === null &&
+      row.deletedAt === null &&
+      state.models[key] === 'linked' &&
+      !state.deletedModels[key] &&
+      !state.purgedModels[key] &&
+      state.providers[providerKey] === 'linked' &&
+      !state.deletedProviders[providerKey] &&
+      !state.purgedProviders[providerKey]
+    )
+  }
+
+  stageModelSettingReviewTx(tx: DbOrTx, state: PreferenceSyncState, record: SyncModelSetting): void {
+    const wireId = modelSettingId(record.key)
+    const key = `model/${wireId}` as const
+    const providerKey = `provider/${wireId.slice(0, wireId.indexOf(UNIQUE_MODEL_ID_SEPARATOR))}` as const
+    if (
+      state.models[key] === 'removed' ||
+      state.purgedModels[key] ||
+      state.providers[providerKey] === 'removed' ||
+      state.purgedProviders[providerKey] ||
+      state.purgeFollowUps[key] ||
+      state.purgeFollowUps[providerKey]
+    )
+      return
+
+    const row = tx
+      .select()
+      .from(userModelTable)
+      .where(eq(userModelTable.id, getSyncModelLocalId(state, wireId)))
+      .get()
+    const local = typeof record.value === 'boolean' ? row?.isEnabled : row?.endpointTypes
+    if (row && this.isModelSettingReviewable(state, row) && isEqual(local, record.value)) {
+      delete state.modelSettingReviews[record.key]
+    } else {
+      state.modelSettingReviews[record.key] = record
+    }
+  }
+
+  listModelImportCandidatesTx(
+    tx: DbOrTx,
+    state: PreferenceSyncState,
+    providersToImport: ReadonlySet<string>
+  ): SyncModel[] {
+    return tx
+      .select()
+      .from(userModelTable)
+      .where(and(isNull(userModelTable.presetModelId), isNull(userModelTable.deletedAt)))
+      .all()
+      .flatMap((row) => {
+        const wireProviderId = getSyncProviderWireId(state, row.providerId)
+        if (!wireProviderId) return []
+        const key = `model/${createUniqueModelId(wireProviderId, row.modelId)}` as const
+        if (
+          state.models[key] ||
+          state.heldModels[key] ||
+          state.revisions[key] ||
+          state.purgedModels[key] ||
+          state.deletedModels[key]
+        )
+          return []
+        if (
+          !isSyncEntityTracked(state.providers[`provider/${wireProviderId}`]) &&
+          !providersToImport.has(row.providerId)
+        )
+          return []
+        const configuration = Object.fromEntries(
+          Object.entries(this.getPortableModelChanges(row)).filter(([, field]) => field !== undefined)
+        )
+        const value = {
+          ...syncModelCore(row),
+          ...(Object.keys(configuration).length ? { configuration } : {})
+        }
+        const parsed = syncModel.safeParse({ key, value })
+        return parsed.success ? [parsed.data] : []
+      })
+  }
+
+  private getPortableModelChanges(row: UserModelRow, previous?: UserModelRow) {
+    const baseline = this.getPortableModelConfiguration(previous)
+    return Object.fromEntries(
+      Object.entries(this.getPortableModelConfiguration(row)).filter(
+        ([key, field]) => !isEqual(field, baseline[key as keyof typeof baseline])
+      )
+    )
+  }
+
+  private getPortableModelConfiguration(row?: UserModelRow) {
+    const { shape } = syncModelConfiguration
+    return {
+      description: shape.description.safeParse(row?.description ?? null).data,
+      group: shape.group.safeParse(row?.group ?? null).data,
+      input: shape.input.safeParse({
+        modalities: row?.inputModalities ?? null,
+        explicit: row?.inputModalitiesExplicit ?? false
+      }).data,
+      outputModalities: shape.outputModalities.safeParse(row?.outputModalities ?? null).data,
+      parameters: shape.parameters.safeParse(row?.parameters ?? null).data,
+      isHidden: row?.isHidden ?? false
+    }
+  }
+
+  private enqueuePresetModelOverrideTx(tx: DbOrTx, binding: string, row: UserModelRow, previous: UserModelRow): void {
+    const fields = Object.keys(presetModelOverrides.shape) as Array<keyof typeof presetModelOverrides.shape>
+    const overrides = Object.fromEntries(
+      fields.flatMap((field) => {
+        if (isEqual(row[field], previous[field])) return []
+        const parsed = presetModelOverrides.shape[field].safeParse(row[field])
+        return parsed.success ? [[field, parsed.data]] : []
+      })
+    )
+    if (!Object.keys(overrides).length || !row.presetModelId || !this.isPresetSyncProviderTx(tx, row.providerId)) return
+
+    const record = syncPresetModel.safeParse({
+      key: `preset_model/${encodeURIComponent(row.presetModelId)}/${row.id}`,
+      value: { presetModelId: row.presetModelId, overrides }
+    })
+    if (!record.success) return
+
+    const state = readPreferenceSyncState(tx, binding)
+    const { key } = record.data
+    const pending = state.conflicts[key]?.local ?? state.pending[key]?.preference
+    const next =
+      pending && isPresetModelSyncRecord(pending) ? overlayPresetModelOverrides(pending, record.data) : record.data
+    linkPresetModelFields(state, next)
+    enqueueSyncRecord(state, next)
+    writePreferenceSyncState(tx, state)
+  }
+
+  private isPresetSyncProviderTx(tx: DbOrTx, providerId: string): boolean {
+    const provider = tx
+      .select(providerAvailabilityColumns)
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, providerId))
+      .get()
+    return Boolean(provider?.presetProviderId && isProviderIdentityAvailable(provider))
+  }
+
+  private findPresetSyncModelTx(tx: DbOrTx, record: SyncPresetModel): UserModelRow | undefined {
+    const id = presetModelSyncId(record)
+    const row = tx.select().from(userModelTable).where(eq(userModelTable.id, id)).get()
+    if (
+      !row ||
+      row.presetModelId !== record.value.presetModelId ||
+      isManagedCherryAiDefaultModel(row.providerId, row.modelId) ||
+      !this.isPresetSyncProviderTx(tx, row.providerId)
+    )
+      return
+    return row
+  }
+
+  private projectPresetModelOverridesTx(tx: DbOrTx, state: PreferenceSyncState, id: string, record: SyncPresetModel) {
+    const { overrides } = record.value
+    tx.update(userModelTable)
+      .set({
+        ...overrides,
+        ...(Object.hasOwn(overrides, 'inputModalities')
+          ? { inputModalitiesExplicit: overrides.inputModalities !== null }
+          : {})
+      })
+      .where(eq(userModelTable.id, id))
+      .run()
+    linkPresetModelFields(state, record)
+  }
+
+  canPublishPresetModelSyncTx(tx: DbOrTx, record: SyncPresetModel): boolean {
+    const row = this.findPresetSyncModelTx(tx, record)
+    return Boolean(
+      row &&
+      Object.entries(record.value.overrides).every(([field, value]) =>
+        isEqual(row[field as keyof SyncPresetModel['value']['overrides']], value)
+      )
+    )
+  }
+
+  applyPresetModelSyncTx(tx: DbOrTx, state: PreferenceSyncState, incoming: SyncPresetModel): string | undefined {
+    const { key } = incoming
+    const previous = state.deferredPresetModels[key]
+    const record = previous ? overlayPresetModelOverrides(previous, incoming) : incoming
+    const row = this.findPresetSyncModelTx(tx, record)
+    if (!row) {
+      state.deferredPresetModels[key] = record
+      return
+    }
+
+    const { overrides } = record.value
+    const fields = Object.keys(overrides) as Array<keyof typeof overrides>
+    const known = new Set(state.linkedPresetModelFields[key])
+    const occupied = fields.some((field) => {
+      const current = row[field]
+      return (
+        !known.has(field) && current !== (field === 'isHidden' ? false : null) && !isEqual(current, overrides[field])
+      )
+    })
+    if (occupied) {
+      const pending = state.pending[key]?.preference
+      const pendingFields =
+        pending && isPresetModelSyncRecord(pending) ? (Object.keys(pending.value.overrides) as typeof fields) : []
+      const local = syncPresetModel.safeParse({
+        key,
+        value: {
+          presetModelId: row.presetModelId,
+          overrides: Object.fromEntries([...new Set([...fields, ...pendingFields])].map((field) => [field, row[field]]))
+        }
+      })
+      if (!local.success) {
+        state.deferredPresetModels[key] = record
+        return
+      }
+      state.conflicts[key] = { local: local.data, remote: record }
+      delete state.pending[key]
+    } else {
+      this.projectPresetModelOverridesTx(tx, state, row.id, record)
+    }
+    delete state.deferredPresetModels[key]
+    return occupied ? undefined : row.id
+  }
+
+  getSyncConflict(id: string): ModelSyncConflict | null {
+    if (!this.syncBinding) return null
+    const db = application.get('DbService').getDb()
+    return this.readSyncConflict(db, readPreferenceSyncState(db, this.syncBinding), id)?.review ?? null
+  }
+
+  private readSyncConflict(tx: DbOrTx, state: PreferenceSyncState, id: string) {
+    const wireId = getSyncModelWireId(state, id)
+    if (!wireId) return
+    const key = `model/${wireId}` as const
+    const conflict = state.conflicts[key]
+    const revision = state.revisions[key]
+    const providerId = parseUniqueModelId(wireId).providerId
+    const providerLinked = providerId ? state.providers[`provider/${providerId}`] === 'linked' : false
+    if (conflict && revision && !findFrozenSyncEdit(state, key) && providerLinked) {
+      const local = conflict.local
+      const remote = conflict.remote
+      const localLifecycle = isModelLifecycleSyncRecord(local) ? local : null
+      const remoteLifecycle = isModelLifecycleSyncRecord(remote) ? remote : null
+      const remotePurge = remoteLifecycle?.action === 'purge'
+      if (
+        (state.models[key] === 'linked' || remotePurge) &&
+        (localLifecycle || remoteLifecycle) &&
+        (localLifecycle ? isModelLifecycleSyncRecord(local) : isModelSyncRecord(local)) &&
+        (remoteLifecycle ? isModelLifecycleSyncRecord(remote) : isModelSyncRecord(remote))
+      ) {
+        const changes: Array<{ field: ModelSyncConflictField; local: string | null; remote: string | null }> = []
+        if (localLifecycle) {
+          changes.push({
+            field: 'lifecycle',
+            local: localLifecycle.action,
+            remote: remoteLifecycle?.action ?? 'edited'
+          })
+        } else {
+          changes.push({ field: 'lifecycle', local: 'edited', remote: remoteLifecycle!.action })
+        }
+        const version = createHash('sha256')
+          .update(JSON.stringify([state.binding, revision, local, remote]))
+          .digest('hex')
+        return {
+          kind: 'lifecycle' as const,
+          review: {
+            version,
+            canResolve:
+              (!localLifecycle || localLifecycle.action !== 'purge') &&
+              (!remoteLifecycle || remoteLifecycle.action !== 'purge'),
+            changes
+          },
+          local,
+          remote
+        }
+      }
+    }
+
+    const row = tx.select().from(userModelTable).where(eq(userModelTable.id, id)).get()
+    if (!row) return
+    if (row.presetModelId !== null) return this.readPresetSyncConflict(tx, state, row, row.presetModelId)
+
+    const identity =
+      providerLinked && revision && !conflict && !state.pending[key] && !findFrozenSyncEdit(state, key)
+        ? this.readModelIdentityReview(tx, state, key, row, providerId, revision)
+        : undefined
+    if (
+      state.models[key] !== 'linked' ||
+      findFrozenSyncEdit(state, key) ||
+      !revision ||
+      !conflict ||
+      !isModelSyncRecord(conflict.local) ||
+      !isModelSyncRecord(conflict.remote)
+    )
+      return this.readModelSettingReview(tx, state, row) ?? identity
+
+    if (!providerLinked) return
+
+    const { configuration: remoteFields, ...remoteCore } = conflict.remote.value
+    const currentFields = this.getPortableModelConfiguration(row)
+    const relevantFields = { ...conflict.local.value.configuration, ...remoteFields }
+    const fields = Object.keys(relevantFields) as Array<keyof typeof currentFields>
+    const configuration = Object.fromEntries(fields.map((field) => [field, currentFields[field]]))
+    const parsed = syncModel.safeParse({ key, value: { ...syncModelCore(row), configuration } })
+    const canResolve = parsed.success && fields.every((field) => currentFields[field] !== undefined)
+    const local = parsed.success ? parsed.data : conflict.local
+    const { configuration: localFields, ...localCore } = local.value
+    const current = { ...localCore, ...localFields }
+    const changes = Object.entries({ ...remoteCore, ...remoteFields }).flatMap(([name, remote]) => {
+      const field = name as ModelSyncConflictField
+      const value = current[field]
+      return isEqual(value, remote)
+        ? []
+        : [{ field, local: displayModelConflictValue(value), remote: displayModelConflictValue(remote) }]
+    })
+    const version = createHash('sha256')
+      .update(JSON.stringify([state.binding, revision, local, conflict.remote]))
+      .digest('hex')
+    const review: ModelSyncConflict = { version, canResolve, changes }
+    return { kind: 'custom' as const, review, local, remote: conflict.remote }
+  }
+
+  private readModelIdentityReview(
+    tx: DbOrTx,
+    state: PreferenceSyncState,
+    key: SyncModel['key'],
+    row: UserModelRow,
+    wireProviderId: string,
+    revision: number
+  ) {
+    if (
+      row.deletedAt !== null ||
+      state.deletedModels[key] ||
+      state.purgedModels[key] ||
+      !providerService.canPublishProviderSettingsTx(tx, state, wireProviderId)
+    )
+      return
+
+    const membership = state.models[key]
+    let remote: SyncModel | undefined
+    if (membership === undefined) remote = state.heldModels[key]
+    else if (membership === 'linked') {
+      const saved = tx
+        .select({ value: appStateTable.value })
+        .from(appStateTable)
+        .where(eq(appStateTable.key, savedModelConfigurationKey(key)))
+        .get()
+      const entry = savedModelConfiguration.safeParse(saved?.value)
+      if (entry.success && entry.data.binding === state.binding && entry.data.preference.key === key)
+        remote = entry.data.preference
+    }
+    if (!remote) return
+
+    const { configuration: remoteFields, ...remoteCore } = remote.value
+    const current = this.getPortableModelConfiguration(row)
+    const fields = new Set([...Object.keys(this.getPortableModelChanges(row)), ...Object.keys(remoteFields ?? {})])
+    const localFields = Object.fromEntries(
+      [...fields]
+        .map((field) => [field, current[field as keyof typeof current]])
+        .filter(([, value]) => value !== undefined)
+    )
+    const local = syncModel.safeParse({ key, value: { ...syncModelCore(row), configuration: localFields } })
+    const canResolve =
+      local.success &&
+      Object.keys(remoteFields ?? {}).every((field) => current[field as keyof typeof current] !== undefined)
+    const currentValues: Record<string, unknown> = { ...syncModelCore(row), ...localFields }
+    const changes = Object.entries({ ...remoteCore, ...remoteFields }).flatMap(([field, value]) => {
+      const local = currentValues[field]
+      return isEqual(local, value)
+        ? []
+        : [
+            {
+              field: field as ModelSyncConflictField,
+              local: displayModelConflictValue(local),
+              remote: displayModelConflictValue(value)
+            }
+          ]
+    })
+    const kind = membership === 'linked' ? 'identity-recovery' : 'identity'
+    if (kind === 'identity-recovery' && changes.length === 0) return
+    const version = createHash('sha256')
+      .update(JSON.stringify([state.binding, kind, revision, row.updatedAt, local.data, remote]))
+      .digest('hex')
+    const review: ModelSyncConflict = {
+      version,
+      canResolve,
+      changes,
+      ...(kind === 'identity' ? { identityConflict: true } : { savedConfiguration: true })
+    }
+    return { kind, review, local: local.data ?? remote, remote } as const
+  }
+
+  private readModelSettingReview(tx: DbOrTx, state: PreferenceSyncState, row: UserModelRow) {
+    if (!this.isModelSettingReviewable(state, row)) return
+    const wireId = getSyncModelWireId(state, row.id)
+    if (!wireId) return
+    for (const setting of ['endpoints', 'enabled'] as const) {
+      const key = `model_setting/${wireId}/${setting}` as const
+      const revision = state.revisions[key]
+      const conflict = state.conflicts[key]
+      const remote = conflict?.remote ?? state.modelSettingReviews[key]
+      if (!revision || !remote || !isModelSettingSyncRecord(remote) || findFrozenSyncEdit(state, key)) continue
+
+      const value = setting === 'endpoints' ? row.endpointTypes : row.isEnabled
+      const local = syncModelSetting.safeParse({ key, value })
+      if (!local.success) continue
+      const connection = remote.value === true ? this.getModelEnableConnectionTx(tx, state, row) : undefined
+      const mayEnable = remote.value !== true || connection !== undefined
+      const field = setting === 'endpoints' ? 'endpointTypes' : 'isEnabled'
+      const display = (value: SyncModelSetting['value']) =>
+        Array.isArray(value) ? value.join(', ') : value === null ? null : String(value)
+      const version = createHash('sha256')
+        .update(JSON.stringify([state.binding, revision, row.updatedAt, row.isEnabled, local.data, remote, connection]))
+        .digest('hex')
+      const review: ModelSyncConflict = {
+        version,
+        canResolve: true,
+        canUseRemote: mayEnable,
+        changes: [{ field, local: display(value), remote: display(remote.value) }]
+      }
+      return { kind: 'setting' as const, review, local: local.data, remote, row }
+    }
+    return undefined
+  }
+
+  private getModelEnableConnectionTx(tx: DbOrTx, state: PreferenceSyncState, row: UserModelRow) {
+    const wireId = getSyncModelWireId(state, row.id)
+    if (!wireId) return
+    const endpointKey = `model_setting/${wireId}/endpoints` as const
+    if (row.needsRebind || row.isDeprecated || state.modelSettingReviews[endpointKey] || state.conflicts[endpointKey]) {
+      return undefined
+    }
+    const provider = providerService.findByProviderIdTx(tx, row.providerId)
+    if (!provider?.isEnabled || provider.authType !== 'api-key') return undefined
+    const endpoint = row.endpointTypes?.[0] ?? provider.defaultChatEndpoint
+    // Check the exact local route; a fallback could send credentials to a different host.
+    const address = endpoint ? provider.endpointConfigs?.[endpoint]?.baseUrl : undefined
+    if (!address || !portableProviderUrl.safeParse(address).success) return undefined
+    const connection = tx
+      .select({ apiKeys: userProviderTable.apiKeys, updatedAt: userProviderTable.updatedAt })
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, row.providerId))
+      .get()
+    if (
+      !connection ||
+      (!provider.authOptional && !connection.apiKeys?.some(({ isEnabled, key }) => isEnabled && key.trim()))
+    ) {
+      return undefined
+    }
+    return [address, connection.updatedAt] as const
+  }
+
+  private readPresetSyncConflict(tx: DbOrTx, state: PreferenceSyncState, row: UserModelRow, presetModelId: string) {
+    const key = `preset_model/${encodeURIComponent(presetModelId)}/${row.id}` as const
+    const conflict = state.conflicts[key]
+    const revision = state.revisions[key]
+    if (
+      !revision ||
+      findFrozenSyncEdit(state, key) ||
+      !conflict ||
+      !isPresetModelSyncRecord(conflict.local) ||
+      !isPresetModelSyncRecord(conflict.remote) ||
+      conflict.remote.value.presetModelId !== presetModelId ||
+      isManagedCherryAiDefaultModel(row.providerId, row.modelId) ||
+      !this.isPresetSyncProviderTx(tx, row.providerId)
+    )
+      return
+
+    const remote = conflict.remote
+    const remoteOverrides = remote.value.overrides
+    const fields = Object.keys({ ...conflict.local.value.overrides, ...remoteOverrides }) as Array<
+      keyof typeof remoteOverrides
+    >
+    const parsed = syncPresetModel.safeParse({
+      key,
+      value: { presetModelId, overrides: Object.fromEntries(fields.map((field) => [field, row[field]])) }
+    })
+    const local = parsed.success ? parsed.data : conflict.local
+    const changes = Object.entries(remoteOverrides).flatMap(([name, remoteValue]) => {
+      const field = name as Exclude<ModelSyncConflictField, 'input'> | 'inputModalities'
+      const localValue = local.value.overrides[field]
+      return isEqual(localValue, remoteValue)
+        ? []
+        : [
+            {
+              field: field === 'inputModalities' ? ('input' as const) : field,
+              local: localValue === null ? null : displayModelConflictValue(localValue),
+              remote: remoteValue === null ? null : displayModelConflictValue(remoteValue)
+            }
+          ]
+    })
+    const version = createHash('sha256')
+      .update(JSON.stringify([state.binding, revision, local, remote]))
+      .digest('hex')
+    const review: ModelSyncConflict = { version, canResolve: parsed.success, changes }
+    return { kind: 'preset' as const, review, local, remote }
+  }
+
+  resolveSyncConflict(id: string, dto: ResolveModelSyncConflictDto): void {
+    const binding = this.syncBinding
+    if (!binding) throw DataApiErrorFactory.notFound('Model sync conflict', id)
+    const lifecycleEffects = createLifecycleDeletionEffects()
+    application.get('DbService').withWriteTx((tx) => {
+      const state = readPreferenceSyncState(tx, binding)
+      const conflict = this.readSyncConflict(tx, state, id)
+      if (!conflict?.review.canResolve || conflict.review.version !== dto.version)
+        throw DataApiErrorFactory.conflict('The reviewed model configuration has changed', 'Model')
+      if ((dto.choice === 'recover') !== (conflict.kind === 'identity-recovery'))
+        throw DataApiErrorFactory.conflict('The reviewed model configuration has changed', 'Model')
+
+      if (dto.choice === 'remote' && conflict.kind === 'setting' && conflict.review.canUseRemote === false)
+        throw DataApiErrorFactory.conflict('The model requires a locally configured connection', 'Model')
+
+      const { local, remote } = conflict
+      const key = local.key
+      const keepLocal = dto.choice === 'local'
+      if (conflict.kind === 'identity' || conflict.kind === 'identity-recovery') {
+        const { local, remote } = conflict
+        archiveModelSyncConflict(tx, dto.version, { binding, local, remote })
+        const previous = { binding, preference: keepLocal ? remote : local }
+        tx.insert(appStateTable)
+          .values({ key: savedModelConfigurationKey(local.key), value: previous })
+          .onConflictDoUpdate({ target: appStateTable.key, set: { value: previous } })
+          .run()
+        state.models[local.key] = 'linked'
+        delete state.heldModels[local.key]
+        delete state.deferredModelRestores[local.key]
+        if (state.needsRebindModels[local.key] && !keepLocal) {
+          tx.update(userModelTable).set({ needsRebind: true, isEnabled: false }).where(eq(userModelTable.id, id)).run()
+        } else if (keepLocal) {
+          delete state.needsRebindModels[local.key]
+        }
+        if (!keepLocal) this.applyModelSyncTx(tx, state, remote)
+        if (keepLocal || dto.choice === 'recover') {
+          const { configuration, ...core } = keepLocal ? local.value : remote.value
+          const { configuration: previousFields, ...previousCore } = keepLocal ? remote.value : local.value
+          const changes = conflictFieldsToPublish(configuration, previousFields, true)
+          if (!isEqual(core, previousCore) || Object.keys(changes).length) {
+            enqueueSyncRecord(state, {
+              key: local.key,
+              value: {
+                ...core,
+                ...(state.modelsAtSchema2[local.key] || Object.keys(changes).length ? { configuration: changes } : {})
+              }
+            })
+          }
+        }
+      } else if (conflict.kind === 'setting') {
+        archiveModelSyncConflict(tx, dto.version, { binding, local: conflict.local, remote: conflict.remote })
+        const hadLocalEdit = Boolean(state.conflicts[key])
+        delete state.conflicts[key]
+        delete state.modelSettingReviews[conflict.remote.key]
+        if (keepLocal && hadLocalEdit && !isEqual(local.value, remote.value)) enqueueSyncRecord(state, local)
+        if (!keepLocal && !isEqual(local.value, remote.value)) {
+          const { row, remote } = conflict
+          const updates =
+            typeof remote.value === 'boolean'
+              ? { isEnabled: remote.value }
+              : { endpointTypes: remote.value, isEnabled: false }
+          tx.update(userModelTable)
+            .set({ ...updates, updatedAt: Math.max(Date.now(), row.updatedAt + 1) })
+            .where(eq(userModelTable.id, id))
+            .run()
+        }
+      } else if (conflict.kind === 'lifecycle') {
+        delete state.conflicts[key]
+        const revision = state.revisions[key]!
+        const localLifecycle = isModelLifecycleSyncRecord(local) ? local : null
+        const remoteLifecycle = isModelLifecycleSyncRecord(remote) ? remote : null
+        delete state.pending[key]
+        if (localLifecycle) {
+          if (keepLocal) {
+            if (localLifecycle.action === 'delete') {
+              const record = syncModelLifecycle.safeParse({ key, value: null, action: 'delete' })
+              if (!record.success) throw new Error('Preference sync could not build a model delete')
+              delete state.needsRebindModels[key]
+              delete state.restoreFollowUps[key]
+              state.pending[key] = { preference: record.data, baseRevision: revision }
+            } else if (localLifecycle.action === 'restore') {
+              const restoreRevision = state.deletedModels[key]
+              if (restoreRevision === undefined)
+                throw new Error('Preference sync could not find the model deletion to restore')
+              const record = syncModelLifecycle.safeParse({
+                key,
+                value: null,
+                action: 'restore',
+                restoreRevision
+              })
+              if (!record.success) throw new Error('Preference sync could not build a model restore')
+              delete state.purgeFollowUps[key]
+              state.pending[key] = { preference: record.data, baseRevision: revision }
+            }
+          } else if (remoteLifecycle) {
+            this.applyModelLifecycleSyncTx(tx, state, remoteLifecycle, lifecycleEffects)
+          } else if (isModelSyncRecord(remote)) {
+            if (localLifecycle.action === 'delete') {
+              const row = tx.select().from(userModelTable).where(eq(userModelTable.id, id)).get()
+              if (row && row.presetModelId === null) {
+                tx.update(userModelTable)
+                  .set({
+                    deletedAt: null,
+                    deletedRevision: null,
+                    needsRebind: false,
+                    isEnabled: false,
+                    updatedAt: Math.max(Date.now(), row.updatedAt + 1)
+                  })
+                  .where(eq(userModelTable.id, id))
+                  .run()
+              }
+              delete state.restoreFollowUps[key]
+              delete state.purgeFollowUps[key]
+              this.applyModelSyncTx(tx, state, remote)
+            } else if (localLifecycle.action === 'restore') {
+              this.applyModelSyncTx(tx, state, remote)
+              const restoreRevision = state.deletedModels[key]
+              if (restoreRevision !== undefined) {
+                const record = syncModelLifecycle.safeParse({
+                  key,
+                  value: null,
+                  action: 'restore',
+                  restoreRevision
+                })
+                if (!record.success) throw new Error('Preference sync could not build a model restore')
+                delete state.purgeFollowUps[key]
+                state.pending[key] = { preference: record.data, baseRevision: revision }
+              }
+            }
+          }
+        } else if (remoteLifecycle) {
+          if (!keepLocal) {
+            this.applyModelLifecycleSyncTx(tx, state, remoteLifecycle, lifecycleEffects)
+          } else if (remoteLifecycle.action === 'delete') {
+            const restore = syncModelLifecycle.safeParse({
+              key,
+              value: null,
+              action: 'restore',
+              restoreRevision: revision
+            })
+            if (!restore.success) throw new Error('Preference sync could not build a model restore')
+            state.restoreFollowUps[key] = local
+            state.pending[key] = { preference: restore.data, baseRevision: revision }
+          } else if (remoteLifecycle.action === 'restore') {
+            this.applyModelLifecycleSyncTx(tx, state, remoteLifecycle, lifecycleEffects)
+            state.pending[key] = { preference: local, baseRevision: revision }
+          }
+        }
+      } else if (conflict.kind === 'preset') {
+        const { local, remote } = conflict
+        archiveModelSyncConflict(tx, dto.version, { binding, local, remote })
+        delete state.conflicts[key]
+        const overrides = conflictFieldsToPublish(local.value.overrides, remote.value.overrides, keepLocal)
+        if (keepLocal) linkPresetModelFields(state, local)
+        else this.projectPresetModelOverridesTx(tx, state, id, remote)
+        if (Object.keys(overrides).length > 0) {
+          enqueueSyncRecord(state, { key: local.key, value: { presetModelId: local.value.presetModelId, overrides } })
+        }
+      } else {
+        const { local, remote } = conflict
+        archiveModelSyncConflict(tx, dto.version, { binding, local, remote })
+        delete state.conflicts[key]
+        const { configuration: localFields, ...localCore } = local.value
+        const { configuration: remoteFields, ...remoteCore } = remote.value
+        const configuration = conflictFieldsToPublish(localFields, remoteFields, keepLocal)
+        if (!keepLocal) this.applyModelSyncTx(tx, state, remote)
+        if ((keepLocal && !isEqual(localCore, remoteCore)) || Object.keys(configuration).length > 0) {
+          enqueueSyncRecord(state, {
+            key: local.key,
+            value: {
+              ...(keepLocal ? localCore : remoteCore),
+              ...(state.modelsAtSchema2[local.key] || Object.keys(configuration).length ? { configuration } : {})
+            }
+          })
+        }
+      }
+      writePreferenceSyncState(tx, state)
+    })
+    notifyLifecycleDeletionEffects(lifecycleEffects)
+    notifyDataApiDataChange([
+      { endpoint: '/model-sync-conflicts/:uniqueModelId*', entityIds: [id] },
+      { endpoint: '/models', kind: 'membership', entityIds: [id] },
+      { endpoint: '/models/:uniqueModelId*', entityIds: [id] }
+    ])
+  }
+
+  applyModelSyncTx(tx: DbOrTx, state: PreferenceSyncState, model: SyncModel): string | undefined {
+    const { key, value } = model
+    const { configuration, ...core } = value
+    const pending = (state.heldModels[key] ?? state.deferredModels[key])?.value.configuration
+    const merged = pending ? { ...pending, ...configuration } : configuration
+    const wireId = key.slice('model/'.length)
+    const { providerId: wireProviderId, modelId } = parseUniqueModelId(UniqueModelIdSchema.parse(wireId))
+    const providerId = getSyncProviderLocalId(state, wireProviderId)
+    const id = createUniqueModelId(providerId, modelId)
+    const providerKey = `provider/${wireProviderId}` as const
+    const provider = state.providers[providerKey]
+    if (
+      provider === 'removed' ||
+      state.models[key] === 'removed' ||
+      state.purgedModels[key] ||
+      state.purgedProviders[providerKey]
+    ) {
+      delete state.deferredModels[key]
+      return
+    }
+    const deferred = merged ? { key, value: { ...core, configuration: merged } } : model
+    if (provider !== 'linked' || state.deletedModels[key] || state.deletedProviders[providerKey]) {
+      state.deferredModels[key] = deferred
+      return
+    }
+    const providerRow = tx
+      .select({ deletedAt: userProviderTable.deletedAt, needsRebind: userProviderTable.needsRebind })
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, providerId))
+      .get()
+    if (!providerRow || providerRow.deletedAt != null) {
+      state.deferredModels[key] = deferred
+      return
+    }
+    const { input, ...details } = merged ?? {}
+    const updates = {
+      ...core,
+      ...details,
+      ...(input ? { inputModalities: input.modalities, inputModalitiesExplicit: input.explicit } : {})
+    }
+    const existing = tx
+      .select({ presetModelId: userModelTable.presetModelId, deletedAt: userModelTable.deletedAt })
+      .from(userModelTable)
+      .where(eq(userModelTable.id, id))
+      .get()
+    if (state.models[key] === 'linked') {
+      if (!existing || existing.presetModelId !== null) throw new Error('Synced model identity changed')
+      if (existing.deletedAt != null) return
+      tx.update(userModelTable).set(updates).where(eq(userModelTable.id, id)).run()
+    } else {
+      if (existing || state.heldModels[key]) {
+        state.heldModels[key] = merged ? { key, value: { ...core, configuration: merged } } : model
+        delete state.deferredModels[key]
+        return
+      }
+      insertManyWithOrderKey(
+        tx,
+        userModelTable,
+        [
+          {
+            id,
+            providerId,
+            modelId,
+            isEnabled: false,
+            needsRebind: Boolean(providerRow.needsRebind),
+            ...updates
+          }
+        ],
+        {
+          pkColumn: userModelTable.id,
+          scope: eq(userModelTable.providerId, providerId)
+        }
+      )
+      state.models[key] = 'linked'
+    }
+    delete state.deferredModels[key]
+    return id
+  }
+
+  applyModelLifecycleSyncTx(
+    tx: DbOrTx,
+    state: PreferenceSyncState,
+    record: SyncModelLifecycle,
+    effects?: LifecycleDeletionEffects
+  ): string | undefined {
+    const wireId = record.key.slice('model/'.length)
+    const { providerId: wireProviderId, modelId } = parseUniqueModelId(UniqueModelIdSchema.parse(wireId))
+    const providerId = getSyncProviderLocalId(state, wireProviderId)
+    const id = createUniqueModelId(providerId, modelId)
+    if (state.purgedModels[record.key] && record.action !== 'purge') return
+    const membership = state.models[record.key]
+    const linked = membership === 'linked'
+    const row = tx.select().from(userModelTable).where(eq(userModelTable.id, id)).get()
+
+    if (record.action === 'delete') {
+      if (!linked || !row || row.presetModelId !== null) return
+      const updatedAt = Math.max(Date.now(), row.updatedAt + 1)
+      tx.update(userModelTable)
+        .set({
+          deletedAt: row.deletedAt ?? updatedAt,
+          deletedRevision: state.deletedModels[record.key] ?? row.deletedRevision,
+          needsRebind: false,
+          isEnabled: false,
+          updatedAt
+        })
+        .where(eq(userModelTable.id, id))
+        .run()
+      return id
+    }
+
+    if (record.action === 'restore') {
+      const providerKey = `provider/${wireProviderId}` as const
+      if (
+        state.providers[providerKey] === 'removed' ||
+        state.purgedProviders[providerKey] ||
+        membership === 'removed'
+      ) {
+        delete state.deferredModelRestores[record.key]
+        return
+      }
+      if (state.providers[providerKey] !== 'linked' || state.deletedProviders[providerKey]) {
+        state.deferredModelRestores[record.key] = record.restoreRevision
+        return
+      }
+      const providerRow = tx
+        .select({ deletedAt: userProviderTable.deletedAt, presetProviderId: userProviderTable.presetProviderId })
+        .from(userProviderTable)
+        .where(eq(userProviderTable.providerId, providerId))
+        .get()
+      if (!providerRow || providerRow.deletedAt != null || providerRow.presetProviderId !== null) {
+        state.deferredModelRestores[record.key] = record.restoreRevision
+        return
+      }
+      delete state.deferredModelRestores[record.key]
+      if (!linked && (membership !== undefined || row || state.heldModels[record.key])) return
+      const needsRebind = Boolean(state.needsRebindModels[record.key])
+      if (row) {
+        if (row.presetModelId !== null) return
+        const updatedAt = Math.max(Date.now(), row.updatedAt + 1)
+        tx.update(userModelTable)
+          .set({ deletedAt: null, deletedRevision: null, needsRebind, isEnabled: false, updatedAt })
+          .where(eq(userModelTable.id, id))
+          .run()
+      } else {
+        insertManyWithOrderKey(
+          tx,
+          userModelTable,
+          [
+            {
+              id,
+              providerId,
+              modelId,
+              name: modelId,
+              capabilities: [],
+              supportsStreaming: false,
+              isEnabled: false,
+              needsRebind
+            }
+          ],
+          {
+            pkColumn: userModelTable.id,
+            scope: eq(userModelTable.providerId, providerId)
+          }
+        )
+        state.models[record.key] = 'linked'
+      }
+      return id
+    }
+
+    if (!linked) return
+    if (row) {
+      pinService.purgeForEntityTx(tx, 'model', id)
+      pluginStorageService.purgeForEntityTx(tx, 'model', id)
+      const affectedSessionIds = [...selectSessionsUsingModelsTx(tx, [id]), ...clearDeletedLocalAgentModelsTx(tx, [id])]
+      tx.delete(userModelTable).where(eq(userModelTable.id, id)).run()
+      if (effects) {
+        effects.pinsPurged = true
+        clearDeletedModelReferencesTx(tx, [id], effects.referenceChanges)
+        effects.purgedModelIds.push(id)
+        effects.affectedSessionIds.push(...affectedSessionIds)
+      }
+    }
+    if (this.syncBinding) {
+      state.models[record.key] = 'removed'
+      state.purgedModels[record.key] ??= state.revisions[record.key] ?? 1
+      discardPendingModelReferences(state, wireId)
+      delete state.deletedModels[record.key]
+      delete state.needsRebindModels[record.key]
+      delete state.pending[record.key]
+      delete state.deferredModels[record.key]
+      delete state.deferredModelRestores[record.key]
+      delete state.heldModels[record.key]
+      delete state.restoreFollowUps[record.key]
+      delete state.purgeFollowUps[record.key]
+    }
+    return id
+  }
+
+  canApplyDefaultModelSyncTx(
+    tx: DbOrTx,
+    state: PreferenceSyncState,
+    id: string,
+    painting: boolean,
+    allowImporting = false
+  ): boolean {
+    const canUse = (membership: 'linked' | 'importing' | 'removed' | undefined) =>
+      allowImporting ? isSyncEntityTracked(membership) : membership === 'linked'
+    if (!canUse(state.models[`model/${id}`])) return false
+    const match = tx
+      .select({
+        model: userModelTable,
+        isProviderEnabled: userProviderTable.isEnabled,
+        providerDeletedAt: userProviderTable.deletedAt,
+        providerNeedsRebind: userProviderTable.needsRebind,
+        endpointConfigs: userProviderTable.endpointConfigs
+      })
+      .from(userModelTable)
+      .innerJoin(userProviderTable, eq(userModelTable.providerId, userProviderTable.providerId))
+      .where(eq(userModelTable.id, getSyncModelLocalId(state, id)))
+      .get()
+    if (
+      !match ||
+      match.model.deletedAt != null ||
+      match.model.needsRebind ||
+      !match.model.isEnabled ||
+      match.model.isDeprecated ||
+      match.providerDeletedAt != null ||
+      match.providerNeedsRebind ||
+      !match.isProviderEnabled ||
+      !canUse(state.providers[`provider/${parseUniqueModelId(UniqueModelIdSchema.parse(id)).providerId}`]) ||
+      !Object.values(match.endpointConfigs ?? {}).some((endpoint) => endpoint?.baseUrl?.trim())
+    )
+      return false
+
+    const [model] = this.enrichRowsFromRegistryTx(tx, [match.model])
+    return Boolean(model && (painting ? isGenerateImageModel(model) : !isNonChatModel(model)))
+  }
+
+  getPresetDefaultModelReferenceTx(tx: DbOrTx, id: unknown): PresetDefaultModelReference | undefined {
+    if (typeof id !== 'string') return
+    const row = tx
+      .select({ id: userModelTable.id, presetModelId: userModelTable.presetModelId })
+      .from(userModelTable)
+      .innerJoin(userProviderTable, eq(userProviderTable.providerId, userModelTable.providerId))
+      .where(
+        and(
+          eq(userModelTable.id, id),
+          isNull(userModelTable.deletedAt),
+          isNull(userProviderTable.deletedAt),
+          eq(userProviderTable.needsRebind, false),
+          eq(userProviderTable.presetProviderId, userProviderTable.providerId)
+        )
+      )
+      .get()
+    const reference = presetDefaultModelReference.safeParse(row)
+    if (!reference.success) return
+    const { providerId, modelId } = parseUniqueModelId(reference.data.id)
+    return isManagedCherryAiDefaultModel(providerId, modelId) ? undefined : reference.data
+  }
+
+  canApplyPresetDefaultModelSyncTx(tx: DbOrTx, reference: PresetDefaultModelReference, painting: boolean): boolean {
+    const local = this.getPresetDefaultModelReferenceTx(tx, reference.id)
+    if (local?.presetModelId !== reference.presetModelId) return false
+    const configured = this.getConfiguredSyncModelTx(tx, reference.id)
+    if (!configured || configured.model.isHidden) return false
+    const { model, provider } = configured
+    const { modelId } = parseUniqueModelId(reference.id)
+    if (providerRegistryService.resolveModel(provider, modelId).presetModel?.id !== reference.presetModelId)
+      return false
+    // Never activate a preset on the basis of an account session from another device.
+    if (
+      provider.authType !== 'api-key' ||
+      (!provider.authOptional && !provider.apiKeys?.some((key) => key.isEnabled))
+    ) {
+      return false
+    }
+    return painting ? isGenerateImageModel(model) : !isNonChatModel(model)
+  }
+
+  canApplyPaintingProviderSyncTx(
+    tx: DbOrTx,
+    state: PreferenceSyncState,
+    providerId: string,
+    allowImporting: boolean
+  ): boolean {
+    const wireId = providerId
+    providerId = getSyncProviderLocalId(state, wireId)
+    const provider = providerService.findByProviderIdTx(tx, providerId)
+    if (
+      !provider?.isEnabled ||
+      provider.authType !== 'api-key' ||
+      (provider.authMethods && !provider.authMethods.includes('api-key')) ||
+      (!provider.authOptional && !provider.apiKeys.some((key) => key.isEnabled)) ||
+      !Object.values(provider.endpointConfigs ?? {}).some((endpoint) => endpoint?.baseUrl?.trim())
+    )
+      return false
+
+    if (provider.presetProviderId !== providerId) {
+      const membership = state.providers[`provider/${wireId}`]
+      if (provider.presetProviderId || (allowImporting ? !isSyncEntityTracked(membership) : membership !== 'linked'))
+        return false
+    }
+
+    const rows = tx
+      .select()
+      .from(userModelTable)
+      .where(
+        and(
+          eq(userModelTable.providerId, providerId),
+          eq(userModelTable.isEnabled, true),
+          isNull(userModelTable.deletedAt)
+        )
+      )
+      .all()
+    return this.enrichRowsFromRegistryTx(tx, rows).some(
+      (model) => !model.isDeprecated && isAvailablePaintingModel(model)
+    )
+  }
+
+  getConfiguredSyncModelTx(tx: DbOrTx, id: string, state?: PreferenceSyncState) {
+    const model = this.findByIdTx(tx, state ? getSyncModelLocalId(state, id) : id)
+    if (!model?.isEnabled || model.isDeprecated || model.needsRebind) return null
+    if (state) {
+      const providerKey = `provider/${parseUniqueModelId(UniqueModelIdSchema.parse(id)).providerId}` as const
+      const modelKey = `model/${id}` as const
+      if (
+        (state.revisions[providerKey] && state.providers[providerKey] !== 'linked') ||
+        (state.revisions[modelKey] && state.models[modelKey] !== 'linked') ||
+        state.deletedProviders[providerKey] ||
+        state.purgedProviders[providerKey] ||
+        state.deletedModels[modelKey] ||
+        state.purgedModels[modelKey]
+      )
+        return null
+    }
+    const provider = providerService.findByProviderIdTx(tx, model.providerId)
+    if (
+      !provider?.isEnabled ||
+      provider.needsRebind ||
+      !Object.values(provider.endpointConfigs ?? {}).some((endpoint) => endpoint?.baseUrl?.trim())
+    )
+      return null
+    return { model, provider }
   }
 
   private getRegistryBaseline(providerContext: ReasoningProviderContext, modelId: string): Model | null {
@@ -784,6 +2049,20 @@ class ModelService {
       })
     }
 
+    const knowledgeBaseModelIds = new Set(
+      findModelsUsedByKnowledgeBasesTx(
+        db,
+        rows.map((row) => row.id)
+      )
+    )
+    if (knowledgeBaseModelIds.size > 0) {
+      logger.warn('Skipped knowledge-base embedding model removal during reconcile', {
+        providerId,
+        skippedCount: knowledgeBaseModelIds.size,
+        skippedIds: [...knowledgeBaseModelIds]
+      })
+    }
+
     const removableCustomModelIds = new Set([...customModelIds].filter((id) => !userDefaultIds.has(id)))
 
     if (managedDefaultIds.size > 0) {
@@ -804,7 +2083,11 @@ class ModelService {
 
     return {
       toRemove: toRemove.filter(
-        (id) => !managedDefaultIds.has(id) && !userDefaultIds.has(id) && !removableCustomModelIds.has(id)
+        (id) =>
+          !managedDefaultIds.has(id) &&
+          !userDefaultIds.has(id) &&
+          !removableCustomModelIds.has(id) &&
+          !knowledgeBaseModelIds.has(id)
       ),
       presetBackedRemovalIds
     }
@@ -822,7 +2105,7 @@ class ModelService {
 
     const availableProviderIds = query.providerId ? undefined : providerService.listAvailableProviderIds()
 
-    const conditions: SQL[] = []
+    const conditions: SQL[] = [query.inTrash ? isNotNull(userModelTable.deletedAt) : isNull(userModelTable.deletedAt)]
 
     if (query.providerId) {
       conditions.push(eq(userModelTable.providerId, query.providerId))
@@ -1022,7 +2305,8 @@ class ModelService {
    */
   findByIdTx(tx: Pick<DbType, 'select'>, id: string): Model | null {
     const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
-    if (!row || !this.isAvailable(row.model)) return null
+    if (!row || !this.isAvailable(row.model) || !isProviderIdentityAvailable(row) || row.model.deletedAt != null)
+      return null
 
     return this.enrichRowsFromRegistryTx(tx, [row.model])[0] ?? null
   }
@@ -1030,7 +2314,7 @@ class ModelService {
   /** Check model existence under an available provider. */
   existsByIdTx(tx: Pick<DbType, 'select'>, id: string): boolean {
     const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
-    return row !== undefined && isProviderIdentityAvailable(row)
+    return row !== undefined && isProviderIdentityAvailable(row) && row.model.deletedAt == null
   }
 
   /**
@@ -1075,7 +2359,9 @@ class ModelService {
 
     for (const model of this.enrichRowsFromRegistryTx(
       tx,
-      rows.map((row) => row.model)
+      rows
+        .filter((row) => isProviderIdentityAvailable(row) && row.model.deletedAt == null && !row.model.needsRebind)
+        .map((row) => row.model)
     )) {
       if (model.name) result.set(model.id, model.name)
     }
@@ -1093,7 +2379,13 @@ class ModelService {
     const [row] = db
       .select()
       .from(userModelTable)
-      .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+      .where(
+        and(
+          eq(userModelTable.providerId, providerId),
+          eq(userModelTable.modelId, modelId),
+          isNull(userModelTable.deletedAt)
+        )
+      )
       .limit(1)
       .all()
 
@@ -1147,6 +2439,7 @@ class ModelService {
               pkColumn: userModelTable.id,
               scope: eq(userModelTable.providerId, providerId)
             }) as UserModelRow[]
+            for (const row of inserted) this.enqueueModelSyncTx(tx, row)
             results.push(...inserted)
           }
           return results
@@ -1187,32 +2480,45 @@ class ModelService {
     providerService.assertAvailable(providerId)
     assertManagedCherryAiDefaultModelPatchAllowed(providerId, modelId, dto)
 
-    const db = application.get('DbService').getDb()
+    const dbService = application.get('DbService')
+    const db = dbService.getDb()
 
-    // Fetch existing row (also verifies existence)
-    const [existing] = db
-      .select()
-      .from(userModelTable)
-      .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-      .limit(1)
-      .all()
+    const row = dbService.withWriteTx((tx) => {
+      // Fetch existing row (also verifies existence)
+      const [existing] = tx
+        .select()
+        .from(userModelTable)
+        .where(
+          and(
+            eq(userModelTable.providerId, providerId),
+            eq(userModelTable.modelId, modelId),
+            isNull(userModelTable.deletedAt)
+          )
+        )
+        .limit(1)
+        .all()
 
-    if (!existing) {
-      throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
-    }
+      if (!existing) {
+        throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+      }
 
-    const updates = this.buildUpdatesTx(db, existing, dto)
+      const updates = this.buildUpdatesTx(tx, existing, dto)
+      if (existing.needsRebind && dto.isEnabled === true) updates.needsRebind = false
 
-    if (Object.keys(updates).length === 0) {
-      return this.enrichRowsFromRegistryTx(db, [existing])[0]
-    }
+      if (Object.keys(updates).length === 0) {
+        return existing
+      }
 
-    const [row] = db
-      .update(userModelTable)
-      .set(updates)
-      .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-      .returning()
-      .all()
+      const [updated] = tx
+        .update(userModelTable)
+        .set(updates)
+        .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+        .returning()
+        .all()
+      if (existing.needsRebind && dto.isEnabled === true) this.clearModelNeedsRebindTx(tx, existing.id)
+      this.enqueueModelSyncTx(tx, updated, existing)
+      return updated
+    })
 
     logger.info('Updated model', { providerId, modelId, changes: Object.keys(dto) })
 
@@ -1245,7 +2551,11 @@ class ModelService {
       const existingById = new Map<string, UserModelRow>()
       for (let i = 0; i < uniqueIds.length; i += SQLITE_INARRAY_CHUNK) {
         const chunk = uniqueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
-        const fetched = tx.select().from(userModelTable).where(inArray(userModelTable.id, chunk)).all()
+        const fetched = tx
+          .select()
+          .from(userModelTable)
+          .where(and(inArray(userModelTable.id, chunk), isNull(userModelTable.deletedAt)))
+          .all()
         for (const row of fetched) existingById.set(row.id, row)
       }
 
@@ -1275,6 +2585,7 @@ class ModelService {
         }
 
         const updates = this.buildUpdatesTx(tx, existing, patch, providerContexts)
+        if (existing.needsRebind && patch.isEnabled === true) updates.needsRebind = false
 
         if (Object.keys(updates).length === 0) {
           results.push(existing)
@@ -1282,6 +2593,8 @@ class ModelService {
         }
 
         const [row] = tx.update(userModelTable).set(updates).where(eq(userModelTable.id, existing.id)).returning().all()
+        if (existing.needsRebind && patch.isEnabled === true) this.clearModelNeedsRebindTx(tx, existing.id)
+        this.enqueueModelSyncTx(tx, row, existing)
 
         existingById.set(id, row)
         results.push(row)
@@ -1353,6 +2666,76 @@ class ModelService {
     return result.models
   }
 
+  private queueModelSyncDeletesTx(tx: DbOrTx, ids: readonly string[]): void {
+    if (!this.syncBinding || ids.length === 0) return
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    let changed = false
+    for (const id of ids) {
+      const wireId = getSyncModelWireId(state, id)
+      if (!wireId) continue
+      const key = `model/${wireId}` as const
+      changed = discardPendingModelReferences(state, wireId) || changed
+      if (state.purgedModels[key] || state.deletedModels[key]) continue
+      if (!isSyncEntityTracked(state.models[key])) continue
+      const revision = state.revisions[key] ?? 0
+      delete state.pending[key]
+      delete state.conflicts[key]
+      delete state.restoreFollowUps[key]
+      delete state.purgeFollowUps[key]
+      delete state.needsRebindModels[key]
+      if (revision > 0 || findFrozenSyncEdit(state, key)) {
+        const record = syncModelLifecycle.safeParse({ key, value: null, action: 'delete' })
+        if (record.success) {
+          state.pending[key] = { preference: record.data, baseRevision: revision }
+          changed = true
+        }
+      } else {
+        changed = markSyncModelRemoved(state, wireId) || changed
+      }
+    }
+    if (changed) writePreferenceSyncState(tx, state)
+  }
+
+  private queueModelSyncPermanentTx(tx: DbOrTx, id: string): void {
+    if (!this.syncBinding) return
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const wireId = getSyncModelWireId(state, id)
+    if (!wireId) return
+    const key = `model/${wireId}` as const
+    if (!state.models[key]) return
+    const referencesChanged = discardPendingModelReferences(state, wireId)
+    if (!isSyncEntityTracked(state.models[key]) && !state.deletedModels[key] && state.pending[key] === undefined) {
+      if (state.models[key] || referencesChanged) {
+        if (state.models[key]) state.models[key] = 'removed'
+        writePreferenceSyncState(tx, state)
+      }
+      return
+    }
+    discardModelSettingsForPurge(state, wireId)
+    if (state.models[key] !== 'importing') state.models[key] = 'removed'
+    delete state.pending[key]
+    delete state.conflicts[key]
+    delete state.restoreFollowUps[key]
+    const deletedRevision = state.deletedModels[key]
+    const revision = state.revisions[key] ?? 0
+    const frozen = findFrozenSyncEdit(state, key)
+    const purge = syncModelLifecycle.safeParse({ key, value: null, action: 'purge' })
+    if (deletedRevision !== undefined && !frozen && purge.success) {
+      state.pending[key] = { preference: purge.data, baseRevision: deletedRevision }
+      delete state.purgeFollowUps[key]
+    } else if (revision > 0 || frozen) {
+      if (!frozen || !isModelLifecycleSyncRecord(frozen.preference) || frozen.preference.action === 'restore') {
+        const record = syncModelLifecycle.safeParse({ key, value: null, action: 'delete' })
+        if (record.success) state.pending[key] = { preference: record.data, baseRevision: revision }
+      }
+      state.purgeFollowUps[key] = true
+    } else {
+      delete state.pending[key]
+      delete state.purgeFollowUps[key]
+    }
+    writePreferenceSyncState(tx, state)
+  }
+
   private applyProviderModelReconcile(
     providerId: string,
     payload: ProviderModelReconcilePayload
@@ -1360,44 +2743,68 @@ class ModelService {
     const dbService = application.get('DbService')
     const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
     const deletedIds: string[] = []
-    const affectedSessionIds: string[] = []
-    const referenceChanges = createModelDeletionReferenceChanges()
     const rows = withSqliteErrors(
       () =>
         dbService.withWriteTx((tx) => {
           for (let i = 0; i < payload.toRemove.length; i += SQLITE_INARRAY_CHUNK) {
             const chunk = payload.toRemove.slice(i, i + SQLITE_INARRAY_CHUNK)
-            // Read affected session overrides before the rows go: the FK clears
-            // agent_session.model on delete and only these ids know which sessions re-fetched.
-            affectedSessionIds.push(...selectSessionsUsingModelsTx(tx, chunk))
+            const now = Date.now()
             const deletedRows = tx
-              .delete(userModelTable)
-              .where(and(eq(userModelTable.providerId, providerId), inArray(userModelTable.id, chunk)))
+              .update(userModelTable)
+              .set({ deletedAt: now, deletedRevision: null, needsRebind: false, isEnabled: false, updatedAt: now })
+              .where(
+                and(
+                  eq(userModelTable.providerId, providerId),
+                  inArray(userModelTable.id, chunk),
+                  isNull(userModelTable.deletedAt)
+                )
+              )
               .returning({ id: userModelTable.id })
               .all()
-            deletedIds.push(...deletedRows.map((row) => row.id))
-            if (deletedRows.length > 0) {
-              const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
-              clearDeletedModelReferencesTx(tx, deletedChunkIds, referenceChanges)
-              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
-              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
-            }
+            const deletedChunkIds = deletedRows.map((row) => row.id)
+            deletedIds.push(...deletedChunkIds)
+            this.queueModelSyncDeletesTx(tx, deletedChunkIds)
           }
 
-          // Chunk per-INSERT to stay under SQLite's compound-statement parameter limit.
+          const existingIds = new Set<string>()
+          const valueIds = values.map((value) => value.id)
+          for (let i = 0; i < valueIds.length; i += SQLITE_INARRAY_CHUNK) {
+            const chunk = valueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+            const existing = tx
+              .select({ id: userModelTable.id })
+              .from(userModelTable)
+              .where(inArray(userModelTable.id, chunk))
+              .all()
+            for (const row of existing) existingIds.add(row.id)
+          }
+          const state = this.syncBinding ? readPreferenceSyncState(tx, this.syncBinding) : undefined
+          const pendingIds = new Set(existingIds)
+          const additions = values.filter((value) => {
+            const wireId = state && getSyncModelWireId(state, value.id)
+            const key = `model/${wireId}` as const
+            if (pendingIds.has(value.id) || (wireId && (state?.purgedModels[key] || state?.deletedModels[key])))
+              return false
+            pendingIds.add(value.id)
+            return true
+          })
           const INSERT_CHUNK_SIZE = 500
-          for (let offset = 0; offset < values.length; offset += INSERT_CHUNK_SIZE) {
-            insertManyWithOrderKey(tx, userModelTable, values.slice(offset, offset + INSERT_CHUNK_SIZE), {
-              pkColumn: userModelTable.id,
-              scope: eq(userModelTable.providerId, providerId)
-            })
+          for (let offset = 0; offset < additions.length; offset += INSERT_CHUNK_SIZE) {
+            const inserted = insertManyWithOrderKey(
+              tx,
+              userModelTable,
+              additions.slice(offset, offset + INSERT_CHUNK_SIZE),
+              {
+                pkColumn: userModelTable.id,
+                scope: eq(userModelTable.providerId, providerId)
+              }
+            ) as UserModelRow[]
+            for (const row of inserted) this.enqueueModelSyncTx(tx, row)
           }
 
           const current = tx
             .select()
             .from(userModelTable)
-            .where(eq(userModelTable.providerId, providerId))
+            .where(and(eq(userModelTable.providerId, providerId), isNull(userModelTable.deletedAt)))
             .orderBy(asc(userModelTable.orderKey))
             .all()
           if (!payload.ollamaVisionIds?.length) return current
@@ -1419,56 +2826,193 @@ class ModelService {
       createModelsSqliteHandlers(values)
     )
 
-    if (deletedIds.length > 0) pinService.notifyPurged()
-    notifyModelsDeleted(deletedIds, affectedSessionIds, referenceChanges)
+    notifyModelsDeleted(deletedIds, [], createModelDeletionReferenceChanges())
+    notifyDataApiDataChange([{ endpoint: '/model-sync-conflicts/:uniqueModelId*', entityIds: deletedIds }])
     return { models: this.enrichRowsFromRegistryTx(dbService.getDb(), rows), deletedIds }
   }
 
   /**
-   * Delete a model
+   * Move a custom model to the local Recycle Bin, or permanently delete a
+   * model that is already there. Ordinary deletion preserves pins, sessions,
+   * plugin state, and configuration for restore.
    */
-  delete(providerId: string, modelId: string): void {
+  delete(providerId: string, modelId: string, query: DeleteModelQuery = {}): void {
     providerService.assertAvailable(providerId)
     assertManagedCherryAiDefaultModelMutationAllowed(providerId, modelId, `delete model ${providerId}/${modelId}`)
 
     const uniqueModelId = createUniqueModelId(providerId, modelId)
     assertModelNotUsedAsDefaultModel(uniqueModelId, `delete model ${uniqueModelId}`)
+    const permanent = query.permanent === true
 
     let affectedSessionIds: string[] = []
     const referenceChanges = createModelDeletionReferenceChanges()
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
-          affectedSessionIds = selectSessionsUsingModelsTx(tx, [uniqueModelId])
-          const rows = tx
-            .delete(userModelTable)
+          const row = tx
+            .select()
+            .from(userModelTable)
             .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-            .returning({ id: userModelTable.id })
-            .all()
-
-          if (rows.length === 0) {
-            throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+            .get()
+          if (!row) throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+          assertModelsNotUsedByKnowledgeBasesTx(tx, [row.id], `delete model ${uniqueModelId}`)
+          if (permanent) {
+            if (row.deletedAt == null) {
+              throw DataApiErrorFactory.invalidOperation(
+                `permanently delete model ${uniqueModelId}`,
+                'model must be moved to the Recycle Bin before permanent deletion'
+              )
+            }
+            if (query.archivedAt !== undefined && row.deletedAt !== query.archivedAt)
+              throw DataApiErrorFactory.conflict('Model archive entry changed', 'Model')
+            affectedSessionIds = selectSessionsUsingModelsTx(tx, [uniqueModelId])
+            const rows = tx
+              .delete(userModelTable)
+              .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+              .returning({ id: userModelTable.id })
+              .all()
+            if (rows.length === 0) {
+              throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+            }
+            affectedSessionIds.push(
+              ...clearDeletedLocalAgentModelsTx(
+                tx,
+                rows.map(({ id }) => id)
+              )
+            )
+            clearDeletedModelReferencesTx(tx, [rows[0].id], referenceChanges)
+            pinService.purgeForEntityTx(tx, 'model', rows[0].id)
+            pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
+            this.queueModelSyncPermanentTx(tx, rows[0].id)
+            return
           }
-
-          affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, [rows[0].id]))
-          clearDeletedModelReferencesTx(tx, [rows[0].id], referenceChanges)
-          pinService.purgeForEntityTx(tx, 'model', rows[0].id)
-          pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
+          if (row.deletedAt != null) {
+            throw DataApiErrorFactory.conflict('Model is already in the Recycle Bin', 'Model')
+          }
+          const now = Math.max(Date.now(), row.updatedAt + 1)
+          tx.update(userModelTable)
+            .set({
+              deletedAt: now,
+              deletedRevision: null,
+              needsRebind: false,
+              isEnabled: false,
+              updatedAt: now
+            })
+            .where(eq(userModelTable.id, row.id))
+            .run()
+          this.queueModelSyncDeletesTx(tx, [row.id])
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
-    pinService.notifyPurged()
-    notifyModelsDeleted([uniqueModelId], affectedSessionIds, referenceChanges)
+    if (permanent) {
+      pinService.notifyPurged()
+      notifyModelsDeleted([uniqueModelId], affectedSessionIds, referenceChanges)
+    } else {
+      notifyModelsDeleted([uniqueModelId], [], referenceChanges)
+    }
+    notifyDataApiDataChange([
+      { endpoint: '/models', kind: 'membership', entityIds: [uniqueModelId] },
+      { endpoint: '/model-sync-conflicts/:uniqueModelId*', entityIds: [uniqueModelId] },
+      { endpoint: '/models/:uniqueModelId*', entityIds: [uniqueModelId] }
+    ])
 
-    logger.info('Deleted model', { providerId, modelId })
+    logger.info(permanent ? 'Permanently deleted model' : 'Moved model to Recycle Bin', { providerId, modelId })
+  }
+
+  restore(providerId: string, modelId: string, dto: RestoreModelDto = {}): Model {
+    providerService.assertAvailable(providerId)
+    assertManagedCherryAiDefaultModelMutationAllowed(providerId, modelId, `restore model ${providerId}/${modelId}`)
+    const uniqueModelId = createUniqueModelId(providerId, modelId)
+    const dbService = application.get('DbService')
+    const row = dbService.withWriteTx((tx) => {
+      const existing = tx.select().from(userModelTable).where(eq(userModelTable.id, uniqueModelId)).get()
+      if (!existing) throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+      if (existing.deletedAt == null) {
+        throw DataApiErrorFactory.conflict('Model is not in the Recycle Bin', 'Model')
+      }
+      if (dto.archivedAt !== undefined && existing.deletedAt !== dto.archivedAt)
+        throw DataApiErrorFactory.conflict('Model archive entry changed', 'Model')
+      if (this.syncBinding) {
+        const state = readPreferenceSyncState(tx, this.syncBinding)
+        const wireId = getSyncModelWireId(state, uniqueModelId)
+        const key = `model/${wireId}` as const
+        if (wireId && state.models[key]) {
+          if (state.purgedModels[key]) {
+            throw DataApiErrorFactory.invalidOperation(
+              `restore model ${uniqueModelId}`,
+              'model was permanently deleted'
+            )
+          }
+          const deletedRevision = state.deletedModels[key]
+          if (deletedRevision !== undefined) {
+            if (dto.deletedRevision !== undefined && dto.deletedRevision !== deletedRevision) {
+              throw DataApiErrorFactory.conflict('Model deletion revision changed', 'Model')
+            }
+            const frozen = findFrozenSyncEdit(state, key)
+            if (frozen) {
+              throw DataApiErrorFactory.conflict('Model deletion is still being synchronized', 'Model')
+            }
+            const conflictLocal = state.conflicts[key]?.local
+            if (conflictLocal && conflictLocal.key === key && !isModelLifecycleSyncRecord(conflictLocal)) {
+              state.restoreFollowUps[key] = conflictLocal
+            }
+            delete state.conflicts[key]
+            delete state.pending[key]
+            delete state.purgeFollowUps[key]
+            delete state.needsRebindModels[key]
+            const record = syncModelLifecycle.safeParse({
+              key,
+              value: null,
+              action: 'restore',
+              restoreRevision: deletedRevision
+            })
+            if (!record.success) throw new Error('Preference sync could not build a model restore')
+            state.pending[key] = { preference: record.data, baseRevision: deletedRevision }
+          } else {
+            if (findFrozenSyncEdit(state, key)) {
+              throw DataApiErrorFactory.conflict('Model deletion is still being synchronized', 'Model')
+            }
+            delete state.pending[key]
+            delete state.purgeFollowUps[key]
+            delete state.needsRebindModels[key]
+            if (state.models[key] === 'removed') state.models[key] = 'linked'
+          }
+          writePreferenceSyncState(tx, state)
+        }
+      }
+      const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
+      const [updated] = tx
+        .update(userModelTable)
+        .set({
+          deletedAt: null,
+          deletedRevision: null,
+          needsRebind: false,
+          isEnabled: false,
+          updatedAt
+        })
+        .where(eq(userModelTable.id, uniqueModelId))
+        .returning()
+        .all()
+      if (!updated) throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+      return updated
+    })
+    notifyModelsDeleted([uniqueModelId], [], createModelDeletionReferenceChanges())
+    notifyDataApiDataChange([
+      { endpoint: '/models', kind: 'membership', entityIds: [uniqueModelId] },
+      { endpoint: '/model-sync-conflicts/:uniqueModelId*', entityIds: [uniqueModelId] },
+      { endpoint: '/models/:uniqueModelId*', entityIds: [uniqueModelId] }
+    ])
+    logger.info('Restored model from Recycle Bin', { providerId, modelId })
+    return this.enrichRowsFromRegistryTx(dbService.getDb(), [row])[0]
   }
 
   /**
    * Delete multiple models atomically.
    */
-  bulkDelete(items: { providerId: string; modelId: string }[]): void {
+  bulkDelete(items: { providerId: string; modelId: string }[], query: Pick<DeleteModelQuery, 'permanent'> = {}): void {
     if (items.length === 0) return
     assertProvidersAvailable(items.map((item) => item.providerId))
+    const permanent = query.permanent === true
 
     const uniqueItems = new Map<string, { providerId: string; modelId: string }>()
 
@@ -1492,46 +3036,75 @@ class ModelService {
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
-          const existingIds = new Set<string>()
+          const rowsById = new Map<string, UserModelRow>()
           for (let i = 0; i < ids.length; i += SQLITE_INARRAY_CHUNK) {
             const chunk = ids.slice(i, i + SQLITE_INARRAY_CHUNK)
-            const existingRows = tx
-              .select({ id: userModelTable.id })
-              .from(userModelTable)
-              .where(inArray(userModelTable.id, chunk))
-              .all()
-            for (const row of existingRows) existingIds.add(row.id)
+            const existingRows = tx.select().from(userModelTable).where(inArray(userModelTable.id, chunk)).all()
+            for (const row of existingRows) rowsById.set(row.id, row)
           }
 
-          const missingId = ids.find((id) => !existingIds.has(id))
-          if (missingId) {
-            throw DataApiErrorFactory.notFound('Model', missingId)
-          }
+          const missingId = ids.find((id) => !rowsById.has(id))
+          if (missingId) throw DataApiErrorFactory.notFound('Model', missingId)
+          const rows = ids.map((id) => rowsById.get(id)!)
+          assertModelsNotUsedByKnowledgeBasesTx(
+            tx,
+            ids,
+            ids.length === 1 ? `delete model ${ids[0]}` : `delete batch(${ids.length} items)`
+          )
 
-          affectedSessionIds = selectSessionsUsingModelsTx(tx, ids)
-          for (let i = 0; i < ids.length; i += SQLITE_INARRAY_CHUNK) {
-            const chunk = ids.slice(i, i + SQLITE_INARRAY_CHUNK)
-            const deletedRows = tx
-              .delete(userModelTable)
-              .where(inArray(userModelTable.id, chunk))
-              .returning({ id: userModelTable.id })
-              .all()
-
-            if (deletedRows.length > 0) {
-              const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
-              clearDeletedModelReferencesTx(tx, deletedChunkIds, referenceChanges)
-              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
-              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+          if (permanent) {
+            const activeId = rows.find((row) => row.deletedAt == null)?.id
+            if (activeId) {
+              throw DataApiErrorFactory.invalidOperation(
+                `permanently delete model ${activeId}`,
+                'model must be moved to the Recycle Bin before permanent deletion'
+              )
             }
+            affectedSessionIds = selectSessionsUsingModelsTx(tx, ids)
+            for (let i = 0; i < ids.length; i += SQLITE_INARRAY_CHUNK) {
+              const chunk = ids.slice(i, i + SQLITE_INARRAY_CHUNK)
+              const deletedRows = tx
+                .delete(userModelTable)
+                .where(inArray(userModelTable.id, chunk))
+                .returning({ id: userModelTable.id })
+                .all()
+              if (deletedRows.length > 0) {
+                const deletedChunkIds = deletedRows.map((row) => row.id)
+                affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
+                clearDeletedModelReferencesTx(tx, deletedChunkIds, referenceChanges)
+                pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+                pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+                for (const id of deletedChunkIds) this.queueModelSyncPermanentTx(tx, id)
+              }
+            }
+            return
           }
+
+          const trashedId = rows.find((row) => row.deletedAt != null)?.id
+          if (trashedId) {
+            throw DataApiErrorFactory.conflict(`Model ${trashedId} is already in the Recycle Bin`, 'Model')
+          }
+          const now = Date.now()
+          for (let i = 0; i < ids.length; i += SQLITE_INARRAY_CHUNK) {
+            const chunk = ids.slice(i, i + SQLITE_INARRAY_CHUNK)
+            tx.update(userModelTable)
+              .set({ deletedAt: now, deletedRevision: null, needsRebind: false, isEnabled: false, updatedAt: now })
+              .where(inArray(userModelTable.id, chunk))
+              .run()
+          }
+          this.queueModelSyncDeletesTx(tx, ids)
         }),
       deleteModelsSqliteHandlers(ids.length === 1 ? ids[0] : `batch(${ids.length} items)`)
     )
-    pinService.notifyPurged()
-    notifyModelsDeleted(ids, affectedSessionIds, referenceChanges)
+    if (permanent) pinService.notifyPurged()
+    notifyModelsDeleted(ids, permanent ? affectedSessionIds : [], referenceChanges)
+    notifyDataApiDataChange([
+      { endpoint: '/models', kind: 'membership', entityIds: ids },
+      { endpoint: '/model-sync-conflicts/:uniqueModelId*', entityIds: ids },
+      ...ids.map((id) => ({ endpoint: '/models/:uniqueModelId*' as const, entityIds: [id] }))
+    ])
 
-    logger.info('Bulk deleted models', {
+    logger.info(permanent ? 'Permanently deleted models' : 'Moved models to Recycle Bin', {
       count: ids.length,
       providers: [...new Set([...uniqueItems.values()].map((item) => item.providerId))]
     })
@@ -1539,3 +3112,4 @@ class ModelService {
 }
 
 export const modelService = new ModelService()
+registerDataService('ModelService', modelService)

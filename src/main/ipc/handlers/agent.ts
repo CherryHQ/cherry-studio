@@ -6,6 +6,7 @@ import path from 'node:path'
 import { shell } from 'electron'
 
 import { application } from '@application'
+import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import {
   agentDataDirectoryPath,
@@ -232,6 +233,13 @@ async function writeMemoryFile(
 }
 
 export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
+  'agent.sync.review': async ({ agentId }) => agentService.getAgentSyncReview(agentId),
+  'agent.sync.apply': async ({ agentId, version, changes }) => {
+    const updated = agentService.applyAgentSyncReview(agentId, version, changes)
+    if (!updated) return null
+    const { instructions, model, modelName } = updated
+    return { instructions, model, modelName }
+  },
   'agent.set_avatar': (input) => agentAvatarService.apply(input),
   'agent.memory.read': async ({ agentId }) => {
     const { root, directory } = await resolveAgentDirectory(agentId)

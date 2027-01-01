@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Cherry AI sign-in expired",
   "notification.cherry_cloud.signed_out_message": "Your sign-in is no longer valid. Please sign in again. If you can't, your account may have been suspended; contact us.",
   "notification.cherry_cloud.signed_out_title": "Signed out of Cherry AI",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "This data profile is linked to another account. Open Data Sync settings and switch or create a profile before signing in.",
   "notification.completion.agent": "Agent task complete",
   "notification.completion.assistant": "Assistant response complete",
   "notification.result.cancelled": "Task cancelled",

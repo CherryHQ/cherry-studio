@@ -1,4 +1,4 @@
-import { ListTodo, MessageSquare } from 'lucide-react'
+import { Box, ListTodo, MessageSquare, Server } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,6 +15,7 @@ import {
   useAgentArchiveActions,
   useAssistantArchiveActions,
   useFileArchiveActions,
+  useModelConfigurationArchiveActions,
   usePaintingArchiveActions,
   useSessionArchiveActions,
   useTopicArchiveActions
@@ -28,13 +29,19 @@ const DOMAIN_PRESENTATION = {
   agents: { icon: SIDEBAR_ICON_COMPONENTS.agents, labelKey: 'settings.data.trash.domain.agents' },
   sessions: { icon: ListTodo, labelKey: 'settings.data.trash.domain.sessions' },
   paintings: { icon: SIDEBAR_ICON_COMPONENTS.paintings, labelKey: 'settings.data.trash.domain.paintings' },
-  files: { icon: SIDEBAR_ICON_COMPONENTS.files, labelKey: 'settings.data.trash.domain.files' }
+  files: { icon: SIDEBAR_ICON_COMPONENTS.files, labelKey: 'settings.data.trash.domain.files' },
+  providers: { icon: Server, labelKey: 'settings.provider.title' },
+  models: { icon: Box, labelKey: 'settings.models.list_title' }
 } as const
 
-export default function AllArchiveSection(props: ArchiveDomainSectionProps) {
+export default function AllArchiveSection({
+  domain,
+  ...props
+}: ArchiveDomainSectionProps & { domain?: ArchiveDomain }) {
   const { t } = useTranslation()
   const { pages, isLoading, isRefreshing, error, hasNext, loadNext, refresh } = useInfiniteQuery('/archives', {
     limit: 50,
+    query: domain ? { domain } : undefined,
     swrOptions: { revalidateOnMount: false, revalidateIfStale: false }
   })
   const entries = useInfiniteFlatItems(pages)
@@ -56,9 +63,12 @@ export default function AllArchiveSection(props: ArchiveDomainSectionProps) {
       cancelled = true
     }
   }, [refreshArchive])
-  useDataChange(['/topics', '/assistants', '/agents', '/agent-sessions', '/paintings', '/files/entries'], () => {
-    void refreshArchive()
-  })
+  useDataChange(
+    ['/topics', '/assistants', '/agents', '/agent-sessions', '/paintings', '/files/entries', '/providers', '/models'],
+    () => {
+      void refreshArchive()
+    }
+  )
 
   const actions = {
     topics: useTopicArchiveActions(refreshArchive),
@@ -66,14 +76,21 @@ export default function AllArchiveSection(props: ArchiveDomainSectionProps) {
     agents: useAgentArchiveActions(refreshArchive),
     sessions: useSessionArchiveActions(refreshArchive),
     paintings: usePaintingArchiveActions(refreshArchive),
-    files: useFileArchiveActions()
+    files: useFileArchiveActions(),
+    providers: useModelConfigurationArchiveActions('providers', refreshArchive),
+    models: useModelConfigurationArchiveActions('models', refreshArchive)
   }
   const entriesById = new Map(entries.map((entry) => [entry.id, entry]))
   const items = useMemo(
     () =>
       entries.map((entry) => {
         const { icon: Icon, labelKey } = DOMAIN_PRESENTATION[entry.domain]
-        return { ...entry, categoryLabel: t(labelKey), icon: <Icon className="size-4.5" /> }
+        return {
+          ...entry,
+          manualCleanup: entry.domain === 'providers' || entry.domain === 'models',
+          categoryLabel: t(labelKey),
+          icon: <Icon className="size-4.5" />
+        }
       }),
     [entries, t]
   )

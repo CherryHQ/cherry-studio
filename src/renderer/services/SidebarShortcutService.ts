@@ -1,6 +1,5 @@
-import { isEqual } from 'es-toolkit/compat'
-
 import { preferenceService } from '@renderer/data/PreferenceService'
+import { ipcApi } from '@renderer/ipc'
 import {
   addSidebarShortcut,
   isSidebarShortcutPinned,
@@ -11,25 +10,41 @@ import {
 import type { SidebarShortcutItem, SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { Sequencer } from '@shared/utils/async'
 
-type SidebarPreferenceClient = Pick<typeof preferenceService, 'get' | 'set'>
+type SidebarPreferenceReader = Pick<typeof preferenceService, 'get'>
+type SaveSidebarShortcuts = (
+  expected: unknown,
+  next: SidebarShortcutItem[],
+  normalization?: true
+) => Promise<{ applied: true } | { applied: false; current: unknown }>
 
 export class SidebarShortcutService {
   private readonly mutationQueue = new Sequencer()
 
-  constructor(private readonly preferences: SidebarPreferenceClient = preferenceService) {}
+  constructor(
+    private readonly preferences: SidebarPreferenceReader = preferenceService,
+    private readonly save: SaveSidebarShortcuts = (expected, next, normalization) =>
+      ipcApi.request('preference_sync.sidebar_shortcuts.compare_and_set', { expected, next, normalization })
+  ) {}
 
-  private enqueue(transform: (current: readonly unknown[]) => SidebarShortcutItem[]): Promise<void> {
+  private enqueue(
+    transform: (current: readonly unknown[]) => SidebarShortcutItem[],
+    normalization?: true
+  ): Promise<void> {
     return this.mutationQueue.queue(async () => {
-      const stored = await this.preferences.get('ui.sidebar_shortcut')
-      const current = Array.isArray(stored) ? stored : []
-      const next = transform(current)
-      if (isEqual(current, next)) return
-      await this.preferences.set('ui.sidebar_shortcut', next)
+      let stored: unknown = await this.preferences.get('ui.sidebar_shortcut')
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const current = Array.isArray(stored) ? stored : []
+        const next = transform(current)
+        const result = await this.save(stored, next, normalization)
+        if (result.applied) return
+        stored = result.current
+      }
+      throw new Error('Sidebar shortcuts changed during save')
     })
   }
 
   normalize(): Promise<void> {
-    return this.enqueue(normalizeSidebarShortcutItems)
+    return this.enqueue(normalizeSidebarShortcutItems, true)
   }
 
   setPinned(target: SidebarShortcutTarget, pinned: boolean, fallbackLabel?: string): Promise<void> {

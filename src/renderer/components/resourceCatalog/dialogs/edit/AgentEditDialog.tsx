@@ -95,6 +95,7 @@ import { McpCapabilityList } from '../components/McpCapabilityList'
 import { ReplyLanguageSelect } from '../components/ReplyLanguageSelect'
 import { AgentMemoryPanel, type AgentMemoryPanelHandle, MEMORY_FILE_LABEL_KEYS } from './AgentMemoryPanel'
 import { AgentTasksPage } from './AgentTasksPage'
+import { DefinitionSyncReview } from './DefinitionSyncReview'
 import { countSummary, type EditPage, type EditSubPage, resolveInitialEditPage } from './editPages'
 
 export type AgentEditDialogProps = EditDialogBaseProps & {
@@ -690,6 +691,32 @@ function AgentEditDialogContent({
               )
             }
           />
+          {open && resource.type !== 'local' && !resource.configuration?.builtin_role && (
+            <DefinitionSyncReview
+              key={resource.id}
+              kind="agent"
+              id={resource.id}
+              disabled={Boolean(saveIntent)}
+              onApplied={(updated, changes) => {
+                const baseline = formBaselineRef.current
+                const next = { ...baseline }
+                if (changes.instructions !== undefined) {
+                  next.instructions = updated.instructions ?? ''
+                  if (form.getValues('instructions') === baseline.instructions) {
+                    form.setValue('instructions', next.instructions)
+                  }
+                }
+                if (changes.model !== undefined) {
+                  next.model = updated.model ?? ''
+                  if (form.getValues('modelId') === (baseline.model || null)) {
+                    form.setValue('modelId', updated.model)
+                    setModelLabels((current) => ({ ...current, modelId: updated.modelName }))
+                  }
+                }
+                replaceFormBaseline(next)
+              }}
+            />
+          )}
           <AgentSettingsCards
             agent={resource}
             form={form}

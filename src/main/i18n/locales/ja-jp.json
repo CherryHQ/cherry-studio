@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Cherry AI のサインインが期限切れです",
   "notification.cherry_cloud.signed_out_message": "サインイン状態が無効になりました。もう一度サインインしてください。サインインできない場合は、アカウントが停止されている可能性があります。お問い合わせください。",
   "notification.cherry_cloud.signed_out_title": "Cherry AI からサインアウトしました",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "このデータプロファイルは別のアカウントに紐付けられています。サインインする前にデータ同期の設定を開き、プロファイルを切り替えるか新規作成してください。",
   "notification.completion.agent": "Agent タスクが完了しました",
   "notification.completion.assistant": "アシスタントの応答が完了しました",
   "notification.result.cancelled": "タスクがキャンセルされました",

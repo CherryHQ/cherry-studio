@@ -73,6 +73,8 @@ import { KnowledgeCapabilityList } from '../components/KnowledgeCapabilityList'
 import { McpCapabilityList } from '../components/McpCapabilityList'
 import { usePromptPolish } from '../components/PromptPolishActions'
 import { ReplyLanguageSelect } from '../components/ReplyLanguageSelect'
+import { AssistantGenerationConflictReview } from './AssistantGenerationConflictReview'
+import { DefinitionSyncReview } from './DefinitionSyncReview'
 import { countSummary, type EditPage, type EditSubPage, resolveInitialEditPage } from './editPages'
 
 export type AssistantEditDialogResource = Parameters<typeof initialAssistantFormState>[0]
@@ -109,6 +111,16 @@ type AssistantEditFormValues = {
   knowledgeBaseIds: string[]
   mcpServerIds: string[]
 }
+
+const generationFormFields = [
+  'temperature',
+  'enableTemperature',
+  'topP',
+  'enableTopP',
+  'maxTokens',
+  'enableMaxTokens',
+  'streamOutput'
+] as const
 
 const logger = loggerService.withContext('AssistantEditDialog')
 const UI_DEFAULT_MAX_TOKENS = 4096
@@ -444,6 +456,57 @@ function AssistantEditDialogContent({
               />
             }
           />
+          {open && (
+            <DefinitionSyncReview
+              key={resource.id}
+              kind="assistant"
+              id={resource.id}
+              disabled={Boolean(saveIntent)}
+              onApplied={(updated, changes) => {
+                const baseline = formBaselineRef.current
+                const next = { ...baseline }
+                if (changes.instructions !== undefined) {
+                  next.prompt = updated.instructions ?? ''
+                  if (form.getValues('prompt') === baseline.prompt) form.setValue('prompt', next.prompt)
+                }
+                if (changes.model !== undefined) {
+                  next.modelId = updated.model
+                  if (form.getValues('modelId') === baseline.modelId) {
+                    form.setValue('modelId', updated.model)
+                    setModelLabels((current) => ({ ...current, modelId: updated.modelName }))
+                  }
+                }
+                formBaselineRef.current = next
+                setFormBaseline(next)
+              }}
+            />
+          )}
+          {open && (
+            <AssistantGenerationConflictReview
+              key={resource.id}
+              id={resource.id}
+              disabled={Boolean(saveIntent)}
+              onResolved={(settings) => {
+                const baseline = formBaselineRef.current
+                const next = { ...baseline }
+                for (const field of generationFormFields) {
+                  const value = settings[field]
+                  if (value === undefined) continue
+                  Object.assign(next, { [field]: value })
+                  if (form.getValues(field) === baseline[field]) form.setValue(field, value)
+                }
+                if (settings.replyLanguage !== undefined) {
+                  next.languageMode = settings.replyLanguage?.mode ?? 'off'
+                  next.languageCustom = settings.replyLanguage?.mode === 'custom' ? settings.replyLanguage.language : ''
+                  for (const field of ['languageMode', 'languageCustom'] as const) {
+                    if (form.getValues(field) === baseline[field]) form.setValue(field, next[field])
+                  }
+                }
+                formBaselineRef.current = next
+                setFormBaseline(next)
+              }}
+            />
+          )}
           <AssistantSettingsCards
             form={form}
             portalContainer={dialogContentElement}

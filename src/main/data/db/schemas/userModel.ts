@@ -24,7 +24,7 @@ import type {
   RuntimeModelPricing
 } from '@shared/data/types/model'
 
-import { createUpdateTimestamps, orderKeyColumns, scopedOrderKeyIndex } from './_columnHelpers'
+import { createUpdateDeleteTimestamps, orderKeyColumns, scopedOrderKeyIndex } from './_columnHelpers'
 import { userProviderTable } from './userProvider'
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -102,6 +102,12 @@ export const userModelTable = sqliteTable(
     /** Whether this model is hidden from lists */
     isHidden: integer({ mode: 'boolean' }).notNull().default(false),
 
+    /** Revision of the last confirmed sync deletion, when present. */
+    deletedRevision: integer(),
+
+    /** Restored from another device; explicit local enablement is required before use. */
+    needsRebind: integer({ mode: 'boolean' }).notNull().default(false),
+
     /** Whether this model has been deprecated by the provider (no longer in API model list) */
     isDeprecated: integer({ mode: 'boolean' }).notNull().default(false),
 
@@ -111,7 +117,7 @@ export const userModelTable = sqliteTable(
     /** User notes */
     notes: text(),
 
-    ...createUpdateTimestamps
+    ...createUpdateDeleteTimestamps
   },
   (t) => [
     check(

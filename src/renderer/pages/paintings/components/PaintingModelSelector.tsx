@@ -13,9 +13,9 @@ import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { createUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { supportsImageGenerationEndpoint } from '@shared/utils/model'
 
 import type { PaintingData } from '../model/types/paintingData'
-import { supportsImageGenerationEndpoint } from '../model/utils/paintingModelOptions'
 import PaintingSectionTitle from './PaintingSectionTitle'
 
 const paintingModelFilter: ModelSelectorFilter = supportsImageGenerationEndpoint

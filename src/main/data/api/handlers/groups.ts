@@ -17,6 +17,7 @@ import {
   CreateGroupSchema,
   GroupIdSchema,
   ListGroupsQuerySchema,
+  RestoreGroupSchema,
   UpdateGroupSchema
 } from '@shared/data/api/schemas/groups'
 import type { HandlersFor } from '@shared/data/api/types'
@@ -50,6 +51,17 @@ export const groupHandlers: HandlersFor<GroupSchemas> = {
       const id = GroupIdSchema.parse(params.id)
       groupService.delete(id)
       return undefined
+    }
+  },
+
+  '/groups/recovery': {
+    GET: async () => groupService.listGroupRecoveries()
+  },
+
+  '/groups/:id/recovery': {
+    GET: async ({ params }) => groupService.getGroupRecovery(GroupIdSchema.parse(params.id)),
+    POST: async ({ params, body }) => {
+      groupService.restoreGroup(GroupIdSchema.parse(params.id), RestoreGroupSchema.parse(body))
     }
   },
 

@@ -8,6 +8,12 @@ import { AgentWorkspaceEnvironmentEntitySchema } from '@shared/data/api/schemas/
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
+import {
+  DefinitionSyncReviewAppliedSchema,
+  DefinitionSyncReviewChangesSchema,
+  DefinitionSyncReviewSchema,
+  DefinitionSyncReviewVersionSchema
+} from './definitionSyncReview'
 import { CherryIpColorSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
 
 /**
@@ -104,6 +110,17 @@ export const WorkspaceEnvironmentProgressSchema = z.object({
 export type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
 
 export const agentRequestSchemas = {
+  'agent.sync.review': defineRoute({
+    input: AgentIdInputSchema,
+    output: DefinitionSyncReviewSchema.nullable()
+  }),
+  'agent.sync.apply': defineRoute({
+    input: AgentIdInputSchema.extend({
+      version: DefinitionSyncReviewVersionSchema,
+      changes: DefinitionSyncReviewChangesSchema
+    }),
+    output: DefinitionSyncReviewAppliedSchema.nullable()
+  }),
   'agent.set_avatar': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1).max(200),

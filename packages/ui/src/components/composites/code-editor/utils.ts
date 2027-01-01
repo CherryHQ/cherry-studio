@@ -72,7 +72,7 @@ export async function getCmThemeNames(): Promise<string[]> {
  * @param name theme name
  * @returns theme object
  */
-export async function getCmThemeByName(name: string): Promise<CodeMirrorTheme> {
+export async function getCmThemeByName(name: string, fallback: 'light' | 'dark' = 'light'): Promise<CodeMirrorTheme> {
   // 1. Basic string theme
   if (name === 'light' || name === 'dark' || name === 'none') {
     return name
@@ -91,8 +91,7 @@ export async function getCmThemeByName(name: string): Promise<CodeMirrorTheme> {
     return candidate as Extension
   }
 
-  // 3. If not found, fallback to light
-  return 'light'
+  return fallback
 }
 
 /** The Cherry default CodeMirror theme, loaded on demand like the other themes. */

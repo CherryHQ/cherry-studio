@@ -1,4 +1,4 @@
-import { mockUseMutation } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -30,6 +30,15 @@ describe('useTranslateLanguages', () => {
     expect(result.current.languages).toHaveLength(2)
     expect(result.current.getLabel('en-us')).toBe('🇺🇸 t(languages.english)')
     expect(result.current.getLanguage('zh-cn')?.langCode).toBe('zh-cn')
+  })
+
+  it('refreshes an open language list after a synced catalog change', () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    MockUseDataApiUtils.mockQueryResult('/translate/languages', { refetch })
+    renderHook(() => useTranslateLanguages())
+
+    MockUseDataApiUtils.emitDataChange([{ endpoint: '/translate/languages', kind: 'membership', entityIds: ['fr-ca'] }])
+    expect(refetch).toHaveBeenCalledOnce()
   })
 
   it('toasts a user-visible load error exactly once across re-renders', () => {

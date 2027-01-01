@@ -3,9 +3,11 @@ import { sql } from 'drizzle-orm'
 // handling that the ban points every other caller to.
 // oxlint-disable-next-line no-restricted-imports
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 
 import { CUSTOM_SQL_STATEMENTS } from './customSqls'
 import { repairLegacyAgentSessionTrees } from './repairLegacyAgentSessionTrees'
+import { type AppliedMigration, isMigrationChainPrefix } from './restore/appliedChain'
 import type { DbType } from './types'
 
 /**
@@ -17,8 +19,12 @@ import type { DbType } from './types'
  * and the backup restore pipeline (detached work.sqlite migrate-forward).
  */
 export function runMigrations(db: DbType, migrationsFolder: string) {
+  const applied = getAppliedMigrations(db)
+  if (applied.length > 0 && !isMigrationChainPrefix(applied, readMigrationFiles({ migrationsFolder }))) {
+    throw new Error('Database has an incompatible migration history')
+  }
+
   const repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
-  const appliedBefore = getAppliedMigrationCount(db)
 
   // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
   // so dropping a rebuilt parent table cannot cascade-delete its children.
@@ -30,8 +36,7 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
     db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
   }
 
-  const appliedAfter = getAppliedMigrationCount(db)
-  const schemaChanged = repairedEdges > 0 || appliedAfter !== appliedBefore
+  const schemaChanged = repairedEdges > 0 || getAppliedMigrations(db).length !== applied.length
 
   // Report dangling references after schema changes without scanning every table on clean boots.
   const violations = enforced && schemaChanged ? db.all(sql.raw('PRAGMA foreign_key_check')) : []
@@ -45,13 +50,14 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
   return { repairedEdges, violations }
 }
 
-function getAppliedMigrationCount(db: DbType): number {
+function getAppliedMigrations(db: DbType): AppliedMigration[] {
   const tableRow = db.get<{ name?: string }>(
     sql.raw("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
   )
-  if (!tableRow?.name) return 0
-  const countRow = db.get<{ count?: number }>(sql.raw('SELECT COUNT(*) AS count FROM "__drizzle_migrations"'))
-  return Number(countRow?.count ?? 0)
+  if (!tableRow?.name) return []
+  return db.all<AppliedMigration>(
+    sql`SELECT created_at AS "folderMillis", hash FROM __drizzle_migrations ORDER BY created_at`
+  )
 }
 
 function isForeignKeysEnforced(db: DbType): boolean {

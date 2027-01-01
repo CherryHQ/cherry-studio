@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Cherry AI 로그인 만료",
   "notification.cherry_cloud.signed_out_message": "로그인 상태가 더 이상 유효하지 않습니다. 다시 로그인하세요. 로그인할 수 없다면 계정이 정지되었을 수 있으니 문의해 주세요.",
   "notification.cherry_cloud.signed_out_title": "Cherry AI에서 로그아웃됨",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "이 데이터 프로필은 다른 계정에 연결되어 있습니다. 로그인하기 전에 데이터 동기화 설정에서 다른 프로필로 전환하거나 새 프로필을 만드세요.",
   "notification.completion.agent": "에이전트 작업 완료",
   "notification.completion.assistant": "어시스턴트 응답 완료",
   "notification.result.cancelled": "작업 취소됨",

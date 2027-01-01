@@ -2,11 +2,14 @@ import { createHash, createHmac, createPublicKey, verify } from 'node:crypto'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { AccountsPortalError } from '@cherryinternal/accounts-portal/client'
-import { MockApplicationUtils } from '@test-mocks/main/application'
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils, mockNotificationService } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { enqueuePreferenceSync, readPreferenceSyncState, writePreferenceSyncState } from '@data/preferenceSyncState'
 import type * as GzipRequestBody from '@main/ai/utils/gzipRequestBody'
+import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { Model } from '@shared/data/types/model'
 
 import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
@@ -507,6 +510,53 @@ describe('CherryCloudService', () => {
     expect(mocks.savedSession).toBeNull()
     expect(mocks.portal.enterCloud).toHaveBeenCalledTimes(step === 'entry' ? 1 : 0)
     await service._doStop()
+  })
+
+  describe('on a profile linked to official sync', () => {
+    const database = setupTestDatabase()
+
+    it('rejects another account before saving its session and lets the original account return', async () => {
+      const binding = 'linked-sync-profile'
+      const owner = '551bcaf2-0fd8-403b-accd-258ccd9161d4'
+      const state = readPreferenceSyncState(database.db, binding)
+      state.officialCaptureAccountId = owner
+      writePreferenceSyncState(database.db, state)
+      enqueuePreferenceSync(database.db, binding, { key: 'ui.theme_mode', value: ThemeMode.dark })
+      const journalBefore = readPreferenceSyncState(database.db, binding)
+
+      mockAuthorizationFlow()
+      mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
+      mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+      const service = await createService()
+      try {
+        const foreignLogin = service.startLogin()
+        await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+        await loopbackCallback()(portalCallback()).catch(() => undefined)
+        expect(await foreignLogin).toMatchObject({ outcome: 'rejected', status: { phase: 'signed-out' } })
+        expect(mocks.savedSession).toBeNull()
+        expect(mocks.gatewayStart).not.toHaveBeenCalled()
+        const revocations = requestCalls('/api/v1/product-sessions/current')
+        expect(revocations).toHaveLength(1)
+        expect(revocations[0][1].method).toBe('DELETE')
+        expect(new Headers(revocations[0][1].headers).get('Authorization')).toBe(`Bearer ${token('F')}`)
+        expect(mockNotificationService.publish).toHaveBeenCalledWith(
+          expect.objectContaining({ target: { kind: 'settings', tab: 'data' } })
+        )
+        expect(readPreferenceSyncState(database.db, binding)).toEqual(journalBefore)
+
+        const original = exchangeResponse()
+        original.account.account.id = owner
+        mockAuthorizationFlow(original)
+        const originalLogin = service.startLogin()
+        await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+        await loopbackCallback()(portalCallback())
+        expect(await originalLogin).toMatchObject({ outcome: 'signed-in', status: { accountId: owner } })
+        expect(mocks.savedSession).toMatchObject({ accountId: owner })
+        expect(readPreferenceSyncState(database.db, binding)).toEqual(journalBefore)
+      } finally {
+        await service._doStop()
+      }
+    })
   })
 
   it('persists the signed-in account across service restarts', async () => {

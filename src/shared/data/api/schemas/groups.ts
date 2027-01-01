@@ -44,6 +44,18 @@ export const ListGroupsQuerySchema = z.strictObject({
 })
 export type ListGroupsQuery = z.infer<typeof ListGroupsQuerySchema>
 
+export const RestoreGroupSchema = z.strictObject({
+  deletedRevision: z.number().int().positive(),
+  name: GroupNameInputSchema.optional()
+})
+export type RestoreGroupDto = z.infer<typeof RestoreGroupSchema>
+export type GroupRecovery = {
+  name: string
+  alternateName?: string
+  deletedRevision: number
+}
+export type GroupRecoveryItem = GroupRecovery & { id: string; pending: boolean }
+
 // ============================================================================
 // API Schema Definitions
 // ============================================================================
@@ -93,5 +105,19 @@ export type GroupSchemas = {
       params: { id: string }
       response: void
     }
+  }
+  '/groups/:id/recovery': {
+    GET: {
+      params: { id: string }
+      response: GroupRecovery
+    }
+    POST: {
+      params: { id: string }
+      body: RestoreGroupDto
+      response: void
+    }
+  }
+  '/groups/recovery': {
+    GET: { response: GroupRecoveryItem[] }
   }
 } & OrderEndpoints<'/groups'>

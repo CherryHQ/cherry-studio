@@ -78,4 +78,8 @@ describe('getCmThemeByName', () => {
   it('falls back to light for unknown theme names', async () => {
     await expect(getCmThemeByName('unknown-theme-name')).resolves.toBe('light')
   })
+
+  it('keeps the active dark appearance when the preferred theme is missing', async () => {
+    await expect(getCmThemeByName('unknown-theme-name', 'dark')).resolves.toBe('dark')
+  })
 })

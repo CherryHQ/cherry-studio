@@ -53,6 +53,31 @@ describe('useProviders', () => {
     vi.clearAllMocks()
   })
 
+  it('refreshes the list and only the updated Provider after an external edit', () => {
+    const list = vi.fn().mockResolvedValue(undefined)
+    const changed = vi.fn().mockResolvedValue(undefined)
+    const unrelated = vi.fn().mockResolvedValue(undefined)
+    const query = { isLoading: false, isRefreshing: false, mutate: vi.fn() }
+    mockUseQuery
+      .mockReturnValueOnce({ ...query, refetch: list })
+      .mockReturnValueOnce({ ...query, refetch: changed })
+      .mockReturnValueOnce({ ...query, refetch: unrelated })
+    renderHook(() => {
+      useProviders()
+      useProvider('openai')
+      useProvider('anthropic')
+    })
+
+    MockUseDataApiUtils.emitDataChange([
+      { endpoint: '/providers', kind: 'projection', entityIds: ['openai'] },
+      { endpoint: '/providers/:providerId', entityIds: ['openai'] }
+    ])
+
+    expect(list).toHaveBeenCalledOnce()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(unrelated).not.toHaveBeenCalled()
+  })
+
   it('should return providers array from useQuery', () => {
     mockUseQuery.mockImplementation(() => ({
       data: mockProviderList,

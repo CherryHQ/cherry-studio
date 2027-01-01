@@ -37,6 +37,7 @@ import {
   type ModelPurposeFields
 } from './modelPurpose'
 import { ModelPurposeFields as ModelPurposeFieldsControl } from './ModelPurposeFields'
+import { ModelSyncConflictReview } from './ModelSyncConflictReview'
 import type {
   ModelCapabilityToggle,
   ModelClassificationState,
@@ -112,6 +113,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
   const autoSaveRunningRef = useRef(false)
+  const [saving, setSaving] = useState(false)
   const inputModalitiesEditedRef = useRef(false)
 
   const mode: ModelDrawerMode = provider ? getModelDrawerMode(provider) : 'legacy'
@@ -269,6 +271,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     }
 
     autoSaveRunningRef.current = true
+    setSaving(true)
     try {
       while (autoSavePendingItemsRef.current.size > 0) {
         const [key, item] = autoSavePendingItemsRef.current.entries().next().value!
@@ -283,6 +286,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       }
     } finally {
       autoSaveRunningRef.current = false
+      setSaving(false)
     }
   }, [handleUpdateModel, t])
 
@@ -386,6 +390,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         data-testid="provider-settings-model-edit-drawer-content"
         className="flex min-h-0 flex-col gap-4 py-0"
         onSubmit={(event) => event.preventDefault()}>
+        {open && <ModelSyncConflictReview key={model.id} id={model.id} saving={saving} />}
         <ProviderSection className={drawerClasses.section}>
           <div className={drawerClasses.fieldList}>
             <ModelBasicFields

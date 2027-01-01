@@ -53,6 +53,7 @@ export function useProviders(
       : undefined
 
   const { data, isLoading, error, refetch } = useQuery('/providers', queryOptions)
+  useDataChange(options?.enabled === false ? [] : '/providers', () => void refetch())
 
   const {
     trigger: createTrigger,
@@ -95,6 +96,9 @@ export function useProviderById(providerId: string | null | undefined) {
     params: { providerId: resolvedProviderId },
     enabled: !!providerId,
     swrOptions: { keepPreviousData: false }
+  })
+  useDataChange(providerId ? '/providers/:providerId' : [], (effects) => {
+    if (effects.some((effect) => !effect.entityIds || effect.entityIds.includes(resolvedProviderId))) void refetch()
   })
   return { provider: data, isLoading, error, refetch }
 }

@@ -52,7 +52,7 @@ type MainStartupState = InputFor<'window.main.report_startup_state'>
 
 @Injectable('MainWindowService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'VaultService'])
+@DependsOn(['WindowManager', 'VaultService', 'PreferenceSyncService'])
 export class MainWindowService extends BaseService {
   private readonly _onMainWindowCreated: Emitter<BrowserWindow>
   public readonly onMainWindowCreated: Event<BrowserWindow>

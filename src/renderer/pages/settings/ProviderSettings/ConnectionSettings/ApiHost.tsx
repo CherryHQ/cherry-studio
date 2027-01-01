@@ -11,6 +11,7 @@ import { useProviderEndpoints } from '../hooks/providerSetting/useProviderEndpoi
 import { useProviderHostPreview } from '../hooks/providerSetting/useProviderHostPreview'
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
 import { AnthropicApiHostField, ApiHostField, ApiHostSection, AzureApiVersionField } from './ApiHostFields'
+import { ProviderConnectionSyncReview } from './ProviderConnectionSyncReview'
 import ProviderCustomHeaderDrawer from './ProviderCustomHeaderDrawer'
 
 const ENDPOINT_CONFIG_PRESET_FIELDS = ['endpointConfigs'] as const
@@ -169,6 +170,7 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
             onApiVersionCommit={endpointActions.commitApiVersion}
           />
         )}
+        {!provider.presetProviderId && <ProviderConnectionSyncReview key={providerId} providerId={providerId} />}
       </ApiHostSection>
       <ProviderCustomHeaderDrawer
         providerId={providerId}

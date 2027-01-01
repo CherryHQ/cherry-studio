@@ -1,12 +1,16 @@
 import type { SettingsSearchEntry } from '../settingsSearch/types'
 
-// Data settings switches its panels via component state, not sub-routes, so
-// each entry carries the owning panel key — jumps navigate as /settings/data?panel=<key>
-// and DataSettings mounts that panel before the anchor lookup. Conditional rows
-// (v1 remigration) and modal-only actions stay out per D8.
+// Search jumps select the panel through /settings/data?panel=<key> before finding its anchor.
+// Conditional rows and modal-only actions stay out per D8.
 export const route = '/settings/data'
 
 export const entries: SettingsSearchEntry[] = [
+  {
+    anchorId: 'sync',
+    titleKey: 'settings.data.sync.title',
+    panel: 'sync',
+    groupKey: 'settings.data.title'
+  },
   {
     anchorId: 'data-backup-restore',
     titleKey: 'settings.general.backup.title',

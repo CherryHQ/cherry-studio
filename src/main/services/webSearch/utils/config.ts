@@ -6,13 +6,10 @@ import type {
   WebSearchProvider,
   WebSearchProviderOverrides
 } from '@shared/data/preference/preferenceTypes'
-import {
-  PRESETS_WEB_SEARCH_PROVIDERS,
-  WEB_SEARCH_PROVIDER_PRESET_MAP,
-  type WebSearchProviderPreset
-} from '@shared/data/presets/webSearchProviders'
+import { PRESETS_WEB_SEARCH_PROVIDERS, WEB_SEARCH_PROVIDER_PRESET_MAP } from '@shared/data/presets/webSearchProviders'
 import type { WebSearchExecutionConfig, WebSearchResolvedConfig } from '@shared/data/types/webSearch'
 import { normalizeWebSearchCutoffLimit } from '@shared/data/types/webSearch'
+import { resolveWebSearchProvider } from '@shared/utils/webSearch'
 
 import { WebSearchConfigError } from '../WebSearchConfigError'
 
@@ -27,14 +24,6 @@ const DEFAULT_PROVIDER_KEY_BY_CAPABILITY = {
   fetchUrls: 'chat.web_search.default_fetch_urls_provider'
 } as const satisfies Partial<Record<WebSearchCapability, PreferenceKeyType>>
 
-function trimString(value: string): string {
-  return value.trim()
-}
-
-function trimStringList(values: readonly string[]): string[] {
-  return values.map(trimString).filter(Boolean)
-}
-
 export async function getProviderOverrides(
   preferences: WebSearchPreferenceReader
 ): Promise<WebSearchProviderOverrides> {
@@ -42,95 +31,12 @@ export async function getProviderOverrides(
   return providerOverrides || {}
 }
 
-function getWebSearchProviderPresetById(providerId: WebSearchProvider['id']): WebSearchProviderPreset {
-  if (!Object.hasOwn(WEB_SEARCH_PROVIDER_PRESET_MAP, providerId)) {
-    throw new WebSearchConfigError('provider_unknown', `Unknown web search provider: ${providerId}`)
-  }
-
-  return {
-    id: providerId,
-    ...WEB_SEARCH_PROVIDER_PRESET_MAP[providerId]
-  }
-}
-
-function mergeWebSearchProviderPreset(
-  preset: WebSearchProviderPreset,
-  override?: WebSearchProviderOverrides[WebSearchProvider['id']]
-): WebSearchProvider {
-  return {
-    id: preset.id,
-    name: preset.name,
-    type: preset.type,
-    apiKeys: override?.apiKeys ? trimStringList(override.apiKeys) : [],
-    capabilities: preset.capabilities.map((capability) => {
-      const apiHostOverride = override?.capabilities?.[capability.feature]?.apiHost
-
-      if (capability.apiHost === undefined || apiHostOverride === undefined) {
-        return capability
-      }
-
-      return {
-        ...capability,
-        apiHost: trimString(apiHostOverride)
-      }
-    }),
-    engines: override?.engines ? trimStringList(override.engines) : [],
-    basicAuthUsername: trimString(override?.basicAuthUsername ?? ''),
-    basicAuthPassword: trimString(override?.basicAuthPassword ?? '')
-  }
-}
-
-/**
- * `exa-mcp` and `exa` are both backed by the Exa API but expose separate provider
- * presets. The user configures the key once under "Exa"; when `exa-mcp` has no
- * keys of its own, share the `exa` provider's keys so MCP searches authenticate too.
- */
-function inheritExaMcpApiKeys(
-  provider: WebSearchProvider,
-  providerOverrides: WebSearchProviderOverrides
-): WebSearchProvider {
-  if (provider.id !== 'exa-mcp' || provider.apiKeys.length > 0) {
-    return provider
-  }
-
-  const exaKeys = providerOverrides.exa?.apiKeys ? trimStringList(providerOverrides.exa.apiKeys) : []
-
-  if (exaKeys.length === 0) {
-    return provider
-  }
-
-  return { ...provider, apiKeys: exaKeys }
-}
-
-/**
- * Zhipu web search authenticates with the same key as the Zhipu model provider, so its
- * settings section deliberately has no key input and points users at model provider
- * settings instead. Read that key at search time rather than mirroring it into a second
- * store, so rotating or disabling it there takes effect here too.
- */
-function inheritZhipuModelProviderApiKeys(provider: WebSearchProvider): WebSearchProvider {
-  if (provider.id !== 'zhipu') {
-    return provider
-  }
-
-  let modelProviderKeys: string[] = []
-  try {
-    modelProviderKeys = trimStringList(
-      providerService.getApiKeysForRuntime('zhipu', { enabled: true }).map((entry) => entry.key)
-    )
-  } catch {
-    // No Zhipu model provider row: the user simply has not configured Zhipu at all.
-    return { ...provider, apiKeys: [] }
-  }
-
-  return { ...provider, apiKeys: modelProviderKeys }
+function readZhipuApiKeys(): string[] {
+  return providerService.getApiKeysForRuntime('zhipu', { enabled: true }).map(({ key }) => key)
 }
 
 export function resolveProviders(providerOverrides: WebSearchProviderOverrides): WebSearchProvider[] {
-  return PRESETS_WEB_SEARCH_PROVIDERS.map((preset) => {
-    const provider = mergeWebSearchProviderPreset(preset, providerOverrides[preset.id])
-    return inheritZhipuModelProviderApiKeys(inheritExaMcpApiKeys(provider, providerOverrides))
-  })
+  return PRESETS_WEB_SEARCH_PROVIDERS.map(({ id }) => resolveWebSearchProvider(id, providerOverrides, readZhipuApiKeys))
 }
 
 export async function getRuntimeConfig(preferences: WebSearchPreferenceReader): Promise<WebSearchExecutionConfig> {
@@ -169,14 +75,10 @@ export async function getProviderById<TProviderId extends WebSearchProvider['id'
   preferences: WebSearchPreferenceReader
 ): Promise<WebSearchProvider & { id: TProviderId }> {
   const providerOverrides = await getProviderOverrides(preferences)
-  const override = providerOverrides[providerId]
-  const preset = getWebSearchProviderPresetById(providerId)
-
-  const provider = mergeWebSearchProviderPreset(preset, override)
-
-  return inheritZhipuModelProviderApiKeys(inheritExaMcpApiKeys(provider, providerOverrides)) as WebSearchProvider & {
-    id: TProviderId
+  if (!Object.hasOwn(WEB_SEARCH_PROVIDER_PRESET_MAP, providerId)) {
+    throw new WebSearchConfigError('provider_unknown', `Unknown web search provider: ${providerId}`)
   }
+  return resolveWebSearchProvider(providerId, providerOverrides, readZhipuApiKeys)
 }
 
 export async function getProviderForCapability(

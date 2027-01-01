@@ -1,3 +1,5 @@
+import * as z from 'zod'
+
 import { MODALITY, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { VoiceCapabilities } from './voice'
@@ -43,6 +45,13 @@ export const FUNASR_SUPPORTED_PLATFORM_KEYS = SHERPA_VOICE_SUPPORTED_PLATFORM_KE
 
 export const DEFAULT_APPLE_ASR_LOCALE = 'en-US'
 export const DEFAULT_WINDOWS_ASR_LOCALE = 'en-US'
+
+export const voiceLanguageTag = z
+  .string()
+  .min(2)
+  .max(64)
+  .regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/)
+  .refine((value) => value.toLowerCase() !== 'auto')
 
 export const MIN_SPEECH_SPEED = 0.5
 export const MAX_SPEECH_SPEED = 2

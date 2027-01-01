@@ -57,12 +57,18 @@ const mocks = vi.hoisted(() => ({
   deletePrompt: vi.fn(),
   refetch: vi.fn(),
   refetchBindings: vi.fn(),
+  restorePrompt: vi.fn(),
+  purgePrompt: vi.fn(),
   updatePrompt: vi.fn(),
   useQuery: vi.fn()
 }))
 
 vi.mock('@data/hooks/useDataApi', () => ({
   useDataChange: vi.fn(),
+  useMutation: (_method: string, path: string) => ({
+    trigger: path === '/prompts/:id/purge' ? mocks.purgePrompt : mocks.restorePrompt,
+    isLoading: false
+  }),
   useQuery: (...args: unknown[]) => mocks.useQuery(...args)
 }))
 
@@ -170,6 +176,10 @@ vi.mock('@cherrystudio/ui', () => ({
         </button>
       </div>
     ) : null,
+  Dialog: MockCherrystudioUI.Dialog,
+  DialogContent: MockCherrystudioUI.DialogContent,
+  DialogHeader: MockCherrystudioUI.DialogHeader,
+  DialogTitle: MockCherrystudioUI.DialogTitle,
   DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
   DropdownMenuContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -232,6 +242,7 @@ beforeEach(() => {
   mocks.createPrompt.mockResolvedValue(prompts[0])
   mocks.updatePrompt.mockResolvedValue(prompts[0])
   mocks.deletePrompt.mockResolvedValue(undefined)
+  mocks.restorePrompt.mockResolvedValue(prompts[0])
   mocks.refetchBindings.mockResolvedValue([])
 })
 
@@ -361,7 +372,7 @@ describe('PromptSettings', () => {
     )
   })
 
-  it('does not reuse the previous prompt binding count while a new delete target loads', async () => {
+  it('does not reuse the previous prompt binding count while a new archive target loads', async () => {
     const user = userEvent.setup()
     mocks.useQuery.mockImplementation((path: string, options?: { params?: { id?: string } }) => {
       if (path === '/prompts') {
@@ -378,16 +389,65 @@ describe('PromptSettings', () => {
     })
     render(<PromptSettings />)
 
-    await user.click(screen.getByRole('button', { name: 'common.delete Targeted prompt' }))
-    expect(screen.getByRole('dialog', { name: 'settings.prompts.delete' })).toHaveTextContent(
-      'settings.prompts.deleteSharedConfirm:2'
+    await user.click(screen.getByRole('button', { name: 'common.archive Targeted prompt' }))
+    expect(screen.getByRole('dialog', { name: 'common.archive' })).toHaveTextContent(
+      'settings.prompts.archiveSharedConfirm:2'
     )
     await user.click(screen.getByRole('button', { name: 'common.cancel' }))
 
-    await user.click(screen.getByRole('button', { name: 'common.delete Second targeted prompt' }))
+    await user.click(screen.getByRole('button', { name: 'common.archive Second targeted prompt' }))
 
-    expect(screen.getByRole('dialog', { name: 'settings.prompts.delete' })).toHaveTextContent(
-      'settings.prompts.deleteRestrictedConfirm'
-    )
+    expect(screen.getByRole('dialog', { name: 'common.archive' })).toHaveTextContent('settings.prompts.archiveConfirm')
+  })
+
+  it('restores the selected archive revision from the prompt archive', async () => {
+    const user = userEvent.setup()
+    const archived = { id: prompts[0].id, title: 'Archived prompt', archiveId: 'archive-version' }
+    mocks.useQuery.mockImplementation((path: string) => ({
+      data: path === '/prompts/archived' ? [archived] : [],
+      isLoading: false,
+      refetch: mocks.refetch
+    }))
+    render(<PromptSettings />)
+
+    await user.click(screen.getByRole('button', { name: 'settings.prompts.archiveTitle' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(archived.title)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'settings.data.trash.restore.label' }))
+
+    expect(mocks.restorePrompt).toHaveBeenCalledWith({
+      params: { id: archived.id },
+      body: { archiveId: archived.archiveId }
+    })
+  })
+
+  it('requires a separate confirmation for permanent deletion and disables actions while it is pending', async () => {
+    const user = userEvent.setup()
+    const archived = { id: prompts[0].id, title: 'Archived prompt', archiveId: 'archive-version' }
+    let pending = false
+    mocks.purgePrompt.mockImplementation(async () => {
+      pending = true
+    })
+    mocks.useQuery.mockImplementation((path: string) => ({
+      data: path === '/prompts/archived' ? [{ ...archived, purgePending: pending }] : [],
+      isLoading: false,
+      refetch: mocks.refetch
+    }))
+    render(<PromptSettings />)
+    await user.click(screen.getByRole('button', { name: 'settings.prompts.archiveTitle' }))
+    const archiveDialog = screen.getByRole('dialog')
+    await user.click(within(archiveDialog).getByRole('button', { name: 'settings.data.trash.permanent_delete.label' }))
+    expect(mocks.purgePrompt).not.toHaveBeenCalled()
+    const confirm = screen.getByRole('dialog', { name: 'settings.data.trash.permanent_delete.confirm_title' })
+    await user.click(within(confirm).getByRole('button', { name: 'settings.data.trash.permanent_delete.label' }))
+
+    expect(mocks.purgePrompt).toHaveBeenCalledWith({
+      params: { id: archived.id },
+      body: { archiveId: archived.archiveId }
+    })
+    expect(await within(archiveDialog).findByText('settings.data.sync.pending_confirmation')).toBeInTheDocument()
+    expect(
+      within(archiveDialog).queryByRole('button', { name: 'settings.data.trash.restore.label' })
+    ).not.toBeInTheDocument()
   })
 })

@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type React from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -469,6 +469,29 @@ describe('ActionTranslate', () => {
 
     await waitFor(() => expect(settingsContent).toHaveFocus())
     expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(1)
+  })
+
+  it('saves both selection translation languages in one preference update', async () => {
+    state.detectLanguage.mockResolvedValue('en-us')
+    mockPreferenceService.setMultiple.mockClear()
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
+    await screen.findByText('这里没有默认导出。')
+
+    const settingsButton = document.querySelector('.lucide-settings-2')?.closest('button')
+    expect(settingsButton).toBeInTheDocument()
+    fireEvent.click(settingsButton!)
+    const settings = await screen.findByRole('dialog')
+    const preferred = within(settings).getByDisplayValue(/Chinese \(Simplified\)/)
+    await act(async () => {
+      fireEvent.focus(preferred)
+      fireEvent.change(preferred, { target: { value: 'ja-jp' } })
+      fireEvent.keyDown(preferred, { key: 'Enter' })
+    })
+
+    expect(mockPreferenceService.setMultiple).toHaveBeenCalledExactlyOnceWith({
+      'feature.translate.action.preferred_lang': 'ja-jp',
+      'feature.translate.action.alter_lang': 'en-us'
+    })
   })
 
   it('offers Save to Notes only after translation finishes and saves both original text and translation', async () => {

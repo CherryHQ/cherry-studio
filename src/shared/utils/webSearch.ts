@@ -1,9 +1,58 @@
 import type {
   WebSearchCapability,
   WebSearchProvider,
-  WebSearchProviderId
+  WebSearchProviderId,
+  WebSearchProviderOverrides
 } from '@shared/data/preference/preferenceTypes'
-import { WEB_SEARCH_FALLBACK_PROVIDER_IDS_BY_CAPABILITY } from '@shared/data/presets/webSearchProviders'
+import {
+  WEB_SEARCH_FALLBACK_PROVIDER_IDS_BY_CAPABILITY,
+  WEB_SEARCH_PROVIDER_PRESET_MAP
+} from '@shared/data/presets/webSearchProviders'
+
+function trimStrings(values: readonly string[] = []): string[] {
+  return values.map((value) => value.trim()).filter(Boolean)
+}
+
+function resolveProviderApiKeys(
+  providerId: WebSearchProviderId,
+  overrides: WebSearchProviderOverrides,
+  readZhipuApiKeys: () => readonly string[]
+): string[] {
+  if (providerId === 'zhipu') {
+    // Zhipu search uses the enabled keys of the local model provider.
+    try {
+      return trimStrings(readZhipuApiKeys())
+    } catch {
+      return []
+    }
+  }
+  const apiKeys = trimStrings(overrides[providerId]?.apiKeys)
+  // An Exa key also authorizes Exa MCP when it has no separate key.
+  return providerId === 'exa-mcp' && !apiKeys.length ? trimStrings(overrides.exa?.apiKeys) : apiKeys
+}
+
+export function resolveWebSearchProvider<T extends WebSearchProviderId>(
+  providerId: T,
+  overrides: WebSearchProviderOverrides,
+  readZhipuApiKeys: () => readonly string[]
+): WebSearchProvider & { id: T } {
+  const preset = WEB_SEARCH_PROVIDER_PRESET_MAP[providerId]
+  const local = overrides[providerId]
+  return {
+    ...preset,
+    id: providerId,
+    apiKeys: resolveProviderApiKeys(providerId, overrides, readZhipuApiKeys),
+    capabilities: preset.capabilities.map((capability) => {
+      const apiHost = local?.capabilities?.[capability.feature]?.apiHost
+      return capability.apiHost === undefined || apiHost === undefined
+        ? capability
+        : { ...capability, apiHost: apiHost.trim() }
+    }),
+    engines: trimStrings(local?.engines),
+    basicAuthUsername: local?.basicAuthUsername?.trim() ?? '',
+    basicAuthPassword: local?.basicAuthPassword?.trim() ?? ''
+  }
+}
 
 export type WebSearchProviderReadiness =
   | { ready: true }

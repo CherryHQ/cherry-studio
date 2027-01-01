@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Přihlášení do Cherry AI vypršelo",
   "notification.cherry_cloud.signed_out_message": "Vaše přihlášení již není platné. Přihlaste se prosím znovu. Pokud se přihlásit nelze, mohl být váš účet pozastaven; kontaktujte nás.",
   "notification.cherry_cloud.signed_out_title": "Odhlášeno z Cherry AI",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Tento datový profil je propojen s jiným účtem. Před přihlášením otevřete nastavení synchronizace dat a přepněte na jiný profil nebo vytvořte nový.",
   "notification.completion.agent": "Úloha agenta dokončena",
   "notification.completion.assistant": "Odpověď asistenta dokončena",
   "notification.result.cancelled": "Úloha zrušena",

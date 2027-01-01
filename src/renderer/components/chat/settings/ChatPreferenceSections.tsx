@@ -43,6 +43,7 @@ import type {
   HtmlArtifactDefaultView
 } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
+import { spellCheckLanguageOptions } from '@shared/utils/languages'
 
 import MessageStylePreview from './MessageStylePreview'
 import { SettingRowTitleSmall, SettingSwitch } from './settingsPanelPrimitives'
@@ -51,25 +52,10 @@ type SelectOption<T extends string = string> = {
   value: T
   label: string
 }
-type SpellCheckOption = { readonly value: string; readonly label: string; readonly flag: string }
 
 type ChatPreferenceSectionsProps = {
   sectionClassName?: string
 }
-
-const spellCheckLanguageOptions: readonly SpellCheckOption[] = [
-  { value: 'en-US', label: 'English (US)', flag: '🇺🇸' },
-  { value: 'es', label: 'Español', flag: '🇪🇸' },
-  { value: 'fr', label: 'Français', flag: '🇫🇷' },
-  { value: 'de', label: 'Deutsch', flag: '🇩🇪' },
-  { value: 'it', label: 'Italiano', flag: '🇮🇹' },
-  { value: 'pt', label: 'Português', flag: '🇵🇹' },
-  { value: 'ru', label: 'Русский', flag: '🇷🇺' },
-  { value: 'nl', label: 'Nederlands', flag: '🇳🇱' },
-  { value: 'pl', label: 'Polski', flag: '🇵🇱' },
-  { value: 'sk', label: 'Slovenčina', flag: '🇸🇰' },
-  { value: 'el', label: 'Ελληνικά', flag: '🇬🇷' }
-]
 
 const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassName }) => {
   const [messageStyle, setMessageStyle] = usePreference('chat.message.style')

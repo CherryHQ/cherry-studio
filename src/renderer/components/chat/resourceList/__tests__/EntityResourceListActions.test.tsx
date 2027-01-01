@@ -1,6 +1,7 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { isEqual } from 'es-toolkit/compat'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -502,12 +503,21 @@ vi.mock('@renderer/services/recycleBinFeedback', async (importOriginal) => ({
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: (route: string, input: unknown) =>
-      route === 'ai.agent.restore'
+    request: (route: string, input: unknown) => {
+      if (route === 'preference_sync.sidebar_shortcuts.compare_and_set') {
+        const { expected, next } = input as { expected: unknown; next: unknown }
+        const current = preferenceMocks.values.get('ui.sidebar_shortcut')
+        if (!isEqual(current, expected)) return Promise.resolve({ applied: false, current })
+        preferenceMocks.values.set('ui.sidebar_shortcut', next)
+        preferenceMocks.setPreference('ui.sidebar_shortcut', next)
+        return Promise.resolve({ applied: true })
+      }
+      return route === 'ai.agent.restore'
         ? agentDataMocks.restoreAgent(input)
         : route === 'ai.agent.session.restore'
           ? agentDataMocks.restoreSession(input)
-          : agentDataMocks.ipcRequest(route, input),
+          : agentDataMocks.ipcRequest(route, input)
+    },
     on: vi.fn(() => () => undefined)
   }
 }))

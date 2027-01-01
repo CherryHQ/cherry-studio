@@ -266,7 +266,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
                   <ArchiveItemRow
                     icon={icon}
                     item={item}
-                    retentionDays={retentionDays}
+                    retentionDays={item.manualCleanup ? 0 : retentionDays}
                     isRestoring={pendingRestoreId === item.id}
                     showSelection={isBatchMode}
                     selected={selectedIds.has(item.id)}

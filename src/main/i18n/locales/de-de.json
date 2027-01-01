@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Cherry AI-Anmeldung abgelaufen",
   "notification.cherry_cloud.signed_out_message": "Deine Anmeldung ist nicht mehr gültig. Bitte melde dich erneut an. Wenn das nicht klappt, wurde dein Konto möglicherweise gesperrt; kontaktiere uns.",
   "notification.cherry_cloud.signed_out_title": "Von Cherry AI abgemeldet",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Dieses Datenprofil ist mit einem anderen Konto verknüpft. Öffne vor der Anmeldung die Einstellungen zur Datensynchronisierung und wechsle das Profil oder erstelle ein neues.",
   "notification.completion.agent": "Agent-Aufgabe abgeschlossen",
   "notification.completion.assistant": "Assistentenantwort abgeschlossen",
   "notification.result.cancelled": "Aufgabe abgebrochen",

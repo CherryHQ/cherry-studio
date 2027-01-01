@@ -14,10 +14,13 @@ import type { CreateModelDto } from '@shared/data/api/schemas/models'
 import {
   BulkUpdateModelsSchema,
   CreateModelsSchema,
+  DeleteModelQuerySchema,
   DeleteModelsQuerySchema,
   ListModelsQuerySchema,
   type ModelSchemas,
   ReconcileProviderModelsSchema,
+  ResolveModelSyncConflictSchema,
+  RestoreModelSchema,
   ResolveProviderModelsQuerySchema,
   UpdateModelSchema
 } from '@shared/data/api/schemas/models'
@@ -120,8 +123,16 @@ export const modelHandlers: HandlersFor<ModelSchemas> = {
     DELETE: async ({ query }) => {
       const parsed = DeleteModelsQuerySchema.parse(query)
       const items = parsed.ids.map((uniqueModelId) => parseOrValidationError(uniqueModelId))
-      modelService.bulkDelete(items)
+      if (parsed.permanent) modelService.bulkDelete(items, { permanent: true })
+      else modelService.bulkDelete(items)
       return undefined
+    }
+  },
+
+  '/models/:uniqueModelId*/restore': {
+    POST: async ({ params, body }) => {
+      const { providerId, modelId } = parseOrValidationError(params.uniqueModelId)
+      return modelService.restore(providerId, modelId, RestoreModelSchema.parse(body ?? {}))
     }
   },
 
@@ -137,9 +148,19 @@ export const modelHandlers: HandlersFor<ModelSchemas> = {
       return modelService.update(providerId, modelId, parsed)
     },
 
-    DELETE: async ({ params }) => {
+    DELETE: async ({ params, query }) => {
       const { providerId, modelId } = parseOrValidationError(params.uniqueModelId)
-      modelService.delete(providerId, modelId)
+      const parsed = DeleteModelQuerySchema.parse(query ?? {})
+      if (parsed.permanent) modelService.delete(providerId, modelId, parsed)
+      else modelService.delete(providerId, modelId)
+      return undefined
+    }
+  },
+
+  '/model-sync-conflicts/:uniqueModelId*': {
+    GET: async ({ params }) => modelService.getSyncConflict(params.uniqueModelId),
+    POST: async ({ params, body }) => {
+      modelService.resolveSyncConflict(params.uniqueModelId, ResolveModelSyncConflictSchema.parse(body))
       return undefined
     }
   },

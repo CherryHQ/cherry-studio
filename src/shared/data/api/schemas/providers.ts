@@ -137,6 +137,7 @@ const ProviderMutableFieldsSchema = CreateProviderSchema.pick({
 export const UpdateProviderSchema = ProviderMutableFieldsSchema.partial().extend({
   /** Replace the IAM configuration without retaining the previous credentials. */
   clearAuthCredentials: z.boolean().optional(),
+  defaultChatEndpoint: EndpointTypeSchema.nullable().optional(),
   /** RFC 7396 merge patch; null removes a stored setting. */
   providerSettings: ProviderSettingsMergePatchSchema.optional(),
   /**
@@ -150,12 +151,66 @@ export const UpdateProviderSchema = ProviderMutableFieldsSchema.partial().extend
 })
 export type UpdateProviderDto = z.infer<typeof UpdateProviderSchema>
 
+export const ApplyProviderEndpointReviewSchema = z.strictObject({
+  endpoint: EndpointTypeSchema,
+  revision: z.number().int().positive(),
+  localUpdatedAt: z.number().int().nonnegative()
+})
+export type ApplyProviderEndpointReviewDto = z.infer<typeof ApplyProviderEndpointReviewSchema>
+export type ProviderEndpointReview = ApplyProviderEndpointReviewDto & { baseUrl: string | null; canApply: boolean }
+
+export const ProviderSyncSettingSchema = z.enum(['default-endpoint', 'enabled'])
+export type ProviderSyncSetting = z.infer<typeof ProviderSyncSettingSchema>
+export const ApplyProviderSettingReviewSchema = z.strictObject({
+  setting: ProviderSyncSettingSchema,
+  revision: z.number().int().positive(),
+  localUpdatedAt: z.number().int().nonnegative()
+})
+export type ApplyProviderSettingReviewDto = z.infer<typeof ApplyProviderSettingReviewSchema>
+export type ProviderSettingReview = Omit<ApplyProviderSettingReviewDto, 'setting'> & { canApply: boolean } & (
+    | { setting: 'default-endpoint'; value: EndpointType | null }
+    | { setting: 'enabled'; value: boolean }
+  )
+
+export type ProviderSyncConflictField = 'name' | 'lifecycle'
+
+export interface ProviderSyncConflict {
+  version: string
+  canResolve: boolean
+  identityConflict?: true
+  changes: Array<{ field: ProviderSyncConflictField; local: string | null; remote: string | null }>
+}
+
+export const ResolveProviderSyncConflictSchema = z.strictObject({
+  version: z.string().regex(/^[0-9a-f]{64}$/),
+  choice: z.enum(['local', 'remote', 'both'])
+})
+export type ResolveProviderSyncConflictDto = z.infer<typeof ResolveProviderSyncConflictSchema>
+
 /** Query parameters for GET /providers */
 export const ListProvidersQuerySchema = z.strictObject({
   /** Filter by enabled status */
-  enabled: z.boolean().optional()
+  enabled: z.boolean().optional(),
+  /** List providers in the Recycle Bin instead of active providers */
+  inTrash: z.boolean().optional()
 })
 export type ListProvidersQuery = z.infer<typeof ListProvidersQuerySchema>
+
+/** Query parameters for DELETE /providers/:providerId */
+export const DeleteProviderQuerySchema = z.strictObject({
+  /** Permanently remove a trashed provider and its dependent data */
+  permanent: z.literal(true).optional(),
+  archivedAt: z.number().int().nonnegative().optional()
+})
+export type DeleteProviderQuery = z.infer<typeof DeleteProviderQuerySchema>
+
+/** Body for POST /providers/:providerId/restore */
+export const RestoreProviderSchema = z.strictObject({
+  /** Confirmed sync deletion revision when restoring a synced provider */
+  deletedRevision: z.number().int().positive().optional(),
+  archivedAt: z.number().int().nonnegative().optional()
+})
+export type RestoreProviderDto = z.infer<typeof RestoreProviderSchema>
 
 /** Query parameters for GET /providers/:providerId/api-keys */
 export const ListProviderApiKeysQuerySchema = z.strictObject({
@@ -247,11 +302,36 @@ export type ProviderSchemas = {
       body: UpdateProviderDto
       response: Provider
     }
-    /** Delete a provider */
+    /** Delete a provider (or permanently remove a trashed provider) */
     DELETE: {
       params: { providerId: string }
+      query: DeleteProviderQuery
       response: void
     }
+  }
+
+  '/providers/:providerId/restore': {
+    /** Restore a provider from the Recycle Bin */
+    POST: {
+      params: { providerId: string }
+      body: RestoreProviderDto
+      response: Provider
+    }
+  }
+
+  '/providers/:providerId/endpoint-review': {
+    GET: { params: { providerId: string }; response: ProviderEndpointReview[] }
+    POST: { params: { providerId: string }; body: ApplyProviderEndpointReviewDto; response: void }
+  }
+
+  '/providers/:providerId/settings-review': {
+    GET: { params: { providerId: string }; response: ProviderSettingReview[] }
+    POST: { params: { providerId: string }; body: ApplyProviderSettingReviewDto; response: void }
+  }
+
+  '/providers/:providerId/sync-conflict': {
+    GET: { params: { providerId: string }; response: ProviderSyncConflict | null }
+    POST: { params: { providerId: string }; body: ResolveProviderSyncConflictDto; response: void }
   }
 
   /**

@@ -366,6 +366,39 @@ export function usePaintingArchiveActions(refresh: () => Promise<unknown>) {
   return useDataArchiveActions('paintings', refresh)
 }
 
+export function useModelConfigurationArchiveActions(domain: 'providers' | 'models', refresh: () => Promise<unknown>) {
+  const { t } = useTranslation()
+  const runAction = useArchiveActionRunner()
+  const [pendingRestoreId, setPendingRestoreId] = useState<string | null>(null)
+  const path = (item: ArchiveItem) => `/${domain}/${item.id}` as const
+  const restore = (item: ArchiveItem) =>
+    dataApiService.post(`${path(item)}/restore`, { body: { archivedAt: item.deletedAt } })
+
+  const onRestore = async (item: ArchiveItem) => {
+    setPendingRestoreId(item.id)
+    try {
+      await runAction('restore', () => restore(item))
+    } finally {
+      setPendingRestoreId(null)
+    }
+  }
+  const onPermanentDeleteMany = (targets: ArchiveItem[]) =>
+    runDataPermanentDeletes(
+      targets,
+      (item) => dataApiService.delete(path(item), { query: { permanent: true, archivedAt: item.deletedAt } }),
+      refresh,
+      t('settings.data.trash.permanent_delete.no_longer_in_recycle_bin')
+    )
+
+  return {
+    pendingRestoreId,
+    onRestore,
+    onRestoreMany: (items: ArchiveItem[]) => runPerItem(items, restore),
+    onPermanentDelete: (item: ArchiveItem) => runSinglePermanentDelete(item, runAction, onPermanentDeleteMany),
+    onPermanentDeleteMany
+  }
+}
+
 export function useFileArchiveActions() {
   const { t } = useTranslation()
   const runAction = useArchiveActionRunner()

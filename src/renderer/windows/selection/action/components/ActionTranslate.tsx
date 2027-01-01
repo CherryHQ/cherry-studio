@@ -272,10 +272,10 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
       setAlterLanguage(newAlterLanguage)
 
       preferenceService
-        .set('feature.translate.action.preferred_lang', newTargetLanguage.langCode)
-        .catch(logSaveLanguageError)
-      preferenceService
-        .set('feature.translate.action.alter_lang', newAlterLanguage.langCode)
+        .setMultiple({
+          'feature.translate.action.preferred_lang': newTargetLanguage.langCode,
+          'feature.translate.action.alter_lang': newAlterLanguage.langCode
+        })
         .catch(logSaveLanguageError)
     },
     [initialized]

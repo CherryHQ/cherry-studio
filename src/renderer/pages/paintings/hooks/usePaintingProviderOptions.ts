@@ -6,8 +6,8 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { isAvailablePaintingModel } from '@shared/utils/model'
 
-import { isAvailablePaintingModel } from '../model/utils/paintingModelOptions'
 import { getValidPaintingOptions } from '../utils/providerSelection'
 
 type OvmsStatus = 'not-installed' | 'not-running' | 'running'

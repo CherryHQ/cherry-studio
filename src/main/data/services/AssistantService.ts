@@ -6,10 +6,15 @@
  * - Listing with optional filters
  */
 
+import { createHash, randomUUID } from 'node:crypto'
+
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from 'drizzle-orm'
+import { isEqual } from 'es-toolkit/compat'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { appStateTable } from '@data/db/schemas/appState'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { assistantKnowledgeBaseTable, assistantMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { assistantAvatarFileRefTable } from '@data/db/schemas/fileRelations'
@@ -17,6 +22,27 @@ import { messageTable } from '@data/db/schemas/message'
 import { pinTable } from '@data/db/schemas/pin'
 import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx, DbType } from '@data/db/types'
+import {
+  assistantGenerationId,
+  cancelPendingDefinitionImport,
+  enqueueSyncRecord,
+  definitionCollisionToken,
+  findFrozenSyncEdit,
+  getSyncDefinitionLocalId,
+  getSyncDefinitionWireId,
+  getSyncModelLocalId,
+  getSyncModelWireId,
+  isSyncEntityTracked,
+  isAssistantGenerationSyncRecord,
+  mergeAssistantGeneration,
+  type PreferenceSyncState,
+  readPreferenceSyncState,
+  type SyncAssistant,
+  syncAssistant,
+  type SyncAssistantGeneration,
+  syncAssistantGeneration,
+  writePreferenceSyncState
+} from '@data/preferenceSyncState'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
@@ -31,9 +57,20 @@ import type {
   UpdateAssistantDto
 } from '@shared/data/api/schemas/assistants'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
-import { type Assistant, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import {
+  type Assistant,
+  AssistantGenerationFieldsSchema,
+  type AssistantSettings,
+  DEFAULT_ASSISTANT_SETTINGS
+} from '@shared/data/types/assistant'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
+import type {
+  DefinitionSyncReview,
+  DefinitionSyncReviewChanges,
+  DefinitionSyncReviewVersion
+} from '@shared/ipc/schemas/definitionSyncReview'
+import { isNonChatModel } from '@shared/utils/model'
 
 import { aiUsageRecordService } from './AiUsageRecordService'
 import { registerDataService } from './dataServiceRegistry'
@@ -108,10 +145,385 @@ function rethrowAssistantOrderError(error: unknown): never {
 
 const RECENT_TOPIC_LIMIT = 5
 const STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+const portableEmoji = z.emoji()
 
 export class AssistantDataService {
   private readonly changed = new Emitter<readonly string[]>()
   readonly onChanged = this.changed.event
+  private syncBinding?: string
+
+  bindAssistantSync(binding: string): () => void {
+    if (this.syncBinding) throw new Error('Assistant sync is already bound')
+    this.syncBinding = binding
+    return () => {
+      this.syncBinding = undefined
+    }
+  }
+
+  private enqueueAssistantSyncTx(
+    tx: DbOrTx,
+    row: AssistantRow,
+    updates?: Partial<AssistantRow>,
+    previousSettings?: AssistantSettings
+  ): void {
+    if (!this.syncBinding) return
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const wireId = getSyncDefinitionWireId(state, 'assistant', row.id)
+    if (!wireId) return
+    const key = `assistant/${wireId}` as const
+    const previous = state.assistantDefinitions[key]
+    const selectedGroup = updates ? updates.groupId : (row.groupId ?? undefined)
+    const canceledDeferredGroup = selectedGroup !== undefined && Object.hasOwn(state.deferredAssistantGroups, key)
+    if (canceledDeferredGroup) delete state.deferredAssistantGroups[key]
+    if (updates ? !isSyncEntityTracked(previous?.status) : previous !== undefined) {
+      if (canceledDeferredGroup) writePreferenceSyncState(tx, state)
+      return
+    }
+    const base = previous?.value ?? row
+    const selectedModel = updates ? updates.modelId : row.modelId
+    const modelId = selectedModel
+      ? (getSyncModelWireId(state, selectedModel) ?? previous?.value.modelId ?? null)
+      : selectedModel
+    const emoji = portableEmoji.safeParse(updates?.emoji ?? base.emoji).data
+    let groupId = previous?.value.groupId
+    if (selectedGroup !== undefined) {
+      if (selectedGroup === null || isSyncEntityTracked(state.assistantGroups[`group/${selectedGroup}`]?.status))
+        groupId = selectedGroup
+    }
+    const parsed = syncAssistant.safeParse({
+      key,
+      value: {
+        name: updates?.name ?? base.name,
+        description: updates?.description ?? base.description,
+        ...(emoji === undefined ? {} : { emoji }),
+        prompt: updates?.prompt ?? base.prompt,
+        modelId: modelId === undefined ? base.modelId : modelId,
+        ...(groupId === undefined ? {} : { groupId })
+      }
+    })
+    if (!parsed.success) {
+      if (canceledDeferredGroup) writePreferenceSyncState(tx, state)
+      return
+    }
+    const generationChanged =
+      (!updates || previousSettings !== undefined) &&
+      this.enqueueGeneration(state, row, previousSettings ?? DEFAULT_ASSISTANT_SETTINGS)
+    if (previous && isEqual(parsed.data.value, previous.value)) {
+      if (canceledDeferredGroup || generationChanged) writePreferenceSyncState(tx, state)
+      return
+    }
+    state.assistantDefinitions[key] = { status: previous?.status ?? 'linked', value: parsed.data.value }
+    enqueueSyncRecord(state, parsed.data)
+    writePreferenceSyncState(tx, state)
+  }
+
+  private enqueueGeneration(state: PreferenceSyncState, row: AssistantRow, previous: AssistantSettings): boolean {
+    const wireId = getSyncDefinitionWireId(state, 'assistant', row.id)
+    if (!wireId) return false
+    const key = `assistant_generation/${wireId}` as const
+    const changed = Object.entries(AssistantGenerationFieldsSchema.shape).flatMap(([name, schema]) => {
+      const field = name as keyof SyncAssistantGeneration['value']
+      const value = row.settings[field]
+      if (isEqual(value, previous[field])) return []
+      const parsed = schema.safeParse(value ?? null)
+      return parsed.success ? [[field, parsed.data] as const] : []
+    })
+    if (changed.length === 0) return false
+    const draft =
+      state.conflicts[key]?.local ?? state.pending[key]?.preference ?? findFrozenSyncEdit(state, key)?.preference
+    const value = {
+      ...(draft && isAssistantGenerationSyncRecord(draft) ? draft.value : state.assistantGeneration[key]),
+      ...Object.fromEntries(changed)
+    }
+    const record = syncAssistantGeneration.parse({ key, value })
+    enqueueSyncRecord(state, record)
+    return true
+  }
+
+  enqueueAssistantGenerationImportTx(tx: DbOrTx, state: PreferenceSyncState, record: SyncAssistant): void {
+    const row = tx
+      .select()
+      .from(assistantTable)
+      .where(eq(assistantTable.id, record.key.slice('assistant/'.length)))
+      .get()
+    if (row) this.enqueueGeneration(state, row, DEFAULT_ASSISTANT_SETTINGS)
+  }
+
+  canPublishGenerationTx(tx: DbOrTx, state: PreferenceSyncState, record: SyncAssistantGeneration): boolean {
+    const id = assistantGenerationId(record.key)
+    const key = `assistant/${id}` as const
+    return (
+      state.assistantDefinitions[key]?.status === 'linked' &&
+      Boolean(state.revisions[key]) &&
+      Boolean(
+        tx
+          .select({ id: assistantTable.id })
+          .from(assistantTable)
+          .where(
+            and(
+              eq(assistantTable.id, getSyncDefinitionLocalId(state, 'assistant', id)),
+              isNull(assistantTable.deletedAt)
+            )
+          )
+          .get()
+      )
+    )
+  }
+
+  applyAssistantGenerationSyncTx(tx: DbOrTx, state: PreferenceSyncState, record: SyncAssistantGeneration) {
+    const wireId = assistantGenerationId(record.key)
+    if (state.assistantDefinitions[`assistant/${wireId}`]?.status !== 'linked') return
+    const id = getSyncDefinitionLocalId(state, 'assistant', wireId)
+    const row = tx.select().from(assistantTable).where(eq(assistantTable.id, id)).get()
+    if (!row || row.deletedAt !== null) return
+    const patch = Object.fromEntries(Object.entries(record.value).map(([field, value]) => [field, value ?? undefined]))
+    const settings = { ...row.settings, ...patch }
+    if (isEqual(settings, row.settings)) return
+    tx.update(assistantTable)
+      .set({ settings, updatedAt: Math.max(Date.now(), row.updatedAt + 1) })
+      .where(eq(assistantTable.id, id))
+      .run()
+    return id
+  }
+
+  private readGenerationConflict(tx: DbOrTx, state: PreferenceSyncState, id: string) {
+    const wireId = getSyncDefinitionWireId(state, 'assistant', id)
+    if (!wireId || state.assistantDefinitions[`assistant/${wireId}`]?.status !== 'linked') return
+    const row = tx
+      .select()
+      .from(assistantTable)
+      .where(and(eq(assistantTable.id, id), isNull(assistantTable.deletedAt)))
+      .get()
+    const key = `assistant_generation/${wireId}` as const
+    const conflict = state.conflicts[key]
+    const revision = state.revisions[key]
+    if (!row || !conflict || !revision || state.pending[key] || findFrozenSyncEdit(state, key)) return
+    if (
+      !isAssistantGenerationSyncRecord(conflict.local) ||
+      !isAssistantGenerationSyncRecord(conflict.remote) ||
+      conflict.local.key !== key ||
+      conflict.remote.key !== key
+    )
+      return
+    const local = mergeAssistantGeneration(
+      conflict.generationBase,
+      conflict.local.value,
+      conflict.remote.value,
+      'local'
+    )
+    const remote = mergeAssistantGeneration(
+      conflict.generationBase,
+      conflict.local.value,
+      conflict.remote.value,
+      'remote'
+    )
+    if (!local || !remote) return
+    const version = createHash('sha256')
+      .update(JSON.stringify([state.binding, key, revision, row.updatedAt, conflict, local, remote]))
+      .digest('hex')
+    return { key, conflict, review: { version, local, remote } }
+  }
+
+  getGenerationConflict(id: string) {
+    if (!this.syncBinding) return null
+    const state = readPreferenceSyncState(this.db, this.syncBinding)
+    return this.readGenerationConflict(this.db, state, id)?.review ?? null
+  }
+
+  resolveGenerationConflict(id: string, version: string, choice: 'local' | 'remote') {
+    const binding = this.syncBinding
+    if (!binding) throw DataApiErrorFactory.notFound('Assistant generation sync conflict', id)
+    const value = application.get('DbService').withWriteTx((tx) => {
+      const state = readPreferenceSyncState(tx, binding)
+      const current = this.readGenerationConflict(tx, state, id)
+      if (!current || current.review.version !== version)
+        throw DataApiErrorFactory.conflict('The reviewed assistant generation settings have changed', 'Assistant')
+      const selected = current.review[choice]
+      const record = syncAssistantGeneration.parse({ key: current.key, value: selected })
+      tx.insert(appStateTable)
+        .values({ key: `sync.assistant-generation-recovery.v1.${version}`, value: { binding, ...current.conflict } })
+        .onConflictDoNothing()
+        .run()
+      delete state.conflicts[current.key]
+      this.applyAssistantGenerationSyncTx(tx, state, record)
+      if (!isEqual(selected, current.conflict.remote.value)) enqueueSyncRecord(state, record)
+      writePreferenceSyncState(tx, state)
+      return selected
+    })
+    this.notifyReadModelChange([id], 'projection')
+    return value
+  }
+
+  listAssistantImportCandidatesTx(
+    tx: DbOrTx,
+    state: PreferenceSyncState,
+    groupsToImport: ReadonlySet<string>
+  ): SyncAssistant[] {
+    return tx
+      .select()
+      .from(assistantTable)
+      .where(isNull(assistantTable.deletedAt))
+      .all()
+      .flatMap((row) => {
+        const { id, name, description, prompt, modelId, groupId } = row
+        const wireId = getSyncDefinitionWireId(state, 'assistant', id)
+        if (!wireId || wireId !== id) return []
+        const key = `assistant/${id}` as const
+        if (state.assistantDefinitions[key] || state.revisions[key]) return []
+        const group =
+          groupId &&
+          (isSyncEntityTracked(state.assistantGroups[`group/${groupId}`]?.status) || groupsToImport.has(groupId))
+            ? groupId
+            : undefined
+        const emoji = portableEmoji.safeParse(row.emoji).data
+        const parsed = syncAssistant.safeParse({
+          key,
+          value: {
+            name,
+            description,
+            emoji,
+            prompt,
+            modelId: modelId ? (getSyncModelWireId(state, modelId) ?? null) : null,
+            groupId: group
+          }
+        })
+        return parsed.success ? [parsed.data] : []
+      })
+  }
+
+  applyAssistantSyncTx(tx: DbOrTx, state: PreferenceSyncState, { key, value }: SyncAssistant): string | undefined {
+    const wireId = key.slice('assistant/'.length)
+    const id = getSyncDefinitionLocalId(state, 'assistant', wireId)
+    const existing = tx.select().from(assistantTable).where(eq(assistantTable.id, id)).get()
+    const previous = state.assistantDefinitions[key]
+    const definition =
+      value.groupId === undefined && previous?.value.groupId !== undefined
+        ? { ...value, groupId: previous.value.groupId }
+        : value
+    if (existing && (previous?.status !== 'linked' || getSyncDefinitionWireId(state, 'assistant', id) !== wireId)) {
+      state.assistantDefinitions[key] = { status: 'blocked', value: definition }
+      return
+    }
+    state.assistantDefinitions[key] = { status: previous?.status ?? 'linked', value: definition }
+    const { name, description, emoji } = value
+    if (!existing) {
+      if (previous) return
+      this.createTx(tx, { name, description, emoji, modelId: null }, 'first', id)
+    } else {
+      if (existing.deletedAt !== null) return
+      const nextEmoji = emoji ?? existing.emoji
+      if (existing.name !== name || existing.description !== description || existing.emoji !== nextEmoji) {
+        tx.update(assistantTable)
+          .set({ name, description, emoji: nextEmoji, updatedAt: Math.max(Date.now(), existing.updatedAt + 1) })
+          .where(eq(assistantTable.id, id))
+          .run()
+      }
+    }
+    if (value.groupId !== undefined) state.deferredAssistantGroups[key] = value.groupId
+    return id
+  }
+
+  applyDeferredAssistantGroupsTx(tx: DbOrTx, state: PreferenceSyncState): string[] {
+    const changed: string[] = []
+    for (const [key, groupId] of Object.entries(state.deferredAssistantGroups)) {
+      if (groupId === undefined) continue
+      const id = getSyncDefinitionLocalId(state, 'assistant', key.slice('assistant/'.length))
+      const assistant = tx.select().from(assistantTable).where(eq(assistantTable.id, id)).get()
+      if (
+        !assistant ||
+        assistant.deletedAt !== null ||
+        (assistant.groupId && state.assistantGroups[`group/${assistant.groupId}`]?.status !== 'linked')
+      ) {
+        delete state.deferredAssistantGroups[key as SyncAssistant['key']]
+        continue
+      }
+
+      const groupStatus = groupId === null ? 'linked' : state.assistantGroups[`group/${groupId}`]?.status
+      if (!groupStatus) continue
+      if (groupStatus === 'removed') continue
+      delete state.deferredAssistantGroups[key as SyncAssistant['key']]
+      if (groupStatus !== 'linked' || assistant.groupId === groupId) continue
+      if (groupId !== null && groupService.findByIdTx(tx, groupId)?.entityType !== 'assistant') continue
+      tx.update(assistantTable)
+        .set({ groupId, updatedAt: Math.max(Date.now(), assistant.updatedAt + 1) })
+        .where(eq(assistantTable.id, id))
+        .run()
+      changed.push(id)
+    }
+    return changed
+  }
+
+  getAssistantSyncReview(id: string): DefinitionSyncReview | null {
+    if (!this.syncBinding) return null
+    const db = this.db
+    const row = db.select().from(assistantTable).where(eq(assistantTable.id, id)).get()
+    return row ? this.getAssistantSyncReviewTx(db, row) : null
+  }
+
+  private getAssistantSyncReviewTx(tx: DbOrTx, row: AssistantRow): DefinitionSyncReview | null {
+    if (!this.syncBinding || row.deletedAt !== null) return null
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const wireId = getSyncDefinitionWireId(state, 'assistant', row.id)
+    if (!wireId) return null
+    const key = `assistant/${wireId}` as const
+    const definition = state.assistantDefinitions[key]
+    const revision = state.revisions[key]
+    if (!definition || !revision) return null
+    if (definition.status === 'blocked')
+      return {
+        revision,
+        updatedAt: row.updatedAt,
+        identityConflict: {
+          local: { name: row.name, instructions: row.prompt },
+          remote: { name: definition.value.name, instructions: definition.value.prompt },
+          keepBothToken: definitionCollisionToken(state, key, row.updatedAt)
+        }
+      }
+    if (definition.status !== 'linked' || state.conflicts[key]) return null
+    const { prompt, modelId } = definition.value
+    const instructions = prompt !== row.prompt ? prompt : undefined
+    let model: { id: NonNullable<typeof modelId>; available: boolean } | undefined
+    const localModelId = modelId ? getSyncModelLocalId(state, modelId) : null
+    if (modelId && localModelId && localModelId !== row.modelId) {
+      const configured = modelService.getConfiguredSyncModelTx(tx, modelId, state)
+      model = { id: localModelId, available: Boolean(configured && !isNonChatModel(configured.model)) }
+    }
+    if (instructions === undefined && !model) return null
+    return { revision, updatedAt: row.updatedAt, instructions, model }
+  }
+
+  keepBothAssistantDefinitionsTx(tx: DbOrTx, state: PreferenceSyncState, id: string, token: string): string {
+    const key = `assistant/${id}` as const
+    const definition = state.assistantDefinitions[key]
+    const row = tx
+      .select()
+      .from(assistantTable)
+      .where(and(eq(assistantTable.id, id), isNull(assistantTable.deletedAt)))
+      .get()
+    const currentToken = row && definitionCollisionToken(state, key, row.updatedAt)
+    if (!currentToken || currentToken !== token || definition?.status !== 'blocked')
+      throw DataApiErrorFactory.conflict('The reviewed assistant definition has changed', 'Assistant')
+
+    const { name, description, emoji, groupId } = definition.value
+    const localId = randomUUID()
+    this.createTx(tx, { name, description, emoji, modelId: null }, 'first', localId)
+    state.definitionAliases[key] = localId
+    definition.status = 'linked'
+    if (groupId !== undefined) state.deferredAssistantGroups[key] = groupId
+    const generationKey = `assistant_generation/${id}` as const
+    const generation = state.assistantGeneration[generationKey]
+    if (generation) this.applyAssistantGenerationSyncTx(tx, state, { key: generationKey, value: generation })
+    this.applyDeferredAssistantGroupsTx(tx, state)
+    return localId
+  }
+
+  applyAssistantSyncReview(
+    id: string,
+    version: DefinitionSyncReviewVersion,
+    changes: DefinitionSyncReviewChanges
+  ): Assistant {
+    return this.update(id, { prompt: changes.instructions, modelId: changes.model }, version)
+  }
 
   notifyReadModelChange(assistantIds: readonly string[], kind: 'membership' | 'projection'): void {
     if (assistantIds.length === 0) return
@@ -207,8 +619,9 @@ export class AssistantDataService {
 
   setAvatarEmojiTx(tx: DbOrTx, assistantId: string, emoji: string): void {
     this.assertActiveTx(tx, assistantId)
-    tx.update(assistantTable).set({ emoji }).where(eq(assistantTable.id, assistantId)).run()
+    const row = tx.update(assistantTable).set({ emoji }).where(eq(assistantTable.id, assistantId)).returning().get()
     this.clearAvatarSlotTx(tx, assistantId)
+    this.enqueueAssistantSyncTx(tx, row, { emoji })
   }
 
   private getAvatarIds(assistantIds: string[], db: DbOrTx = this.db): Map<string, FileEntryId> {
@@ -553,7 +966,8 @@ export class AssistantDataService {
   private createTx(
     tx: DbOrTx,
     dto: CreateAssistantDto,
-    position: 'first' | 'last' = 'last'
+    position: 'first' | 'last' = 'last',
+    syncId?: string
   ): AssistantRowWithModelName {
     // Resolve modelId: explicit values strictly validated; omission falls
     // back to `chat.default_model_id` preference (stale → null with a
@@ -568,6 +982,7 @@ export class AssistantDataService {
     const { mcpServerIds, knowledgeBaseIds, ...columnDto } = dto
     const insertValues = {
       ...columnDto,
+      id: syncId,
       modelId,
       emoji: dto.emoji ?? '🌟',
       settings: dto.settings ?? DEFAULT_ASSISTANT_SETTINGS
@@ -580,6 +995,7 @@ export class AssistantDataService {
     }) as AssistantRow
 
     this.syncRelationsTx(tx, inserted.id, { mcpServerIds, knowledgeBaseIds })
+    if (!syncId) this.enqueueAssistantSyncTx(tx, inserted)
 
     return this.getActiveRowWithModelNameById(inserted.id, tx)
   }
@@ -693,7 +1109,7 @@ export class AssistantDataService {
    * roll back — the client can never observe a "saved successfully" response
    * on an already-deleted row.
    */
-  update(id: string, dto: UpdateAssistantDto): Assistant {
+  update(id: string, dto: UpdateAssistantDto, expectedSyncReview?: DefinitionSyncReviewVersion): Assistant {
     const current = this.getById(id)
 
     if (dto.name !== undefined) {
@@ -723,6 +1139,24 @@ export class AssistantDataService {
     const aliveFilter = and(eq(assistantTable.id, id), isNull(assistantTable.deletedAt))
 
     const { row, modelName } = application.get('DbService').withWriteTx((tx) => {
+      if (expectedSyncReview) {
+        const { assistant } = this.getActiveRowWithModelNameById(id, tx)
+        const review = this.getAssistantSyncReviewTx(tx, assistant)
+        if (
+          !review ||
+          'identityConflict' in review ||
+          review.revision !== expectedSyncReview.revision ||
+          review.updatedAt !== expectedSyncReview.updatedAt ||
+          (dto.prompt !== undefined && dto.prompt !== review.instructions) ||
+          (dto.modelId !== undefined && (!review.model?.available || dto.modelId !== review.model.id))
+        ) {
+          throw DataApiErrorFactory.invalidOperation(
+            'apply synced assistant definition',
+            'The reviewed definition or local settings changed'
+          )
+        }
+      }
+      if (this.syncBinding) updates.updatedAt = Math.max(Date.now(), Date.parse(current.updatedAt) + 1)
       // Pre-validate the new FK target before any write — same reasoning as
       // in `create`. Skipped when the caller is unbinding (null) or leaving
       // the existing modelId untouched (undefined/empty).
@@ -747,7 +1181,7 @@ export class AssistantDataService {
       }
 
       let next: AssistantRow
-      if (hasColumnUpdates) {
+      if (hasColumnUpdates || updates.updatedAt !== undefined) {
         const [updated] = tx.update(assistantTable).set(updates).where(aliveFilter).returning().all()
         if (!updated) {
           throw DataApiErrorFactory.notFound('Assistant', id)
@@ -768,6 +1202,7 @@ export class AssistantDataService {
 
       // Sync junction table rows if relation fields are provided
       this.syncRelationsTx(tx, id, { mcpServerIds, knowledgeBaseIds })
+      this.enqueueAssistantSyncTx(tx, next, updates, settingsPatch === undefined ? undefined : current.settings)
 
       const nextModelName =
         dto.modelId !== undefined && dto.modelId !== current.modelId
@@ -883,6 +1318,8 @@ export class AssistantDataService {
 
     if (!row) return false
 
+    this.cancelAssistantImportTx(tx, id)
+
     pinService.purgeForEntityTx(tx, 'assistant', id)
     promptService.purgeForTargetTx(tx, 'assistant', id)
 
@@ -892,10 +1329,17 @@ export class AssistantDataService {
   private permanentlyDeleteTx(tx: DbOrTx, id: string): boolean {
     const [row] = tx.delete(assistantTable).where(eq(assistantTable.id, id)).returning({ id: assistantTable.id }).all()
     if (!row) return false
+    this.cancelAssistantImportTx(tx, id)
     pinService.purgeForEntityTx(tx, 'assistant', id)
     pluginStorageService.purgeForEntityTx(tx, 'assistant', id)
     promptService.purgeForTargetTx(tx, 'assistant', id)
     return true
+  }
+
+  private cancelAssistantImportTx(tx: DbOrTx, id: string): void {
+    if (!this.syncBinding) return
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    if (cancelPendingDefinitionImport(state, 'assistant', id)) writePreferenceSyncState(tx, state)
   }
 
   /** Restore one trashed assistant. Related topics remain independently restorable. */

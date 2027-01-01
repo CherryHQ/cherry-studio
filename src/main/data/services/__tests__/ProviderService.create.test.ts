@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { readPreferenceSyncState } from '@data/preferenceSyncState'
 import { providerService } from '@data/services/ProviderService'
 import { ErrorCode } from '@shared/data/api/errors'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -45,6 +46,32 @@ vi.mock('@cherrystudio/provider-registry/node', () => {
 
 describe('ProviderService.create — endpoint config overrides', () => {
   const dbh = setupTestDatabase({ vault: true })
+
+  it('keeps the queued custom endpoint when renaming a Provider and excludes credentials', () => {
+    const binding = 'desktop-a'
+    const id = '452f5632-7f04-42cc-b888-6a69a9dc053f'
+    const release = providerService.bindProviderSync(binding)
+    try {
+      providerService.create({
+        providerId: id,
+        name: 'Custom',
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.invalid' } },
+        apiKeys: [{ id: 'private', key: 'synthetic-secret', isEnabled: true }]
+      })
+      providerService.update(id, { name: 'Updated' })
+      const key = `provider/${id}` as const
+      const endpointKey = `provider_endpoint/${id}/${ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS}` as const
+      expect(readPreferenceSyncState(dbh.db, binding).pending).toEqual({
+        [key]: { preference: { key, value: { name: 'Updated' } }, baseRevision: 0 },
+        [endpointKey]: {
+          preference: { key: endpointKey, value: 'https://example.invalid' },
+          baseRevision: 0
+        }
+      })
+    } finally {
+      release()
+    }
+  })
 
   it.each([
     { providerId: 'github', presetProviderId: undefined },

@@ -11,12 +11,17 @@ import { providerService } from '@data/services/ProviderService'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
 import {
   AddProviderApiKeySchema,
+  ApplyProviderEndpointReviewSchema,
+  ApplyProviderSettingReviewSchema,
   CreateProviderSchema,
+  DeleteProviderQuerySchema,
   ListProviderApiKeysQuerySchema,
   ListProvidersQuerySchema,
   ProviderPresetQuerySchema,
   type ProviderSchemas,
   ReplaceProviderApiKeysSchema,
+  ResolveProviderSyncConflictSchema,
+  RestoreProviderSchema,
   UpdateApiKeySchema,
   UpdateProviderSchema
 } from '@shared/data/api/schemas/providers'
@@ -45,9 +50,36 @@ export const providerHandlers: HandlersFor<ProviderSchemas> = {
       return providerService.update(params.providerId, parsed)
     },
 
-    DELETE: async ({ params }) => {
-      providerService.delete(params.providerId)
+    DELETE: async ({ params, query }) => {
+      providerService.delete(params.providerId, DeleteProviderQuerySchema.parse(query ?? {}))
       return undefined
+    }
+  },
+
+  '/providers/:providerId/restore': {
+    POST: async ({ params, body }) => {
+      return providerService.restore(params.providerId, RestoreProviderSchema.parse(body ?? {}))
+    }
+  },
+
+  '/providers/:providerId/endpoint-review': {
+    GET: async ({ params }) => providerService.listEndpointReviews(params.providerId),
+    POST: async ({ params, body }) => {
+      providerService.applyEndpointReview(params.providerId, ApplyProviderEndpointReviewSchema.parse(body))
+    }
+  },
+
+  '/providers/:providerId/settings-review': {
+    GET: async ({ params }) => providerService.listSettingReviews(params.providerId),
+    POST: async ({ params, body }) => {
+      providerService.applySettingReview(params.providerId, ApplyProviderSettingReviewSchema.parse(body))
+    }
+  },
+
+  '/providers/:providerId/sync-conflict': {
+    GET: async ({ params }) => providerService.getSyncConflict(params.providerId),
+    POST: async ({ params, body }) => {
+      providerService.resolveSyncConflict(params.providerId, ResolveProviderSyncConflictSchema.parse(body))
     }
   },
 

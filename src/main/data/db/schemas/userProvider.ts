@@ -15,7 +15,7 @@ import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { EndpointType } from '@shared/data/types/model'
 import type { ApiKeyEntry, AuthConfig, EndpointConfigOverride, ProviderSettings } from '@shared/data/types/provider'
 
-import { createUpdateTimestamps, orderKeyColumns, orderKeyIndex } from './_columnHelpers'
+import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex } from './_columnHelpers'
 
 /**
  * Main-only persisted provider endpoint delta.
@@ -70,10 +70,16 @@ export const userProviderTable = sqliteTable(
     /** Whether this provider is enabled */
     isEnabled: integer({ mode: 'boolean' }).notNull().default(false),
 
+    /** Revision of the last confirmed sync deletion, when present. */
+    deletedRevision: integer(),
+
+    /** Restored from another device; local credential or endpoint binding is required before use. */
+    needsRebind: integer({ mode: 'boolean' }).notNull().default(false),
+
     /** Fractional-indexing order key used by standard reorder endpoints */
     ...orderKeyColumns,
 
-    ...createUpdateTimestamps
+    ...createUpdateDeleteTimestamps
   },
   (t) => [
     index('user_provider_preset_idx').on(t.presetProviderId),

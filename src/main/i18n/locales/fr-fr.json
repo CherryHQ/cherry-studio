@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Session Cherry AI expirée",
   "notification.cherry_cloud.signed_out_message": "Votre session n'est plus valide. Veuillez vous reconnecter. Si vous n'y parvenez pas, votre compte a peut-être été suspendu ; contactez-nous.",
   "notification.cherry_cloud.signed_out_title": "Déconnecté de Cherry AI",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Ce profil de données est lié à un autre compte. Avant de vous connecter, ouvrez les paramètres de synchronisation des données et changez de profil ou créez-en un.",
   "notification.completion.agent": "Tâche de l'agent terminée",
   "notification.completion.assistant": "Réponse de l'assistant terminée",
   "notification.result.cancelled": "Tâche annulée",

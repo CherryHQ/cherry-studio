@@ -1,12 +1,18 @@
+import { resolve } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiServer } from '@data/api/core/ApiServer'
+import { promptHandlers } from '@data/api/handlers/prompts'
+import { applyMigrations } from '@data/db/applyMigrations'
 import { agentTable } from '@data/db/schemas/agent'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { promptBindingTable, promptTable } from '@data/db/schemas/prompt'
 import { promptService } from '@data/services/PromptService'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import type { ApiImplementation } from '@shared/data/api/types'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
@@ -407,6 +413,22 @@ describe('PromptService', () => {
   })
 
   describe('delete', () => {
+    it('permanently deletes only the selected local archive revision', async () => {
+      const selected = await seedPrompt('To erase', 'Removed content')
+      const sibling = await seedPrompt('Another prompt', 'Kept content')
+      promptService.delete(selected.id)
+      promptService.delete(sibling.id)
+      const entry = promptService.listArchived().find(({ id }) => id === selected.id)!
+      expect(() => promptService.permanentlyDelete(selected.id, sibling.id)).toThrow(
+        expect.objectContaining({ code: ErrorCode.CONCURRENT_MODIFICATION })
+      )
+      promptService.permanentlyDelete(selected.id, entry.archiveId)
+      expect(promptService.listArchived().map(({ id }) => id)).toEqual([sibling.id])
+      expect(() => promptService.restore(selected.id, entry.archiveId)).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+    })
+
     it('should delete the prompt row', async () => {
       const p = await seedPrompt('t', 'v1')
 
@@ -428,6 +450,83 @@ describe('PromptService', () => {
       promptService.delete(prompt.id)
 
       expect(await dbh.db.select().from(promptBindingTable)).toHaveLength(0)
+    })
+
+    it('restores archived text and surviving target order without exposing the prompt while archived', async () => {
+      await seedAssistant(ASSISTANT_ID, 'a0')
+      await seedAssistant(OTHER_ASSISTANT_ID, 'a1')
+      const target = { type: 'assistant', id: ASSISTANT_ID } as const
+      const retiredTarget = { type: 'assistant', id: OTHER_ASSISTANT_ID } as const
+      const archived = promptService.create({
+        title: 'Private instructions',
+        content: 'User-authored offline draft',
+        visibility: 'restricted',
+        bindingTarget: target
+      })
+      promptService.bindToTarget(archived.id, retiredTarget)
+      promptService.delete(archived.id)
+
+      expect(promptService.list({})).toEqual([])
+      expect(promptService.listBindingRelations()).toEqual([])
+      const [entry] = promptService.listArchived()
+      expect(entry).toMatchObject({ id: archived.id, title: archived.title })
+      // A new prompt can reuse both fractional positions while the first one is archived.
+      const newer = promptService.create({
+        title: 'New prompt',
+        content: 'New text',
+        visibility: 'restricted',
+        bindingTarget: target
+      })
+      dbh.db.transaction((tx) => promptService.purgeForTargetTx(tx, retiredTarget.type, retiredTarget.id))
+      const restored = promptService.restore(archived.id, entry.archiveId)
+
+      expect(restored).toMatchObject({
+        id: archived.id,
+        content: archived.content,
+        visibility: 'restricted',
+        createdAt: archived.createdAt,
+        updatedAt: archived.updatedAt
+      })
+      expect(promptService.listBindings(archived.id)).toEqual([target])
+      expect(
+        promptService.list({ targetType: target.type, targetId: target.id, includeGlobal: true }).map(({ id }) => id)
+      ).toEqual([archived.id, newer.id])
+      expect(promptService.list({}).map(({ id }) => id)).toEqual([archived.id, newer.id])
+      expect(promptService.listArchived()).toEqual([])
+    })
+
+    it('preserves the newer archive when a restore request refers to the previous archive', async () => {
+      const created = await seedPrompt('Versioned', 'Initial text')
+      promptService.delete(created.id)
+      const [firstArchive] = promptService.listArchived()
+      promptService.restore(created.id, firstArchive.archiveId)
+      promptService.update(created.id, { content: 'Newer text' })
+      promptService.delete(created.id)
+      const [secondArchive] = promptService.listArchived()
+
+      expect(() => promptService.restore(created.id, firstArchive.archiveId)).toThrow(
+        expect.objectContaining({ code: ErrorCode.CONCURRENT_MODIFICATION })
+      )
+      expect(promptService.list({})).toEqual([])
+      expect(promptService.listArchived()).toEqual([secondArchive])
+      expect(promptService.restore(created.id, secondArchive.archiveId).content).toBe('Newer text')
+    })
+
+    it('keeps the original binding when the prompt is restored ahead of an archived Agent', async () => {
+      await seedAgent()
+      const target = { type: 'agent', id: AGENT_ID } as const
+      const prompt = promptService.create({
+        title: 'Agent prompt',
+        content: 'Saved instructions',
+        visibility: 'restricted',
+        bindingTarget: target
+      })
+      promptService.delete(prompt.id)
+      dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, AGENT_ID)).run()
+      promptService.restore(prompt.id, promptService.listArchived()[0].archiveId)
+      dbh.db.update(agentTable).set({ deletedAt: null }).where(eq(agentTable.id, AGENT_ID)).run()
+
+      expect(promptService.list({ targetType: 'agent', targetId: AGENT_ID, includeGlobal: false })).toEqual([prompt])
     })
 
     it('should throw NOT_FOUND when the prompt does not exist', async () => {
@@ -590,5 +689,30 @@ describe('PromptService', () => {
         }
       ])
     })
+  })
+})
+
+describe('prompt archive upgrade', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0067_prompt_archive' })
+
+  it('archives and restores a prompt from a populated legacy database through the DataApi', async () => {
+    const prompt = await seedPrompt('Legacy prompt', 'Preexisting body')
+    applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+    const api = ApiServer.initialize(promptHandlers as ApiImplementation)
+    expect(
+      await api.handleRequest({ method: 'DELETE', path: `/prompts/${prompt.id}`, id: 'archive-request' })
+    ).toMatchObject({ status: 204 })
+    const list = await api.handleRequest({ method: 'GET', path: '/prompts/archived', id: 'archive-list' })
+    expect(list).toMatchObject({ status: 200, data: [{ id: prompt.id, title: prompt.title }] })
+    const [archived] = list.data as ReturnType<typeof promptService.listArchived>
+    expect(
+      await api.handleRequest({
+        method: 'POST',
+        path: `/prompts/${prompt.id}/restore`,
+        body: { archiveId: archived.archiveId },
+        id: 'restore-request'
+      })
+    ).toMatchObject({ status: 201, data: prompt })
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 })

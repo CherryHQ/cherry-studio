@@ -3,6 +3,8 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
 import { archiveHandlers } from '@data/api/handlers/archives'
+import { modelHandlers } from '@data/api/handlers/models'
+import { providerHandlers } from '@data/api/handlers/providers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -11,7 +13,10 @@ import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingTable } from '@data/db/schemas/painting'
 import { topicTable } from '@data/db/schemas/topic'
 import { listArchives } from '@data/services/archive'
+import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import { createUniqueModelId } from '@shared/data/types/model'
 
 const dbh = setupTestDatabase()
 
@@ -101,6 +106,50 @@ describe('archive list', () => {
   it('rejects invalid page limits before querying', async () => {
     await expect(archiveHandlers['/archives'].GET({ query: { limit: 0 } })).rejects.toThrow()
     await expect(archiveHandlers['/archives'].GET({ query: { limit: 201 } })).rejects.toThrow()
+  })
+
+  it('exposes trashed configuration and uses the displayed archive timestamp for restore and permanent deletion', async () => {
+    const discarded = '45be1237-b54f-4577-88cf-a58ff2cadd95'
+    const active = '0fa9636f-57f8-4ec0-9d99-f00a51520b76'
+    const modelId = 'acme/archived-model'
+    const uniqueModelId = createUniqueModelId(active, modelId)
+
+    providerService.create({ providerId: discarded, name: 'Archived sync Provider' })
+    providerService.create({ providerId: active, name: 'Active sync Provider' })
+    modelService.create([{ dto: { providerId: active, modelId, name: 'Archived sync Model' } }])
+    modelService.delete(active, modelId)
+    providerService.delete(discarded)
+
+    const initial = listArchives({ limit: 20 }).items
+    expect(initial.map(({ id }) => id).sort()).toEqual([`models:${uniqueModelId}`, `providers:${discarded}`])
+    const [providerEntry] = listArchives({ domain: 'providers', limit: 20 }).items
+    const [modelEntry] = listArchives({ domain: 'models', limit: 20 }).items
+    expect(providerEntry).toMatchObject({ entityId: discarded, name: 'Archived sync Provider' })
+    expect(modelEntry).toMatchObject({ entityId: uniqueModelId, parentName: 'Active sync Provider' })
+
+    const providers = providerHandlers['/providers/:providerId']
+    const models = modelHandlers['/models/:uniqueModelId*']
+    const restoreProvider = providerHandlers['/providers/:providerId/restore']
+    const restoreModel = modelHandlers['/models/:uniqueModelId*/restore']
+    const params = { providerId: discarded }
+    const modelParams = { uniqueModelId }
+    await expect(
+      restoreProvider.POST({ params, body: { archivedAt: providerEntry.deletedAt - 1 } })
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    await expect(
+      models.DELETE({
+        params: modelParams,
+        query: { permanent: true, archivedAt: modelEntry.deletedAt - 1 }
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(listArchives({ limit: 20 }).items).toEqual(initial)
+
+    await restoreModel.POST({ params: modelParams, body: { archivedAt: modelEntry.deletedAt } })
+    await expect(
+      providers.DELETE({ params, query: { permanent: true, archivedAt: providerEntry.deletedAt - 1 } })
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    await providers.DELETE({ params, query: { permanent: true, archivedAt: providerEntry.deletedAt } })
+    expect(listArchives({ limit: 20 }).items).toEqual([])
   })
 
   it('attributes archived sessions and topics to their owner and filters by domain', () => {

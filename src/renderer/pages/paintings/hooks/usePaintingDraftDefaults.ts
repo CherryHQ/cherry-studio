@@ -1,11 +1,11 @@
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { useModelById } from '@renderer/hooks/useModel'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { isAvailablePaintingModel } from '@shared/utils/model'
 
 import type { PaintingDraftDefaults } from '../model/paintingPipeline'
-import { isAvailablePaintingModel } from '../model/utils/paintingModelOptions'
 import { resolvePaintingProvider } from '../utils/providerSelection'
 
 const FALLBACK_PROVIDER = 'zhipu'
@@ -16,7 +16,7 @@ const FALLBACK_PROVIDER = 'zhipu'
  * remains the fallback when that model is unavailable.
  */
 export function usePaintingDraftDefaults(providerOptions: string[]) {
-  const [defaultPaintingProvider, setDefaultPaintingProvider] = usePreference('feature.paintings.default_provider')
+  const [defaultPaintingProvider] = usePreference('feature.paintings.default_provider')
   const [defaultPaintingModelId] = usePreference('feature.paintings.default_model_id')
   const { model: defaultPaintingModel } = useModelById(defaultPaintingModelId as UniqueModelId | null)
 
@@ -41,14 +41,6 @@ export function usePaintingDraftDefaults(providerOptions: string[]) {
       FALLBACK_PROVIDER,
     [configuredDefault?.providerId, defaultPaintingProvider, providerOptions]
   )
-
-  useEffect(() => {
-    // Wait until provider options have loaded before persisting — otherwise
-    // the first render persists the FALLBACK_PROVIDER the user never chose.
-    if (!defaultPaintingProvider && providerOptions.length > 0) {
-      void setDefaultPaintingProvider(resolvedProviderId)
-    }
-  }, [defaultPaintingProvider, providerOptions.length, resolvedProviderId, setDefaultPaintingProvider])
 
   const draftDefaults = useMemo<PaintingDraftDefaults>(
     () => ({ providerId: resolvedProviderId, modelId: configuredDefault?.modelId }),

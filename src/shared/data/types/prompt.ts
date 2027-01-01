@@ -22,6 +22,10 @@ export const PromptContentSchema = z.string().min(1).max(PROMPT_CONTENT_MAX)
 export const PromptVisibilitySchema = z.enum(['global', 'restricted'])
 
 export const PromptBindingTargetTypeSchema = z.enum(['assistant', 'agent'])
+export const PromptOrderSyncKeySchema = z.union([
+  z.literal('prompt_order/catalog'),
+  z.templateLiteral(['prompt_order/', PromptBindingTargetTypeSchema, '/', z.uuid()])
+])
 export const PromptAssistantBindingTargetSchema = z.strictObject({
   type: z.literal('assistant'),
   id: AssistantIdSchema

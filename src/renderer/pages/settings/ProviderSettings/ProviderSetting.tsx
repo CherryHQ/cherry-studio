@@ -8,6 +8,7 @@ import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { isLoginBasedProvider } from '@shared/utils/provider'
 
 import ProviderHeader from './components/ProviderHeader'
+import { ProviderSyncConflictReview } from './components/ProviderSyncConflictReview'
 import AuthenticationSection from './ConnectionSettings/AuthenticationSection'
 import type { ProviderApiSetupInitialStep } from './ConnectionSettings/ProviderApiSetupDialog'
 import { ApiKeyProvider } from './hooks/providerSetting/useAuthenticationApiKey'
@@ -52,6 +53,7 @@ function ProviderSettingSections({
         className="min-h-0 flex-1"
         viewportProps={{ ref: setScrollElement, className: providerDetailColumnClasses.scrollViewport }}>
         <div className={cn(providerDetailColumnClasses.sectionStack, isLoginBased && 'gap-3')}>
+          <ProviderSyncConflictReview key={providerId} providerId={providerId} />
           {providerId !== LOCAL_LLM_PROVIDER_ID && (
             <AuthenticationSection
               providerId={providerId}

@@ -313,7 +313,13 @@ export const ProviderSchema = z.object({
   /** Provider settings */
   settings: ProviderSettingsSchema,
   /** Whether this provider is enabled */
-  isEnabled: z.boolean()
+  isEnabled: z.boolean(),
+  /** When this provider was moved to the local Recycle Bin. */
+  deletedAt: z.string().optional(),
+  /** Revision of the last confirmed sync deletion, when present. */
+  deletedRevision: z.number().int().positive().optional(),
+  /** Restored from another device; local credential or endpoint binding is required before use. */
+  needsRebind: z.boolean().optional()
 })
 
 export type Provider = z.infer<typeof ProviderSchema>

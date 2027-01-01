@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "การลงชื่อเข้าใช้ Cherry AI หมดอายุ",
   "notification.cherry_cloud.signed_out_message": "สถานะการลงชื่อเข้าใช้ไม่ถูกต้องแล้ว โปรดลงชื่อเข้าใช้อีกครั้ง หากลงชื่อเข้าใช้ไม่ได้ บัญชีอาจถูกระงับ โปรดติดต่อเรา",
   "notification.cherry_cloud.signed_out_title": "ออกจากระบบ Cherry AI แล้ว",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "โปรไฟล์ข้อมูลนี้เชื่อมโยงกับบัญชีอื่นอยู่ ก่อนลงชื่อเข้าใช้ ให้เปิดการตั้งค่าการซิงค์ข้อมูลแล้วสลับไปยังโปรไฟล์อื่นหรือสร้างโปรไฟล์ใหม่",
   "notification.completion.agent": "งานของเอเจนต์เสร็จสมบูรณ์",
   "notification.completion.assistant": "การตอบสนองของผู้ช่วยเสร็จสมบูรณ์",
   "notification.result.cancelled": "ยกเลิกงานแล้ว",

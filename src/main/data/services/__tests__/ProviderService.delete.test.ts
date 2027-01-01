@@ -20,6 +20,7 @@ import { pinTable } from '@data/db/schemas/pin'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { vaultSecretTable } from '@data/db/schemas/vault'
 import { PreferenceService } from '@data/PreferenceService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -98,7 +99,29 @@ describe('ProviderService.delete — preset protection boundary', () => {
     expect(providerService.delete('openai-work')).toBeUndefined()
 
     const rows = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'openai-work'))
-    expect(rows).toHaveLength(0)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.deletedAt).toEqual(expect.any(Number))
+
+    expect(providerService.delete('openai-work', { permanent: true })).toBeUndefined()
+    const purged = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'openai-work'))
+    expect(purged).toHaveLength(0)
+  })
+
+  it('retains vaulted credentials for a trashed Provider until permanent deletion', () => {
+    const providerId = 'provider-vault-lifecycle'
+    const key = 'fixture-key-for-vault'
+    dbh.db.insert(userProviderTable).values({ providerId, name: 'Vaulted Provider', orderKey: 'a0' }).run()
+    providerService.addApiKey(providerId, key)
+
+    providerService.delete(providerId)
+    expect(dbh.db.select().from(vaultSecretTable).all()).toHaveLength(1)
+
+    providerService.restore(providerId)
+    expect(providerService.getApiKeysForRuntime(providerId)).toEqual([expect.objectContaining({ key })])
+
+    providerService.delete(providerId)
+    providerService.delete(providerId, { permanent: true })
+    expect(dbh.db.select().from(vaultSecretTable).all()).toEqual([])
   })
 
   it('should throw when deleting a canonical preset that groups under another preset (zai → zhipu)', async () => {
@@ -131,7 +154,12 @@ describe('ProviderService.delete — preset protection boundary', () => {
 
     expect(providerService.delete('zai-personal')).toBeUndefined()
     const rows = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'zai-personal'))
-    expect(rows).toHaveLength(0)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.deletedAt).toEqual(expect.any(Number))
+
+    expect(providerService.delete('zai-personal', { permanent: true })).toBeUndefined()
+    const purged = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'zai-personal'))
+    expect(purged).toHaveLength(0)
   })
 
   it('should NOT throw when a future registry entry collides with a fully custom provider id', async () => {
@@ -147,7 +175,12 @@ describe('ProviderService.delete — preset protection boundary', () => {
     expect(providerService.delete('my-local-llm')).toBeUndefined()
 
     const rows = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'my-local-llm'))
-    expect(rows).toHaveLength(0)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.deletedAt).toEqual(expect.any(Number))
+
+    expect(providerService.delete('my-local-llm', { permanent: true })).toBeUndefined()
+    const purged = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'my-local-llm'))
+    expect(purged).toHaveLength(0)
   })
 
   it.each(['chat.default_model_id', 'feature.quick_assistant.model_id', 'feature.translate.model_id'] as const)(
@@ -235,14 +268,23 @@ describe('ProviderService.delete — preset protection boundary', () => {
     notifyDataApiDataChangeMock.mockClear()
 
     providerService.delete('openai-work')
+    expect(
+      await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'openai-work'))
+    ).toHaveLength(1)
+    expect(await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai-work'))).toHaveLength(
+      2
+    )
+    expect(await dbh.db.select().from(pinTable)).toHaveLength(3)
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
+
+    notifyDataApiDataChangeMock.mockClear()
+    providerService.delete('openai-work', { permanent: true })
 
     const pins = await dbh.db.select().from(pinTable)
     for (const pin of targetPins) {
       expect(pins.find((row) => row.id === pin.id)).toBeUndefined()
     }
     expect(pins.find((row) => row.id === siblingPin.id)).toBeDefined()
-    // Call 1 is the pin purge; call 2 announces the model membership removed by
-    // the provider-row delete (user_model FK cascade) — no sessions exist here.
     expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(1, [{ endpoint: '/pins', kind: 'membership' }])
     expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [
       { endpoint: '/models', kind: 'membership', entityIds: targetModelIds }
@@ -288,6 +330,15 @@ describe('ProviderService.delete — preset protection boundary', () => {
     notifyDataApiDataChangeMock.mockClear()
 
     providerService.delete('openai-work')
+    const [trashedTarget] = await dbh.db
+      .select()
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, 'session-provider-target'))
+    expect(trashedTarget.model).toBe(targetModelId)
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
+
+    notifyDataApiDataChangeMock.mockClear()
+    providerService.delete('openai-work', { permanent: true })
 
     expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [
       { endpoint: '/models', kind: 'membership', entityIds: [targetModelId] },
@@ -366,8 +417,14 @@ describe('ProviderService.delete — preset protection boundary', () => {
     ])
 
     providerService.delete('openai-work')
+    expect(await dbh.db.select().from(pinTable)).toHaveLength(3)
+    expect(await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai-work'))).toHaveLength(
+      2
+    )
 
-    // Pins for the deleted provider's models are gone.
+    providerService.delete('openai-work', { permanent: true })
+
+    // Pins for the permanently deleted provider's models are gone.
     const deletedProviderPins = await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, gpt4))
     expect(deletedProviderPins).toHaveLength(0)
     const gpt35Pins = await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, gpt35))
@@ -399,6 +456,14 @@ describe('ProviderService.delete — preset protection boundary', () => {
     notifyDataApiDataChangeMock.mockClear()
 
     providerService.delete('my-local-llm')
+    expect((await dbh.db.select().from(agentTable))[0]?.model).toBe(modelId)
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith([
+      { endpoint: '/agents', kind: 'projection' },
+      { endpoint: '/agents/:agentId' }
+    ])
+
+    notifyDataApiDataChangeMock.mockClear()
+    providerService.delete('my-local-llm', { permanent: true })
 
     const [agent] = await dbh.db.select().from(agentTable)
     expect(agent.model).toBeNull()
@@ -500,6 +565,16 @@ describe('ProviderService.delete — preset protection boundary', () => {
     notifyDataApiDataChangeMock.mockClear()
 
     providerService.delete('openai-work')
+    const trashed = await dbh.db.select().from(agentSessionTable)
+    const trashedBySession = new Map(trashed.map((row) => [row.id, row.localModel]))
+    expect(trashedBySession.get('session-work-1')).toEqual({ kind: 'cherry', modelId: workGpt4 })
+    expect(trashedBySession.get('session-work-2')).toEqual({ kind: 'cherry', modelId: workOther })
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ endpoint: '/agent-sessions/:sessionId' })])
+    )
+
+    notifyDataApiDataChangeMock.mockClear()
+    providerService.delete('openai-work', { permanent: true })
 
     expect(agentProviderService.getProjection('agent-local-del')).toMatchObject({
       enabled: true,
@@ -517,6 +592,71 @@ describe('ProviderService.delete — preset protection boundary', () => {
       .filter((event: { endpoint: string }) => event.endpoint === '/agent-sessions/:sessionId')
       .flatMap((event: { entityIds?: string[] }) => event.entityIds ?? [])
     expect(notifiedSessionIds.sort()).toEqual(['session-work-1', 'session-work-2'])
+  })
+
+  it('requires a trashed provider before permanent deletion and preserves local data through trash and restore', async () => {
+    const [providerOrderKey, modelOrderKey] = generateOrderKeySequence(2)
+    const apiKeys = [{ id: 'local-key', key: 'synthetic-secret', isEnabled: true, label: 'Local' }]
+    const endpointConfigs = { 'openai-chat-completions': { baseUrl: 'https://local.example.invalid' } }
+    const providerSettings = { extraHeaders: { 'X-Local': 'kept' } }
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'local-custom',
+      name: 'Local custom',
+      orderKey: providerOrderKey,
+      apiKeys,
+      endpointConfigs,
+      providerSettings,
+      defaultChatEndpoint: 'openai-chat-completions',
+      isEnabled: true
+    })
+    const modelId = createUniqueModelId('local-custom', 'local-model')
+    await dbh.db.insert(userModelTable).values({
+      id: modelId,
+      providerId: 'local-custom',
+      modelId: 'local-model',
+      name: 'Local model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      orderKey: modelOrderKey
+    })
+
+    expect(() => providerService.delete('local-custom', { permanent: true })).toThrow(/Recycle Bin/)
+    expect(() => providerService.delete('local-custom', { permanent: true })).toThrow(/Recycle Bin/)
+    expect(
+      await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'local-custom'))
+    ).toHaveLength(1)
+
+    providerService.delete('local-custom')
+    const [trashed] = await dbh.db
+      .select()
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, 'local-custom'))
+    expect(trashed).toMatchObject({
+      deletedAt: expect.any(Number),
+      isEnabled: false,
+      apiKeys,
+      endpointConfigs,
+      providerSettings,
+      defaultChatEndpoint: 'openai-chat-completions'
+    })
+    expect(await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, modelId))).toHaveLength(1)
+    expect(() => providerService.delete('local-custom')).toThrow(/already in the Recycle Bin/)
+
+    providerService.restore('local-custom')
+    const [restored] = await dbh.db
+      .select()
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, 'local-custom'))
+    expect(restored).toMatchObject({
+      deletedAt: null,
+      isEnabled: false,
+      apiKeys,
+      endpointConfigs,
+      providerSettings,
+      defaultChatEndpoint: 'openai-chat-completions'
+    })
+    expect(await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, modelId))).toHaveLength(1)
   })
 
   it('throws notFound when the provider row does not exist (no silent zero-row delete)', async () => {
@@ -547,6 +687,7 @@ describe('ProviderService.delete — preset protection boundary', () => {
     }
 
     providerService.delete('openai-work')
+    providerService.delete('openai-work', { permanent: true })
 
     expect(
       assistants.map(({ id }) => assistantDataService.getById(id).settings.contextSettings?.compress?.modelId)
@@ -590,6 +731,8 @@ describe('ProviderService.delete — preset protection boundary', () => {
       preferences.subscribeChange(key, (value) => published(value, dbh.sqlite.inTransaction))
 
       providerService.delete('work')
+      expect(storedSettings()).toEqual(settings)
+      providerService.delete('work', { permanent: true })
 
       const expected = {
         ...settings,
@@ -611,10 +754,11 @@ describe('ProviderService.delete — preset protection boundary', () => {
       const preferences = application.get('PreferenceService')
       const published = vi.fn()
       preferences.subscribeChange(key, published)
+      providerService.delete('work')
       dbh.sqlite.exec(`CREATE TEMP TRIGGER reject_exemption_update BEFORE UPDATE ON preference
         BEGIN SELECT RAISE(ABORT, 'exemption update failed'); END`)
       try {
-        expect(() => providerService.delete('work')).toThrow('exemption update failed')
+        expect(() => providerService.delete('work', { permanent: true })).toThrow('exemption update failed')
         const provider = dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'work')).get()
         expect(provider).toBeDefined()
         expect(storedSettings()).toEqual(settings)
@@ -654,6 +798,7 @@ describe('ProviderService.delete — preset protection boundary', () => {
       .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
       .mockResolvedValue(undefined)
     providerService.delete('openai-work')
+    providerService.delete('openai-work', { permanent: true })
 
     const row = dbh.db
       .select({ value: preferenceTable.value })
@@ -693,6 +838,7 @@ describe('ProviderService.delete — preset protection boundary', () => {
       .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
       .mockResolvedValue(undefined)
     providerService.delete('dashscope-work')
+    providerService.delete('dashscope-work', { permanent: true })
 
     const row = dbh.db
       .select({ value: preferenceTable.value })

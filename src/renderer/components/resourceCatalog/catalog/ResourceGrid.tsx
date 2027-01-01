@@ -53,6 +53,7 @@ import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
 
 import { ResourceCatalogSearchInput } from '../ResourceCatalogSearchInput'
+import { AssistantGroupRecovery } from './AssistantGroupRecovery'
 import { ResourceCard } from './ResourceCards'
 
 const logger = loggerService.withContext('ResourceGrid')
@@ -523,6 +524,7 @@ export const ResourceGrid: FC<Props> = ({
                 className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs text-muted-foreground shadow-none hover:border-border-strong hover:bg-accent hover:text-foreground">
                 <Plus size={11} /> {t('library.toolbar.group_button')}
               </Button>
+              <AssistantGroupRecovery />
             </div>
           </div>
         )}

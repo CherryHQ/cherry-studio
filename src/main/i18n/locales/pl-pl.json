@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Sesja Cherry AI wygasła",
   "notification.cherry_cloud.signed_out_message": "Twoje logowanie nie jest już ważne. Zaloguj się ponownie. Jeśli to niemożliwe, Twoje konto mogło zostać zawieszone; skontaktuj się z nami.",
   "notification.cherry_cloud.signed_out_title": "Wylogowano z Cherry AI",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Ten profil danych jest powiązany z innym kontem. Przed zalogowaniem otwórz ustawienia synchronizacji danych i przełącz profil lub utwórz nowy.",
   "notification.completion.agent": "Zadanie agenta ukończone",
   "notification.completion.assistant": "Odpowiedź asystenta ukończona",
   "notification.result.cancelled": "Zadanie anulowane",
