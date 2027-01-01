@@ -17,12 +17,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import {
-  type AgentSessionActions,
-  type AgentSessionScope,
-  formatWorkspaceEnvironmentName
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
   Breadcrumb,
@@ -105,6 +100,7 @@ import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSession
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { type TaskConversation, useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import { ToolChangesContext } from '@renderer/hooks/agent/useToolChanges'
+import { AgentSessionPluginProvider, type AgentSessionActions } from '@renderer/hooks/plugins/agentScope'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
@@ -119,6 +115,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import { type ComposerFileReference, SELECTION_EXCERPT_MAX_LENGTH } from '@renderer/types/selectionReference'
 import { type Topic, TopicType } from '@renderer/types/topic'
+import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getFileMetadataByPath, readTextFile } from '@renderer/utils/file'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
@@ -140,7 +137,12 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
+import {
+  SESSION_ALL_SCOPE_ID,
+  SessionChangeIndex,
+  createBuiltInSessionDiffSource,
+  isAgentDiffToolPart
+} from '../../diff/agentTurnDiffModel'
 import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
@@ -171,6 +173,7 @@ import {
   isAgentPreviewUrlSourceAfterFrontier,
   resolveAgentTaskFlowKind
 } from './agentRightPaneProjection'
+import { AgentSessionChangesSummary } from './AgentSessionChangesSummary'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
 import {
   AgentPlanTaskList,
@@ -524,7 +527,10 @@ const AgentWorkbenchRenderContext = createContext<{
     options: { readonly active: boolean; readonly group: WorkbenchDockGroup; readonly resizeSuspended: boolean }
   ) => ReactNode
 } | null>(null)
-const AgentRightPaneDiffRequestContext = createContext<DiffReviewTargetRequest | null>(null)
+const AgentRightPaneDiffRequestContext = createContext<{
+  readonly request: DiffReviewTargetRequest | null
+  readonly consume: (seq: number) => void
+}>({ request: null, consume: () => {} })
 
 function useAgentRightPaneMeta(): AgentRightPaneMeta {
   const value = use(AgentRightPaneMetaContext)
@@ -1179,17 +1185,31 @@ function AgentRightPaneStateProvider({
   } | null>(null)
   const diffReviewRequest =
     diffReviewRequestState && diffReviewRequestState.sessionId === sessionId ? diffReviewRequestState.request : null
+  const diffReviewRequestSeqRef = useRef(0)
   const requestDiffReviewTarget = useCallback(
     (target?: DiffReviewTarget) => {
-      setDiffReviewRequestState((prev) => ({
+      const seq = ++diffReviewRequestSeqRef.current
+      setDiffReviewRequestState({
         sessionId,
         request: {
-          seq: (prev?.request.seq ?? 0) + 1,
+          seq,
           target
         }
-      }))
+      })
     },
     [sessionId]
+  )
+  const consumeDiffReviewTarget = useCallback(
+    (seq: number) => {
+      setDiffReviewRequestState((prev) =>
+        prev && prev.sessionId === sessionId && prev.request.seq === seq ? null : prev
+      )
+    },
+    [sessionId]
+  )
+  const diffReviewRequestContextValue = useMemo(
+    () => ({ request: diffReviewRequest, consume: consumeDiffReviewTarget }),
+    [diffReviewRequest, consumeDiffReviewTarget]
   )
   const [browserUrlState, setBrowserUrlState] = useState<{
     sessionId?: string
@@ -1762,7 +1782,7 @@ function AgentRightPaneStateProvider({
               messages={messages}
               partsByMessageId={partsByMessageId}
               hasOlder={hasOlder}>
-              <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
+              <AgentRightPaneDiffRequestContext value={diffReviewRequestContextValue}>
                 <RightPanelProvider
                   capabilities={capabilities}
                   scope={scope}
@@ -2245,7 +2265,7 @@ function AgentChangesRightPanel({
 }: RightPanelComponentProps<AgentRightPanelScope> & { readonly group?: WorkbenchDockGroup }) {
   const { t } = useTranslation()
   const actions = useAgentRightPaneActions()
-  const diffReviewRequest = use(AgentRightPaneDiffRequestContext)
+  const { request: diffReviewRequest, consume: consumeDiffReviewTarget } = use(AgentRightPaneDiffRequestContext)
   const sessionId = scope.meta.sessionId
   const workspacePath = scope.meta.workspacePath
 
@@ -2349,6 +2369,7 @@ function AgentChangesRightPanel({
       scope={pluginScope}
       builtInSource={builtInSource}
       targetRequest={diffReviewRequest}
+      onTargetRequestConsumed={consumeDiffReviewTarget}
       paneActions={group ? undefined : <RightPanelHeaderControls canMaximize />}
       renderHeaderMenu={
         group
@@ -3111,6 +3132,7 @@ function AgentDetailsContent() {
   const cost = useAgentSessionCost(sessionId)
   const sessionStats = useAgentSessionStats(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
+  const turnDiffModel = useSessionChanges(sessionId)
   const desktopControls = use(DesktopControlsContext)
   const mcpActivity = useOptionalSessionMcpActivity()
   const taskConversations = useTaskConversations(!!sessionId)
@@ -3149,6 +3171,21 @@ function AgentDetailsContent() {
         onPauseMcpWatch={(subscriptionId) => void mcpActivity?.pauseWatch(subscriptionId)}
         onResumeMcpWatch={(subscriptionId) => void mcpActivity?.resumeWatch(subscriptionId)}
         onDeleteMcpWatch={(subscriptionId) => void mcpActivity?.deleteWatch(subscriptionId)}
+        changesSummary={
+          turnDiffModel && turnDiffModel.sessionFiles.length > 0 ? (
+            <AgentSessionChangesSummary
+              model={turnDiffModel}
+              onOpenChanges={
+                actions.canOpenDiffReview
+                  ? () => {
+                      actions.openDiffReview({ kind: 'scope', scopeId: SESSION_ALL_SCOPE_ID, preferSaved: true })
+                      details.dismissPopup()
+                    }
+                  : undefined
+              }
+            />
+          ) : null
+        }
         contextUsage={
           usage?.used || hasAgentSessionStats(sessionStats) || cost ? (
             <AgentContextUsageSummary

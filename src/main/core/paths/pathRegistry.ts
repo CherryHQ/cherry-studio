@@ -71,6 +71,7 @@ export function buildPathRegistry() {
     // -- B. sys.* — OS directories (prefer app.* or cherry.* for Cherry-owned paths) --
     'sys.home': sysHome,
     'sys.temp': sysTemp, // OS-wide; prefer app.temp for Cherry-specific temp
+    'sys.temp.shared': isWin ? sysTemp : '/tmp', // What `/tmp` means in a shell; Git Bash maps it to the user's temp
     'sys.downloads': getUserSystemPath('downloads', path.join(sysHome, 'Downloads')),
     'sys.documents': getUserSystemPath('documents', path.join(sysHome, 'Documents')),
     'sys.desktop': getUserSystemPath('desktop', path.join(sysHome, 'Desktop')),
@@ -394,6 +395,7 @@ export function buildPathRegistry() {
     'feature.dxt.uploads.temp': path.join(appTemp, 'dxt_uploads'),
     'feature.file_processing.temp': path.join(appTemp, 'file-processing'),
     'feature.mcp.resource_results.temp': path.join(appTemp, 'mcp-resource-results'),
+    'feature.mcp.stdio_shim.temp': path.join(appUserDataRuntime, 'mcp-stdio-shim'),
     'feature.preprocess.temp': path.join(appTemp, 'preprocess'),
     'feature.pdf_translation.temp': path.join(appTemp, 'pdf-translation'),
     'feature.files.intakes': path.join(appUserDataData, 'FileIntakes'),

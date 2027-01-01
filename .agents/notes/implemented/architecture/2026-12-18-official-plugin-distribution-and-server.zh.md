@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-18-official-plugin-distribution-and-server.md) | 中文
 
+[独立插件开发工具](2026-12-31-plugin-authoring-and-publication.md)与社区作者共用构建和归档校验。官方包身份、来源证明、目录签名和准入仍由本文约定。
+
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)允许经审批的版本在旧实例完整释放后免重启切换。签名发布、撤销、用户确认和重启恢复仍由本文约定。
 
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将官方包限定为服务端入口。分发信任与安装确认仍由本文约定。
@@ -109,6 +111,8 @@ Calls
 
 ### 发布与信任
 
+[Changesets 发布决策](../process/2026-12-30-official-plugin-changesets.md)规定了发版触发方式、审批和 npm 重试规则。
+
 打包工具负责 npm 包布局、文件限制和完整性校验。开发者可以离线打包和验证本地构建，无需发布服务或预先安装插件。发布端为这些字节对应的目录条目签名。下载、安装和激活服务直接使用原包。宿主负责决定是否允许安装和运行。
 
 任何人都可以通过 PR 提交源码。官方插件的源码须通过评审，合入 `CherryHQ/cherry-studio` 受保护的 main 分支下的 `plugins/`，再由 `plugin-release.yml` 发布。仅提交清单、外部产物地址、npm 发布者或包名均不能获得官方身份。CI 根据批准发布的版本在 `CherryHQ/cherry-studio-plugins` 生成发现数据，无需另行手工维护发布者或插件名单。
@@ -117,8 +121,8 @@ Calls
 
 | 顺序 | 发布契约 |
 | --- | --- |
-| Schema | CI 提交生成文件快照，按 [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) 中的版本打标签，匿名回读 raw 文件并验证引用和摘要。Schema 地址显式使用 `refs/tags/` 路径，避免后来创建的同名分支改变引用目标。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
-| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业按 [官方插件 npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md) 发布，并生成来源证明。收录前回读公开的压缩包并与本地产物比较，只有字节一致才可复用已发布版本。 |
+| Schema | CI 提交生成文件快照，按 [distribution.json](../../../../packages/agent-plugin-format/src/distribution.json) 中的版本打标签，匿名回读 raw 文件并验证引用和摘要。Schema 地址显式使用 `refs/tags/` 路径，避免后来创建的同名分支改变引用目标。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
+| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业按 [官方插件 npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md) 发布，并生成来源证明。npm 接受后即可对已测试的归档签名。版本已存在时，回读公开压缩包并与本地产物逐字节比对，一致才可复用。 |
 | 目录 | 最后在受保护的 `catalog` 分支签署并发布 `catalog.json`。按最新目录串行更新。绑定序号、有效期、渠道、源码 SHA、平台、兼容范围、能力摘要、npm SHA-512 完整性值、压缩包长度、最低安全版本与撤销项。由 ID 和精确版本推导下载地址。发布失败时旧目录可用至过期。 |
 
 宿主固定一把目录公钥。签名目录认证唯一的 npm 压缩包，并使用其完整性值标识撤销项。npm 发布和目录授权分开管理。先校验 npm 完整性，再限量读取压缩包，核对 npm 包名、版本与清单和目录是否一致。在内存中限量读取 `package/` 下的普通文件，拒绝链接、重复条目和非预期文件。客户端不安装依赖、不跟随 dist-tag、不执行包脚本。生产发布前须评审密钥轮换并演练紧急撤销。开发密钥仅在隔离配置中生效。
@@ -159,7 +163,7 @@ Calls
 
 ### 智能体输入、输出和 Harness 归属
 
-资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。当前后端通过 `agentContextProviderHook` 收集工作区上下文，而 [PR 抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
+资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。在内置版中，后端通过 `agentContextProviderHook` 收集工作区上下文，[PR 抽屉](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
 
 1. 用户提交时捕获 PR、选区和修订。宿主将结构化快照绑定到插件、代次、会话和输入 ID。禁止按正文或当前焦点重新匹配。动态工作区数据独立收集，限制预算并支持取消。按来源去重、限制大小并标明不可信内容。
 2. [Harness 适配器](2026-10-17-agent-harness-boundaries.md)在组装请求时检查权限，覆盖排队输入、重试和后台运行。撤权时取消收集，丢弃迟到数据，刷新缓存分区或在安全边界重建。已发送内容与历史无法撤回。分别验证 Claude Code 会话提示词与单次输入。Codex、ACP 或其他适配器缺少可靠边界时提供手动附加。

@@ -9,7 +9,9 @@ import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
   isAutoToolChoiceUnsupported,
-  isCompactionContentFilterError
+  isCompactionContentFilterError,
+  PROXY_403_ERROR_MESSAGE,
+  PROXY_403_LARGE_REQUEST_ERROR_MESSAGE
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -18,7 +20,8 @@ import {
   type ErrorCategory,
   extractProviderRequestStatus,
   getToolArgumentParseDiagnostic,
-  isErrorCategory
+  isErrorCategory,
+  isToolSchemaRejectionMessage
 } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -301,6 +304,21 @@ function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit
   return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
 
+/**
+ * The fixed text of a gateway 403, matched as text because agent runtimes relay nothing else.
+ * A retry wrapper keeps the raw provider text, so its final attempt is read instead.
+ */
+function getUpstreamGatewayRejection(error?: SerializedError): string | undefined {
+  if (!error) return undefined
+  const terminal = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : undefined
+  return [error.message, terminal?.message].find((message) => message?.includes(PROXY_403_ERROR_MESSAGE)) ?? undefined
+}
+
+/** A gateway in front of the provider refused the request; the API key was never judged. */
+export function isUpstreamGatewayRejection(error?: SerializedError): boolean {
+  return getUpstreamGatewayRejection(error) !== undefined
+}
+
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
   const authentication = getProviderAuthenticationFailure(error)
   if (authentication) {
@@ -336,6 +354,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       navTarget: null
     }
   }
+  const gatewayRejection = getUpstreamGatewayRejection(error)
+  if (gatewayRejection) {
+    return gatewayRejection.includes(PROXY_403_LARGE_REQUEST_ERROR_MESSAGE)
+      ? { category: 'payload', i18nKey: 'error.diagnosis.gateway_rejected_too_large', navTarget: null }
+      : { category: 'permission', i18nKey: 'error.diagnosis.gateway_rejected', navTarget: null }
+  }
   if (
     providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
     readStructuredStatus(providerError) === 422 &&
@@ -369,10 +393,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
-    if (
-      /\bunsupported tool schema keyword\b/i.test(detail) ||
-      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
-    ) {
+    if (isToolSchemaRejectionMessage(detail)) {
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.invalid_tool_schema',

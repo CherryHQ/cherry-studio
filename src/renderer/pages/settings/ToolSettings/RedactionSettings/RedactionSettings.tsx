@@ -52,6 +52,7 @@ function RedactionSettingsContent() {
   return (
     <SettingsContentColumn key={configOpen ? 'config' : 'overview'} width="wide" innerClassName="@container/redaction">
       <SettingsPageHeader
+        inset={configOpen}
         description={enabled ? t('settings.redaction.description') : t('settings.redaction.overview.inactive_desc')}
         title={
           configOpen ? (
@@ -120,7 +121,7 @@ function AuditOverview({
   days,
   onDaysChange,
   enabled
-}: Pick<OverviewHeroCardProps, 'days' | 'onDaysChange' | 'enabled'>) {
+}: Pick<OverviewHeroCardProps, 'days' | 'onDaysChange'> & { enabled: boolean }) {
   const { data, error, refetch } = useQuery('/redaction/overview', {
     query: { days },
     swrOptions: { keepPreviousData: false, dedupingInterval: 0 }
@@ -134,7 +135,6 @@ function AuditOverview({
         overview={overview}
         days={days}
         onDaysChange={onDaysChange}
-        enabled={enabled}
         retryOnError={error ? () => void refetch() : undefined}
       />
       <AuditConsoleSection days={days} overview={overview} enabled={enabled} />

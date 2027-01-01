@@ -5,7 +5,7 @@ Main adapters own platform checks, temporary paths and cancellation; this packag
 owns the Apple frameworks, Windows SAPI and their typed subprocess protocol. It is selectively
 rebuilt from validation PR #20733, not a validation application.
 
-`capabilities` and `transcribe` never request asset installation. On macOS 26 or
+`capabilities`, `transcribe` and `transcribe_stream` never request asset installation. On macOS 26 or
 later, only the explicit `install_asr_assets` command with `confirmDownload: true`
 installs Apple ASR assets. On macOS 13–15, ASR uses `SFSpeechRecognizer` only when
 the requested language supports on-device recognition; it never falls back to
@@ -85,3 +85,39 @@ downstream pause. The owning application must retain its session deadline.
 Cancelling or ending iteration early terminates the helper and joins child/stdio
 closure before returning. Malformed output, discontinuities and missing EOF fail
 without exposing native diagnostics.
+
+## Apple transcription streaming
+
+`SystemSpeechNativeClient.transcribeStream()` accepts `transcribe_stream` with a locale
+and the sample rate of the mono PCM that follows. It needs macOS 26 or later and an
+installed language asset; older systems answer `unsupported_os` and a missing asset
+answers `asset_required`. It returns `ready`, a single-consumer `revisions` iterator,
+`completed` with the final text, `closed`, `write()`, `finish()` and idempotent `cancel()`.
+
+The helper reads the request from the first stdin line and keeps stdin open. Every
+other command still reads the whole input. The following lines use the PCM framing of
+the synthesis stream in the opposite direction: ordered `pcm` messages with base64
+Float32 little-endian samples, at most 1,600 frames each, then an `end` message with
+the exact frame count. Lines end at LF only, because JSON allows other line separators
+inside strings, and each PCM line is capped at 16 KiB.
+
+Stdout carries one `ready`, then a `revision` whenever the transcript changes, then
+the result envelope. A revision holds the whole transcript and `provisionalStart`, the
+UTF-16 offset from which the text may still change. Its text is empty when the
+recogniser revokes everything it had reported. Non-empty transcripts end with a
+`final` revision (only after `end`) whose `provisionalStart` equals its text length
+and whose text matches the result envelope; an empty transcript emits no `final`
+revision, and any revision after `final` is rejected.
+Volatile recogniser results replace the provisional tail and finalized results extend
+the stable prefix. Because each revision is complete, the client keeps only the newest
+unread one, so a slow consumer bounds memory without losing the current text.
+
+Converted audio passes into `SpeechAnalyzer` through a bounded 4-chunk queue; when the
+analyzer falls behind, the helper stops reading stdin so pipe backpressure reaches
+`write()` without dropping PCM. `write()` resolves once the pipe has accepted the line, which paces the producer. The
+deadline (120 seconds by default) covers start-up until `ready` and the wait for the
+result after `finish()`, never the time a person spends talking; the owning
+application keeps its session deadline. When the helper fails while audio is still
+being written, the writer receives the helper's error code rather than a broken-pipe
+failure. Cancelling terminates the helper and joins its exit before returning. Audio
+is converted in memory to the format the analyzer asks for and is never written to disk.

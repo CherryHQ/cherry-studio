@@ -2,10 +2,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginError } from '@cherrystudio/plugin-sdk'
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin, usePersistCache, useSharedCache } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
+import { PluginScopeProvider, usePersistCache, useSharedCache } from '@renderer/hooks/plugins/pluginScope'
 import {
   clearPluginUiPersistCache,
   pluginUiPersistCacheEntryStorageKey,
@@ -17,6 +16,7 @@ import {
 } from '@renderer/services/plugins/pluginUiPersistCache'
 import { clearPluginUiSharedCache, pluginUiSharedCacheEntryKey } from '@renderer/services/plugins/pluginUiSharedCache'
 import { clearPluginUiCaches, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { CacheSyncMessage } from '@shared/data/cache/cacheTypes'
 
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'

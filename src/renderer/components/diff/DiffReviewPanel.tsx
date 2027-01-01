@@ -1,22 +1,15 @@
+import type { AnyContractRouter } from '@orpc/contract'
 import { Check, ChevronDown, FileDiff, List, ListFilter, RefreshCw } from 'lucide-react'
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  createPluginRpcClient,
-  PluginScopeProvider,
-  useOptionalPluginUiHostBridge
-} from '@cherrystudio/plugin-sdk/host'
-import type { AnyContractRouter } from '@cherrystudio/plugin-sdk/ui'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
-  AgentDiffSourceContext,
-  AgentDiffSourceContribution,
-  AgentSessionScope,
   DiffFileSummary,
   DiffReviewTarget,
   DiffScopeDescriptor,
   DiffScopeGroup
-} from '@cherrystudio/plugin-sdk/ui/agent'
+} from '@cherrystudio/protocol/ui/diff'
 import {
   Button,
   DropdownMenu,
@@ -43,6 +36,11 @@ import { loggerService } from '@logger'
 import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
+  createPluginRpcClient,
+  PluginScopeProvider,
+  useOptionalPluginUiHostBridge
+} from '@renderer/hooks/plugins/pluginScope'
+import {
   type CachedDiffSessionSnapshot,
   clearCachedSession,
   getCachedSessionFiles,
@@ -55,6 +53,7 @@ import {
   type UiPluginRegistry,
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
+import type { AgentDiffSourceContext, AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
 import { cn } from '@renderer/utils/style'
 import type { DiffScopePreference, DiffSessionReviewRecord } from '@shared/data/cache/cacheValueTypes'
 
@@ -121,6 +120,7 @@ export interface DiffReviewPanelProps {
   scope: AgentSessionScope
   builtInSource: AgentDiffSourceContribution & { contextVersion?: (path: string) => object | undefined }
   targetRequest?: DiffReviewTargetRequest | null
+  onTargetRequestConsumed?: (seq: number) => void
   paneActions?: ReactNode
   renderHeaderMenu?: (items: ReactNode) => ReactNode
   onLineComment?: (filePath: string, comment: DiffLineComment) => void
@@ -172,7 +172,7 @@ function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string 
   return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? files[0]
 }
 
-function resolvePreferredScope(
+function resolveSavedScope(
   flatScopes: readonly LoadedScopeEntry[],
   sessionSelected: DiffSessionReviewRecord['selectedScope'] | undefined,
   globalPref: DiffScopePreference | null
@@ -182,10 +182,18 @@ function resolvePreferredScope(
     const exactKey = makeScopeKey(sessionSelected.sourceId, sessionSelected.scopeId)
     const exactMatch = flatScopes.find((item) => item.key === exactKey)
     if (exactMatch) return exactMatch
-    const sameSourceAndKind = flatScopes.find(
-      (item) => item.source.id === sessionSelected.sourceId && item.descriptor.kind === sessionSelected.scopeKind
-    )
-    if (sameSourceAndKind) return sameSourceAndKind
+    const allowKindFallback =
+      sessionSelected.scopeKind !== 'snapshot' &&
+      (sessionSelected.scopeKind !== 'turn' || sessionSelected.scopeId === SESSION_ALL_SCOPE_ID)
+    if (allowKindFallback) {
+      const sameSourceAndKind = flatScopes.find(
+        (item) =>
+          item.source.id === sessionSelected.sourceId &&
+          item.descriptor.kind === sessionSelected.scopeKind &&
+          item.descriptor.group !== 'history'
+      )
+      if (sameSourceAndKind) return sameSourceAndKind
+    }
   }
   if (globalPref) {
     const prefMatch = flatScopes.find(
@@ -196,7 +204,25 @@ function resolvePreferredScope(
     )
     if (prefMatch) return prefMatch
   }
-  return flatScopes.find((item) => item.descriptor.group !== 'history') ?? flatScopes[0] ?? null
+  return null
+}
+
+function resolvePreferredScope(
+  flatScopes: readonly LoadedScopeEntry[],
+  sessionSelected: DiffSessionReviewRecord['selectedScope'] | undefined,
+  globalPref: DiffScopePreference | null
+): LoadedScopeEntry | null {
+  if (flatScopes.length === 0) return null
+  return (
+    resolveSavedScope(flatScopes, sessionSelected, globalPref) ??
+    flatScopes.find((item) => item.descriptor.group !== 'history') ??
+    flatScopes[0] ??
+    null
+  )
+}
+
+function isPreferSavedTarget(target: DiffReviewTarget | undefined): boolean {
+  return !target || (target.kind === 'scope' && Boolean(target.preferSaved))
 }
 
 function mergeScopedLists(
@@ -269,6 +295,7 @@ function SessionDiffReviewPanel({
   scope,
   builtInSource,
   targetRequest,
+  onTargetRequestConsumed,
   paneActions,
   renderHeaderMenu,
   onLineComment,
@@ -316,6 +343,14 @@ function SessionDiffReviewPanel({
       return {
         scope,
         signal,
+        subscribeEvent: pluginHostBridge
+          ? (event, onChange) =>
+              pluginHostBridge.subscribeEvent(pluginId, event, (_payload, eventScope) => {
+                if (!eventScope || eventScope.workspacePath !== scope.workspacePath) return
+                if (eventScope.sessionId && eventScope.sessionId !== scope.sessionId) return
+                onChange()
+              })
+          : undefined,
         ...(invokeRpc
           ? {
               createRpcClient: <TContract extends AnyContractRouter>() =>
@@ -332,7 +367,7 @@ function SessionDiffReviewPanel({
     const merged: DiffSourceEntry[] = [
       ...pluginSources.map((entry) => ({
         pluginId: entry.pluginId,
-        generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+        generation: pluginHostBridge?.getBarrier?.(entry.pluginId).generation || undefined,
         contribution: entry.contribution
       })),
       { contribution: builtInSource }
@@ -401,8 +436,9 @@ function SessionDiffReviewPanel({
         descriptor: record.descriptor
       })
     }
+    const blocksHydration = Boolean(targetRequest?.target && !isPreferSavedTarget(targetRequest.target))
     const initialScope =
-      !targetRequest?.target && cached.selectedScopeKey
+      !blocksHydration && cached.selectedScopeKey
         ? (primary.find((entry) => entry.key === cached.selectedScopeKey) ?? null)
         : null
     const cachedFilesEntry =
@@ -455,6 +491,11 @@ function SessionDiffReviewPanel({
   const lastConsumedTargetSeqRef = useRef(-1)
   const latestTargetSeqRef = useRef(-1)
   latestTargetSeqRef.current = targetRequest?.seq ?? -1
+  const markTargetRequestConsumed = useEffectEvent((seq: number) => {
+    if (seq < 0 || lastConsumedTargetSeqRef.current === seq) return
+    lastConsumedTargetSeqRef.current = seq
+    onTargetRequestConsumed?.(seq)
+  })
   const toolCallScopeLabelRef = useRef('')
   toolCallScopeLabelRef.current = t('agent.diff.tool_call_scope_label')
 
@@ -713,14 +754,14 @@ function SessionDiffReviewPanel({
     const unsubscribers: Array<() => void> = []
     const entries: DiffSourceEntry[] = pluginSources.map((entry) => ({
       pluginId: entry.pluginId,
-      generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+      generation: pluginHostBridge?.getBarrier?.(entry.pluginId).generation || undefined,
       contribution: entry.contribution
     }))
     if (builtInSubscription) entries.push({ contribution: builtInSubscription })
     for (const entry of entries) {
       if (!entry.contribution.subscribe) continue
       try {
-        const unsub = entry.contribution.subscribe(scope, () => {
+        const unsub = entry.contribution.subscribe(createSourceContext(entry), () => {
           const key = makeSourceInstanceKey(entry.pluginId, entry.contribution.id, entry.generation)
           scopeLoads.get(key)?.controller.abort()
           scopeLoads.delete(key)
@@ -747,7 +788,7 @@ function SessionDiffReviewPanel({
         }
       }
     }
-  }, [active, pluginSources, pluginHostBridge, builtInSubscription, scope, scopeLoads, historyLoads])
+  }, [active, pluginSources, pluginHostBridge, builtInSubscription, createSourceContext, scopeLoads, historyLoads])
 
   // Load primary scopes across built-in and plugin diff sources with deterministic precedence.
   useEffect(() => {
@@ -757,7 +798,12 @@ function SessionDiffReviewPanel({
 
     const target = targetRequest?.target
     setStartedTargetSeq(targetRequest?.seq ?? -1)
-    if (target && target.kind !== 'tool-call' && targetRequest.seq !== lastConsumedTargetSeqRef.current) {
+    if (
+      target &&
+      target.kind !== 'tool-call' &&
+      !isPreferSavedTarget(target) &&
+      targetRequest.seq !== lastConsumedTargetSeqRef.current
+    ) {
       setUnmatchedTargetScopeId(undefined)
       pendingFilePathRef.current = null
     } else {
@@ -800,6 +846,7 @@ function SessionDiffReviewPanel({
       }
       const request = targetRequest && targetRequest.seq !== lastConsumedTargetSeqRef.current ? targetRequest : null
       const reqTarget = request?.target
+      const isPreferSavedRequest = Boolean(request && isPreferSavedTarget(reqTarget))
       const flatPrimary = sources.flatMap(({ key }) => cache.get(key) ?? [])
       const cachedHistory = sources.flatMap(({ key }) => lastHistoryBySourceKeyRef.current.get(key) ?? [])
       const allAvailable = mergeScopedLists(flatPrimary, extraHistory.length ? extraHistory : cachedHistory)
@@ -821,7 +868,7 @@ function SessionDiffReviewPanel({
         })
       }
 
-      if (!complete && !graceElapsed && !matched) return
+      if (!complete && !graceElapsed && !(matched && !isPreferSavedRequest)) return
       setPrimaryScopes(flatPrimary)
       setScopesLoaded(complete || timedOut || flatPrimary.length > 0)
       if (complete) {
@@ -835,9 +882,9 @@ function SessionDiffReviewPanel({
           }))
         }
       }
-      if (request && matched) {
+      if (request && !isPreferSavedRequest && matched) {
         userInteractedRef.current = true
-        lastConsumedTargetSeqRef.current = request.seq
+        markTargetRequestConsumed(request.seq)
         setUnmatchedTargetScopeId(null)
         pendingFilePathRef.current = reqTarget?.filePath ?? null
         setSelectedFilePath(null)
@@ -845,7 +892,7 @@ function SessionDiffReviewPanel({
         setSelectedScope(matched)
         return
       }
-      if (request) {
+      if (request && !isPreferSavedRequest) {
         pendingFilePathRef.current = null
         if (reqTarget) {
           const targetPending = reqTarget.kind === 'turn' ? pending.has(builtInSourceKey) : !complete
@@ -863,7 +910,7 @@ function SessionDiffReviewPanel({
           }
           setUnmatchedTargetScopeId(reqTarget.kind === 'scope' ? reqTarget.scopeId : null)
         } else {
-          lastConsumedTargetSeqRef.current = request.seq
+          markTargetRequestConsumed(request.seq)
         }
       }
 
@@ -871,7 +918,7 @@ function SessionDiffReviewPanel({
       // If the session remembered a deferred history scope, hydrate history once automatically.
       if (
         complete &&
-        !userInteractedRef.current &&
+        (!userInteractedRef.current || isPreferSavedRequest) &&
         remembered &&
         !allAvailable.some((item) => item.key === makeScopeKey(remembered.sourceId, remembered.scopeId)) &&
         !historyFallbackStarted &&
@@ -881,14 +928,38 @@ function SessionDiffReviewPanel({
         void loadDeferredHistoryScopes().then((loadedHistory) => {
           if (!stale()) publish(loadedHistory)
         })
+        if (isPreferSavedRequest) return
+      }
+
+      if (isPreferSavedRequest && request && (complete || timedOut)) {
+        const saved = resolveSavedScope(allAvailable, remembered, lastScopePrefRef.current)
+        const nextScope =
+          saved ??
+          matched ??
+          allAvailable.find((item) => item.descriptor.group !== 'history') ??
+          allAvailable[0] ??
+          null
+        userInteractedRef.current = Boolean(!saved && matched)
+        markTargetRequestConsumed(request.seq)
+        setUnmatchedTargetScopeId(null)
+        pendingFilePathRef.current =
+          reqTarget?.kind === 'scope' && reqTarget.filePath && nextScope?.key === matched?.key
+            ? reqTarget.filePath
+            : null
+        setSelectedScope(nextScope)
+        return
       }
 
       setSelectedScope((current) => {
-        if (current?.descriptor.kind === 'tool-call' && current.source.id === builtInSource.id) {
+        if (
+          !isPreferSavedRequest &&
+          current?.descriptor.kind === 'tool-call' &&
+          current.source.id === builtInSource.id
+        ) {
           return current.source === builtInSource ? current : { ...current, source: builtInSource }
         }
         // Once the user explicitly chose a scope, keep it as long as it remains available.
-        if (userInteractedRef.current && current) {
+        if (!isPreferSavedRequest && userInteractedRef.current && current) {
           const preserved = allAvailable.find((item) => item.key === current.key)
           if (preserved) return preserved
         }
@@ -973,6 +1044,7 @@ function SessionDiffReviewPanel({
   const awaitingTarget = Boolean(
     target &&
     target.kind !== 'tool-call' &&
+    !isPreferSavedTarget(target) &&
     (targetRequest.seq !== startedTargetSeq || unmatchedTargetScopeId === undefined)
   )
 
@@ -1200,12 +1272,14 @@ function SessionDiffReviewPanel({
   }, [hasVisibleFiles, visibleFiles, scrollHost, awaitingTarget])
 
   const consumePendingTargetRequest = useCallback(() => {
-    if (latestTargetSeqRef.current >= 0) {
-      lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
+    const seq = latestTargetSeqRef.current
+    if (seq >= 0 && lastConsumedTargetSeqRef.current !== seq) {
+      lastConsumedTargetSeqRef.current = seq
+      onTargetRequestConsumed?.(seq)
     }
     pendingFilePathRef.current = null
     setUnmatchedTargetScopeId(null)
-  }, [])
+  }, [onTargetRequestConsumed])
 
   const handleSelectScopeKey = useCallback(
     (scopeKey: string) => {
@@ -1227,7 +1301,10 @@ function SessionDiffReviewPanel({
           }))
         )
       }
-      if (targetScope.descriptor.group !== 'history') {
+      if (
+        targetScope.descriptor.group !== 'history' &&
+        (targetScope.descriptor.kind !== 'turn' || targetScope.descriptor.id === SESSION_ALL_SCOPE_ID)
+      ) {
         setLastScopePref({
           sourceId: targetScope.source.id,
           scopeKind: targetScope.descriptor.kind
@@ -1322,7 +1399,7 @@ function SessionDiffReviewPanel({
     <DropdownMenuRadioItem key={entry.key} value={entry.key} className="gap-2 text-xs">
       <span className="min-w-0 flex-1 wrap-anywhere">{entry.descriptor.label}</span>
       {entry.descriptor.badge ? (
-        <span className="shrink-0 font-code text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
+        <span className="font-code shrink-0 text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
       ) : null}
     </DropdownMenuRadioItem>
   )
@@ -1421,7 +1498,8 @@ function SessionDiffReviewPanel({
     ]
   )
 
-  const loadingFilePath = awaitingTarget || (filesLoading && !selectedFilePath) ? target?.filePath : null
+  const loadingFilePath =
+    awaitingTarget || (filesLoading && !selectedFilePath) ? (target?.filePath ?? pendingFilePathRef.current) : null
   const loadingState = <DiffSkeleton split={effectiveDiffStyle === 'split'} path={loadingFilePath} />
   const treeContent = (
     <DiffFileTree
@@ -1527,7 +1605,7 @@ function SessionDiffReviewPanel({
             {activeFilterBadgeCount > 0 ? (
               <span
                 data-testid="diff-filter-active-count"
-                className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 font-code text-[9px] text-primary-foreground">
+                className="font-code pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-[9px] text-primary-foreground">
                 {activeFilterBadgeCount}
               </span>
             ) : null}
@@ -1609,14 +1687,14 @@ function SessionDiffReviewPanel({
                   variant="ghost"
                   size="sm"
                   data-testid="diff-scope-picker"
-                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-sm text-foreground hover:bg-accent">
+                  className="max-w-full min-w-0 shrink gap-1 overflow-hidden px-1.5 text-sm text-foreground hover:bg-accent">
                   <span className="min-w-0 truncate">
                     {selectedScope?.descriptor.triggerLabel ??
                       selectedScope?.descriptor.label ??
                       t('agent.right_pane.tabs.changes')}
                   </span>
                   {!isCompactHeader && selectedScope?.descriptor.badge ? (
-                    <span className="shrink-0 font-code text-[11px] text-muted-foreground">
+                    <span className="font-code shrink-0 text-[11px] text-muted-foreground">
                       {selectedScope.descriptor.badge}
                     </span>
                   ) : null}
@@ -1711,7 +1789,7 @@ function SessionDiffReviewPanel({
           {!isCompactHeader && hasAnyFiles && reviewedCount > 0 ? (
             <span
               data-testid="diff-reviewed-progress"
-              className="flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-code text-[11px] text-muted-foreground tabular-nums">
+              className="font-code flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums">
               <Check size={11} className="text-success" aria-hidden />
               {reviewedCount}/{files.length}
             </span>

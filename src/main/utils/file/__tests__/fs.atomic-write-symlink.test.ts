@@ -179,6 +179,24 @@ describe('atomic write through a final symlink', () => {
     expect(await readFile(target, 'utf8')).toBe('cherry content')
   })
 
+  it('replaces a valid long filename without extending its basename past the limit', async () => {
+    const file = path.join(dir, 'a'.repeat(216) + '.txt') as AbsoluteFilePath
+    await writeFile(file, 'original')
+    await atomicWriteFile(file, 'updated')
+    expect(await readFile(file, 'utf8')).toBe('updated')
+  })
+
+  it.skipIf(cannotCreateSymlinks)('resolves a dangling link relative to its physical parent', async () => {
+    const source = path.join(dir, 'dotfiles', 'src')
+    await mkdir(source, { recursive: true })
+    await writeFile(link, 'unrelated')
+    await symlink(source, path.join(dir, 'src'))
+    await symlink('../config.json', path.join(source, 'config.json'))
+    await atomicWriteFile(path.join(dir, 'src', 'config.json') as AbsoluteFilePath, 'updated')
+    expect(await readFile(target, 'utf8')).toBe('updated')
+    expect(await readFile(link, 'utf8')).toBe('unrelated')
+  })
+
   it.skipIf(cannotCreateSymlinks)('follows a relative dangling chain to its end', async () => {
     const second = path.join(dir, 'second.json') as AbsoluteFilePath
     await symlink('dotfiles/config.json', second)

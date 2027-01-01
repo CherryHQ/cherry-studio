@@ -202,6 +202,31 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(mocks.getLastRuntimeResumeToken).not.toHaveBeenCalled()
   })
 
+  it('builds a channel session in the mode stored on the channel, not the one of its Agent', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      configuration: { permission_mode: 'bypassPermissions' }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      null,
+      undefined,
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      'default'
+    )
+
+    expect(mocks.buildSessionSettings.mock.lastCall?.[3]).toMatchObject({
+      configuration: { permission_mode: 'default' }
+    })
+    expect(request?.connectionConfig?.live.toolPolicy.permissionMode).toBe('default')
+  })
+
   it('falls back to the persisted resume token when no explicit token is given', async () => {
     mocks.getLastRuntimeResumeToken.mockReturnValue('persisted-token')
 
@@ -2398,6 +2423,150 @@ describe('deriveConnectionConfig', () => {
     // mkdir / builtin-agent provisioning / shared snapshot update all live inside
     // buildClaudeCodeSessionSettings — derive must never enter it.
     expect(mocks.buildSessionSettings).not.toHaveBeenCalled()
+  })
+
+  it('flags a rebuild when the auto-compact trigger percentage changes', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { auto_compact_pct: 50 }
+    })
+    const lowered = await deriveSignature()
+
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { auto_compact_pct: 80 }
+    })
+    const raised = await deriveSignature()
+
+    expect(lowered.rebuildSignature).not.toBe(raised.rebuildSignature)
+    expect(lowered.rebuildFactFingerprints.autoCompactPct).not.toBe(raised.rebuildFactFingerprints.autoCompactPct)
+  })
+
+  it('treats an unset percentage as the default and ignores the knob under an explicit env_vars override', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: {}
+    })
+    const unset = await deriveSignature()
+
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { auto_compact_pct: 80 }
+    })
+    const explicitDefault = await deriveSignature()
+    // Saving the default must not rebuild a connection that was already on it.
+    expect(unset.rebuildSignature).toBe(explicitDefault.rebuildSignature)
+
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { env_vars: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60' }, auto_compact_pct: 30 }
+    })
+    const overrideLow = await deriveSignature()
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { env_vars: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60' }, auto_compact_pct: 70 }
+    })
+    const overrideHigh = await deriveSignature()
+    // The env_vars entry wins over the knob, so a knob edit changes nothing and must not rebuild.
+    expect(overrideLow.rebuildSignature).toBe(overrideHigh.rebuildSignature)
+    // But changing the winning env entry itself still rebuilds via the envVars fact.
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { env_vars: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '65' }, auto_compact_pct: 70 }
+    })
+    const overrideEdited = await deriveSignature()
+    expect(overrideHigh.rebuildSignature).not.toBe(overrideEdited.rebuildSignature)
+  })
+
+  it('does not rebuild a reused task when a pinned agent percentage ignores the task preference', async () => {
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      isTaskReuseTarget: true,
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { auto_compact_pct: 80 }
+    })
+    mocks.preferenceGet.mockImplementation((key: string) =>
+      key === 'chat.context_settings.compress.threshold_percent' ? 80 : undefined
+    )
+    const before = await deriveSignature()
+    mocks.preferenceGet.mockImplementation((key: string) =>
+      key === 'chat.context_settings.compress.threshold_percent' ? 60 : undefined
+    )
+    const after = await deriveSignature()
+    expect(after.rebuildSignature).toBe(before.rebuildSignature)
+  })
+
+  it('fingerprints the effective task percentage when the agent knob is unset', async () => {
+    // Session reuse + General Settings 60%: the warm process spawns at 60.
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      isTaskReuseTarget: true,
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+    mocks.preferenceGet.mockImplementation((key: string) =>
+      key === 'chat.context_settings.compress.threshold_percent' ? 60 : undefined
+    )
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: {}
+    })
+    const unset = await deriveSignature()
+
+    // PATCHing an explicit 80 must refresh the warm subprocess: the builder now
+    // resolves 80 while the warm process still runs 60.
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { auto_compact_pct: 80 }
+    })
+    const patched = await deriveSignature()
+    expect(unset.rebuildSignature).not.toBe(patched.rebuildSignature)
+    expect(unset.rebuildFactFingerprints.autoCompactPct).not.toBe(patched.rebuildFactFingerprints.autoCompactPct)
+
+    // The unset fingerprint matches an explicit 60: both resolve to the same effective value.
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { auto_compact_pct: 60 }
+    })
+    const explicit60 = await deriveSignature()
+    expect(unset.rebuildFactFingerprints.autoCompactPct).toBe(explicit60.rebuildFactFingerprints.autoCompactPct)
   })
 
   it('does not start the gateway even when the route resolves to it', async () => {

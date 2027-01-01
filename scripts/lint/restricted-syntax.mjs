@@ -28,6 +28,10 @@ const mcpEntries = {
   mcpApproval: {
     approveLocalAutomation: ['ai/mcp/servers/automationRepl'],
     approveLocalRedaction: ['ai/mcp/servers/redactionServer'],
+    approveLocalLeasedMcpTool: ['ai/mcp/gateway/SessionMcpGateway'],
+    isLocalHeadlessBuiltinToolExposed: ['ai/mcp/gateway/providers/BuiltinDomainProvider'],
+    isLocalExternalMcpToolVisible: ['ai/mcp/gateway/providers/ExternalMcpProvider'],
+    LocalLeasedMcpTarget: ['ai/mcp/gateway/types', 'ai/mcp/gateway/providers/BuiltinDomainProvider'],
     bindSkillRead: ['ai/mcp/servers/skills']
   },
   piToolGate: {

@@ -11,16 +11,17 @@ import { LifecycleEvents, type LifecycleEventPayload } from '@main/core/lifecycl
 import { WindowType } from '@main/core/window/types'
 import { OfficialPluginClient } from '@main/features/plugins/package/official/OfficialPluginClient'
 import { officialHost, prepareOfficialServer } from '@main/features/plugins/package/official/runtime'
-import { approvalsUrl, assetUrl, catalogUrl } from '@main/features/plugins/package/official/trust'
+import { assetUrl, catalogUrl } from '@main/features/plugins/package/official/trust'
 
 const folder = join(process.resourcesPath, 'trial')
 const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
 const target = { pluginId: 'cherry.github', version: String(manifest.version) }
 const git = JSON.parse(readFileSync(join(folder, 'git/plugin.json'), 'utf8'))
+const documents: Record<string, string> = JSON.parse(readFileSync(join(folder, 'documents.json'), 'utf8'))
 const files = new Map([
+  ...Object.entries(documents),
   [assetUrl({ pluginId: 'cherry.git', version: String(git.version) }), 'git/package.tgz'],
   [catalogUrl, 'catalog.json'],
-  [approvalsUrl, 'approvals.json'],
   [assetUrl(target), 'package.tgz']
 ])
 for (const version of readdirSync(folder)) {
@@ -63,10 +64,10 @@ function observeCommands(generation: number) {
     appendFileSync(calls, 'read ' + args[1].sessionId + '\n')
     return read(...args)
   }
-  const select = publication.select.bind(publication)
-  publication.select = (...args) => {
+  const invoke = publication.invoke.bind(publication)
+  publication.invoke = (...args) => {
     appendFileSync(calls, 'select\n')
-    return select(...args)
+    return invoke(...args)
   }
   const log = join(folder, 'commands.log')
   const open = publication.openPage.bind(publication)

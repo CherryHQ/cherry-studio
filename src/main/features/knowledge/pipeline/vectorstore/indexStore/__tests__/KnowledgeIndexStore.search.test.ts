@@ -237,6 +237,15 @@ describe('KnowledgeIndexStore.search', () => {
     expect(matches.map((m) => m.materialId)).toEqual(['m1'])
   })
 
+  it('matches joined short keywords across scripts and still requires both terms', () => {
+    indexMaterial('m1', 'a.md', '选择 AI 模型', [1, 0, 0])
+    indexMaterial('m2', 'b.md', 'AI 产品', [0, 1, 0])
+    indexMaterial('m3', 'c.md', '模型列表', [0, 0, 1])
+
+    const matches = store.search({ queryText: 'AI模型', mode: 'bm25', topK: 10 })
+    expect(matches.map((m) => m.materialId)).toEqual(['m1'])
+  })
+
   it('hybrid mode lifts a short-CJK LIKE-only hit above a closer vector-only competitor', async () => {
     // m2 sits exactly on the query embedding but does NOT contain '天气'; m1 is
     // orthogonal in vector space but matches '天气' via the LIKE fallback. The BM25

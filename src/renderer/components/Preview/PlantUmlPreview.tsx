@@ -122,7 +122,7 @@ const PlantUmlPreview = ({
             className="flex items-center disabled:opacity-40">
             <ChevronLeft size="0.9rem" />
           </button>
-          <span className="min-w-14 text-center text-muted-foreground text-xs">
+          <span className="min-w-14 text-center text-xs text-muted-foreground">
             {t('preview.page_indicator', { current: page + 1, total: svgs.length })}
           </span>
           <button

@@ -12,13 +12,13 @@ export function notificationPreview(text: string, title = false): ReactNode {
       <span
         className={
           title
-            ? 'block truncate pr-3 [mask-image:linear-gradient(to_right,black_80%,transparent)]'
-            : 'block max-h-[2lh] overflow-hidden break-words [mask-image:linear-gradient(to_bottom,black_75%,transparent)]'
+            ? 'block truncate [mask-image:linear-gradient(to_right,black_80%,transparent)] pr-3'
+            : 'block max-h-[2lh] overflow-hidden [mask-image:linear-gradient(to_bottom,black_75%,transparent)] break-words'
         }>
         {characters.slice(0, limit).join('')}
       </span>
       {title && (
-        <span aria-hidden="true" className="absolute bottom-0 right-0">
+        <span aria-hidden="true" className="absolute right-0 bottom-0">
           …
         </span>
       )}

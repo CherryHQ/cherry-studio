@@ -10,6 +10,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
@@ -64,7 +65,7 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
 import { prepareOfficialServer } from '../package/official/runtime'
-import { approvalsUrl, catalogUrl } from '../package/official/trust'
+import { catalogUrl } from '../package/official/trust'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -159,19 +160,14 @@ describe('PluginManagerService (SQLite integration)', () => {
   let catalogServiceOverride: McpCatalogService | null
   const hostedServices = new Map<string, unknown>()
   const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
-  let sharedCache: Map<string, unknown>
   let deniedAccess: Record<string, string[]>
-  let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
-  let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
-    persistStore = {}
-    sharedCache = new Map()
     deniedAccess = {}
-    volatileCache = new Map()
     catalogServiceOverride = null
     hostedServices.clear()
     getToolPolicySnapshot.mockReset()
@@ -218,25 +214,6 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy, broadcastToType: vi.fn() }
-      }
-      if (name === 'CacheService') {
-        return {
-          has: (key: string) => volatileCache.has(key),
-          get: (key: string) => volatileCache.get(key),
-          set: (key: string, val: unknown) => {
-            volatileCache.set(key, val)
-          },
-          delete: (key: string) => volatileCache.delete(key),
-          getShared: (key: string) => sharedCache.get(key),
-          setShared: (key: string, val: unknown) => {
-            sharedCache.set(key, val)
-          },
-          deleteShared: (key: string) => sharedCache.delete(key),
-          getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
-          setPersist: (key: string, val: typeof persistStore) => {
-            if (key === 'plugin.persist_cache') persistStore = val
-          }
-        }
       }
       if (name === 'PreferenceService') {
         return {
@@ -319,6 +296,269 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('reads only the selected release documents on discovery and keeps installed listings readable', async () => {
+    const { client, id, assets, releases, publish, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[1]
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/1.1.0'
+    const path = release.sourceSha + '/plugins/independent/'
+    const readme = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'README.zh.md'
+    const changelog = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md'
+    const icon = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'src/assets/icon.svg'
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="3" /></svg>')
+    assets.set(icon, svg)
+    const blob = 'https://github.com/CherryHQ/cherry-studio/blob/' + path
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: release.version,
+          dist: { integrity: release.integrity },
+          cherrySource: release.sourceSha,
+          repository: { directory: 'plugins/independent' }
+        })
+      )
+    )
+    assets.set(readme, Buffer.from('# 示例插件\r\n\r\n浏览评审。\r\n\r\n## 如何使用'))
+    assets.set(
+      changelog,
+      Buffer.from(
+        '# 示例版本历史\r\n\r\n[English](CHANGELOG.md) | 中文\r\n\r\n## 1.1.0\r\n\r\n- 新增本地预览。\r\n\r\n## 1.0.0\r\n\r\n- 首次发布。\r\n'
+      )
+    )
+    const sourceManifest = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'plugin.json'
+    const metadata = {
+      name: id,
+      version: release.version,
+      displayName: 'Demo',
+      author: { name: 'CherryHQ' },
+      extensions: { 'com.cherryai.studio': { hostAccess: ['ui.worker', 'agent.list'] } }
+    }
+    assets.set(sourceManifest, Buffer.from(JSON.stringify(metadata)))
+    const listing = {
+      manifest: {
+        name: id,
+        version: release.version,
+        display: { displayName: 'Demo', developerName: 'CherryHQ' },
+        hostAccess: ['agent.list']
+      },
+      pluginId: id,
+      version: release.version,
+      tarballLength: release.tarballLength,
+      logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64'),
+      changelog: [
+        { version: '1.1.0', notes: '- 新增本地预览。' },
+        { version: '1.0.0', notes: '- 首次发布。' }
+      ],
+      introduction: {
+        title: '示例插件',
+        summary: '浏览评审。',
+        readme: blob + 'README.zh.md'
+      }
+    }
+    expect(await browse()).toEqual([listing])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      registry,
+      readme,
+      changelog,
+      icon,
+      sourceManifest
+    ])
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const preview = await manager.previewOfficialInstall(id, release.version, 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    fetch.mockClear()
+    expect(await browse()).toEqual([{ ...listing, managed: true }])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      registry,
+      readme,
+      changelog,
+      icon,
+      sourceManifest
+    ])
+    expect(await manager.listOfficialPlugins()).toEqual([])
+  })
+
+  it('keeps the signed offer when metadata disagrees or a README is unavailable and never follows registry URLs', async () => {
+    const { client, id, releases, assets, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + release.version
+    const metadata = {
+      name: '@cherrystudio/official-github',
+      version: release.version,
+      dist: { integrity: release.integrity },
+      cherrySource: release.sourceSha,
+      repository: { directory: 'plugins/sample', url: 'https://example.org' }
+    }
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'en' }, { senderId: 'first' })
+    const offer = { pluginId: id, version: release.version, tarballLength: release.tarballLength }
+    for (const mismatch of [
+      { name: '@other/plugin' },
+      { version: '9.0.0' },
+      { dist: { integrity: releases[0].integrity } },
+      { cherrySource: 'a'.repeat(40) },
+      { repository: { directory: 'plugins/../root' } }
+    ]) {
+      assets.set(registry, Buffer.from(JSON.stringify({ ...metadata, ...mismatch })))
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry])
+    }
+    assets.set(registry, Buffer.from(JSON.stringify(metadata)))
+    const readme =
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + release.sourceSha + '/plugins/sample/README.md'
+    const changelog = readme.replace('README.md', 'CHANGELOG.md')
+    const icon = readme.replace('README.md', 'src/assets/icon.svg')
+    const sourceManifest = readme.replace('README.md', 'plugin.json')
+    for (const identity of [
+      { name: 'someone.else', version: release.version },
+      { name: id, version: '0.1.0' }
+    ]) {
+      assets.set(sourceManifest, Buffer.from(JSON.stringify(identity)))
+      expect(await browse()).toEqual([offer])
+    }
+    assets.set(sourceManifest, Buffer.from('{'))
+    for (const raw of [undefined, Buffer.from('# Title only'), Buffer.alloc(32769, 65)]) {
+      if (raw) assets.set(readme, raw)
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        catalogUrl,
+        registry,
+        readme,
+        changelog,
+        icon,
+        sourceManifest
+      ])
+    }
+    for (const raw of [
+      Buffer.from('## 0.9.0\n\n- Wrong version.\n'),
+      Buffer.from('## 1.2.0\n\n## 1.1.0\n\n- Empty entry above.\n'),
+      Buffer.alloc(64 * 1024 + 1, 65)
+    ]) {
+      assets.set(changelog, raw)
+      expect(await browse()).toEqual([offer])
+    }
+    assets.delete(changelog)
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" />')
+    assets.set(icon, svg)
+    expect(await browse()).toEqual([{ ...offer, logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64') }])
+    assets.set(readme, Buffer.from('# Sample\n\nA short introduction.'))
+    assets.set(icon, Buffer.alloc(32 * 1024 + 1))
+    const [entry] = await browse()
+    expect(entry.introduction?.title).toBe('Sample')
+    expect(entry.logoDataUrl).toBeUndefined()
+  })
+
+  it('keeps incompatible releases visible in marketplace browse offers while still blocking downloads', async () => {
+    const { id, client, publish, releases, assets } = await officialFixture()
+    const incompatibleEngines = { cherry: '>=3.0.0 <4', sdk: '^2.0.0' }
+    await publish(2, {
+      releases: releases.map((release) => ({ ...release, engines: incompatibleEngines }))
+    })
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+
+    const latest = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + latest.version
+    const path = latest.sourceSha + '/plugins/github/'
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: latest.version,
+          dist: { integrity: latest.integrity },
+          cherrySource: latest.sourceSha,
+          repository: { directory: 'plugins/github' }
+        })
+      )
+    )
+    assets.set(
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md',
+      Buffer.from('# 版本历史\n\n## 1.2.0\n\n- 需要新版客户端。\n')
+    )
+
+    expect(await manager.listOfficialPlugins()).toEqual([])
+    expect(await browse()).toEqual([
+      {
+        pluginId: id,
+        version: latest.version,
+        tarballLength: latest.tarballLength,
+        incompatible: incompatibleEngines,
+        changelog: [{ version: '1.2.0', notes: '- 需要新版客户端。' }]
+      }
+    ])
+    await expect(manager.previewOfficialInstall(id, latest.version, 'first')).rejects.toThrow('Incompatible release')
+  })
+
+  it('prefers compatible updates first and surfaces a newer incompatible release once on the latest compatible version', async () => {
+    const { id, client, publish, releases, assets } = await officialFixture()
+    const incompatibleEngines = { cherry: '>=3.0.0 <4', sdk: '^2.0.0' }
+    await publish(2, {
+      releases: [releases[0], releases[1], { ...releases[2], engines: incompatibleEngines }]
+    })
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    manager.configureOfficialPlugins(client(), prepare)
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+
+    const latest = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + latest.version
+    const path = latest.sourceSha + '/plugins/github/'
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: latest.version,
+          dist: { integrity: latest.integrity },
+          cherrySource: latest.sourceSha,
+          repository: { directory: 'plugins/github' }
+        })
+      )
+    )
+    assets.set(
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md',
+      Buffer.from('# 版本历史\n\n## 1.2.0\n\n- 需要新版客户端。\n')
+    )
+
+    await manager.refreshOfficialCatalog()
+    const installed = await manager.previewOfficialInstall(id, releases[0].version, 'first')
+    await manager.confirmOfficialInstall(installed.previewId, 'first', installed.capabilityDigest)
+    const [compatibleOffer] = await browse()
+    expect(compatibleOffer).toMatchObject({
+      pluginId: id,
+      version: releases[1].version,
+      base: { version: releases[0].version, digest: installed.digest }
+    })
+    expect(compatibleOffer.incompatible).toBeUndefined()
+
+    const upgrade = await manager.previewOfficialInstall(id, releases[1].version, 'first', {
+      base: { version: releases[0].version, digest: installed.digest }
+    })
+    await manager.confirmOfficialInstall(upgrade.previewId, 'first', upgrade.capabilityDigest, true)
+    await manager.setEnabled(id, true)
+    const [incompatibleUpdate] = await browse()
+    expect(incompatibleUpdate).toMatchObject({
+      pluginId: id,
+      version: latest.version,
+      base: { version: releases[1].version, digest: upgrade.digest },
+      managed: true,
+      incompatible: incompatibleEngines,
+      changelog: [{ version: '1.2.0', notes: '- 需要新版客户端。' }]
+    })
+    expect(await manager.listOfficialPlugins()).toEqual([])
+  })
+
   it('offers only eligible metadata and requires separate window-bound download, install and enable actions', async () => {
     const { id, client, fetch, releases, publish } = await officialFixture({ server: 'throw new Error("not enabled")' })
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
@@ -331,11 +571,11 @@ describe('PluginManagerService (SQLite integration)', () => {
     await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
     const target = { pluginId: id, version: '1.1.0' }
     expect(await list()).toEqual([{ ...target, tarballLength: releases[1].tarballLength }])
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
     const download = () => pluginHandlers['plugin.official.preview'](target, sender)
     const preview = await download()
-    expect(preview).toMatchObject({ ...target, hostAccess: ['agent.context.provide'] })
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(preview).toMatchObject({ ...target, displayName: 'GitHub', hostAccess: ['agent.context.provide'] })
+    expect(fetch).toHaveBeenCalledTimes(2)
     expect(pluginInstallationService.getById(id)).toBeNull()
     const { previewId, capabilityDigest } = preview
     const consent = { previewId, capabilityDigest }
@@ -360,6 +600,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   it('offers only the newest compatible update and binds the consent to a still-installed base and unchanged grants', async () => {
     const { id, client, fetch, publish, releases } = await officialFixture({
       server: 'throw new Error("preview cannot execute code")',
+      worker: (version) => (version === '1.0.0' ? 'void 0' : undefined),
       access: (version) => (version === '1.0.0' ? ['agent.context.provide'] : ['agent.sessions.create'])
     })
     releases[2] = { ...releases[2], engines: { ...releases[2].engines, sdk: '^2.0.0' } }
@@ -383,7 +624,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         sender
       )
     ).rejects.toThrow()
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
     const preview = (window = sender as { senderId: string }) =>
       pluginHandlers['plugin.official.preview_update']({ ...target, base }, window)
     const confirm = (
@@ -442,20 +683,17 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(await manager.pendingOfficialVersion(id)).toBeNull()
   })
 
-  it('refreshes an expired catalog on delayed enable without downloading the package again', async () => {
+  it('enforces revocations on delayed enable after catalog refresh without downloading the package again', async () => {
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
     const { id, confirm, fetch, releases, publish } = await officialInstall(prepare)
     await confirm()
-    const later = Date.now() + 2 * 3600_000
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
     fetch.mockClear()
-    await publish(2)
     await expect(manager.setEnabled(id, true)).resolves.toMatchObject({ runtimeState: 'active' })
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch).not.toHaveBeenCalled()
     await manager.setEnabled(id, false)
 
-    clock.mockReturnValue(later + 2 * 3600_000)
-    await publish(3, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await manager.refreshOfficialCatalog()
     await expect(manager.setEnabled(id, true)).rejects.toThrow('unavailable')
     expect(prepare).toHaveBeenCalledOnce()
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
@@ -599,9 +837,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   )
 
-  it('requires both install consent and host approval of these exact Worker bytes on each activation', async () => {
+  it('publishes signed Workers with their enabled package, independently of legacy settings', async () => {
     const worker = 'throw new Error("Main must never run the Worker")'
-    const { client, id, approve, releases } = await officialFixture({
+    const { client, id, releases, publish } = await officialFixture({
       worker,
       server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
@@ -618,7 +856,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     manager.configureOfficialPlugins(client(), prepareOfficialServer)
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
-    expect(preview.hostAccess).toContain('ui.worker')
+    expect(preview.hostAccess).toEqual(['agent.context.provide'])
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     expect(await manager.readUiManifest(id)).toBeNull()
     const catalog = await manager.getCatalogItem(id)
@@ -630,80 +868,66 @@ describe('PluginManagerService (SQLite integration)', () => {
         logoDataUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/)
       }
     })
-    const grant = {
-      pluginId: id,
-      version: preview.version,
-      integrity: releases[0].integrity,
-      worker: true,
-      live: false
+    deniedAccess[id] = ['ui.worker', 'agent.context.provide']
+    expect((await manager.getCatalogItem(id))?.official).toMatchObject({
+      hostAccess: ['agent.context.provide'],
+      denied: ['agent.context.provide']
+    })
+    const { generation } = await manager.setEnabled(id, true)
+    const active = {
+      kind: 'surfaces',
+      generation,
+      artwork: { 'icon.svg': catalog?.display?.logoDataUrl },
+      declaration: { summary: { id: 'list' } },
+      workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
     }
-    for (const approval of [
-      undefined,
-      { ...grant, integrity: releases[1].integrity },
-      { ...grant, pluginId: 'cherry.other' },
-      grant
-    ]) {
-      await approve(1, approval ? [approval] : [])
-      await manager.refreshOfficialCatalog()
-      const { generation } = await manager.setEnabled(id, true)
-      const manifest = await manager.readUiManifest(id)
-      expect(manifest).toMatchObject({
-        kind: 'surfaces',
-        generation,
-        artwork: { 'icon.svg': catalog?.display?.logoDataUrl },
-        declaration: { summary: { id: 'list' } }
-      })
-      const publication = registry.getSurfaces(id, generation)!
-      const reading = await publication.read(
+    expect(await manager.readUiManifest(id)).toMatchObject(active)
+    const reading = await registry
+      .getSurfaces(id, generation)!
+      .read(
         { windowId: 'first', instance: 'view' },
-        {
-          sessionId: 's',
-          workspaceId: null,
-          workspacePath: null,
-          environmentId: null,
-          locale: 'en-us'
-        },
+        { sessionId: 's', workspaceId: null, workspacePath: null, environmentId: null, locale: 'en-us' },
         new AbortController().signal
       )
-      expect(reading.summary?.elements[0].props).toMatchObject({ text: 'Fallback' })
-      if (approval === grant) {
-        expect(manifest).toMatchObject({
-          workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
-        })
-        expect(reading.viewProps?.summary).toEqual({ items: [42] })
-        const setAccess = (allowed: boolean, key = 'ui.worker') =>
-          pluginHandlers['plugin.official.set_access'](
-            { pluginId: id, version: preview.version, digest: preview.digest, key, allowed },
-            { senderId: 'first' }
-          )
-        await expect(setAccess(true, 'workspace.register')).rejects.toThrow('declared')
-        await setAccess(false)
-        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
-        expect(broadcastSpy).toHaveBeenCalledWith('plugin.surface.reset', {
-          pluginId: id,
-          generation,
-          documentsOnly: true
-        })
-        await setAccess(true)
-        expect(await manager.readUiManifest(id)).toHaveProperty('workers.summary')
-        await approve(1, [])
-        await manager.refreshOfficialCatalog()
-        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
-      } else {
-        expect(manifest).not.toHaveProperty('workers.summary')
-        expect(reading.viewProps).toBeUndefined()
-        if (!approval) {
-          await approve(1, [grant])
-          await manager.refreshOfficialCatalog()
-          expect(await manager.readUiManifest(id)).toMatchObject({
-            generation,
-            workers: { summary: { id: 'list', source: worker } }
-          })
-        }
-      }
-      await manager.setEnabled(id, false)
-      expect(await manager.readUiManifest(id)).toBeNull()
-    }
+    expect(reading.summary?.elements[0].props).toMatchObject({ text: 'Fallback' })
+    expect(reading.viewProps?.summary).toEqual({ items: [42] })
+    const setAccess = (key: string, allowed: boolean) =>
+      pluginHandlers['plugin.official.set_access'](
+        { pluginId: id, version: preview.version, digest: preview.digest, key, allowed },
+        { senderId: 'first' }
+      )
+    await expect(setAccess('workspace.register', true)).rejects.toThrow('declared')
+    await expect(setAccess('ui.worker', false)).rejects.toThrow('declared')
+    await expect(setAccess('ui.worker', true)).rejects.toThrow('declared')
+    await setAccess('agent.context.provide', true)
+    expect((await manager.getCatalogItem(id))?.official?.denied).toEqual([])
+    await manager.refreshOfficialCatalog()
+    expect(await manager.readUiManifest(id)).toMatchObject(active)
+    await manager.setEnabled(id, false)
+    expect(await manager.readUiManifest(id)).toBeNull()
+    expect(registry.getSurfaces(id, generation)).toBeUndefined()
+    await manager.setEnabled(id, true)
+    expect(await manager.readUiManifest(id)).toMatchObject({ workers: active.workers })
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await manager.refreshOfficialCatalog()
+    expect(await manager.readUiManifest(id)).toBeNull()
+  })
+
+  it('adds a Worker without requesting additional host access on update', async () => {
+    const { client, id } = await officialFixture({
+      server: 'throw new Error("disabled update must not execute")',
+      worker: (version) => (version === '1.0.0' ? undefined : 'void 0')
+    })
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    const base = { version: first.version, digest: first.digest }
+    const update = await manager.previewOfficialInstall(id, '1.2.0', 'first', { base })
+    expect(update.update).toEqual({ base, added: [], removed: [], timing: 'disabled' })
+    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest, false)
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.2.0')
+    expect(await manager.readUiManifest(id)).toBeNull()
   })
 
   it('loads the signed server only after enable and publishes the same generation on every retry', async () => {
@@ -1124,6 +1348,242 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('auto-downloads, verifies and enables official Git and GitHub for v2.2.12 enabled built-ins without re-installing after uninstall', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await fixture.publish(2, {
+      revocations: [{ pluginId: 'cherry.github', integrity: fixture.releases[2].integrity }]
+    })
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    pluginStorageService.setKv('builtin.vcs', 'legacy', 'kept')
+    pluginStorageService.setKv('builtin.github', 'legacy', 'kept')
+
+    const prepared: string[] = []
+    const prepare: PrepareOfficialPlugin = vi.fn(async (pkg) => {
+      prepared.push(`${pkg.release.pluginId}@${pkg.release.version}`)
+      return { mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }
+    })
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(prepared).toEqual(['cherry.git@1.0.0', 'cherry.github@1.1.0'])
+      expect(pluginInstallationService.getById('cherry.git')).toMatchObject({
+        source: 'official',
+        version: '1.0.0',
+        installState: 'installed-enabled'
+      })
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.1.0',
+        installState: 'installed-enabled'
+      })
+      expect(manager.listPlugins()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'cherry.git', installState: 'installed-enabled', runtimeState: 'active' }),
+          expect.objectContaining({ id: 'cherry.github', installState: 'installed-enabled', runtimeState: 'active' })
+        ])
+      )
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ id: 'cherry.git', installState: 'installed-enabled', runtimeState: 'active' })
+      )
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ id: 'cherry.github', installState: 'installed-enabled', runtimeState: 'active' })
+      )
+      const legacyRows = dbh.db
+        .select()
+        .from(pluginTable)
+        .all()
+        .filter((row) => row.id === 'builtin.vcs' || row.id === 'builtin.github')
+      expect(legacyRows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: false }),
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false })
+        ])
+      )
+      expect(pluginStorageService.getKv('builtin.vcs', 'legacy')?.value).toBe('kept')
+      expect(pluginStorageService.getKv('builtin.github', 'legacy')?.value).toBe('kept')
+
+      await manager.uninstall('cherry.git')
+      await manager.uninstall('cherry.github')
+      await manager._doStop()
+      await manager._doDestroy()
+
+      fixture.fetch.mockClear()
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+    } finally {
+      if (manager.isReady) await manager._doStop()
+      if (!manager.isDestroyed) await manager._doDestroy()
+    }
+  })
+
+  it('skips automatic official download when retired built-ins are disabled or owned by a non-builtin source', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: false },
+      { id: 'builtin.github', source: 'local', enabled: true }
+    ])
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('retries retired built-in migration after offline startup and settles manual installs across uninstall', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    let offline = true
+    const originalFetch = fixture.fetch.getMockImplementation()!
+    fixture.fetch.mockImplementation(async (...args) => {
+      if (offline) throw new Error('Network offline')
+      return originalFetch(...args)
+    })
+
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+
+      offline = false
+      await manager.refreshOfficialCatalog()
+      const gitPreview = await manager.previewOfficialInstall('cherry.git', '1.0.0', 'first')
+      await manager.confirmOfficialInstall(gitPreview.previewId, 'first', gitPreview.capabilityDigest)
+      await manager.uninstall('cherry.git')
+      await manager._doStop()
+      await manager._doDestroy()
+
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.2.0',
+        installState: 'installed-enabled'
+      })
+      expect(prepare).toHaveBeenCalledOnce()
+    } finally {
+      if (manager.isReady) await manager._doStop()
+      if (!manager.isDestroyed) await manager._doDestroy()
+    }
+  })
+
+  it('respects existing disabled official installations and non-official conflicts without overwriting or fetching', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall('cherry.github', '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.github', source: 'builtin', enabled: true },
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'cherry.git', source: 'local', enabled: false }
+    ])
+    fixture.fetch.mockClear()
+
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        version: '1.0.0',
+        installState: 'installed-disabled'
+      })
+      expect(dbh.db.select().from(pluginTable).all()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false }),
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: true }),
+          expect.objectContaining({ id: 'cherry.git', source: 'local', enabled: false })
+        ])
+      )
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('isolates per-plugin migration download failure so the other retired built-in still migrates', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    const gitRelease = fixture.releases.find((release) => release.pluginId === 'cherry.git')!
+    const originalFetch = fixture.fetch.getMockImplementation()!
+    fixture.fetch.mockImplementation(async (url, init) => {
+      if (String(url) === gitRelease.assetUrl) return new Response(null, { status: 404 })
+      return originalFetch(url, init)
+    })
+
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.2.0',
+        installState: 'installed-enabled'
+      })
+      expect(dbh.db.select().from(pluginTable).all()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: true }),
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false })
+        ])
+      )
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
   async function approvedUpdate(enabled = true) {
     const fixture = await officialInstall()
     const { id } = fixture
@@ -1155,15 +1615,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         } })
       `
     })
-    const { client, id, approve, releases } = fixture
-    const entries = releases.map(({ pluginId, version, integrity }) => ({
-      pluginId,
-      version,
-      integrity,
-      worker: false,
-      live: true
-    }))
-    await approve(1, entries)
+    const { client, id } = fixture
     manager.configureOfficialPlugins(client(), prepare)
     await manager.refreshOfficialCatalog()
     const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
@@ -1176,7 +1628,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       manager.confirmOfficialInstall(item.previewId, 'first', item.capabilityDigest, false)
     const retry = () =>
       pluginHandlers['plugin.official.retry_update']({ pluginId: id, version: '1.1.0', base }, { senderId: 'second' })
-    return { ...fixture, entries, preview, confirm, retry }
+    return { ...fixture, preview, confirm, retry }
   }
 
   const serverImports = `import { Server, McpServer, inputRequired } from '@modelcontextprotocol/server'`
@@ -2199,7 +2651,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
-    const status = () => sharedCache.get(`mcp.status.${server.id}`)
+    const status = () => application.get('CacheService').getShared(`mcp.status.${server.id}`)
     expect(status()).toMatchObject({ state: 'ready' })
     const tools = () => catalog.listTools(server.id, { audience: 'model', includeDisabled: false }).map((t) => t.name)
     mcpServerService.update(server.id, { toolSettings: { unchanged: { enabled: false } } })
@@ -2311,25 +2763,6 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.setEnabled(id, false)
   })
 
-  it.each([0, 1])(
-    'requires signed live approval of both archives even after disable and re-enable (missing %i)',
-    async (index) => {
-      const { id, approve, entries, preview, confirm } = await liveUpdate()
-      const update = await preview()
-      await approve(
-        1,
-        entries.filter((_, i) => i !== index)
-      )
-      await manager.refreshOfficialCatalog()
-      expect(await confirm(update)).toMatchObject({ version: '1.0.0' })
-      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('restart')
-      await manager.setEnabled(id, false)
-      expect(await manager.setEnabled(id, true)).toMatchObject({ version: '1.0.0' })
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await manager.setEnabled(id, false)
-    }
-  )
-
   it('admits an approved disabled update on its first explicit enable in the same process', async () => {
     const { id, update } = await approvedUpdate(false)
     expect(await manager.setEnabled(id, true)).toMatchObject({ version: update.version, runtimeState: 'active' })
@@ -2349,10 +2782,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(prepare).toHaveBeenCalledOnce()
   })
 
-  it('uses the updated server RPC only after a clean restart without approval for live replacement', async () => {
-    const { id, approve, preview, confirm, client } = await liveUpdate()
-    await approve(1, [])
-    await manager.refreshOfficialCatalog()
+  it('uses the updated server RPC only after a clean restart when the running plugin reports restart', async () => {
+    const prepareWithRestart: PrepareOfficialPlugin = async (pkg, signal, generation) => {
+      const prepared = await prepareOfficialServer(pkg, signal, generation)
+      return { ...prepared, switchState: () => 'restart' as const }
+    }
+    const { id, preview, confirm, client } = await liveUpdate(prepareWithRestart)
     const before = await preview()
     expect(before.update?.timing).toBe('restart')
     await confirm(before)
@@ -2495,9 +2930,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it('resumes only the enabled base on an expired checkpoint and postpones the approved trial', async () => {
-    const { id, restart, fetch, publish, preview, update } = await approvedUpdate()
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+  it('promotes an approved update on restart offline without a catalog expiry cliff', async () => {
+    const { id, restart, fetch, update } = await approvedUpdate()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 40 * 86400_000)
     fetch.mockRejectedValueOnce(new Error('offline'))
     const versions: string[] = []
     const prepare: PrepareOfficialPlugin = async (pkg) => {
@@ -2506,25 +2941,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
     await restart(prepare)
     try {
-      expect(versions).toEqual(['1.0.0'])
-      await expect(manager.refreshOfficialCatalog()).rejects.toThrow('Expired catalog')
+      expect(versions).toEqual(['1.1.0'])
       expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
-      expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await expect(
-        manager.previewOfficialInstall(id, '1.2.0', 'first', {
-          base: { version: preview.version, digest: preview.digest }
-        })
-      ).rejects.toThrow('already pending')
-      await publish(2)
-      await manager.refreshOfficialCatalog()
-      await manager.setEnabled(id, false)
-      await manager.setEnabled(id, true)
-      expect(versions).toEqual(['1.0.0', '1.0.0'])
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await restart(prepare)
-      expect(versions).toEqual(['1.0.0', '1.0.0', '1.1.0'])
       expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
     } finally {
       await manager._doStop()
     }
@@ -2572,29 +2992,30 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(early).toBeUndefined()
   })
 
-  it('requires fresh admission to enable a disabled installation on an expired checkpoint', async () => {
-    const { id, restart, fetch } = await approvedUpdate(false)
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+  it('allows enabling a disabled installation offline from a verified checkpoint without expiry', async () => {
+    const { id, restart, fetch, update } = await approvedUpdate(false)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 40 * 86400_000)
     fetch.mockRejectedValueOnce(new Error('offline'))
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
     await restart(prepare)
     try {
-      await expect(manager.setEnabled(id, true)).rejects.toThrow('offline')
-      await expect(manager.setEnabled(id, true)).rejects.toThrow('Expired catalog')
-      expect(prepare).not.toHaveBeenCalled()
-      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).resolves.toMatchObject({
+        version: update.version,
+        runtimeState: 'active'
+      })
+      expect(prepare).toHaveBeenCalledOnce()
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
     } finally {
       await manager._doStop()
     }
   })
 
   it.each(['revoked', 'below floor', 'tampered archive', 'tampered signature'])(
-    'blocks unsafe recovery on an expired checkpoint (%s)',
+    'blocks unsafe recovery offline (%s)',
     async (reason) => {
-      const { id, root, restart, fetch, publish, preview, releases } = await approvedUpdate()
+      const { id, root, restart, fetch, publish, update, releases } = await approvedUpdate()
       if (reason === 'tampered archive') {
-        fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'changed')
+        fs.appendFileSync(path.join(root, `${update.digest}.tgz`), 'changed')
       } else if (reason === 'tampered signature') {
         const file = application.getPath('feature.plugins.packages', '.official-catalog.json')
         const checkpoint = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -2605,19 +3026,17 @@ describe('PluginManagerService (SQLite integration)', () => {
         await publish(
           2,
           reason === 'revoked'
-            ? { revocations: [{ pluginId: id, integrity: releases[0].integrity }] }
-            : { minimumSafeVersions: { [id]: '1.1.0' } }
+            ? { revocations: [{ pluginId: id, integrity: releases[1].integrity }] }
+            : { minimumSafeVersions: { [id]: '1.2.0' } }
         )
         await manager.refreshOfficialCatalog()
       }
-      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
       fetch.mockRejectedValueOnce(new Error('offline'))
       const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
       await restart(prepare)
       try {
         expect(prepare).not.toHaveBeenCalled()
         expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
-        expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
       } finally {
         await manager._doStop()
       }
@@ -4379,7 +4798,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId1 = installed1.mcpServers[0]?.installedServerId
     expect(serverId1).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
     })
 
     const zipV2 = new JSZip()
@@ -4401,7 +4820,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId2 = installed2.mcpServers[0]?.installedServerId
     expect(serverId2).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
     })
   })
 

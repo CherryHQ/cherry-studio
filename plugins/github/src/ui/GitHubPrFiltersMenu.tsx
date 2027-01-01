@@ -224,7 +224,7 @@ export function GitHubPrFiltersMenu({
               {clientFilters.author ?? t('inbox.filter.menu.author_any')}
             </span>
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-60 max-h-72 overflow-y-auto p-1">
+          <DropdownMenuSubContent className="w-60 max-h-72 overflow-y-auto">
             <div className="p-1">
               <Input
                 value={authorQuery}
@@ -272,7 +272,7 @@ export function GitHubPrFiltersMenu({
                 : t('inbox.filter.menu.labels_selected', { count: clientFilters.labels.length })}
             </span>
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-60 max-h-72 overflow-y-auto p-1">
+          <DropdownMenuSubContent className="w-60 max-h-72 overflow-y-auto">
             <div className="p-1">
               <Input
                 value={labelQuery}

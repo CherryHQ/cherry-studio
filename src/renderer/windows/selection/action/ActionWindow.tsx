@@ -226,7 +226,7 @@ const SelectionActionContent: FC<{ action: SelectionActionSession }> = ({ action
         <div
           ref={contentElementRef}
           data-stream-result=""
-          className="flex min-w-0 max-w-[1280px] flex-1 flex-col overflow-auto p-4 text-sm select-text">
+          className="flex max-w-[1280px] min-w-0 flex-1 flex-col overflow-auto p-4 text-sm select-text">
           {isTranslate && <ActionTranslate key={sessionId} action={action} sourceEntityId={sourceEntityId} />}
           {!isTranslate && <ActionGeneral key={sessionId} action={action} sourceEntityId={sourceEntityId} />}
         </div>

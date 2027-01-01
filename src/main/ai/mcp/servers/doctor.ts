@@ -3,8 +3,15 @@ import { type CallToolResult, fromJsonSchema, type JsonSchemaType, type McpServe
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { DOCTOR_TOOLS, ToolError } from '@main/ai/agents/doctor/doctorTools'
+import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
+import { isOperationIncident } from '@shared/utils/doctor'
 
 const logger = loggerService.withContext('DoctorServer')
+
+/** Conversation tools exist only for a failed message. Report-only and operation analyses omit them. */
+function hasConversationIncident(incident: DoctorAgentIncident | undefined): boolean {
+  return incident !== undefined && !isOperationIncident(incident)
+}
 
 function formatToolError(error: unknown): string {
   if (error instanceof ToolError && error.code !== undefined) return `MCP error ${error.code}: ${error.message}`
@@ -13,7 +20,11 @@ function formatToolError(error: unknown): string {
 
 /** Register the doctor probe/fix tools; only mounted on `app` for the Doctor built-in Agent. */
 export function registerDoctorTools(server: McpServer, sessionId: string): void {
-  for (const tool of DOCTOR_TOOLS) {
+  const incident = application.get('DoctorAgentService').incidentForSession(sessionId)
+  const tools = hasConversationIncident(incident)
+    ? DOCTOR_TOOLS
+    : DOCTOR_TOOLS.filter((tool) => tool.name !== 'session')
+  for (const tool of tools) {
     server.registerTool(
       tool.name,
       {

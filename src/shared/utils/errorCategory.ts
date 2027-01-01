@@ -160,8 +160,23 @@ export function isInvalidInlineImageMessage(message: string, status?: number): b
   return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
 }
 
+const TOOL_SCHEMA_REJECTION_PATTERNS = [
+  /\binvalid schema for function\b/i,
+  /\bunsupported tool schema keyword\b/i,
+  /\btools\[\d+\]\.function\.parameters\S*\s+contains unsupported field propertynames\b/i,
+  /\bschema must have type ['"]object['"] and not have\b/i
+] as const
+
+export function isToolSchemaRejectionMessage(message: string): boolean {
+  return TOOL_SCHEMA_REJECTION_PATTERNS.some((pattern) => pattern.test(message))
+}
+
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
+
+  if (isToolSchemaRejectionMessage(msg)) {
+    return false
+  }
 
   // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
   // request-validation failures, not connection failures (#26754).
@@ -580,10 +595,10 @@ function isDashScopeModerationEvidence(
   evidence: ContentClassificationEvidence,
   suppressUnparsedStandaloneCode: boolean
 ): boolean {
-  if (/\binput text data may contain inappropriate content\b/.test(evidence.prose)) {
+  if (/\binput (?:text )?data may contain inappropriate content\b/.test(evidence.prose)) {
     return true
   }
-  if (evidence.structuredCodes.includes('data_inspection_failed')) {
+  if (evidence.structuredCodes.some((code) => code === 'data_inspection_failed' || code === 'datainspectionfailed')) {
     return true
   }
   // Only structured validation codes suppress standalone embedded data_inspection_failed text.
@@ -743,6 +758,12 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     /\bupstream (?:model )?provider is temporarily unavailable\b/.test(msg)
   ) {
     return 'server'
+  }
+
+  // OpenAI Responses API returns HTTP 404 when a replayed item_reference id is missing or unstored.
+  // Treat it as a request rejection rather than falsely reporting the model as unavailable (#30037).
+  if ((status === undefined || status === 404) && /\bitem with id ['"][^'"]+['"] not found\b/.test(msg)) {
+    return 'bad_request'
   }
 
   // Model or local provider not found (404 / local DataApiError without HTTP status)

@@ -121,6 +121,8 @@ const cacheService = application.get('CacheService')
 
 Main does not expose casual methods. Main has its own persist storage — an independent JSON file (`{userData}/cache.json`) accessed via `getPersist` / `setPersist` / `hasPersist`, separate from the renderer's `localStorage` persist and never shared with it. Renderer-origin persist sync still goes through Main as an IPC relay only.
 
+For private entries tied to one lifetime, call `cacheService.createMemoryScope(signal, capacity)`. The [plugin host](../../../../src/main/services/plugins/pluginCache.ts) uses a separate scope for each activation. The scope shares the service’s expiration sweep and never broadcasts. Entries expire at the deadline, including a zero TTL. Aborting the signal clears and detaches the scope. Existing `cacheService.set` keys keep their original TTL rules.
+
 ### Internal and Shared Access
 
 ```typescript

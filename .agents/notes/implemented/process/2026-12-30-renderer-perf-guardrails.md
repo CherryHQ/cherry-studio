@@ -15,7 +15,7 @@ Production renderer CPU, INP, and heap investigations (PR #31029 and PR #31043) 
 
 ## Decision
 
-Install three error-level Oxlint rules in `scripts/lint/renderer-perf.mjs` scoped to `src/renderer/**/*.{ts,tsx}`, `packages/ui/src/**/*.{ts,tsx}`, and `packages/file-preview/src/**/*.{ts,tsx}` (excluding tests and stories), paired with a PostCSS contract test (`src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts`) wired into CI validation:
+Install six error-level Oxlint rules in `scripts/lint/renderer-perf.mjs` scoped to `src/renderer/**/*.{ts,tsx}`, `packages/ui/src/**/*.{ts,tsx}`, and `packages/file-preview/src/**/*.{ts,tsx}` (excluding tests and stories), paired with a PostCSS contract test (`src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts`) wired into CI validation:
 
 - **`renderer-perf/no-broad-transition-or-layer-promotion`**:
   - Rejects `transition-all` everywhere (including conditional branches and static array-join expressions such as `[...].filter(Boolean).join(' ')`).
@@ -25,9 +25,15 @@ Install three error-level Oxlint rules in `scripts/lint/renderer-perf.mjs` scope
   - Rejects synchronous DOM layout/style reads inside `useLayoutEffect`, following synchronously invoked same-file local, enclosing `useCallback`, and module helpers while allowing measurements deferred into `requestAnimationFrame`, `ResizeObserver`, event handlers, or `useEffect`.
 - **`renderer-perf/no-chained-callback-cluster`**:
   - Rejects single components or hooks defining `>= 8` `useCallback` declarations with `>= 4` distinct directed callback-to-callback references. These thresholds catch high-retention orchestrators (e.g. providers and form drawers) while keeping small cohesive hooks clean.
+- **`renderer-perf/no-constructed-context-value`**:
+  - Rejects unmemoized objects, arrays, functions, or `new` instances constructed during render and passed to React 19 `<*Context value={...}>` or React 18 `<*.Provider value={...}>` providers (including local render-scope variables bound to constructed literals). Built-in `react/jsx-no-constructed-context-values` only inspects `<*.Provider>` and misses React 19 `<*Context>` providers.
+- **`renderer-perf/no-render-phase-ref-mutation`**:
+  - Rejects unconditional `ref.current` / `ref.current.*` mutations during render (including inside `useMemo`) and synchronous render-phase calls to `depsRef`-backed controller instances, enforcing React 19 Concurrent Mode / `<Activity>` render purity and preventing stale-commit reads before `useLayoutEffect` runs. Guarded one-time lazy initialization (`if (!ref.current)` / `??=`) and effect/handler mutations remain allowed.
+- **`renderer-perf/prefer-class-for-stateful-controller`**:
+  - Rejects module-scope stateful controller factories closing over `>= 3` mutable `let` bindings across `>= 8` nested/returned closures (with `>= 2` returned methods), guiding multi-instance stateful controllers toward shared-prototype `class` declarations with named heap snapshots.
 - **Ratchet baseline and retirement policy (`scripts/lint/renderer-perf-baseline.mjs`)**:
   - Pre-existing legacy occurrences are recorded in `renderer-perf-baseline.mjs` so CI turns green immediately with zero new regressions.
-  - For `no-chained-callback-cluster`, each baselined component records `{ callbacks, refs }` ceilings so existing clusters cannot grow silently.
+  - For `no-chained-callback-cluster` and `prefer-class-for-stateful-controller`, each baselined entry records ceilings (`{ callbacks, refs }` / `{ lets, closures }`) so existing clusters or factories cannot grow silently.
   - Maintainers must never add new baseline entries or raise ceilings; entries are deleted or lowered as owning modules migrate.
 - **CI integration for CSS compositor contract (`scripts/validation/plan.mjs`)**:
   - Because `cssCompositorContract.test.ts` discovers stylesheets via `globSync`/`readFileSync` rather than static ES imports, `vitest run --changed` cannot infer a module-graph edge from CSS-only PRs.
@@ -36,12 +42,13 @@ Install three error-level Oxlint rules in `scripts/lint/renderer-perf.mjs` scope
 ## Alternatives considered
 
 - **Advisory warnings instead of errors**: rejected because Cherry Studio's CI runs `oxlint --deny-warnings`; keeping a ratchet baseline with error severity enforces zero new regressions without blocking unrelated work.
+- **Enabling built-in `react/jsx-no-constructed-context-values` and `react/refs` directly**: rejected because `react/jsx-no-constructed-context-values` misses React 19 `<*Context value={...}>` providers (0 hits vs 15 real hits in production code), and `react/refs` has over 800 legacy hits with no per-file ratchet baseline mechanism.
 - **Banning conditional active-motion `will-change` as well**: rejected because drag/resize surfaces legitimately promote layers only while actively moving (e.g. `Artboard.tsx`) and forcing baseline exemptions contradicts the diagnostic's own remediation guidance.
 - **Static CSS import graph for Vitest `--changed` instead of a planner task**: rejected because importing every global stylesheet in a test file loads side-effect CSS plugins and couples test discovery to bundler resolution; an explicit `repository` task in `plan.mjs` mirrors the existing `theme` check cleanly.
 
 ## Verification
 
-- AC1 — `pnpm test:scripts scripts/lint/__tests__/renderer-perf.test.ts` verifies all three Oxlint rules (array-joined class names, conditional active-motion allowance, enclosing `useCallback` synchronous layout reads, fan-out callback reference counting, and baselined cluster ceiling growth rejection). (verification: unit)
+- AC1 — `pnpm test:scripts scripts/lint/__tests__/renderer-perf.test.ts` verifies all six Oxlint rules (array-joined class names, conditional active-motion allowance, enclosing `useCallback` synchronous layout reads, fan-out callback reference counting, baselined cluster ceiling growth rejection, React 19 `<*Context>` and `<*.Provider>` unmemoized context values, render-phase ref mutations and `depsRef`-backed controller calls, and stateful closure-factory class preference). (verification: unit)
 - AC2 — `pnpm test:scripts scripts/__tests__/validationPlan.test.ts` and `pnpm test:renderer src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts` verify that CSS-only changes under `src/renderer/**` and `packages/ui/src/**` select the `css-compositor` repository check and pass compositor-only infinite keyframe and reduced-motion assertions. (verification: unit)
 - AC3 — `pnpm lint` passes with zero errors and zero warnings across the repository against `scripts/lint/renderer-perf-baseline.mjs`. (verification: cli)
 

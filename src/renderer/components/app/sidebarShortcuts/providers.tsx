@@ -1,6 +1,5 @@
 import { Plus } from 'lucide-react'
 
-import { appLaunchpadPageSlot, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -23,6 +22,7 @@ import {
 } from '@renderer/utils/conversationEntry'
 import { isExtensionsPath } from '@renderer/utils/extensionsRoute'
 import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
+import { appLaunchpadPageSlot, getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   getSidebarApp,
   getSidebarMenuPath,
@@ -31,7 +31,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
 } from '@renderer/utils/sidebar'
-import { getLocalAgentCliToolId, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { getLocalAgentCliToolId, isBaseLocalAgent, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 
@@ -230,10 +230,11 @@ const agentProvider: SidebarShortcutProvider = {
       (agent) => agent.id,
       (agent) => ({
         label: agent.name,
-        renderIcon: agent.localRuntime
-          ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
-          : ({ slotSize }) =>
-              renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
+        renderIcon:
+          isBaseLocalAgent(agent) && agent.localRuntime
+            ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
+            : ({ slotSize }) =>
+                renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
       })
     )
   },
@@ -461,7 +462,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       customTargets,
       500,
       (ids) => dataApiService.get('/agents', { query: { ids, limit: ids.length } }),
-      (agent) => (agent.type === 'local' ? agent.id : ''),
+      (agent) => (isBaseLocalAgent(agent) ? agent.id : ''),
       (agent) => ({
         label: agent.name,
         renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId })

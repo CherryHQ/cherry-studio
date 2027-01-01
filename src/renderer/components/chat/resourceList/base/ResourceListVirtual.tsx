@@ -165,7 +165,7 @@ function VirtualItemRow({
         ITEM_ROW_BASE_CLASS,
         fixedHeight ? RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className : 'min-h-10',
         !groupHeaderIconVisible &&
-          '[&_[role=option]]:!px-2.5 [&_[data-resource-list-item-actions=true]]:!-mr-1 [&_[data-resource-list-leading-slot=true]]:hidden'
+          '[&_[data-resource-list-item-actions=true]]:!-mr-1 [&_[data-resource-list-leading-slot=true]]:hidden [&_[role=option]]:!px-2.5'
       )}>
       {children}
     </div>
