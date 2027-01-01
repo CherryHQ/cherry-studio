@@ -6512,6 +6512,7 @@
   "settings.mcp.builtinServersDescriptions.hypepaper": "Araştırma makalelerini, kıyaslama sonuçlarını ve kodlarını bulun. HypePaper hesabı gerekir (oturum açmak ücretsizdir). Araç çağrıları kredi harcar.",
   "settings.mcp.builtinServersDescriptions.kling": "Görsel ve video oluşturmak için küresel Kling AI hesabınızla oturum açın. Her oluşturma işlemi kredi harcar.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Görsel ve video oluşturmak için Çin ana karasına ait Kling AI hesabınızla oturum açın. Her oluşturma işlemi kredi harcar.",
+  "settings.mcp.builtinServersDescriptions.lemongraph": "Günlük planınızı, görev özetlerini ve ajan gelen kutusunu okumak, görevleri yönetmek ve bekleyen önerileri onaylamak için Lemongraph'a OAuth ile bağlanın.",
   "settings.mcp.builtinServersDescriptions.markdownregistry": "Ajan becerilerini bulun, her birini kimin yayımladığını ve nelerin değiştiğini görün. Ücretsizdir, hesap gerekmez.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCP hizmetini otomatik olarak yükle (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Yerel bir bilgi grafiğine dayalı kalıcı bellek uygulaması. Bu, modelin kullanıcıyla ilgili bilgileri farklı konuşmalar arasında hatırlamasını sağlar. MEMORY_FILE_PATH ortam değişkeninin yapılandırılması gerekir.",

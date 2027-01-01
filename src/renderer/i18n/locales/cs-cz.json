@@ -6517,6 +6517,7 @@
   "settings.mcp.builtinServersDescriptions.hypepaper": "Vyhledávejte vědecké články, jejich výsledky v benchmarcích a kód. Vyžaduje účet HypePaper (přihlášení je zdarma). Volání nástrojů spotřebovávají kredity.",
   "settings.mcp.builtinServersDescriptions.kling": "Přihlaste se k účtu Kling AI pro globální trh a vytvářejte obrázky a videa. Generování spotřebovává kredity.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Přihlaste se k účtu Kling AI pro pevninskou Čínu a vytvářejte obrázky a videa. Generování spotřebovává kredity.",
+  "settings.mcp.builtinServersDescriptions.lemongraph": "Připojte Lemongraph přes OAuth pro čtení denního plánu, detailů úkolů a schránky agentů, správu úkolů a schvalování čekajících návrhů.",
   "settings.mcp.builtinServersDescriptions.markdownregistry": "Najděte dovednosti pro agenty a zjistěte, kdo každou zveřejnil a co se změnilo, zdarma a bez účtu.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Automatická instalace služby MCP (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Základní implementace trvalé paměti založená na lokálním znalostním grafu. Umožňuje modelu pamatovat si informace o uživateli napříč různými konverzacemi. Vyžaduje nastavení proměnné prostředí MEMORY_FILE_PATH.",
