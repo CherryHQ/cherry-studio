@@ -104,8 +104,8 @@ type KnowledgeTreeResultOrError = KbTreeOutput | KnowledgeLookupError
 export type KnowledgeManageResultOrError = KbManageOutput | KnowledgeLookupError
 
 /**
- * Every targeted base failed (revoked embedding key, corrupt vector DB, deleted base): a real
- * infrastructure error, NOT "no matches". Steer the model to tell the user rather than retry.
+ * At least one targeted base failed and no matches were returned. Steer the model to report
+ * the incomplete lookup to the user.
  */
 export const KNOWLEDGE_LOOKUP_ERROR_NOTE =
   'Knowledge base search failed (the embedding provider or vector store errored); tell the user instead of retrying.'
@@ -175,14 +175,12 @@ export async function searchKnowledge(
     })
   )
 
-  // Every targeted base errored → surface the failure so the model doesn't claim the KB has nothing
-  // on the topic (and waste retries). A partial failure still returns whatever bases succeeded.
-  if (perBase.every((r) => !r.ok)) {
-    const firstError = perBase.find((r): r is { ok: false; error: string } => !r.ok)
-    return { error: firstError?.error ?? 'All targeted knowledge bases failed to search.' }
+  const merged = perBase.flatMap((r) => (r.ok ? r.results : []))
+  if (merged.length === 0) {
+    const failure = perBase.find((r) => !r.ok)
+    return failure ? { error: failure.error } : []
   }
 
-  const merged = perBase.flatMap((r) => (r.ok ? r.results : []))
   const dedupedByContent = new Map<string, { result: KnowledgeSearchResult; baseId: string }>()
   for (const hit of merged) {
     const existing = dedupedByContent.get(hit.result.pageContent)

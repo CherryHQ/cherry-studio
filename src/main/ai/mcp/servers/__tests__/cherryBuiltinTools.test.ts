@@ -568,8 +568,13 @@ describe('cherry-tools builtin tools', () => {
     expect(JSON.parse(textOf(result)).map((r: { score: number }) => r.score)).toEqual([1, 0])
   })
 
-  it('returns the error note (not "no matches") when every targeted kb base fails', async () => {
-    kbSearch.mockRejectedValue(new Error('embedding key revoked'))
+  it.each(['fails too', 'has no matches'])('reports the search failure when the other base %s', async (otherBase) => {
+    kbSearch.mockRejectedValueOnce(new Error('embedding key revoked'))
+    if (otherBase === 'fails too') {
+      kbSearch.mockRejectedValueOnce(new Error('vector store down'))
+    } else {
+      kbSearch.mockResolvedValueOnce([])
+    }
 
     const result = await callCherryTool('kb_search', { query: 'topic', baseIds: ['b1', 'b2'] })
 
