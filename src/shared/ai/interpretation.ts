@@ -76,7 +76,8 @@ export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
-  readonly reason: 'connection-lost' | 'direction-change'
+  /** `audio-lost` means that the microphone was not heard, whatever the engine did. */
+  readonly reason: 'connection-lost' | 'direction-change' | 'audio-lost'
 }
 
 /** Session time, without pauses. While `running`, it advances from the moment it was received. */
@@ -94,7 +95,7 @@ interface InterpretationSessionIdentity {
 }
 
 /** What paused the session. It stays until the session is resumed, whatever happens in between. */
-export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep'
+export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep' | 'microphone-unavailable'
 
 export type InterpretationSessionState =
   | { readonly phase: 'idle' }
@@ -116,6 +117,38 @@ export type InterpretationSessionEvent = { readonly sequence: number; readonly s
   | { readonly type: 'listening'; readonly listening: InterpretationListeningState }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
 )
+
+/** Of the whole application. `unknown` where the system does not tell. */
+export type MicrophonePermission = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
+
+export interface InterpretationMicrophoneState {
+  readonly permission: MicrophonePermission
+  /** `opening` lasts until the device delivers, also while a lost one is opened again. */
+  readonly capture: 'off' | 'opening' | 'on'
+  /** Name of the device in use, once it is on. Empty if the system gives none. */
+  readonly device?: string
+}
+
+/** What the caption window has to capture. A new ID replaces the capture before it. */
+export interface InterpretationCaptureRequest {
+  readonly captureId: string
+  /** Null for the system default. */
+  readonly deviceId: string | null
+}
+
+/**
+ * What became of a capture. Every event but `opened` ends it: `default-changed` when the system default is another
+ * device now, `unavailable` when the device is missing or stopped delivering, `denied` when permission is missing, and
+ * `closed` when the main process had asked for the end.
+ */
+export type InterpretationCaptureEvent =
+  /** `device` is its name and `deviceId` the physical device, if the system tells. */
+  | { readonly type: 'opened'; readonly device: string; readonly deviceId?: string }
+  | { readonly type: 'default-changed' | 'denied' }
+  /** `quietSince`: `Date.now()` when the open device last delivered. What arrived after it was not its sound. */
+  | { readonly type: 'unavailable'; readonly quietSince?: number }
+  /** `frames`: all that were captured in whole chunks, delivered or not. */
+  | { readonly type: 'closed'; readonly frames: number }
 
 /** Where the main process put the caption window. Sizes are in the window's CSS pixels. */
 export interface CaptionWindowPlacement {

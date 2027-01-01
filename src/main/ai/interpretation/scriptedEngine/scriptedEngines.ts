@@ -178,6 +178,7 @@ function scriptedEngine(
 ): InterpretationEngine {
   return {
     id,
+    usesMicrophone: false,
     getInfo: async () => ({
       ...location,
       name,

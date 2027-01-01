@@ -28,11 +28,13 @@ const QUIET_KEYS = {
 const PAUSED_KEYS = {
   user: 'interpretation.caption.notice.paused',
   'screen-locked': 'interpretation.caption.notice.paused_screen_locked',
-  'system-sleep': 'interpretation.caption.notice.paused_system_sleep'
+  'system-sleep': 'interpretation.caption.notice.paused_system_sleep',
+  'microphone-unavailable': 'interpretation.caption.notice.paused_microphone_unavailable'
 } as const
 const GAP_KEYS = {
   'connection-lost': 'interpretation.caption.notice.gap_connection_lost',
-  'direction-change': 'interpretation.caption.notice.gap_direction_change'
+  'direction-change': 'interpretation.caption.notice.gap_direction_change',
+  'audio-lost': 'interpretation.caption.notice.gap_audio_lost'
 } as const
 
 /** What the session is doing, in words. A refused command comes first: someone is waiting for its result. */

@@ -16,6 +16,7 @@ import {
   toDisposable
 } from '@main/core/lifecycle'
 import type {
+  InterpretationClock,
   InterpretationDirection,
   InterpretationEngineIdentity,
   InterpretationEngineInfo,
@@ -103,6 +104,7 @@ export class InterpretationSessionService extends BaseService {
   private readonly engines = new Map<string, InterpretationEngine>()
   private accepting = false
   private admitting = false
+  private prepareAudio?: (sessionId: string, signal: AbortSignal) => Promise<void>
   /** Why to pause as soon as the engine is ready. No audio is taken while it is set. */
   private pauseWhenReady?: InterpretationPauseReason
   /** Only while a session is active; the state and transcript outlive it. */
@@ -141,6 +143,18 @@ export class InterpretationSessionService extends BaseService {
     if (this.engines.has(engine.id)) throw new Error(`Interpretation engine already registered: ${engine.id}`)
     this.engines.set(engine.id, engine)
     return toDisposable(() => this.engines.delete(engine.id))
+  }
+
+  /**
+   * Lets the microphone layer check or request access before the engine starts.
+   * Not called for an engine that does not use the microphone.
+   */
+  registerAudioSource(prepare: (sessionId: string, signal: AbortSignal) => Promise<void>): Disposable {
+    if (this.prepareAudio) throw new Error('Interpretation audio source already registered')
+    this.prepareAudio = prepare
+    return toDisposable(() => {
+      if (this.prepareAudio === prepare) this.prepareAudio = undefined
+    })
   }
 
   async listEngines(): Promise<InterpretationEngineInfo[]> {
@@ -283,6 +297,27 @@ export class InterpretationSessionService extends BaseService {
     this.publish(sessionId, { type: 'listening', listening })
   }
 
+  /**
+   * Records a span of session time where audio could not be delivered. Also accepts the session that ended last:
+   * its transcript is still shown, and only its end tells how long the span was.
+   */
+  reportGap(sessionId: string, gap: InterpretationGap): boolean {
+    if (!this.isLatest(sessionId) || gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
+    this.addGap({ id: sessionId }, gap)
+    return true
+  }
+
+  /** Of the current session or the one that ended last. Runs exactly while it takes audio, also while switching. */
+  getClock(sessionId: string): InterpretationClock | undefined {
+    return this.isLatest(sessionId) ? this.clock.read() : undefined
+  }
+
+  failSession(sessionId: string, reason: InterpretationErrorReason): boolean {
+    if (this.session?.id !== sessionId) return false
+    this.fail(this.session, new InterpretationRuntimeError(reason))
+    return true
+  }
+
   /** Rejects with the reason why the engine cannot interpret these directions now. */
   private async admit(
     engine: InterpretationEngine,
@@ -302,6 +337,10 @@ export class InterpretationSessionService extends BaseService {
 
   private async launch(session: Session): Promise<void> {
     try {
+      if (session.engine.usesMicrophone !== false) {
+        await this.prepareAudio?.(session.id, session.run.controller.signal)
+      }
+      if (this.session !== session || session.run.controller.signal.aborted) return
       await this.startRun(session)
       if (this.session === session) this.listen(session)
     } catch (error) {
@@ -396,7 +435,7 @@ export class InterpretationSessionService extends BaseService {
     }
   }
 
-  private addGap(session: Session, gap: InterpretationGap): void {
+  private addGap(session: Pick<Session, 'id'>, gap: InterpretationGap): void {
     this.transcript.gaps.push(gap)
     this.publish(session.id, { type: 'gap', gap })
   }
@@ -505,6 +544,10 @@ export class InterpretationSessionService extends BaseService {
     } catch {
       throw new InterpretationRuntimeError('busy')
     }
+  }
+
+  private isLatest(sessionId: string): boolean {
+    return this.sessionState.phase !== 'idle' && this.sessionState.sessionId === sessionId
   }
 
   private requireSession(sessionId: string): Session {

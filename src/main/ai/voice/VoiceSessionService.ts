@@ -130,6 +130,7 @@ export class VoiceSessionService extends BaseService {
   private active?: ActiveOperation
   private lease?: Session
   private audioReserved = false
+  private reservedMicrophone?: { readonly token: symbol; readonly webContents: WebContents }
   private sleepHold?: Disposable
   private powerEpoch = 0
   private revision = 0
@@ -153,6 +154,7 @@ export class VoiceSessionService extends BaseService {
 
   protected override async onStop(): Promise<void> {
     this.accepting = false
+    this.reservedMicrophone = undefined
     for (const controller of this.inspections.values()) controller.abort(new VoiceRuntimeError('aborted'))
     const cleanup = [...this.sessions.values()].map((session) => this.closeSession(session, true))
     const [results] = await Promise.all([Promise.allSettled(cleanup), Promise.allSettled(this.inspections.keys())])
@@ -978,6 +980,7 @@ export class VoiceSessionService extends BaseService {
     this.audioReserved = true
     const reservation = toDisposable(() => {
       this.audioReserved = false
+      this.reservedMicrophone = undefined
     })
     try {
       for (const session of sessions) {
@@ -989,6 +992,17 @@ export class VoiceSessionService extends BaseService {
       reservation.dispose()
       throw error
     }
+  }
+
+  /** Allows one window to open the microphone while audio is reserved by another service. */
+  grantReservedMicrophone(webContents: WebContents): Disposable {
+    this.requireAdmission()
+    if (!this.audioReserved) throw new VoiceRuntimeError('invalid_request')
+    const token = Symbol('reserved-microphone')
+    this.reservedMicrophone = { token, webContents }
+    return toDisposable(() => {
+      if (this.reservedMicrophone?.token === token) this.reservedMicrophone = undefined
+    })
   }
 
   private acquireLease(session: Session): void {
@@ -1438,6 +1452,7 @@ export class VoiceSessionService extends BaseService {
   ): boolean {
     if (mediaTypes?.length !== 1 || mediaTypes[0] !== 'audio') return false
     if (!this.canDiscoverMicrophones(webContents, permission, requestingUrl, isMainFrame)) return false
+    if (this.audioReserved && this.reservedMicrophone?.webContents === webContents) return true
     const lease = this.lease
     return Boolean(
       lease &&

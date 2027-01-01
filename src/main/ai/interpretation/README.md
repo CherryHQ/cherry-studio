@@ -95,8 +95,8 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
 
 Development builds register `scripted-local` (corrections, changes of speaker, silence, noise, no
 signal; changes direction in place), `scripted-cloud` (adds a connection gap; restarts to change direction) and
-`scripted-failure`. They ignore audio and
-repeat until stopped. A production build drops the module because it is imported behind
+`scripted-failure`. They repeat until stopped and never open the microphone, because they set
+`usesMicrophone: false`. An engine without that flag always gets the microphone. A production build drops the module because it is imported behind
 `import.meta.env.DEV`. From the DevTools console of a development window:
 
 ```js
