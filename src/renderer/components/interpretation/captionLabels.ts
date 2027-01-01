@@ -20,6 +20,7 @@ const GAP_LABELS = {
   'connection-lost': 'interpretation.caption.notice.gap_connection_lost',
   'direction-change': 'interpretation.caption.notice.gap_direction_change',
   'audio-lost': 'interpretation.caption.notice.gap_audio_lost',
+  'reading-aloud': 'interpretation.caption.notice.gap_reading_aloud',
   'not-recognized': 'interpretation.caption.notice.gap_not_recognized',
   'not-translated': 'interpretation.caption.notice.gap_not_translated'
 } as const satisfies Record<InterpretationGap['reason'], string>
@@ -31,6 +32,7 @@ const MISSING_LABELS = {
 } as const satisfies Record<InterpretationSoundSource, string>
 
 export function gapText(t: TFunction, { fromMs, toMs, reason, missing }: InterpretationGap): string {
-  const label = missing ? MISSING_LABELS[missing] : GAP_LABELS[reason]
+  // Nothing went wrong with the microphone then, so this reason has its own words for what is missing.
+  const label = missing && reason !== 'reading-aloud' ? MISSING_LABELS[missing] : GAP_LABELS[reason]
   return t(label, { seconds: Math.round((toMs - fromMs) / 1000) })
 }

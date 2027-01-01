@@ -2675,6 +2675,7 @@
   "interpretation.caption.notice.gap_audio_lost": "L’audio si è interrotto. {{seconds}} s senza sottotitoli.",
   "interpretation.caption.notice.gap_connection_lost": "La connessione si è interrotta. {{seconds}} s senza sottotitoli.",
   "interpretation.caption.notice.gap_direction_change": "La lingua è cambiata. {{seconds}} s senza sottotitoli.",
+  "interpretation.caption.notice.gap_reading_aloud": "Durante la lettura il microfono era muto. Mancano {{seconds}} s di qualcuno nella stanza.",
   "interpretation.caption.notice.gap_microphone_missing": "Il microfono si è interrotto. {{seconds}} s con i soli sottotitoli del computer.",
   "interpretation.caption.notice.gap_not_recognized": "Una parte del parlato non è stata riconosciuta. {{seconds}} s senza sottotitoli.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s di parlato non sono stati tradotti.",

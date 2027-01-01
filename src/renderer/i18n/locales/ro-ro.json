@@ -2678,6 +2678,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Sunetul s-a întrerupt. {{seconds}} s fără subtitrări.",
   "interpretation.caption.notice.gap_connection_lost": "Conexiunea s-a pierdut. {{seconds}} s fără subtitrări.",
   "interpretation.caption.notice.gap_direction_change": "Limba s-a schimbat. {{seconds}} s fără subtitrări.",
+  "interpretation.caption.notice.gap_reading_aloud": "În timpul citirii microfonul a fost oprit. Lipsesc {{seconds}} s din ce a spus cineva din încăpere.",
   "interpretation.caption.notice.gap_microphone_missing": "Microfonul s-a întrerupt. {{seconds}} s doar cu subtitrările computerului.",
   "interpretation.caption.notice.gap_not_recognized": "O parte din vorbire nu a fost recunoscută. {{seconds}} s fără subtitrări.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s de vorbire nu au fost traduse.",

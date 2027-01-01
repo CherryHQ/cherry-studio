@@ -34,7 +34,14 @@ const segment: z.ZodType<CaptionSegment> = z.looseObject({
 const gap: z.ZodType<InterpretationGap> = z.looseObject({
   fromMs: z.number(),
   toMs: z.number(),
-  reason: z.enum(['connection-lost', 'direction-change', 'audio-lost', 'not-recognized', 'not-translated']),
+  reason: z.enum([
+    'connection-lost',
+    'direction-change',
+    'audio-lost',
+    'reading-aloud',
+    'not-recognized',
+    'not-translated'
+  ]),
   missing: z.enum(['microphone', 'system']).optional()
 })
 const engine: z.ZodType<InterpretationEngineIdentity> = z

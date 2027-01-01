@@ -238,6 +238,13 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.read(id)).resolves.toMatchObject({ gaps: [GAP] })
     })
 
+    it('can be read again when a reading cut somebody off', async () => {
+      const gap = { ...GAP, reason: 'reading-aloud', missing: 'microphone' } as const
+      const id = await meet()
+      sessions.reportGap(id, gap)
+      await expect(transcripts.read(id)).resolves.toMatchObject({ gaps: [gap] })
+    })
+
     it('contains the gap that is only known a moment after the end, also when the next session follows at once', async () => {
       const id = await meet()
       broadcast.mockClear()

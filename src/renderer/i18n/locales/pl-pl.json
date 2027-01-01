@@ -2715,6 +2715,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Dźwięk został przerwany. {{seconds}} s bez napisów.",
   "interpretation.caption.notice.gap_connection_lost": "Połączenie zostało przerwane. {{seconds}} s bez napisów.",
   "interpretation.caption.notice.gap_direction_change": "Zmieniono język. {{seconds}} s bez napisów.",
+  "interpretation.caption.notice.gap_reading_aloud": "Podczas czytania mikrofon był wyciszony. Brakuje {{seconds}} s wypowiedzi kogoś w pokoju.",
   "interpretation.caption.notice.gap_microphone_missing": "Mikrofon przestał działać. {{seconds}} s tylko z napisami z komputera.",
   "interpretation.caption.notice.gap_not_recognized": "Część wypowiedzi nie została rozpoznana. {{seconds}} s bez napisów.",
   "interpretation.caption.notice.gap_not_translated": "Nie przetłumaczono {{seconds}} s wypowiedzi.",

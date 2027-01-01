@@ -171,6 +171,9 @@ counters moving so lost audio is reported as an `audio-lost` gap.
 - Translations that are read aloud come back through loudspeakers. `connectOwnVoice` replaces them with silence in
   the microphone alone, and such a chunk skips the gain, which would take the silence for the floor of the room.
   `getSources` says what a session hears, and whether its system sound is known to leave the voice out.
+- Beside system sound, a reading may begin while somebody in the room speaks. `CutOffSpeech` notices that, and the
+  session gets a gap with the reason `reading-aloud`. The microphone hears a call as well, so only what was heard while
+  the computer was quiet tells whether the room speaks.
 - `SourceMixer` adds both sources up by session frame and waits at most a second for the one behind. A session with
   one source does not use it.
 - When one of two sources is lost, the session goes on with the other. The state of the lost one is `lost` until it is

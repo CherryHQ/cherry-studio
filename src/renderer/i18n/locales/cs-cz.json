@@ -2678,6 +2678,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Zvuk se přerušil. {{seconds}} s bez titulků.",
   "interpretation.caption.notice.gap_connection_lost": "Spojení se přerušilo. {{seconds}} s bez titulků.",
   "interpretation.caption.notice.gap_direction_change": "Změnil se jazyk. {{seconds}} s bez titulků.",
+  "interpretation.caption.notice.gap_reading_aloud": "Při čtení překladu byl mikrofon ztlumený. Chybí {{seconds}} s řeči někoho v místnosti.",
   "interpretation.caption.notice.gap_microphone_missing": "Mikrofon se přerušil. {{seconds}} s jen s titulky z počítače.",
   "interpretation.caption.notice.gap_not_recognized": "Část řeči se nepodařilo rozpoznat. {{seconds}} s bez titulků.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s řeči nebylo přeloženo.",

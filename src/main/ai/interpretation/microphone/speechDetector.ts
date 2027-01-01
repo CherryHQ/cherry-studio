@@ -4,7 +4,7 @@ import type { SpeechPcmChunk } from '@shared/ai/voice'
 /** -100 dBFS. Even a quiet room is louder in an open microphone. */
 const NO_SIGNAL_LEVEL = 1e-5
 /** About -50 dBFS, above the hum of a quiet room. */
-const NOISE_LEVEL = 0.003
+export const NOISE_LEVEL = 0.003
 
 /**
  * Connection for the shared speech detector of the main process. Whoever creates it chooses its threshold.

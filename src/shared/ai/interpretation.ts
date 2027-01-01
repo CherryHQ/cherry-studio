@@ -125,8 +125,17 @@ export type InterpretationSoundSource = 'microphone' | 'system'
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
-  /** `audio-lost` means that the session was not listening to its sources, whatever the engine did. */
-  readonly reason: 'connection-lost' | 'direction-change' | 'audio-lost' | 'not-recognized' | 'not-translated'
+  /**
+   * `audio-lost` means that the session was not listening to its sources, whatever the engine did. `reading-aloud`
+   * means that a translation was read aloud while somebody in the room was speaking.
+   */
+  readonly reason:
+    | 'connection-lost'
+    | 'direction-change'
+    | 'audio-lost'
+    | 'reading-aloud'
+    | 'not-recognized'
+    | 'not-translated'
   /** Only in a session with two sources. Nothing was heard where the gaps of both overlap. */
   readonly missing?: InterpretationSoundSource
 }

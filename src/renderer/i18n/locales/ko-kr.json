@@ -2675,6 +2675,7 @@
   "interpretation.caption.notice.gap_audio_lost": "소리가 끊겼습니다. {{seconds}}초 동안 자막이 없습니다.",
   "interpretation.caption.notice.gap_connection_lost": "연결이 끊겨 {{seconds}}초 동안 자막이 없습니다.",
   "interpretation.caption.notice.gap_direction_change": "언어가 바뀌어 {{seconds}}초 동안 자막이 없습니다.",
+  "interpretation.caption.notice.gap_reading_aloud": "번역을 읽는 동안 마이크가 음소거되어 현장에서 한 말 {{seconds}}초가 빠졌습니다.",
   "interpretation.caption.notice.gap_microphone_missing": "마이크가 끊겼습니다. {{seconds}}초 동안 컴퓨터 소리의 자막만 있습니다.",
   "interpretation.caption.notice.gap_not_recognized": "인식하지 못한 말이 있어 {{seconds}}초 동안 자막이 없습니다.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}}초 분량의 말이 번역되지 않았습니다.",

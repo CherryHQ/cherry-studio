@@ -31,10 +31,11 @@ import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InputFor } from '@shared/ipc/types'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
+import { CutOffSpeech } from './CutOffSpeech'
 import type { ListeningSource, OwnVoice } from './ownVoice'
 import { SourceCapture, type SourceCaptureHost } from './SourceCapture'
 import { SourceMixer } from './SourceMixer'
-import { listeningState, type SpeechDetector } from './speechDetector'
+import { listeningState, NOISE_LEVEL, type SpeechDetector } from './speechDetector'
 import { asksForSystemSound, isSystemSoundSupported, openSystemSoundSettings } from './systemSound'
 
 const logger = loggerService.withContext('InterpretationMicrophoneService')
@@ -94,6 +95,7 @@ export class InterpretationMicrophoneService extends BaseService {
   }
   private readonly mixer = new SourceMixer()
   private readonly levels = new Map<InterpretationSoundSource, number>()
+  private readonly cutOffSpeech = new CutOffSpeech()
   private detector?: SpeechDetector
   private ownVoice?: OwnVoice
   private sessionState: InterpretationSessionState = { phase: 'idle' }
@@ -289,9 +291,17 @@ export class InterpretationMicrophoneService extends BaseService {
     if (this.sources.length === 1) {
       this.deliver(sessionId, taken.chunk)
     } else {
+      if (taken.silenced) this.cutOffSpeech.silenced(taken.chunk)
+      else if (source === 'microphone') this.reportCutOffSpeech(sessionId)
+      else if (taken.level >= NOISE_LEVEL) this.cutOffSpeech.computerPlayed(taken.chunk)
       const { chunk, late } = this.mixer.push(source, taken.chunk)
       if (late) this.reportLost(source, sessionId, late)
-      if (chunk) this.deliver(sessionId, chunk)
+      if (chunk) {
+        this.deliver(sessionId, chunk)
+        if (this.levels.has('microphone')) {
+          this.cutOffSpeech.heard(chunk, this.detector?.reading.speaking ?? false)
+        }
+      }
     }
     return capture.captureId === captureId
   }
@@ -417,6 +427,7 @@ export class InterpretationMicrophoneService extends BaseService {
       this.pendingUnavailableSessionId = undefined
       for (const capture of Object.values(this.captures)) capture.reset()
       this.mixer.reset()
+      this.cutOffSpeech.reset()
       return
     }
 
@@ -449,8 +460,9 @@ export class InterpretationMicrophoneService extends BaseService {
     this.pendingUnavailableSessionId = undefined
     for (const source of this.sources) this.captures[source].end()
     const { audioSessionId } = this
-    if (audioSessionId)
-      for (const { source, ...left } of this.mixer.end()) this.reportLost(source, audioSessionId, left)
+    if (!audioSessionId) return
+    for (const { source, ...left } of this.mixer.end()) this.reportLost(source, audioSessionId, left)
+    this.reportCutOffSpeech(audioSessionId)
   }
 
   /** Another source is heard, or still has its few seconds to come back. */
@@ -484,13 +496,19 @@ export class InterpretationMicrophoneService extends BaseService {
   private reportLost(
     source: InterpretationSoundSource,
     sessionId: string,
-    { fromFrame, toFrame }: { readonly fromFrame: number; readonly toFrame: number }
+    { fromFrame, toFrame }: { readonly fromFrame: number; readonly toFrame: number },
+    reason: InterpretationGap['reason'] = 'audio-lost'
   ): void {
     this.reportGap(source, sessionId, {
       fromMs: Math.round(fromFrame / FRAMES_PER_MS),
       toMs: Math.round(toFrame / FRAMES_PER_MS),
-      reason: 'audio-lost'
+      reason
     })
+  }
+
+  private reportCutOffSpeech(sessionId: string): void {
+    const missed = this.cutOffSpeech.take()
+    if (missed) this.reportLost('microphone', sessionId, missed, 'reading-aloud')
   }
 
   private handleCaptureChanged(source: InterpretationSoundSource): void {

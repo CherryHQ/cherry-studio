@@ -283,6 +283,15 @@ describe('CaptionWindow', () => {
       expect(status()).toBe('')
     })
 
+    it('does not blame the microphone for what a reading cut off', async () => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      const gap = { fromMs: 1_000, toMs: 4_000, reason: 'reading-aloud', missing: 'microphone' }
+      await send({ type: 'gap', gap })
+      expect(status()).toBe(
+        'The microphone was silent while a translation was read. 3 s of someone in the room are missing.'
+      )
+    })
+
     it('offers the page for system sound when that permission is missing', async () => {
       await open(snapshot('failed', { state: { reason: 'system_sound_permission' } }))
       expect(screen.getByRole('alert')).toHaveTextContent("Permission to record the computer's sound is required.")

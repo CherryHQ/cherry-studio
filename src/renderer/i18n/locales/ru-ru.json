@@ -2715,6 +2715,7 @@
   "interpretation.caption.notice.gap_audio_lost": "Звук прерывался. {{seconds}} с без субтитров.",
   "interpretation.caption.notice.gap_connection_lost": "Соединение прерывалось. {{seconds}} с без субтитров.",
   "interpretation.caption.notice.gap_direction_change": "Язык изменился. {{seconds}} с без субтитров.",
+  "interpretation.caption.notice.gap_reading_aloud": "Во время чтения микрофон был отключён. Пропущено {{seconds}} с речи в помещении.",
   "interpretation.caption.notice.gap_microphone_missing": "Микрофон отключался. {{seconds}} с только с субтитрами компьютера.",
   "interpretation.caption.notice.gap_not_recognized": "Часть речи не распознана. {{seconds}} с без субтитров.",
   "interpretation.caption.notice.gap_not_translated": "Не переведено {{seconds}} с речи.",
