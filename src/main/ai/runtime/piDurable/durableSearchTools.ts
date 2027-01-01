@@ -70,7 +70,7 @@ export function createDurableSearchTools(define: typeof defineTool, cwd: string)
     ),
     search(
       'find',
-      `Find files by glob pattern. Returns absolute paths, most recently modified first, max 100. Respects .gitignore. ${SKIPPED} Prefer this over shell commands for finding files.`,
+      `Find files by glob pattern. Returns absolute paths, most recently modified first, max 100. Respects .gitignore and skips hidden files. ${SKIPPED} Prefer this over shell commands for finding files.`,
       schemas.find,
       ({ pattern, path: value }, signal) => confinedSearch.glob(resolveTarget(value), { pattern }, signal)
     ),

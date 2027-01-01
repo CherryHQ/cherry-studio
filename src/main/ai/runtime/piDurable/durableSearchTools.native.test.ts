@@ -86,6 +86,43 @@ describe('Pi Durable workspace search tools', () => {
     expect(await run('find', { pattern: '**/*.ts' })).not.toContain('secret.ts')
   })
 
+  it.skipIf(!ripgrep)('does not traverse directory symlinks even inside the workspace', async () => {
+    fs.symlinkSync(
+      path.join(workspace, 'src'),
+      path.join(workspace, 'src-alias'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
+
+    expect(await run('find', { pattern: '**/*.ts' })).toBe(path.join(workspace, 'src', 'app.ts'))
+  })
+
+  it.skipIf(!ripgrep)('keeps hidden, ignored and nested dependency files out of filtered searches', async () => {
+    fs.writeFileSync(path.join(workspace, '.gitignore'), 'ignored.ts\n')
+    fs.writeFileSync(path.join(workspace, '.hidden.ts'), 'needle hidden\n')
+    fs.writeFileSync(path.join(workspace, 'ignored.ts'), 'needle ignored\n')
+    fs.mkdirSync(path.join(workspace, '.hidden'), { recursive: true })
+    fs.writeFileSync(path.join(workspace, '.hidden', 'visible.ts'), 'needle hidden dir\n')
+    fs.mkdirSync(path.join(workspace, 'packages', 'a', 'node_modules', 'dep'), { recursive: true })
+    fs.writeFileSync(path.join(workspace, 'packages', 'a', 'node_modules', 'dep', 'index.ts'), 'needle dep\n')
+    const app = path.join(workspace, 'src', 'app.ts')
+
+    const grepped = await run('grep', { pattern: 'needle', glob: '*.ts' })
+    expect(grepped).toContain(app)
+    for (const excluded of ['.hidden.ts', '.hidden/visible.ts', 'ignored.ts', 'node_modules']) {
+      expect(grepped).not.toContain(excluded)
+    }
+    const found = await run('find', { pattern: '*.ts' })
+    expect(found).toBe(app)
+    expect(found).not.toContain('.hidden/visible.ts')
+  })
+
+  it('surfaces malformed globs and a missing search process', async () => {
+    await expect(run('find', { pattern: '[' })).rejects.toThrow('Invalid glob pattern')
+    await expect(run('grep', { pattern: 'needle', glob: '[' })).rejects.toThrow('Invalid glob pattern')
+    binaryPath.current = path.join(root, 'missing-rg')
+    await expect(run('find', { pattern: '*.ts' })).rejects.toThrow('glob is unavailable')
+  })
+
   it.skipIf(!ripgrep)('searches a directory outside the workspace once the gate let the call through', async () => {
     expect(await run('grep', { pattern: 'needle', path: '../outside' })).toContain(path.join(outside, 'secret.ts'))
   })

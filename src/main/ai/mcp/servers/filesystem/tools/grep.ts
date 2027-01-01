@@ -8,6 +8,7 @@ import { isTextByContent } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
+import { createGlobMatcher, splitGlobPatterns } from '../globPattern'
 import type { GrepMatch } from '../types'
 import {
   logger,
@@ -82,45 +83,6 @@ function parseRipgrepMatch(line: string): GrepMatch | null {
   }
 }
 
-function splitIncludePatterns(include: string): string[] {
-  const patterns: string[] = []
-  let start = 0
-  let braceDepth = 0
-  let inCharClass = false
-  let charClassStart = -1
-
-  for (let i = 0; i < include.length; i++) {
-    const ch = include[i]
-    if (inCharClass) {
-      // A leading `]` (optionally after `!` or `^`) is a literal character, not the class closer.
-      if (
-        ch === ']' &&
-        i > charClassStart + 1 &&
-        !(i === charClassStart + 2 && (include[charClassStart + 1] === '!' || include[charClassStart + 1] === '^'))
-      ) {
-        inCharClass = false
-      }
-      continue
-    }
-    if (ch === '[') {
-      inCharClass = true
-      charClassStart = i
-    } else if (ch === '{') {
-      braceDepth++
-    } else if (ch === '}' && braceDepth > 0) {
-      braceDepth--
-    } else if (ch === ',' && braceDepth === 0) {
-      const pattern = include.slice(start, i).trim()
-      if (pattern) patterns.push(pattern)
-      start = i + 1
-    }
-  }
-
-  const tail = include.slice(start).trim()
-  if (tail) patterns.push(tail)
-  return patterns
-}
-
 // Handler implementation
 export async function handleGrepTool(
   data: z.infer<typeof GrepToolSchema>,
@@ -149,6 +111,7 @@ export async function handleGrepTool(
   // Build ripgrep arguments
   const rgArgs: string[] = [
     '--no-config',
+    '--no-require-git',
     '--json',
     '--no-messages',
     // Falls back to PCRE2 for look-around and backreferences, which the default engine rejects.
@@ -159,24 +122,20 @@ export async function handleGrepTool(
     '--ignore-case'
   ]
 
-  if (data.include) {
-    for (const pat of splitIncludePatterns(data.include)) {
-      rgArgs.push('--glob', pat)
-    }
-  }
-
-  // Apply default exclusions after user includes so broad patterns like `*.ts` do not re-include them.
+  const includePatterns = data.include ? splitGlobPatterns(data.include) : []
+  // Match includes in-process so a broad glob like `*.ts` cannot override ignore rules or hidden files.
+  const matchesInclude = includePatterns.length > 0 ? createGlobMatcher(includePatterns) : undefined
   rgArgs.push(
     '--glob',
-    '!.git/**',
+    '!**/.git/**',
     '--glob',
-    '!node_modules/**',
+    '!**/node_modules/**',
     '--glob',
-    '!dist/**',
+    '!**/dist/**',
     '--glob',
-    '!build/**',
+    '!**/build/**',
     '--glob',
-    '!__pycache__/**'
+    '!**/__pycache__/**'
   )
 
   // `--` ends ripgrep option parsing so a pattern like `--pre=<cmd>` is treated as a
@@ -208,6 +167,7 @@ export async function handleGrepTool(
       logger.debug('Skipping grep match outside workspace root', { file: absoluteFilePath })
       continue
     }
+    if (isDirectory && matchesInclude && !matchesInclude(path.relative(validPath, absoluteFilePath))) continue
 
     // ripgrep only auto-skips binary files it reaches by traversal; one named
     // explicitly on the command line is searched up to its first NUL byte.

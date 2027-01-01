@@ -4,6 +4,7 @@ import path from 'path'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
+import { createGlobMatcher } from '../globPattern'
 import { logger, MAX_FILES_LIMIT, RIPGREP_TIMEOUT_MS, streamRipgrep, validatePath } from '../types'
 
 // Schema definition
@@ -26,7 +27,8 @@ export const globToolDefinition = {
 export async function handleGlobTool(
   args: z.infer<typeof GlobToolSchema>,
   baseDir: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: { followSymlinks?: boolean; hidden?: boolean } = {}
 ): Promise<CallToolResult> {
   const searchPath = args.path || baseDir
   const validPath = await validatePath(searchPath, baseDir)
@@ -50,21 +52,23 @@ export async function handleGlobTool(
     throw new Error('Pattern cannot be empty')
   }
 
+  const matchesPattern = createGlobMatcher([pattern])
   const files: string[] = []
   let truncated = false
+  let sawOutput = false
 
-  // Build ripgrep arguments for file listing using --glob=pattern format
+  // Match the pattern in-process so a positive glob cannot override ignore rules or hidden files.
   const rgArgs: string[] = [
     '--files',
     '--sortr=modified',
-    '--follow',
-    '--hidden',
-    `--glob=${pattern}`,
-    '--glob=!.git/*',
-    '--glob=!node_modules/*',
-    '--glob=!dist/*',
-    '--glob=!build/*',
-    '--glob=!__pycache__/*',
+    '--no-require-git',
+    ...(options.followSymlinks === false ? [] : ['--follow']),
+    ...(options.hidden === false ? [] : ['--hidden']),
+    '--glob=!**/.git/**',
+    '--glob=!**/node_modules/**',
+    '--glob=!**/dist/**',
+    '--glob=!**/build/**',
+    '--glob=!**/__pycache__/**',
     '.'
   ]
 
@@ -74,8 +78,10 @@ export async function handleGlobTool(
   for await (const line of rg.lines) {
     const filePath = line.trim()
     if (!filePath) continue
+    sawOutput = true
 
     const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(validPath, filePath)
+    if (!matchesPattern(path.relative(validPath, absolutePath))) continue
 
     try {
       // Re-validate each result to filter out symlink escapes (--follow traverses symlinks)
@@ -92,6 +98,17 @@ export async function handleGlobTool(
   }
   const rgResult = await rg.result
   logger.debug('Ripgrep result', { started: rgResult.started, exitCode: rgResult.exitCode, fileCount: files.length })
+  if (!rgResult.started) {
+    throw new Error('glob is unavailable: the bundled ripgrep binary could not be started')
+  }
+  if (!truncated && !rgResult.timedOut && !signal?.aborted) {
+    if (rgResult.exitCode === 2 && !sawOutput) {
+      throw new Error(`glob failed: ${rgResult.stderr.trim() || 'ripgrep exited with code 2'}`)
+    }
+    if (rgResult.exitCode !== 0 && rgResult.exitCode !== 1 && rgResult.exitCode !== 2) {
+      throw new Error(`glob failed: ripgrep exited with code ${rgResult.exitCode}`)
+    }
+  }
 
   // Format output - always use absolute paths
   const output: string[] = []
@@ -109,6 +126,9 @@ export async function handleGlobTool(
     output.push(
       `(Search stopped after ${RIPGREP_TIMEOUT_MS / 1000}s; results may be incomplete. Narrow the path or pattern.)`
     )
+  } else if (!truncated && rgResult.exitCode === 2) {
+    output.push('')
+    output.push('(Some paths could not be searched; results may be incomplete.)')
   }
 
   return {

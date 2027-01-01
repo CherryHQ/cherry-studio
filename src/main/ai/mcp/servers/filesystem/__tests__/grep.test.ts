@@ -9,20 +9,11 @@ import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTe
 import * as binaryResolver from '@main/utils/binaryResolver'
 
 import { callBuiltinTool, toolText } from '../../__tests__/builtinMcpClient'
+import { splitGlobPatterns } from '../globPattern'
 import { createFileSystemServer } from '../server'
 import * as types from '../types'
 
 const hasRealRipgrep = spawnSync('rg', ['--version'], { stdio: 'ignore' }).status === 0
-
-function extractIncludeGlobs(rgArgs: string[]): string[] {
-  const globs: string[] = []
-  for (let i = 0; i < rgArgs.length - 1; i++) {
-    if (rgArgs[i] === '--glob' && !rgArgs[i + 1].startsWith('!')) {
-      globs.push(rgArgs[i + 1])
-    }
-  }
-  return globs
-}
 
 async function grepTool(args: Record<string, unknown>, root: string) {
   const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', args)
@@ -272,37 +263,16 @@ describe('grep MCP ripgrep integration', () => {
     expect(getTextContent(result)).not.toContain('needle in the head')
   })
 
-  it('keeps brace alternations intact instead of splitting on commas inside braces', async () => {
-    const workspaceRoot = await createTempDir('grep-include-braces-root-')
-    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
-
-    await grepTool({ pattern: 'needle', path: workspaceRoot, include: '*.{ts,tsx}' }, workspaceRoot)
-
-    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual(['*.{ts,tsx}'])
+  it('keeps brace alternations intact instead of splitting on commas inside braces', () => {
+    expect(splitGlobPatterns('*.{ts,tsx}')).toEqual(['*.{ts,tsx}'])
   })
 
-  it('splits multiple include globs while preserving nested braces', async () => {
-    const workspaceRoot = await createTempDir('grep-include-nested-braces-root-')
-    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
-
-    await grepTool(
-      { pattern: 'needle', path: workspaceRoot, include: '*.{ts,tsx}, *.{j{s,sx},md}, *.json' },
-      workspaceRoot
-    )
-
-    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual(['*.{ts,tsx}', '*.{j{s,sx},md}', '*.json'])
+  it('splits multiple include globs while preserving nested braces', () => {
+    expect(splitGlobPatterns('*.{ts,tsx}, *.{j{s,sx},md}, *.json')).toEqual(['*.{ts,tsx}', '*.{j{s,sx},md}', '*.json'])
   })
 
-  it('preserves commas inside character classes including leading closing brackets and braces', async () => {
-    const workspaceRoot = await createTempDir('grep-include-char-class-root-')
-    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
-
-    await grepTool(
-      { pattern: 'needle', path: workspaceRoot, include: '[a,b].ts, [],c].txt, [!],d].txt, [{]e.txt, *.js' },
-      workspaceRoot
-    )
-
-    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual([
+  it('preserves commas inside character classes including leading closing brackets and braces', () => {
+    expect(splitGlobPatterns('[a,b].ts, [],c].txt, [!],d].txt, [{]e.txt, *.js')).toEqual([
       '[a,b].ts',
       '[],c].txt',
       '[!],d].txt',
@@ -311,13 +281,17 @@ describe('grep MCP ripgrep integration', () => {
     ])
   })
 
-  it('ignores empty segments around include commas', async () => {
-    const workspaceRoot = await createTempDir('grep-include-empty-segments-root-')
-    const { spy: streamRipgrepSpy } = mockRipgrep([summaryRecord], { exitCode: 1 })
+  it('ignores empty segments around include commas', () => {
+    expect(splitGlobPatterns(' , *.ts , , *.js , ')).toEqual(['*.ts', '*.js'])
+  })
 
-    await grepTool({ pattern: 'needle', path: workspaceRoot, include: ' , *.ts , , *.js , ' }, workspaceRoot)
+  it('reports a malformed include glob instead of returning no matches', async () => {
+    const workspaceRoot = await createTempDir('grep-invalid-glob-root-')
+    await fs.writeFile(path.join(workspaceRoot, 'match.ts'), 'needle')
 
-    expect(extractIncludeGlobs(streamRipgrepSpy.mock.calls[0][0])).toEqual(['*.ts', '*.js'])
+    await expect(grepTool({ pattern: 'needle', path: workspaceRoot, include: '[' }, workspaceRoot)).rejects.toThrow(
+      'Invalid glob pattern'
+    )
   })
 
   it.runIf(hasRealRipgrep)('matches files with real ripgrep when include uses brace alternations', async () => {
@@ -373,40 +347,51 @@ describe('grep MCP ripgrep integration', () => {
     expect(subText).not.toContain(srcTop)
   })
 
-  it.skipIf(!rgPath)('excludes default ignored directories both with and without include globs', async () => {
-    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
-    // Create temp workspaces outside the repo so `.gitignore` does not mask missing `--glob` exclusions.
-    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'grep-default-excludes-')))
-    tempDirs.push(root)
-    await Promise.all([
-      fs.mkdir(path.join(root, 'src'), { recursive: true }),
-      fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
-      fs.mkdir(path.join(root, '.git'), { recursive: true }),
-      fs.mkdir(path.join(root, 'dist'), { recursive: true }),
-      fs.mkdir(path.join(root, 'build'), { recursive: true }),
-      fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
-    ])
-    const kept = path.join(root, 'src', 'a.ts')
-    const excluded = [
-      path.join(root, 'node_modules', 'top.ts'),
-      path.join(root, 'node_modules', 'pkg', 'deep.ts'),
-      path.join(root, '.git', 'config.ts'),
-      path.join(root, 'dist', 'bundle.ts'),
-      path.join(root, 'build', 'out.ts'),
-      path.join(root, '__pycache__', 'mod.ts')
-    ]
-    await Promise.all([fs.writeFile(kept, 'needle'), ...excluded.map((filePath) => fs.writeFile(filePath, 'needle'))])
+  it.skipIf(!rgPath)(
+    'excludes hidden, ignored and nested dependency files with and without include globs',
+    async () => {
+      vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+      // Create temp workspaces outside the repo so `.gitignore` does not mask missing `--glob` exclusions.
+      const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'grep-default-excludes-')))
+      tempDirs.push(root)
+      await Promise.all([
+        fs.mkdir(path.join(root, 'src'), { recursive: true }),
+        fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
+        fs.mkdir(path.join(root, 'packages', 'a', 'node_modules', 'dep'), { recursive: true }),
+        fs.mkdir(path.join(root, '.git'), { recursive: true }),
+        fs.mkdir(path.join(root, 'dist'), { recursive: true }),
+        fs.mkdir(path.join(root, 'build'), { recursive: true }),
+        fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
+      ])
+      const kept = path.join(root, 'src', 'a.ts')
+      const excluded = [
+        path.join(root, '.hidden.ts'),
+        path.join(root, 'ignored.ts'),
+        path.join(root, 'node_modules', 'top.ts'),
+        path.join(root, 'node_modules', 'pkg', 'deep.ts'),
+        path.join(root, 'packages', 'a', 'node_modules', 'dep', 'index.ts'),
+        path.join(root, '.git', 'config.ts'),
+        path.join(root, 'dist', 'bundle.ts'),
+        path.join(root, 'build', 'out.ts'),
+        path.join(root, '__pycache__', 'mod.ts')
+      ]
+      await Promise.all([
+        fs.writeFile(path.join(root, '.gitignore'), 'ignored.ts\n'),
+        fs.writeFile(kept, 'needle'),
+        ...excluded.map((filePath) => fs.writeFile(filePath, 'needle'))
+      ])
 
-    const noIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root }, root))
-    expect(noIncludeText).toContain(kept)
-    for (const filePath of excluded) {
-      expect(noIncludeText).not.toContain(filePath)
-    }
+      const noIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root }, root))
+      expect(noIncludeText).toContain(kept)
+      for (const filePath of excluded) {
+        expect(noIncludeText).not.toContain(filePath)
+      }
 
-    const withIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root, include: '*.ts' }, root))
-    expect(withIncludeText).toContain(kept)
-    for (const filePath of excluded) {
-      expect(withIncludeText).not.toContain(filePath)
+      const withIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root, include: '*.ts' }, root))
+      expect(withIncludeText).toContain(kept)
+      for (const filePath of excluded) {
+        expect(withIncludeText).not.toContain(filePath)
+      }
     }
-  })
+  )
 })
