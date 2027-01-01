@@ -23,7 +23,7 @@ export interface SessionSelectionDeps {
   setActiveSessionId: (id: string | null) => void
   setTrackedActiveSessionId: (id: string | null, session: SessionListItem | null) => void
   t: TFunction
-  withOptimisticNames: (items: SessionListItem[]) => SessionListItem[]
+  withOptimisticNames: (items: readonly SessionListItem[]) => readonly SessionListItem[]
 }
 
 /**
@@ -156,7 +156,7 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     selectedSessionIds,
     deps.setActiveSessionId,
     deps.setTrackedActiveSessionId,
-    t,
+    deps.t,
     deps.withOptimisticNames
   ])
   return {
