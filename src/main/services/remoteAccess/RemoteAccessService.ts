@@ -53,11 +53,24 @@ type P2pUpgrade = {
   peerIdentity: string
   authorization: RemoteAuthorization
   controller: AbortController
-  timer: ReturnType<typeof setTimeout>
+  clearBudget?: () => void
+  detachSignaling?: () => void
   negotiation?: P2pNegotiation
   exchanging: boolean
   exchanges: number
   phase: 'preparing' | 'committing' | 'committed'
+}
+
+// Isolate budget timer cleanup from the p2p.offer closure so abort listeners cannot retain the parent Relay.
+function armP2pBudget(controller: AbortController): () => void {
+  const timer = setTimeout(() => controller.abort(), p2pBudgetMs)
+  timer.unref()
+  const clear = () => clearTimeout(timer)
+  controller.signal.addEventListener('abort', clear, { once: true })
+  return () => {
+    clearTimeout(timer)
+    controller.signal.removeEventListener('abort', clear)
+  }
 }
 
 const stun = process.env.CHERRY_REMOTE_P2P_STUN ?? p2pStun
@@ -469,13 +482,14 @@ export class RemoteAccessService extends BaseService {
       if (entry.ingress === 'relay') {
         if (upgrade.parent === stream) upgrade.parent = undefined
         if (upgrade.phase === 'committed' || (upgrade.phase === 'committing' && this.hasActiveP2pCandidate(upgrade))) {
-          clearTimeout(upgrade.timer)
-          upgrade.negotiation = undefined
+          this.clearUpgradeSignaling(upgrade)
         } else {
           upgrade.controller.abort()
+          this.clearUpgradeSignaling(upgrade)
         }
       } else if (upgrade.phase !== 'committed') {
         upgrade.controller.abort()
+        this.clearUpgradeSignaling(upgrade)
         if (entry.ingress === 'p2p' && upgrade.phase === 'committing') {
           this.terminateUpgradeParent(upgrade, 1008, 'P2P commit interrupted')
         }
@@ -601,6 +615,34 @@ export class RemoteAccessService extends BaseService {
     }
   }
 
+  private clearUpgradeSignaling(upgrade: P2pUpgrade): void {
+    upgrade.clearBudget?.()
+    upgrade.clearBudget = undefined
+    upgrade.detachSignaling?.()
+    upgrade.detachSignaling = undefined
+    upgrade.negotiation = undefined
+  }
+
+  private startP2pAnswer(sdp: string, address: string, upgrade: P2pUpgrade) {
+    return answerP2p(
+      sdp,
+      stun,
+      transportLog,
+      upgrade.controller.signal,
+      (candidate) => {
+        if (upgrade.controller.signal.aborted) {
+          candidate.abort(new Error('P2P negotiation ended'))
+          return
+        }
+        this.acceptStream(candidate, 'p2p', address, undefined, upgrade)
+      },
+      (error) => {
+        if (error instanceof P2pSignalError) this.terminateUpgradeParent(upgrade, 1008, 'P2P protocol violation')
+        else upgrade.controller.abort()
+      }
+    )
+  }
+
   private registerP2pParent(stream: MessageStream, entry: ConnectionEntry, remote: RemoteConnection): void {
     remote.rpc.addMethod('p2p.offer', p2pMethods['p2p.offer'], async ({ sdp }) => {
       const { deviceId, authorization } = remote.requireAuthentication()
@@ -616,9 +658,6 @@ export class RemoteAccessService extends BaseService {
       )
         throw new RemoteRpcError('RESOURCE_EXHAUSTED', 'P2P negotiation capacity reached')
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), p2pBudgetMs)
-      timer.unref()
-      controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
       const upgrade: P2pUpgrade = {
         association: randomUUID(),
         parent: stream,
@@ -626,35 +665,21 @@ export class RemoteAccessService extends BaseService {
         peerIdentity: remote.channel.remoteIdentity,
         authorization,
         controller,
-        timer,
+        clearBudget: armP2pBudget(controller),
         exchanging: false,
         exchanges: 0,
         phase: 'preparing'
       }
       entry.upgrade = upgrade
       try {
-        const { answer, negotiation } = await answerP2p(
-          sdp,
-          stun,
-          transportLog,
-          controller.signal,
-          (candidate) => {
-            if (controller.signal.aborted) {
-              candidate.abort(new Error('P2P negotiation ended'))
-              return
-            }
-            this.acceptStream(candidate, 'p2p', entry.address, undefined, upgrade)
-          },
-          (error) => {
-            if (error instanceof P2pSignalError) this.terminate(stream, entry, 1008, 'P2P protocol violation')
-            else controller.abort()
-          }
-        )
+        const { answer, negotiation, detachSignaling } = await this.startP2pAnswer(sdp, entry.address, upgrade)
         remote.requireAuthentication()
         upgrade.negotiation = negotiation
+        upgrade.detachSignaling = detachSignaling
         return { association: upgrade.association, sdp: answer }
       } catch (error) {
         controller.abort()
+        this.clearUpgradeSignaling(upgrade)
         if (error instanceof P2pSignalError) this.terminate(stream, entry, 1008, 'P2P protocol violation')
         if (error instanceof RemoteRpcError) throw error
         throw new RemoteRpcError('TARGET_UNAVAILABLE', 'P2P negotiation unavailable')
@@ -755,13 +780,13 @@ export class RemoteAccessService extends BaseService {
             candidate.controller.signal.throwIfAborted()
           } catch (error) {
             candidate.controller.abort()
+            this.clearUpgradeSignaling(candidate)
             this.terminateUpgradeParent(candidate, 1008, 'P2P commit interrupted')
             throw error
           }
           candidate.phase = 'committed'
-          clearTimeout(candidate.timer)
           candidate.parent = undefined
-          candidate.negotiation = undefined
+          this.clearUpgradeSignaling(candidate)
           logger.info('Remote P2P connection committed')
         } else {
           if (!negotiationMethods.has(methodName)) throw new P2pSignalError('Business traffic before P2P commit')
