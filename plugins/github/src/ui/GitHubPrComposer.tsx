@@ -41,7 +41,7 @@ export function GitHubPrReviewPopover({
   readonly t: TranslateFn
 }) {
   const draft = useReviewDraft(prKey)
-  const normalizedHead = headRefOid.trim().toLowerCase()
+  const normalizedHead = (headRefOid ?? '').trim().toLowerCase()
   const staleComments = useMemo(
     () => draft.comments.filter((c) => !normalizedHead || c.commitOid.toLowerCase() !== normalizedHead),
     [draft.comments, normalizedHead]

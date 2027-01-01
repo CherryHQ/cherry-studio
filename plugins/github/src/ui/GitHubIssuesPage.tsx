@@ -48,7 +48,7 @@ import {
   ResizablePanelGroup,
   type ResizablePanelHandle,
   ScrollArea,
-  Separator,
+  Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
 
@@ -63,7 +63,7 @@ import type {
   AccountIssueStateFilter,
   GhAuthStatus
 } from '../server/rpcContract'
-import { GitHubListGhost, IssueDetailGhost } from './GitHubDetailGhosts'
+import { GitHubListGhost } from './GitHubDetailGhosts'
 import {
   FilterCountBadge,
   formatRelativeTime,
@@ -1085,32 +1085,47 @@ export function GitHubIssuesPage() {
           <CircleDot className="size-8 text-foreground-tertiary" />
           <p>{t('issues.select_hint')}</p>
         </div>
-      ) : !activeDetail && loadingDetailKey === activeTab.key ? (
-        <IssueDetailGhost seed={activeSeedItem} t={t} />
-      ) : !activeDetail ? (
+      ) : !activeDetail && loadingDetailKey !== activeTab.key && !activeSeedItem ? (
         <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
           {t('issues.detail_unavailable')}
         </div>
       ) : (
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="mx-auto max-w-4xl space-y-5 px-6 py-5">
-              {/* Header row: owner/repo #number + Open/Close + Copy URL + Refresh */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
+        (() => {
+          const headerNameWithOwner =
+            activeDetail?.nameWithOwner ?? activeSeedItem?.nameWithOwner ?? `${activeTab.owner}/${activeTab.repo}`
+          const headerNumber = activeDetail?.number ?? activeSeedItem?.number ?? activeTab.number
+          const headerUrl =
+            activeDetail?.url ??
+            activeSeedItem?.url ??
+            `https://github.com/${activeTab.owner}/${activeTab.repo}/issues/${activeTab.number}`
+          const headerState = activeDetail?.state ?? activeSeedItem?.state ?? 'OPEN'
+          const headerStateReason = activeDetail?.stateReason ?? activeSeedItem?.stateReason ?? null
+          const headerTitle = activeDetail?.title ?? activeSeedItem?.title ?? `#${activeTab.number}`
+          const headerAuthor = activeDetail?.author ?? activeSeedItem?.author
+          const headerAuthorAvatar = activeDetail?.authorAvatarUrl ?? activeSeedItem?.authorAvatarUrl ?? null
+          const headerCreatedAt = activeDetail?.createdAt ?? activeSeedItem?.createdAt
+          const headerLabels = activeDetail?.labels ?? activeSeedItem?.labels ?? []
+          const headerAssignees = activeDetail?.assignees ?? activeSeedItem?.assignees ?? []
+          const isOverviewLoading = !activeDetail && loadingDetailKey === activeTab.key
+
+          return (
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {/* Compact Top Action Bar matching PR Detail */}
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-5 py-2">
                 <button
                   type="button"
-                  onClick={() => openExternalUrl(activeDetail.url)}
+                  onClick={() => openExternalUrl(headerUrl)}
                   className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
-                  <span className="text-muted-foreground">{activeDetail.nameWithOwner}</span>
+                  <span className="text-muted-foreground">{headerNameWithOwner}</span>
                   <span
                     className={`inline-flex items-center gap-1 font-mono ${
-                      activeDetail.state === 'OPEN'
+                      headerState === 'OPEN'
                         ? 'text-success'
-                        : activeDetail.stateReason === 'NOT_PLANNED'
+                        : headerStateReason === 'NOT_PLANNED'
                           ? 'text-muted-foreground'
                           : MERGED_TEXT_CLASS
                     }`}>
-                    <span>#{activeDetail.number}</span>
+                    <span>#{headerNumber}</span>
                     <ExternalLink className="size-3" />
                   </span>
                 </button>
@@ -1122,25 +1137,25 @@ export function GitHubIssuesPage() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={submitting}
+                        disabled={submitting || !activeDetail}
                         className={`h-7 gap-1.5 rounded-full px-3 text-xs font-medium ${
-                          activeDetail.state === 'OPEN'
+                          headerState === 'OPEN'
                             ? 'border-success-border bg-success-subtle text-success-subtle-foreground hover:bg-success-subtle'
-                            : activeDetail.stateReason === 'NOT_PLANNED'
+                            : headerStateReason === 'NOT_PLANNED'
                               ? 'border-border bg-muted text-muted-foreground'
                               : MERGED_BADGE_CLASS
                         }`}>
                         <IssueStateIcon
-                          state={activeDetail.state}
-                          stateReason={activeDetail.stateReason}
+                          state={headerState}
+                          stateReason={headerStateReason}
                           className="size-3 shrink-0"
                         />
-                        <span>{activeDetail.state === 'OPEN' ? t('issues.state.open') : t('issues.state.closed')}</span>
+                        <span>{headerState === 'OPEN' ? t('issues.state.open') : t('issues.state.closed')}</span>
                         <ChevronDown className="size-3" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      {activeDetail.state === 'OPEN' ? (
+                      {headerState === 'OPEN' ? (
                         <>
                           <DropdownMenuItem onSelect={() => void handleSetState('CLOSED', 'completed')}>
                             {t('issues.action.close_completed')}
@@ -1163,6 +1178,7 @@ export function GitHubIssuesPage() {
                     size="icon"
                     className="size-7"
                     aria-label={t('issues.copy_url')}
+                    disabled={!activeDetail}
                     onClick={() => void handleCopyUrl()}>
                     <Link2 className="size-3.5" />
                   </Button>
@@ -1179,194 +1195,214 @@ export function GitHubIssuesPage() {
                 </div>
               </div>
 
-              {/* Title + author */}
-              <div className="space-y-2">
-                <h2 className="text-base font-semibold leading-snug text-foreground">{activeDetail.title}</h2>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
-                  <span className="font-medium text-foreground">{activeDetail.author}</span>
-                  <span>{t('issues.opened_at', { time: formatRelativeTime(activeDetail.createdAt, t) })}</span>
-                </div>
-              </div>
-
-              {/* Metadata: Labels & Assignees */}
-              <div className="grid grid-cols-[88px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
-                <span className="inline-flex min-h-6 items-center gap-1.5 text-muted-foreground">
-                  <Tag className="size-3.5" />
-                  <span>{t('inbox.labels')}</span>
-                </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeDetail.labels.map((label) => (
-                    <GitHubLabelBadge
-                      key={label.name}
-                      name={label.name}
-                      color={label.color}
-                      size="sm"
-                      disabled={submitting}
-                      removeAriaLabel={label.name}
-                      onRemove={() => void handleRemoveLabel(label.name)}
-                    />
-                  ))}
-                  <Popover open={labelPopoverOpen} onOpenChange={setLabelPopoverOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-6"
-                        aria-label={t('issues.add_label')}>
-                        <Plus className="size-3.5 text-muted-foreground" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="w-60 space-y-2 p-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <Input
-                          value={newLabelName}
-                          onChange={(e) => setNewLabelName(e.target.value)}
-                          placeholder={t('issues.add_label_placeholder')}
-                          className="h-7 text-xs"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              void handleAddLabel()
-                            }
-                          }}
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="h-7 shrink-0"
-                          disabled={submitting || !newLabelName.trim()}
-                          onClick={() => void handleAddLabel()}>
-                          {t('issues.add')}
-                        </Button>
+              <ScrollArea className="min-h-0 flex-1">
+                <div className="mx-auto max-w-4xl space-y-5 px-6 py-5">
+                  {/* 0 ms Hero Header */}
+                  <header className="space-y-1.5">
+                    <h2 className="text-base font-semibold leading-snug text-foreground">{headerTitle}</h2>
+                    {headerAuthor ? (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <SmallAvatar login={headerAuthor} avatarUrl={headerAuthorAvatar} size={16} />
+                        <span className="font-medium text-foreground">{headerAuthor}</span>
+                        {headerCreatedAt && (
+                          <span>{t('issues.opened_at', { time: formatRelativeTime(headerCreatedAt, t) })}</span>
+                        )}
                       </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
+                    ) : (
+                      <Skeleton className="h-4 w-40 rounded" />
+                    )}
+                  </header>
 
-                <span className="inline-flex min-h-6 items-center gap-1.5 text-muted-foreground">
-                  <Users className="size-3.5" />
-                  <span>{t('issues.assignees')}</span>
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeDetail.assignees.map((a) => (
-                    <span
-                      key={a.login}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
-                      <SmallAvatar login={a.login} avatarUrl={a.avatarUrl} size={16} />
-                      <span>{a.login}</span>
-                    </span>
-                  ))}
-                  {issueList?.viewerLogin && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={submitting}
-                      className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => void handleToggleSelfAssign()}>
-                      <UserPlus className="size-3.5" />
-                      <span>
-                        {activeDetail.assignees.some((a) => a.login === issueList.viewerLogin)
-                          ? t('issues.unassign_me')
-                          : t('issues.assign_me')}
+                  {/* Compact 2-row Flat Metadata Card (Assignees & Labels) */}
+                  <section className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-card text-xs">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
+                      <span className="inline-flex w-20 shrink-0 items-center gap-1.5 text-muted-foreground">
+                        <Users className="size-3.5 shrink-0" />
+                        <span>{t('issues.assignees')}</span>
                       </span>
-                    </Button>
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                        {headerAssignees.map((a) => (
+                          <span
+                            key={a.login}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-background px-2 py-0.5 text-xs">
+                            <SmallAvatar login={a.login} avatarUrl={a.avatarUrl} size={14} />
+                            <span>{a.login}</span>
+                          </span>
+                        ))}
+                        {activeDetail && issueList?.viewerLogin && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={submitting}
+                            className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                            onClick={() => void handleToggleSelfAssign()}>
+                            <UserPlus className="size-3.5" />
+                            <span>
+                              {activeDetail.assignees.some((a) => a.login === issueList.viewerLogin)
+                                ? t('issues.unassign_me')
+                                : t('issues.assign_me')}
+                            </span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
+                      <span className="inline-flex w-20 shrink-0 items-center gap-1.5 text-muted-foreground">
+                        <Tag className="size-3.5 shrink-0" />
+                        <span>{t('inbox.labels')}</span>
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                        {headerLabels.map((label) => (
+                          <GitHubLabelBadge
+                            key={label.name}
+                            name={label.name}
+                            color={label.color}
+                            size="sm"
+                            disabled={submitting || !activeDetail}
+                            removeAriaLabel={label.name}
+                            onRemove={activeDetail ? () => void handleRemoveLabel(label.name) : undefined}
+                          />
+                        ))}
+                        {activeDetail && (
+                          <Popover open={labelPopoverOpen} onOpenChange={setLabelPopoverOpen}>
+                            <PopoverTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="size-6"
+                                aria-label={t('issues.add_label')}>
+                                <Plus className="size-3.5 text-muted-foreground" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="start" className="w-60 space-y-2 p-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <Input
+                                  value={newLabelName}
+                                  onChange={(e) => setNewLabelName(e.target.value)}
+                                  placeholder={t('issues.add_label_placeholder')}
+                                  className="h-7 text-xs"
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault()
+                                      void handleAddLabel()
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-7 shrink-0"
+                                  disabled={submitting || !newLabelName.trim()}
+                                  onClick={() => void handleAddLabel()}>
+                                  {t('issues.add')}
+                                </Button>
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Flat Description */}
+                  <section className="space-y-2.5 border-b border-border-subtle pb-5">
+                    <button
+                      type="button"
+                      onClick={() => setDescriptionOpen((v) => !v)}
+                      aria-expanded={descriptionOpen}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                      <span>{t('issues.description')}</span>
+                      <ChevronRight
+                        className={`size-3.5 motion-safe:transition-transform motion-safe:duration-200 ${descriptionOpen ? 'rotate-90' : ''}`}
+                      />
+                    </button>
+                    {descriptionOpen &&
+                      (isOverviewLoading ? (
+                        <div className="space-y-2.5" role="status" aria-label={t('common.loading')}>
+                          <Skeleton className="h-4 w-5/6 rounded" />
+                          <Skeleton className="h-4 w-full rounded" />
+                          <Skeleton className="h-4 w-2/3 rounded" />
+                        </div>
+                      ) : activeDetail?.body.trim() ? (
+                        <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
+                      ) : (
+                        <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
+                      ))}
+                  </section>
+
+                  {/* Single-Rail Paginated Comments Timeline */}
+                  {activeDetail && (activeDetail.comments.length > 0 || activeDetail.commentsCount > 0) && (
+                    <section className="space-y-3" data-testid="github-issue-timeline">
+                      <h3 className="text-xs font-medium text-muted-foreground">
+                        {t('pr.overview.comments_heading')} (
+                        {activeDetail.commentsHasNextPage
+                          ? `${activeDetail.comments.length} / ${activeDetail.commentsCount}`
+                          : activeDetail.commentsCount}
+                        )
+                      </h3>
+                      <div className="relative space-y-3 before:absolute before:top-2 before:bottom-2 before:left-[9.5px] before:w-px before:bg-border-subtle">
+                        {activeDetail.comments.map((comment) => (
+                          <div key={comment.id} className="relative pl-7">
+                            <span className="absolute top-1 left-0 flex size-5 items-center justify-center rounded-full border border-border-subtle bg-background text-muted-foreground">
+                              <MessageSquare className="size-3" />
+                            </span>
+                            <div className="space-y-2 rounded-lg border border-border-subtle bg-card px-3.5 py-2.5">
+                              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <div className="flex items-center gap-2">
+                                  <SmallAvatar login={comment.author} avatarUrl={comment.authorAvatarUrl} size={16} />
+                                  <span className="font-medium text-foreground">{comment.author}</span>
+                                </div>
+                                <span>{formatRelativeTime(comment.createdAt, t)}</span>
+                              </div>
+                              <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {activeDetail.commentsHasNextPage && activeDetail.commentsEndCursor && (
+                        <div className="flex justify-center pt-1">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 gap-1.5 px-3 text-xs"
+                            disabled={loadingMoreCommentsKey === activeTab.key}
+                            onClick={() => void handleLoadMoreComments(activeTab)}>
+                            {loadingMoreCommentsKey === activeTab.key && <Loader2 className="size-3 animate-spin" />}
+                            <span>{t('inbox.load_more')}</span>
+                          </Button>
+                        </div>
+                      )}
+                    </section>
                   )}
                 </div>
-              </div>
+              </ScrollArea>
 
-              <Separator />
-
-              {/* Description */}
-              <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={() => setDescriptionOpen((v) => !v)}
-                  aria-expanded={descriptionOpen}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
-                  <span>{t('issues.description')}</span>
-                  <ChevronRight
-                    className={`size-3.5 motion-safe:transition-transform motion-safe:duration-200 ${descriptionOpen ? 'rotate-90' : ''}`}
+              <div className="shrink-0 border-t border-border-subtle bg-background px-6 py-3">
+                <Composer
+                  layout="inline"
+                  className="mx-auto max-w-4xl"
+                  canSubmit={!submitting && Boolean(activeDetail) && Boolean(activeCommentDraft.trim())}
+                  onSubmit={() => void handleAddComment()}>
+                  <ComposerInput
+                    rows={2}
+                    value={activeCommentDraft}
+                    onChange={(e) => {
+                      const targetKey = activeTab.key
+                      const val = e.target.value
+                      setCommentDraftsByKey((prev) => ({ ...prev, [targetKey]: val }))
+                    }}
+                    placeholder={t('issues.comment_placeholder')}
                   />
-                </button>
-                {descriptionOpen &&
-                  (activeDetail.body.trim() ? (
-                    <div className="motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
-                      <IssueMarkdownBody content={activeDetail.body} onOpenUrl={openExternalUrl} />
-                    </div>
-                  ) : (
-                    <div className="text-xs italic text-muted-foreground">{t('pr.overview.empty_body')}</div>
-                  ))}
+                  <ComposerSubmit aria-label={t('pr.overview.post_comment')} />
+                </Composer>
               </div>
-
-              {/* Comments */}
-              {(activeDetail.comments.length > 0 || activeDetail.commentsCount > 0) && (
-                <>
-                  <Separator />
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-medium text-muted-foreground">
-                      {t('pr.overview.comments_heading')} (
-                      {activeDetail.commentsHasNextPage
-                        ? `${activeDetail.comments.length} / ${activeDetail.commentsCount}`
-                        : activeDetail.commentsCount}
-                      )
-                    </h3>
-                    {activeDetail.comments.map((comment) => (
-                      <div
-                        key={comment.id}
-                        className="space-y-2.5 rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
-                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                          <div className="flex items-center gap-2">
-                            <SmallAvatar login={comment.author} avatarUrl={comment.authorAvatarUrl} size={18} />
-                            <span className="font-medium text-foreground">{comment.author}</span>
-                          </div>
-                          <span>{formatRelativeTime(comment.createdAt, t)}</span>
-                        </div>
-                        <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
-                      </div>
-                    ))}
-                    {activeDetail.commentsHasNextPage && activeDetail.commentsEndCursor && (
-                      <div className="flex justify-center pt-1">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 gap-1.5 px-3 text-xs"
-                          disabled={loadingMoreCommentsKey === activeTab.key}
-                          onClick={() => void handleLoadMoreComments(activeTab)}>
-                          {loadingMoreCommentsKey === activeTab.key && <Loader2 className="size-3 animate-spin" />}
-                          <span>{t('inbox.load_more')}</span>
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
             </div>
-          </ScrollArea>
-
-          <div className="shrink-0 border-t border-border-subtle bg-background px-6 py-3">
-            <Composer
-              layout="inline"
-              className="mx-auto max-w-4xl"
-              canSubmit={!submitting && Boolean(activeCommentDraft.trim())}
-              onSubmit={() => void handleAddComment()}>
-              <ComposerInput
-                rows={2}
-                value={activeCommentDraft}
-                onChange={(e) => {
-                  const targetKey = activeTab.key
-                  const val = e.target.value
-                  setCommentDraftsByKey((prev) => ({ ...prev, [targetKey]: val }))
-                }}
-                placeholder={t('issues.comment_placeholder')}
-              />
-              <ComposerSubmit aria-label={t('pr.overview.post_comment')} />
-            </Composer>
-          </div>
-        </div>
+          )
+        })()
       )}
     </main>
   )

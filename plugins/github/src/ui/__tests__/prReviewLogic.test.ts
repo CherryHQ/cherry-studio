@@ -7,6 +7,7 @@ import {
   countUnresolvedThreadsByFile,
   formatCheckDuration,
   applyReactionToggle,
+  buildActivityTimeline,
   buildConversation,
   findMarkdownTaskCheckboxOffset,
   groupChecks,
@@ -198,6 +199,69 @@ describe('buildConversation', () => {
     const { items, hiddenCount } = buildConversation(detail, { showBots: false, showResolved: false, order: 'newest' })
     expect(items.map((i) => i.id)).toEqual(['r1', 'c1'])
     expect(hiddenCount).toBe(2)
+  })
+})
+
+describe('buildActivityTimeline', () => {
+  const detail = {
+    commits: [
+      {
+        oid: 'a'.repeat(40),
+        messageHeadline: 'feat: add timeline',
+        committedDate: '2026-01-01T00:00:00Z',
+        author: 'alice'
+      }
+    ],
+    comments: [
+      { id: 'c1', author: 'alice', body: 'Initial note', createdAt: '2026-01-01T00:00:01Z' },
+      { id: 'c2', author: 'codecov[bot]', body: 'Coverage report', createdAt: '2026-01-01T00:00:03Z', isBot: true }
+    ],
+    reviews: [
+      { id: 'r1', author: 'bob', state: 'APPROVED', body: '', submittedAt: '2026-01-01T00:00:02Z' },
+      { id: 'r2', author: 'bob', state: 'COMMENTED', body: '   ', submittedAt: '2026-01-01T00:00:04Z' }
+    ],
+    reviewThreads: [
+      {
+        id: 't1',
+        path: 'src/app.ts',
+        line: 10,
+        startLine: null,
+        isResolved: false,
+        isOutdated: false,
+        comments: [{ id: 'tc1', author: 'carol', body: 'Rename variable', createdAt: '2026-01-01T00:00:05Z' }]
+      }
+    ]
+  } satisfies Pick<AccountPullRequestDetail, 'commits' | 'comments' | 'reviews' | 'reviewThreads'>
+
+  it('merges commits, body-less approval reviews, comments, and threads in chronological order', () => {
+    const { items, hiddenCount } = buildActivityTimeline(detail, {
+      showCommits: true,
+      showBots: true,
+      showResolved: true,
+      order: 'oldest'
+    })
+    expect(items.map((i) => i.id)).toEqual([`commit:${'a'.repeat(40)}`, 'c1', 'r1', 'c2', 't1'])
+    expect(hiddenCount).toBe(0)
+  })
+
+  it('supports hiding commits, filtering bots, and searching by query', () => {
+    const noCommits = buildActivityTimeline(detail, {
+      showCommits: false,
+      showBots: false,
+      showResolved: false,
+      order: 'newest'
+    })
+    expect(noCommits.items.map((i) => i.id)).toEqual(['t1', 'r1', 'c1'])
+    expect(noCommits.hiddenCount).toBe(2)
+
+    const searched = buildActivityTimeline(detail, {
+      showCommits: true,
+      showBots: true,
+      showResolved: true,
+      order: 'oldest',
+      query: 'src/app.ts'
+    })
+    expect(searched.items.map((i) => i.id)).toEqual(['t1'])
   })
 })
 

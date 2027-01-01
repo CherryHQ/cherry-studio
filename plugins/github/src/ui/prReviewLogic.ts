@@ -1,6 +1,7 @@
 import { type ChecksSummary, hasMergeConflicts, summarizeChecks } from '../review'
 import type {
   AccountPullRequestDetail,
+  PrCommitSummary,
   PullRequestDetail,
   PrDiffSide,
   PrReactionContent,
@@ -337,6 +338,100 @@ export function buildConversation(
   ]
   const visible = all.filter(
     (item) => (filter.showBots || !itemIsBot(item)) && (filter.showResolved || !itemIsFinished(item))
+  )
+  visible.sort((a, b) =>
+    filter.order === 'oldest' ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)
+  )
+  return { items: visible, hiddenCount: all.length - visible.length }
+}
+
+export type TimelineItem =
+  | { readonly kind: 'commit'; readonly id: string; readonly createdAt: string; readonly commit: PrCommitSummary }
+  | ConversationItem
+
+export interface TimelineFilter extends ConversationFilter {
+  readonly showCommits: boolean
+  readonly query?: string
+}
+
+function timelineItemIsBot(item: TimelineItem): boolean {
+  if (item.kind === 'commit') return isBotLogin(item.commit.author)
+  return itemIsBot(item)
+}
+
+function timelineItemIsFinished(item: TimelineItem): boolean {
+  if (item.kind === 'commit') return false
+  return itemIsFinished(item)
+}
+
+function timelineItemMatchesQuery(item: TimelineItem, needle: string): boolean {
+  if (!needle) return true
+  if (item.kind === 'commit') {
+    return (
+      item.commit.messageHeadline.toLowerCase().includes(needle) ||
+      item.commit.oid.toLowerCase().includes(needle) ||
+      item.commit.author.toLowerCase().includes(needle)
+    )
+  }
+  if (item.kind === 'comment') {
+    return item.comment.author.toLowerCase().includes(needle) || item.comment.body.toLowerCase().includes(needle)
+  }
+  if (item.kind === 'review') {
+    return (
+      item.review.author.toLowerCase().includes(needle) ||
+      item.review.body.toLowerCase().includes(needle) ||
+      item.review.state.toLowerCase().includes(needle)
+    )
+  }
+  return (
+    item.thread.path.toLowerCase().includes(needle) ||
+    item.thread.comments.some((c) => c.author.toLowerCase().includes(needle) || c.body.toLowerCase().includes(needle))
+  )
+}
+
+/**
+ * GitHub-style single vertical timeline combining commits, reviews (including body-less
+ * state changes such as approvals/change requests), conversation comments, and review threads.
+ */
+export function buildActivityTimeline(
+  detail: Pick<AccountPullRequestDetail, 'commits' | 'comments' | 'reviews' | 'reviewThreads'>,
+  filter: TimelineFilter
+): { readonly items: readonly TimelineItem[]; readonly hiddenCount: number } {
+  const all: TimelineItem[] = [
+    ...detail.commits.map((commit) => ({
+      kind: 'commit' as const,
+      id: `commit:${commit.oid}`,
+      createdAt: commit.committedDate,
+      commit
+    })),
+    ...detail.comments.map((comment) => ({
+      kind: 'comment' as const,
+      id: comment.id,
+      createdAt: comment.createdAt,
+      comment
+    })),
+    ...detail.reviews
+      .filter((review) => review.body.trim().length > 0 || review.state !== 'COMMENTED')
+      .map((review) => ({
+        kind: 'review' as const,
+        id: review.id,
+        createdAt: review.submittedAt ?? '',
+        review
+      })),
+    ...detail.reviewThreads.map((thread) => ({
+      kind: 'thread' as const,
+      id: thread.id,
+      createdAt: thread.comments[0]?.createdAt ?? '',
+      thread
+    }))
+  ]
+  const needle = filter.query?.trim().toLowerCase() ?? ''
+  const visible = all.filter(
+    (item) =>
+      (filter.showCommits || item.kind !== 'commit') &&
+      (filter.showBots || !timelineItemIsBot(item)) &&
+      (filter.showResolved || !timelineItemIsFinished(item)) &&
+      timelineItemMatchesQuery(item, needle)
   )
   visible.sort((a, b) =>
     filter.order === 'oldest' ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)
