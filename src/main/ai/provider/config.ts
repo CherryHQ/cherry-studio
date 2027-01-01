@@ -250,12 +250,38 @@ function resolveCompletePathUrl(
   return withoutTrailingSharp(baseUrl.trim()) || undefined
 }
 
+/**
+ * The configured complete-path URL carrying the query the caller built. The URL the SDK assembles is
+ * discarded so the configured route is used, but its query string is not: the Google SDK puts the
+ * required `alt=sse` there, and an endpoint that returns JSON instead of a stream breaks the parser.
+ * A parameter the configured URL already sets wins, so a user can override what the SDK asked for.
+ */
+function completePathTarget(url: string, input: RequestInfo | URL): string {
+  const source = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  let search: string
+  try {
+    search = new URL(source).search
+  } catch {
+    return url
+  }
+  if (!search) return url
+  try {
+    const target = new URL(url)
+    for (const [key, value] of new URLSearchParams(search)) {
+      if (!target.searchParams.has(key)) target.searchParams.append(key, value)
+    }
+    return target.toString()
+  } catch {
+    return url
+  }
+}
+
 /** Redirects every request to `url`, logging only origin and path so keys in query strings never leak. */
 function sendToCompletePath(inner: typeof globalThis.fetch, url: string): typeof globalThis.fetch {
-  const loggedUrl = redactUrlForLog(url)
-  return (_input, init) => {
-    logger.debug('Sending request to complete-path endpoint', { url: loggedUrl })
-    return inner(url, init)
+  return (input, init) => {
+    const target = completePathTarget(url, input)
+    logger.debug('Sending request to complete-path endpoint', { url: redactUrlForLog(target) })
+    return inner(target, init)
   }
 }
 

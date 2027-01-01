@@ -1068,10 +1068,13 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
       })
     const model = makeModel({ id: 'my-gateway::gpt-4o', apiModelId: 'gpt-4o' })
-    const sendThroughConfig = async (provider: ReturnType<typeof makeProvider>) => {
+    const sendThroughConfig = async (
+      provider: ReturnType<typeof makeProvider>,
+      input = 'https://ignored.example.com/chat/completions'
+    ) => {
       vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
       const config = await providerToAiSdkConfig(provider, model)
-      await (config.providerSettings as { fetch: typeof fetch }).fetch('https://ignored.example.com/chat/completions', {
+      await (config.providerSettings as { fetch: typeof fetch }).fetch(input, {
         method: 'POST',
         body: '{}'
       })
@@ -1087,6 +1090,25 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       await sendThroughConfig(buildCustomProvider('https://gateway.example.com/v9/run?lane=blue#', true))
 
       expect(net.fetch).toHaveBeenCalledWith('https://gateway.example.com/v9/run?lane=blue', expect.anything())
+    })
+
+    it('keeps a query parameter the SDK put on the URL it built', async () => {
+      // The Google SDK asks for a stream with `alt=sse`; dropping it gets JSON back and breaks the parser.
+      await sendThroughConfig(
+        buildCustomProvider('https://gateway.example.com/custom/route', true),
+        'https://ignored.example.com/v1beta/models/gemini:streamGenerateContent?alt=sse'
+      )
+
+      expect(net.fetch).toHaveBeenCalledWith('https://gateway.example.com/custom/route?alt=sse', expect.anything())
+    })
+
+    it('lets the configured URL win over a parameter the caller also set', async () => {
+      await sendThroughConfig(
+        buildCustomProvider('https://gateway.example.com/v9/run?alt=json', true),
+        'https://ignored.example.com/v1beta/models/gemini:streamGenerateContent?alt=sse'
+      )
+
+      expect(net.fetch).toHaveBeenCalledWith('https://gateway.example.com/v9/run?alt=json', expect.anything())
     })
 
     it('does not rewrite the request URL when completePath is not enabled', async () => {
