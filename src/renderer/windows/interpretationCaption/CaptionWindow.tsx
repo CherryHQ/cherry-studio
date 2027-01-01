@@ -9,7 +9,9 @@ import { CaptionFlow } from '@renderer/components/interpretation/CaptionFlow'
 import { type CaptionSession, useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { hasText } from '@renderer/components/interpretation/captionStage'
 import { captionMetrics, captionStyle } from '@renderer/components/interpretation/captionStyle'
+import { chosenTexts } from '@renderer/components/interpretation/transcript'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
+import { useTranscriptKeeping } from '@renderer/components/interpretation/useTranscriptKeeping'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { isLinux } from '@renderer/utils/platform'
@@ -87,11 +89,13 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const [refusal, setRefusal] = useRefusal()
   const hasCaptions = session.segments.some((segment) => hasText(segment, metrics))
   const message = useCaptionMessage(session, hasCaptions, refusal)
+  const keeping = useTranscriptKeeping(sessionId)
+  const hasTranscript = ended && session.segments.some((segment) => chosenTexts(segment).length > 0)
 
-  // The focused button went away with the toolbar.
+  // The focused button went away with the toolbar, or with the question that it answered.
   useEffect(() => {
     if (ended && document.hasFocus() && document.activeElement === document.body) content.current?.focus()
-  }, [ended])
+  }, [ended, keeping.status])
 
   const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
   const refuse = (error: unknown) => setRefusal(refusalReason(error))
@@ -146,6 +150,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
           <CaptionEndCard
             session={session}
             problem={refusal ?? (state.phase === 'failed' ? state.reason : undefined)}
+            keeping={hasTranscript ? keeping : undefined}
             transcriptOpen={transcript.open}
             onTranscript={transcript.toggle}
             onRestart={() => {

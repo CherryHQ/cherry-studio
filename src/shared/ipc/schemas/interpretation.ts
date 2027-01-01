@@ -69,8 +69,6 @@ export const interpretationRequestSchemas = {
     input: z.void(),
     output: z.custom<InterpretationSnapshot>()
   }),
-  /** Deletes the text of the session that ended last. Every window receives `cleared`. Refused while it is active. */
-  'ai.interpretation.session.clear_transcript': defineRoute({ input: session, output: z.void() }),
   /** Kept transcripts of sessions that have ended, latest first. */
   'ai.interpretation.transcript.list': defineRoute({
     input: z.void(),
