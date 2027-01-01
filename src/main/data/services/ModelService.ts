@@ -13,6 +13,7 @@ import { isEqual } from 'es-toolkit/compat'
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
 import { inferReasoningOwnedBy, REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -1246,6 +1247,42 @@ class ModelService {
     }
 
     return this.enrichRowsFromRegistryTx(db, rows)
+  }
+
+  /** Explicit opt-in refresh or single-field reset. Listing never calls this. */
+  applyProviderMetadata(
+    providerId: string,
+    modelId: string,
+    incoming: ProviderModelMetadata,
+    resetField?: ModelMetadataField
+  ): Model {
+    providerService.assertAvailable(providerId)
+    assertManagedCherryAiDefaultModelMutationAllowed(providerId, modelId, 'refresh model metadata')
+    const db = application.get('DbService').getDb()
+    const result = db.transaction((tx) => {
+      const [existing] = tx
+        .select()
+        .from(userModelTable)
+        .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+        .limit(1)
+        .all()
+      if (!existing) throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+      if (resetField && existing.providerMetadata?.[resetField] === undefined) {
+        throw DataApiErrorFactory.invalidOperation(
+          'reset provider metadata',
+          'No provider value is available for this field'
+        )
+      }
+      const resolved = this.enrichRowsFromRegistryTx(tx, [existing])[0]
+      const updates = providerMetadataPatch(existing, resetField ? {} : incoming, resolved, resetField)
+      const [row] = tx.update(userModelTable).set(updates).where(eq(userModelTable.id, existing.id)).returning().all()
+      return this.enrichRowsFromRegistryTx(tx, [row])[0]
+    })
+    notifyDataApiDataChange([
+      { endpoint: '/models', kind: 'projection' },
+      { endpoint: '/models/:uniqueModelId*', routeParams: { uniqueModelId: result.id } }
+    ])
+    return result
   }
 
   /**
