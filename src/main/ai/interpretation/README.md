@@ -85,11 +85,31 @@ session has ended.
 
 ## Delete what was said
 
-The service keeps the text of the last session in memory only, also after the caption window has been closed. The
-next session replaces it, and switching the plugin off deletes it. `session.clear_transcript` with the `sessionId` of
-`state` deletes it earlier; main-process code calls `clearTranscript(sessionId)`. Both are refused with
+`InterpretationSessionService` keeps the text of the last session in memory only, also after the caption window has
+been closed. The next session replaces it, and switching the plugin off deletes it. `session.clear_transcript` with the
+`sessionId` of `state` deletes it earlier; main-process code calls `clearTranscript(sessionId)`. Both are refused with
 `invalid_request` until that session has ended, so offer them only in phase `stopped` or `failed`. Phase, failure
-reason and clock stay, because they hold no text.
+reason and clock stay, because they hold no text. `onTextDropped` names a session once its text has left the memory.
+
+To delete a session everywhere, also from the disk, use `transcript.delete` of the next section.
+
+## Kept transcripts
+
+`InterpretationTranscriptService` stores what was said once the preference `feature.interpretation.transcript.keep` is
+`on`, and nothing before. The [transcripts Spec](../../../../.agents/notes/proposed/feature/2026-12-31-interpretation-transcripts.md)
+owns the rules. Each session has a folder named by its ID, outside everything that Cherry Studio backs up.
+
+- `list()` gives the heads of all sessions that have ended, latest first, and `read(sessionId)` the whole text with
+  IDs and revisions unchanged. `read` throws a `TranscriptReadError`: `transcript_not_found` or `transcript_unreadable`.
+  Windows use `ai.interpretation.transcript.list` and `read`, and list again after `transcript.changed`.
+- `onDeleted` names sessions whose text is gone for good, neither on the disk nor in memory. Stop what still works with
+  it. A kept session that only leaves the memory is not named.
+- What is made from a transcript lies beside it, in `directoryOf(sessionId)`. Never create that folder: it is missing
+  when the transcript is not kept or was deleted, and then nothing may be stored.
+- `interpretation.transcript.result` in the shared cache says whether the last session could be stored. After a problem,
+  `transcript.retry` tries again; so does the service, once a minute.
+- Everything that touches the files goes through one queue. Keep it that way: a late write would bring back what was
+  deleted. An error of the parser quotes the text, so log its name only.
 
 ## Supply audio
 
