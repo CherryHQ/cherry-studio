@@ -72,9 +72,15 @@ A silent microphone loses what people say in that time. So if it can hear a read
 
 With both sources it waits at most until the oldest waiting sentence is four seconds old. Speech is detected in the mix of both, and a call may never pause for a second. The other side of the call is still heard through system sound. Only what people in the room say during the reading is lost. If someone there is still speaking when such a reading begins, it cuts them off. The session then gets a gap for the time of that reading. The captions tell it, and the transcript keeps it.
 
+One such reading would often follow the next, and people in the room would hardly be heard. After each reading with both sources, the microphone therefore stays open for at least three seconds, unless nobody has spoken for a second. Then the next one may begin.
+
 As long as reading is on and the output is not marked as headphones, this stands next to the switch, not in a tooltip:
 
 > While a translation is read aloud, the microphone is silent, and what people say then is lost. With headphones it keeps listening.
+
+If the microphone and system sound are also chosen together, this follows, also before a session starts:
+
+> Headphones are recommended while the microphone and system sound are used together. Through loudspeakers, much of what people in the room say is lost. Put them on and mark them below.
 
 The silence of a reading that begins in a pause is not reported as a gap. A gap says that something is missing, and one for every sentence would bury the real ones. Instead, the caption window says in words that the microphone is silent, for as long as it is. That is a calm note and not a warning. Screen readers do not announce it, because they would talk over the voice. It is not reported as a microphone without signal either, and the automatic gain does not learn from it.
 
@@ -98,7 +104,7 @@ Waiting sentences are ordered by when they began. When two people overlap, the f
 
 With the switch off, every sentence is read at the chosen speed. Nothing is skipped, and the voice falls further and further behind people who keep talking.
 
-The same rules hold while the voice waits for a pause. During a long speech into the microphone alone, nothing is read through loudspeakers until the pause comes. When the voice catches up, it then reads the newest sentence. With both sources the wait ends after four seconds, so the voice keeps up with a call that never pauses, and skips only when its readings take too long.
+The same rules hold while the voice waits for a pause. During a long speech into the microphone alone, nothing is read through loudspeakers until the pause comes. When the voice catches up, it then reads the newest sentence. With both sources the wait ends after four seconds, so the voice goes on beside a call that never pauses. The three seconds between two readings cost time as well, so it skips part of a lively call.
 
 ## Lifecycle, failure, and recovery
 
@@ -123,6 +129,7 @@ The same rules hold while the voice waits for a pause. During a long speech into
 - **Half a second covers the echo of a room and the delay of an output.** Revisit if a trial with wireless loudspeakers still recognises the end of a reading.
 - **A second without speech is a pause.** Revisit if the voice often begins while someone only takes a breath. A shorter time hardly helps in a lively meeting: in the one under Risks, half a second would have added about two sentences.
 - **Four seconds are long enough to wait for a pause beside a call.** Revisit if the voice often cuts off people in the room, or still skips much of a call.
+- **Three seconds between two readings let people in the room be heard.** Three in four clauses of the recorded meeting are shorter. Revisit if answers from the room are still lost, or if people miss too much of the call. Under Risks are the numbers for other lengths.
 - **1.25 times and 8 seconds suit a conversation.** They come from the product design and have not been measured.
 - **A sentence can be turned into sound quickly enough as a whole.** Revisit if a local model often needs more than a second before it speaks. Its sound could then be played while it is made.
 - **A change of the output device is announced.** Some computers use one device for a built-in loudspeaker and its headphone socket and announce nothing. Revisit if people mark such a device as headphones and then unplug them.
@@ -179,10 +186,10 @@ Seven preferences are added with defaults. No stored data changes. Sessions with
 - AC3 — Pausing, stopping, a failure, a change of language, turning off reading or the plugin, and closing the window silence the voice at once, and nothing that waited is read later. (verification: unit, renderer)
 - AC4 — With loudspeakers or an unknown output, nothing that the microphone hears during a span reaches the engine, and what it heard before or after does. With marked headphones the microphone keeps listening. (verification: unit)
 - AC5 — In a session that hears system sound, translations are read only if its state says that Cherry Studio is left out. Otherwise nothing is read, also with headphones, captions go on, and the page gives the reason. (verification: unit, renderer)
-- AC6 — While a source can hear the voice, a reading begins only in a pause, or with both sources once the oldest waiting sentence is four seconds old. If it then cuts off someone in the room, the captions and the transcript show a gap. Silence ends even if the window never answers, and is not shown as a microphone without signal. (verification: unit)
+- AC6 — While a source can hear the voice, a reading begins only in a pause, or with both sources once the oldest waiting sentence is four seconds old and the microphone has been open for three seconds since the last reading. If it then cuts off someone in the room, the captions and the transcript show a gap. Silence ends even if the window never answers, and is not shown as a microphone without signal. (verification: unit)
 - AC7 — The main process and every window can see which segment is being read, and its start and end in session time. (verification: unit)
 - AC8 — A change of the output during a reading stops it and applies the mark of the new device. A missing voice or device is shown and never replaced. (verification: unit, renderer)
-- AC9 — The page changes the switch, the voice of each language, speed, volume, output device, the headphones mark and catching up, and a running session follows. Explanations sit behind info icons. States and errors are visible, and so is the warning about loudspeakers next to the switch. A language without a voice comes with the way to install one. (verification: renderer)
+- AC9 — The page changes the switch, the voice of each language, speed, volume, output device, the headphones mark and catching up, and a running session follows. Explanations sit behind info icons. States and errors are visible, and so is the warning about loudspeakers next to the switch. With both sources it also recommends headphones. A language without a voice comes with the way to install one. (verification: renderer)
 - AC10 — A sample plays with the chosen voice, speed, volume and device, and is refused while a source listens or a dictation runs. (verification: unit, renderer)
 - AC11 — In the running application, a session with recorded speech reads its translations in order, does not interpret itself, and follows every setting. (verification: Electron)
 - AC12 — The button in the caption toolbar turns reading on and off during a session and shows when nothing can be read. When the voice has waited about four seconds for a pause, the button shows that without a warning. Its tooltip and the explanation of the headphones mark say that the voice does not wait with headphones. While the microphone is silent, the caption window says so. It does not look like a fault, and screen readers do not announce it. (verification: renderer, Electron)
@@ -192,5 +199,17 @@ Seven preferences are added with defaults. No stored data changes. Sessions with
 Through loudspeakers, people who talk over the voice are not heard, and Cherry Studio can only say so. When people hardly pause, little is read through them: in two minutes of a lively recorded meeting, 2 of 37 sentences. With headphones, all sentences of another part of that recording were read, 17 in 48 seconds. With only the microphone, the voice still waits for as long as it takes, because words that are lost are worse than a voice that waits. The button in the toolbar says so, so that it does not look broken.
 
 With both sources and loudspeakers, somebody in the room who talks for longer than four seconds can be cut off. The gap is shown, and headphones avoid it. The microphone hears the call as well, so a voice in the room is only recognised while the computer is quiet for a moment. If both talk at once without such a moment, the gap is not shown.
+
+The more of a call is read through loudspeakers, the less of the room is heard. In a run of the application without the three seconds, the microphone was silent for about 20 of 29 seconds. A simulation shows what the open time changes. It used the real service, a call without any pause, and 138 sentences with their times from three runs of the recorded meeting, and readings as long as the system's voices need on average. "Heard" is the share of clauses that get through whole if the person waits for the voice to end:
+
+| Open between two readings | Sentences read | Microphone silent | Clauses heard |
+| --- | --- | --- | --- |
+| Not at all | 94 of 138 | 74% | 32% |
+| 1 second | 77 | 62% | 51% |
+| 2 seconds | 68 | 57% | 58% |
+| **3 seconds** | **60** | **48%** | **68%** |
+| 4 seconds | 52 | 43% | 76% |
+
+From two to three seconds, the share of three-second clauses that get through nearly doubles, from 33% to 64%. A fourth second adds little to that, and costs as many sentences again. With headphones none of this is needed.
 
 A device that is wrongly marked as headphones can start a loop, which the order of readings cannot stop. The voice, recognition and translation share one processor, so a slow computer reads later or skips more. If the state of system sound wrongly says that Cherry Studio is left out, the voice is interpreted again.
