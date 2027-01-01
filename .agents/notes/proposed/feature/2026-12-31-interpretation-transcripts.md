@@ -134,6 +134,8 @@ So one event covers minutes on the disk and minutes in memory. Requests for a na
 
 `ai.interpretation.transcript.delete` and `delete_all` remove transcripts, and `ai.interpretation.transcript.changed` tells every window that the list is different. `delete` also clears the session in memory if it is the same one, and so replaces `ai.interpretation.session.clear_transcript` for windows.
 
+`interpretation.transcript.result` in the shared cache says whether the last session could be stored, and if not, why: the disk is full, access is denied, or something else. `ai.interpretation.transcript.retry` tries again at once, and the service does so once a minute.
+
 Recordings, writing minutes, correcting text, renaming speakers, searching through all transcripts, and choosing the folder or the content of notes stay out of this change.
 
 ## Compatibility and migration

@@ -134,6 +134,8 @@ Status: proposed
 
 `ai.interpretation.transcript.delete` 和 `delete_all` 删除记录，`ai.interpretation.transcript.changed` 通知所有窗口列表变了。如果删除的就是内存里的那场会话，`delete` 也会清除它，因此窗口改用它代替 `ai.interpretation.session.clear_transcript`。
 
+共享缓存里的 `interpretation.transcript.result` 说明最后一场会话有没有存下来；没有的话，还说明原因：磁盘已满、没有权限，或其他问题。`ai.interpretation.transcript.retry` 会马上再试一次，服务自己也会每分钟再试。
+
 录音、撰写纪要、改正文字、给说话人改名、搜索所有记录，以及选择笔记的文件夹或内容，都不在这次改动里。
 
 ## 兼容性与迁移
