@@ -51,7 +51,7 @@ Pending questions、Relevant files、Next steps；`validateHandoff` 会拒绝缺
 
 ## 保存与附加
 
-没有显式操作就不会导出任何内容。"保存 Markdown" 通过 `window.api.file.save` 写入编辑后
+没有显式操作就不会导出任何内容。"保存 Markdown" 通过类型化的 `file.save_text` 命令（`ipcApi.request('file.save_text', …)`）写入编辑后
 的文本。"附加到新会话" 在同一助手下创建新话题（或在同一 Agent 下创建新会话），并通过
 `HomePage.tsx` 与 `AgentPage.tsx` 中的草稿缓存把审阅后的文件作为编辑器草稿写入；新会话
 的第一条请求携带交接文件，而不是原始 transcript。源会话永远不会被修改。

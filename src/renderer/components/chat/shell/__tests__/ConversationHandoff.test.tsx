@@ -154,6 +154,19 @@ describe('ConversationHandoff', () => {
     render(<ConversationHandoff sessionId="dismissed-topic" modelId={modelId} hasMessages percentage={85} />)
     expect(screen.queryByRole('status')).toBeNull()
   })
+  it('names the single model that will receive the transcript', () => {
+    // No picker in this case, so the dialog itself has to identify the recipient.
+    render(<ConversationHandoff sessionId="topic" modelId={modelId} modelName="Default Chat Model" hasMessages />)
+    fireEvent.click(screen.getByText('handoff.create'))
+
+    expect(screen.getByText(/Default Chat Model/)).toBeInTheDocument()
+  })
+  it('falls back to the model id when no display name is supplied', () => {
+    render(<ConversationHandoff sessionId="topic" modelId={modelId} hasMessages />)
+    fireEvent.click(screen.getByText('handoff.create'))
+
+    expect(screen.getByText(new RegExp(modelId))).toBeInTheDocument()
+  })
   it('requires generation and explicit saving, and exports the edited text', async () => {
     render(<ConversationHandoff sessionId="topic" modelId={modelId} hasMessages />)
     fireEvent.click(screen.getByText('handoff.create'))

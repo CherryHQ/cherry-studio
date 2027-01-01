@@ -21,6 +21,8 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 interface Props {
   sessionId: string
   modelId?: UniqueModelId
+  /** Display name for {@link modelId}, shown when the dialog has no picker to identify it. */
+  modelName?: string
   /** Composer models when several are selected; the user picks one for generation. */
   modelCandidates?: Model[]
   hasMessages: boolean
@@ -76,6 +78,7 @@ export function ConversationHandoff(props: Props) {
 function ConversationHandoffSession({
   sessionId,
   modelId,
+  modelName,
   modelCandidates,
   hasMessages,
   percentage,
@@ -216,6 +219,13 @@ function ConversationHandoffSession({
           {error ? (
             <p role="alert" className="text-sm text-destructive">
               {t('handoff.error')}
+            </p>
+          ) : null}
+          {!needsModelChoice && modelId ? (
+            // A single-model handoff has no picker, so name the model that will receive the
+            // transcript before the user generates anything.
+            <p className="text-xs text-muted-foreground">
+              {t('handoff.model')}: {modelName ?? modelId}
             </p>
           ) : null}
           {needsModelChoice && modelCandidates ? (

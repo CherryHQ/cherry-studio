@@ -60,7 +60,7 @@ decisions, Constraints, Pending questions, Relevant files, and Next steps;
 ## Save and attachment
 
 Nothing is exported without an explicit action. "Save Markdown" writes the edited text
-through `window.api.file.save`. "Attach to new conversation" creates a fresh topic in
+through the typed `file.save_text` command (`ipcApi.request('file.save_text', …)`). "Attach to new conversation" creates a fresh topic in
 the same assistant (or a fresh session for the same agent) and seeds the reviewed file
 as a composer draft through the draft caches in `HomePage.tsx` and `AgentPage.tsx`; the
 first request then carries the handoff file, not the original transcript. The source

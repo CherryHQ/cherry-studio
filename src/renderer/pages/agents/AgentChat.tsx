@@ -315,9 +315,12 @@ const AgentChat = ({
   const canReviewDiagnosticReport = isSupportAgent || isAssistantAgent
   const isActiveAgentLoading = conversationBootstrap.resources.agentLoading
   const activeModel = conversationBootstrap.resources.model
-  // Local CLI agents have no provider model, so a manual handoff falls back to the model the
-  // quick-assistant one-shots use; otherwise the handoff action stays permanently disabled.
-  const { quickModel: handoffFallbackModel } = useDefaultModel()
+  // Local CLI agents have no provider model, so a manual handoff falls back to the user's
+  // configured default chat model, then to the quick-assistant model when no default is set;
+  // otherwise the handoff action stays permanently disabled. The dialog names the model it will
+  // use, so the fallback never sends the transcript to an unnamed provider.
+  const { defaultModel, quickModel } = useDefaultModel()
+  const handoffFallbackModel = defaultModel ?? quickModel
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
   const { updateSession, reassignSessionAgent } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
@@ -871,6 +874,7 @@ const AgentChat = ({
             key={runtimeSessionId}
             sessionId={runtimeSessionId}
             modelId={activeModel?.id ?? handoffFallbackModel?.id}
+            modelName={activeModel?.name ?? handoffFallbackModel?.name}
             hasMessages={runtimeUiMessages.length > 0}
             percentage={handoffUsage.percentage}
             onNewTopic={
