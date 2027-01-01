@@ -6,12 +6,18 @@ import path from 'node:path'
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type ServerPluginContext, invokePluginRpc } from '@cherrystudio/plugin-sdk/server'
+import {
+  type ServerPluginContext,
+  type SurfaceProvider,
+  type SurfaceSlotReader,
+  type SurfaceSnapshot,
+  invokePluginRpc
+} from '@cherrystudio/plugin-sdk/server'
 
 import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import { type VcsProvider, vcsProviderToken } from '../../contract'
 import { REF_LIST_LIMIT } from '../../contract/refList'
-import { executeAction } from '../actions'
+import { executeAction, reviewRevision } from '../actions'
 import { createGit, GitCommandError } from '../git'
 import vcsServerPlugin from '../index'
 import {
@@ -329,13 +335,21 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     const records = new Map<string, unknown>()
     let router!: Parameters<typeof invokePluginRpc>[0]
     let provider!: VcsProvider
+    let surfaces!: SurfaceProvider
+    const generateText = vi.fn(
+      async (_input: { prompt: string; system?: string; model: string; signal?: AbortSignal }) =>
+        '  Update the widget  '
+    )
     await vcsServerPlugin.setup!({
       system: { shellEnv: async () => ({ ...cleanShellEnv, ...extraEnv }), findExecutable: async () => gitPath },
       paths: { data: tmp, userAssets: tmp, repositories: tmp },
-      registerSurfaces: () => {},
+      registerSurfaces: (value: SurfaceProvider) => {
+        surfaces = value
+      },
+      model: { generateText },
       events: { emit },
       storage: {
-        kv: { list: async () => [] },
+        kv: { list: async () => [{ key: 'settings.git.commitPrompt', record: { value: 'Use short subjects.' } }] },
         entity: {
           get: async (...keys: string[]) => ({ value: records.get(JSON.stringify(keys)) }),
           set: async (entity: string, id: string, ns: string, key: string, value: unknown) =>
@@ -361,11 +375,73 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       if (!result.ok) throw new Error(result.error.message)
       return result.data
     }
-    return { call, provider, emit }
+    const overview = (
+      demand: SurfaceSlotReader['demand'] = ['summary'],
+      changed = vi.fn(),
+      signal = new AbortController().signal
+    ) =>
+      surfaces.read(
+        { workspacePath: repo, sessionId: 'overview', workspaceId: 'local', environmentId: null, locale: 'en-us' },
+        signal,
+        { demand, changed, signal }
+      )
+    return { call, provider, emit, overview, generateText }
   }
 
+  function review(snapshot: SurfaceSnapshot, ref = 'commit') {
+    const action = snapshot.actions.find((item) => item.ref === ref)
+    if (!action || !('kind' in action) || action.kind !== 'host' || action.request.type !== 'openCommitDialog')
+      throw new Error('No commit dialog')
+    const { revision, target, actionId } = action.request
+    return { workspacePath: repo, revision, target, actionId }
+  }
+
+  it('compares against the chosen base but drafts only the local snapshot and refuses stale approvals', async () => {
+    const { call, overview, generateText } = await setupPlugin()
+    await writeFile(path.join(repo, 'already-committed.ts'), 'history')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'history')
+    await call(['changes', 'setTargetBranch'], {
+      workspacePath: repo,
+      sessionId: 'overview',
+      targetBranch: 'refs/heads/main'
+    })
+    await writeFile(path.join(repo, 'client.test.ts'), 'private test')
+    await writeFile(path.join(repo, 'README.md'), 'private docs')
+    await writeFile(path.join(repo, 'asset.svg'), 'private asset')
+    const before = sh(repo, 'rev-parse', 'HEAD')
+    const snapshot = await overview()
+    expect(snapshot.actions).toContainEqual(
+      expect.objectContaining({
+        request: { type: 'openDiffReview', sourceId: 'vcs.changes', scopeId: 'vcs:target:refs%2Fheads%2Fmain' }
+      })
+    )
+    expect(JSON.stringify(snapshot.summary)).toContain('+4')
+    expect(JSON.stringify(snapshot.summary)).not.toContain('README')
+    const hint = JSON.stringify(snapshot.summaryInline?.hint)
+    for (const text of ['Code', 'Tests', 'Docs', 'Other', 'Total']) expect(hint).toContain(text)
+    expect(generateText).not.toHaveBeenCalled()
+    const request = review(snapshot)
+    const suggestion = { workspacePath: repo, revision: request.revision }
+    await expect(call(['changes', 'suggest'], suggestion)).resolves.toBe('Update the widget')
+    expect(generateText).toHaveBeenCalledTimes(1)
+    const [input] = generateText.mock.calls[0]
+    expect(input).toMatchObject({ model: 'quick', system: 'Use short subjects.' })
+    expect(input.prompt).toContain('client.test.ts')
+    expect(input.prompt).not.toContain('already-committed')
+    expect(input.prompt).not.toContain('private')
+    expect(input.prompt).not.toContain(repo)
+    await writeFile(path.join(repo, 'client.test.ts'), 'another test')
+    await expect(call(['changes', 'suggest'], suggestion)).rejects.toThrow(/changed/i)
+    await expect(call(['changes', 'execute'], { ...request, message: 'approve stale text' })).rejects.toThrow(
+      /changed/i
+    )
+    expect(generateText).toHaveBeenCalledTimes(1)
+    expect(sh(repo, 'rev-parse', 'HEAD')).toBe(before)
+  })
+
   it('refreshes the published workspace for another plugin that checks out and stages through its provider', async () => {
-    const { provider, emit, call } = await setupPlugin()
+    const { provider, emit, overview } = await setupPlugin()
     await provider.checkoutBranch(repo, { branch: 'main' })
     expect(emit).toHaveBeenCalledExactlyOnceWith(
       'vcs.changes.updated',
@@ -376,13 +452,9 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     emit.mockClear()
     await writeFile(path.join(repo, 'a.txt'), 'from a sibling plugin')
     await provider.stage(repo, ['a.txt'])
-    expect(await call(['changes', 'status'], { workspacePath: repo })).toMatchObject({
-      target: 'main',
-      actions: expect.arrayContaining([
-        expect.objectContaining({ id: 'commit' }),
-        expect.objectContaining({ id: 'commit-push', disabled: false })
-      ])
-    })
+    const row = await overview()
+    expect(review(row)).toMatchObject({ target: 'main' })
+    expect(review(row, 'commit-push')).toMatchObject({ target: 'main' })
     expect(emit).toHaveBeenCalledExactlyOnceWith(
       'vcs.changes.updated',
       { workspacePath: repo },
@@ -391,20 +463,20 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     )
   })
 
-  it('shares native reads across windows and refreshes both projections after a commit whose push fails', async () => {
+  it('shares checkouts across mounted views and refreshes both after a failed push following a commit', async () => {
     const trace = path.join(tmp, 'commands.jsonl')
-    const { call, emit } = await setupPlugin({ GIT_TRACE2_EVENT: trace })
+    const { call, emit, overview, generateText } = await setupPlugin({ GIT_TRACE2_EVENT: trace })
     const checkout = { workspacePath: repo }
+    const changed1 = vi.fn()
+    const changed2 = vi.fn()
+    const active = new AbortController()
     const readControls = () =>
-      Promise.all(
-        ['status', 'status', 'working', 'status', 'working'].map((projection) =>
-          call(['changes', projection], checkout)
-        )
-      )
+      Promise.all([overview(['summary'], changed1), overview(['summary'], changed2, active.signal)])
     const counts = async () => {
       const commands = (await readFile(trace, 'utf8'))
         .trim()
         .split('\n')
+        .filter(Boolean)
         .map((line) => JSON.parse(line))
         .filter((entry) => entry.event === 'start')
         .map((entry) => entry.argv as string[])
@@ -415,40 +487,42 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     }
     sh(repo, 'remote', 'set-url', '--push', 'origin', path.join(tmp, 'missing.git'))
     await writeFile(path.join(repo, 'a.txt'), 'edited')
+    expect((await overview(['badge'])).summary).toBeUndefined()
+    await call(['changes', 'setTargetBranch'], { ...checkout, sessionId: 'overview', targetBranch: 'refs/heads/main' })
+    emit.mockClear()
+    await writeFile(trace, '')
+    await overview(['badge'])
+    expect(await counts()).toEqual({ status: 0, working: 0 })
     const before = await readControls()
-    expect(before[0]).toMatchObject({ dirtyCount: 1 })
-    expect(before[2]).toMatchObject({ files: [{ path: 'a.txt' }] })
-    expect(await counts()).toEqual({ status: 1, working: 1 })
-    await expect(
-      call(['changes', 'execute'], {
-        ...checkout,
-        target: 'feat/current',
-        actionId: 'commit-push',
-        paths: ['a.txt'],
-        message: 'saved'
-      })
-    ).resolves.toMatchObject({ kind: 'partial' })
+    expect(review(before[0])).toEqual(review(before[1]))
+    expect(await counts()).toEqual({ status: 1, working: 2 })
+    const commit = review(before[0], 'commit-push')
+    const outcome = await call(['changes', 'execute'], { ...commit, message: 'saved' })
+    expect(outcome).toMatchObject({ kind: 'partial', revision: sh(repo, 'rev-parse', 'HEAD') })
+    expect(changed1).toHaveBeenCalledTimes(1)
+    expect(changed2).toHaveBeenCalledTimes(1)
+    active.abort()
     expect(emit).toHaveBeenCalledExactlyOnceWith('vcs.changes.updated', checkout, checkout, { source: 'mutation' })
     await writeFile(trace, '')
-    const after = await readControls()
-    expect(after[0]).toMatchObject({ dirtyCount: 0 })
-    expect(after[2]).toMatchObject({ files: [] })
+    const after = await overview()
+    expect(after.actions.map(({ ref }) => ref)).toEqual(['review', 'push'])
     expect(await counts()).toEqual({ status: 1, working: 1 })
+    expect(generateText).not.toHaveBeenCalled()
     await writeFile(path.join(repo, 'a.txt'), 'outside Cherry')
-    expect(await call(['changes', 'status'], checkout)).toMatchObject({ dirtyCount: 1 })
+    expect(review(await overview()).target).toBe('feat/current')
+    await call(['changes', 'stage'], { ...checkout, paths: ['a.txt'] })
+    expect(changed1).toHaveBeenCalledTimes(2)
+    expect(changed2).toHaveBeenCalledTimes(1)
   })
 
   it('publishes a complete native control model for a clean, detached and blocked checkout', async () => {
-    const { call } = await setupPlugin()
+    const { call, overview } = await setupPlugin()
     const workspace = { workspacePath: repo }
     expect(await call(['env', 'status'], {})).toMatchObject({
       tone: 'success',
       fields: expect.arrayContaining([expect.objectContaining({ labelKey: 'settings.status.worktrees_root_label' })])
     })
-    expect(await call(['changes', 'status'], workspace)).toMatchObject({
-      target: 'feat/current',
-      actions: [{ labelKey: 'changes.quick.publish', kind: 'sync', direction: 'up' }]
-    })
+    expect((await overview()).actions.map(({ ref }) => ref)).toEqual(['review', 'push'])
     expect(
       await call(['branch', 'inspectSwitch'], {
         ...workspace,
@@ -461,10 +535,9 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       await call(['branch', 'inspectSwitch'], { ...workspace, targetKind: 'local', targetRef: 'refs/heads/main' })
     ).toMatchObject({ action: 'confirm', dirtyCount: 1 })
     sh(repo, 'checkout', '--detach')
-    expect(await call(['changes', 'status'], workspace)).toMatchObject({
-      target: null,
-      actions: [{ id: 'commit' }, { id: 'commit-push', disabled: true }]
-    })
+    const detached = await overview()
+    expect(detached.actions.map(({ ref }) => ref)).toEqual(['review', 'commit'])
+    expect(review(detached).target).toBeNull()
   })
 
   it('preserves project choices and unrelated options while keeping forks independent', async () => {
@@ -542,13 +615,14 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     ).rejects.toThrow()
   })
 
-  it('refuses stale, unknown and empty file selections without committing the staged index', async () => {
-    const { call } = await setupPlugin()
-    const workspacePath = repo
+  it('refuses stale, unknown, empty and path-specific submissions without committing the staged index', async () => {
+    const { call, overview } = await setupPlugin()
     await writeFile(path.join(repo, 'a.txt'), 'not yet approved')
     sh(repo, 'add', 'a.txt')
     const before = sh(repo, 'rev-parse', 'HEAD')
-    const input = { workspacePath, target: 'feat/current', actionId: 'commit', message: 'save' }
+    const input = { ...review(await overview()), message: 'save' }
+    await expect(call(['changes', 'execute'], { ...input, message: '   ' })).rejects.toThrow(/missing/i)
+    await expect(call(['changes', 'execute'], { ...input, paths: ['a.txt'] })).rejects.toThrow()
     await expect(call(['changes', 'execute'], { ...input, actionId: 'other' })).rejects.toThrow(/available/i)
     await expect(call(['changes', 'execute'], { ...input, paths: [] })).rejects.toThrow()
     sh(repo, 'checkout', 'main')
@@ -558,14 +632,14 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
   })
 
   it('rejects a detached commit and push before touching the index or creating a commit', async () => {
-    const { call } = await setupPlugin()
+    const { call, overview } = await setupPlugin()
     sh(repo, 'checkout', '--detach')
     await writeFile(path.join(repo, 'a.txt'), 'detached edit')
     sh(repo, 'add', 'a.txt')
     const before = sh(repo, 'rev-parse', 'HEAD')
     await expect(
       call(['changes', 'execute'], {
-        workspacePath: repo,
+        ...review(await overview()),
         message: 'do not commit',
         actionId: 'commit-push',
         target: null
@@ -575,18 +649,19 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('a.txt')
   })
 
-  it('publishes one workspace change after a selected commit establishes a remote branch', async () => {
-    const { call, emit } = await setupPlugin()
+  it('confirms all local changes in a single revision and establishes a remote branch', async () => {
+    const { call, emit, overview } = await setupPlugin()
     await writeFile(path.join(repo, 'a.txt'), 'publish')
-    await writeFile(path.join(repo, 'keep.txt'), 'untouched')
+    await writeFile(path.join(repo, 'keep.txt'), 'staged')
     sh(repo, 'add', 'keep.txt')
+    await writeFile(path.join(repo, 'new.txt'), 'untracked')
     const result = await call(['changes', 'execute'], {
-      workspacePath: repo,
-      paths: ['a.txt'],
-      message: 'publish',
-      actionId: 'commit-push',
-      target: 'feat/current'
+      ...review(await overview(), 'commit-push'),
+      message: 'publish'
     })
+    expect(sh(repo, 'show', 'HEAD:new.txt')).toBe('untracked')
+    expect(sh(repo, 'show', 'HEAD:a.txt')).toBe('publish')
+    expect(sh(repo, 'show', 'HEAD:keep.txt')).toBe('staged')
     const sha = sh(repo, 'rev-parse', 'HEAD')
     expect(result).toMatchObject({
       revision: sha,
@@ -595,7 +670,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       values: { sha: sha.slice(0, 7) }
     })
     expect(sh(remote, 'rev-parse', 'refs/heads/feat/current')).toBe(sha)
-    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('keep.txt')
+    expect(sh(repo, 'status', '--porcelain')).toBe('')
     expect(emit).toHaveBeenCalledExactlyOnceWith(
       'vcs.changes.updated',
       { workspacePath: repo },
@@ -605,7 +680,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
   })
 
   it('reports a completed commit but never pushes the new branch after a checkout', async () => {
-    const { provider, emit } = await setupPlugin()
+    const { provider, emit, overview } = await setupPlugin()
     await writeFile(path.join(repo, 'a.txt'), 'first')
     sh(repo, 'add', 'a.txt')
     const originalCommit = provider.commit.bind(provider)
@@ -617,7 +692,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     const push = vi.spyOn(provider, 'push')
     const result = await executeAction(
       provider,
-      { workspacePath: repo, message: 'first', actionId: 'commit-push', target: 'feat/current' },
+      { ...review(await overview(), 'commit-push'), message: 'first' },
       new AbortController().signal
     )
     expect(result).toMatchObject({
@@ -629,11 +704,31 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(emit).toHaveBeenCalledTimes(1)
   })
 
+  it('does not push another commit made on the same branch after the menu opened', async () => {
+    const { provider } = await setupPlugin()
+    const status = await provider.getStatus(repo)
+    const push = vi.spyOn(provider, 'push').mockResolvedValue(undefined)
+    const revision = reviewRevision(repo, status, [])
+    sh(repo, 'commit', '--allow-empty', '-m', 'changed while open')
+    await expect(
+      executeAction(
+        provider,
+        { workspacePath: repo, actionId: 'push', target: 'feat/current', revision },
+        new AbortController().signal
+      )
+    ).rejects.toThrow(/changed/i)
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('does not publish another branch when the displayed branch is stale', async () => {
     const { provider } = await setupPlugin()
     const push = vi.spyOn(provider, 'push')
     await expect(
-      executeAction(provider, { workspacePath: repo, actionId: 'push', target: 'main' }, new AbortController().signal)
+      executeAction(
+        provider,
+        { workspacePath: repo, actionId: 'push', target: 'main', revision: 'stale' },
+        new AbortController().signal
+      )
     ).rejects.toThrow(/changed/i)
     expect(push).not.toHaveBeenCalled()
   })

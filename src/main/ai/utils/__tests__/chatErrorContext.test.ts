@@ -1,6 +1,8 @@
 import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { PROXY_403_ERROR_MESSAGE } from '@shared/ai/providerError'
+
 import { chatErrorContext } from '../chatErrorContext'
 
 function apiCallError(): APICallError {
@@ -126,6 +128,27 @@ describe('chatErrorContext', () => {
     expect(serialized).not.toContain('my confidential prompt')
     expect(serialized).not.toContain('sk-live-secret')
     expect(serialized).not.toContain('session=abc')
+  })
+
+  it('names a gateway 403 page without logging its content, and keeps a provider JSON 403 redacted', () => {
+    const forbidden = (contentType: string, responseBody: string) =>
+      new APICallError({
+        message: 'Forbidden',
+        url: 'https://api.example.com/v1/chat/completions',
+        requestBodyValues: { model: 'gpt-5' },
+        statusCode: 403,
+        responseHeaders: { 'content-type': contentType },
+        responseBody
+      })
+
+    const gateway = chatErrorContext(
+      forbidden('text/html', '<html><head><title>403 Forbidden</title></head><body>request-id-secret</body></html>')
+    )
+    expect(gateway).toMatchObject({ statusCode: 403, errorMessage: PROXY_403_ERROR_MESSAGE })
+    expect(JSON.stringify(gateway)).not.toContain('request-id-secret')
+
+    const provider = chatErrorContext(forbidden('application/json', '{"error":{"message":"No access to this model"}}'))
+    expect(provider).toMatchObject({ statusCode: 403, errorMessage: '<string:9>' })
   })
 
   it('unwraps the provider failure a RetryError hides behind "failed after 3 attempts"', () => {

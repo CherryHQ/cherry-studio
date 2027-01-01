@@ -401,6 +401,7 @@
   "pr.state.closed": "Închis",
   "pr.state.draft": "CIORNĂ",
   "pr.state.merged": "Îmbinat",
+  "pr.state.queued": "În așteptare",
   "pr.tabs.artifacts": "Artefacte",
   "pr.tabs.checks": "Verificări",
   "pr.tabs.overview": "Prezentare generală",

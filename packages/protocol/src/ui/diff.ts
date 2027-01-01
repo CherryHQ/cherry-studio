@@ -16,7 +16,7 @@ export interface DiffFileFullContents {
 }
 
 export type DiffReviewTarget =
-  | { readonly kind: 'scope'; readonly scopeId: string; readonly filePath?: string }
+  | { readonly kind: 'scope'; readonly scopeId: string; readonly filePath?: string; readonly preferSaved?: boolean }
   | { readonly kind: 'turn'; readonly turnId: string; readonly filePath?: string }
   | { readonly kind: 'tool-call'; readonly toolCallId: string; readonly filePath?: string }
 

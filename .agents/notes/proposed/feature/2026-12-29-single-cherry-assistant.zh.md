@@ -127,7 +127,16 @@ Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/Cherr
 
 > 选择“智能批准”或“完全访问”，或者继承到其中之一后，能给这个机器人发消息的人都可以让 Cherry Assistant 在这台电脑上执行命令。
 
-渠道设置了允许名单时，这句话改为“允许的会话里的人”。名单里列的是会话而不是人，所以允许的群里每个成员都算在内。
+渠道设置了允许名单时，这句话改为写明名单允许的人。每个平台都有允许的会话名单，企业微信和钉钉还有允许的用户名单。设置了哪个名单，发消息的人就要通过哪个：
+
+| 设置了哪些名单 | 这句话写明的人 |
+| --- | --- |
+| 都没有 | 能给这个机器人发消息的人 |
+| 只有会话 | 允许的会话里的人 |
+| 只有用户 | 允许的用户 |
+| 两个都有 | 允许的会话里的允许用户 |
+
+会话名单里列的是会话而不是人。没有设置用户名单时，允许的群里每个成员都算在内。
 
 ## 不变量
 
@@ -216,7 +225,7 @@ Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/Cherr
 ### 文案、文档和测试
 
 - 反馈出错提示（`settings.about.feedback.agent_error`）和诊断就绪提示（`agent.builtin.cherry_support.diagnostics.prepared`）写的是 Cherry Support，而实际回应的可能是 Assistant。把两者在所有语言里都改成中性说法。共用的反馈技能里也提到了当前的 Support 对话。只在 Support 上显示的文字保留。
-- 渠道权限设置下方的说明是新增文案，每种语言都要有，按有没有允许名单各写一版。
+- 渠道权限设置下方的说明是新增文案，每种语言都要有，按允许名单的四种情况各写一版。
 - 更新 `docs/website/content/question-contact/ask.md`、`docs/website/content/advanced-basic/agent.md` 及其英文版，以及生命周期、工具审批和 app-state 参考文档。
 - [划词智能体窗口 note](../../implemented/feature/2026-10-27-selection-agent-window.md) 写着会话路由会重建被删除的 Assistant。实现时要注明这部分已被取代。
 - `composerPlaceholderLocalization.test.ts` 要求新用户数据里有 Support，必须修改。初始化、会话命令、反馈、划词、技能启动、智能体页面、智能体列表和市场的测试也会受影响。`builtinAgentCapabilities.test.ts` 目前断言 Assistant 在渠道里没有应用工具。新渠道的默认值需要用真实数据库测试 `AgentChannelService`，权限设置也需要测试。
@@ -283,7 +292,7 @@ Claude Agent 运行时没有这么严格。在 [#25621](https://github.com/Cherr
 - AC20 — 升级之后，每个已有渠道都保持原来保存的模式，null 也一样。在已经绑定 Assistant 的渠道上选择继承智能体设置，会保存为 null，之后只要不换智能体，编辑时就一直是 null。恢复备份和恢复已归档的 Assistant，都不会使用默认值。 (verification: unit)
 - AC21 — 渠道改绑到 Assistant 时，保留已保存的模式。null 会变成逐次确认，用户为上一个智能体选过继承智能体设置，或者原来的模式不受 Assistant 的运行时支持时，也是如此。改绑到其他智能体时，与现在一样保留已保存的模式。 (verification: unit)
 - AC22 — 渠道使用逐次确认时，`product_info` 和 `navigate` 在两种运行时上都能执行。Pi Durable 上拒绝所有 Shell 命令，Claude Agent 运行时上拒绝所有需要审批的 Shell 命令。 (verification: unit)
-- AC23 — 渠道绑定 Assistant 期间，权限设置里有一句说明，写明谁能让它在这台电脑上执行命令。这句话随允许名单变化，绑定其他智能体时不显示。 (verification: renderer)
+- AC23 — 渠道绑定 Assistant 期间，权限设置里有一句说明，写明谁能让它在这台电脑上执行命令。这句话随会话和用户两个允许名单变化，共四种情况，绑定其他智能体时不显示。 (verification: renderer)
 - AC24 — 升级之前为 `diagnose` 或 `apply_setting` 保存的自动批准会保留，在 Assistant 的渠道里与在 Support 的渠道里一样生效。没有开启时，除非使用完全访问，这两个工具在渠道里都被拒绝。计划模式下，即使开启了也会拒绝。 (verification: unit)
 
 ## 风险

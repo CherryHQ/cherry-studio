@@ -1,9 +1,10 @@
-import { type RefCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type RefCallback, use, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, ScrollArea } from '@cherrystudio/ui'
+import { Button, ScrollArea, Skeleton } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { ActivityLifecycleContext } from '@renderer/components/layout/KeepAliveActivity'
 import { AgentConversation } from '@renderer/hooks/plugins/agentScope'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -20,6 +21,9 @@ import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 const logger = loggerService.withContext('PluginPage')
 const closePage = (id: string) => void ipcApi.request('plugin.page.close', { id }).catch(() => {})
 
+const decline = (id: string, token: string) =>
+  void ipcApi.request('plugin.page.decide', { id, token, accept: false }).catch(() => {})
+
 type WindowAction = Extract<OutputFor<'plugin.page.decide'>, { kind: 'window' }>['action']
 type Conversation = Extract<WindowAction, { kind: 'conversation' }>
 type Completion = Omit<InputFor<'plugin.page.complete'>, 'id' | 'token'>
@@ -27,6 +31,7 @@ type View = OutputFor<'plugin.page.open'> & {
   signal: AbortSignal
   attach: RefCallback<HTMLWebViewElement>
 }
+type ApprovalOwner = { controller: AbortController; token: string | null; pending: boolean }
 type Props = Omit<InputFor<'plugin.page.open'>, 'dark' | 'force'> & { label: string }
 
 export function PluginPage(props: Props) {
@@ -40,18 +45,40 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
   const [conversation, setConversation] = useState<Conversation>()
   const tabId = useCurrentTabId()
   const [denied] = usePreference('plugin.official.denied_access')
-  const latestToken = useRef<string | null>(null)
+  const activity = use(ActivityLifecycleContext)
+  const suspended = useRef<{ reclaim: () => void; disconnect: () => void } | null>(null)
+  const visible = useRef<ApprovalOwner | null>(null)
   const [action, setAction] = useState<EventPayload<'plugin.page.pending'>['action']>(null)
   const [result, setResult] = useState<'success' | 'error' | null>(null)
   const [attempt, retry] = useState(0)
   // The opening theme is a hint. Keep the current selection and form on host theme changes.
   const [input] = useState(() => ({ pluginId, generation, route, dark: theme === ThemeMode.dark }))
+  // Permission to act on a preview ends on hide, even when the guest stays attached.
   useLayoutEffect(() => {
+    if (!view) return
+    const owner: ApprovalOwner = { controller: new AbortController(), token: null, pending: false }
+    visible.current = owner
+    return () => {
+      visible.current = null
+      owner.controller.abort()
+      if (owner.pending && owner.token && !view.signal.aborted) decline(view.id, owner.token)
+      setAction(null)
+      setResult(null)
+    }
+  }, [view])
+
+  useEffect(() => {
+    if (suspended.current) {
+      const { reclaim, disconnect } = suspended.current
+      suspended.current = null
+      reclaim()
+      return disconnect
+    }
+
     const controller = new AbortController()
     let id: string | undefined
     const retire = () => {
       controller.abort()
-      latestToken.current = null
       setConversation(undefined)
       setAction(null)
       id = undefined
@@ -73,7 +100,13 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     })
     const offAction = ipcApi.on('plugin.page.pending', (event) => {
       if (event.id !== id) return
-      latestToken.current = event.action?.token ?? null
+      const owner = visible.current
+      if (!owner) {
+        if (event.action) decline(event.id, event.action.token)
+        return
+      }
+      owner.token = event.action?.token ?? null
+      owner.pending = !!event.action
       setAction(event.action)
       setResult(null)
     })
@@ -94,19 +127,26 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
         if (!controller.signal.aborted) setView(null)
       }
     )
-    return () => {
+    const dispose = () => {
       controller.abort()
-      latestToken.current = null
       offAction()
       off()
       if (id) closePage(id)
     }
-  }, [input, attempt])
+    const disconnect = () => {
+      // Keep the guest and its revocation listener together until the tab closes or reclaims them.
+      if (activity?.isHidden() && id) suspended.current = { reclaim: activity.onSuspendedCleanup(dispose), disconnect }
+      else dispose()
+    }
+    return disconnect
+  }, [activity, input, attempt])
   if (view === undefined)
     return (
-      <p role="status" className="p-3 text-sm text-muted-foreground">
-        {t('common.loading')}
-      </p>
+      <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-3 p-4">
+        <Skeleton className="h-4 w-32" />
+        <Skeleton className="h-3 w-2/3" />
+        <Skeleton className="h-3 w-1/2" />
+      </div>
     )
   if (view === null)
     return (
@@ -149,8 +189,11 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     return { status: 'done' }
   }
   const decide = async (accept: boolean) => {
-    const { id, signal } = view
-    if (!action || latestToken.current !== action.token || signal.aborted) return
+    const { id } = view
+    const owner = visible.current
+    if (!action || !owner?.pending || owner.token !== action.token || view.signal.aborted) return
+    owner.pending = false
+    const signal = AbortSignal.any([view.signal, owner.controller.signal])
     setAction(null)
     try {
       const approve = accept && navigator.onLine
@@ -158,7 +201,13 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
       const topic = session && buildAgentSessionTopicId(session)
       const destination = topic && composerReplyDraftService.getDestination(tabId, topic)
       const response = await ipcApi.request('plugin.page.decide', { id, token: action.token, accept: approve })
-      if (!accept || latestToken.current !== action.token) return
+      if (!accept) return
+      if (signal.aborted || owner.token !== action.token) {
+        if (response.kind !== 'done' && !view.signal.aborted) {
+          await ipcApi.request('plugin.page.complete', { id, token: action.token, status: 'cancelled' })
+        }
+        return
+      }
       if (!approve) throw new Error('Offline')
       if (response.kind !== 'done') {
         let completion: Completion = { status: 'error' }
@@ -181,9 +230,9 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
         }
         if (completion.status === 'cancelled') return
       }
-      if (latestToken.current === action.token) setResult('success')
+      if (!signal.aborted && owner.token === action.token) setResult('success')
     } catch {
-      if (latestToken.current === action.token) setResult('error')
+      if (!signal.aborted && owner.token === action.token) setResult('error')
     }
   }
   return (

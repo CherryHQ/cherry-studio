@@ -9,6 +9,7 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { ContextHandoffFromAgent, ContextHandoffMode } from '@shared/data/types/uiParts'
 import { toFileUrl } from '@shared/utils/file'
 
@@ -63,7 +64,7 @@ function HandoffAgentBadge({
     : agent.emoji?.trim() || undefined
 
   let icon: React.ReactNode
-  if (effectiveType === 'local') {
+  if (effectiveType === 'local' && (liveAgent ? isBaseLocalAgent(liveAgent) : !agent.emoji && !agent.avatarFileId)) {
     icon = <LocalAgentIcon presetId={liveAgent?.localRuntime?.presetId} size={14} className="shrink-0" />
   } else if (resolvedAvatarSrc) {
     icon = (

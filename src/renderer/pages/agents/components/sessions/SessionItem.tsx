@@ -41,6 +41,7 @@ import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
+import { getAgentColorStyle } from '@renderer/utils/agentColor'
 import type { AgentSessionSidebarBadgeSlotContribution } from '@renderer/utils/agentPluginSlots'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/utils/chat/sessionListHelpers'
@@ -392,6 +393,7 @@ const SessionItem = ({
       }
     }
   })
+  const selectSession = useCallback(() => onPress(session.id), [onPress, session.id])
   const handlePress = useCallback(
     (event: MouseEvent) => {
       // ⌘/Ctrl-click opens the session in a new tab (browser-style), matching the hover action.
@@ -399,9 +401,9 @@ const SessionItem = ({
         handleOpenInNewTab()
         return
       }
-      onPress(session.id)
+      selectSession()
     },
-    [active, handleOpenInNewTab, onOpenInNewTab, onPress, session.id]
+    [active, handleOpenInNewTab, onOpenInNewTab, selectSession]
   )
 
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
@@ -486,7 +488,7 @@ const SessionItem = ({
         shouldRenderMetaRow &&
           'min-h-8 has-[[data-testid=agent-session-meta-row]:not(:empty)]:h-auto! has-[[data-testid=agent-session-meta-row]:not(:empty)]:items-start has-[[data-testid=agent-session-meta-row]:not(:empty)]:py-1.5 has-[[data-testid=agent-session-meta-row]:not(:empty)]:has-[[data-slot=emoji-icon]]:h-auto!'
       )}
-      style={{ cursor: 'pointer' }}
+      style={{ cursor: 'pointer', ...getAgentColorStyle(session.agentId) }}
       onClick={handlePress}
       onMouseDown={handleMiddleMouseDown}
       onMouseUp={handleMiddleMouseUp}
@@ -593,14 +595,14 @@ const SessionItem = ({
         {shouldRenderMetaRow && (
           <div
             data-testid="agent-session-meta-row"
-            className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] leading-4 text-muted-foreground empty:hidden">
+            className="flex min-w-0 items-center gap-1 text-[11px] leading-4 text-muted-foreground empty:hidden">
             {showProjectChip && (
               <span
                 data-testid="agent-session-meta-project"
                 title={session.workspace.name || session.workspace.path}
-                className="inline-flex max-w-28 min-w-0 shrink items-center gap-1">
+                className="inline-flex max-w-max min-w-3 flex-1 items-center gap-1">
                 <WorkspaceIcon icon={session.workspace.icon} size={11} className="shrink-0" />
-                <span className="truncate">
+                <span className="max-w-24 truncate">
                   {session.workspace.name || getWorkspacePathLabel(session.workspace.path)}
                 </span>
               </span>
@@ -611,7 +613,7 @@ const SessionItem = ({
                 title={
                   timeValue === session.lastActivityAt ? lastActivityLabel : formatSessionTime(timeValue, i18n.language)
                 }
-                className="truncate tabular-nums">
+                className="max-w-max min-w-0 flex-1 truncate tabular-nums">
                 {timeGroupDay !== undefined
                   ? formatSessionTime(timeValue, i18n.language, timeGroupDay)
                   : formatRelativeTime(timeValue, i18n.language)}
@@ -619,13 +621,19 @@ const SessionItem = ({
             )}
             {showModelChip && modelLabel && (
               <OverflowTitle title={modelLabel}>
-                <span data-testid="agent-session-meta-model" className="max-w-28 min-w-0 shrink truncate">
+                <span
+                  data-testid="agent-session-meta-model"
+                  className="max-w-[calc-size(max-content,min(size,7rem))] min-w-0 flex-1 truncate">
                   {modelLabel}
                 </span>
               </OverflowTitle>
             )}
             {hasPluginBadges && pluginSessionScope && (
-              <AgentSessionSidebarBadgeSlots entries={sidebarBadgeEntries} scope={pluginSessionScope} />
+              <AgentSessionSidebarBadgeSlots
+                entries={sidebarBadgeEntries}
+                scope={pluginSessionScope}
+                onSelectSession={selectSession}
+              />
             )}
           </div>
         )}

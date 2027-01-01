@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
@@ -119,6 +120,12 @@ function parseMessageSnapshot(raw: string | null): MessageSnapshot | null {
   } catch {
     return null
   }
+}
+
+function stripThreadPromptMeta(meta: AgentSessionContextRow['runtimeMeta']): AgentSessionContextRow['runtimeMeta'] {
+  if (!meta) return null
+  const { injectedPromptHash: _dropped, ...rest } = meta
+  return Object.keys(rest).length > 0 ? rest : null
 }
 
 class AgentSessionContextService {
@@ -897,6 +904,28 @@ class AgentSessionContextService {
     )
   }
 
+  /** Claude resume matches the context's config directory even when the turn has no fork checkpoint. */
+  relocateWorkspaceContextsTx(tx: DbOrTx, workspaceId: string, oldDataRoot: string): void {
+    const oldConfigDir = path.join(oldDataRoot, '.claude')
+    const newConfigDir = application.getPath('feature.agents.claude.root')
+    tx.update(contexts)
+      .set({
+        runtimeMeta: sql`json_set(${contexts.runtimeMeta}, '$.configDir', ${newConfigDir})`,
+        updatedAt: contexts.updatedAt
+      })
+      .where(
+        and(
+          eq(contexts.runtimeKind, 'claude-code'),
+          inArray(
+            contexts.sessionId,
+            tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.workspaceId, workspaceId))
+          ),
+          sql`json_extract(${contexts.runtimeMeta}, '$.configDir') = ${oldConfigDir}`
+        )
+      )
+      .run()
+  }
+
   saveCheckpointTx(tx: DbOrTx, contextId: string, messageId: string, checkpoint: RuntimeForkAnchor | unknown): void {
     const now = Date.now()
     tx.insert(contextCheckpoints)
@@ -1591,7 +1620,7 @@ class AgentSessionContextService {
           runtimeKind: parent.runtimeKind,
           durableStoreId: parent.durableStoreId,
           localProviderId: parent.localProviderId,
-          runtimeMeta: parent.runtimeMeta,
+          runtimeMeta: stripThreadPromptMeta(parent.runtimeMeta),
           nativeThreadId,
           status: 'active',
           spawnToolCallId: toolCallId,
@@ -1773,7 +1802,7 @@ class AgentSessionContextService {
       runtimeKind: context.runtimeKind,
       durableStoreId: context.durableStoreId,
       localProviderId: context.localProviderId,
-      runtimeMeta: context.runtimeMeta,
+      runtimeMeta: stripThreadPromptMeta(context.runtimeMeta),
       nativeThreadId: uuid(),
       status: 'pending',
       handoffCutoffMessageId: cutoff,
@@ -1935,6 +1964,66 @@ class AgentSessionContextService {
     })
     this.notifyReclaimable(result.superseded)
     return result
+  }
+
+  /** Persist the digest of the latest fallback `<agent_instructions>` delivered to a native thread. */
+  setInjectedPromptHash(id: string, injectedPromptHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedPromptHash ?? '') === injectedPromptHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedPromptHash) nextMeta.injectedPromptHash = injectedPromptHash
+      else delete nextMeta.injectedPromptHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
+  /** Persist the digest of the latest `<agent_identity>` snapshot delivered to a native thread. */
+  setInjectedIdentityHash(id: string, injectedIdentityHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedIdentityHash ?? '') === injectedIdentityHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedIdentityHash) nextMeta.injectedIdentityHash = injectedIdentityHash
+      else delete nextMeta.injectedIdentityHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
+  /** Persist the digest of the latest `<attached_skills>` snapshot delivered to a native thread. */
+  setInjectedSkillsHash(id: string, injectedSkillsHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedSkillsHash ?? '') === injectedSkillsHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedSkillsHash) nextMeta.injectedSkillsHash = injectedSkillsHash
+      else delete nextMeta.injectedSkillsHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
   }
 
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */
