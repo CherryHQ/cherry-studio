@@ -2,6 +2,7 @@ import { createInstance } from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
+import { AiStreamError } from '@shared/ipc/errors/ai'
 
 import { getSelectionActionErrorMessage } from '../errorMessage'
 
@@ -38,11 +39,25 @@ describe('getSelectionActionErrorMessage', () => {
   })
 
   it.each([
-    ['openai-oidc', 'error.diagnosis.auth_sign_in'],
-    ['openai', 'error.diagnosis.auth']
-  ] as const)('explains a 401 from %s in terms of how it authenticates', (providerId, key) => {
-    const error = Object.assign(new Error('Unauthorized'), { name: 'AI_APICallError', providerId })
+    ['openai-oidc', 401, 'error.diagnosis.auth_sign_in'],
+    ['openai', 401, 'error.diagnosis.auth'],
+    ['openai', 429, 'error.diagnosis.rate_limit']
+  ])('explains a failure from %s by its status %i, not its wording', (providerId, statusCode, key) => {
+    const message = 'request rejected'
+    const error = new AiStreamError(message, { name: 'AI_APICallError', message, stack: null, statusCode, providerId })
 
     expect(getSelectionActionErrorMessage(error, (messageKey) => messageKey)).toBe(key)
+  })
+
+  it('keeps the truncation message when the output limit is reached', () => {
+    const error = new AiStreamError('localized', {
+      name: 'OutputTokenLimitTerminalError',
+      message: 'truncated',
+      stack: null,
+      finishReason: 'length',
+      i18nKey: 'output_token_limit_reached'
+    })
+
+    expect(getSelectionActionErrorMessage(error, (messageKey) => messageKey)).toBe('error.output_token_limit_reached')
   })
 })

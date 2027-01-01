@@ -2,9 +2,9 @@ import { t } from 'i18next'
 import { v4 as uuid } from 'uuid'
 
 import { ipcApi } from '@renderer/ipc'
-import { getFailedProviderId } from '@shared/ai/executionIdentity'
 import { isTranslateLangCode, type TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { TranslateLanguage } from '@shared/data/types/translate'
+import { AiStreamError } from '@shared/ipc/errors/ai'
 
 /** Must stay in sync with main-side prefix (validated in `translateService.open`). */
 const TRANSLATE_STREAM_PREFIX = 'translate:'
@@ -85,19 +85,11 @@ export const translateText = async (
       ipcApi.on('ai.stream.error', ({ topicId, executionId, error }) => {
         if (topicId !== streamId) return
         cleanup()
-        // Preserve error.name (e.g. 'AbortError') so downstream
-        // `isAbortError(...)` classifies user stops correctly.
         const message =
           error?.i18nKey === 'output_token_limit_reached'
             ? t('error.output_token_limit_reached')
             : (error?.message ?? 'Translation stream error')
-        const err = new Error(message)
-        if (error?.name) err.name = error.name
-        if (error?.i18nKey) Object.assign(err, { i18nKey: error.i18nKey })
-        if (error?.finishReason) Object.assign(err, { finishReason: error.finishReason })
-        const providerId = getFailedProviderId(error, executionId)
-        if (providerId) Object.assign(err, { providerId })
-        reject(err)
+        reject(new AiStreamError(message, error, executionId))
       })
     )
 

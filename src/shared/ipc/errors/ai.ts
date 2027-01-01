@@ -1,5 +1,7 @@
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
+import { type ExecutionId, getProviderModelId } from '@shared/ai/executionIdentity'
 import { type AiStreamAdmissionReason, isAiStreamAdmissionReason } from '@shared/ai/transport'
+import { parseUniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
 import { IpcError } from './IpcError'
@@ -71,12 +73,35 @@ export function agentSessionForkFailureReason(e: unknown) {
 }
 
 /**
- * Recover the serialized AI error an `ai.*` route attached to its `IpcError.data`,
- * or `undefined` when `e` is not an `AI_REQUEST_FAILED` IpcError. Lets a renderer
+ * A failure delivered by an AI stream event. `detail` is the serialized error main sent, so
+ * consumers classify its status, category and provider instead of guessing from `message`.
+ * Main names the provider only for a failed fallback model; otherwise it is the execution's own.
+ */
+export class AiStreamError extends Error {
+  readonly detail: SerializedError
+
+  constructor(message: string, error: Partial<SerializedError> | undefined, executionId?: ExecutionId) {
+    super(message)
+    const modelId = executionId && getProviderModelId(executionId)
+    this.detail = {
+      ...(modelId ? { providerId: parseUniqueModelId(modelId).providerId } : {}),
+      ...error,
+      name: error?.name ?? null,
+      message: error?.message ?? null,
+      stack: error?.stack ?? null
+    }
+    if (error?.name) this.name = error.name
+  }
+}
+
+/**
+ * Recover the serialized AI error carried by an {@link AiStreamError} or attached by an `ai.*`
+ * route to its `IpcError.data`, or `undefined` when `e` is neither. Lets a renderer
  * consumer surface the rich provider error (status, body, AI SDK subtype) that a
  * plain invoke reject would have flattened to just `message`.
  */
 export function aiErrorDetail(e: unknown): SerializedError | undefined {
+  if (e instanceof AiStreamError) return e.detail
   return e instanceof IpcError && e.code === aiErrorCodes.AI_REQUEST_FAILED ? (e.data as SerializedError) : undefined
 }
 
