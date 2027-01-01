@@ -1,0 +1,167 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { captionIpc } from '@renderer/components/interpretation/__tests__/captionFixtures'
+
+import { fakeAudio } from './fakeAudio'
+
+vi.mock(
+  '@renderer/ipc',
+  async () => (await import('@renderer/components/interpretation/__tests__/captionFixtures')).captionIpc.module
+)
+
+const { useSpokenTranslation } = await import('../useSpokenTranslation')
+
+const DEVICE = 'feature.interpretation.spoken.device_id'
+const VOLUME = 'feature.interpretation.spoken.volume'
+const reports = () => captionIpc.requestsTo('ai.interpretation.spoken.report')
+const pass = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+const settle = () => pass(0)
+
+async function read(readingId: string) {
+  act(() => captionIpc.emit('ai.interpretation.spoken.requested', { readingId, audio: new Uint8Array(8) }))
+  await settle()
+}
+
+async function open() {
+  const window = renderHook(() => useSpokenTranslation())
+  await settle()
+  return window
+}
+
+describe('useSpokenTranslation', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    captionIpc.reset()
+    MockUsePreferenceUtils.resetMocks()
+    MockUsePreferenceUtils.setPreferenceValue(DEVICE, null)
+    MockUsePreferenceUtils.setPreferenceValue(VOLUME, 80)
+    fakeAudio.install()
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('says where it plays, and reports the end only when the sound has reached the ear', async () => {
+    await open()
+    expect(reports()).toEqual([{ type: 'output', deviceId: 'speakers' }])
+
+    await read('one')
+    const [context] = fakeAudio.heard()
+    expect(context).toMatchObject({ sinkId: 'speakers', gain: 0.8 })
+
+    context.finish()
+    await pass(299)
+    expect(reports()).toHaveLength(1)
+    await pass(1)
+    expect(reports()[1]).toEqual({ type: 'ended', readingId: 'one' })
+    expect(context.closed).toBe(true)
+  })
+
+  it('is silent at once when it is told so, also while it still prepares', async () => {
+    await open()
+    await read('one')
+    act(() => captionIpc.emit('ai.interpretation.spoken.requested', null))
+    expect(fakeAudio.heard()).toEqual([])
+
+    const decoding = Promise.withResolvers<void>()
+    fakeAudio.decoding = decoding.promise
+    await read('two')
+    act(() => captionIpc.emit('ai.interpretation.spoken.requested', null))
+    decoding.resolve()
+    await settle()
+
+    expect(fakeAudio.heard()).toEqual([])
+    expect(reports()).toHaveLength(1)
+  })
+
+  it('never plays two sentences at the same time', async () => {
+    await open()
+    await read('one')
+    await read('two')
+
+    expect(fakeAudio.heard()).toEqual([fakeAudio.contexts[1]])
+  })
+
+  it('follows the volume while it plays', async () => {
+    const { rerender } = await open()
+    await read('one')
+
+    MockUsePreferenceUtils.setPreferenceValue(VOLUME, 20)
+    rerender()
+
+    expect(fakeAudio.heard()[0].gain).toBe(0.2)
+  })
+
+  it('stops when headphones are unplugged, and names the new device', async () => {
+    fakeAudio.devices[0] = { deviceId: 'default', groupId: 'usb', label: 'Default - Headset' }
+    await open()
+    await read('one')
+    expect(fakeAudio.heard()[0].sinkId).toBe('headset')
+
+    act(() =>
+      fakeAudio.changeDevices([
+        { deviceId: 'default', groupId: 'built-in', label: 'Default - Speakers' },
+        fakeAudio.devices[1]
+      ])
+    )
+    await settle()
+
+    expect(fakeAudio.heard()).toEqual([])
+    expect(reports()).toEqual([
+      { type: 'output', deviceId: 'headset' },
+      { type: 'output', deviceId: 'speakers' }
+    ])
+  })
+
+  it('goes on when a change concerns other devices', async () => {
+    await open()
+    await read('one')
+
+    act(() => fakeAudio.changeDevices(fakeAudio.devices.slice(0, 2)))
+    await settle()
+
+    expect(fakeAudio.heard()).toHaveLength(1)
+    expect(reports()).toHaveLength(1)
+  })
+
+  it('reports a missing device, plays nowhere else, and returns to it', async () => {
+    const all = fakeAudio.devices
+    fakeAudio.devices = all.slice(0, 2)
+    MockUsePreferenceUtils.setPreferenceValue(DEVICE, 'headset')
+    await open()
+    await read('one')
+    expect(reports()).toEqual([{ type: 'output', deviceId: null }])
+    expect(fakeAudio.contexts).toEqual([])
+
+    act(() => fakeAudio.changeDevices(all))
+    await settle()
+    await read('two')
+    expect(reports()[1]).toEqual({ type: 'output', deviceId: 'headset' })
+    expect(fakeAudio.heard()[0].sinkId).toBe('headset')
+  })
+
+  it('reports a sentence that could not be played', async () => {
+    await open()
+    fakeAudio.decoding = Promise.reject(new DOMException('broken', 'EncodingError'))
+    await read('one')
+
+    expect(reports()[1]).toEqual({ type: 'failed', readingId: 'one' })
+    expect(fakeAudio.contexts[0].closed).toBe(true)
+  })
+
+  it('is silent when the window closes', async () => {
+    const { unmount } = await open()
+    await read('one')
+    unmount()
+
+    expect(fakeAudio.heard()).toEqual([])
+  })
+})

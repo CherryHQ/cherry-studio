@@ -141,8 +141,10 @@ windows receive, captions included.
 
 - It follows the session through `onSessionEvent` and never changes it. An engine needs to do nothing for it, except
   to mark speech that was not translated by the same `lang` on both sides.
-- The caption window plays. It sends `spoken.report` with its output device when it is ready and after every change,
-  and with `ended` or `failed` after each reading. `spoken.requested` carries a WAV file, or null for silence at once.
+- The caption window plays, through `useSpokenTranslation` in `src/renderer/components/interpretation/spoken/`. It
+  sends `spoken.report` with its output device when it is ready and after every change, and with `ended` or `failed`
+  after each reading. `spoken.requested` carries a WAV file, or null for silence at once. The sound never leaves the
+  application for another program, so that a capture of system sound can leave it out.
 - `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
   the captions, and `toMs` is absent while it may still be heard.
 - The microphone is silent while it can hear a reading. `connectOwnVoice` of `InterpretationMicrophoneService` puts
