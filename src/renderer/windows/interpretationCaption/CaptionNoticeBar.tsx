@@ -52,11 +52,12 @@ const LOST_KEYS = {
 /** What the session is doing, in words. A refused command comes first: someone is waiting for its result. */
 export function useCaptionMessage(
   session: CaptionSession,
+  hasCaptions: boolean,
   refusal: InterpretationErrorReason | undefined,
   lost?: InterpretationSoundSource
 ): CaptionMessage | undefined {
   const { t } = useTranslation()
-  const notice = useCaptionNotice(session, lost)
+  const notice = useCaptionNotice(session, hasCaptions, lost)
   if (refusal) return { icon: TriangleAlert, text: t(ERROR_KEYS[refusal]) }
   if (!notice) return undefined
   switch (notice.type) {
@@ -67,7 +68,7 @@ export function useCaptionMessage(
     case 'paused':
       return { icon: Pause, text: t(PAUSED_KEYS[notice.reason]) }
     case 'gap': {
-      const seconds = Math.max(1, Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000))
+      const seconds = Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000)
       const { missing, reason } = notice.gap
       return { icon: TriangleAlert, text: t(missing ? ONE_SIDED_GAP_KEYS[missing] : GAP_KEYS[reason], { seconds }) }
     }
@@ -96,9 +97,13 @@ export const CaptionNoticeBar: FC<{ message: CaptionMessage }> = ({ message }) =
   </div>
 )
 
-function useCaptionNotice(session: CaptionSession, lost?: InterpretationSoundSource): CaptionNotice | undefined {
-  const [now, setNow] = useState(0)
-  const { notice, changesAt } = captionNotice(session, now, lost)
+function useCaptionNotice(
+  session: CaptionSession,
+  hasCaptions: boolean,
+  lost?: InterpretationSoundSource
+): CaptionNotice | undefined {
+  const [now, setNow] = useState(() => performance.now())
+  const { notice, changesAt } = captionNotice(session, hasCaptions, now, lost)
 
   useEffect(() => {
     if (changesAt === undefined) return

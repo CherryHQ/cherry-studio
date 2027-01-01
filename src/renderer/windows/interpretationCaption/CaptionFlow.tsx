@@ -104,7 +104,15 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
         leaving && 'opacity-0'
       )}
       style={{ '--caption-y': `${group.y}px` } as CSSProperties}>
-      {labelled && <SpeakerLabel speaker={speaker} style={style} metrics={metrics} />}
+      {labelled && (
+        <SpeakerLabel
+          speaker={speaker}
+          still={still}
+          lineHeight={metrics.lineHeight[group.lines.source ? 'source' : 'translation']}
+          style={style}
+          metrics={metrics}
+        />
+      )}
       <div className="min-w-0 flex-1">
         {SIDES.map((side) => {
           const lineHeight = metrics.lineHeight[side]
@@ -135,14 +143,19 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
   )
 }
 
-const SpeakerLabel: FC<Pick<CaptionGroupProps, 'speaker' | 'style' | 'metrics'>> = ({ speaker, style, metrics }) => {
+interface SpeakerLabelProps extends Pick<CaptionGroupProps, 'speaker' | 'still' | 'style' | 'metrics'> {
+  /** Of the line it stands beside. */
+  readonly lineHeight: number
+}
+
+const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style, metrics }) => {
   const { t } = useTranslation()
   return (
     <div
-      className="flex shrink-0 items-center gap-1.5 pr-2"
+      className={cn('flex shrink-0 items-center gap-1.5 pr-2', !still && ['transition-[height]', MOVING])}
       style={{
         width: metrics.labelWidth,
-        height: metrics.lineHeight.source || metrics.lineHeight.translation,
+        height: lineHeight,
         fontSize: metrics.labelSize,
         color: style.sourceColor
       }}>
@@ -216,7 +229,8 @@ function useCaptionStage(
   width: string
 ) {
   const layoutKey = `${JSON.stringify(metrics)}${width}`
-  const latest = useRef<{ stage: CaptionStage; layoutKey: string }>(undefined)
+  const sides = SIDES.filter((side) => metrics.lineHeight[side]).join()
+  const latest = useRef<{ stage: CaptionStage; layoutKey: string; sides: string }>(undefined)
   const [shown, setShown] = useState<{ stage: CaptionStage; still: boolean }>()
 
   const update = useEffectEvent(() => {
@@ -224,9 +238,15 @@ function useCaptionStage(
     const layout = { ...metrics, countLines }
     const { current } = latest
     const still = current?.layoutKey !== layoutKey
-    const laid = !current ? openStage(segments, layout, now) : still ? relayStage(current.stage, layout) : current.stage
+    // Another side has text of its own, also in what has been left out so far.
+    const laid =
+      current?.sides !== sides
+        ? openStage(segments, layout, now)
+        : still
+          ? relayStage(current.stage, layout)
+          : current.stage
     const stage = advanceStage(laid, segments, layout, now)
-    latest.current = { stage, layoutKey }
+    latest.current = { stage, layoutKey, sides }
     setShown({ stage, still })
   })
 
