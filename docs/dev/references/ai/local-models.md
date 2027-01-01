@@ -17,10 +17,10 @@ sources:
 
 # Local Models
 
-Cherry Studio runs seven model tasks locally. These include knowledge-base embedding,
+Cherry Studio runs eight model tasks locally. These include knowledge-base embedding,
 PaddleOCR text recognition, [privacy redaction](./privacy-redaction.md) with AstrLink Guard,
 speech recognition with FunASR Nano, Qwen3-ASR or X-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-translation with Hy-MT3, and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
+translation with Hy-MT3, telling speakers apart with Nemotron 3 Diarization, and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
 Bridge (Windows and Linux x64). The app downloads model bundles and required native runtimes on demand.
 
 ## Where local inference fits
@@ -106,6 +106,7 @@ src/main/ai/localModel/
     ├── asr/                       ← facade, discriminated engine requests, selected model paths
     ├── tts/                       ← facade, complete WAV and bounded PCM contracts
     ├── translation/               ← sessions that hold a translation model, prompts
+    ├── diarization/               ← streams that tell voices apart: mel spectrum, voice memory
     └── llm/                       ← chat facade, protocol, hardware recommendations and memory estimates
 ```
 
@@ -158,7 +159,7 @@ This metadata is for auditability; `repo` or `sources` still own the actual down
 ### Tasks, capabilities and bundles
 
 - A **task** (`ModelTask` in Provider Registry) selects the model's job and runtime hooks.
-  Each bundle has one task among `embedding`, `ocr`, `redaction`, `asr`, `tts`, `translation` and `llm`.
+  Each bundle has one task among `embedding`, `ocr`, `redaction`, `asr`, `tts`, `translation`, `diarization` and `llm`.
 - A **capability** (`ModelCapability` in Provider Registry) describes a supported feature.
   The list and model registration derive capabilities from the same release fields.
   Input modalities determine media support, `functionCall` enables the tool tag and
@@ -210,8 +211,8 @@ Publish through the existing catalog generator. Update the engine bindings in `p
 
 ### Shared artifacts
 
-A **shared artifact** is a pinned native runtime. Embedding, OCR and redaction (`onnx-ner`) use
-`onnxruntime-node`. FunASR, X-ASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. Hy-MT3 uses the `llama-server` that GGUF chat models use. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
+A **shared artifact** is a pinned native runtime. Embedding, OCR, redaction (`onnx-ner`) and
+speaker detection (`onnx-diarization`) use `onnxruntime-node`. FunASR, X-ASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. Hy-MT3 uses the `llama-server` that GGUF chat models use. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
 Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
 `pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
@@ -416,6 +417,7 @@ Removing a bundle has two independent questions, and they are answered in differ
   | Embedding | a knowledge base refers to the model | `knowledge_base` |
   | Speech recognition | audio is being recognised, or waits for its turn | `recognition` |
   | Translation | a session is open, also through silence | `translation` |
+  | Telling speakers apart | a stream is open | `interpretation` |
   | Chat | the model is answering, or an answer waits for its turn | `chat` |
 
   A model that is only loaded can be deleted, and so can one that is being loaded. OCR, redaction
@@ -462,8 +464,8 @@ its weights — also evicts the 600MB embedding pipeline an unrelated knowledge-
 mid-way through. Separate processes isolate native runtimes, pending requests and termination.
 
 Each host is a lifecycle service (`EmbeddingInferenceService`, `OcrInferenceService`,
-`RedactionInferenceService`, `AsrInferenceService`, `TtsInferenceService`, `TranslationInferenceService`)
-over `InferenceServiceBase`. The host serializes calls and selects the runtime profile;
+`RedactionInferenceService`, `AsrInferenceService`, `TtsInferenceService`, `TranslationInferenceService`,
+`DiarizationInferenceService`) over `InferenceServiceBase`. The host serializes calls and selects the runtime profile;
 `UtilityProcessManager` owns spawning, cancellation, idle release and teardown:
 
 - **Lazy spawn** on the first request, and respawn when the acceleration profile changes —
@@ -476,7 +478,8 @@ over `InferenceServiceBase`. The host serializes calls and selects the runtime p
   Translation cancels one request and keeps its process, because `llama-server` can stop a request.
 - **Idle release** after 10 minutes for ASR so successive dictations can reuse the recognizer.
   Embedding, OCR, redaction and TTS processes exit after 60 seconds of inactivity. The translation
-  process stays until its session closes. All six processes stop during application shutdown.
+  process stays until its session closes, and the one that tells speakers apart ends with each stream.
+  All processes stop during application shutdown.
 
 ### Protocol
 
@@ -501,13 +504,13 @@ proxy policy remain in the main process.
 
 ### Hardware fallback
 
-A process started on DirectML/CoreML that fails mid-request disposes its cached sessions,
+A process started on DirectML, CoreML or WebGPU that fails mid-request disposes its cached sessions,
 drops to CPU **for the rest of its life**, and retries once. Staying on CPU matters: a
 provider that failed once will fail again on the next cache miss, and re-discovering that
 per request would pay the fallback cost every time. If CPU fails too, the error names both
 failures, since "CoreML crashed" and "the model is corrupt" need different fixes.
 
-This fallback applies to embedding and OCR. Redaction, FunASR and Kokoro always run on the CPU.
+This fallback applies to embedding and OCR, and to telling speakers apart while its model loads. Redaction, FunASR and Kokoro always run on the CPU.
 AstrLink Guard uses external INT8 weights that CoreML cannot load.
 
 ### Kokoro Chinese-English speech
@@ -898,6 +901,33 @@ Every refusal is a `TranslationError` with a `reason`.
 `checkModel(modelId, { from, to })` says whether the model suits a direction on this computer.
 `measured` is true only for Chinese to English and English to Chinese. The publisher states the
 others.
+
+## Telling speakers apart with Nemotron 3 Diarization
+
+`nemotron-3-diarization-q4` tells up to eight voices apart while people speak. Voices are numbered in the
+order in which they are first heard. The model is published under OpenMDW-1.1. Its card is installed beside it,
+and [NOTICE.txt](../../../../src/main/ai/localModel/capabilities/diarization/NOTICE.txt) holds the agreement. A copy on a
+server of ours would have to include both.
+
+`DiarizationInferenceService.openVoiceStream(modelId, signal)` loads the model and returns a stream:
+
+- `write(samples)` takes mono 16 kHz audio and waits while the model is behind.
+- `activity` yields one byte for every 10 ms of that audio. Bit n is set while voice n speaks, so two
+  people can speak at once.
+- `flush()` answers everything that is still open, and the voices stay known.
+- `close()`, or aborting the signal, ends the process.
+
+What a voice sounds like stays in the memory of the `inference.diarization` process. That process ends with
+each stream, so nothing about a voice reaches the next stream, the disk or the log. A second stream waits
+for the end of the first.
+
+`VoiceTracker` follows `nemotron-diarization.cc` of sherpa-onnx. Every 0.72 s the network sees the new sound,
+0.32 s beyond it, the latest 6.4 s and 264 moments that stand for the voices heard so far. Answers therefore
+come 0.3 to 1.1 s late. The memory has a fixed size and the stream has no length limit.
+
+The weights lie beside the graph, and CoreML cannot load them from there. Apple Silicon uses WebGPU instead,
+other computers the CPU. On an Apple M5 a second of sound took about 0.1 s with WebGPU, and the process about
+300 MB. On the CPU it kept 0.7 cores busy.
 
 ## Choosing a recogniser
 

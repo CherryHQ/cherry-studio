@@ -123,6 +123,11 @@ vi.mock('@application', async () => {
         removeModelThen: (_id: string, after: () => Promise<unknown>) => after(),
         replaceModelThen: (_id: string, _signal: AbortSignal, commit: () => Promise<void>) => commit()
       }
+    if (name === 'DiarizationInferenceService')
+      return {
+        acquireRemovalGuard: acquireRemovalGuardUnlessUsed,
+        removeModelThen: (_id: string, after: () => Promise<unknown>) => after()
+      }
     if (name === 'TranslationInferenceService')
       return {
         hasOpenSession: () => usage.translating,
@@ -495,6 +500,7 @@ it('exposes native bundle files and regional model sources through the catalog I
     'asr',
     'asr',
     'asr',
+    'diarization',
     'embedding',
     'ocr',
     'redaction',
@@ -1264,6 +1270,7 @@ describe('installation coordination', () => {
   it.each([
     ['x-asr-zh-en-960ms-int8', 'recognition'],
     ['hy-mt3-1.8b-q4_k_m', 'translation'],
+    ['nemotron-3-diarization-q4', 'interpretation'],
     ['lfm2.5-1.2b-q4_k_m', 'chat']
   ])('keeps %s while it is in use and says why, then deletes it', async (id, reason) => {
     getInstallation.mockImplementation((key) => (key === id ? chatCandidates().get(id) : undefined))

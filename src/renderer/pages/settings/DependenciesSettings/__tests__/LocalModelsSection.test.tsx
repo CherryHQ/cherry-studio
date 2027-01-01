@@ -315,7 +315,7 @@ describe('LocalModelsSection', () => {
   it('confirms uninstall from the model menu and keeps an embedding model in use', async () => {
     const user = userEvent.setup()
     publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 })
-    const reasons = ['knowledge_base', 'recognition', 'translation', 'chat']
+    const reasons = ['knowledge_base', 'recognition', 'translation', 'interpretation', 'chat']
     mockRoutes((route) =>
       route === 'local_model.remove' ? { removed: false, reason: reasons.shift() ?? 'knowledge_base' } : undefined
     )
@@ -334,7 +334,7 @@ describe('LocalModelsSection', () => {
     await uninstall()
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.dependencies.localModels.notice.inUse'))
     expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
-    for (const work of ['Recognition', 'Translation', 'Chat']) {
+    for (const work of ['Recognition', 'Translation', 'Interpretation', 'Chat']) {
       await uninstall()
       await waitFor(() =>
         expect(toast.error).toHaveBeenLastCalledWith(`settings.dependencies.localModels.notice.inUseBy${work}`)
@@ -849,6 +849,7 @@ describe('LocalModelsSection', () => {
             { id: 'funasr-nano-int8', task: 'asr', display: { nameKey: 'settings.voice.model.funasr' } },
             { id: 'kokoro-multi-lang-v1.1', task: 'tts', display: { nameKey: 'settings.voice.model.kokoro_tts' } },
             { id: 'hy-mt3-1.8b-q4_k_m', task: 'translation', display: { name: 'Hy-MT3 1.8B' } },
+            { id: 'nemotron-3-diarization-q4', task: 'diarization', display: { name: 'Nemotron 3 Diarization' } },
             listedChat(chat)
           ]
         }
@@ -859,9 +860,9 @@ describe('LocalModelsSection', () => {
 
     renderSection()
 
-    expect(await screen.findAllByRole('listitem')).toHaveLength(6)
-    expect(screen.queryByText('6')).not.toBeInTheDocument()
-    for (const key of ['embedding', 'ocr', 'asr', 'tts', 'translation']) {
+    expect(await screen.findAllByRole('listitem')).toHaveLength(7)
+    expect(screen.queryByText('7')).not.toBeInTheDocument()
+    for (const key of ['embedding', 'ocr', 'asr', 'tts', 'translation', 'diarization']) {
       expect(
         within(screen.getByRole('list')).getByText(`settings.dependencies.localModels.group.${key}`)
       ).toBeInTheDocument()
@@ -874,7 +875,8 @@ describe('LocalModelsSection', () => {
       'settings.dependencies.localModels.category.embedding',
       'settings.dependencies.localModels.category.ocr',
       'settings.dependencies.localModels.category.audio',
-      'settings.dependencies.localModels.category.translation'
+      'settings.dependencies.localModels.category.translation',
+      'settings.dependencies.localModels.category.diarization'
     ])
     await userEvent.click(screen.getByRole('menuitem', { name: /category\.audio/ }))
     const audio = screen.getAllByRole('listitem').map((card) => card.textContent)

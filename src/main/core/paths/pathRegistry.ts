@@ -195,6 +195,8 @@ export function buildPathRegistry() {
     'feature.asr.x_asr': path.join(appUserDataRuntime, 'models', 'x-asr-zh-en-960ms-int8'),
     // Translation model files, downloaded on demand.
     'feature.translation.hy_mt3': path.join(appUserDataRuntime, 'models', 'hy-mt3-1.8b-q4_k_m'),
+    // Model that tells speakers apart, downloaded on demand.
+    'feature.diarization.nemotron': path.join(appUserDataRuntime, 'models', 'nemotron-3-diarization-q4'),
     'feature.mlx.binary': path.join(appUserDataToolchain, 'mlx-node'),
 
     'feature.ffmpeg.binary': path.join(appUserDataToolchain, 'ffmpeg'),

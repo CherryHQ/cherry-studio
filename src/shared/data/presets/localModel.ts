@@ -76,7 +76,13 @@ export const LOCAL_MODEL_DOWNLOAD_RESULTS = ['ready', 'cancelled'] as const
 export type LocalModelDownloadResult = (typeof LOCAL_MODEL_DOWNLOAD_RESULTS)[number]
 
 /** What keeps a model from being deleted: a knowledge base that is set up with it, or work that is running. */
-export const LOCAL_MODEL_REMOVAL_BLOCKERS = ['knowledge_base', 'recognition', 'translation', 'chat'] as const
+export const LOCAL_MODEL_REMOVAL_BLOCKERS = [
+  'knowledge_base',
+  'recognition',
+  'translation',
+  'interpretation',
+  'chat'
+] as const
 export type LocalModelRemovalBlocker = (typeof LOCAL_MODEL_REMOVAL_BLOCKERS)[number]
 export type LocalModelRemoval = { removed: true } | { removed: false; reason: LocalModelRemovalBlocker }
 
@@ -115,5 +121,6 @@ export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK = {
   tts: 'qwen3-tts-0.6b-customvoice-8bit',
   llm: 'qwen3.5-4b-q4_k_m',
   redaction: LOCAL_REDACTION_BUNDLE_ID,
-  translation: 'hy-mt3-1.8b-q4_k_m'
+  translation: 'hy-mt3-1.8b-q4_k_m',
+  diarization: 'nemotron-3-diarization-q4'
 } as const satisfies Record<ModelTask, LocalModelBundleId>

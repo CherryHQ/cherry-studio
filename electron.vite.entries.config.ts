@@ -47,6 +47,10 @@ export default {
             __dirname,
             'src/main/ai/localModel/runtime/utilityEntries/inferenceTranslation.ts'
           ),
+          'inference-diarization': resolve(
+            __dirname,
+            'src/main/ai/localModel/runtime/utilityEntries/inferenceDiarization.ts'
+          ),
           'voice-audio': resolve(__dirname, 'src/main/ai/voice/localAdapters/utilityEntries/voiceAudio.ts')
         }
       },

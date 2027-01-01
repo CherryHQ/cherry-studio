@@ -8,6 +8,11 @@ export type {
   SpeechDetection
 } from './capabilities/asr/protocol'
 export { speechSeparator, UNSPACED_SCRIPTS } from './capabilities/asr/recognizedText'
+export {
+  DiarizationInferenceService,
+  type VoiceActivityStream
+} from './capabilities/diarization/DiarizationInferenceService'
+export { ACTIVITY_SAMPLES, MAX_VOICES } from './capabilities/diarization/protocol'
 export { EmbeddingInferenceService } from './capabilities/embedding/EmbeddingInferenceService'
 export { LOCAL_EMBEDDING_MAX_INPUT_TOKENS, LOCAL_EMBEDDING_MAX_OVERLAP_TOKENS } from './capabilities/embedding/limits'
 export { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED } from './capabilities/llm/protocol'
