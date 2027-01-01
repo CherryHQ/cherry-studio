@@ -268,7 +268,7 @@ async function fetchFromGithub(
  * the parser has already rejected embedded credentials, and no token is requested, stored or sent;
  * a server that requires authentication fails with its transport error.
  */
-async function resolveGiteaSkillTarget(identifier: string) {
+async function resolveGiteaSkillTarget(identifier: string, gitEnv?: Record<string, string | undefined>) {
   const location = parseGiteaSkillUrl(identifier)
   if (!location) {
     throw new Error('Invalid Gitea skill URL')
@@ -276,7 +276,7 @@ async function resolveGiteaSkillTarget(identifier: string) {
 
   const { owner, repo, refAndPath, descriptorFileName } = location
   const transportRepoUrl = `https://${location.host}/${owner}/${repo}.git`
-  const { ref, oid, target } = await resolveGithubCommit(transportRepoUrl, refAndPath, 'heads')
+  const { ref, oid, target } = await resolveGithubCommit(transportRepoUrl, refAndPath, 'heads', gitEnv)
 
   const sourcePath = target.kind === 'root' ? ref : `${ref}/${target.path}`
   const sourceUrl = buildGiteaSkillUrl({
@@ -294,8 +294,25 @@ async function fetchFromGitea(
   // Reject a malformed URL before anything is materialized on disk.
   if (!parseGiteaSkillUrl(identifier)) throw new Error('Invalid Gitea skill URL')
   const tempDir = await openTempDir()
-  const { transportRepoUrl, oid, target, sourceUrl, descriptorFileName } = await resolveGiteaSkillTarget(identifier)
-  const commit = await fetchGithubCommit(transportRepoUrl, oid, tempDir)
+  // The URL is user-supplied and anonymous, so git must not inherit the caller's configuration:
+  // a credential helper, extraHeader, cookieFile or netrc in the enclosing environment would
+  // otherwise be sent to a host the user never authorised. An empty HOME plus no system config
+  // leaves only what runGit sets itself.
+  const anonymousHome = path.join(tempDir, 'anonymous-home')
+  await fs.promises.mkdir(anonymousHome, { recursive: true })
+  const gitEnv = {
+    HOME: anonymousHome,
+    USERPROFILE: anonymousHome,
+    XDG_CONFIG_HOME: path.join(anonymousHome, '.config'),
+    GIT_CONFIG_GLOBAL: path.join(anonymousHome, '.gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_COUNT: '0'
+  }
+  const { transportRepoUrl, oid, target, sourceUrl, descriptorFileName } = await resolveGiteaSkillTarget(
+    identifier,
+    gitEnv
+  )
+  const commit = await fetchGithubCommit(transportRepoUrl, oid, tempDir, gitEnv)
   const { contentDir, skillDir } = await materializeGithubTarget(commit, target, [descriptorFileName])
   await validateRepositorySkillDirectory(contentDir, skillDir, path.join(skillDir, descriptorFileName))
   await assertSkillDirectoryWithinLimits(skillDir)
@@ -510,15 +527,18 @@ async function fetchFromClawhub(
 async function resolveGithubCommit(
   repoUrl: string,
   refAndPath: string[],
-  refNamespace: 'heads' | 'tags' | null
+  refNamespace: 'heads' | 'tags' | null,
+  gitEnv?: Record<string, string | undefined>
 ): Promise<{ ref: string; namespace: 'heads' | 'tags' | null; oid: string; target: GithubSkillTarget }> {
   const gitCommand = await resolveGitCommand()
-  const output = await runGit(gitCommand, ['ls-remote', '--heads', '--tags', '--', repoUrl]).catch((error: unknown) => {
-    if (!(error instanceof CommandOutputLimitError)) throw error
-    throw new Error(`${repoUrl} lists too many branches and tags to resolve "${refAndPath.join('/')}"`, {
-      cause: error
-    })
-  })
+  const output = await runGit(gitCommand, ['ls-remote', '--heads', '--tags', '--', repoUrl], gitEnv).catch(
+    (error: unknown) => {
+      if (!(error instanceof CommandOutputLimitError)) throw error
+      throw new Error(`${repoUrl} lists too many branches and tags to resolve "${refAndPath.join('/')}"`, {
+        cause: error
+      })
+    }
+  )
   const refs = output.split('\n').flatMap((line) => {
     const [oid, fullName] = line.split('\t').map((part) => part.trim())
     // `^{}` marks a tag's dereferenced commit; the tag itself is already listed.
@@ -555,12 +575,17 @@ async function resolveGithubCommit(
  * Fetch one commit's trees into a bare repository. File contents stay on the remote until a sparse
  * checkout asks for them, so a small skill in a large repository never downloads the rest.
  */
-async function fetchGithubCommit(repoUrl: string, revision: string, tempDir: string): Promise<FetchedGithubCommit> {
+async function fetchGithubCommit(
+  repoUrl: string,
+  revision: string,
+  tempDir: string,
+  gitEnv?: Record<string, string | undefined>
+): Promise<FetchedGithubCommit> {
   const gitCommand = await resolveGitCommand()
   const gitDir = path.join(tempDir, 'repo.git')
-  const git = (args: string[]) => runGit(gitCommand, [`--git-dir=${gitDir}`, ...args])
+  const git = (args: string[]) => runGit(gitCommand, [`--git-dir=${gitDir}`, ...args], gitEnv)
 
-  await runGit(gitCommand, ['init', '--bare', '--quiet', gitDir])
+  await runGit(gitCommand, ['init', '--bare', '--quiet', gitDir], gitEnv)
   await git(['fetch', '--quiet', '--depth', '1', '--filter=blob:none', '--no-tags', '--', repoUrl, revision])
   return { gitDir, tempDir, git }
 }
@@ -661,7 +686,11 @@ function assertGithubTargetTree(
  * The single entry point for every git subprocess an install spawns: bounded, non-interactive, and
  * routed through Cherry's proxy — which lives in the main process env, not in the captured login shell.
  */
-async function runGit(gitCommand: string, args: string[]): Promise<string> {
+async function runGit(
+  gitCommand: string,
+  args: string[],
+  gitEnv?: Record<string, string | undefined>
+): Promise<string> {
   const env = await getShellEnv()
   return executeCommand(gitCommand, args, {
     capture: true,
@@ -669,6 +698,7 @@ async function runGit(gitCommand: string, args: string[]): Promise<string> {
     timeout: GIT_COMMAND_TIMEOUT_MS,
     env: {
       ...env,
+      ...gitEnv,
       ...getProxyEnvironment(process.env),
       GIT_TERMINAL_PROMPT: '0',
       GIT_LFS_SKIP_SMUDGE: '1',
