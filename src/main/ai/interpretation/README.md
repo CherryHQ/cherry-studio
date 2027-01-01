@@ -138,18 +138,23 @@ a model, a service or a pair of languages.
 
 ## Cloud engines
 
-`cloudEngine/` interprets with a service that recognises and translates on its own. The
-[cloud engine Spec](../../../../.agents/notes/proposed/feature/2026-12-31-cloud-interpretation-engine.md) explains why.
+`cloudEngine/` interprets with a service over a WebSocket. Either the service also translates, or it only recognises and
+Cherry's translation model does the rest. The Specs for
+[the first kind](../../../../.agents/notes/proposed/feature/2026-12-31-cloud-interpretation-engine.md) and
+[the second](../../../../.agents/notes/proposed/feature/2026-12-31-cloud-recognition-engine.md) explain why.
 
 | File | Does |
 | --- | --- |
 | `cloudLink.ts` | What a connection to any service has to report |
-| `CloudLane.ts` | Keeps one target language going: holds sound, connects again, accounts for what was lost |
+| `CloudLane.ts` | Keeps one connection going: holds sound, connects again, accounts for what was lost |
 | `UtteranceRouter.ts`, `scriptLanguage.ts` | With two directions, decide which lane shows an utterance |
-| `SegmentWriter.ts` | Turns utterances into segments |
+| `SegmentWriter.ts` | Turns utterances that come with a translation into segments |
+| `RecognizedCaptions.ts` | Turns recognised sentences into clauses for `captions/`, and decides which language each is in |
+| `translator.ts` | Finds the model that translates in Cherry, and asks it for one translation |
+| `cloudTranslator.ts` | Decides what follows when a translation fails |
 | `CloudStretch.ts` | The lanes between two pauses or changes of direction, and one gap for what they all missed |
 | `CloudEngineRun.ts` | Begins and ends stretches |
-| `qwen/` | The protocol of Qwen LiveTranslate, its errors, and the two engines |
+| `qwen/` | The protocols of Qwen LiveTranslate and Qwen Audio ASR, their errors, and the engines: each model in two regions |
 
 - Another service needs an `OpenLink` and an engine that reads its address and key. Nothing above `qwen/` may know a
   protocol. A link reports that it ended and leaves connecting again to its lane.
@@ -157,8 +162,15 @@ a model, a service or a pair of languages.
   knows: the name of the receiver has to be right.
 - Log codes, never messages. A service may repeat the key or what was said.
 - Sound that no connection took is either sent to the next one or reported. Do not drop it silently.
-- Tests speak to `__tests__/qwenStandIn.ts`, which follows the documented protocol. What the real service does
-  differently belongs there first.
+- Tests speak to `__tests__/qwenStandIn.ts` and `__tests__/qwenAsrStandIn.ts`, which follow the documented protocols.
+  What the real services do differently belongs there first.
+
+For a service that only recognises:
+
+- Give `CloudService` a `translator`. One lane then hears both directions, and its utterances need `words`. Only words
+  that the service calls fixed are translated. After a broken connection they stay, and the rest is sent again.
+- Name the translator in `getInfo`. Text goes to a second company, and every `state` event has to say so.
+- `findTranslator` is read once, when a session starts. A failure never leads to another model, key or provider.
 
 ## Scripted engines
 
