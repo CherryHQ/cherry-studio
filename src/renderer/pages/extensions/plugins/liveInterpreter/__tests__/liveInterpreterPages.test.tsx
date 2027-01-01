@@ -261,7 +261,9 @@ describe('while the plugin is off', () => {
 describe('the first page', () => {
   it('shows what is set and has no page for permissions that nobody asks for', async () => {
     openAt(PAGE)
-    expect(await screen.findByRole('img', { name: 'Caption preview' })).toBeVisible()
+    const preview = await screen.findByRole('img', { name: 'Caption preview' })
+    expect(preview).toBeVisible()
+    expect(within(preview).queryByText(/audio/i)).toBeNull()
     expect(await button('Engine Example Local On this computer')).toBeVisible()
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Recognition and translation' })).toHaveAccessibleDescription(
@@ -300,7 +302,8 @@ describe('the first page', () => {
     }
     openAt(PAGE)
     // Where the sound goes is visible before the start.
-    expect(await screen.findByText('Audio is sent to Example Cloud')).toBeVisible()
+    expect(await screen.findByText('Audio is sent to Example Cloud', { selector: 'p' })).toBeVisible()
+    expect(within(screen.getByRole('img', { name: 'Caption preview' })).getByText('Example Cloud')).toBeVisible()
     await userEvent.click(await button('Start'))
     expect(requestsTo('ai.interpretation.session.start')).toEqual([
       { engineId: 'cloud', directions: [{ source: 'ja', target: 'zh' }] }
