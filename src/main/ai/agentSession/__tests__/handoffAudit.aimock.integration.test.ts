@@ -23,6 +23,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
@@ -30,6 +31,7 @@ import '@data/services/ProviderRegistryService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import { planSessionTransition } from '@main/ai/agentSession/threadOwnership'
 import { AiService } from '@main/ai/AiService'
 import type * as AgentMcpServers from '@main/ai/runtime/agentMcpServers'
 import { ClaudeCodeProcessManager } from '@main/ai/runtime/claudeCode/ClaudeCodeProcessManager'
@@ -868,7 +870,8 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
     type: 'pi-durable' | 'claude-code' | 'local',
     model: string,
     name: string,
-    instructions = ''
+    instructions = '',
+    localScenario = 'basic'
   ) {
     dbh.db
       .insert(agentTable)
@@ -888,7 +891,7 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
         settings: {
           enabled: true,
           executableOverride: process.execPath,
-          args: [localAgentFixture, 'acp', 'basic']
+          args: [localAgentFixture, 'acp', localScenario]
         }
       })
       agentProviderService.setAgentBindingTx(dbh.db, id, {
@@ -1978,6 +1981,253 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
       wireKB: `${(Buffer.byteLength(handedOff, 'utf8') / 1024).toFixed(1)}KB`,
       kvHitRates: 'cross-runtime',
       notes: 'Real Pi compact() firstKeptMessageId preserved unsummarized suffix while folding early prefix'
+    })
+  })
+
+  it('TC-14: Real Pi Durable manual /compact retires another backend on that branch and real return handoff folds verified summary (AC6)', async () => {
+    const localPrompts: Array<{ text: string; imageCount: number }> = []
+    registerLocalAcpFixtureDriver(localPrompts)
+    const modelId: UniqueModelId = 'p-anthropic::claude-audit-200k'
+    seedAgent('ag-loc-t14', 'local', modelId, 'Local Origin', '', 'unique-session')
+    seedAgent('ag-pi-t14', 'pi-durable', modelId, 'Pi Compact')
+    const sessionId = 'sess-t14'
+    seedSession(sessionId, 'ag-loc-t14')
+
+    // 1. Real Local ACP turn 1 activates hLocal1.
+    await runRealTurn(sessionId, 'ag-loc-t14', 'local', modelId, 'ANCIENT_LOCAL_TURN_1: initial triage')
+    const localContextsBefore = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+      .filter((row) => row.runtimeKind === 'local')
+    expect(localContextsBefore).toHaveLength(1)
+    const hLocal1 = localContextsBefore[0]
+
+    // 2. Switch to real Pi Durable, build enough native history (>20K keepRecentTokens), and execute real manual /compact.
+    await lifecycle.reassignSession(sessionId, { agentId: 'ag-pi-t14' })
+    const pad = 'cross backend manual compact diagnostic log trace line '.repeat(900)
+    nextReplyFactory = (sample) => {
+      if (sample.canonicalPrompt.includes('summarize') || sample.canonicalPrompt.includes('compaction')) {
+        return 'REAL_T14_MANUAL_SUMMARY: switched payment flow to idempotency keys.'
+      }
+      return `Pi diagnosis ${sample.index}: ${pad}`
+    }
+    await runRealTurn(sessionId, 'ag-pi-t14', 'pi-durable', modelId, `EARLY_PI_TURN_0 ${pad}`)
+    await runRealTurn(sessionId, 'ag-pi-t14', 'pi-durable', modelId, `EARLY_PI_TURN_1 ${pad}`)
+    await runRealTurn(sessionId, 'ag-pi-t14', 'pi-durable', modelId, `RETAINED_PI_TURN_2 ${pad}`)
+    await runRealTurn(
+      sessionId,
+      'ag-pi-t14',
+      'pi-durable',
+      modelId,
+      'RETAINED_PI_INVARIANT_3: preserve billing idempotency key check.'
+    )
+
+    nextReplyFactory = () => 'REAL_T14_MANUAL_SUMMARY: switched payment flow to idempotency keys.'
+    const compactTurn = await runRealTurn(sessionId, 'ag-pi-t14', 'pi-durable', modelId, '/compact')
+    const compactParts = messages.getSessionMessage(sessionId, compactTurn.reply.id).data.parts ?? []
+    const anchor = compactParts.find((part) => part.type === 'data-compaction-anchor' && part.data.status === 'done')
+    expect(anchor?.type === 'data-compaction-anchor' ? anchor.data.trigger : undefined).toBe('manual')
+    expect(anchor?.type === 'data-compaction-anchor' ? anchor.data.firstKeptMessageId : undefined).toBeTruthy()
+
+    // 3. Switch back to real Local ACP: Pi's manual /compact retires hLocal1 on this branch -> fresh context + full handoff!
+    await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-t14' })
+    const backTurn = await runRealTurn(sessionId, 'ag-loc-t14', 'local', modelId, 'Continue on Local ACP')
+
+    const localContextsAfter = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+      .filter((row) => row.runtimeKind === 'local')
+    expect(localContextsAfter.length).toBeGreaterThanOrEqual(2)
+    expect(localContextsAfter.some((row) => row.id !== hLocal1.id && row.status === 'active')).toBe(true)
+    expect(
+      getContextHandoffPart(messages.getSessionMessage(sessionId, backTurn.user.id).data.parts ?? [])?.data.mode
+    ).toBe('full')
+
+    expect(localPrompts).toHaveLength(2)
+    const handedText = localPrompts[1].text
+    expect(handedText).toContain('[Compacted conversation summary]')
+    expect(handedText).toContain('REAL_T14_MANUAL_SUMMARY: switched payment flow to idempotency keys.')
+    expect(handedText).toContain('RETAINED_PI_INVARIANT_3: preserve billing idempotency key check.')
+    expect(handedText).not.toContain('ANCIENT_LOCAL_TURN_1')
+    expect(handedText).not.toContain('EARLY_PI_TURN_0')
+
+    auditRows.push({
+      id: 'TC-14',
+      scenario: 'Real Local ACP -> Real Pi /compact -> Real Local ACP',
+      handoffMode: 'full (retired A)',
+      window: '200K',
+      remoteCounts: remoteCountSamples.length,
+      inputTokens: `handoff:${tokenizer.count(handedText)}`,
+      windowPct: `${((tokenizer.count(handedText) / 200_000) * 100).toFixed(1)}%`,
+      wireKB: `${(Buffer.byteLength(handedText, 'utf8') / 1024).toFixed(1)}KB`,
+      kvHitRates: 'retired-by-real-manual-compact',
+      notes: 'Real Pi manual /compact retired Local ACP context on branch and folded verified summary end-to-end'
+    })
+  })
+
+  it('TC-15: Real large current-turn prompt + PNG image attachment tighten fresh handoff budget cleanly on real Pi Durable 32K wire payload (AC6)', async () => {
+    const modelId: UniqueModelId = 'p-chat-32k::deepseek-audit-32k'
+    seedAgent('ag-pi-t15', 'pi-durable', modelId, 'Pi Budget 32K')
+
+    // Write a valid 1000x750 PNG header fixture (1,000 vision tokens) for real file:// attachment submission.
+    const pngBytes = new Uint8Array(24)
+    pngBytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 0)
+    const view = new DataView(pngBytes.buffer)
+    view.setUint32(16, 1000, false)
+    view.setUint32(20, 750, false)
+    const pngPath = join(tempRoot, 't15-diagram.png')
+    await writeFile(pngPath, pngBytes)
+
+    const seedPriorHistory = (sessionId: string) => {
+      seedSession(sessionId, 'ag-pi-t15')
+      for (let i = 1; i <= 10; i += 1) {
+        messages.saveMessage({
+          sessionId,
+          message: {
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: `History Q${i} ${'detail '.repeat(450)}` }] }
+          }
+        })
+        messages.saveMessage({
+          sessionId,
+          message: {
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: `History A${i} ${'answer '.repeat(450)}` }] }
+          }
+        })
+      }
+    }
+
+    // Control session: same prior history + small current-turn prompt -> receives larger handoff slice.
+    seedPriorHistory('sess-t15-small')
+    await runRealTurn('sess-t15-small', 'ag-pi-t15', 'pi-durable', modelId, 'Summarize prior turns briefly.')
+    const smallSample = generationSamples.at(-1)!
+    const smallHandoffMatches = smallSample.canonicalPrompt.match(/History Q\d+/g) ?? []
+
+    // Target session: same prior history + real ~7K-token current-turn prompt + 1000x750 PNG attachment (~8K total).
+    seedPriorHistory('sess-t15-large')
+    const largePrompt = `Analyze this production incident bundle:\n${'stack trace frame timeout retry pool exhausted '.repeat(1_000)}`
+    const largePromptTokens = tokenizer.count(largePrompt)
+    expect(largePromptTokens).toBeGreaterThan(6_500)
+    await runRealTurn('sess-t15-large', 'ag-pi-t15', 'pi-durable', modelId, largePrompt, [
+      { type: 'file', url: pathToFileURL(pngPath).href, mediaType: 'image/png', filename: 't15-diagram.png' }
+    ])
+    const largeSample = generationSamples.at(-1)!
+    const largeHandoffMatches = largeSample.canonicalPrompt.match(/History Q\d+/g) ?? []
+
+    // Real wire payload stays safely below the 32K context window while trimming more history than the small-prompt control.
+    expect(smallHandoffMatches.length).toBeGreaterThanOrEqual(4)
+    expect(largeSample.inputTokens).toBeLessThan(32_000)
+    expect(largeSample.canonicalPrompt).toContain('[Earlier turns omitted due to handoff context budget]')
+    expect(largeHandoffMatches.length).toBeGreaterThan(0)
+    expect(largeHandoffMatches.length).toBeLessThan(smallHandoffMatches.length)
+
+    auditRows.push({
+      id: 'TC-15',
+      scenario: 'Real Pi(32K) fresh handoff with ~8K prompt + 1000x750 PNG',
+      handoffMode: 'fresh (wire-verified)',
+      window: '32K',
+      remoteCounts: remoteCountSamples.length,
+      inputTokens: `ctrl:${smallSample.inputTokens} large:${largeSample.inputTokens}`,
+      windowPct: `${((largeSample.inputTokens / 32_000) * 100).toFixed(1)}%`,
+      wireKB: `${(largeSample.wireBytes / 1024).toFixed(1)}KB`,
+      kvHitRates: 'n/a (fresh)',
+      notes: `Real wire submission stayed <32K (${largeHandoffMatches.length} vs ${smallHandoffMatches.length} retained history turns)`
+    })
+  })
+
+  it('TC-16: Real Pi Durable near-full resume_with_delta rolls over before admission while sibling branch keeps old context active (AC6)', async () => {
+    const localPrompts: Array<{ text: string; imageCount: number }> = []
+    registerLocalAcpFixtureDriver(localPrompts)
+    const modelId: UniqueModelId = 'p-local-16k::ollama-audit-16k'
+    seedAgent('ag-pi-t16', 'pi-durable', modelId, 'Pi Rollover 16K')
+    seedAgent('ag-loc-t16', 'local', modelId, 'Local Rollover')
+    const sessionId = 'sess-t16'
+    seedSession(sessionId, 'ag-pi-t16')
+
+    // 1. Build ~9.5K real native tokens on Pi Durable (16K window) so real Pi getContextUsage() reports near-full occupancy.
+    const denseBlock = 'settlement ledger reconciliation check invariant '.repeat(650)
+    nextReplyFactory = (sample) => `Pi native step ${sample.index}: ${denseBlock}`
+    await runRealTurn(sessionId, 'ag-pi-t16', 'pi-durable', modelId, `Pi turn 1: ${denseBlock}`)
+    const piTurn2 = await runRealTurn(sessionId, 'ag-pi-t16', 'pi-durable', modelId, `Pi turn 2: ${denseBlock}`)
+    const piContextsBefore = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+      .filter((row) => row.runtimeKind === 'pi-durable')
+    expect(piContextsBefore).toHaveLength(1)
+    const hPi1 = piContextsBefore[0]
+    expect(generationSamples.at(-1)!.inputTokens).toBeGreaterThan(8_000)
+
+    // 2. Fork a sibling Branch 2 off piTurn2.reply.id before Branch 1 diverges and rolls over.
+    const siblingBranchMsg = messages.saveMessage({
+      sessionId,
+      parentId: piTurn2.reply.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Sibling branch check' }] } }
+    })
+    dbh.db
+      .update(agentSessionTable)
+      .set({ activeNodeId: piTurn2.reply.id })
+      .where(eq(agentSessionTable.id, sessionId))
+      .run()
+
+    // 3. Switch Branch 1 to real Local ACP for one turn, then switch back to real Pi Durable.
+    await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-t16' })
+    await runRealTurn(sessionId, 'ag-loc-t16', 'local', modelId, 'LOCAL_DIAGNOSIS_T16: found lock contention')
+
+    await lifecycle.reassignSession(sessionId, { agentId: 'ag-pi-t16' })
+    nextReplyFactory = () => 'ROLLED_OVER_PI_ACK'
+    const rolledTurn = await runRealTurn(
+      sessionId,
+      'ag-pi-t16',
+      'pi-durable',
+      modelId,
+      'Continue on Pi after Local diagnosis'
+    )
+    const rolledSample = generationSamples.at(-1)!
+
+    // 4. Verify real pre-admission rollover allocated fresh hPi2, delivered full handoff inside 16K, and kept hPi1 active for Branch 2.
+    const piContextsAfter = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+      .filter((row) => row.runtimeKind === 'pi-durable')
+    expect(piContextsAfter).toHaveLength(2)
+    const hPi1After = contexts.context(hPi1.id)
+    const hPi2 = piContextsAfter.find((row) => row.id !== hPi1.id)!
+    expect(hPi1After.status).toBe('active')
+    expect(hPi1After.nativeThreadId).toBe(hPi1.nativeThreadId)
+    expect(hPi2.status).toBe('active')
+    expect(
+      getContextHandoffPart(messages.getSessionMessage(sessionId, rolledTurn.user.id).data.parts ?? [])?.data.mode
+    ).toBe('full')
+    expect(rolledSample.inputTokens).toBeLessThan(16_000)
+    expect(rolledSample.canonicalPrompt).toContain('LOCAL_DIAGNOSIS_T16: found lock contention')
+    // Sibling Branch 2 still resolves resume_with_delta on hPi1.
+    expect(planSessionTransition(sessionId, { kind: 'pi-durable' }, siblingBranchMsg.id).plan).toMatchObject({
+      kind: 'resume_with_delta',
+      context: { id: hPi1.id }
+    })
+
+    auditRows.push({
+      id: 'TC-16',
+      scenario: 'Real Pi(16K) near-full rollover + sibling retention',
+      handoffMode: 'rollover -> full',
+      window: '16K',
+      remoteCounts: remoteCountSamples.length,
+      inputTokens: `before:${generationSamples[1].inputTokens} rolled:${rolledSample.inputTokens}`,
+      windowPct: `${((rolledSample.inputTokens / 16_000) * 100).toFixed(1)}%`,
+      wireKB: `${(rolledSample.wireBytes / 1024).toFixed(1)}KB`,
+      kvHitRates: 'rolled-fresh',
+      notes: 'Real Pi rollover opened fresh hPi2 inside 16K while preserving hPi1 active for sibling Branch 2'
     })
   })
 })

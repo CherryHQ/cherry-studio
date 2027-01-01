@@ -614,4 +614,83 @@ describe('planSessionTransitionTx', () => {
       context: { id: hEdit.id, durableStoreId: store.id }
     })
   })
+
+  it('allocates create_fresh for excludeContextId without detaching it so sibling branches keep native continuation (AC4)', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'sess-plan'))
+    const hClaude = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude' }
+      }).id,
+      'cc-shared-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: rootId,
+      contextId: hClaude.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Shared turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u1.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude' },
+        data: { parts: [{ type: 'text', text: 'Shared reply 1' }] }
+      }
+    })
+
+    // Branch 1 switches to Durable and back, then requests rollover excluding hClaude.
+    const hDur = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'pi-durable',
+        durableStoreId: contexts.createDurableStoreTx(dbh.db, 'dur-roll.sqlite', 'bound').id,
+        handoffCutoffMessageId: a1.id,
+        handoffStatus: 'pending'
+      }).id,
+      'dur-roll-1'
+    ).activated
+    const b1u2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      contextId: hDur.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Branch 1 durable turn' }] } }
+    })
+    const b1a2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: b1u2.id,
+      contextId: hDur.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Branch 1 reply' }] } }
+    })
+
+    // Sibling Branch 2 forks off a1 before rollover.
+    const b2u2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      contextId: hDur.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Branch 2 sibling turn' }] } }
+    })
+
+    const allocation = resolveBranchContextAllocationTx(dbh.db, 'sess-plan', targetClaude, b1a2.id, {
+      excludeContextId: hClaude.id
+    })
+    expect(allocation).toMatchObject({
+      kind: 'create_fresh',
+      cutoffMessageId: asProductMessageId(b1a2.id)
+    })
+    expect(allocation.detached).toBeUndefined()
+
+    // hClaude remains active with nativeThreadId intact so sibling Branch 2 still plans resume_with_delta on hClaude.
+    const hClaudeAfter = contexts.context(hClaude.id)
+    expect(hClaudeAfter.status).toBe('active')
+    expect(hClaudeAfter.nativeThreadId).toBe('cc-shared-1')
+    expect(planSessionTransitionTx(dbh.db, 'sess-plan', targetClaude, b2u2.id).plan).toMatchObject({
+      kind: 'resume_with_delta',
+      context: { id: asHarnessContextId(hClaude.id) }
+    })
+  })
 })
