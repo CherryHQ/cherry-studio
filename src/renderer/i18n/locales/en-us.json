@@ -7770,7 +7770,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Failed to load available processors",
   "settings.tool.file_processing.errors.save_failed": "Save failed",
   "settings.tool.file_processing.features.document_to_markdown.title": "Doc Parsing",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Used for knowledge base documents and scanned PDFs converted by Agents.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Used for knowledge base documents and PDFs with any page that has no text layer; Agents send the whole file to this processor.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Default processor and options for image text extraction. Screenshot overlay text recognition uses its own OCR.",
   "settings.tool.file_processing.fields.api_base_url": "API Base URL",
