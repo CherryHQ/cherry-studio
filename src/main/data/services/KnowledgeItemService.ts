@@ -557,7 +557,7 @@ export class KnowledgeItemService {
       })
     }
 
-    const crawlOwner = owner.type === 'url' && 'crawl' in owner.data && owner.data.crawl === true
+    const crawlOwner = owner.type === 'url' && !!owner.data && 'crawl' in owner.data && owner.data.crawl === true
     if (owner.type !== 'directory' && !crawlOwner) {
       throw DataApiErrorFactory.validation({
         groupId: [`Knowledge item group owner must be a directory or opt-in URL: ${groupId}`]
@@ -577,7 +577,7 @@ export class KnowledgeItemService {
         .all()
       let valid = false
       try {
-        if (child.type === 'url' && !child.data.crawl && 'url' in owner.data) {
+        if (child.type === 'url' && !child.data?.crawl && owner.data && 'url' in owner.data) {
           const url = new URL(child.data.url)
           const root = new URL(owner.data.url)
           url.hash = root.hash = ''
@@ -588,7 +588,7 @@ export class KnowledgeItemService {
             !url.password &&
             url.href !== root.href &&
             !children.some(({ data }) => {
-              if (!('url' in data)) return false
+              if (!data || !('url' in data)) return false
               try {
                 const existing = new URL(data.url)
                 existing.hash = ''
@@ -623,7 +623,7 @@ export class KnowledgeItemService {
         .all()
       const seen = new Set([root.href])
       for (const { data } of existingChildren) {
-        if ('url' in data) {
+        if (data && 'url' in data) {
           try {
             const url = new URL(data.url)
             url.hash = ''
@@ -1057,7 +1057,12 @@ export class KnowledgeItemService {
         .all()
 
       if (!containerRow || containerRow.status === 'deleting') continue
-      if (containerRow.type === 'url' && 'crawl' in containerRow.data && containerRow.data.crawl === true) {
+      if (
+        containerRow.type === 'url' &&
+        !!containerRow.data &&
+        'crawl' in containerRow.data &&
+        containerRow.data.crawl === true
+      ) {
         const children = tx
           .select({ status: knowledgeItemTable.status })
           .from(knowledgeItemTable)
