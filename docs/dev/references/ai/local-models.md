@@ -631,6 +631,10 @@ and driver information. A compatible NVIDIA driver lets the installer select the
 runtime and plugin. A Vulkan loader makes Vulkan a candidate. The server verifies the selected
 device and layer placement when loading the model. CPU mode disables GPU offload.
 
+If automatic selection cannot verify the CUDA or Vulkan memory budget, the planner
+checks the same context on CPU against available system RAM. A measured zero for
+free VRAM still blocks the load. This fallback leaves the saved memory mode unchanged.
+
 Hardware discovery works before any engine is installed. The llama.cpp adapter uses automatic
 layer placement and requires at least one layer on the requested GPU. When a single context
 exceeds the dedicated GPU budget, the planner can admit one slot using the remaining host RAM
@@ -657,8 +661,14 @@ are long:
 - Text and multimodal requests use the server’s chat template for tools. Each tool result carries its call ID.
 - Users can set the context window up to the model's published native limit. Local inference
   defaults to 32,768 tokens for LFM2.5 and 65,536 for the other chat models. The runtime can
-  allocate a smaller context to fit available memory. A prompt that still does not fit fails as a non-retryable
-  `400`, so retry layers and agents stop instead of resending it.
+  allocate a smaller context to fit available memory. For multi-round requests, the llama.cpp
+  server executor measures the formatted prompt with `/v1/chat/completions/input_tokens` and
+  drops the oldest complete user rounds (preserving system messages, the latest user turn,
+  and tool-call/tool-result pairs) to stay within the effective per-slot context window while
+  reserving generation headroom. An explicit non-zero `maxInputTokens` limit remains a strict
+  rejection threshold. A prompt that still does not fit fails as a non-retryable `400`
+  `ProviderContextOverflowError`, so retry layers stop blind resends while overflow recovery
+  and error classification recognize it.
 
 The main process rates models using total system RAM and dedicated GPU capacity. Live free memory is shown separately and does not change the rating or block downloads. This check makes no network requests. Model size includes the projector for multimodal bundles. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
 

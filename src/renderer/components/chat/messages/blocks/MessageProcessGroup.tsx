@@ -369,7 +369,7 @@ export function ProcessDisclosure({
             }
             className={
               isCompact
-                ? 'ml-[6.5px] flex min-w-0 flex-col gap-2 border-l border-border/60 pl-3.5 pt-1.5 pb-0.5 text-inherit'
+                ? 'ml-[6.5px] flex min-w-0 flex-col gap-2 border-l border-border/60 pt-1.5 pb-0.5 pl-3.5 text-inherit'
                 : `${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`
             }
             contentClassName="text-inherit motion-safe:data-[state=open]:[animation-duration:180ms] motion-safe:data-[state=closed]:[animation-duration:160ms] motion-reduce:animate-none">

@@ -401,6 +401,7 @@
   "pr.state.closed": "Fechada",
   "pr.state.draft": "RASCUNHO",
   "pr.state.merged": "Fundida",
+  "pr.state.queued": "Em fila",
   "pr.tabs.artifacts": "Artefactos",
   "pr.tabs.checks": "Verificações",
   "pr.tabs.overview": "Visão geral",

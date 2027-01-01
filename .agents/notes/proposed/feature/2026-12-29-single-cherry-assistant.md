@@ -127,7 +127,16 @@ The user can choose another mode, or **Inherit from Agent**, in the channel's pe
 
 > If you choose Approve for Me or Full Access, or inherit either, anyone who can message this bot can have Cherry Assistant run commands on this computer.
 
-When the channel has an allowlist, the line says "anyone in the allowed chats" instead. The list contains chats, not people, so every member of an allowed group counts.
+When the channel has allowlists, the line names who they admit instead. Every platform has a list of allowed chats. WeCom and DingTalk also have a list of allowed users. A sender has to pass every list that is set:
+
+| Lists that are set | Who the line names |
+| --- | --- |
+| Neither | anyone who can message this bot |
+| Chats only | anyone in the allowed chats |
+| Users only | any allowed user |
+| Both | any allowed user in the allowed chats |
+
+The chat list contains chats, not people. Without a user list, every member of an allowed group counts.
 
 ## Invariants
 
@@ -216,7 +225,7 @@ Names below are provisional. Behavior is not.
 ### Copy, documentation and tests
 
 - The feedback error (`settings.about.feedback.agent_error`) and the diagnostic-ready message (`agent.builtin.cherry_support.diagnostics.prepared`) name Cherry Support although the Assistant may be the one answering. Make both neutral in every locale. The shared feedback skill also refers to the current Support conversation. Text shown only on Support stays.
-- The line under the channel permission setting is new text in every locale, in one version for each allowlist case.
+- The line under the channel permission setting is new text in every locale, in four versions, one for each allowlist case.
 - Update `docs/website/content/question-contact/ask.md`, `docs/website/content/advanced-basic/agent.md` and their English versions, and the lifecycle, tool approval and app-state references.
 - The [selection Agent window note](../../implemented/feature/2026-10-27-selection-agent-window.md) says the session route recreates a deleted Assistant. The implementing change records that this part is superseded.
 - `composerPlaceholderLocalization.test.ts` expects Support in a fresh profile and must change. Seeder, session command, feedback, selection, Skill launcher, Agent page, Agent list and marketplace tests are also affected. `builtinAgentCapabilities.test.ts` currently asserts that the Assistant has no app tools in channels. The default for new channels needs tests in `AgentChannelService` with a real database, and for the permission setting.
@@ -283,7 +292,7 @@ A downgrade is safe for data. An older version may recreate Support when feedbac
 - AC20 — After an upgrade every existing channel keeps its stored mode, including null. On a channel already bound to the Assistant, choosing Inherit from Agent stores null, and later edits that keep the Agent leave it null. Restoring a backup and restoring an archived Assistant do not apply the default. (verification: unit)
 - AC21 — Moving a channel to the Assistant keeps a stored mode. Null becomes Ask Before Acting, including when the user had picked Inherit from Agent for the previous Agent, and so does a mode the Assistant's runtime does not support. Moving it to another Agent keeps the stored mode, as today. (verification: unit)
 - AC22 — In a channel turn with Ask Before Acting, `product_info` and `navigate` run on both runtimes. Every shell command is denied on Pi Durable, and every one that asks for approval is denied on the Claude Agent runtime. (verification: unit)
-- AC23 — While a channel is bound to the Assistant, its permission setting shows one line saying who can have it run commands on this computer. The line follows the allowlist and does not appear for other Agents. (verification: renderer)
+- AC23 — While a channel is bound to the Assistant, its permission setting shows one line saying who can have it run commands on this computer. The line follows the chat and user allowlists in all four cases and does not appear for other Agents. (verification: renderer)
 - AC24 — An Auto Approve choice stored for `diagnose` or `apply_setting` before the upgrade is kept, and applies in the Assistant's channels as it does in Support's. Without it, both tools are denied there outside Full Access. Plan Mode denies both even with it. (verification: unit)
 
 ## Risks

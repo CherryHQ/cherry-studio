@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { BarVisualizer, Button, NormalTooltip } from '@cherrystudio/ui'
 import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import { dictationService, voiceTargetManager } from '@renderer/services/voice'
+import { DICTATION_RESTART_ERRORS, dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { DictationErrorCategory, DictationPhase } from '@renderer/services/voice'
 
 const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
@@ -13,10 +13,20 @@ const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
   'voice_unavailable',
   'unsupported',
   'asset_required',
+  'locale_limit_reached',
   'microphone_permission',
   'microphone_unavailable',
   'microphone_unreadable'
 ])
+const ERROR_KEYS: Partial<Record<DictationErrorCategory, string>> = {
+  no_speech: 'settings.voice.status.no_speech',
+  microphone_unavailable: 'settings.voice.status.microphone_unavailable',
+  microphone_unreadable: 'settings.voice.status.microphone_unreadable',
+  recording_failed: 'settings.voice.status.recording_failed',
+  asset_required: 'settings.voice.status.asset_required',
+  locale_limit_reached: 'settings.voice.status.locale_limit_reached',
+  preparation_failed: 'settings.voice.dictation.preparation_failed'
+}
 const PHASE_KEYS: Record<Exclude<DictationPhase, 'idle'>, string> = {
   starting: 'settings.voice.dictation.phase.starting',
   recording: 'settings.voice.dictation.phase.recording',
@@ -80,12 +90,8 @@ export function DictationControls({
       {snapshot.phase !== 'idle' && (
         <span role="status" className="text-xs text-muted-foreground">
           {t(
-            snapshot.error &&
-              ['no_speech', 'microphone_unavailable', 'microphone_unreadable', 'recording_failed'].includes(
-                snapshot.error
-              )
-              ? `settings.voice.status.${snapshot.error}`
-              : PHASE_KEYS[snapshot.phase]
+            (snapshot.error && ERROR_KEYS[snapshot.error]) ??
+              (snapshot.preparing ? 'settings.voice.dictation.phase.preparing' : PHASE_KEYS[snapshot.phase])
           )}
           {snapshot.phase === 'recording' &&
             ` ${t('settings.voice.dictation.elapsed', { seconds: Math.floor(snapshot.elapsedMs / 1_000) })}`}
@@ -140,7 +146,7 @@ export function DictationControls({
               {t('settings.voice.action.transcribe')}
             </Button>
           )}
-          {snapshot.retryAvailable && (
+          {snapshot.retryAvailable ? (
             <Button
               type="button"
               variant="ghost"
@@ -149,6 +155,19 @@ export function DictationControls({
               onClick={() => run(() => dictationService.retry())}>
               <RotateCcw className="size-4" />
             </Button>
+          ) : (
+            snapshot.error &&
+            DICTATION_RESTART_ERRORS.has(snapshot.error) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('common.retry')}
+                disabled={disabled}
+                onClick={start}>
+                <RotateCcw className="size-4" />
+              </Button>
+            )
           )}
           <Button
             type="button"

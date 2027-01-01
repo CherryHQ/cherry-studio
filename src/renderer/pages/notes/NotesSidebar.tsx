@@ -275,8 +275,8 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
         <span
           className={
             result.matchType === 'both'
-              ? 'inline-flex h-4 shrink-0 items-center rounded-xs bg-secondary px-1 font-medium text-secondary-foreground text-xs leading-none'
-              : 'inline-flex h-4 shrink-0 items-center rounded-xs bg-muted px-1 font-medium text-muted-foreground text-xs leading-none'
+              ? 'inline-flex h-4 shrink-0 items-center rounded-xs bg-secondary px-1 text-xs leading-none font-medium text-secondary-foreground'
+              : 'inline-flex h-4 shrink-0 items-center rounded-xs bg-muted px-1 text-xs leading-none font-medium text-muted-foreground'
           }>
           {label}
         </span>
@@ -301,13 +301,13 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
       const isExpanded = expandedMatchIds.has(node.id)
       const visibleMatches = isExpanded ? matches : matches.slice(0, COLLAPSED_MATCH_COUNT)
       return (
-        <div className="mb-1 ml-6 flex flex-col border-border border-l pl-1">
+        <div className="mb-1 ml-6 flex flex-col border-l border-border pl-1">
           {visibleMatches.map((match, index) => (
             <button
               key={`${match.lineNumber}:${index}`}
               type="button"
               onClick={() => onLocateNoteLine(node.id, match)}
-              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               <span className="w-7 shrink-0 text-foreground-tertiary tabular-nums">{match.lineNumber}</span>
               <span className="min-w-0 flex-1 truncate">
                 <HighlightText text={match.context} keyword={trimmedSearchKeyword} />
@@ -318,7 +318,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
             <button
               type="button"
               onClick={() => toggleMatchesExpanded(node.id)}
-              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               {isExpanded
                 ? t('notes.search.show_less')
@@ -385,7 +385,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   return (
     <div
       data-ui="notes.navigation"
-      className="relative isolate flex h-full min-h-0 w-(--settings-width) flex-col rounded-tl-lg border-border border-r-[0.5px]"
+      className="relative isolate flex h-full min-h-0 w-(--settings-width) flex-col rounded-tl-lg border-r-[0.5px] border-border"
       onDragOver={(e) => {
         e.preventDefault()
         setIsDragOverSidebar(true)
@@ -409,7 +409,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {isShowSearch && isSearching && (
-          <div className="flex items-center gap-2 border-border border-b-[0.5px] bg-muted px-3 py-2 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2 border-b-[0.5px] border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
             <Loader2 size={14} className="animate-spin" />
             <span>{t('notes.search.searching')}</span>
             <button
@@ -422,7 +422,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
           </div>
         )}
         {isShowSearch && !isSearching && hasSearchKeyword && searchStats.total > 0 && (
-          <div className="flex items-center gap-2 border-border border-b-[0.5px] bg-muted px-3 py-2 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2 border-b-[0.5px] border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
             <span>
               {t('notes.search.found_results', {
                 count: searchStats.total,
@@ -452,7 +452,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
                 getMenuItems={getTreeNodeMenuItems}
                 emptyState={
                   emptyTreeText && (
-                    <div className="text-muted-foreground flex h-full items-center justify-center px-5 py-10 text-center text-xs break-words">
+                    <div className="flex h-full items-center justify-center px-5 py-10 text-center text-xs break-words text-muted-foreground">
                       {emptyTreeText}
                     </div>
                   )
@@ -476,7 +476,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
       </div>
 
       {isDragOverSidebar && (
-        <div className="pointer-events-none absolute inset-0 rounded border-2 border-primary border-dashed bg-primary/10" />
+        <div className="pointer-events-none absolute inset-0 rounded border-2 border-dashed border-primary bg-primary/10" />
       )}
     </div>
   )

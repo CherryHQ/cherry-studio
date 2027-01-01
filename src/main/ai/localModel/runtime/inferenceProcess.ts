@@ -119,6 +119,8 @@ export const redactionInferenceProcess = defineInferenceProcess<RedactionInferen
   artifacts: ['onnxruntime-node'],
   id: 'inference.redaction',
   entry: 'inference-redaction',
+  // Keep the worker warm across normal chat pauses to avoid repeated cold-start timeouts.
+  idleTimeoutMs: 10 * 60_000,
   // astrlink-guard-int8 uses external .onnx_data weights that fail under CoreML EP; CPU INT8 avoids cold fallback churn.
   resolveRuntimeProfile: () => CPU_LOCAL_INFERENCE_PROFILE
 })

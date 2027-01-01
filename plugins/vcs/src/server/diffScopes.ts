@@ -1,7 +1,7 @@
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { VcsScope, VersionControlOperations } from '@cherrystudio/plugin-sdk'
 
-import type { VcsDiffScope, VcsProvider } from '../contract'
+import type { VcsDiffScope, VcsProvider, VcsStatus } from '../contract'
 import type { createGitRefReader } from './gitRefReader'
 import { formatRefDisplayName } from './refs'
 import type { createTurnSnapshotManager } from './turnSnapshots'
@@ -72,6 +72,32 @@ export function toVcsDiffScope(scopeId: string): VcsDiffScope | null {
   }
 }
 
+export function comparisonScope(status: VcsStatus, ref: string | null): VcsScope | undefined {
+  if (!ref || (status.head.kind === 'branch' && refMatchesBranch(ref, status.head.name))) return
+  const label = formatRefDisplayName(ref)
+  return {
+    id: makeVcsTargetScopeId(ref),
+    kind: 'comparison',
+    group: 'workspace',
+    comparisonRef: { value: ref, label },
+    triggerKey: 'changes.scope.compare_branch',
+    labelKey: 'changes.scope.compare_ref',
+    emptyKey: 'changes.empty.branch',
+    values: { ref: label }
+  }
+}
+
+export function availableStatus(error: unknown, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (
+    hasErrorCode(error, 'GIT_NOT_REPO') ||
+    hasErrorCode(error, 'GIT_NOT_FOUND') ||
+    hasErrorCode(error, PluginErrorCode.CANCELLED)
+  )
+    return null
+  throw error
+}
+
 function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === code
 }
@@ -81,41 +107,25 @@ export function createDiffScopes(
   refs: Pick<ReturnType<typeof createGitRefReader>, 'getCurrentBranch'>,
   turns: Pick<ReturnType<typeof createTurnSnapshotManager>, 'listTurns'>
 ) {
+  function targetRef(workspacePath: string, sessionId: string | undefined, signal: AbortSignal) {
+    return provider
+      .resolveTargetBranch(workspacePath, { sessionId, signal })
+      .then((value) => value?.ref.trim() || null)
+      .catch(() => null)
+  }
   async function scopes(
     { workspacePath, sessionId, history }: { workspacePath: string; sessionId?: string; history: boolean },
     signal: AbortSignal
   ) {
-    const target = provider
-      .resolveTargetBranch(workspacePath, { sessionId, signal })
-      .then((value) => value?.ref.trim() || null)
-      .catch(() => null)
+    const target = targetRef(workspacePath, sessionId, signal)
     const result: VcsScope[] = []
     if (!history) {
-      const status = await provider.getStatus(workspacePath, { signal }).catch((error) => {
-        if (
-          signal.aborted ||
-          hasErrorCode(error, 'GIT_NOT_REPO') ||
-          hasErrorCode(error, 'GIT_NOT_FOUND') ||
-          hasErrorCode(error, PluginErrorCode.CANCELLED)
-        )
-          return null
-        throw error
-      })
+      const status = await provider
+        .getStatus(workspacePath, { signal })
+        .catch((error) => availableStatus(error, signal))
       if (!status) return []
-      const ref = await target
-      if (ref && !(status.head.kind === 'branch' && refMatchesBranch(ref, status.head.name))) {
-        const label = formatRefDisplayName(ref)
-        result.push({
-          id: makeVcsTargetScopeId(ref),
-          kind: 'comparison',
-          group: 'workspace',
-          comparisonRef: { value: ref, label },
-          triggerKey: 'changes.scope.compare_branch',
-          labelKey: 'changes.scope.compare_ref',
-          emptyKey: 'changes.empty.branch',
-          values: { ref: label }
-        })
-      }
+      const comparison = comparisonScope(status, await target)
+      if (comparison) result.push(comparison)
       const add = (id: string, labelKey: string, count: number) => {
         if (count)
           result.push({
@@ -184,5 +194,5 @@ export function createDiffScopes(
     }))
   }
 
-  return { scopes, files }
+  return { scopes, files, targetRef }
 }

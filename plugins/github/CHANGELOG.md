@@ -2,9 +2,30 @@
 
 English | [中文](CHANGELOG.zh.md)
 
-## 1.1.0
+## 1.1.5
+
+- Restrict open pull request target branch hints to remotes pointing to the pull request's target repository so fork workspaces do not fall back to a same-named branch on `origin`.
+
+## 1.1.4
+
+- Sync the open pull request's base branch to the Git comparison target automatically without overriding a manual selection, and clear the hint once no open pull request remains.
+
+## 1.1.3
+
+- Pull request badges now show a single status icon. On supported desktops, click a badge to open the pull request in the right panel and see its number and state in the tab. Hover over the badge for check results.
+
+## 1.1.2
+
+- Show list skeletons while pull requests and issues load instead of a generic spinner.
+- Show GitHub avatars in pull requests and issues. When an image is unavailable, the user's initial stays visible.
+- Keep pull request links in Overview bound to the selected review when other plugins provide commands.
+
+## 1.1.1
 
 - Open a pull request from its entire overview row. Long titles wrap above the PR number and check status. Filtering appears when there are multiple reviews.
+
+## 1.1.0
+
 - Review pull requests and edit issues in the restored inbox and detail views.
 - Refresh the affected pull request across open views while keeping unsent drafts.
 - Keep review sessions and worktree changes current across windows.

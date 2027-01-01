@@ -52,7 +52,7 @@ flowchart TD
     C -->|invalid| D[Discard candidate registrations]
 ```
 
-用户通过显式声明的启动项打开评审收件箱，宿主加载共用的已验证文档。若新版包缺少需要的 HTML，或获准执行的 Worker 绑定了错误的插槽 ID，准备阶段就要失败，不能让新插槽或 Hook 对外可见。释放候选版本，按[在线更新规则](../architecture/2026-12-29-official-plugin-online-updates.md)只恢复仍获授权的已提交版本。修正后的包走同一流程重试。
+用户通过显式声明的启动项打开评审收件箱，宿主加载共用的已验证文档。若新版包缺少需要的 HTML，或声明的 Worker 绑定了错误的插槽 ID，准备阶段就要失败，不能让新插槽或 Hook 对外可见。释放候选版本，按[在线更新规则](../architecture/2026-12-29-official-plugin-online-updates.md)只恢复仍获授权的已提交版本。修正后的包走同一流程重试。
 
 ## 可证伪假设与重新评估条件
 
@@ -67,7 +67,7 @@ flowchart TD
 1. **GitHub 界面。** [私有包](../../../../plugins/github/package.json)不再导出 `./ui`。服务端通过 `ctx.registerSurfaces` 一次注册展示位置。包内保留图标、翻译、设置、页面和摘要 Worker。
 2. **本地界面。** [UI 清单](../../../../src/shared/utils/pluginManifest.ts)允许通过 `plugin.ui_manifest` 加载 `data`、`declarative` 和 `sandboxed-ui`，拒绝可执行的 `trusted-worker` 界面和保留设置 `allowCommandReplacement`。编程式命令、服务端执行检查和已验证的插槽 Worker 各自独立。
 3. **内置工具。** 设置只列可配置工具和分组。[主进程的完整工具目录](../../../../src/main/services/plugins/builtinPluginCatalog.ts)负责执行。目录测试检查唯一性、归属和分组成员。只读分类、策略和偏好仍单独管理。
-4. **Worker。** [插槽](../../../../plugins/github/src/slots.ts)从 `plugin.json` 读取 `extensions['com.cherryai.studio'].workers.summary.id`，不设默认值。宿主独立[核对插槽](../../../../src/shared/utils/pluginSurfaces.ts)和执行授权。Worker 未获批准时，仍可显示有效的静态 GenUI 摘要。
+4. **Worker。** [插槽](../../../../plugins/github/src/slots.ts)从 `plugin.json` 读取 `extensions['com.cherryai.studio'].workers.summary.id`，不设默认值。宿主独立[核对插槽](../../../../src/shared/utils/pluginSurfaces.ts)与声明是否匹配。Worker 启动失败时，仍可显示有效的静态 GenUI 摘要。
 5. **页面。** [构建脚本](../../../../plugins/github/vite.config.ts)生成 `apps/index.html`，[服务端](../../../../plugins/github/src/server/surfaces.tsx)选择目的地。声明面板或启动项时，[激活流程](../../../../src/main/services/plugins/SurfacePublication.ts)要求包内有这份文档。
 6. **Hook。** [SDK](../../../../packages/plugin-sdk/src/server/index.ts) 通过 `ctx.hooks.tap(token, handler, { onError: 'deny' })` 一并接收处理函数和可选策略。[HookRegistry](../../../../src/main/services/plugins/HookRegistry.ts) 校验令牌 ID，策略只允许 `pass` 或 `deny`。观察和收集默认使用 `pass`，转换和策略默认使用 `deny`。本次激活负责释放注册。
 
@@ -86,6 +86,6 @@ SDK、宿主、插件和测试夹具使用同一套首发契约。没有别名�
 - AC1 — GitHub 的 `build.test.ts` 和 `trial.sh --verify` 覆盖两个启动项、标题栏、摘要、主动开启的徽标、工作区来源和面板。试跑逐一比对三张已渲染图片和包内字节，并检查停用后移除入口。
 - AC2 — `PluginManagerService.test.ts`、`pluginActivation.test.ts`、`uiPluginRegistry.test.ts` 和 `AgentWorkbench.test.tsx` 检查 IPC、支持的本地界面生命周期、被拒绝的清单和设置，以及编程式命令。
 - AC3 — `builtinPluginTools.test.ts`、智能体编辑器测试和 `agentConfigTools.integration.test.ts` 检查两种运行时中的可见 ID、归属、重复项、分组、知识库过滤和已保存的选项。
-- AC4 — GitHub 的 `build.test.ts` 单独修改清单的 Worker ID。`SurfacePublication.test.ts` 和 `PluginManagerService.test.ts` 检查 ID 不匹配和 Worker 未获批准时的静态摘要。
+- AC4 — GitHub 的 `build.test.ts` 单独修改清单的 Worker ID。`SurfacePublication.test.ts` 和 `PluginManagerService.test.ts` 检查 ID 不匹配和 与 Worker 同时提供的静态摘要。
 - AC5 — GitHub 构建测试检查一份文档和两个启动项。归档测试拒绝按路由打包的 HTML，激活测试验证缺少入口时在发布前拒绝候选版本。
 - AC6 — SDK 类型检查、Git 和 GitHub 测试、`HookRegistry.test.ts` 和 `PluginRegistryService.test.ts` 覆盖单次注册、默认和自定义错误策略、无效策略、未声明权限、调用期间撤权和释放。

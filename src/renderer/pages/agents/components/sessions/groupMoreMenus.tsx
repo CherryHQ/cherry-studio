@@ -15,7 +15,6 @@ export function AgentGroupMoreMenu({
   isLocalAgent,
   assistantIconType,
   deleteAgentDisabled,
-  deleteSessionsOnly,
   pinDisabled,
   pinned,
   onArchiveSessions,
@@ -32,7 +31,6 @@ export function AgentGroupMoreMenu({
   isLocalAgent: boolean
   assistantIconType: AssistantIconType
   deleteAgentDisabled?: boolean
-  deleteSessionsOnly?: boolean
   pinDisabled?: boolean
   pinned: boolean
   sidebarPinned: boolean
@@ -52,7 +50,6 @@ export function AgentGroupMoreMenu({
     isLocalAgent,
     assistantIconType,
     deleteAgentDisabled,
-    deleteSessionsOnly,
     onArchiveSessions,
     onDeleteAgent,
     onEdit,

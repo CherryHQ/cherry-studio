@@ -160,10 +160,12 @@ const WITHOUT_HOST_TOOLS: ReadonlySet<string> = new Set([
 const WITH_HOST_TOOLS: ReadonlySet<string> = new Set([...WITHOUT_HOST_TOOLS, 'app'])
 
 describe('resolveMountedMcpServers', () => {
-  it('withdraws Cherry Assistant host servers once the session is channel-linked', () => {
-    const agentRef = { type: 'claude-code', configuration: { builtin_role: 'assistant' } } as never
-    expect(resolveMountedMcpServers(agentRef, { channelLinked: false }).has('app')).toBe(true)
-    expect(resolveMountedMcpServers(agentRef, { channelLinked: true }).has('app')).toBe(false)
+  it('mounts the app server for Cherry Assistant in a channel, and never for an ordinary Agent', () => {
+    const mountsApp = (configuration: object, channelLinked: boolean) =>
+      resolveMountedMcpServers({ type: 'claude-code', configuration } as never, { channelLinked }).has('app')
+    expect(mountsApp({ builtin_role: 'assistant' }, false)).toBe(true)
+    expect(mountsApp({ builtin_role: 'assistant' }, true)).toBe(true)
+    expect(mountsApp({}, true)).toBe(false)
   })
 })
 

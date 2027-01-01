@@ -1,3 +1,4 @@
+import { isRuntimeMcpWireTool, normalizeRuntimeMcpToolName } from '@cherrystudio/agent-runtime'
 import {
   extractAcpToolCommand,
   extractAcpToolPaths as extractRawInputPaths
@@ -290,13 +291,27 @@ export function evaluateAcpClientTerminal({
   return 'ask'
 }
 
-const INJECTED_ACP_AUTOMATION_TOOL_PATTERN =
-  /^(?:mcp__automation__(?:js|reset)|mcp_automation\.(?:js|reset)|automation(?:__|\s*:\s*|\/|-|_)(?:js|reset))$/i
-
-export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetId: string | undefined): boolean {
-  if (classifyAcpToolKind(tool) !== 'other') return false
+/**
+ * Strictly match tools dispatched through this connection's injected `cherry_studio` gateway wire server.
+ * Only `kind === 'other'` tools carrying an explicit `mcp__<wire>__`, `mcp_<wire>.`, or `<wire>:` prefix
+ * may skip the redundant ACP permission prompt and rely on the gateway's single approval gate.
+ */
+export function isCherryGatewayWireTool(
+  tool: AcpPermissionToolLike,
+  wireServerName: string | undefined,
+  presetId: string | undefined
+): boolean {
+  if (!wireServerName || classifyAcpToolKind(tool) !== 'other') return false
   const name = (tool.name ?? tool.title ?? '').trim()
-  if (INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(name)) return true
+  if (isRuntimeMcpWireTool(name, wireServerName)) return true
   const native = acpPreset(presetId)?.automationName?.(name, tool.rawInput)
-  return !!native && INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(native)
+  return !!native && isRuntimeMcpWireTool(native, wireServerName)
+}
+
+/** Normalize gateway wire tool names (including unique suffixes, dot, and colon forms) to `mcp__cherry_studio__`. */
+export function normalizeGatewayWireToolName(
+  toolName: string | undefined,
+  wireServerName: string | undefined
+): string | undefined {
+  return normalizeRuntimeMcpToolName(toolName, wireServerName)
 }
