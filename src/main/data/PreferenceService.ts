@@ -622,9 +622,6 @@ export class PreferenceService extends BaseService {
   /**
    * Apply one field edit to a processor override against the current main-process value, so a
    * save never writes back a stale whole-map snapshot captured by a renderer.
-   */
-  /**
-   * Apply one field edit to a processor override.
    *
    * Returns the masked override map as committed, so a caller that made the edit through its own
    * route can synchronize its cache from the reply rather than waiting for the preference
