@@ -122,6 +122,7 @@ export function ProcessorPanel({
   const [apiHostInput, setApiHostInput] = useState(entry.capability.apiHost ?? '')
   const [savedApiHost, setSavedApiHost] = useState(entry.capability.apiHost ?? '')
   const [modelIdInput, setModelIdInput] = useState(entry.capability.modelId ?? '')
+  const [savedModelId, setSavedModelId] = useState(entry.capability.modelId ?? '')
   const [inputEntryKey, setInputEntryKey] = useState(entry.key)
   const pendingDefaultKeyRef = useRef<string | null>(null)
 
@@ -137,6 +138,15 @@ export function ProcessorPanel({
   if (savedApiHost !== (entry.capability.apiHost ?? '')) {
     setSavedApiHost(entry.capability.apiHost ?? '')
     setApiHostInput(entry.capability.apiHost ?? '')
+  }
+
+  // Same for the model id: a reset keeps the selected processor, so an untouched
+  // draft would otherwise put the cleared override back on the next blur. A draft
+  // the user actually typed is left alone.
+  if (savedModelId !== (entry.capability.modelId ?? '')) {
+    const nextModelId = entry.capability.modelId ?? ''
+    setSavedModelId(nextModelId)
+    setModelIdInput((current) => (current === savedModelId ? nextModelId : current))
   }
 
   const languageOptions = useMemo(() => {
@@ -225,9 +235,11 @@ export function ProcessorPanel({
   const setModelIdInputAndPersist = useCallback(
     async (value: string) => {
       setModelIdInput(value)
+      // An unchanged field must not write the override back, e.g. after a reset cleared it.
+      if (value === (entry.capability.modelId ?? '')) return
       await persist(() => onSetCapabilityField(processor.id, entry.feature, 'modelId', value), 'save model id')
     },
-    [entry.feature, onSetCapabilityField, persist, processor.id]
+    [entry.capability.modelId, entry.feature, onSetCapabilityField, persist, processor.id]
   )
 
   const setDoc2xOptionAndPersist = useCallback(
@@ -427,7 +439,12 @@ export function ProcessorPanel({
               className={cn(settingsControlClasses.inlineText, 'ml-auto h-8 text-left')}
               value={modelIdInput}
               onChange={(event) => setModelIdInput(event.target.value)}
-              onBlur={() => void setModelIdInputAndPersist(modelIdInput.trim() || MINICPM_DEFAULT_MODEL)}
+              onBlur={() => {
+                const nextModelId = modelIdInput.trim() || MINICPM_DEFAULT_MODEL
+                // The placeholder already shows the default, so an untouched field is not an edit.
+                if (nextModelId === (entry.capability.modelId ?? MINICPM_DEFAULT_MODEL)) return
+                void setModelIdInputAndPersist(nextModelId)
+              }}
               placeholder={MINICPM_DEFAULT_MODEL}
               spellCheck={false}
             />

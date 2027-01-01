@@ -403,6 +403,22 @@ describe('processing settings pages', () => {
     )
   })
 
+  it('refreshes the MiniCPM model field after reset and does not restore it on unchanged blur', async () => {
+    preferencesMock.defaultImageProcessor = 'minicpm'
+    overridesMock.value = { minicpm: { capabilities: { image_to_text: { modelId: 'custom' } } } }
+    const user = userEvent.setup()
+    const { rerender } = render(<OcrSettings />)
+    const model = await screen.findByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('custom')
+    overridesMock.value = {}
+    rerender(<OcrSettings />)
+    await waitFor(() => expect(model).not.toHaveValue('custom'))
+    const saves = setOverridesMock.mock.calls.length
+    await user.click(model)
+    await user.tab()
+    expect(setOverridesMock.mock.calls).toHaveLength(saves)
+  })
+
   it('selects a document processor and makes it the document-to-markdown default', async () => {
     const user = userEvent.setup()
     render(<DocumentProcessingSettings />)
