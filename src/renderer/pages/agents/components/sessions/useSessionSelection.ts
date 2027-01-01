@@ -99,19 +99,34 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
         // The delete route accepts at most DELETE_CHUNK_SIZE ids per request, and a fully loaded
         // session list can select more than that, so archive the selection in chunks.
         const deletedIds: string[] = []
+        let failed = false
         for (let index = 0; index < sessionIds.length; index += DELETE_CHUNK_SIZE) {
           const result = await deleteSessions(sessionIds.slice(index, index + DELETE_CHUNK_SIZE))
           if (!result) {
-            if (replacement && wasActive && activeSessionIdRef.current === replacement.id) {
-              setActiveSessionId(activeSessionIdAtStart)
-            }
-            return
+            failed = true
+            break
           }
           deletedIds.push(...result.deletedIds)
         }
 
+        // A later chunk can fail after earlier ones archived, so the successful ids still need
+        // their undo and their active-session bookkeeping. Never re-select a session that this
+        // archive already moved to the recycle bin.
+        const deletedIdSet = new Set(deletedIds)
+        const archivedActiveSession = deletedIdSet.has(activeSessionIdAtStart ?? '')
+        if (
+          failed &&
+          !archivedActiveSession &&
+          replacement &&
+          wasActive &&
+          activeSessionIdRef.current === replacement.id
+        ) {
+          setActiveSessionId(activeSessionIdAtStart)
+        }
+
         if (deletedIds.length === 0) {
-          toast.info(t('recycle_bin.already_moved'))
+          if (failed) toast.error(t('recycle_bin.move_failed'))
+          else toast.info(t('recycle_bin.already_moved'))
           return
         }
 
@@ -127,17 +142,14 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
             })
         })
 
-        const deletedIdSet = new Set(deletedIds)
         const currentActiveSessionId = activeSessionIdRef.current
-        if (wasActive && deletedIdSet.has(activeSessionIdAtStart ?? '') && !replacement) {
+        if (wasActive && archivedActiveSession && !replacement) {
           setTrackedActiveSessionId(null, null)
-        } else if (
-          deletedIdSet.has(activeSessionIdAtStart ?? '') &&
-          (!currentActiveSessionId || deletedIdSet.has(currentActiveSessionId))
-        ) {
+        } else if (archivedActiveSession && (!currentActiveSessionId || deletedIdSet.has(currentActiveSessionId))) {
           setActiveSessionId(replacement?.id ?? null)
         }
 
+        if (failed) toast.error(t('recycle_bin.move_failed'))
         handleCancelSessionSelection()
       } catch (err) {
         logger.error('Failed to batch archive sessions', { sessionIds, err })
