@@ -3,7 +3,8 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button, ItemMedia, itemVariants, Tooltip } from '@cherrystudio/ui'
+import { cn } from '@renderer/utils/style'
 
 import type { AgentSessionTurnDiffModel } from '../../diff/agentTurnDiffModel'
 
@@ -130,24 +131,31 @@ export function AgentSessionChangesSummary({
       aria-label={label}
       disabled={!onOpenChanges}
       onClick={onOpenChanges}
-      className="flex h-auto min-h-6 w-full min-w-0 items-center justify-start gap-1.5 px-1.5 py-1 text-left font-normal hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover">
-      <FileDiff className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-      <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
-      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{scopeLabel}</span>
+      className={cn(
+        itemVariants({ size: 'compact' }),
+        'h-auto w-full min-w-0 justify-start px-2 text-left font-normal hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
+      )}>
+      <ItemMedia variant="icon-compact">
+        <FileDiff className="lucide-custom text-muted-foreground" />
+      </ItemMedia>
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="shrink-0 text-[13px] leading-5 font-normal text-foreground">{title}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{scopeLabel}</span>
+      </span>
       {partial && !hasTotals ? (
         <span className="shrink-0 text-xs text-muted-foreground">{partialLabel}</span>
       ) : (
-        <>
-          {partial ? <span className="shrink-0 text-[11px] text-muted-foreground">{partialLabel}</span> : null}
-          <span className="shrink-0 text-xs text-success tabular-nums">+{additions}</span>
-          <span className="shrink-0 text-xs text-destructive tabular-nums">−{deletions}</span>
-        </>
+        <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+          {partial ? <span className="text-[11px] text-muted-foreground">{partialLabel}</span> : null}
+          <span className="text-success">+{additions}</span>
+          <span className="text-destructive">−{deletions}</span>
+        </span>
       )}
     </Button>
   )
 
   return (
-    <div className="min-w-0 px-2 py-1">
+    <div className="min-w-0 px-1 py-1">
       {onOpenChanges ? (
         <Tooltip asChild content={hint}>
           {button}

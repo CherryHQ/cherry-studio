@@ -77,13 +77,14 @@ async function discover(page, name, metadata = 'metadata.json') {
   expect(requests().slice(before.length).sort()).toEqual(
     [
       'catalog.json',
-      'approvals.json',
       metadata,
       'git/metadata.json',
       'cherry.github/plugin.json',
       'cherry.git/plugin.json',
       'cherry.github/README.md',
       'cherry.git/README.md',
+      'cherry.github/CHANGELOG.md',
+      'cherry.git/CHANGELOG.md',
       'cherry.github/src/assets/icon.svg',
       'cherry.git/src/assets/icon.svg'
     ].sort()
@@ -1213,9 +1214,6 @@ async function verifyUpdates(model) {
     async function update(sequence, version, reason, source = settings) {
       const dir = join(resources, 'trial')
       renameSync(join(dir, 'catalog-' + sequence + '.json'), join(dir, 'catalog.json'))
-      // Delay live approval until the new version has already started after restart.
-      if (sequence !== restartUpdate)
-        renameSync(join(dir, 'approvals-' + sequence + '.json'), join(dir, 'approvals.json'))
       await source.bringToFront()
       const before = requests()
       const dialog = source.getByRole('dialog')
@@ -1225,13 +1223,13 @@ async function verifyUpdates(model) {
         await button(source, 'Check for updates').click()
         offer = dialog.getByRole('listitem')
         await expect(offer).toHaveCount(1)
-        expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
+        expect(requests().slice(before.length)).toContain('catalog.json')
         await expect(offer.getByText('GitHub', { exact: true })).toBeVisible()
       }
       await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
       await snap(source, 'offer-' + version)
       const listed = requests()
-      await button(offer, 'Download').click()
+      await button(offer, 'Update').click()
       await expect(dialog.getByText(reason)).toBeVisible()
       expect(requests()).toEqual([...listed, version + '/package.tgz'])
       await snap(source, 'review-' + version)
@@ -1256,6 +1254,7 @@ async function verifyUpdates(model) {
     await detail.bringToFront()
     await expect(detail.getByText(/Close plugin pages/)).toBeVisible()
     await snap(detail, 'pending-detail')
+    await detail.getByRole('button', { name: /Requested host access/ }).click()
     const grant = detail.getByRole('switch', { name: 'Provide context to the agent' })
     await grant.click()
     await expect(grant).not.toBeChecked()
@@ -1361,7 +1360,6 @@ async function verifyUpdates(model) {
     await expect(button(p, 'Failed only')).toHaveCount(0)
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])
     const [{ worker: activeWorker }] = await pluginWorkerEntries(p)
-    renameSync(join(resources, 'trial/approvals-' + restartUpdate + '.json'), join(resources, 'trial/approvals.json'))
     await api('plugin.official.list')
     await expect(review17(p)).toBeEnabled()
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])

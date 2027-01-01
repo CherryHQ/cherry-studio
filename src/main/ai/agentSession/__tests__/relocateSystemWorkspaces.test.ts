@@ -29,6 +29,7 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import * as workspaceStorage from '@main/ai/agents/agentWorkspaceStorage'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { assertAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
+import { resolveClaudeResumeToken } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runForkWorker } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
@@ -251,6 +252,7 @@ describe('system workspace relocation', () => {
     const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
       sessionId: workspace.sessionId,
       runtimeKind: 'claude-code',
+      runtimeMeta: { configDir: path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude') },
       nativeThreadId: nativeId,
       status: 'active'
     })
@@ -264,6 +266,7 @@ describe('system workspace relocation', () => {
       data: { parts: [] }
     })
     expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
+    expect(agentSessionContextService.context(ctx.id).runtimeMeta).toEqual(ctx.runtimeMeta)
     await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.oldPath)).rejects.toThrow(
       'relocation requires recovery'
     )
@@ -271,6 +274,7 @@ describe('system workspace relocation', () => {
     expect(await relocateSystemWorkspaces()).toEqual(new Set())
     await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.newPath)).resolves.toBeUndefined()
     expect(agentWorkspaceStorageService.isRelocationBlocked(workspace.oldPath)).toBe(false)
+    expect(agentSessionContextService.context(ctx.id).runtimeMeta?.configDir).toBe(path.join(root, '.claude'))
   })
 
   it.each([
@@ -312,6 +316,7 @@ describe('system workspace relocation', () => {
       const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: workspace.sessionId,
         runtimeKind: runtime,
+        runtimeMeta: { configDir: checkpoint.configDir, injectedPromptHash: 'unchanged' },
         nativeThreadId: nativeId,
         status: 'active'
       })
@@ -356,6 +361,8 @@ describe('system workspace relocation', () => {
       )
       expect(await readFile(path.join(workspace.newPath, 'output.bin'))).toEqual(output)
       expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(nativeId)
+      expect(resolveClaudeResumeToken(workspace.sessionId, path.join(root, '.claude'))).toBe(nativeId)
+      expect(agentSessionContextService.context(ctx.id).runtimeMeta?.injectedPromptHash).toBe('unchanged')
       expect(
         await readFile(destinationProject ? path.join(destinationProject, `${nativeId}.jsonl`) : nativeFile, 'utf8')
       ).toBe(nativeContents)
@@ -812,6 +819,7 @@ describe('system workspace relocation', () => {
     expect(workspacePath(workspace.id)).toBe(workspace.newPath)
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(messages)
     expect(await readFile(file, 'utf8')).toBe(contents)
+    expect(resolveClaudeResumeToken(workspace.sessionId, configDir)).toBe(nativeId)
   })
 
   it.each(['managed', 'other-native', 'other-session'] as const)(

@@ -1281,6 +1281,28 @@ describe('ResourceCardMenu group binding', () => {
     expect(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).toBeInTheDocument()
   })
 
+  it.each(['assistant', 'support'])('offers archive for the built-in %s', async (role) => {
+    const user = userEvent.setup()
+    const resource = {
+      ...createAssistantResource(),
+      type: 'agent',
+      raw: { id: 'builtin', configuration: { builtin_role: role } }
+    } as unknown as ResourceItem
+    render(
+      <ResourceCardMenu
+        resource={resource}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: 'common.archive' })).toBeVisible()
+  })
+
   it('offers archive without permanent deletion for assistant resources', async () => {
     const user = userEvent.setup()
     const resource = createAssistantResource()
