@@ -46,11 +46,17 @@ function extractMarketplaceSubpath(pathParts: string[]): { valid: boolean; subpa
   return normalized === '.' ? { valid: true } : { valid: true, subpath: normalized }
 }
 
-function formatGithubTreeUrl(repoUrl: string, ref: string, relPath?: string): string {
+type MarketplaceTarget = Omit<NonNullable<MarketplaceSkillDetail['subscription']>, 'sourceId'> & {
+  githubRepoUrl: string | null
+}
+
+function githubTreeTarget(repoUrl: string, ref: string, relPath?: string): MarketplaceTarget {
   const encodedRef = encodeURIComponent(ref)
-  return relPath && relPath !== '.'
-    ? `${repoUrl}/tree/${encodedRef}/${encodeGithubPath(relPath)}`
-    : `${repoUrl}/tree/${encodedRef}`
+  const url =
+    relPath && relPath !== '.'
+      ? `${repoUrl}/tree/${encodedRef}/${encodeGithubPath(relPath)}`
+      : `${repoUrl}/tree/${encodedRef}`
+  return { kind: 'github', url, githubRepoUrl: repoUrl, preserveGithubRef: true }
 }
 
 export function isClaudeMarketplaceJson(value: unknown): boolean {
@@ -115,7 +121,7 @@ function resolveMarketplaceEntryTarget(
   entrySource: unknown,
   pluginRoot: string,
   baseRepo?: ClaudeMarketplaceBaseRepo
-): { kind: 'github' | 'zip'; url: string; githubRepoUrl: string | null } | null {
+): MarketplaceTarget | null {
   if (typeof entrySource === 'string') {
     const trimmed = entrySource.trim()
     if (!trimmed) return null
@@ -130,11 +136,7 @@ function resolveMarketplaceEntryTarget(
     const relPath = normalizeRelativeSubpath(basePrefix, trimmed)
     if (!relPath) return null
     const repoUrl = `https://github.com/${baseRepo.owner}/${baseRepo.repo}`
-    return {
-      kind: 'github',
-      url: formatGithubTreeUrl(repoUrl, baseRepo.ref, relPath),
-      githubRepoUrl: repoUrl
-    }
+    return githubTreeTarget(repoUrl, baseRepo.ref, relPath)
   }
 
   const sourceObj = asRecord(entrySource)
@@ -160,14 +162,9 @@ function resolveMarketplaceEntryTarget(
       if (!normalizedPath) return null
       if (normalizedPath === '.' && !pinnedRef) return { kind: 'github', url: repoUrl, githubRepoUrl: repoUrl }
       const effectiveRef = pinnedRef || 'HEAD'
-      return {
-        kind: 'github',
-        url: formatGithubTreeUrl(repoUrl, effectiveRef, normalizedPath),
-        githubRepoUrl: repoUrl
-      }
+      return githubTreeTarget(repoUrl, effectiveRef, normalizedPath)
     }
-    const url = pinnedRef ? formatGithubTreeUrl(repoUrl, pinnedRef) : repoUrl
-    return { kind: 'github', url, githubRepoUrl: repoUrl }
+    return pinnedRef ? githubTreeTarget(repoUrl, pinnedRef) : { kind: 'github', url: repoUrl, githubRepoUrl: repoUrl }
   }
 
   if (kind === 'url') {
@@ -178,11 +175,7 @@ function resolveMarketplaceEntryTarget(
   return null
 }
 
-function resolveExternalUrlTarget(
-  rawUrl: string,
-  pinnedRef?: string,
-  pinnedSha?: string
-): { kind: 'github' | 'zip'; url: string; githubRepoUrl: string | null } | null {
+function resolveExternalUrlTarget(rawUrl: string, pinnedRef?: string, pinnedSha?: string): MarketplaceTarget | null {
   const normalized = normalizeSubscriptionUrl(rawUrl)
   if (!normalized) return null
   try {
@@ -202,7 +195,7 @@ function resolveExternalUrlTarget(
         return { kind: 'github', url: normalized, githubRepoUrl: repoUrl }
       }
       if (parts.length === 2) {
-        return { kind: 'github', url: formatGithubTreeUrl(repoUrl, pinnedRef), githubRepoUrl: repoUrl }
+        return githubTreeTarget(repoUrl, pinnedRef)
       }
       if (parts[2] === 'tree' && parts.length >= 4 && isValidGitRef(parts[3])) {
         if (pinnedSha && FULL_COMMIT_SHA_RE.test(parts[3]) && parts[3].toLowerCase() !== pinnedSha) {
@@ -210,7 +203,7 @@ function resolveExternalUrlTarget(
         }
         const subpath = parts.length > 4 ? normalizeRelativeSubpath('', parts.slice(4).join('/')) : '.'
         if (!subpath) return null
-        return { kind: 'github', url: formatGithubTreeUrl(repoUrl, pinnedRef, subpath), githubRepoUrl: repoUrl }
+        return githubTreeTarget(repoUrl, pinnedRef, subpath)
       }
       return null
     }
@@ -295,9 +288,10 @@ export function parseClaudeMarketplaceJson(
     const author = extractAuthor(entry.author, doc.owner, effectiveBaseRepo?.owner)
     const version = asText(entry.version)
 
+    const { githubRepoUrl, ...subscription } = target
     items.set(id, {
       id,
-      subscription: { sourceId: context.sourceId, kind: target.kind, url: target.url },
+      subscription: { sourceId: context.sourceId, ...subscription },
       name: { en: entryName, zh: null },
       description: { en: description, zh: null },
       longDescription: { en: description, zh: null },
@@ -305,7 +299,7 @@ export function parseClaudeMarketplaceJson(
       author,
       version,
       tags: collectTags(entry),
-      githubRepoUrl: target.githubRepoUrl,
+      githubRepoUrl,
       sourceUrl: target.url,
       icon: null,
       packageName: null,

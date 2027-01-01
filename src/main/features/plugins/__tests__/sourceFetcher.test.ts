@@ -9,20 +9,13 @@ import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
+import * as processRunner from '@main/utils/processRunner'
 import * as remoteFetch from '@main/utils/remoteFetch'
 import * as shellEnv from '@main/utils/shellEnv'
 
 import { computeDirectoryDigest } from '../package/containment'
 import { parsePluginPackage } from '../package/parser'
 import { fetchPluginSource, fetchViaGitClone } from '../package/sourceFetcher'
-import { resolveGithubCommit } from '../skills/skillRemoteSource'
-
-// Ref resolution lists the remote's refs over the network; unresolved calls keep the first-segment ref.
-vi.mock('../skills/skillRemoteSource', () => ({
-  resolveGithubCommit: vi.fn(async () => {
-    throw new Error('ls-remote unavailable in tests')
-  })
-}))
 
 const execFileAsync = promisify(execFile)
 const skillCollection = {
@@ -64,6 +57,7 @@ describe('sourceFetcher hardening', () => {
   let tempRoot: string
 
   beforeEach(() => {
+    vi.spyOn(processRunner, 'executeCommand').mockRejectedValue(new Error('ls-remote unavailable in tests'))
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-source-fetcher-test-'))
   })
 
@@ -483,7 +477,7 @@ describe('sourceFetcher hardening', () => {
 
   it.each(['v2', 'a'.repeat(40)])('keeps the selected revision %s separate from the plugin directory', async (ref) => {
     const target = `https://github.com/acme/tools/tree/${ref}/packages/core`
-    const resolve = vi.mocked(resolveGithubCommit).mockClear()
+    vi.mocked(processRunner.executeCommand).mockResolvedValueOnce(`${'b'.repeat(40)}\trefs/heads/${ref}/packages/core`)
     const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_, destination) => {
       await writeZipArchive(destination, {
         [`tools-${'a'.repeat(40)}/packages/core/plugin.json`]: JSON.stringify({ name: 'demo', version: '1.0.0' })
@@ -493,44 +487,44 @@ describe('sourceFetcher hardening', () => {
       { kind: 'url', target, preserveGithubRef: ref === 'v2' },
       path.join(tempRoot, 'staging-pinned')
     )
-    expect(resolve).not.toHaveBeenCalled()
+    expect(processRunner.executeCommand).not.toHaveBeenCalled()
     expect(download.mock.calls[0][0]).toBe(`https://codeload.github.com/acme/tools/zip/${ref}`)
     expect((await parsePluginPackage(fetched.packageRoot)).id).toBe('demo')
   })
 
-  it('downloads a GitHub tree URL whose branch name contains a slash', async () => {
-    vi.mocked(resolveGithubCommit).mockResolvedValueOnce({
-      ref: 'release/1.0',
-      namespace: 'heads',
-      oid: 'a'.repeat(40),
-      target: { kind: 'directory', path: 'plugins/demo' }
-    })
-    const branchZipUrl = 'https://codeload.github.com/acme/toolkit/zip/release/1.0'
-    // Abort on any other URL so a wrong ref cannot reach the network through the git fallback.
-    const controller = new AbortController()
-    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
-      if (url !== branchZipUrl) {
-        controller.abort()
-        throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
-      }
-      await writeZipArchive(destination, {
-        'acme-toolkit-1234567/plugins/demo/plugin.json': JSON.stringify({ name: 'demo-branch', version: '1.0.0' })
+  it.each(['tree/release/1.0/plugins/demo', 'blob/release/1.0/plugins/demo/plugin.json'])(
+    'downloads the longest matching GitHub ref for %s',
+    async (suffix) => {
+      vi.mocked(processRunner.executeCommand).mockResolvedValueOnce(
+        `${'b'.repeat(40)}\trefs/tags/release\n${'a'.repeat(40)}\trefs/heads/release/1.0`
+      )
+      const branchZipUrl = 'https://codeload.github.com/acme/toolkit/zip/release/1.0'
+      // Abort on any other URL so a wrong ref cannot reach the network through the git fallback.
+      const controller = new AbortController()
+      vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+        if (url !== branchZipUrl) {
+          controller.abort()
+          throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
+        }
+        await writeZipArchive(destination, {
+          'acme-toolkit-1234567/plugins/demo/plugin.json': JSON.stringify({ name: 'demo-branch', version: '1.0.0' })
+        })
       })
-    })
 
-    const fetched = await fetchPluginSource(
-      { kind: 'url', target: 'https://github.com/acme/toolkit/tree/release/1.0/plugins/demo' },
-      path.join(tempRoot, 'staging-slash-branch'),
-      controller.signal
-    )
-    expect(resolveGithubCommit).toHaveBeenCalledWith(
-      'https://github.com/acme/toolkit.git',
-      ['release', '1.0', 'plugins', 'demo'],
-      null
-    )
-    expect(fetched.fallbackName).toBe('demo')
-    expect((await parsePluginPackage(fetched.packageRoot)).id).toBe('demo-branch')
-  })
+      const fetched = await fetchPluginSource(
+        { kind: 'url', target: `https://github.com/acme/toolkit/${suffix}` },
+        path.join(tempRoot, 'staging-slash-branch'),
+        controller.signal
+      )
+      expect(processRunner.executeCommand).toHaveBeenCalledWith(
+        expect.any(String),
+        ['ls-remote', '--heads', '--tags', '--', 'https://github.com/acme/toolkit.git'],
+        expect.any(Object)
+      )
+      expect(fetched.fallbackName).toBe('demo')
+      expect((await parsePluginPackage(fetched.packageRoot)).id).toBe('demo-branch')
+    }
+  )
 
   it('rejects invalid git refs and enforces exact 40-char SHA match in fetchViaGitClone and GitHub zip URLs', async () => {
     const originDir = path.join(tempRoot, 'git-sha-origin')

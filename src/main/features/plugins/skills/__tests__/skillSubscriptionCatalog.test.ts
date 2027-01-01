@@ -125,6 +125,7 @@ describe('readSkillSubscription', () => {
     expect(catalog.items[0].subscription).toEqual({
       sourceId: 'gh-mkt',
       kind: 'github',
+      preserveGithubRef: true,
       url: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/security-guidance'
     })
   })
