@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { AudioMark } from '@renderer/components/interpretation/AudioMark'
 import { CaptionFlow } from '@renderer/components/interpretation/CaptionFlow'
 import { type CaptionLook, captionMetrics, captionStyle } from '@renderer/components/interpretation/captionStyle'
+import type { InterpretationEngineIdentity } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 
 import { sampleCaptions, STILL_MS } from './sampleCaptions'
@@ -62,12 +64,19 @@ export function CaptionBox({ look, pair, scale }: CaptionBoxProps) {
 }
 
 const ROOM = 152
+/** Of the mark above the captions. */
+const MARK_ROOM = 28
 
 /** The captions over an empty background, for the first page. */
-export function CaptionPreview({ look, pair }: Omit<CaptionBoxProps, 'scale'>) {
+export function CaptionPreview({
+  look,
+  pair,
+  engine
+}: Omit<CaptionBoxProps, 'scale'> & { readonly engine?: InterpretationEngineIdentity }) {
   const { t } = useTranslation()
   const { height, paddingY } = captionMetrics(look)
-  const scale = Math.min(1, ROOM / (height + 2 * paddingY))
+  const marked = engine?.kind === 'cloud'
+  const scale = Math.min(1, (marked ? ROOM - MARK_ROOM : ROOM) / (height + 2 * paddingY))
 
   return (
     <div
@@ -75,6 +84,11 @@ export function CaptionPreview({ look, pair }: Omit<CaptionBoxProps, 'scale'>) {
       aria-label={t('interpretation.settings.preview')}
       className="flex h-48 items-end justify-center rounded-xl border border-border-subtle bg-linear-to-b from-muted to-secondary px-5 pb-5">
       <div className="w-full max-w-176">
+        {marked && (
+          <div className="mb-1 flex justify-end">
+            <AudioMark engine={engine} />
+          </div>
+        )}
         <CaptionBox look={look} pair={pair} scale={scale} />
       </div>
     </div>

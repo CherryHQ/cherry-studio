@@ -1,7 +1,7 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import { getAgentDraftCacheKey } from '@renderer/components/composer/variants/agent/agentDraftCache'
@@ -422,6 +422,28 @@ describe('SelectionAgentConversation', () => {
       size: 3,
       type: 'image' as const
     }
+
+    it.each(['message', 'queued reply'])('keeps a %s edit until discard is confirmed', async (kind) => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.selection.auto_close', true)
+      mocks.status = 'done'
+      if (kind === 'message') mocks.editing = { messageId: 'user-1' }
+      else onTestFinished(composerDraftService.protectEdit(getAgentDraftCacheKey('session-1')))
+      renderConversation()
+
+      await act(async () => mocks.openInMainWindow?.())
+      fireEvent.blur(window)
+      expect(mocks.ipcRequest).not.toHaveBeenCalledWith('selection.dismiss_blurred_agent_window', 'close')
+      expect(closeRequests()).toHaveLength(0)
+      fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+      expect(focusRequests()).toHaveLength(0)
+
+      await act(async () => mocks.openInMainWindow?.())
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'common.discard_changes' }))
+      })
+      expect(focusRequests()).toHaveLength(1)
+      expect(closeRequests()).toHaveLength(1)
+    })
 
     it('hands the unsent draft to the main window, then closes', async () => {
       composerDraftService.write(getAgentDraftCacheKey('session-1'), {
