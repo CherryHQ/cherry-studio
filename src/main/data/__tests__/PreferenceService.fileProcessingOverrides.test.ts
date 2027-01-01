@@ -40,12 +40,12 @@ describe('file processor override edits', () => {
       type: 'capability',
       feature: 'image_to_text',
       field: 'modelId',
-      value: 'mistral-ocr-latest'
+      value: 'custom-mistral-model'
     })
 
     expect(service.get(key).mistral).toEqual({
       apiKeys: ['saved-key'],
-      capabilities: { image_to_text: { apiHost: 'http://preset.example/v1', modelId: 'mistral-ocr-latest' } }
+      capabilities: { image_to_text: { apiHost: 'http://preset.example/v1', modelId: 'custom-mistral-model' } }
     })
   })
 
@@ -56,7 +56,7 @@ describe('file processor override edits', () => {
       type: 'capability',
       feature: 'image_to_text',
       field: 'modelId',
-      value: 'mistral-ocr-latest'
+      value: 'custom-mistral-model'
     })
 
     expect(database.db.select().from(vaultSecretTable).all()).toEqual(before)
@@ -83,7 +83,7 @@ describe('file processor override edits', () => {
           type: 'capability',
           feature: 'image_to_text',
           field: 'modelId',
-          value: 'mistral-ocr-latest'
+          value: 'custom-mistral-model'
         })
       ).resolves.toBeUndefined()
     } finally {
@@ -93,7 +93,7 @@ describe('file processor override edits', () => {
 
     expect(service.get(key).mistral).toEqual({
       apiKeys: ['saved-key'],
-      capabilities: { image_to_text: { apiHost: 'http://preset.example/v1', modelId: 'mistral-ocr-latest' } }
+      capabilities: { image_to_text: { apiHost: 'http://preset.example/v1', modelId: 'custom-mistral-model' } }
     })
   })
 
@@ -108,6 +108,28 @@ describe('file processor override edits', () => {
     })
 
     expect(write).not.toHaveBeenCalled()
+  })
+
+  it('drops a stored field when the edit equals the preset value', async () => {
+    await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'modelId',
+      value: 'custom-mistral-model'
+    })
+    expect(service.get(key).mistral?.capabilities?.image_to_text?.modelId).toBe('custom-mistral-model')
+
+    await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'modelId',
+      value: 'mistral-ocr-latest'
+    })
+
+    expect(service.get(key).mistral).toEqual({
+      apiKeys: ['saved-key'],
+      capabilities: { image_to_text: { apiHost: 'http://preset.example/v1' } }
+    })
   })
 
   it('clears a field so the preset inherits again without leaving an empty capability', async () => {
