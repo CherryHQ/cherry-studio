@@ -237,6 +237,7 @@ const RELATIVE_DATES: readonly (readonly [string, RegExp])[] = [
   ['day-2', /(?<!大)前天|一昨日|おととい|\bday before yesterday\b/gi],
   ['day+1', /明[天日早晚]|明儿|あした|\btomorrow\b/gi],
   ['day-1', /昨[天日晚夜]|きのう|\byesterday\b|\blast night\b/gi],
+  ['week+2', /下下[个個]?(?:周|週|星期|礼拜|禮拜)|再来週|\bweek after next\b/gi],
   ['week+1', /下[个個一]?(?:周|週|星期|礼拜|禮拜)|来週|\bnext (?:week|(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/gi],
   ['week-1', /上[个個一]?(?:周|週|星期|礼拜|禮拜)|先週|\blast (?:week|(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/gi],
   ['month+1', /下[个個]?月|来月|\bnext month\b/gi],
@@ -302,4 +303,21 @@ export function unsaidValues(statement: string, language: string, said: readonly
     ...[...readDates(statement, language)].filter(([date]) => !dates.has(date)).map(([, words]) => words)
   ]
   return [...new Set(unsaid)]
+}
+
+/**
+ * Whether a date in `language` still says what the quoted words say: "Monday" is not "next Monday", and "the end of
+ * the month" is not "Friday". Languages that are not understood here are let through.
+ */
+export function keepsDate(date: string, language: string, quote: string): boolean {
+  if (!canReadValues(language)) return true
+  const valuesOf = (text: string) => [
+    ...readDates(text).keys(),
+    // 一周内 is "within a week".
+    ...readNumbers(text).flatMap(({ values, word }) => (word && values[0] === 1 ? [] : values))
+  ]
+  const kept = new Set(valuesOf(date))
+  const said = valuesOf(quote)
+  const shifts = said.filter((value) => /^(?:week|month|year)[+-]/.test(String(value)))
+  return !said.length || (said.some((value) => kept.has(value)) && shifts.every((value) => kept.has(value)))
 }
