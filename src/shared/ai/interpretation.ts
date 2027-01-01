@@ -151,7 +151,10 @@ export interface InterpretationMicrophoneState {
 
 export interface InterpretationSystemSoundState {
   readonly supported: boolean
-  /** macOS offers no way to read it, so it is `unknown` until the first check since the application started. */
+  /**
+   * macOS offers no way to read it, so it is `unknown` until the first check since the application started. Windows
+   * never refuses it: `granted`, or `unknown` from when it could not be opened until it opens again.
+   */
   readonly permission: 'unknown' | 'granted' | 'denied'
   readonly capture: InterpretationCaptureStatus
   /**

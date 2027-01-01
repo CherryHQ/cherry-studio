@@ -221,7 +221,8 @@ export class InterpretationMicrophoneService extends BaseService {
     { checkId, allowed, ownSoundExcluded }: InputFor<'ai.interpretation.system_sound.finish_check'>
   ): InterpretationSystemSoundState {
     if (this.check?.checkId === checkId && senderId !== null && this.check.windowId === senderId) {
-      if (asksForSystemSound()) this.updateSystemSoundPermission(allowed ? 'granted' : 'denied')
+      if (allowed) this.updateSystemSoundPermission('granted')
+      else this.updateSystemSoundPermission(asksForSystemSound() ? 'denied' : 'unknown')
       if (allowed) this.updateOwnSound(ownSoundExcluded)
       this.check.finish(allowed)
     }
@@ -244,6 +245,15 @@ export class InterpretationMicrophoneService extends BaseService {
     }
     const capture = this.findCapture(senderId, captureId)
     if (!capture) return
+    if (capture.source === 'system' && !asksForSystemSound()) {
+      // Nobody can refuse it here, so what looks like a refusal is a source that could not be opened.
+      if (event.type === 'opened') this.updateSystemSoundPermission('granted')
+      if (event.type === 'denied') {
+        this.updateSystemSoundPermission('unknown')
+        capture.report({ type: 'unavailable' })
+        return
+      }
+    }
     if (event.type === 'denied') {
       if (capture.source === 'microphone') this.updatePermission('denied')
       else this.updateSystemSoundPermission('denied')
