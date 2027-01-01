@@ -5,14 +5,22 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { TabIdContext } from '@renderer/hooks/tab'
 import i18n from '@renderer/i18n/resolver'
 import { dictationService, voiceService, voiceTargetManager } from '@renderer/services/voice'
 import { APPLE_ASR_MODEL_ID, TranscriptionLanguageSource } from '@shared/ai/localVoice'
+import { voiceErrorCodes } from '@shared/ipc/errors/voice'
 import type { InputFor } from '@shared/ipc/types'
 
 import TranslateInputPane from '../TranslateInputPane'
 
 const dragState = vi.hoisted(() => ({ isDragging: false }))
+const tabs = vi.hoisted(() => ({ activeTabId: 'other-tab', tabs: [] }))
+
+vi.mock('@renderer/hooks/tab/useTabsContext', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useOptionalTabsContext: () => tabs
+}))
 
 vi.mock('@renderer/hooks/useDrag', () => ({
   useDrag: (onDrop: (event: React.DragEvent<HTMLDivElement>) => void) => ({
@@ -62,6 +70,7 @@ describe('TranslateInputPane', () => {
 
   afterEach(async () => {
     dragState.isDragging = false
+    tabs.activeTabId = 'other-tab'
     await act(async () => {
       await dictationService.teardown()
       await voiceService.teardown()
@@ -79,6 +88,46 @@ describe('TranslateInputPane', () => {
     mockPreferenceState.set('feature.voice.recognition.model_id', '')
     view.rerender(<TranslateInputPane {...props} />)
     expect(screen.getByRole('button', { name: i18n.t('chat.input.dictation.title') })).toBeInTheDocument()
+  })
+
+  it('focuses the source and activates its voice target when it becomes available after switching tabs', () => {
+    const props = baseProps()
+    const pane = (disabled: boolean) => (
+      <TabIdContext value="translation">
+        <TranslateInputPane {...props} disabled={disabled} />
+      </TabIdContext>
+    )
+    const view = render(pane(true))
+    const input = screen.getByRole('textbox')
+
+    tabs.activeTabId = 'translation'
+    view.rerender(pane(true))
+    expect(input).not.toHaveFocus()
+
+    view.rerender(pane(false))
+    expect(input).toHaveFocus()
+    expect(voiceTargetManager.captureCurrent()?.targetId).toBe('translate-page-source')
+  })
+
+  it('lets another control keep focus if it takes focus while the source is disabled', () => {
+    tabs.activeTabId = 'translation'
+    const props = baseProps()
+    const pane = (disabled: boolean) => (
+      <TabIdContext value="translation">
+        <button type="button">Other control</button>
+        <TranslateInputPane {...props} disabled={disabled} />
+      </TabIdContext>
+    )
+    const view = render(pane(true))
+    const otherControl = screen.getByRole('button', { name: 'Other control' })
+    otherControl.focus()
+    view.rerender(pane(false))
+    expect(otherControl).toHaveFocus()
+
+    tabs.activeTabId = 'other-tab'
+    view.rerender(pane(true))
+    view.rerender(pane(false))
+    expect(otherControl).toHaveFocus()
   })
 
   it('disables file upload while the parent pane is disabled', () => {
@@ -210,6 +259,168 @@ describe('TranslateInputPane', () => {
       if (originalMediaDevices) Object.defineProperty(navigator, 'mediaDevices', originalMediaDevices)
       else Reflect.deleteProperty(navigator, 'mediaDevices')
     }
+  })
+
+  describe('when speech resources for the recognition language are missing', () => {
+    const assetRequired = { status: 'not_installed', reason: 'asset_required' }
+    let restoreMediaDevices: () => void
+    let getUserMedia: ReturnType<typeof vi.fn>
+
+    // Drives the real dictation and voice services; only the IPC boundary and the microphone are faked.
+    function mockVoiceIpc(options: {
+      resourceOperations: string[]
+      install?: () => Promise<unknown>
+      installFailureCode?: string
+    }) {
+      let installed = false
+      const request = vi.mocked(window.api.ipcApi.request)
+      request.mockImplementation(async (route, input) => {
+        switch (route) {
+          case 'ai.voice.transcription.resolve':
+            return {
+              ok: true,
+              data: {
+                modelId: APPLE_ASR_MODEL_ID,
+                language: { source: TranscriptionLanguageSource.Explicit, locale: 'zh-CN' },
+                status: installed ? { status: 'ready' } : assetRequired
+              }
+            }
+          case 'ai.voice.model.describe':
+            return {
+              ok: true,
+              data: {
+                support: 'supported',
+                model: { resourceOperations: options.resourceOperations, localeSelection: { defaultLocale: 'en-US' } }
+              }
+            }
+          case 'ai.transcription.asset.install':
+            try {
+              await options.install?.()
+            } catch {
+              return {
+                ok: false,
+                error: { code: options.installFailureCode ?? 'VOICE_OPERATION_FAILED', message: 'failed' }
+              }
+            }
+            installed = true
+            return { ok: true, data: undefined }
+          case 'ai.voice.session.state':
+            return { ok: true, data: { phase: 'idle', revision: 1 } }
+          case 'ai.voice.recording.start':
+            return {
+              ok: true,
+              data: {
+                phase: 'recording',
+                revision: 2,
+                sessionId: (input as InputFor<'ai.voice.recording.start'>).sessionId
+              }
+            }
+          case 'ai.voice.session.discard':
+            return { ok: true, data: undefined }
+          default:
+            throw new Error(`Unexpected IPC route: ${route}`)
+        }
+      })
+      return request
+    }
+
+    beforeEach(() => {
+      mockPreferenceState.set('feature.voice.recognition.model_id', '')
+      mockPreferenceState.set('feature.voice.recognition.language', 'zh-CN')
+      getUserMedia = vi.fn().mockRejectedValue(new DOMException('Permission denied', 'NotAllowedError'))
+      const original = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+      restoreMediaDevices = () => {
+        if (original) Object.defineProperty(navigator, 'mediaDevices', original)
+        else Reflect.deleteProperty(navigator, 'mediaDevices')
+      }
+    })
+
+    afterEach(() => {
+      vi.mocked(window.api.ipcApi.request).mockReset()
+      restoreMediaDevices()
+    })
+
+    it('prepares them after one click and then opens the microphone', async () => {
+      const user = userEvent.setup()
+      let finishInstall!: () => void
+      const request = mockVoiceIpc({
+        resourceOperations: ['install-locale'],
+        install: () => new Promise<void>((resolve) => (finishInstall = resolve))
+      })
+      render(<TranslateInputPane {...baseProps()} />)
+
+      await user.click(screen.getByRole('button', { name: i18n.t('chat.input.dictation.title') }))
+
+      expect(await screen.findByText(i18n.t('settings.voice.dictation.phase.preparing'))).toBeInTheDocument()
+      expect(request).toHaveBeenCalledWith(
+        'ai.transcription.asset.install',
+        expect.objectContaining({ modelId: APPLE_ASR_MODEL_ID, language: 'zh-CN', source: 'dictation' })
+      )
+      expect(getUserMedia).not.toHaveBeenCalled()
+
+      await act(async () => finishInstall())
+
+      await waitFor(() => expect(getUserMedia).toHaveBeenCalledWith({ audio: true, video: false }))
+      expect(screen.queryByText(i18n.t('settings.voice.dictation.phase.preparing'))).toBeNull()
+    })
+
+    it('names the missing resources instead of a transcription failure and retries in place', async () => {
+      const user = userEvent.setup()
+      const request = mockVoiceIpc({ resourceOperations: [] })
+      render(<TranslateInputPane {...baseProps()} />)
+
+      await user.click(screen.getByRole('button', { name: i18n.t('chat.input.dictation.title') }))
+
+      expect(await screen.findByText(i18n.t('settings.voice.status.asset_required'))).toBeInTheDocument()
+      expect(screen.queryByText(i18n.t('settings.voice.dictation.phase.failed'))).toBeNull()
+      expect(screen.getByRole('button', { name: i18n.t('settings.voice.action.open_settings') })).toBeInTheDocument()
+      expect(request).not.toHaveBeenCalledWith('ai.transcription.asset.install', expect.anything())
+
+      const admissions = () => request.mock.calls.filter(([route]) => route === 'ai.voice.recording.start').length
+      expect(admissions()).toBe(1)
+      await user.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+      await waitFor(() => expect(admissions()).toBe(2))
+    })
+
+    it('explains a failed preparation and prepares again on retry', async () => {
+      const user = userEvent.setup()
+      const install = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+      mockVoiceIpc({ resourceOperations: ['install-locale'], install })
+      render(<TranslateInputPane {...baseProps()} />)
+
+      await user.click(screen.getByRole('button', { name: i18n.t('chat.input.dictation.title') }))
+
+      expect(await screen.findByText(i18n.t('settings.voice.dictation.preparation_failed'))).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: i18n.t('settings.voice.action.open_settings') })).toBeNull()
+      expect(getUserMedia).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+
+      await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce())
+      expect(install).toHaveBeenCalledTimes(2)
+    })
+
+    it('names the language limit and offers both Retry and Voice Settings', async () => {
+      const user = userEvent.setup()
+      const install = vi.fn().mockRejectedValue(new Error('too many locales'))
+      mockVoiceIpc({
+        resourceOperations: ['install-locale'],
+        install,
+        installFailureCode: voiceErrorCodes.locale_limit_reached
+      })
+      render(<TranslateInputPane {...baseProps()} />)
+
+      await user.click(screen.getByRole('button', { name: i18n.t('chat.input.dictation.title') }))
+
+      expect(await screen.findByText(i18n.t('settings.voice.status.locale_limit_reached'))).toBeInTheDocument()
+      expect(screen.queryByText(i18n.t('settings.voice.dictation.preparation_failed'))).toBeNull()
+      expect(screen.getByRole('button', { name: i18n.t('settings.voice.action.open_settings') })).toBeInTheDocument()
+      expect(getUserMedia).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+      await waitFor(() => expect(install).toHaveBeenCalledTimes(2))
+    })
   })
 
   it('keeps dictation unavailable while the source is disabled', () => {

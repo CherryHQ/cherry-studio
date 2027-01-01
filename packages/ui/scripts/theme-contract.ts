@@ -36,6 +36,9 @@ export const SHADCN_COLOR_TOKENS = [
   'chart-3',
   'chart-4',
   'chart-5',
+  'chart-6',
+  'chart-7',
+  'chart-8',
   'sidebar',
   'sidebar-foreground',
   'sidebar-primary',
@@ -89,6 +92,16 @@ export const CHERRY_PRODUCT_VARIABLE_TOKENS = [
   'error-subtle',
   'error-subtle-foreground',
   'error-border',
+
+  /* Agent identity palette (runtime variables, not Tailwind utilities). */
+  'agent-color-0',
+  'agent-color-1',
+  'agent-color-2',
+  'agent-color-3',
+  'agent-color-4',
+  'agent-color-5',
+  'agent-color-6',
+  'agent-color-7',
 
   /* Product domains */
   'code-block',

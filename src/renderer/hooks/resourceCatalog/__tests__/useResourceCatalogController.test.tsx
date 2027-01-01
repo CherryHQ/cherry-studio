@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { ExportAssistantsDialog } from '@renderer/components/resourceCatalog/dialogs/export/ExportAssistantsDialog'
-import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { serializeAssistantsForExport } from '@renderer/utils/assistantTransfer'
@@ -16,13 +15,10 @@ import { useResourceCatalogController } from '../useResourceCatalogController'
 
 type ControllerResourceType = Parameters<typeof useResourceCatalogController>[0]
 
-const archiveSessionsPopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
-
 const controllerMocks = vi.hoisted(() => ({
   createAgent: vi.fn(),
   createAssistant: vi.fn(),
   createGroup: vi.fn(),
-  closeConversationTabs: vi.fn(),
   duplicateAssistant: vi.fn(),
   groups: [] as Array<{
     id: string
@@ -34,8 +30,6 @@ const controllerMocks = vi.hoisted(() => ({
   }>,
   groupsLoading: false,
   groupsError: undefined as Error | undefined,
-  invalidate: vi.fn(),
-  ipcRequest: vi.fn(),
   refetch: vi.fn(),
   resourceLibraryOptions: [] as unknown[],
   resourceLibraryState: {
@@ -44,8 +38,7 @@ const controllerMocks = vi.hoisted(() => ({
     isLoading: false,
     resources: [] as ResourceItem[]
   },
-  saveFile: vi.fn(),
-  showRecycleBinBatchUndo: vi.fn()
+  saveFile: vi.fn()
 }))
 
 vi.mock('react-i18next', () => ({
@@ -63,20 +56,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
-  useInvalidateCache: () => controllerMocks.invalidate
-}))
-
-vi.mock('@renderer/hooks/tab', () => ({
-  useCloseConversationTabs: () => controllerMocks.closeConversationTabs
-}))
-
-vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: controllerMocks.ipcRequest }
-}))
-
-vi.mock('@renderer/services/recycleBinFeedback', async (importOriginal) => ({
-  ...(await importOriginal<typeof RecycleBinFeedback>()),
-  showRecycleBinBatchUndo: controllerMocks.showRecycleBinBatchUndo
+  useWriteCache: () => vi.fn()
 }))
 
 vi.mock('../useResourceLibrary', () => ({
@@ -206,19 +186,9 @@ function createSkillResource(id: string, folderName: string, source: string): Ex
 describe('useResourceCatalogController', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    archiveSessionsPopupMocks.show.mockImplementation(async ({ action }: { action: () => Promise<void> }) => {
-      await action()
-      return true
-    })
     controllerMocks.createAssistant.mockResolvedValue({ id: 'assistant-created' })
     controllerMocks.createAgent.mockResolvedValue({ id: 'agent-created' })
     dataApiGet.mockReset().mockResolvedValue([])
-    controllerMocks.invalidate.mockResolvedValue(undefined)
-    controllerMocks.ipcRequest.mockImplementation((route: string) => {
-      if (route === 'ai.agent.sessions.delete') return Promise.resolve({ deletedIds: ['session-1', 'session-2'] })
-      if (route === 'ai.agent.session.restore') return Promise.resolve(undefined)
-      return Promise.reject(new Error(`Unexpected IPC route: ${route}`))
-    })
     controllerMocks.refetch.mockResolvedValue(undefined)
     controllerMocks.resourceLibraryOptions.length = 0
     controllerMocks.groups.length = 0
@@ -456,16 +426,19 @@ describe('useResourceCatalogController', () => {
     }
   })
 
-  it('creates an assistant and refetches the resource list', async () => {
+  it('creates an assistant, refetches the resource list, and resolves its id for the result page', async () => {
     const { result } = renderHook(() => useResourceCatalogController('assistant'))
 
     act(() => {
       result.current.gridProps.onCreate('assistant')
     })
 
+    let createdId: string | undefined
     await act(async () => {
-      await result.current.dialogs.handleSubmitCreateResource(createValues)
+      createdId = await result.current.dialogs.handleSubmitCreateResource(createValues)
     })
+
+    expect(createdId).toBe('assistant-created')
 
     expect(controllerMocks.createAssistant).toHaveBeenCalledWith({
       description: createValues.description,
@@ -476,19 +449,23 @@ describe('useResourceCatalogController', () => {
       prompt: createValues.prompt
     })
     expect(controllerMocks.refetch).toHaveBeenCalledOnce()
-    expect(result.current.dialogs.createDialogOpen).toBe(false)
+    // The wizard stays open to show its result page.
+    expect(result.current.dialogs.createDialogOpen).toBe(true)
   })
 
-  it('creates an agent and refetches the resource list', async () => {
+  it('creates an agent, refetches the resource list, and resolves its id for the result page', async () => {
     const { result } = renderHook(() => useResourceCatalogController('agent'))
 
     act(() => {
       result.current.gridProps.onCreate('agent')
     })
 
+    let createdId: string | undefined
     await act(async () => {
-      await result.current.dialogs.handleSubmitCreateResource(createValues)
+      createdId = await result.current.dialogs.handleSubmitCreateResource(createValues)
     })
+
+    expect(createdId).toBe('agent-created')
 
     expect(controllerMocks.createAgent).toHaveBeenCalledWith({
       configuration: {
@@ -506,7 +483,8 @@ describe('useResourceCatalogController', () => {
       type: 'claude-code'
     })
     expect(controllerMocks.refetch).toHaveBeenCalledOnce()
-    expect(result.current.dialogs.createDialogOpen).toBe(false)
+    // The wizard stays open to show its result page.
+    expect(result.current.dialogs.createDialogOpen).toBe(true)
   })
 
   it('reports assistant duplicate failures without refetching', async () => {
@@ -659,55 +637,19 @@ describe('useResourceCatalogController', () => {
     })
   })
 
-  it('confirms before archiving protected Agent sessions without opening the owner confirmation', async () => {
-    const protectedAgent = {
-      id: 'agent-protected',
+  it.each(['assistant', 'support'])('opens the usual delete confirmation for the built-in %s', (builtinRole) => {
+    const builtinAgent = {
+      id: 'agent-builtin',
       type: 'agent',
-      name: 'Cherry Assistant',
-      description: '',
-      avatar: 'C',
-      createdAt: '2026-09-16T00:00:00.000Z',
-      updatedAt: '2026-09-16T00:00:00.000Z',
-      raw: {
-        id: 'agent-protected',
-        name: 'Cherry Assistant',
-        configuration: { builtin_role: 'assistant' }
-      }
+      name: 'Built-in',
+      raw: { id: 'agent-builtin', configuration: { builtin_role: builtinRole } }
     } as unknown as ResourceItem
-    const { result } = renderHook(() =>
-      useResourceCatalogController('agent', {
-        onConfirmArchiveAgentSessions: (agentName, action) => archiveSessionsPopupMocks.show({ agentName, action })
-      })
-    )
+    const { result } = renderHook(() => useResourceCatalogController('agent'))
 
     act(() => {
-      result.current.gridProps.onDelete(protectedAgent)
+      result.current.gridProps.onDelete(builtinAgent)
     })
 
-    expect(result.current.dialogs.deleteConfirm).toBeNull()
-    expect(archiveSessionsPopupMocks.show).toHaveBeenCalledWith(
-      expect.objectContaining({ agentName: 'Cherry Assistant' })
-    )
-    await waitFor(() =>
-      expect(controllerMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.sessions.delete', {
-        agentId: 'agent-protected'
-      })
-    )
-    expect(controllerMocks.closeConversationTabs).toHaveBeenCalledWith('agents', ['session-1', 'session-2'])
-    expect(controllerMocks.showRecycleBinBatchUndo).toHaveBeenCalledWith({
-      itemCount: 2,
-      onUndo: expect.any(Function)
-    })
-
-    await expect(controllerMocks.showRecycleBinBatchUndo.mock.calls.at(-1)?.[0].onUndo()).resolves.toEqual({
-      restored: ['session-1', 'session-2'],
-      failed: []
-    })
-    expect(controllerMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.session.restore', {
-      sessionId: 'session-1'
-    })
-    expect(controllerMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.session.restore', {
-      sessionId: 'session-2'
-    })
+    expect(result.current.dialogs.deleteConfirm).toBe(builtinAgent)
   })
 })

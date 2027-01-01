@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { Root as RadixTooltipRoot } from '@radix-ui/react-tooltip'
-import type * as RadixTooltipModule from '@radix-ui/react-tooltip'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { Root as RadixTooltipRoot } from 'radix-ui/tooltip'
+import type * as RadixTooltipModule from 'radix-ui/tooltip'
 import type { ComponentProps, ReactNode } from 'react'
 import { Activity } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../dropdown-menu'
 import {
   NormalTooltip,
   Tooltip,
@@ -20,7 +22,7 @@ import {
 // Radix 定位发生在真实布局层，jsdom 无法从 DOM 观察到 sideOffset；透传包装捕获最后渲染的
 // props，把「默认悬浮间隙」契约钉在 RadixContent 收到的 prop 上。
 const sideOffsetCapture = vi.hoisted(() => ({ lastProps: null as Record<string, unknown> | null }))
-vi.mock('@radix-ui/react-tooltip', async (importOriginal) => {
+vi.mock('radix-ui/tooltip', async (importOriginal) => {
   const actual = await importOriginal<typeof RadixTooltipModule>()
   // factory 执行早于顶层 import 求值，react 与 jsx-runtime 都必须动态引入
   const { createElement } = await import('react')
@@ -68,6 +70,30 @@ function renderOpenTooltipContent(content: ReactNode, props?: ComponentProps<typ
 }
 
 describe('Tooltip', () => {
+  it.each([Tooltip, NormalTooltip])('honors the enclosing provider hover delay', (Component) => {
+    vi.useFakeTimers()
+    try {
+      render(
+        <TooltipProvider delayDuration={800}>
+          <Component content="Delayed details" asChild>
+            <button type="button">Trigger</button>
+          </Component>
+        </TooltipProvider>
+      )
+      fireEvent.pointerMove(screen.getByRole('button', { name: 'Trigger' }))
+      act(() => {
+        vi.advanceTimersByTime(799)
+      })
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Delayed details')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   describe('Radix trigger rendering', () => {
     it('unmounts an open tooltip content immediately when isDisabled turns true', () => {
       const { rerender } = render(
@@ -358,6 +384,105 @@ describe('Tooltip', () => {
 
       expect(handleFocus).toHaveBeenCalledTimes(1)
     })
+
+    describe('focus restored by a menu the trigger opened', () => {
+      function renderMenuTrigger() {
+        render(
+          <>
+            <DropdownMenu>
+              <Tooltip content="menu tip">
+                <DropdownMenuTrigger asChild>
+                  <button type="button">Options</button>
+                </DropdownMenuTrigger>
+              </Tooltip>
+              <DropdownMenuContent>
+                <DropdownMenuItem>Pick</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <button type="button">Next</button>
+          </>
+        )
+        const trigger = screen.getByRole('button', { name: 'Options' })
+        // Chromium marks the menu's restoring trigger.focus() as :focus-visible when nothing was
+        // focused before the menu opened; jsdom has no such heuristic, so emulate it.
+        const originalMatches = trigger.matches.bind(trigger)
+        vi.spyOn(trigger, 'matches').mockImplementation(
+          (selector) => selector === ':focus-visible' || originalMatches(selector)
+        )
+        return trigger
+      }
+
+      afterEach(() => {
+        vi.restoreAllMocks()
+      })
+
+      it('does not open the tooltip after a pointer pick from a menu opened with nothing focused', async () => {
+        // A hover would open the tooltip and leave its closed content in the exit window here.
+        const user = userEvent.setup({ skipHover: true })
+        const trigger = renderMenuTrigger()
+        expect(document.activeElement).toBe(document.body)
+
+        await user.click(trigger)
+        await user.click(await screen.findByRole('menuitem', { name: 'Pick' }))
+
+        await waitFor(() => expect(trigger).toHaveFocus())
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      })
+
+      it.each([
+        ['Cmd+Tab', { key: 'Meta', metaKey: true }],
+        ['Alt+Tab', { key: 'Alt', altKey: true }],
+        ['Ctrl+C', { key: 'c', ctrlKey: true }],
+        ['Shift', { key: 'Shift', shiftKey: true }]
+      ])('keeps the tooltip closed when %s follows a pointer pick and focus is restored', async (_, keyInit) => {
+        const user = userEvent.setup({ skipHover: true })
+        const trigger = renderMenuTrigger()
+
+        await user.click(trigger)
+        await user.click(await screen.findByRole('menuitem', { name: 'Pick' }))
+        await waitFor(() => expect(trigger).toHaveFocus())
+
+        fireEvent.keyDown(trigger, keyInit)
+        act(() => trigger.blur())
+        act(() => trigger.focus())
+
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      })
+
+      it('opens the tooltip when the trigger is reached with Tab', async () => {
+        const user = userEvent.setup()
+        const trigger = renderMenuTrigger()
+
+        await user.tab()
+
+        expect(trigger).toHaveFocus()
+        expect(await screen.findByRole('tooltip')).toHaveTextContent('menu tip')
+      })
+
+      it('opens the tooltip when Shift+Tab reaches the trigger after a pointer click', async () => {
+        const user = userEvent.setup({ skipHover: true })
+        const trigger = renderMenuTrigger()
+
+        await user.click(screen.getByRole('button', { name: 'Next' }))
+        await user.tab({ shift: true })
+
+        expect(trigger).toHaveFocus()
+        expect(await screen.findByRole('tooltip')).toHaveTextContent('menu tip')
+      })
+
+      it('opens the tooltip after a keyboard pick returns focus to the trigger', async () => {
+        const user = userEvent.setup()
+        const trigger = renderMenuTrigger()
+
+        await user.tab()
+        await user.keyboard('{Enter}')
+        await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Pick' })).toHaveFocus())
+        await user.keyboard('{Enter}')
+
+        await waitFor(() => expect(trigger).toHaveFocus())
+        expect(await screen.findByRole('tooltip')).toHaveTextContent('menu tip')
+      })
+    })
   })
 
   // 卸载不依赖 Radix Presence 的 animationend（布局重排会吞掉该事件导致 content 永久残留），
@@ -611,12 +736,13 @@ describe('Tooltip', () => {
             </button>
           </Tooltip>
         )
-        // Slot 以 child props 优先：trigger 自带的 aria-describedby 会覆盖 Radix 的 contentId 引用，
-        // 因此判活不能只看该引用（否则活实例会被误判为残骸）
-        expect(document.querySelector('[data-slot="tooltip-trigger"]')?.getAttribute('aria-describedby')).toBe(
-          'own-hint'
-        )
+        // Radix Tooltip 1.5+ concatenates the trigger's own aria-describedby with the tooltip id;
+        // also confirm a positioned live tooltip survives even if aria-describedby drops the tooltip id.
+        const trigger = document.querySelector('[data-slot="tooltip-trigger"]') as HTMLElement
         const content = document.querySelector('[data-slot="tooltip-content"]') as HTMLElement
+        expect(trigger.getAttribute('aria-describedby')?.split(/\s+/)).toContain('own-hint')
+        expect(trigger.getAttribute('aria-describedby')?.split(/\s+/)).toContain(content.id)
+        trigger.setAttribute('aria-describedby', 'own-hint')
         await act(async () => {})
 
         act(() => {

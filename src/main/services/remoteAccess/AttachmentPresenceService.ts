@@ -10,6 +10,7 @@ type Selection = {
   input: AgentAttachmentSelection
   owner: FileIntakeOwner
   auth: UploadOwner
+  generation: number
   expiresAt: number
   commandId?: string
 }
@@ -77,34 +78,69 @@ export class AttachmentPresenceService extends BaseService {
       return { accepted: false }
     this.generations.set(owner.ownerId, generation)
     if (this.rows.size >= 256 && !previous) return { accepted: false }
+    const sameSequence = previous !== undefined && BigInt(input.sequence) === BigInt(previous.input.sequence)
     this.rows.set(key, {
       input,
       owner,
       auth,
+      generation,
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
-      commandId: previous?.commandId
+      // Keep submission correlation only across reconnect rebroadcasts of the same sequence.
+      commandId: sameSequence ? previous.commandId : undefined
     })
     this.markChanged(input.sessionId)
     this.scheduleExpiry()
     return { accepted: true }
   }
-  submitting(owner: FileIntakeOwner, selectionId: string | undefined, commandId: string): void {
-    if (!selectionId) return
+  submitting(
+    owner: FileIntakeOwner,
+    selectionId: string | undefined,
+    commandId: string,
+    expectedSequence?: string
+  ): string | undefined {
+    if (!selectionId) return undefined
     const row = this.rows.get(this.key(owner, selectionId))
-    if (row) {
-      row.commandId = commandId
-      this.markChanged(row.input.sessionId)
+    if (!row || (expectedSequence !== undefined && row.input.sequence !== expectedSequence)) return undefined
+    row.commandId = commandId
+    this.markChanged(row.input.sessionId)
+    return row.input.sequence
+  }
+  clear(owner: FileIntakeOwner, selectionId: string | undefined, commandId?: string, expectedSequence?: string): void {
+    if (!selectionId) return
+    const key = this.key(owner, selectionId)
+    const row = this.rows.get(key)
+    if (
+      !row ||
+      (commandId !== undefined && row.commandId !== commandId) ||
+      (expectedSequence !== undefined && row.input.sequence !== expectedSequence)
+    )
+      return
+    this.rows.delete(key)
+    this.markChanged(row.input.sessionId)
+    if (this.rows.size === 0 && this.expiryTimer) {
+      clearTimeout(this.expiryTimer)
+      this.expiryTimer = undefined
     }
   }
   owners(): string[] {
     return [...new Set([...this.rows.values()].map((row) => row.owner.ownerId))]
   }
-  cancelOwner(owner: FileIntakeOwner): void {
+  private deleteMatching(predicate: (row: Selection) => boolean): void {
     for (const [key, row] of this.rows)
-      if (row.owner.ownerId === owner.ownerId) {
+      if (predicate(row)) {
         this.rows.delete(key)
         this.markChanged(row.input.sessionId)
       }
+    if (this.rows.size === 0 && this.expiryTimer) {
+      clearTimeout(this.expiryTimer)
+      this.expiryTimer = undefined
+    }
+  }
+  cancelOwner(owner: FileIntakeOwner): void {
+    this.deleteMatching((row) => row.owner.ownerId === owner.ownerId)
+  }
+  disconnect(generation: number): void {
+    this.deleteMatching((row) => row.generation === generation)
   }
   async list(sessionId: string): Promise<AgentAttachmentSelection[]> {
     return Promise.all(

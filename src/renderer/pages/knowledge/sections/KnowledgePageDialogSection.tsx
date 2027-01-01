@@ -6,7 +6,7 @@ import { useKnowledgePage } from '../KnowledgePageProvider'
 
 // Management dialogs are loaded on first open instead of with the page.
 const AddKnowledgeItemDialog = lazy(() => import('../components/AddKnowledgeItemDialog'))
-const CreateKnowledgeBaseDialog = lazy(() => import('../components/CreateKnowledgeBaseDialog'))
+const CreateKnowledgeBaseDialog = lazy(() => import('@renderer/components/knowledge/CreateKnowledgeBaseDialog'))
 const CreateKnowledgeGroupDialog = lazy(() => import('../components/CreateKnowledgeGroupDialog'))
 const KnowledgeBaseNameDialog = lazy(() => import('../components/KnowledgeBaseNameDialog'))
 const RenameKnowledgeGroupDialog = lazy(() => import('../components/RenameKnowledgeGroupDialog'))
@@ -19,7 +19,7 @@ const KnowledgePageDialogSection = () => {
     editingGroup,
     restoringBase,
     restoreBaseInitialValues,
-    isAddSourceDialogOpen,
+    pendingAddId,
     isCreateBaseDialogOpen,
     isCreateGroupDialogOpen,
     createBaseInitialGroupId,
@@ -43,7 +43,7 @@ const KnowledgePageDialogSection = () => {
     submitRenameGroup
   } = useKnowledgePage()
 
-  const addSource = useExitPresence(isAddSourceDialogOpen ? true : null)
+  const addSource = useExitPresence(pendingAddId ?? null)
   const createBaseDialog = useExitPresence(isCreateBaseDialogOpen ? true : null)
   const createGroupDialog = useExitPresence(isCreateGroupDialogOpen ? true : null)
   const renameGroup = useExitPresence(editingGroup)
@@ -53,7 +53,11 @@ const KnowledgePageDialogSection = () => {
   return (
     <Suspense fallback={null}>
       {addSource.isPresent ? (
-        <AddKnowledgeItemDialog open={isAddSourceDialogOpen} onOpenChange={handleAddSourceDialogOpenChange} />
+        <AddKnowledgeItemDialog
+          key={addSource.value}
+          open={!!pendingAddId}
+          onOpenChange={handleAddSourceDialogOpenChange}
+        />
       ) : null}
 
       {createGroupDialog.isPresent ? (

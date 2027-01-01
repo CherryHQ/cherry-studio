@@ -2,6 +2,7 @@ import p_302ai from './302ai'
 import p_aihubmix from './aihubmix'
 import p_aionly from './aionly'
 import p_alayanew from './alayanew'
+import p_amd_tokenlab from './amd-tokenlab'
 import p_anthropic from './anthropic'
 import p_aws_bedrock from './aws-bedrock'
 import p_azure_openai from './azure-openai'
@@ -12,6 +13,7 @@ import p_cerebras from './cerebras'
 import p_cherryin from './cherryin'
 import p_claude_code from './claude-code'
 import p_comfyui from './comfyui'
+import p_commandcode from './commandcode'
 import p_copilot from './copilot'
 import p_dashscope from './dashscope'
 import p_deepseek from './deepseek'
@@ -52,6 +54,7 @@ import p_ph8 from './ph8'
 import p_poe from './poe'
 import p_ppio from './ppio'
 import p_qiniu from './qiniu'
+import p_qwen_token_plan from './qwen-token-plan'
 import p_qwencloud from './qwencloud'
 import p_radeon_cloud from './radeon-cloud'
 import p_rapid_mlx from './rapid-mlx'
@@ -90,6 +93,7 @@ export const PROVIDERS: Provider[] = [
   p_openrouter,
   p_ollama,
   p_radeon_cloud,
+  p_amd_tokenlab,
   p_tokendance,
   p_new_api,
   p_lmstudio,
@@ -111,6 +115,7 @@ export const PROVIDERS: Provider[] = [
   p_baichuan,
   p_dashscope,
   p_qwencloud,
+  p_qwen_token_plan,
   p_stepfun,
   p_doubao,
   p_minimax,
@@ -137,5 +142,6 @@ export const PROVIDERS: Provider[] = [
   p_comfyui,
   p_mimo,
   p_zai,
-  p_minimax_global
+  p_minimax_global,
+  p_commandcode
 ]

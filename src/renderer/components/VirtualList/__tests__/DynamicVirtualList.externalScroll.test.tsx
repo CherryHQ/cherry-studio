@@ -99,8 +99,9 @@ describe('DynamicVirtualList with a parent viewport', () => {
     const user = userEvent.setup()
     render(<Page />)
     headerHeight = 300
-    act(() => {
+    await act(async () => {
       resizeCallbacks.get(screen.getByText('Authentication'))?.forEach((callback) => callback())
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     })
     await user.click(screen.getByRole('button', { name: 'Go to model 40' }))
 

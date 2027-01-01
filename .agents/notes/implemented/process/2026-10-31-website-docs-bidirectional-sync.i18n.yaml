@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-10-31-website-docs-bidirectional-sync.md
+2026-10-31-website-docs-bidirectional-sync.md: 81a1a3284ebb6f5c417c0d641d03c8fa22f4048a
+2026-10-31-website-docs-bidirectional-sync.zh.md: ee85a90306a5560fd1409395d55adc42e8996eee

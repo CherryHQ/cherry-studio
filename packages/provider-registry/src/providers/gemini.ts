@@ -5,11 +5,14 @@ const webToolModels = [
   'gemini-3',
   'gemini-4-argon',
   'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-helium',
   'gemini-flash-latest',
   'gemini-pro-latest',
   'gemini-flash-lite-latest'
 ]
-const webSearchImageModels = ['gemini-3-pro-image', 'gemini-3-pro-image-preview']
+const webSearchImageModels = ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3']
 
 export default defineProvider({
   id: 'gemini',
@@ -22,11 +25,22 @@ export default defineProvider({
       baseUrl: 'https://generativelanguage.googleapis.com'
     }
   },
+  overrides: [
+    {
+      apiModelId: 'gemini-helium',
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 1.5 },
+        output: { currency: 'USD', perMillionTokens: 7.5 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.075 }
+      }
+    }
+  ],
   serverTools: [
     {
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIdPrefixes: webToolModels,
+      modelIds: ['gemini-nano-banana-3'],
       imageModelIds: webSearchImageModels
     },
     { id: 'url-context', modelScope: 'model-dependent', modelIdPrefixes: webToolModels }

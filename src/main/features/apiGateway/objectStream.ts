@@ -2,18 +2,20 @@ import { randomUUID } from 'node:crypto'
 
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/pi-ai'
-import type { UIMessageChunk } from 'ai'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { isRoutedAnswerChunk, routedIdleTimeoutError, type RoutingAttempt } from '@main/ai/routing'
 import type { StreamListener } from '@main/ai/streamManager'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
 import { type IStreamAdapter, StreamAdapterFactory, type StreamAdapterOptions } from './adapters'
 import { objectGatewayError } from './errors'
-import type { AgentGatewayContext, MessageConfig } from './gatewayRequest'
+import type { AgentGatewayContext, GatewayIncoming, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
-import { isStartupCommitChunk, streamInterruptedError } from './streamLifecycle'
+import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
+import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
 
 const logger = loggerService.withContext('GatewayObjectStream')
 
@@ -88,7 +90,8 @@ export function createGatewayObjectTransports(config: {
         imageConfig,
         mediaResolution,
         audioTimestamp,
-        automaticFunctionCalling
+        automaticFunctionCalling,
+        automaticContinuation
       } = nativeConfig
       const paramsRecord = {
         contents: params.contents,
@@ -126,7 +129,8 @@ export function createGatewayObjectTransports(config: {
         'continuationToken',
         'abortSignal',
         'httpOptions',
-        ...(automaticFunctionCalling?.disable === true ? ['automaticFunctionCalling'] : [])
+        ...(automaticFunctionCalling?.disable === true ? ['automaticFunctionCalling'] : []),
+        ...(automaticContinuation === false ? ['automaticContinuation'] : [])
       ])
       const unsupported = Object.entries(nativeConfig).filter(
         ([key, value]) => value !== undefined && !supported.has(key)
@@ -176,7 +180,11 @@ async function processObjectMessage<T>(
           config.timeoutMs
         )
   try {
-    return await openObjectMessage({ ...config, signal }, createAdapter)
+    return await runRoutedAttempts(
+      { ...config, signal, streaming: true },
+      (attemptConfig, attempt, incoming) => openObjectMessage(attemptConfig, createAdapter, attempt, incoming),
+      (error) => objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
+    )
   } finally {
     if (timeout !== undefined) clearTimeout(timeout)
   }
@@ -184,10 +192,12 @@ async function processObjectMessage<T>(
 
 async function openObjectMessage<T>(
   config: ObjectMessageConfig,
-  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>
+  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>,
+  attempt?: RoutingAttempt,
+  incoming?: GatewayIncoming
 ): Promise<ObjectTransportResponse<T>> {
   config.signal?.throwIfAborted()
-  const request = await prepareGatewayMessage({ ...config, streaming: true }).catch((error: unknown) => {
+  const request = await prepareGatewayMessage({ ...config, streaming: true }, incoming).catch((error: unknown) => {
     if (config.signal?.aborted) throw error
     logger.warn('Gateway object request failed', { agentSessionId: config.agentContext?.agentSessionId, error })
     throw objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
@@ -200,6 +210,12 @@ async function openObjectMessage<T>(
   let controller!: ReadableStreamDefaultController<ObjectItem<T>>
   let closed = false
   let started = false
+  let retryActive = false
+  const settleRetry = () => {
+    if (!retryActive) return
+    retryActive = false
+    config.agentContext?.onRetryEvent?.({ state: 'settled' })
+  }
   let resolveStart!: () => void
   let rejectStart!: (error: unknown) => void
   const startup = new Promise<void>((resolve, reject) => {
@@ -215,6 +231,7 @@ async function openObjectMessage<T>(
   const close = () => {
     if (closed) return
     closed = true
+    settleRetry()
     config.signal?.removeEventListener('abort', abort)
     controller.close()
   }
@@ -237,6 +254,7 @@ async function openObjectMessage<T>(
   const cancel = (closeStream: boolean) => {
     if (closed) return
     closed = true
+    settleRetry()
     config.signal?.removeEventListener('abort', abort)
     if (closeStream) controller.close()
     manager.abort(streamId, 'object model consumer closed')
@@ -249,11 +267,25 @@ async function openObjectMessage<T>(
   })
   const listener: StreamListener = {
     id: streamId,
-    onChunk: (chunk: UIMessageChunk) => {
+    onChunk: (chunk) => {
       if (closed) return
       try {
-        write(adapter.transformChunk(chunk))
-        if (isStartupCommitChunk(chunk)) commit()
+        if (chunk.type === 'data-retry') {
+          const event = RetryPartDataSchema.parse(chunk.data)
+          retryActive = event.state === 'retrying'
+          config.agentContext?.onRetryEvent?.(event)
+          return
+        }
+        if (!started && requiresSemanticFrames(chunk)) {
+          const { opening, events } = adapter.transformChunkWithOpening(chunk)
+          write(opening)
+          write(events)
+          if (events.length > 0) commit()
+        } else {
+          write(adapter.transformChunk(chunk))
+          // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
+          if ((attempt ? isRoutedAnswerChunk : isStartupCommitChunk)(chunk)) commit()
+        }
       } catch (error) {
         fail(error)
         manager.abort(streamId, 'object model adapter failed')
@@ -269,14 +301,26 @@ async function openObjectMessage<T>(
         fail(error)
       }
     },
-    onError: (result, error) => fail(objectGatewayError(error, result.error, request.outputFormat)),
-    onPaused: () => fail(streamInterruptedError()),
+    onError: (result, error) =>
+      fail(
+        !started && attempt?.canSwitch(error ?? result.error, request.modelAddress)
+          ? new AttemptSwitchError(error ?? result.error)
+          : objectGatewayError(error, result.error, request.outputFormat)
+      ),
+    onPaused: () =>
+      fail(
+        !started && attempt?.canSwitch(routedIdleTimeoutError(), request.modelAddress)
+          ? new AttemptSwitchError(routedIdleTimeoutError())
+          : streamInterruptedError()
+      ),
     isAlive: () => !closed
   }
   config.signal?.addEventListener('abort', abort, { once: true })
   try {
     manager.streamPrompt({
       ...gatewayPromptOptions(request, usageContext, config.timeoutMs),
+      maxRetries: 3,
+      onModelTransportFailure: config.agentContext?.onModelTransportFailure,
       streamId,
       listener
     })
@@ -289,6 +333,7 @@ async function openObjectMessage<T>(
     await stream.cancel()
     throw error
   }
+  attempt?.started(request.modelAddress)
   return {
     status: 200,
     headers: new Headers(),

@@ -7,7 +7,9 @@ icon: cherries
 
 <a id="xiang-mu-jian-jie"></a>
 
-Cherry Studio 使用文档：按你要完成的事找到教程。
+这里的桌面端教程适用于 Cherry Studio V2。仍在使用 V1？从 [V1 文档存档](https://github.com/CherryHQ/cherry-studio-docs/blob/531fe75db58abe95187fb680f4ee6094c5115d88/SUMMARY.md) 查找旧版的对话、助手和知识库教程。
+
+准备升级时，请按 [V1 升级到 V2](cherry-studio/installation/v1-to-v2-migration.md) 操作。
 
 <div data-cards>
 <div data-card>
@@ -50,7 +52,7 @@ Cherry Studio 使用文档：按你要完成的事找到教程。
 
 ## 配置与数据
 
-[连接模型服务](pre-basic/providers/README.md) · [API 网关](advanced-basic/developer-tools/api-gateway.md) · [软件设置](pre-basic/settings/README.md) · [备份与数据管理](pre-basic/data-settings/README.md)
+[连接模型服务](pre-basic/providers/README.md) · [统一网关](advanced-basic/developer-tools/api-gateway.md) · [软件设置](pre-basic/settings/README.md) · [备份与数据管理](pre-basic/data-settings/README.md)
 
 ## 选型与参考
 
@@ -66,7 +68,7 @@ Cherry Studio 使用文档：按你要完成的事找到教程。
 
 ## 关于
 
-[商务合作](contact-us/questions.md) · [隐私政策](about/privacypolicy.md) · [开源协议](contact-us/questions/license.md)
+[商务合作](contact-us/questions.md)
 
 ***
 

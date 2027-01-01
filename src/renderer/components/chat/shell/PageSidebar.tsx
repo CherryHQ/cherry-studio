@@ -18,7 +18,9 @@ import { useResourceListPaneResize } from './useResourceListPaneResize'
 export interface PageSidebarProps {
   children?: ReactNode
   open?: boolean
+  hidden?: boolean
   width?: string | number
+  minWidth?: number
   className?: string
   style?: CSSProperties
   onPaneCollapse?: () => void
@@ -28,7 +30,9 @@ export interface PageSidebarProps {
 export function PageSidebar({
   children,
   open,
+  hidden,
   width,
+  minWidth = RESOURCE_LIST_PANE_MIN_WIDTH,
   className,
   style,
   onPaneCollapse,
@@ -36,7 +40,10 @@ export function PageSidebar({
 }: PageSidebarProps) {
   const { t } = useTranslation()
   const [hasOpened, setHasOpened] = useState(Boolean(open))
-  const { isResizing, paneRef, paneWidth, startResizing, setPaneWidth } = useResourceListPaneResize({ onPaneCollapse })
+  const { isResizing, paneRef, paneWidth, startResizing, setPaneWidth } = useResourceListPaneResize({
+    onPaneCollapse,
+    minWidth
+  })
   const resolvedWidth = width ?? CHAT_SHELL_PANE_WIDTH
 
   useEffect(() => {
@@ -62,8 +69,9 @@ export function PageSidebar({
           animate={open ? { width: resolvedWidth, opacity: 1 } : { width: 0, opacity: 0 }}
           exit={{ width: 0, opacity: 0 }}
           transition={isResizing ? { duration: 0 } : CHAT_SHELL_TRANSITION}
-          aria-hidden={!open}
-          inert={!open}
+          hidden={hidden}
+          aria-hidden={hidden || !open}
+          inert={hidden || !open}
           data-ui="part:conversation-navigation"
           data-resource-list-pane
           data-resizing={isResizing || undefined}
@@ -78,13 +86,13 @@ export function PageSidebar({
             onMouseDown={startResizing}
             {...getVerticalSplitterProps({
               width: paneWidth,
-              min: RESOURCE_LIST_PANE_MIN_WIDTH,
+              min: minWidth,
               max: RESOURCE_LIST_PANE_MAX_WIDTH,
               label: t('common.resize_panel'),
               onResize: setPaneWidth
             })}
-            className="group/resource-list-resize-handle absolute top-0 bottom-0 left-full z-10 w-2 cursor-col-resize focus-visible:bg-border-strong focus-visible:outline-none">
-            <div className="absolute top-0 left-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/resource-list-resize-handle:opacity-100 group-data-[resizing=true]/resource-list-pane:bg-border-strong group-data-[resizing=true]/resource-list-pane:opacity-100" />
+            className="group/resource-list-resize-handle absolute top-0 bottom-0 left-full z-10 w-2 cursor-col-resize focus-visible:outline-none">
+            <div className="absolute top-0 left-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/resource-list-resize-handle:opacity-100 group-focus-visible/resource-list-resize-handle:border-l-2 group-focus-visible/resource-list-resize-handle:border-ring group-focus-visible/resource-list-resize-handle:opacity-100 group-data-[resizing=true]/resource-list-pane:bg-border-strong group-data-[resizing=true]/resource-list-pane:opacity-100" />
           </div>
         </motion.div>
       )}

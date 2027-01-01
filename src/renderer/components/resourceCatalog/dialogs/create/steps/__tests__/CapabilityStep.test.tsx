@@ -115,17 +115,17 @@ describe('CapabilityStep', () => {
     systemSkillDialogState.current = null
   })
 
-  it('writes selected skills through the checkbox catalog variant', async () => {
+  it('writes selected skills from their switches', async () => {
     const user = userEvent.setup()
     render(<CapabilityStepHarness />)
 
-    await user.click(screen.getByRole('checkbox', { name: 'Alpha Skill' }))
+    await user.click(screen.getByRole('switch', { name: 'Alpha Skill' }))
     expect(screen.getByTestId('skill-ids')).toHaveTextContent('skill-a')
 
-    await user.click(screen.getByRole('checkbox', { name: 'Beta Skill' }))
+    await user.click(screen.getByRole('switch', { name: 'Beta Skill' }))
     expect(screen.getByTestId('skill-ids')).toHaveTextContent('skill-a,skill-b')
 
-    await user.click(screen.getByRole('checkbox', { name: 'Alpha Skill' }))
+    await user.click(screen.getByRole('switch', { name: 'Alpha Skill' }))
     expect(screen.getByTestId('skill-ids')).toHaveTextContent('skill-b')
   })
 
@@ -133,7 +133,7 @@ describe('CapabilityStep', () => {
     const user = userEvent.setup()
     render(<CapabilityStepHarness />)
 
-    const builtinCheckbox = screen.getByRole('checkbox', { name: 'Builtin Skill' })
+    const builtinCheckbox = screen.getByRole('switch', { name: 'Builtin Skill' })
     expect(builtinCheckbox).toBeChecked()
     expect(builtinCheckbox).toBeDisabled()
 
@@ -141,7 +141,7 @@ describe('CapabilityStep', () => {
     expect(builtinCheckbox).toBeChecked()
     expect(screen.getByTestId('skill-ids').textContent).toBe('')
 
-    await user.click(screen.getByRole('checkbox', { name: 'Alpha Skill' }))
+    await user.click(screen.getByRole('switch', { name: 'Alpha Skill' }))
     expect(screen.getByTestId('skill-ids').textContent).toBe('skill-a')
   })
 
@@ -152,9 +152,9 @@ describe('CapabilityStep', () => {
     const selectAllSwitch = screen.getByRole('switch', {
       name: 'library.config.agent.section.tools.skills_enable_all'
     })
-    const alphaSkill = screen.getByRole('checkbox', { name: 'Alpha Skill' })
-    const betaSkill = screen.getByRole('checkbox', { name: 'Beta Skill' })
-    const builtinSkill = screen.getByRole('checkbox', { name: 'Builtin Skill' })
+    const alphaSkill = screen.getByRole('switch', { name: 'Alpha Skill' })
+    const betaSkill = screen.getByRole('switch', { name: 'Beta Skill' })
+    const builtinSkill = screen.getByRole('switch', { name: 'Builtin Skill' })
 
     await user.click(selectAllSwitch)
     expect(screen.getByTestId('skill-ids')).toHaveTextContent('skill-a,skill-b')
@@ -181,5 +181,51 @@ describe('CapabilityStep', () => {
     act(() => systemSkillDialogState.current?.onEnabled?.('system-skill-id'))
     expect(screen.getByTestId('skill-ids')).toHaveTextContent('system-skill-id')
     expect(systemSkillDialogState.current?.selectedSkillIds).toEqual(['system-skill-id'])
+  })
+
+  it('hides cherry-computer on local Agents and cherry-browser when browser control is disabled', () => {
+    installedSkillsState.skills = [
+      {
+        id: 'skill-computer',
+        name: 'Computer Skill',
+        folderName: 'cherry-computer',
+        source: 'builtin',
+        isGlobalEnabled: true
+      },
+      {
+        id: 'skill-browser',
+        name: 'Browser Skill',
+        folderName: 'cherry-browser',
+        source: 'builtin',
+        isGlobalEnabled: true
+      },
+      { id: 'skill-a', name: 'Alpha Skill', source: 'local', isGlobalEnabled: true }
+    ] as InstalledSkill[]
+
+    function LocalCapabilityHarness({ browserControl }: { browserControl?: 'inherit' | 'disabled' }) {
+      const form = useForm<ResourceCreateWizardFormValues>({
+        defaultValues: {
+          avatar: '🤖',
+          name: '',
+          description: '',
+          agentType: 'local',
+          localPresetId: 'codex',
+          localBrowserControl: browserControl,
+          permissionMode: 'default',
+          modelId: null,
+          prompt: '',
+          knowledgeBaseIds: [],
+          skillIds: []
+        }
+      })
+      return <CapabilityStep form={form} portalContainer={null} />
+    }
+
+    const { rerender } = render(<LocalCapabilityHarness key="inherit" browserControl="inherit" />)
+    expect(screen.queryByRole('switch', { name: 'Computer Skill' })).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Browser Skill' })).toBeInTheDocument()
+
+    rerender(<LocalCapabilityHarness key="disabled" browserControl="disabled" />)
+    expect(screen.queryByRole('switch', { name: 'Browser Skill' })).not.toBeInTheDocument()
   })
 })

@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Открыть с помощью приложения по умолчанию",
   "file_preview.unsupported.description": "Этот тип файла пока нельзя просмотреть.",
   "file_preview.unsupported.title": "Предварительный просмотр недоступен",
+  "preview.dialog": "Открыть диалог",
   "preview.flip_horizontal": "Отразить по горизонтали",
   "preview.flip_vertical": "Отразить по вертикали",
   "preview.label": "Предварительный просмотр",

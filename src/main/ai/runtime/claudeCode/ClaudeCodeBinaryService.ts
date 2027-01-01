@@ -15,6 +15,7 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
+import { CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
 
 import { claudeCodeBinaryManifest as manifest } from './binaryManifest'
@@ -71,13 +72,18 @@ export class ClaudeCodeBinaryService extends BaseService {
     }
   }
 
-  requireExecutable(): string {
-    if (!this.isInstalled()) throw new Error(t('agent.session.claude.runtime_unavailable'))
-    return this.executable
+  getInstalledExecutable(): string | undefined {
+    return this.isInstalled() ? this.executable : undefined
   }
 
-  async ensureExecutable(): Promise<string> {
-    this.ensure()
+  requireExecutable(): string {
+    const executable = this.getInstalledExecutable()
+    if (!executable) throw new Error(t('agent.session.claude.runtime_unavailable'))
+    return executable
+  }
+
+  async ensureExecutable(options?: { retry?: boolean }): Promise<string> {
+    this.ensure(options?.retry === true)
     await this.pending
     return this.requireExecutable()
   }
@@ -140,8 +146,8 @@ export class ClaudeCodeBinaryService extends BaseService {
       const pkg = manifest.packages[this.target]
       const china = await regionService.isInChina(signal)
       const registries = china
-        ? ['https://registry.npmmirror.com', 'https://registry.npmjs.org']
-        : ['https://registry.npmjs.org', 'https://registry.npmmirror.com']
+        ? [CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY]
+        : [OFFICIAL_NPM_REGISTRY, CHINA_NPM_REGISTRY]
       const tarball = path.join(staging, 'package.tgz')
       for (const [index, registry] of registries.entries()) {
         try {

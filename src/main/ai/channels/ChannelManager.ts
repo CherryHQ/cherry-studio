@@ -2,34 +2,74 @@ import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
+import { type CherryInternalEventPublisher, internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
+import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 import type { ChannelConfig } from '@shared/data/types/channel'
 import type { IpcEventName } from '@shared/ipc/schemas/ipcSchemas'
-import type { EventPayload } from '@shared/ipc/types'
+import type { EventPayload, WindowId } from '@shared/ipc/types'
 
-import type { ChannelAdapter, ChannelCommandEvent, ChannelMessageEvent } from './ChannelAdapter'
+import type { ChannelAdapter, ChannelCommandEvent, ChannelMessageEvent, ChannelQrLoginEvent } from './ChannelAdapter'
 import { loadChannelAdapter } from './channelAdapterLoader'
 import { ChannelLogBuffer } from './ChannelLogBuffer'
 import { channelMessageHandler } from './ChannelMessageHandler'
 import { ChannelRegistration } from './ChannelRegistration'
 import { ChannelRuntime, type ChannelRuntimeDesired } from './ChannelRuntime'
 import type { ChannelLogEntry, ChannelStatusEvent } from './types'
+import { formatChannelError } from './utils'
 
 const logger = loggerService.withContext('ChannelManager')
 
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'channel.connected': { channelId: string; agentId?: string; channelType?: string }
+  }
+}
+
+type QrLogin = { owner: WindowId; requestId: string; dispose: () => void }
+
 @Injectable('ChannelManager')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'FileManager', 'PowerService'])
+@DependsOn(['WindowManager', 'FileManager', 'PowerService', 'VaultService'])
 export class ChannelManager extends BaseService {
   readonly registration = new ChannelRegistration()
   private readonly runtimes = new Map<string, ChannelRuntime>()
+  private readonly qrLogins = new Map<string, QrLogin>()
   private readonly channelLogs = new ChannelLogBuffer()
+  private channelConnectedPublisher?: CherryInternalEventPublisher<{
+    channelId: string
+    agentId?: string
+    channelType?: string
+  }>
   private acceptingConnections = false
+
+  protected override onInit(): void {
+    this.channelConnectedPublisher = internalEventRegistry.registerEvent({
+      name: 'channel.connected',
+      title: 'Agent Channel Connected',
+      description: 'Emitted when a configured external messaging channel enters a connected state.',
+      delivery: ['push', 'poll'],
+      defaultPollIntervalMs: 5_000
+    })
+    this.registerDisposable(this.channelConnectedPublisher)
+  }
 
   protected async onReady(): Promise<void> {
     this.registerDisposable(application.get('PowerService').onResume(() => this.handleSystemResume()))
+    this.registerDisposable(
+      application.get('CacheService').subscribeSharedChange('network.online', (online, previous) => {
+        if (online && previous === false) {
+          for (const runtime of this.runtimes.values()) runtime.retryNow()
+        }
+      })
+    )
+    this.registerDisposable(
+      agentService.onAgentUpdated(({ agentId, updates }) => {
+        if (updates.localRuntime?.enabled !== undefined) this.reconcileAgent(agentId, !updates.localRuntime.enabled)
+      })
+    )
     await this.start()
   }
 
@@ -50,6 +90,7 @@ export class ChannelManager extends BaseService {
   }
 
   async start(): Promise<void> {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     this.acceptingConnections = true
     let channels: ReturnType<typeof channelService.listChannels>
     try {
@@ -68,6 +109,9 @@ export class ChannelManager extends BaseService {
   async stop(): Promise<void> {
     this.acceptingConnections = false
     this.registration.dispose()
+    for (const [channelId, login] of this.qrLogins) {
+      this.cancelQrLogin(login.owner, channelId, login.requestId)
+    }
     logger.info('Stopping channel manager')
     const runtimes = [...this.runtimes.values()]
     for (const runtime of runtimes) runtime.requestReconcile()
@@ -92,7 +136,71 @@ export class ChannelManager extends BaseService {
     return qrUrl
   }
 
+  beginQrLogin(owner: WindowId | null, channelId: string, requestId: string): boolean {
+    application.getExisting('VaultService')?.assertWritable()
+    if (!owner || !this.acceptingConnections || this.qrLogins.has(channelId)) return false
+    const channel = channelService.getChannelWithSecrets(channelId)
+    const window = application.get('WindowManager').getWindow(owner)
+    if (
+      !window ||
+      window.isDestroyed() ||
+      !channel?.agentId ||
+      channel.isActive ||
+      !isQrLoginChannel(channel) ||
+      !this.canConnectAgent(channel.agentId)
+    ) {
+      return false
+    }
+    const close = () => this.cancelQrLogin(owner, channelId, requestId)
+    window.once('closed', close)
+    this.qrLogins.set(channelId, { owner, requestId, dispose: () => window.removeListener('closed', close) })
+    try {
+      channelService.updateChannel(channelId, { isActive: true })
+      this.requestReconcile(channelId)
+      return true
+    } catch (error) {
+      this.finishQrLogin(channelId)
+      throw error
+    }
+  }
+
+  cancelQrLogin(owner: WindowId | null, channelId: string, requestId: string): void {
+    const login = this.qrLogins.get(channelId)
+    if (!login || login.owner !== owner || login.requestId !== requestId) return
+    this.finishQrLogin(channelId)
+    try {
+      if (channelService.updateChannel(channelId, { isActive: false })) this.requestReconcile(channelId)
+    } catch (error) {
+      this.logRuntimeError(channelId, error)
+    }
+  }
+
+  private finishQrLogin(channelId: string): void {
+    const login = this.qrLogins.get(channelId)
+    this.qrLogins.delete(channelId)
+    login?.dispose()
+  }
+
+  private publishQrLogin(event: ChannelQrLoginEvent): void {
+    const { channelId, url, status } = event.data
+    const login = this.qrLogins.get(channelId)
+    if (login) {
+      if (status === 'confirmed') this.finishQrLogin(channelId)
+      application.get('IpcApiService').send(login.owner, 'channel.qr_login.status', {
+        channelId,
+        requestId: login.requestId,
+        url,
+        status
+      })
+    } else if (event.type === 'wechat') {
+      this.sendToRenderer('channel.wechat.qr_login', event.data)
+    } else {
+      this.sendToRenderer('channel.feishu.qr_login', { channelId, url, status, appId: event.data.appId })
+    }
+  }
+
   async removeChannel(channelId: string): Promise<void> {
+    this.finishQrLogin(channelId)
     const runtime = this.runtimes.get(channelId)
     this.runtimes.delete(channelId)
     this.channelLogs.remove(channelId)
@@ -128,7 +236,9 @@ export class ChannelManager extends BaseService {
   }
 
   private handleSystemResume(): void {
-    for (const runtime of this.runtimes.values()) runtime.adapter?.handleSystemResume()
+    for (const runtime of this.runtimes.values()) {
+      if (!runtime.adapter?.handleSystemResume()) runtime.retryNow()
+    }
   }
 
   private getOrCreateRuntime(channelId: string): ChannelRuntime {
@@ -141,6 +251,7 @@ export class ChannelManager extends BaseService {
       onMessage: (adapter, event) => this.handleMessage(adapter, event),
       onCommand: (adapter, event) => this.handleCommand(adapter, event),
       onCredentials: (agentId, id, credentials) => this.saveCredentials(agentId, id, credentials),
+      onQrLogin: (event) => this.publishQrLogin(event),
       onDynamicChatId: (id, chatId) => this.persistDynamicChatId(id, chatId),
       onLog: (entry) => this.publishLog(entry),
       onStatus: (status) => this.publishStatus(status),
@@ -150,11 +261,17 @@ export class ChannelManager extends BaseService {
     return runtime
   }
 
+  private canConnectAgent(agentId: string): boolean {
+    const agent = agentService.getAgent(agentId)
+    return !!agent && (agent.type !== 'local' || agent.localRuntime?.enabled === true)
+  }
+
   private readDesired(channelId: string): ChannelRuntimeDesired {
-    if (!this.acceptingConnections) return { kind: 'disconnected' }
-    const channel = channelService.getChannel(channelId)
+    if (!this.acceptingConnections || application.getExisting('VaultService')?.canAccessSecrets === false)
+      return { kind: 'disconnected' }
+    const channel = channelService.getChannelWithSecrets(channelId)
     if (!channel?.isActive || !channel.agentId) return { kind: 'disconnected' }
-    if (agentService.getLifecycleState(channel.agentId) !== 'active') return { kind: 'disconnected' }
+    if (!this.canConnectAgent(channel.agentId)) return { kind: 'disconnected' }
     return { kind: 'connected', channel, agentId: channel.agentId }
   }
 
@@ -237,13 +354,14 @@ export class ChannelManager extends BaseService {
 
   private saveCredentials(agentId: string, channelId: string, credentials: { appId: string; appSecret: string }): void {
     try {
-      const channel = channelService.getChannel(channelId)
+      const channel = channelService.getChannelWithSecrets(channelId)
       if (!channel || channel.agentId !== agentId) return
       const config = channel.config as ChannelConfig & Record<string, unknown>
       channelService.updateChannel(channelId, {
         config: { ...config, app_id: credentials.appId, app_secret: credentials.appSecret }
       })
-      this.requestReconcile(channelId)
+      // Let the current adapter emit its confirmation before this revision is replaced.
+      queueMicrotask(() => this.requestReconcile(channelId))
     } catch (error) {
       logger.error('Failed to save channel credentials', {
         agentId,
@@ -260,6 +378,14 @@ export class ChannelManager extends BaseService {
 
   private publishStatus(status: ChannelStatusEvent): void {
     application.get('CacheService').setShared(`channel.status.${status.channelId}`, status)
+    if (status.connected) {
+      const runtime = this.runtimes.get(status.channelId)
+      this.channelConnectedPublisher?.emit({
+        channelId: status.channelId,
+        ...(runtime?.ownerAgentId ? { agentId: runtime.ownerAgentId } : {}),
+        ...(runtime?.adapter?.channelType ? { channelType: runtime.adapter.channelType } : {})
+      })
+    }
   }
 
   private sendToRenderer<E extends IpcEventName>(event: E, data: EventPayload<E>): void {
@@ -269,7 +395,7 @@ export class ChannelManager extends BaseService {
   private logRuntimeError(channelId: string, error: unknown): void {
     logger.error('Channel runtime reconciliation failed', {
       channelId,
-      error: error instanceof Error ? error.message : String(error)
+      ...formatChannelError(error)
     })
   }
 }

@@ -15,6 +15,7 @@ import { pinTable } from '@data/db/schemas/pin'
 import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
+import { Emitter } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -22,6 +23,8 @@ import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type {
   CreateTopicDto,
+  CreateTopicGroupDto,
+  CreateTopicGroupResult,
   DeleteTopicsResult,
   DuplicateTopicDto,
   LatestTopicQuery,
@@ -36,7 +39,9 @@ import type { Topic } from '@shared/data/types/topic'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
+import { groupChangeEffects, groupService } from './GroupService'
 import { pinService } from './PinService'
+import { pluginStorageService } from './PluginStorageService'
 import { tagService } from './TagService'
 import { decodeListCursor, keysetOrdering } from './utils/keysetCursor'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
@@ -124,14 +129,31 @@ function assertActiveAssistantTx(tx: Pick<DbOrTx, 'select'>, assistantId: string
   if (!assistant) throw DataApiErrorFactory.notFound('Assistant', assistantId)
 }
 
+function validateTopicGroupTx(tx: Pick<DbOrTx, 'select'>, groupId: string | null | undefined): void {
+  if (groupId == null) return
+
+  const group = groupService.findByIdTx(tx, groupId)
+  if (!group) {
+    const message = `Topic group not found: ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
+  }
+
+  if (group.entityType !== 'topic') {
+    const message = `Topic group must have entityType 'topic': ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
+  }
+}
+
 export class TopicService {
-  notifyReadModelChange(
-    topicIds: readonly string[],
+  private readonly changed = new Emitter<readonly string[]>()
+  readonly onChanged = this.changed.event
+
+  /** The broadcast effects a topic mutation produces, so a composite write can publish them once. */
+  private topicChangeEffects(
+    entityIds: readonly string[],
     kind: 'membership' | 'projection',
-    options: { deleted?: boolean } = {}
-  ): void {
-    if (topicIds.length === 0) return
-    const entityIds = [...new Set(topicIds)]
+    options: { deleted?: boolean; artifactAssistantIds?: readonly (string | null)[] } = {}
+  ): DataApiDataChangeEffect[] {
     // A terminal single delete scopes its by-id effect to that exact id; batches keep
     // one broadcast-wide entry per the shared data-change contract (batch = one entry,
     // and one entry can carry only one routeParams).
@@ -139,12 +161,27 @@ export class TopicService {
       options.deleted && entityIds.length === 1
         ? [{ endpoint: '/topics/:id', routeParams: { id: entityIds[0] }, entityIds }]
         : [{ endpoint: '/topics/:id', entityIds }]
-    notifyDataApiDataChange([
+    const artifactEffects = [...new Set(options.artifactAssistantIds)].flatMap((id): DataApiDataChangeEffect[] =>
+      id ? [{ endpoint: '/assistants/:id/artifacts', kind: 'membership', routeParams: { id } }] : []
+    )
+    return [
       { endpoint: '/topics', kind, entityIds },
       { endpoint: '/topics', kind: 'order', dimension: 'lastActivityAt', entityIds },
       ...byIdEffects,
-      { endpoint: '/topics/latest' }
-    ])
+      { endpoint: '/topics/latest' },
+      ...artifactEffects
+    ]
+  }
+
+  notifyReadModelChange(
+    topicIds: readonly string[],
+    kind: 'membership' | 'projection',
+    options: { deleted?: boolean; artifactAssistantIds?: readonly (string | null)[] } = {}
+  ): void {
+    if (topicIds.length === 0) return
+    const entityIds = [...new Set(topicIds)]
+    this.changed.fire(entityIds)
+    notifyDataApiDataChange(this.topicChangeEffects(entityIds, kind, options))
   }
 
   notifyPurged(topicIds: readonly string[]): void {
@@ -292,15 +329,17 @@ export class TopicService {
   }
 
   private createTx(tx: DbOrTx, dto: CreateTopicDto): TopicRow {
-    const createdAt = Date.now()
+    if (dto.groupId !== undefined) validateTopicGroupTx(tx, dto.groupId)
+    const createdAt = dto.createdAt ? Date.parse(dto.createdAt) : Date.now()
     const topicRow = insertWithOrderKey(
       tx,
       topicTable,
       {
         name: dto.name,
         assistantId: dto.assistantId,
+        groupId: dto.groupId ?? null,
         activeNodeId: null,
-        lastActivityAt: createdAt,
+        lastActivityAt: dto.lastActivityAt ? Math.max(createdAt, Date.parse(dto.lastActivityAt)) : createdAt,
         createdAt,
         updatedAt: createdAt
       },
@@ -383,9 +422,9 @@ export class TopicService {
   update(id: string, dto: UpdateTopicDto): Topic {
     const dbService = application.get('DbService')
 
-    const topic = dbService.withWriteTx((tx) => {
+    const { row, previousAssistantId } = dbService.withWriteTx((tx) => {
       const [existing] = tx
-        .select({ id: topicTable.id })
+        .select({ assistantId: topicTable.assistantId })
         .from(topicTable)
         .where(and(eq(topicTable.id, id), isNull(topicTable.deletedAt)))
         .limit(1)
@@ -407,31 +446,94 @@ export class TopicService {
         }
         updates.assistantId = dto.assistantId
       }
+      if (dto.groupId !== undefined) {
+        validateTopicGroupTx(tx, dto.groupId)
+        updates.groupId = dto.groupId
+      }
 
       const [row] = tx.update(topicTable).set(updates).where(eq(topicTable.id, id)).returning().all()
       if (!row) throw DataApiErrorFactory.notFound('Topic', id)
 
-      return rowToTopic(row)
+      return { row, previousAssistantId: existing.assistantId }
     })
-    this.notifyReadModelChange([id], 'projection')
+    this.notifyReadModelChange([id], 'projection', {
+      artifactAssistantIds: previousAssistantId === row.assistantId ? [] : [previousAssistantId, row.assistantId]
+    })
 
     logger.info('Updated topic', { id, changes: Object.keys(dto) })
 
-    return topic
+    return rowToTopic(row)
   }
 
-  /** Atomically update a topic's assistant and global order. */
-  move(id: string, dto: MoveTopicDto): Topic {
-    const topic = application.get('DbService').withWriteTx((tx) => {
-      const [target] = tx
+  /**
+   * Create a topic group and move the topic into it in one transaction, then publish once after commit.
+   * The caller supplies `groupId`, so a replay after a lost reply finds the committed group and
+   * (re)applies the assignment instead of creating a second group.
+   */
+  createGroupAndAssign(id: string, dto: CreateTopicGroupDto): CreateTopicGroupResult {
+    const dbService = application.get('DbService')
+    let created = false
+    let renamed = false
+
+    const result = dbService.withWriteTx((tx) => {
+      const [existing] = tx
         .select({ id: topicTable.id })
+        .from(topicTable)
+        .where(and(eq(topicTable.id, id), isNull(topicTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!existing) throw DataApiErrorFactory.notFound('Topic', id)
+
+      let group = groupService.findByIdTx(tx, dto.groupId)
+      if (group) {
+        if (group.entityType !== 'topic') {
+          throw DataApiErrorFactory.validation({ groupId: [`Group id already in use: ${dto.groupId}`] })
+        }
+        // The id is a per-draft UUID, so an existing topic group is this draft's earlier commit. A replay
+        // with an edited name (the first reply was lost) renames it instead of leaving the dialog stuck.
+        if (group.name !== dto.name) {
+          group = groupService.renameTx(tx, group.id, dto.name)
+          renamed = true
+        }
+      } else {
+        group = groupService.insertWithIdTx(tx, { id: dto.groupId, entityType: 'topic', name: dto.name })
+        created = true
+      }
+      if (!group) throw DataApiErrorFactory.notFound('Group', dto.groupId)
+
+      const [row] = tx.update(topicTable).set({ groupId: group.id }).where(eq(topicTable.id, id)).returning().all()
+      if (!row) throw DataApiErrorFactory.notFound('Topic', id)
+      return { group, topic: rowToTopic(row) }
+    })
+
+    // The group and the topic row changed in one transaction, so they are published in one broadcast:
+    // two notifications would make the renderer process the same write twice, and the group's by-id
+    // effect belongs with its collection effect.
+    const groupEffects =
+      created || renamed ? groupChangeEffects(created ? 'membership' : 'projection', [result.group.id]) : []
+    this.changed.fire([id])
+    notifyDataApiDataChange([...groupEffects, ...this.topicChangeEffects([id], 'projection')])
+    logger.info('Created topic group and assigned topic', { id, groupId: result.group.id, replay: !created })
+    return result
+  }
+
+  /** Atomically update a topic's assistant, custom group, and/or global order. */
+  move(id: string, dto: MoveTopicDto): Topic {
+    const { row, previousAssistantId } = application.get('DbService').withWriteTx((tx) => {
+      const [target] = tx
+        .select({ assistantId: topicTable.assistantId })
         .from(topicTable)
         .where(and(eq(topicTable.id, id), isNull(topicTable.deletedAt)))
         .limit(1)
         .all()
       if (!target) throw DataApiErrorFactory.notFound('Topic', id)
 
-      assertActiveAssistantTx(tx, dto.assistantId)
+      if (dto.assistantId !== undefined) {
+        assertActiveAssistantTx(tx, dto.assistantId)
+      }
+      if (dto.groupId !== undefined) {
+        validateTopicGroupTx(tx, dto.groupId)
+      }
 
       if ('before' in dto.order || 'after' in dto.order) {
         const anchorId = 'before' in dto.order ? dto.order.before : dto.order.after
@@ -441,19 +543,41 @@ export class TopicService {
         }
 
         const [anchor] = tx
-          .select({ assistantId: topicTable.assistantId })
+          .select({ assistantId: topicTable.assistantId, groupId: topicTable.groupId })
           .from(topicTable)
           .where(and(eq(topicTable.id, anchorId), isNull(topicTable.deletedAt)))
           .limit(1)
           .all()
         if (!anchor) throw DataApiErrorFactory.notFound('Topic', anchorId)
-        if (anchor.assistantId !== dto.assistantId) {
-          const message = 'move: anchor topic must belong to the target assistant'
-          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        if (typeof dto.groupId === 'string') {
+          if (anchor.groupId !== dto.groupId) {
+            const message = 'move: anchor topic must belong to the target group'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
+        } else if (dto.assistantId !== undefined && dto.groupId === undefined) {
+          if (anchor.assistantId !== dto.assistantId) {
+            const message = 'move: anchor topic must belong to the target assistant'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
+        } else if (dto.groupId === null && dto.assistantId !== undefined) {
+          if (anchor.groupId !== null || anchor.assistantId !== dto.assistantId) {
+            const message = 'move: anchor topic must belong to the target assistant'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
+        } else if (dto.groupId === null) {
+          if (anchor.groupId !== null) {
+            const message = 'move: anchor topic must not belong to a custom group'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
         }
       }
 
-      tx.update(topicTable).set({ assistantId: dto.assistantId }).where(eq(topicTable.id, id)).run()
+      const moveUpdates: Partial<typeof topicTable.$inferInsert> = {}
+      if (dto.assistantId !== undefined) moveUpdates.assistantId = dto.assistantId
+      if (dto.groupId !== undefined) moveUpdates.groupId = dto.groupId
+      if (Object.keys(moveUpdates).length > 0) {
+        tx.update(topicTable).set(moveUpdates).where(eq(topicTable.id, id)).run()
+      }
       applyMoves(tx, topicTable, [{ id, anchor: dto.order }], {
         pkColumn: topicTable.id,
         scope: isNull(topicTable.deletedAt)
@@ -461,10 +585,12 @@ export class TopicService {
 
       const [row] = tx.select().from(topicTable).where(eq(topicTable.id, id)).limit(1).all()
       if (!row) throw DataApiErrorFactory.notFound('Topic', id)
-      return rowToTopic(row)
+      return { row, previousAssistantId: target.assistantId }
     })
-    this.notifyReadModelChange([id], 'projection')
-    return topic
+    this.notifyReadModelChange([id], 'projection', {
+      artifactAssistantIds: previousAssistantId === row.assistantId ? [] : [previousAssistantId, row.assistantId]
+    })
+    return rowToTopic(row)
   }
 
   /** Move an active topic to the Recycle Bin by default; permanently remove only a topic already there. */
@@ -596,6 +722,7 @@ export class TopicService {
       messageService.purgeByTopicIdsTx(tx, chunk)
       tagService.purgeForEntitiesTx(tx, 'topic', chunk)
       pinService.purgeForEntitiesTx(tx, 'topic', chunk)
+      pluginStorageService.purgeForEntitiesTx(tx, 'topic', chunk)
       tx.delete(topicTable).where(inArray(topicTable.id, chunk)).run()
     }
 
@@ -613,7 +740,7 @@ export class TopicService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Topic', id)
 
-    this.notifyReadModelChange([id], 'membership')
+    this.notifyReadModelChange([id], 'membership', { artifactAssistantIds: [row.assistantId] })
     logger.info('Restored topic', { id })
     return rowToTopic(row)
   }

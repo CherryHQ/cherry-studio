@@ -1,9 +1,15 @@
 import { defineProvider } from './types'
 
 const webToolModels = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   'claude-haiku-5-5',
   'claude-sonnet-5-5',
   'claude-opus-5-5',
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-fable-5',
+  'claude-mythos-5',
   'claude-opus-4',
   'claude-sonnet-4',
   'claude-haiku-4',

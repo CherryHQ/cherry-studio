@@ -10,20 +10,33 @@ import {
   FormMessage,
   InputGroup,
   InputGroupAddon,
-  InputGroupInput
+  InputGroupInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
 } from '@cherrystudio/ui'
+import { Cherry } from '@cherrystudio/ui/icons/providers'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
-import { EmojiAvatarPicker } from '@renderer/components/resourceCatalog/dialogs/components/DialogFormFields'
+import { getAgentBuiltinTools } from '@renderer/components/resourceCatalog/dialogs/components/builtinTools'
 import {
   CompactModelField,
-  type ModelLabels,
-  TextInputField
+  type ModelLabels
 } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogShared'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { getPermissionModeCards } from '@renderer/utils/agent'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
+import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
-import { DraftAgentAvatarPicker } from '../DraftAgentAvatarPicker'
 import type { ResourceCreateWizardFormValues } from '../types'
+import { CreateAvatarPicker } from './CreateAvatarPicker'
 
 const EMPTY_MODEL_LABELS: ModelLabels = {
   modelId: null,
@@ -35,15 +48,43 @@ const EMPTY_MODEL_LABELS: ModelLabels = {
 type ModelFieldProps = {
   form: UseFormReturn<ResourceCreateWizardFormValues>
   portalContainer: HTMLElement | null
-  modelLabels: ModelLabels
-  setModelLabels: (labels: ModelLabels) => void
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   onSettingsNavigate?: (navigate: () => void) => void
 }
 
+/** Model picker shared by the basic step and the auto-create entry; owns its label state. */
+export function CreateModelField({
+  form,
+  portalContainer,
+  modelFilter,
+  isModelDisabled,
+  onSettingsNavigate,
+  includeAgentOnlyModels = false,
+  labelClassName = 'font-medium'
+}: ModelFieldProps & { includeAgentOnlyModels?: boolean; labelClassName?: string }) {
+  const { t } = useTranslation()
+  const [modelLabels, setModelLabels] = useState<ModelLabels>(EMPTY_MODEL_LABELS)
+
+  return (
+    <CompactModelField
+      form={form}
+      name="modelId"
+      includeAgentOnlyModels={includeAgentOnlyModels}
+      label={t('common.model')}
+      labelClassName={labelClassName}
+      filter={modelFilter}
+      isModelDisabled={isModelDisabled}
+      portalContainer={portalContainer}
+      modelLabels={modelLabels}
+      setModelLabels={setModelLabels}
+      onSettingsNavigate={onSettingsNavigate}
+      triggerClassName="h-9 rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50"
+    />
+  )
+}
+
 type BasicInfoStepProps = {
-  active: boolean
   disabled: boolean
   onImagePendingChange: (pending: boolean) => void
   form: UseFormReturn<ResourceCreateWizardFormValues>
@@ -55,11 +96,141 @@ type BasicInfoStepProps = {
   onSettingsNavigate?: (navigate: () => void) => void
 }
 
+/** Runtime selector shared by the basic step and the auto-create entry. */
+export function AgentRuntimeField({
+  form,
+  portalContainer,
+  labelClassName = 'font-medium',
+  showLocalHint = true
+}: {
+  form: UseFormReturn<ResourceCreateWizardFormValues>
+  portalContainer: HTMLElement | null
+  labelClassName?: string
+  showLocalHint?: boolean
+}) {
+  const { t } = useTranslation()
+  const agentType = useWatch({ control: form.control, name: 'agentType' })
+  const localProviderId = useWatch({ control: form.control, name: 'localProviderId' })
+  const { agents } = useAgents()
+  const localRuntimes = agents.filter(
+    (agent) => isBaseLocalAgent(agent) && agent.localRuntime?.enabled && Boolean(agent.localRuntime.providerId)
+  )
+  const selectedRuntimeValue = agentType === 'local' && localProviderId ? `local:${localProviderId}` : 'pi-durable'
+
+  const pruneDisabledTools = (
+    nextAgentType: 'pi-durable' | 'local',
+    nextLocalRuntime?: {
+      presetId?: ResourceCreateWizardFormValues['localPresetId']
+      browserControl?: ResourceCreateWizardFormValues['localBrowserControl']
+    }
+  ) => {
+    const currentDisabled = form.getValues('disabledTools') ?? []
+    if (currentDisabled.length === 0) return
+    const validIds = new Set(getAgentBuiltinTools(nextAgentType, true, nextLocalRuntime).map((tool) => tool.id))
+    const filtered = currentDisabled.filter((id) => {
+      const canonical = canonicalizeCherryMcpToolName(id)
+      return validIds.has(id) || (canonical !== undefined && validIds.has(canonical))
+    })
+    if (filtered.length !== currentDisabled.length) {
+      form.setValue('disabledTools', filtered, { shouldDirty: true })
+    }
+  }
+
+  const handleRuntimeChange = (value: string) => {
+    if (value === 'pi-durable') {
+      form.setValue('agentType', 'pi-durable', { shouldDirty: true })
+      form.setValue('localProviderId', null, { shouldDirty: true })
+      form.setValue('localPresetId', undefined, { shouldDirty: true })
+      form.setValue('localBrowserControl', undefined, { shouldDirty: true })
+      form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES['pi-durable'].createDefaults.permissionMode, {
+        shouldDirty: true
+      })
+      pruneDisabledTools('pi-durable')
+      return
+    }
+    if (!value.startsWith('local:')) return
+    const providerId = value.slice('local:'.length)
+    const target = localRuntimes.find((agent) => agent.localRuntime?.providerId === providerId)
+    if (!target?.localRuntime) return
+    const localCaps = resolveEffectiveLocalRuntimeCapabilities(target.localRuntime)
+    form.setValue('agentType', 'local', { shouldDirty: true })
+    form.setValue('localProviderId', target.localRuntime.providerId, { shouldDirty: true })
+    form.setValue('localPresetId', target.localRuntime.presetId, { shouldDirty: true })
+    form.setValue('localBrowserControl', target.localRuntime.browserControl, { shouldDirty: true })
+    if (form.getValues('modelId') !== null) {
+      form.setValue('modelId', null, { shouldDirty: true })
+    }
+    form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES.local.createDefaults.permissionMode, {
+      shouldDirty: true
+    })
+    const channels = form.getValues('channels') ?? []
+    if (channels.some((channel) => channel.permissionMode !== null)) {
+      form.setValue(
+        'channels',
+        channels.map((channel) => ({ ...channel, permissionMode: null })),
+        { shouldDirty: true }
+      )
+    }
+    if (!localCaps.supportsSessionMcp) {
+      if ((form.getValues('skillIds') ?? []).length > 0) form.setValue('skillIds', [], { shouldDirty: true })
+      if ((form.getValues('knowledgeBaseIds') ?? []).length > 0)
+        form.setValue('knowledgeBaseIds', [], { shouldDirty: true })
+      if ((form.getValues('mcpServerIds') ?? []).length > 0) form.setValue('mcpServerIds', [], { shouldDirty: true })
+      if ((form.getValues('disabledTools') ?? []).length > 0) form.setValue('disabledTools', [], { shouldDirty: true })
+    } else {
+      pruneDisabledTools('local', target.localRuntime)
+    }
+    if (!localCaps.supportsTurnEnvVars && form.getValues('envVarsText')) {
+      form.setValue('envVarsText', '', { shouldDirty: true })
+    }
+  }
+
+  return (
+    <>
+      <FormField
+        control={form.control}
+        name="agentType"
+        render={() => (
+          <FormItem>
+            <FormLabel className={labelClassName}>{t('library.config.dialogs.create.runtime.label')}</FormLabel>
+            <Select value={selectedRuntimeValue} onValueChange={handleRuntimeChange}>
+              <FormControl>
+                <SelectTrigger className="h-9 w-full rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50">
+                  <SelectValue />
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent portalContainer={portalContainer}>
+                <SelectItem value="pi-durable">
+                  <span className="flex items-center gap-2">
+                    <Cherry className="size-4 shrink-0 [--icon-neutral-background:transparent]" />
+                    <span>{t('common.default')}</span>
+                  </span>
+                </SelectItem>
+                {localRuntimes.map((runtimeAgent) => (
+                  <SelectItem key={runtimeAgent.id} value={`local:${runtimeAgent.localRuntime!.providerId}`}>
+                    <span className="flex items-center gap-2">
+                      <LocalAgentIcon presetId={runtimeAgent.localRuntime?.presetId} size={16} />
+                      <span>{runtimeAgent.name}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormItem>
+        )}
+      />
+      {showLocalHint && agentType === 'local' ? (
+        <div className="rounded-lg border border-border-subtle bg-muted/40 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          {t('library.config.dialogs.create.runtime.local_hint')}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
 function AgentRuntimeModelFields({
   form,
   portalContainer,
-  modelLabels,
-  setModelLabels,
   modelFilter,
   isModelDisabled,
   onSettingsNavigate
@@ -71,46 +242,105 @@ function AgentRuntimeModelFields({
 
   return (
     <>
-      <FormField
-        control={form.control}
-        name="permissionMode"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="font-medium">{t('library.config.agent.field.permission_mode.label')}</FormLabel>
-            <PermissionModeSelect
-              cards={permissionModeCards}
-              value={field.value}
-              onValueChange={field.onChange}
-              portalContainer={portalContainer}
-              ariaLabel={t('library.config.agent.field.permission_mode.label')}
-              scopeName={agentName?.trim() || undefined}
-              t={t}
-            />
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-      <CompactModelField
-        form={form}
-        name="modelId"
-        includeAgentOnlyModels
-        label={t('common.model')}
-        labelClassName="font-medium"
-        filter={modelFilter}
-        isModelDisabled={isModelDisabled}
-        portalContainer={portalContainer}
-        modelLabels={modelLabels}
-        setModelLabels={setModelLabels}
-        onSettingsNavigate={onSettingsNavigate}
-        triggerClassName="h-9 rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50"
-      />
+      <AgentRuntimeField form={form} portalContainer={portalContainer} />
+      {agentType !== 'local' ? (
+        <>
+          <FormField
+            control={form.control}
+            name="permissionMode"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="font-medium">{t('library.config.agent.field.permission_mode.label')}</FormLabel>
+                <PermissionModeSelect
+                  cards={permissionModeCards}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  portalContainer={portalContainer}
+                  ariaLabel={t('library.config.agent.field.permission_mode.label')}
+                  scopeName={agentName?.trim() || undefined}
+                  t={t}
+                />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <CreateModelField
+            form={form}
+            portalContainer={portalContainer}
+            modelFilter={modelFilter}
+            isModelDisabled={isModelDisabled}
+            onSettingsNavigate={onSettingsNavigate}
+            includeAgentOnlyModels
+          />
+        </>
+      ) : null}
     </>
   )
 }
 
-/** Collects shared basic fields while Agent image selection stays in the creation draft. */
+/** Avatar + name input. The auto-create entry leaves the name optional (it is generated). */
+function AvatarNameField({
+  form,
+  portalContainer,
+  fallbackAvatar,
+  disabled,
+  onImagePendingChange,
+  required = false,
+  placeholder
+}: {
+  form: UseFormReturn<ResourceCreateWizardFormValues>
+  portalContainer: HTMLElement | null
+  fallbackAvatar: string
+  disabled?: boolean
+  /** Reports while a chosen image is being prepared, so create waits for it. */
+  onImagePendingChange?: (pending: boolean) => void
+  required?: boolean
+  placeholder?: string
+}) {
+  const { t } = useTranslation()
+
+  return (
+    <FormField
+      control={form.control}
+      name="name"
+      rules={required ? { validate: (value) => value.trim().length > 0 || t('common.required_field') } : undefined}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel className="font-medium">{t('library.config.dialogs.create.avatar_name_label')}</FormLabel>
+          <InputGroup>
+            <InputGroupAddon className="py-0">
+              <CreateAvatarPicker
+                form={form}
+                fallbackAvatar={fallbackAvatar}
+                portalContainer={portalContainer}
+                disabled={disabled}
+                onPendingChange={onImagePendingChange}
+                avatarClassName="border-0"
+                avatarFontSize={18}
+              />
+            </InputGroupAddon>
+            <FormControl>
+              <InputGroupInput
+                {...field}
+                className="pl-1!"
+                placeholder={placeholder ?? t('library.config.dialogs.create.name_placeholder')}
+              />
+            </FormControl>
+          </InputGroup>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  )
+}
+
+/**
+ * Step 1 (shared by assistant + agent): avatar, name, model. The entry's purpose is the description.
+ * Reuses the edit-dialog field components verbatim — field names match. Owns its
+ * own emoji-picker and model-label state so selecting a model/avatar re-renders
+ * only this step, never the dialog shell (keeps DialogContent's ref stable).
+ */
 export function BasicInfoStep({
-  active,
   disabled,
   onImagePendingChange,
   form,
@@ -121,101 +351,38 @@ export function BasicInfoStep({
   showAgentFields = false,
   onSettingsNavigate
 }: BasicInfoStepProps) {
-  const { t } = useTranslation()
-  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
-  const [modelLabels, setModelLabels] = useState<ModelLabels>(EMPTY_MODEL_LABELS)
-  const avatar = useWatch({ control: form.control, name: 'avatar' })
-  const avatarImage = useWatch({ control: form.control, name: 'avatarImage' })
-
   useEffect(() => {
     form.setFocus('name')
   }, [form])
 
   return (
     <div className="flex flex-col gap-4">
-      <FormField
-        control={form.control}
-        name="name"
-        rules={{ validate: (value) => value.trim().length > 0 || t('common.required_field') }}
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="font-medium">{t('library.config.dialogs.create.avatar_name_label')}</FormLabel>
-            <InputGroup>
-              <InputGroupAddon className="py-0">
-                {showAgentFields ? (
-                  <DraftAgentAvatarPicker
-                    emoji={avatar || fallbackAvatar}
-                    fallback={fallbackAvatar}
-                    image={avatarImage}
-                    active={active}
-                    disabled={disabled}
-                    portalContainer={portalContainer}
-                    onPendingChange={onImagePendingChange}
-                    onChange={(emoji, image) => {
-                      form.setValue('avatar', emoji, { shouldDirty: true })
-                      form.setValue('avatarImage', image, { shouldDirty: true })
-                    }}
-                  />
-                ) : (
-                  <EmojiAvatarPicker
-                    value={avatar}
-                    fallback={fallbackAvatar}
-                    open={emojiPickerOpen}
-                    onOpenChange={setEmojiPickerOpen}
-                    onChange={(value) => form.setValue('avatar', value, { shouldDirty: true })}
-                    ariaLabel={t('library.config.dialogs.create.avatar_aria')}
-                    portalContainer={portalContainer}
-                    avatarClassName="border-0"
-                    avatarFontSize={18}
-                  />
-                )}
-              </InputGroupAddon>
-              <FormControl>
-                <InputGroupInput
-                  {...field}
-                  className="pl-1!"
-                  placeholder={t('library.config.dialogs.create.name_placeholder')}
-                />
-              </FormControl>
-            </InputGroup>
-            <FormMessage />
-          </FormItem>
-        )}
+      <AvatarNameField
+        form={form}
+        portalContainer={portalContainer}
+        fallbackAvatar={fallbackAvatar}
+        disabled={disabled}
+        onImagePendingChange={onImagePendingChange}
+        required
       />
 
       {showAgentFields ? (
         <AgentRuntimeModelFields
           form={form}
           portalContainer={portalContainer}
-          modelLabels={modelLabels}
-          setModelLabels={setModelLabels}
           modelFilter={modelFilter}
           isModelDisabled={isModelDisabled}
           onSettingsNavigate={onSettingsNavigate}
         />
       ) : (
-        <CompactModelField
+        <CreateModelField
           form={form}
-          name="modelId"
-          label={t('common.model')}
-          labelClassName="font-medium"
-          filter={modelFilter}
-          isModelDisabled={isModelDisabled}
           portalContainer={portalContainer}
-          modelLabels={modelLabels}
-          setModelLabels={setModelLabels}
+          modelFilter={modelFilter}
+          isModelDisabled={isModelDisabled}
           onSettingsNavigate={onSettingsNavigate}
-          triggerClassName="h-9 rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50"
         />
       )}
-
-      <TextInputField
-        form={form}
-        name="description"
-        label={t('common.description')}
-        labelClassName="font-medium"
-        placeholder={t('library.config.dialogs.create.description_placeholder')}
-      />
     </div>
   )
 }

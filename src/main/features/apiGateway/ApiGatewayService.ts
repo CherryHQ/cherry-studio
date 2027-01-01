@@ -1,22 +1,27 @@
+import { createHmac, randomBytes } from 'node:crypto'
 import { hostname, networkInterfaces } from 'node:os'
 
 import type { ProviderHeaders } from '@earendil-works/pi-ai'
-import { Mutex } from 'async-mutex'
+import { E_CANCELED, Mutex } from 'async-mutex'
 import { retry } from 'es-toolkit'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { advertisedEndpointSchema } from '@cherrystudio/remote-protocol'
 import { loggerService } from '@logger'
+import { InternalMcpGatewayRegistry } from '@main/ai/mcp/gateway/InternalMcpGatewayRegistry'
+import type { IssueSessionMcpGatewayInput, SessionMcpGatewayLease } from '@main/ai/mcp/gateway/types'
+import type { RoutingAttempt } from '@main/ai/routing'
+import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { ServiceTierSelection } from '@shared/data/types/model'
+import type { RetryPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { ApiGatewayConfig, ApiGatewayStopOutcome } from '@shared/types/apiGateway'
-import { gatewayClientOrigin } from '@shared/utils/apiGateway'
-import { REDACTED } from '@shared/utils/redaction'
+import { gatewayClientOrigin, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
 
 import { isGatewayBindPermissionError, mapGatewayBindError } from './bindError'
 import { isValidToken } from './middleware/auth'
@@ -28,9 +33,24 @@ const logger = loggerService.withContext('ApiGatewayService')
 const AGENT_SESSION_ID_HEADER = 'x-cherry-agent-session-id'
 const AGENT_USAGE_CAPTURE_HEADER = 'x-cherry-agent-usage-capture'
 const INTERNAL_GATEWAY_HOST = '127.0.0.1'
+const REQUEST_UNIT_BYTES = 1024 * 1024
+const INTERNAL_REQUEST_BUDGET = 32
 
-/** What a scoped internal credential may call: one generation path, one model address. */
-export type InternalCredentialScope = { path: string; model: string }
+/** What a scoped internal credential may call: either a model proxy path or one Session MCP gateway lease. */
+export type InternalCredentialScope =
+  | {
+      readonly kind?: 'model'
+      readonly paths: readonly string[]
+      readonly model: string
+      readonly agentSessionId?: string
+    }
+  | {
+      readonly kind: 'mcp-session'
+      readonly leaseId: string
+      readonly path: `/v1/internal/mcp/${string}`
+      readonly agentSessionId: string
+      readonly agentId: string
+    }
 
 function presentedToken(headers: Headers): string | undefined {
   return (
@@ -45,14 +65,23 @@ function presentedToken(headers: Headers): string | undefined {
 
 @Injectable('ApiGatewayService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['RemoteAccessService'])
+@DependsOn(['RemoteAccessService', 'VaultService'])
 export class ApiGatewayService extends BaseService implements Activatable {
   private apiGateway: ApiGateway | null = null
   private readonly lanMutex = new Mutex()
+  private availableInternalRequestUnits = INTERNAL_REQUEST_BUDGET
+  private readonly pendingInternalRequests = new Set<{
+    units: number
+    grant: (release: () => void) => void
+    cancel: (reason: unknown) => void
+  }>()
   /** Never persisted or shown to the user; unrestricted on the internal listener. */
-  private readonly internalApiKey = `cs-internal-${uuidv4()}`
+  private readonly internalApiKey = `${INTERNAL_CREDENTIAL_PREFIX}${uuidv4()}`
+  private readonly agentCredentialSecret = randomBytes(32)
   /** Live scoped credentials; each authorizes only its own scope until disposed. */
   private readonly scopedCredentials = new Map<string, InternalCredentialScope>()
+  /** Single-entry Session MCP gateways served exclusively on the internal loopback listener. */
+  private readonly internalMcpGateway = new InternalMcpGatewayRegistry(this)
   private readonly usageCaptures = new Map<string, InProcessUsageContext>()
   /** Loopback listener for internal consumers, started on first use and independent of `enabled`. */
   private internalGateway: Promise<ApiGateway> | null = null
@@ -81,7 +110,10 @@ export class ApiGatewayService extends BaseService implements Activatable {
     apply: async ({ desired, actual }) => {
       if (!desired) await this.deactivate()
       else if (!actual) await this.activate()
-      else {
+      else if (!this.isRunning()) {
+        await this.deactivate()
+        await this.activate()
+      } else {
         await this.lanMutex.runExclusive(async () => {
           const host = this.listeningHost()
           if (host === '127.0.0.1') application.get('RemoteAccessService').closeIngress()
@@ -96,23 +128,22 @@ export class ApiGatewayService extends BaseService implements Activatable {
   })
 
   protected async onInit(): Promise<void> {
+    this.internalMcpGateway.reopen()
     // The reconciler holds no OS resources (only closures + flags), so it is not disposed on stop:
     // it is a construct-once field that is NOT recreated on restart (`start()` re-runs `onInit`), and
     // disposing it would permanently no-op `request()` after a stop→restart. After stop, the pref
     // subscription and IPC handlers below are cleaned up, so nothing calls `request()` anyway.
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.api_gateway.enabled', (enabled) => {
-        this.desiredEnabled = enabled
+        this.desiredEnabled = enabled && application.getExisting('VaultService')?.canAccessSecrets !== false
         this.reconciler.request()
       })
     )
   }
 
   protected async onReady(): Promise<void> {
-    const config = this.getCurrentConfig()
-    // Never log the raw API key — redact before emitting.
-    logger.info('API gateway config:', { ...config, apiKey: config.apiKey ? REDACTED : null })
-    this.desiredEnabled = config.enabled
+    this.desiredEnabled =
+      application.getExisting('VaultService')?.canAccessSecrets !== false && this.getCurrentConfig().enabled
     this.reconciler.request()
     await this.reconciler.flush()
   }
@@ -155,6 +186,11 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   protected async onStop(): Promise<void> {
+    for (const request of this.pendingInternalRequests) request.cancel(E_CANCELED)
+    this.pendingInternalRequests.clear()
+    await this.internalMcpGateway.closeAll().catch((error) => {
+      logger.warn('Failed to close internal MCP gateways during shutdown', { error })
+    })
     const internalGateway = this.internalGateway
     this.internalGateway = null
     this.internalOrigin = undefined
@@ -181,6 +217,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
       .updateDirectEndpoint(remoteReady ? { port: endpoint.port, ipv6: endpoint.hosts.includes('::') } : undefined)
     try {
       const cache = application.get('CacheService')
+      cache.setShared('feature.api_gateway.endpoint', host && endpoint ? { host, port: endpoint.port } : null)
       cache.setShared('feature.api_gateway.running', running)
       cache.setShared('feature.api_gateway.lan_running', remoteReady)
     } catch (error) {
@@ -190,7 +227,11 @@ export class ApiGatewayService extends BaseService implements Activatable {
 
   private listeningHost(): string {
     const config = this.getCurrentConfig()
-    return config.enabled && config.host === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1'
+    return config.enabled && (config.host === '0.0.0.0' || this.isLanHttpEnabled()) ? '0.0.0.0' : '127.0.0.1'
+  }
+
+  private isLanHttpEnabled(): boolean {
+    return application.get('PreferenceService').get('feature.api_gateway.lan_http_enabled') === true
   }
 
   /**
@@ -227,7 +268,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
   async start(): Promise<void> {
     await this.applyIntent(true)
     if (!this.isActivated || !this.isRunning()) {
-      const error = this.failureError('Failed to start API Gateway')
+      const error = this.failureError('Failed to start Unified Gateway')
       logger.error('Failed to start API Gateway:', error)
       throw error
     }
@@ -237,7 +278,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
   async stop(): Promise<ApiGatewayStopOutcome> {
     await this.applyIntent(false)
     if (this.isActivated) {
-      const error = this.failureError('Failed to stop API Gateway')
+      const error = this.failureError('Failed to stop Unified Gateway')
       logger.error('Failed to stop API Gateway:', error)
       throw error
     }
@@ -252,13 +293,13 @@ export class ApiGatewayService extends BaseService implements Activatable {
     // Re-read the intent before re-activating: another window may have persisted a stop while this
     // restart was queued behind it, and a re-bind must never resurrect a gateway the user disabled.
     if (!this.getCurrentConfig().enabled) {
-      const error = new Error('API Gateway was disabled while restarting')
+      const error = new Error('Unified Gateway was disabled while restarting')
       logger.warn('Aborting API Gateway restart: the gateway was disabled meanwhile')
       throw error
     }
     await this.converge(true)
     if (!this.isActivated || !this.isRunning()) {
-      const error = this.failureError('Failed to restart API Gateway')
+      const error = this.failureError('Failed to restart Unified Gateway')
       logger.error('Failed to restart API Gateway:', error)
       throw error
     }
@@ -284,18 +325,18 @@ export class ApiGatewayService extends BaseService implements Activatable {
         return
       }
       if (!this.getCurrentConfig().enabled || !this.isRunning()) {
-        throw new Error('Start the API Gateway in its settings before enabling LAN access')
+        throw new Error('Start the Unified Gateway in its settings before enabling LAN access')
       }
       await preferences.set('feature.api_gateway.host', '0.0.0.0')
       if (!this.getCurrentConfig().enabled || !this.isRunning()) {
         await preferences.set('feature.api_gateway.host', '127.0.0.1')
         await this.closeRemoteAccess()
-        throw new Error('API Gateway was stopped')
+        throw new Error('Unified Gateway was stopped')
       }
     })
     this.reconciler.request()
     await this.reconciler.flush()
-    const target = enabled ? '0.0.0.0' : '127.0.0.1'
+    const target = this.listeningHost()
     if (
       (enabled && !this.getCurrentConfig().enabled) ||
       (this.isActivated ? this.apiGateway?.getHost() !== target : enabled)
@@ -311,6 +352,44 @@ export class ApiGatewayService extends BaseService implements Activatable {
       }
       throw error
     }
+    this.publishRunningState(this.isRunning())
+  }
+
+  async setLanHttpEnabled(enabled: boolean): Promise<void> {
+    const preferences = application.get('PreferenceService')
+    await this.lanMutex.runExclusive(async () => {
+      if (enabled) {
+        if (!this.getCurrentConfig().enabled || !this.isRunning()) {
+          throw new Error('Unified Gateway is not running')
+        }
+        await this.ensureValidApiKey()
+        if (!this.getCurrentConfig().enabled) throw new Error('Unified Gateway was stopped')
+      }
+      await preferences.set('feature.api_gateway.lan_http_enabled', enabled)
+    })
+    this.reconciler.request()
+    await this.reconciler.flush()
+    if (this.isLanHttpEnabled() !== enabled) return
+    if (this.getCurrentConfig().enabled && (!this.isRunning() || this.apiGateway?.getHost() !== this.listeningHost())) {
+      const error = this.failureError('Failed to change network access')
+      if (enabled) {
+        await this.lanMutex.runExclusive(async () => {
+          await preferences.set('feature.api_gateway.lan_http_enabled', false)
+        })
+        this.reconciler.request()
+        await this.reconciler.flush()
+      }
+      throw error
+    }
+  }
+
+  async getLanHttpAddresses(): Promise<string[]> {
+    const metadata = await getInterfaceMetadata()
+    if (!this.isLanHttpEnabled() || !this.apiGateway?.isRunning() || this.apiGateway.getHost() !== '0.0.0.0') return []
+    const port = this.apiGateway.getPort()
+    return getRemoteAddressOptions(networkInterfaces(), metadata, this.apiGateway.getHosts().includes('::')).map(
+      ({ address }) => gatewayClientOrigin(address, port)
+    )
   }
 
   private async closeRemoteAccess(): Promise<void> {
@@ -319,16 +398,32 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   async createRemoteInvitation(): Promise<OutputFor<'api_gateway.remote.create_invitation'>> {
-    const endpoint = await this.getRemoteEndpoint()
-    if (endpoint.endpoints.length === 0) throw new Error('No connection address is available')
-    const invitation = await application.get('RemoteAccessService').createInvitation()
-    return { ...endpoint, ...invitation }
+    const remote = application.get('RemoteAccessService')
+    const relay = remote.getRelayEndpoint()
+    const directReady =
+      this.isRunning() &&
+      this.getCurrentConfig().enabled &&
+      this.getCurrentConfig().host === '0.0.0.0' &&
+      this.apiGateway?.getHost() === '0.0.0.0'
+    const endpoint = directReady
+      ? await this.getRemoteEndpoint()
+      : {
+          advertisedEndpoint: null,
+          endpoints: [],
+          addresses: [],
+          addressOptions: [],
+          port: this.getCurrentConfig().port,
+          hostname: hostname()
+        }
+    if (endpoint.endpoints.length === 0 && !relay) throw new Error('Device connections are disabled')
+    const invitation = await remote.createInvitation()
+    return { ...endpoint, ...invitation, relay }
   }
 
   async getRemoteEndpoint() {
     const metadata = await getInterfaceMetadata()
     const configured = application.get('PreferenceService').get('feature.remote_access.advertised_endpoint')
-    if (!this.isRunning()) throw new Error('API Gateway is not running')
+    if (!this.isRunning()) throw new Error('Unified Gateway is not running')
     if (
       !this.getCurrentConfig().enabled ||
       this.getCurrentConfig().host !== '0.0.0.0' ||
@@ -362,21 +457,43 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   /**
-   * Base URL and unrestricted credential for Cherry-launched consumers. Served by a dedicated loopback
+   * Base URL and credential for Cherry-launched consumers. Served by a dedicated loopback
    * listener so internal traffic never depends on, or turns on, the user-facing gateway.
    */
-  async ensureInternalGateway(): Promise<{ baseUrl: string; apiKey: string }> {
-    return { baseUrl: await this.ensureInternalListener(), apiKey: this.internalApiKey }
+  async ensureInternalGateway(sessionId?: string): Promise<{ baseUrl: string; apiKey: string }> {
+    return {
+      baseUrl: await this.ensureInternalListener(),
+      apiKey: sessionId === undefined ? this.internalApiKey : this.agentApiKey(sessionId)
+    }
+  }
+
+  private agentApiKey(sessionId: string): string {
+    return `cs-agent-${createHmac('sha256', this.agentCredentialSecret).update(sessionId).digest('base64url')}`
+  }
+
+  /** Issue a single-entry Session MCP Gateway lease on the internal loopback listener (or `undefined` when empty). */
+  async issueSessionMcpGateway(input: IssueSessionMcpGatewayInput): Promise<SessionMcpGatewayLease | undefined> {
+    return this.internalMcpGateway.issueLease(input)
   }
 
   /** A credential for one consumer run that authorizes only `scope`, revoked by `dispose`. */
   async createScopedCredential(
     scope: InternalCredentialScope
-  ): Promise<{ baseUrl: string; apiKey: string; dispose: () => void }> {
+  ): Promise<{ baseUrl: string; apiKey: string; setModel: (model: string) => boolean; dispose: () => void }> {
     const baseUrl = await this.ensureInternalListener()
-    const apiKey = `cs-internal-${uuidv4()}`
+    const apiKey = `${INTERNAL_CREDENTIAL_PREFIX}${uuidv4()}`
     this.scopedCredentials.set(apiKey, scope)
-    return { baseUrl, apiKey, dispose: () => this.scopedCredentials.delete(apiKey) }
+    return {
+      baseUrl,
+      apiKey,
+      setModel: (model) => {
+        const current = this.scopedCredentials.get(apiKey)
+        if (!current || current.kind === 'mcp-session') return false
+        this.scopedCredentials.set(apiKey, { ...current, model })
+        return true
+      },
+      dispose: () => this.scopedCredentials.delete(apiKey)
+    }
   }
 
   private async ensureInternalListener(): Promise<string> {
@@ -396,9 +513,14 @@ export class ApiGatewayService extends BaseService implements Activatable {
   private async startInternalGateway(): Promise<ApiGateway> {
     const { ApiGateway } = await import('./server')
     const endpoint = { host: INTERNAL_GATEWAY_HOST, port: 0 }
+    /**
+     * @quirk internal-gateway-eacces-bind: ephemeral loopback listen can fail EACCES on Windows
+     * @why OS port exclusions can refuse an OS-assigned port while another ephemeral bind succeeds
+     * @revisit Node/OS ephemeral port allocation stops handing out excluded loopback ports
+     */
     const gateway = await retry(
       async () => {
-        const candidate = new ApiGateway(endpoint, 'internal')
+        const candidate = new ApiGateway(endpoint, 'internal', this.internalMcpGateway)
         await candidate.start()
         return candidate
       },
@@ -416,7 +538,63 @@ export class ApiGatewayService extends BaseService implements Activatable {
   /** Whether the request presents an internal credential; external callers never hold one. */
   isInternalRequest(headers: Headers): boolean {
     const token = presentedToken(headers)
-    return !!token && (isValidToken(token, this.internalApiKey) || this.scopedCredentials.has(token))
+    return (
+      !!token &&
+      (isValidToken(token, this.internalApiKey) ||
+        this.scopedCredentials.has(token) ||
+        !!this.getAgentSessionId(headers))
+    )
+  }
+
+  /** Limit overlapping internal HTTP payloads before image preparation and SDK encoding. */
+  async acquireInternalRequestBudget(headers: Headers, signal: AbortSignal): Promise<() => void> {
+    signal.throwIfAborted()
+    const length = Number(headers.get('content-length'))
+    const units =
+      Number.isSafeInteger(length) && length > 0
+        ? Math.min(INTERNAL_REQUEST_BUDGET, Math.ceil(length / REQUEST_UNIT_BYTES))
+        : INTERNAL_REQUEST_BUDGET
+    const release = await new Promise<() => void>((resolve, reject) => {
+      const request = {
+        units,
+        grant: (release: () => void) => {
+          signal.removeEventListener('abort', abort)
+          resolve(release)
+        },
+        cancel: (reason: unknown) => {
+          signal.removeEventListener('abort', abort)
+          reject(reason)
+        }
+      }
+      const abort = () => {
+        this.pendingInternalRequests.delete(request)
+        request.cancel(signal.reason)
+        this.grantInternalRequestBudget()
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      this.pendingInternalRequests.add(request)
+      this.grantInternalRequestBudget()
+    })
+    if (signal.aborted) {
+      release()
+      signal.throwIfAborted()
+    }
+    return release
+  }
+
+  private grantInternalRequestBudget(): void {
+    for (const request of this.pendingInternalRequests) {
+      if (request.units > this.availableInternalRequestUnits) break
+      this.pendingInternalRequests.delete(request)
+      this.availableInternalRequestUnits -= request.units
+      let released = false
+      request.grant(() => {
+        if (released) return
+        released = true
+        this.availableInternalRequestUnits += request.units
+        this.grantInternalRequestBudget()
+      })
+    }
   }
 
   /** The scope of a live scoped credential; undefined for every other request. */
@@ -425,18 +603,19 @@ export class ApiGatewayService extends BaseService implements Activatable {
     return token ? this.scopedCredentials.get(token) : undefined
   }
 
-  getCurrentConfig(): ApiGatewayConfig {
+  getCurrentConfig(): Omit<ApiGatewayConfig, 'apiKey'> {
     const config = application.get('PreferenceService').getMultiple({
       enabled: 'feature.api_gateway.enabled',
       host: 'feature.api_gateway.host',
-      port: 'feature.api_gateway.port',
-      apiKey: 'feature.api_gateway.api_key'
+      port: 'feature.api_gateway.port'
     })
 
     return config
   }
 
   async ensureValidApiKey(): Promise<string> {
+    const vault = application.getExisting('VaultService')
+    vault?.assertWritable()
     const preferenceService = application.get('PreferenceService')
     let apiKey = preferenceService.get('feature.api_gateway.api_key')
     if (typeof apiKey !== 'string' || apiKey.trim() === '') {
@@ -453,12 +632,19 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   createAgentObjectTransports(input: {
+    agentContextId?: string
+    cacheSessionId?: string
     sessionId: string
+    replayRouteId?: string
+    omitGeminiSignaturesFor?: ReadonlySet<number>
     headers?: ProviderHeaders
     reasoningEffort?: ReasoningEffortOption
     serviceTier?: ServiceTierSelection
     fastMode?: boolean
     traceContext?: InProcessUsageContext['traceContext']
+    onRetryEvent?: (event: RetryPartData) => void
+    onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+    routingAttempt?: RoutingAttempt
   }) {
     const headers = new Headers()
     for (const [name, value] of Object.entries(input.headers ?? {})) {
@@ -471,6 +657,13 @@ export class ApiGatewayService extends BaseService implements Activatable {
       requestHeaders: headers,
       agentContext: {
         agentSessionId: sessionId,
+        agentContextId: input.agentContextId,
+        cacheSessionId: input.cacheSessionId,
+        replayRouteId: input.replayRouteId,
+        omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
+        onRetryEvent: input.onRetryEvent,
+        onModelTransportFailure: input.onModelTransportFailure,
+        routingAttempt: input.routingAttempt,
         reasoningEffort: input.reasoningEffort ?? 'default',
         serviceTier: input.serviceTier,
         fastMode: input.fastMode === true,
@@ -510,11 +703,15 @@ export class ApiGatewayService extends BaseService implements Activatable {
     }
   }
 
-  /** Agent session id of an unrestricted internal request; undefined for every other caller. */
+  /** The session named by the request and verified against its issued credential. */
   getAgentSessionId(headers: Headers): string | undefined {
     const token = presentedToken(headers)
-    if (!token || !isValidToken(token, this.internalApiKey)) return undefined
-    return headers.get(AGENT_SESSION_ID_HEADER)?.trim() || undefined
+    const scope = token && this.scopedCredentials.get(token)
+    if (scope) return scope.agentSessionId
+    const sessionId = headers.get(AGENT_SESSION_ID_HEADER)?.trim()
+    return sessionId && token?.startsWith('cs-agent-') && isValidToken(token, this.agentApiKey(sessionId))
+      ? sessionId
+      : undefined
   }
 
   /** Capture the reserved continuation or active turn of the requesting Agent session. */
@@ -526,6 +723,8 @@ export class ApiGatewayService extends BaseService implements Activatable {
       const usage = this.usageCaptures.get(capture)
       return usage?.agentSessionId === sessionId ? usage : undefined
     }
-    return application.get('AgentSessionRuntimeService').getActiveUsageContext(sessionId, responseId)
+    return application
+      .get('AgentSessionRuntimeService')
+      .getActiveUsageContext(sessionId, this.getCredentialScope(headers) ? undefined : responseId)
   }
 }

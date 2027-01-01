@@ -1,19 +1,28 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
+import type {
+  LocalAgentConfigOption,
+  LocalAgentModelCatalog,
+  LocalAgentSelection,
+  LocalAgentSessionInfo
+} from '@shared/ai/localAgent'
 import type { DoctorState } from '@shared/types/doctor'
 import type { DoctorAgentState } from '@shared/types/doctorAgent'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
-import type { McpTool } from '@shared/types/mcp'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 import type { AgentSessionApiRetryState } from '../../ai/agentSessionApiRetry'
 import type { AgentSessionBackgroundTasks, AgentSessionTaskEvents } from '../../ai/agentSessionBackgroundTasks'
 import type { AgentSessionCompactionState } from '../../ai/agentSessionCompaction'
 import type { AgentSessionContextUsage } from '../../ai/agentSessionContextUsage'
-import type { AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
+import type { AgentSessionCostSnapshot } from '../../ai/agentSessionCost'
+import type { AgentSessionReadinessSnapshot } from '../../ai/agentSessionReadiness'
+import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
 import type { UniqueModelId } from '../types/model'
+import type { PaintingMode } from '../types/painting'
 import type { ComposerMessageTokenKind } from '../types/uiParts'
 import type { WebSearchStatus } from '../types/webSearch'
 
@@ -39,11 +48,18 @@ export type CacheMarketplaceSkillCatalog = MarketplaceSkill[] | null
 export type CacheMcpTool = McpTool
 
 export type McpRuntimeStatus = {
-  state: 'disabled' | 'connecting' | 'connected' | 'error'
+  /** A ready hosted server connects on first discovery. */
+  state: 'disabled' | 'ready' | 'connecting' | 'connected' | 'error'
   lastCheckedAt: number
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
   authorizing?: boolean
+  /** Active authorization URL exposed for manual copy/paste fallback while `authorizing`. */
+  authorizationUrl?: string
+  /** Set when automatic browser launch failed during OAuth sign-in. */
+  browserOpenFailed?: boolean
+  /** Set when `error` requires explicit user OAuth sign-in. */
+  authRequired?: boolean
 }
 
 /**
@@ -75,6 +91,8 @@ export interface Tab {
   url: string
   title: string
   icon?: string
+  /** Emoji descriptor shown when an image `icon` fails to load. */
+  iconFallback?: string
   metadata?: Record<string, unknown>
   // LRU 字段
   lastAccessTime?: number // open/switch 时更新
@@ -143,6 +161,7 @@ export interface CacheComposerSerializedToken {
   label: string
   icon?: string
   description?: string
+  sourceMessageId?: string
   promptText?: string
   payload?: unknown
   index: number
@@ -177,6 +196,7 @@ export interface CacheChatComposerDraft extends CacheComposerDraftBase {
 }
 
 export interface CacheAgentComposerDraft extends CacheComposerDraftBase {
+  commandIntent?: AgentCommandIntent
   workspaceKey: string
   agentId: string
   shouldValidateSkills?: boolean
@@ -191,6 +211,20 @@ export interface CacheAskUserQuestionDraft {
 
 export type ExternalOpenTargetPreferences = Record<string, string>
 
+/** Icon and "not done yet" rule of a profile starter; Assistant questions are always `generic`. */
+export type ProfileStarterKind = 'schedule' | 'github' | 'skills' | 'memory' | 'knowledge' | 'generic'
+
+/** A generated Agent suggestion or Assistant opening question; `prompt` goes into the composer. */
+export interface ProfileStarter {
+  kind: ProfileStarterKind
+  title: string
+  hint: string
+  prompt: string
+}
+
+/** Generated starters per Assistant / Agent ID; `hash` identifies compatible generations. */
+export type ProfileStartersCache = Record<string, { hash: string; items: ProfileStarter[] }>
+
 export type CachePaintingGenerationState = {
   status: 'running' | 'failed' | 'canceled'
   taskId: string | null
@@ -198,11 +232,29 @@ export type CachePaintingGenerationState = {
   progress: number | null
 }
 
+/** A painting that was never generated, with its unsent reference images. */
+export interface CachePaintingDraft {
+  id: string
+  mode: PaintingMode
+  prompt: string
+  params?: Record<string, unknown>
+  requestTimeoutMs?: number
+  maskDataUrl?: string
+  /** Set together: the pair the composer showed. Without one the draft follows the current defaults. */
+  providerId?: string
+  model?: string
+  attachments: CacheComposerAttachment[]
+  /** Its generation got a record, so it is no longer unsent and is not restored. */
+  sent?: true
+}
+
+export type CacheAgentSessionCost = AgentSessionCostSnapshot | null
 export type CacheAgentSessionContextUsage = AgentSessionContextUsage | null
 export type CacheAgentSessionCompactionState = AgentSessionCompactionState | null
 export type CacheAgentSessionApiRetryState = AgentSessionApiRetryState | null
 export type CacheAgentSessionSlashCommands = AgentSessionSlashCommand[] | null
 export type CacheAgentSessionBackgroundTasks = AgentSessionBackgroundTasks
+export type CacheAgentSessionReadiness = AgentSessionReadinessSnapshot
 export type CacheAgentSessionTaskEvents = AgentSessionTaskEvents
 export type CacheAgentSessionTurnOrigin = AutonomousTurnOrigin | null
 
@@ -244,5 +296,70 @@ export type CacheMiniAppAttention = {
 
 /** System Doctor run state; see `@shared/types/doctor`. */
 export type CacheDoctorState = DoctorState
+
+export interface LocalAgentModelCacheEntry {
+  catalog: LocalAgentModelCatalog
+  updatedAt: number
+}
+
+/** Persisted ACP capability snapshot keyed by non-secret launch fingerprint digest. */
+export interface CachedAcpCapabilities {
+  schemaVersion: 1
+  updatedAt: number
+  presetId?: string
+  agentVersion?: string
+  models: LocalAgentModelCatalog['models']
+  activeModel?: LocalAgentModelCatalog['activeModel']
+  modelSelection?: LocalAgentSessionInfo['modelSelection']
+  perModelThoughtLevels?: Record<string, NonNullable<LocalAgentSessionInfo['thoughtLevel']>>
+  mode?: LocalAgentSelection
+  hostPermission?: LocalAgentSelection
+  launchPermission?: LocalAgentSelection
+  thoughtLevel?: LocalAgentSessionInfo['thoughtLevel']
+  configOptions?: LocalAgentConfigOption[]
+  images: boolean
+  audio?: boolean
+  resume: boolean
+  subscriptionUsage?: true
+}
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */
 export type CacheDoctorAgentState = DoctorAgentState
+
+/** Restorable layout and active keys per Agent session workbench. */
+export interface AgentWorkbenchSessionTabGroups {
+  rightKeys?: string[]
+  bottomKeys?: string[]
+  rightActiveKey?: string | null
+  bottomActiveKey?: string | null
+  rightOpen?: boolean
+  bottomOpen?: boolean
+}
+
+/** Session-scoped workbench maximized state cached in renderer memory (discarded on restart). */
+export interface AgentWorkbenchSessionMaximizedState {
+  maximizedGroup: 'right' | 'bottom' | null
+  conversationSelected: boolean
+}
+
+export interface DiffScopePreference {
+  sourceId: string
+  scopeKind: 'turn' | 'tool-call' | 'workspace' | 'comparison' | 'snapshot' | 'external'
+}
+
+export interface DiffReviewedFileEntry {
+  contentDigest: string
+  reviewedAt: number
+}
+
+export interface DiffSessionReviewRecord {
+  updatedAt: number
+  selectedScope?: {
+    sourceId: string
+    scopeId: string
+    scopeKind: DiffScopePreference['scopeKind']
+  }
+  searchQuery?: string
+  reviewedByScope?: Record<string, Record<string, DiffReviewedFileEntry>>
+}
+
+export type DiffSessionReviewStateMap = Record<string, DiffSessionReviewRecord>

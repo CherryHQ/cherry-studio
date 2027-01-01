@@ -1,10 +1,11 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import type * as DoctorWrites from '@main/ai/agents/doctor/doctorWrites'
-import type { StreamListener } from '@main/ai/streamManager'
+import type * as StreamManager from '@main/ai/streamManager'
 import { BaseService } from '@main/core/lifecycle'
 import type { DoctorReport } from '@shared/types/doctor'
 import { doctorAgentKey, doctorAgentStateCacheKey, doctorStateCacheKey } from '@shared/utils/doctor'
@@ -34,7 +35,10 @@ vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: { cr
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.getModel } }))
 vi.mock('@data/services/ProviderService', () => ({ providerService: { getByProviderId: mocks.getProvider } }))
 vi.mock('@main/ai/agents/ensureBuiltinAgent', () => ({ loadBuiltinAgentEnsureInput: () => ({}) }))
-vi.mock('@main/ai/streamManager', () => ({ startAgentSessionRun: mocks.startRun }))
+vi.mock('@main/ai/streamManager', async (importOriginal) => ({
+  ...(await importOriginal<typeof StreamManager>()),
+  startAgentSessionRun: mocks.startRun
+}))
 vi.mock('@main/i18n', () => ({ getAppLanguage: () => 'en-US' }))
 vi.mock('@main/ai/messages/readConversation', () => ({ readConversation: mocks.readConversation }))
 vi.mock('@data/services/TemporaryChatService', () => ({ temporaryChatService: { hasTopic: () => false } }))
@@ -72,9 +76,8 @@ const report: DoctorReport = {
 }
 
 const agentState = () => application.get('CacheService').getShared(doctorAgentStateCacheKey('global'))
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-let listener: StreamListener | undefined
+let listener: StreamManager.StreamListener | undefined
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -93,11 +96,13 @@ beforeEach(() => {
   })
   mocks.getProvider.mockReturnValue({ id: 'openai', isEnabled: true })
   mocks.createSession.mockReturnValue({ id: 'session-1' })
-  mocks.startRun.mockImplementation(async (input: { listeners: StreamListener[] }) => {
+  mocks.startRun.mockImplementation(async (input: { listeners: StreamManager.StreamListener[] }) => {
     listener = input.listeners[0]
     return { mode: 'started' }
   })
 })
+
+afterEach(() => vi.useRealTimers())
 
 async function startedService() {
   const service = new DoctorAgentService()
@@ -107,6 +112,14 @@ async function startedService() {
 }
 
 describe('DoctorAgentService.start', () => {
+  it('avoids a hidden model run when Cherry Doctor is disabled', async () => {
+    const service = new DoctorAgentService()
+    mockBuiltinPlugins(['builtin.app'])
+    expect(await service.start({ scope: 'global', reportRunId: 'report-1' })).toEqual({ status: 'disabled' })
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.startRun).not.toHaveBeenCalled()
+  })
+
   it('refuses a report the user is no longer looking at', async () => {
     const service = new DoctorAgentService()
     expect(await service.start({ scope: 'global', reportRunId: 'older-run' })).toEqual({ status: 'stale' })
@@ -115,6 +128,7 @@ describe('DoctorAgentService.start', () => {
   })
 
   it('runs one hidden headless session per scope and streams the reply into the shared state', async () => {
+    vi.useFakeTimers()
     const { service, runId } = await startedService()
     expect(mocks.createSession).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'doctor-agent' }), 'background')
     expect(mocks.startRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-1', headless: true }))
@@ -123,7 +137,7 @@ describe('DoctorAgentService.start', () => {
     listener!.onChunk({ type: 'tool-input-start', toolCallId: 't1', toolName: 'mcp__doctor__data_api' })
     listener!.onChunk({ type: 'text-delta', id: 'm1', delta: 'Proxy is ' })
     listener!.onChunk({ type: 'text-delta', id: 'm1', delta: 'misconfigured.' })
-    await wait(250)
+    await vi.advanceTimersByTimeAsync(250)
     expect(agentState()).toMatchObject({
       status: 'running',
       text: 'Proxy is misconfigured.',
@@ -136,13 +150,13 @@ describe('DoctorAgentService.start', () => {
   })
 
   it('replaces withdrawn native output before publishing and settling the diagnostic reply', async () => {
+    vi.useFakeTimers()
     await startedService()
-    listener!.onMessage?.(
+    listener!.content?.snapshot(
       { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: 'Withdrawn' }] },
-      undefined,
       'messages'
     )
-    listener!.onMessage?.(
+    listener!.content?.snapshot(
       {
         id: 'answer',
         role: 'assistant',
@@ -158,10 +172,9 @@ describe('DoctorAgentService.start', () => {
           }
         ]
       },
-      undefined,
       'messages'
     )
-    await wait(250)
+    await vi.advanceTimersByTimeAsync(250)
     expect(agentState()).toMatchObject({
       status: 'running',
       text: 'Corrected answer',
@@ -214,7 +227,93 @@ describe('DoctorAgentService.start', () => {
     const service = new DoctorAgentService()
     const result = await service.start({ scope: 'global', reportRunId: 'report-1' })
     expect(result).toEqual({ status: 'failed', message: 'not started: busy' })
-    expect(agentState()).toMatchObject({ status: 'failed', error: 'not started: busy' })
+    expect(agentState()).toMatchObject({
+      status: 'failed',
+      error: 'not started: busy',
+      errorSource: 'service',
+      ownedFailure: { kind: 'not_started', reason: 'busy' }
+    })
+  })
+
+  it('marks an invalid session as a service-owned not-started failure', async () => {
+    mocks.startRun.mockResolvedValue({ mode: 'not-started', reason: 'session-invalid' })
+    const service = new DoctorAgentService()
+    const result = await service.start({ scope: 'global', reportRunId: 'report-1' })
+    expect(result).toEqual({ status: 'failed', message: 'not started: session-invalid' })
+    expect(agentState()).toMatchObject({
+      status: 'failed',
+      error: 'not started: session-invalid',
+      errorSource: 'service',
+      ownedFailure: { kind: 'not_started', reason: 'session-invalid' }
+    })
+  })
+
+  it('keeps a thrown start error external even when its text matches a service sentence', async () => {
+    mocks.startRun.mockRejectedValue(new Error('not started: busy'))
+    const service = new DoctorAgentService()
+    await expect(service.start({ scope: 'global', reportRunId: 'report-1' })).rejects.toThrow('not started: busy')
+    const state = agentState()
+    expect(state).toMatchObject({ status: 'failed', error: 'not started: busy', errorSource: 'external' })
+    if (state?.status === 'failed') expect(state.ownedFailure).toBeUndefined()
+  })
+
+  it('marks a missing execution message as the service fallback and preserves a real one', async () => {
+    const { service, runId } = await startedService()
+    await listener!.onError({ status: 'error', error: { name: 'Error', message: null, stack: null } })
+    expect(agentState()).toMatchObject({
+      status: 'failed',
+      runId,
+      error: 'Execution failed',
+      errorSource: 'service',
+      ownedFailure: { kind: 'execution_failed' }
+    })
+
+    const again = await service.start({ scope: 'global', reportRunId: 'report-1' })
+    expect(again.status).toBe('started')
+    const againRunId = (again as { runId: string }).runId
+    await listener!.onError({ status: 'error', error: { name: 'Error', message: 'Execution failed', stack: null } })
+    const state = agentState()
+    expect(state).toMatchObject({
+      status: 'failed',
+      runId: againRunId,
+      error: 'Execution failed',
+      errorSource: 'external'
+    })
+    if (state?.status === 'failed') expect(state.ownedFailure).toBeUndefined()
+
+    const empty = await service.start({ scope: 'global', reportRunId: 'report-1' })
+    expect(empty.status).toBe('started')
+    await listener!.onError({ status: 'error', error: { name: 'Error', message: '', stack: null } })
+    expect(agentState()).toMatchObject({
+      status: 'failed',
+      runId: (empty as { runId: string }).runId,
+      error: '',
+      errorSource: 'external'
+    })
+  })
+
+  it('keeps an external run error when a later proposal failure is recorded', async () => {
+    const { service, runId } = await startedService()
+    const outcome = await service.requestWrite(
+      'session-1',
+      { kind: 'preference_set', key: 'app.proxy.mode', value: 'none' },
+      'Disable the proxy'
+    )
+    const proposalId = (outcome as { proposal: { id: string } }).proposal.id
+    await listener!.onError({ status: 'error', error: { name: 'Error', message: 'database locked', stack: null } })
+    mocks.applyWrite.mockRejectedValue(new Error('unknown error'))
+    expect(await service.apply({ key: 'global', runId, proposalId })).toEqual({
+      status: 'failed',
+      message: 'unknown error'
+    })
+    const state = agentState()
+    expect(state).toMatchObject({
+      status: 'failed',
+      error: 'database locked',
+      errorSource: 'external',
+      proposals: [{ id: proposalId, status: 'failed', error: 'unknown error', errorSource: 'external' }]
+    })
+    if (state?.status === 'failed') expect(state.ownedFailure).toBeUndefined()
   })
 
   it('cancel preserves final streamed output before the terminal callback settles the state', async () => {
@@ -304,7 +403,17 @@ describe('DoctorAgentService writes', () => {
 
     expect(await service.apply({ key: 'global', runId, proposalId })).toEqual({ status: 'stale' })
     expect(mocks.applyWrite).not.toHaveBeenCalled()
-    expect(agentState()).toMatchObject({ proposals: [{ id: proposalId, status: 'rejected' }] })
+    expect(agentState()).toMatchObject({
+      proposals: [
+        {
+          id: proposalId,
+          status: 'rejected',
+          error: 'report superseded',
+          errorSource: 'service',
+          ownedError: 'report_superseded'
+        }
+      ]
+    })
   })
 
   it('rejects undo once the report behind the change is superseded', async () => {
@@ -328,14 +437,13 @@ describe('DoctorAgentService writes', () => {
 
   it('applies a proposal once even when two clicks race', async () => {
     const { service, runId } = await startedService()
-    let release!: () => void
-    mocks.applyWrite.mockImplementation(
-      () =>
-        new Promise(
-          (resolve) =>
-            (release = () => resolve({ before: { apiHost: 'old' }, after: { apiHost: 'new' }, undoable: true }))
-        )
-    )
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    mocks.applyWrite.mockImplementation(async () => {
+      entered.resolve()
+      await release.promise
+      return { before: { apiHost: 'old' }, after: { apiHost: 'new' }, undoable: true }
+    })
     const outcome = await service.requestWrite(
       'session-1',
       { kind: 'data_api_patch', path: '/providers/openai', body: { apiHost: 'new' } },
@@ -345,8 +453,8 @@ describe('DoctorAgentService writes', () => {
 
     const first = service.apply({ key: 'global', runId, proposalId })
     const second = service.apply({ key: 'global', runId, proposalId })
-    await wait(10)
-    release()
+    await entered.promise
+    release.resolve()
     expect((await first).status).toBe('applied')
     expect((await second).status).toBe('stale')
     expect(mocks.applyWrite).toHaveBeenCalledTimes(1)
@@ -460,6 +568,35 @@ describe('DoctorAgentService incidents', () => {
     expect(agentState()).toBeUndefined()
   })
 
+  it('analyzes an operation incident without reading a conversation', async () => {
+    const service = new DoctorAgentService()
+    const incident = {
+      kind: 'operation' as const,
+      context: {
+        id: 'op-1',
+        occurredAt: '2026-10-14T00:00:00.000Z',
+        source: 'painting',
+        operation: 'painting.generate',
+        message: 'upstream rejected the image request',
+        providerId: 'openai',
+        modelId: 'gpt-image-1',
+        imageOnly: true,
+        statusCode: 429,
+        responseBody: '{"error":"quota","note":"Bearer sk-proj-abcdefghijklmnopqrstuvwxyz123456"}'
+      }
+    }
+    expect((await service.start({ scope: 'global', reportRunId: 'report-1', incident })).status).toBe('started')
+    const prompt = (mocks.startRun.mock.calls[0][0] as { userParts: { text: string }[] }).userParts[0].text
+    expect(mocks.readConversation).not.toHaveBeenCalled()
+    expect(prompt).toContain('THAT operation')
+    expect(prompt).toContain('painting.generate')
+    expect(prompt).toContain('upstream rejected the image request')
+    expect(prompt).toContain('"statusCode":429')
+    expect(prompt).toContain('quota')
+    expect(prompt).not.toContain('sk-proj-abcdefghijklmnopqrstuvwxyz123456')
+    expect(prompt).not.toContain('failed message')
+  })
+
   it('hands the model the failed message error, redacted, without the conversation it carried', async () => {
     const service = new DoctorAgentService()
     await service.start({ scope: 'global', reportRunId: 'report-1', incident: incidentA })
@@ -493,11 +630,13 @@ describe('DoctorAgentService incidents', () => {
       request: { scope: 'global', runId: 'report-1', checkId: 'mcp-servers-connected', fixId: 'restart', target: 's1' }
     } as const
     const order: string[] = []
-    let release!: () => void
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
     mocks.applyWrite
       .mockImplementationOnce(async () => {
         order.push('a:start')
-        await new Promise<void>((resolve) => (release = resolve))
+        entered.resolve()
+        await release.promise
         order.push('a:end')
         return { before: null, after: null, undoable: false }
       })
@@ -507,8 +646,8 @@ describe('DoctorAgentService incidents', () => {
       })
     const first = service.requestWrite('session-a', fix, 'a')
     const second = service.requestWrite('session-b', fix, 'b')
-    await wait(10)
-    release()
+    await entered.promise
+    release.resolve()
     await Promise.all([first, second])
     expect(order).toEqual(['a:start', 'a:end', 'b:start'])
   })

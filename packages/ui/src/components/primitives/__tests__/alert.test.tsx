@@ -18,18 +18,16 @@ describe('Alert', () => {
     expect(screen.getByText('Something went wrong')).toBeInTheDocument()
   })
 
-  it('renders the status role for non-error alerts', () => {
-    render(<Alert type="warning" message="Heads up" />)
-
-    expect(screen.getByRole('status')).toBeInTheDocument()
-  })
-
   it.each(['info', 'success', 'warning', 'error'] as const)(
-    'announces %s with the appropriate live-region role',
+    'announces %s with the appropriate live-region role and shared Icon stroke/tone contract',
     (type) => {
-      render(<Alert type={type} message="Message" showIcon />)
+      const { container } = render(<Alert type={type} message="Message" showIcon />)
 
       expect(screen.getByRole(type === 'error' ? 'alert' : 'status')).toHaveTextContent('Message')
+      const svg = container.querySelector('[data-slot="alert-icon"] svg')
+      expect(svg).toHaveAttribute('stroke-width', '1.5')
+      expect(svg).toHaveAttribute('aria-hidden', 'true')
+      expect(svg).toHaveClass('lucide-custom', `text-${type}`, 'size-4')
     }
   )
 })

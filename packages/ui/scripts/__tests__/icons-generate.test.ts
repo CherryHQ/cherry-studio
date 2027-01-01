@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { extractColorPrimary, resolveActiveLogoDirs, resolveIconTypes } from '../icons-generate'
+import { extractColorPrimary, generateLogoDirDual, resolveActiveLogoDirs, resolveIconTypes } from '../icons-generate'
 import { detectHasBackground, resolveIconComponentModule } from '../icons-generate-avatars'
 
 describe('resolveIconTypes', () => {
@@ -17,6 +17,30 @@ describe('resolveActiveLogoDirs', () => {
   it('preserves the hand-written OpenCode provider alongside generated providers', () => {
     expect(resolveActiveLogoDirs('providers', ['openai'])).toEqual(new Set(['openai', 'opencode']))
   })
+})
+
+it('restores a missing shared PNG module even when both SVGs are cached', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cherry-ui-icons-'))
+  try {
+    const pair = { light: join(root, 'light.svg'), dark: join(root, 'dark.svg') }
+    for (const file of Object.values(pair)) {
+      writeFileSync(
+        file,
+        '<svg viewBox="0 0 1 1"><image width="1" height="1" href="data:image/png;base64,AA=="/></svg>'
+      )
+    }
+    const generate = (hash?: string) => generateLogoDirDual(pair, root, 'logo', 'Logo', hash)
+    const hash = await generate()
+    const png = join(root, 'logo', 'inline-png.ts')
+    const original = readFileSync(png, 'utf-8')
+    expect(await generate(hash)).toBeUndefined()
+
+    rmSync(png)
+    await generate(hash)
+    expect(readFileSync(png, 'utf-8')).toBe(original)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 describe('resolveIconComponentModule', () => {

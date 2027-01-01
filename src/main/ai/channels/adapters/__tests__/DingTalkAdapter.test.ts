@@ -28,6 +28,7 @@ vi.mock('dingtalk-stream', async () => {
 vi.mock('@main/utils/remoteFetch', () => ({ fetchRemoteBytes: vi.fn() }))
 
 import { DingTalkAdapter } from '../dingtalk/DingTalkAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 const instances: DingTalkAdapter[] = []
 const requests: { url: string; body: any; init: RequestInit }[] = []
@@ -59,8 +60,8 @@ function frame(id: string, extra = {}) {
     })
   }
 }
-async function adapter(config = {}) {
-  const instance = new DingTalkAdapter({
+function createAdapter(config = {}) {
+  return new DingTalkAdapter({
     channelId: 'channel',
     channelType: 'dingtalk',
     agentId: 'agent',
@@ -73,6 +74,10 @@ async function adapter(config = {}) {
       ...config
     }
   })
+}
+
+async function adapter(config = {}) {
+  const instance = createAdapter(config)
   instances.push(instance)
   await instance.connect()
   return { instance, client: sdk.clients.at(-1) }
@@ -107,6 +112,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const instance of instances.splice(0)) await instance.disconnect()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('DingTalk channel contract', () => {
@@ -194,6 +200,43 @@ describe('DingTalk channel contract', () => {
     expect(client.ack.mock.calls.map(([id]: [string]) => id)).toEqual(['ack-1', 'redelivery', 'ack-2'])
   })
 
+  // The command notice in ChannelPermissionMode.tsx tells the owner exactly this.
+  it.each([
+    ['nobody is limited', {}, ['alice in dm:alice', 'alice in group:team', 'bob in group:team', 'bob in group:other']],
+    ['users are limited', { allowed_user_ids: ['alice'] }, ['alice in dm:alice', 'alice in group:team']],
+    ['chats are limited', { allowed_chat_ids: ['group:team'] }, ['alice in group:team', 'bob in group:team']],
+    [
+      'users and chats are limited',
+      { allowed_chat_ids: ['group:team'], allowed_user_ids: ['alice'] },
+      ['alice in group:team']
+    ]
+  ])('admits only the people the allowlists name when %s', async (_case, config, expected) => {
+    const { instance, client } = await adapter(config)
+    const admitted: string[] = []
+    instance.on('message', ({ userId, chatId }) => admitted.push(`${userId} in ${chatId}`))
+    const group = { conversationType: '2', conversationId: 'team', isInAtList: true }
+    client.callback(frame('1'))
+    client.callback(frame('2', group))
+    client.callback(frame('3', { ...group, senderStaffId: 'bob' }))
+    client.callback(frame('4', { ...group, conversationId: 'other', senderStaffId: 'bob' }))
+    await tick()
+    expect(admitted.sort()).toEqual([...expected].sort())
+  })
+
+  it('applies the user list to direct messages and commands, by exact ID and for every listed user', async () => {
+    const { instance, client } = await adapter({ allowed_user_ids: ['alice', 'carol'] })
+    const admitted: string[] = []
+    instance.on('message', ({ userId }) => admitted.push(userId))
+    instance.on('command', ({ userId, command }) => admitted.push(`${userId} /${command}`))
+    client.callback(frame('1', { senderStaffId: 'bob' }))
+    client.callback(frame('2', { senderStaffId: 'bob', text: { content: '/compact' } }))
+    client.callback(frame('3', { senderStaffId: 'alice2' }))
+    client.callback(frame('4', { senderStaffId: 'carol' }))
+    client.callback(frame('5', { senderStaffId: 'carol', text: { content: '/compact' } }))
+    await tick()
+    expect(admitted.sort()).toEqual(['carol', 'carol /compact'])
+  })
+
   it('rejects unauthorized identities, wrong bots and unmentioned groups before downloads or Agent execution', async () => {
     const { instance, client } = await adapter({ allowed_chat_ids: ['group:team'], allowed_user_ids: ['alice'] })
     const messages: unknown[] = []
@@ -245,6 +288,52 @@ describe('DingTalk channel contract', () => {
     })
   })
 
+  it('numbers long replies without cutting a price or losing the paragraph separator', async () => {
+    const { instance, client } = await adapter()
+    client.callback(frame('long-reply'))
+    await tick()
+    const firstParagraph = `${'x'.repeat(1786)}\n\n`
+    const secondParagraph = 'The price: 100 CNY per person.  '
+
+    await instance.onStreamComplete('dm:alice', firstParagraph + secondParagraph, reply('long-reply'))
+
+    const chunks = requests.filter(({ url }) => url.includes('sendBySession')).map(({ body }) => body.text.content)
+    expect(chunks).toEqual([`[1/2] ${firstParagraph}`, `[2/2] ${secondParagraph}`])
+    expect(chunks.every((chunk) => Buffer.byteLength(chunk) <= 1800)).toBe(true)
+  })
+
+  it('sends a reply at the byte limit without adding a segment label', async () => {
+    const { instance } = await adapter()
+    const text = '你'.repeat(600)
+
+    await instance.sendMessage('dm:alice', text)
+
+    const chunks = requests.filter(({ body }) => body.msgKey === 'sampleText')
+    expect(chunks.map(({ body }) => JSON.parse(body.msgParam).content)).toEqual([text])
+  })
+
+  it('keeps UTF-8 characters intact when a long reply has no break opportunity', async () => {
+    const { instance } = await adapter()
+    const text = '你好😀'.repeat(1800)
+
+    await instance.sendMessage('dm:alice', text)
+
+    const chunks: string[] = requests
+      .filter(({ body }) => body.msgKey === 'sampleText')
+      .map(({ body }) => JSON.parse(body.msgParam).content)
+    expect(chunks.length).toBeGreaterThanOrEqual(10)
+    expect(chunks.every((chunk) => Buffer.byteLength(chunk) <= 1800 && !chunk.includes('�'))).toBe(true)
+    expect(
+      chunks
+        .map((chunk, index) => {
+          const label = `[${index + 1}/${chunks.length}] `
+          expect(chunk.startsWith(label)).toBe(true)
+          return chunk.slice(label.length)
+        })
+        .join('')
+    ).toBe(text)
+  })
+
   it('refuses signed reply URLs outside the trusted endpoint without leaking credentials', async () => {
     const { instance, client } = await adapter()
     client.callback(frame('1', { sessionWebhook: 'https://attacker.example/robot/sendBySession?session=secret' }))
@@ -273,6 +362,25 @@ describe('DingTalk channel contract', () => {
     expect(vi.mocked(fetchRemoteBytes).mock.calls[0][1]?.headers).toBeUndefined()
   })
 
+  it('keeps inbound order without spending download slots on waiting messages', async () => {
+    const { instance, client } = await adapter()
+    const order: string[] = []
+    instance.on('message', ({ messageId }) => order.push(messageId!))
+    instance.on('command', ({ command }) => order.push(command))
+    const download = Promise.withResolvers<Awaited<ReturnType<typeof fetchRemoteBytes>>>()
+    vi.mocked(fetchRemoteBytes).mockReturnValueOnce(download.promise)
+
+    client.callback(frame('file', { msgtype: 'file', content: { downloadCode: 'code', fileName: 'report.txt' } }))
+    client.callback(frame('reset', { text: { content: '/new' } }))
+    client.callback(frame('question'))
+    client.callback(frame('detail'))
+    client.callback(frame('other', { senderStaffId: 'bob' }))
+    await tick()
+    download.resolve({ body: Buffer.from('report'), headers: {} })
+    await tick()
+    expect(order).toEqual(['other', 'file', 'new', 'question', 'detail'])
+  })
+
   it('preserves inbound file bytes and names and routes commands without invoking the Agent', async () => {
     const { instance, client } = await adapter()
     const messages: any[] = []
@@ -285,6 +393,51 @@ describe('DingTalk channel contract', () => {
     await tick()
     expect(messages[0].files[0]).toMatchObject({ filename: 'report.txt', size: 8, data: file.data })
     expect(commands).toMatchObject([{ command: 'whoami', chatId: 'dm:alice', userId: 'alice' }])
+  })
+
+  it('restarts only after the SDK recovery window expires and the client retires', async () => {
+    vi.useFakeTimers()
+    const first = createAdapter()
+    const runtime = await connectWithRuntime(first, createAdapter)
+    const client = sdk.clients[0]
+    client.emit('connectionState', false)
+    client.emit('connectionFailed')
+    await vi.advanceTimersByTimeAsync(60_000)
+    client.emit('connectionState', true)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(first.connected).toBe(true)
+    expect(sdk.clients).toHaveLength(1)
+
+    client.emit('connectionState', false)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(first.isStreamListenerAlive()).toBe(false)
+    expect(client.disconnect).toHaveBeenCalledOnce()
+    expect(sdk.clients).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sdk.clients).toHaveLength(2)
+    expect(runtime.adapter?.connected).toBe(true)
+    expect(runtime.adapter).not.toBe(first)
+  })
+
+  it('retains an online signal across connectionFailed and the failed client retiring', async () => {
+    vi.useFakeTimers()
+    const runtime = await connectWithRuntime(createAdapter(), createAdapter)
+    sdk.connect = false
+    sdk.clients[0].emit('connectionState', false)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await vi.advanceTimersToNextTimerAsync()
+    const connecting = sdk.clients[1]
+    runtime.retryNow()
+    connecting.emit('connectionFailed')
+    expect(sdk.clients).toHaveLength(2)
+
+    sdk.connect = true
+    await vi.advanceTimersByTimeAsync(30_001)
+    expect(connecting.disconnect).toHaveBeenCalledOnce()
+    expect(sdk.clients).toHaveLength(3)
+    expect(runtime.adapter?.connected).toBe(true)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(sdk.clients).toHaveLength(3)
   })
 
   it('retains delivery while Stream reconnects, and aborts all delivery after disable', async () => {
@@ -357,14 +510,8 @@ describe('DingTalk channel contract', () => {
     ])
   })
 
-  it('suppresses all terminal delivery when requested and avoids resending uncertain cards', async () => {
+  it('avoids resending uncertain cards', async () => {
     const { instance, client } = await adapter({ card_template_id: 'template' })
-    client.callback(frame('1'))
-    await tick()
-    await instance.sendTypingIndicator('dm:alice', reply('1'))
-    const count = requests.length
-    expect(await instance.onStreamError('dm:alice', 'error', reply('1'), { suppressDelivery: true })).toBe(true)
-    expect(requests.length).toBe(count)
     client.callback(frame('2'))
     await tick()
     vi.mocked(net.fetch).mockImplementation(async (url) =>

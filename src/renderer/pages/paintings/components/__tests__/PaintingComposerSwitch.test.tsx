@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import type { FileEntry } from '@shared/data/types/file'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
@@ -9,11 +10,15 @@ import type { PaintingData } from '../../model/types/paintingData'
 
 // Unlike PaintingComposer.test.tsx, this suite keeps the REAL ComposerToolRuntime so
 // the provider actually owns `files` — the point of the test. The surface is the only
-// stand-in: it exposes the provider-owned files count and skips the toolbar
+// stand-in: it exposes the file count and send availability, skipping the toolbar
 // (renderLeftControls), keeping the model selector / params button and their data
 // deps out of scope.
 vi.mock('@renderer/components/composer/ComposerSurface', () => ({
-  default: (props: ComposerSurfaceProps) => <div data-testid="files-count">{props.filesCount}</div>
+  default: (props: ComposerSurfaceProps) => (
+    <button type="button" data-testid="files-count" disabled={props.sendDisabled}>
+      {props.filesCount}
+    </button>
+  )
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
@@ -71,14 +76,13 @@ const handlers = {
 
 describe('PaintingComposer painting switch', () => {
   beforeEach(() => {
-    window.api = {
-      ...window.api,
-      file: {
-        ...window.api.file,
-        getPhysicalPath: vi.fn(async ({ id }: { id: string }) => `/p/${id}.png` as AbsoluteFilePath),
-        createInternalEntry: vi.fn(async ({ path }: { path: AbsoluteFilePath }) => makeEntry(path))
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'file.get_physical_path') return { ok: true, data: `/p/${(input as { id: string }).id}.png` }
+      if (route === 'file.create_internal_entry') {
+        return { ok: true, data: makeEntry((input as { path: AbsoluteFilePath }).path) }
       }
-    } as typeof window.api
+      return undefined
+    })
   })
 
   // The provider key lives on ComposerToolRuntimeProvider (which owns `files`), so a
@@ -99,6 +103,27 @@ describe('PaintingComposer painting switch', () => {
 
     rerender(<PaintingComposer {...handlers} painting={makePainting('C', [])} />)
     await waitFor(() => expect(filesCount()).toBe('0'))
+  })
+
+  it('waits for restored references and resumes an interrupted load when the tab returns', async () => {
+    const path = Promise.withResolvers<string>()
+    vi.mocked(window.api.ipcApi.request).mockImplementationOnce(async () => ({ ok: true, data: await path.promise }))
+    const painting = {
+      ...makePainting('A', [makeEntry('a1'), makeEntry('a2')], 'edit-model'),
+      prompt: 'Change the sky'
+    }
+    const tab = (mode: 'visible' | 'hidden') => (
+      <KeepAliveActivity mode={mode}>
+        <PaintingComposer {...handlers} painting={painting} />
+      </KeepAliveActivity>
+    )
+    const { rerender } = render(tab('visible'))
+    expect.soft(screen.getByRole('button')).toBeDisabled()
+    rerender(tab('hidden'))
+    path.resolve('/p/a1.png')
+    rerender(tab('visible'))
+    await waitFor(() => expect(screen.getByRole('button')).toHaveTextContent('2'))
+    expect(screen.getByRole('button')).toBeEnabled()
   })
 
   // switchModel clears inputFiles for a generate-only model on the SAME painting id.

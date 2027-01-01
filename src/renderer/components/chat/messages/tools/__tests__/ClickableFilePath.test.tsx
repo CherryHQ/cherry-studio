@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import type { PhysicalFileMetadata } from '@shared/types/file'
 
@@ -13,6 +14,7 @@ import { findBareFilePathMatches } from '../../markdown/plugins/rehypeBareFilePa
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListProviderValue } from '../../types'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
+import { FilePath } from '../shared/FilePathAction'
 
 // Use the real menu to verify right-click activation, selection and dismissal.
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
@@ -126,15 +128,19 @@ describe('ClickableFilePath', () => {
     mockPlatform.value = 'darwin'
     setInlineFilePathHomePath(undefined)
     metadata = { kind: 'file', type: 'text', mime: 'text/plain', size: 4, createdAt: 0, modifiedAt: 0 }
-    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => ({
       ok: true,
-      data: route === 'file.get_metadata' ? metadata : { content: bytes }
+      data:
+        route === 'file.read_text'
+          ? await mockReadText((input as { path: string }).path)
+          : route === 'file.get_metadata'
+            ? metadata
+            : { content: bytes }
     }))
     mockReadText.mockResolvedValue('  original text\n')
     mockSave.mockResolvedValue('/tmp/saved.ts')
     vi.stubGlobal('api', {
       ...window.api,
-      fs: { readText: mockReadText },
       file: { ...window.api.file, save: mockSave }
     })
   })
@@ -153,6 +159,17 @@ describe('ClickableFilePath', () => {
     await user.hover(screen.getByRole('link', { name: 'report.ts' }))
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent(expectedPath)
+  })
+
+  it('opens a structured source location without putting the line number into the file path', async () => {
+    renderWithProvider(<ClickableFilePath path="/tmp/中文 项目/report.ts" line={42} />, {
+      openArtifactFile: mockOpenArtifactFile
+    })
+    const link = screen.getByRole('link', { name: /report\.ts\s*:42/ })
+    await userEvent.click(link)
+    expect(mockOpenArtifactFile).toHaveBeenLastCalledWith('/tmp/中文 项目/report.ts', { line: 42 })
+    await userEvent.keyboard('{Enter}')
+    expect(mockOpenArtifactFile).toHaveBeenCalledTimes(2)
   })
 
   it('should open relative paths directly', async () => {
@@ -310,6 +327,92 @@ describe('ClickableFilePath', () => {
     expect(mockOpenArtifactFile).not.toHaveBeenCalled()
   })
 
+  it('reveals a workspace-relative path without notifying an error when the target exists', async () => {
+    mockPlatform.value = 'win32'
+    const resolvedPath = 'C:\\qa\\ws31188\\references\\control-doc.md'
+    const user = userEvent.setup()
+    renderWithProvider(<ClickableFilePath path="references/control-doc.md" />, {
+      openArtifactFile: mockOpenArtifactFile,
+      resolvePath: () => resolvedPath,
+      notifyError: mockNotifyError
+    })
+
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: screen.getByRole('link', { name: 'references/control-doc.md' })
+    })
+    await user.click(screen.getByRole('menuitem', { name: 'Show in File Explorer' }))
+
+    await waitFor(() => {
+      expect(window.api.ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+        kind: 'path',
+        path: resolvedPath
+      })
+    })
+    expect(mockNotifyError).not.toHaveBeenCalled()
+  })
+
+  it('shows a file-not-found error when revealing a missing resolved relative path', async () => {
+    mockPlatform.value = 'win32'
+    const resolvedPath = 'C:\\qa\\ws31188\\references\\lcsc-workflows.md'
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'file.show_in_folder') {
+        return {
+          ok: false,
+          error: {
+            code: fileErrorCodes.OPEN_TARGET_UNAVAILABLE,
+            message: 'unavailable',
+            data: { path: resolvedPath, reason: 'missing' }
+          }
+        }
+      }
+      return { ok: true, data: route === 'file.get_metadata' ? metadata : { content: bytes } }
+    })
+    const user = userEvent.setup()
+    renderWithProvider(<ClickableFilePath path="references/lcsc-workflows.md" />, {
+      openArtifactFile: mockOpenArtifactFile,
+      resolvePath: () => resolvedPath,
+      notifyError: mockNotifyError
+    })
+
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: screen.getByRole('link', { name: 'references/lcsc-workflows.md' })
+    })
+    await user.click(screen.getByRole('menuitem', { name: 'Show in File Explorer' }))
+
+    await waitFor(() => {
+      expect(mockNotifyError).toHaveBeenCalledWith(`File not found: ${resolvedPath}`)
+    })
+  })
+
+  it.each([
+    { code: fileErrorCodes.OPEN_TARGET_UNAVAILABLE, message: 'unavailable', data: { reason: 'inaccessible' } },
+    { code: 'INTERNAL', message: 'unexpected error' }
+  ])('shows the generic open error when revealing fails with $code', async (errorPayload) => {
+    mockPlatform.value = 'win32'
+    const resolvedPath = 'C:\\qa\\ws31188\\references\\locked.md'
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'file.show_in_folder') {
+        return { ok: false, error: errorPayload }
+      }
+      return { ok: true, data: route === 'file.get_metadata' ? metadata : { content: bytes } }
+    })
+    const user = userEvent.setup()
+    renderWithProvider(<ClickableFilePath path="references/locked.md" />, {
+      openArtifactFile: mockOpenArtifactFile,
+      resolvePath: () => resolvedPath,
+      notifyError: mockNotifyError
+    })
+
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('link', { name: 'references/locked.md' }) })
+    await user.click(screen.getByRole('menuitem', { name: 'Show in File Explorer' }))
+
+    await waitFor(() => {
+      expect(mockNotifyError).toHaveBeenCalledWith(`Failed to open file: ${resolvedPath}`)
+    })
+  })
+
   it('copies the resolved absolute path', async () => {
     const user = userEvent.setup()
     renderWithProvider(<ClickableFilePath path="src/test.ts" />, {
@@ -411,6 +514,26 @@ describe('ClickableFilePath', () => {
     expect(screen.queryByRole('link', { name: '/tmp/test.ts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
     fireEvent.contextMenu(screen.getByText('/tmp/test.ts'))
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('supports composing FilePath compound primitives without a context menu or location suffix', async () => {
+    const user = userEvent.setup()
+    renderWithProvider(
+      <FilePath.Root path="/tmp/report.ts" location={{ line: 12, endLine: 18 }}>
+        <FilePath.Trigger>
+          <FilePath.Icon />
+          Custom Label
+        </FilePath.Trigger>
+      </FilePath.Root>,
+      { openArtifactFile: mockOpenArtifactFile }
+    )
+
+    const link = screen.getByRole('link', { name: 'Custom Label' })
+    await user.click(link)
+    expect(mockOpenArtifactFile).toHaveBeenCalledExactlyOnceWith('/tmp/report.ts', { line: 12, endLine: 18 })
+
+    await user.pointer({ keys: '[MouseRight]', target: link })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 

@@ -25,7 +25,7 @@ const logger = loggerService.withContext('WorkspaceDeleteConfirmDialog')
 interface WorkspaceDeleteConfirmDialogProps {
   workspace: AgentWorkspaceEntity
   open?: boolean
-  onDeleted: (workspaceId: string) => void | Promise<void>
+  onDeleted: (workspaceId: string, deletedIds: readonly string[]) => void | Promise<void>
   onClose: () => void
 }
 
@@ -44,17 +44,18 @@ function ImpactSection({ title, countLabel, emptyLabel, items, total, icon: Icon
   const hiddenCount = total - items.length
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border-subtle bg-background-subtle">
-      <div className="flex h-9 items-center justify-between border-border-subtle border-b px-3">
-        <span className="font-medium text-foreground text-xs">{title}</span>
-        <span className="text-muted-foreground text-xs">{countLabel}</span>
+    // The card clips its scrolling list, so it draws the list's focus border and halo.
+    <div className="overflow-hidden rounded-lg border border-border-subtle bg-background-subtle has-[[role=list]:focus-visible]:border-ring has-[[role=list]:focus-visible]:outline-3">
+      <div className="flex h-9 items-center justify-between border-b border-border-subtle px-3">
+        <span className="text-xs font-medium text-foreground">{title}</span>
+        <span className="text-xs text-muted-foreground">{countLabel}</span>
       </div>
       {items.length > 0 ? (
         <div
           role="list"
           aria-label={title}
           tabIndex={0}
-          className="max-h-32 overflow-y-auto p-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
+          className="max-h-32 overflow-y-auto p-1 focus-visible:outline-none">
           {items.map((item) => (
             <div key={item.id} role="listitem" className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs">
               <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -64,13 +65,13 @@ function ImpactSection({ title, countLabel, emptyLabel, items, total, icon: Icon
             </div>
           ))}
           {hiddenCount > 0 ? (
-            <p role="listitem" className="px-2 py-1.5 text-center text-muted-foreground text-xs">
+            <p role="listitem" className="px-2 py-1.5 text-center text-xs text-muted-foreground">
               {t('agent.session.workdir.delete.more_count', { count: hiddenCount })}
             </p>
           ) : null}
         </div>
       ) : (
-        <p className="px-3 py-3 text-center text-muted-foreground text-xs">{emptyLabel}</p>
+        <p className="px-3 py-3 text-center text-xs text-muted-foreground">{emptyLabel}</p>
       )}
     </div>
   )
@@ -126,7 +127,7 @@ export function WorkspaceDeleteConfirmDialog({
         })
       }
       try {
-        await onDeleted(workspace.id)
+        await onDeleted(workspace.id, result.deletedIds)
       } catch (error) {
         logger.warn('Failed to reconcile the deleted workspace selection', error as Error, {
           workspaceId: workspace.id
@@ -146,15 +147,16 @@ export function WorkspaceDeleteConfirmDialog({
   }
 
   const content = references ? (
-    <div className="min-h-0 space-y-3 overflow-y-auto">
+    // Padding keeps the impact cards' halos inside the scroll clip; the margin cancels it.
+    <div className="-m-[3px] min-h-0 space-y-3 overflow-y-auto p-[3px]">
       {isPreviewPending ? (
-        <div className="flex items-center gap-2 text-muted-foreground text-xs">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
           <span>{t('agent.session.workdir.delete.preview_loading')}</span>
         </div>
       ) : null}
       {referencesError ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg bg-error-subtle px-3 py-2 text-error-subtle-foreground text-xs">
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
           <span className="flex min-w-0 items-center gap-2">
             <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
             {t('agent.session.workdir.delete.preview_failed')}
@@ -191,16 +193,16 @@ export function WorkspaceDeleteConfirmDialog({
         icon={CalendarClock}
         fallbackName={t('agent.session.new')}
       />
-      <div className="flex items-start gap-2 rounded-lg bg-background-subtle px-3 py-2 text-muted-foreground text-xs">
+      <div className="flex items-start gap-2 rounded-lg bg-background-subtle px-3 py-2 text-xs text-muted-foreground">
         <FolderOpen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
         <div className="min-w-0">
           <p>{t('agent.session.workdir.delete.disk_preserved')}</p>
-          <p className="mt-0.5 break-all font-mono text-foreground">{workspace.path}</p>
+          <p className="mt-0.5 font-mono break-all text-foreground">{workspace.path}</p>
         </div>
       </div>
     </div>
   ) : (
-    <div className="flex min-h-24 items-center justify-center gap-2 text-muted-foreground text-xs">
+    <div className="flex min-h-24 items-center justify-center gap-2 text-xs text-muted-foreground">
       {referencesError ? (
         <>
           <TriangleAlert aria-hidden="true" className="size-3.5" />
@@ -228,6 +230,7 @@ export function WorkspaceDeleteConfirmDialog({
         motion="fade-scale"
         showCloseButton={false}
         closeOnOverlayClick={!isPending}
+        guardDismiss={isPending}
         className="max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('agent.session.workdir.delete.title')}</DialogTitle>

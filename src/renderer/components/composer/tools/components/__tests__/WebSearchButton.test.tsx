@@ -11,6 +11,8 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
+import webSearchTool from '../../definitions/webSearchTool'
 import WebSearchButton from '../WebSearchButton'
 
 const mocks = vi.hoisted(() => ({
@@ -142,13 +144,7 @@ vi.mock('@renderer/utils/model', () => {
   return {
     canModelUseAssistantWebSearch,
     hasModelBuiltinWebSearch,
-    isFunctionCallingModel,
-    isGemini3Model: () => false,
-    isGeminiModel: () => false,
-    isGPT5SeriesReasoningModel: () => false,
     isOpenAIWebSearchModel: () => false,
-    isSupportedReasoningEffortModel: () => false,
-    isSupportedThinkingTokenModel: () => false,
     isServerToolModelEligible
   }
 })
@@ -217,6 +213,35 @@ describe('WebSearchButton', () => {
     })
   })
 
+  it.each([true, false])('uses submitted search eligibility when Astra is selected = %s', (selected) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
+    const unsupported = mocks.model!
+    const astra: Model = {
+      ...unsupported,
+      id: 'openai::gpt-6.3-astra',
+      providerId: 'openai',
+      apiModelId: 'gpt-6.3-astra',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    mocks.model = selected ? unsupported : astra
+    const model = selected ? astra : unsupported
+    const Runtime = webSearchTool.composer!.runtime!
+    const context = { assistant: mocks.assistant, model, launcher: launcherApi } as React.ComponentProps<
+      typeof Runtime
+    >['context']
+    render(<Runtime context={context} />)
+
+    const [launcher] = vi.mocked(launcherApi.registerLaunchers).mock.lastCall![0]
+    expect(launcher.disabled).toBe(!selected)
+    expect(mocks.providerLookupId).toBe(model.providerId)
+    if (selected) {
+      launcher.action?.({ source: 'popover', quickPanel: {} as never })
+      expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } })
+    } else {
+      expect(launcher.disabledReason).toBe('chat.input.web_search.builtin.disabled_content')
+    }
+  })
+
   it('opens web search settings and restores trigger focus when external providers are missing', () => {
     vi.mocked(popup.confirm).mockResolvedValue(false)
     render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
@@ -249,6 +274,26 @@ describe('WebSearchButton', () => {
     confirmOptions.focusOnClose?.()
 
     expect(button).not.toHaveFocus()
+  })
+
+  it.each([null, 'exa-mcp'])('offers stock Qwen native search with client provider %s', async (client) => {
+    const preset = bundledCatalog.providers.providers.find((p) => p.id === 'qwencloud')!
+    mocks.provider = preset
+    mocks.model = {
+      ...mocks.model!,
+      id: 'qwencloud::deepseek-v4-pro',
+      providerId: 'qwencloud',
+      apiModelId: 'deepseek-v4-pro',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+      endpointTypes: ['openai-responses', 'openai-chat-completions']
+    }
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.model_tools_preferred', true)
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', client)
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+    expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.builtin')
+    fireEvent.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
+    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    expect(popup.confirm).not.toHaveBeenCalled()
   })
 
   it('enables model-native search when configured services are preferred but unavailable', async () => {
@@ -304,7 +349,7 @@ describe('WebSearchButton', () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'zhipu')
     MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-      keys: [{ id: 'zhipu-key', key: 'sk-zhipu', isEnabled: true }]
+      keys: [{ id: 'zhipu-key', hasKey: true, maskedKey: 'sk-zhipu', isEnabled: true }]
     })
     mocks.model = {
       ...mocks.model!,
@@ -361,6 +406,45 @@ describe('WebSearchButton', () => {
       'data-content',
       'Zhipu is unavailable, so the query is sent to ExaMCP.'
     )
+  })
+
+  describe('DeepSeek native search follows the effective chat endpoint', () => {
+    const deepseekProvider = (defaultChatEndpoint: string) => ({
+      id: 'deepseek',
+      presetProviderId: 'deepseek',
+      defaultChatEndpoint,
+      endpointConfigs: {
+        'openai-chat-completions': { baseUrl: 'https://api.deepseek.com' },
+        'openai-responses': { baseUrl: 'https://api.deepseek.com' }
+      },
+      serverTools: [{ id: 'web-search', modelScope: 'model-dependent', endpointTypes: ['openai-responses'] }]
+    })
+
+    beforeEach(() => {
+      MockUsePreferenceUtils.setPreferenceValue('chat.web_search.model_tools_preferred', true)
+      mocks.model = {
+        ...mocks.model!,
+        id: 'deepseek::deepseek-v4-pro',
+        providerId: 'deepseek',
+        apiModelId: 'deepseek-v4-pro',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+        endpointTypes: ['openai-responses', 'openai-chat-completions']
+      }
+    })
+
+    it('claims the built-in tool when the model lists Responses first, even if the preset default is Chat Completions', () => {
+      mocks.provider = deepseekProvider('openai-chat-completions')
+      render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+
+      expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.builtin')
+    })
+
+    it('claims the built-in tool when Responses is the effective chat endpoint', () => {
+      mocks.provider = deepseekProvider('openai-responses')
+      render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+
+      expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.builtin')
+    })
   })
 
   it('discloses the automatic ExaMCP fallback while the selected provider is ready', () => {

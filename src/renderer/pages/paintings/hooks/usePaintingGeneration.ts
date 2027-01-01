@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { type Dispatch, type SetStateAction, useCallback } from 'react'
 
 import { cacheService } from '@data/CacheService'
 import { usePaintings } from '@renderer/hooks/usePaintings'
@@ -14,8 +14,10 @@ import {
   registerPaintingAbortController
 } from '../model/paintingAbortControllerStore'
 import { paintingGenerate } from '../model/paintingPipeline'
+import type { GenerateInput } from '../model/types/generateInput'
 import type { PaintingData } from '../model/types/paintingData'
 import { type PaintingGenerationState, paintingGenerationStateToCache } from '../model/utils/paintingGenerationParams'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { usePaintingProviderRuntime } from './usePaintingProviderRuntime'
 
 function hasOutput(painting: PaintingData) {
@@ -24,18 +26,14 @@ function hasOutput(painting: PaintingData) {
 
 interface UsePaintingGenerationInput {
   painting: PaintingData
-  onPaintingChange: (painting: PaintingData) => void
+  model?: GenerateInput['model']
+  onPaintingChange: Dispatch<SetStateAction<PaintingData>>
 }
 
-export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintingGenerationInput) {
+export function usePaintingGeneration({ painting, model, onPaintingChange }: UsePaintingGenerationInput) {
   const { createPainting, updatePainting, refresh } = usePaintings()
   const currentProviderId = painting.providerId
   const { provider } = usePaintingProviderRuntime(currentProviderId)
-  const visibleIdRef = useRef(painting.id)
-
-  useEffect(() => {
-    visibleIdRef.current = painting.id
-  }, [painting.id])
 
   // No unmount-abort: the page-level cache mirror in
   // `painting.generation.${id}` lets a navigated-away generation finish,
@@ -47,10 +45,8 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
   }, [])
 
   const applyIfVisible = useCallback(
-    (next: PaintingData) => {
-      if (visibleIdRef.current === next.id) {
-        onPaintingChange(next)
-      }
+    (id: string, updates: Partial<PaintingData>) => {
+      onPaintingChange((current) => (current.id === id ? { ...current, ...updates } : current))
     },
     [onPaintingChange]
   )
@@ -70,13 +66,21 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       const base: PaintingData = { ...painting, inputFiles }
       const shouldCreate = hasOutput(base) || !base.persistedAt
       const targetPainting: PaintingData = shouldCreate
-        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files }
-        : { ...base }
+        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files, requestedSize: undefined }
+        : { ...base, requestedSize: undefined }
+      if (
+        targetPainting.maskDataUrl &&
+        provider.endpointConfigs &&
+        model &&
+        !supportsMaskedEditing(targetPainting.model, provider, model)
+      ) {
+        targetPainting.maskDataUrl = undefined
+      }
 
       try {
         const persisted = shouldCreate
           ? await createPainting(paintingDataToCreateDto(targetPainting))
-          : await updatePainting(targetPainting.id, paintingDataToUpdateDto(targetPainting))
+          : await updatePainting(targetPainting.id, { ...paintingDataToUpdateDto(targetPainting), requestedSize: null })
         targetPainting.persistedAt = persisted.createdAt
       } catch (error) {
         presentPaintingGenerateError(error)
@@ -96,35 +100,35 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       // page's in-memory state plus a Memory-cache mirror keyed by paintingId.
       // The cache mirror outlives this component's unmount, so navigating away
       // and back rehydrates the running spinner.
-      const pushGenerationState = (updates: Partial<PaintingGenerationState>) => {
-        Object.assign(generationState, updates, { generationStatus: 'running' as const })
-        cacheService.set(cacheKey, paintingGenerationStateToCache(generationState))
-        applyIfVisible({ ...targetPainting, ...generationState })
-      }
-
-      visibleIdRef.current = targetPainting.id
       onPaintingChange({ ...targetPainting, ...generationState })
       registerPaintingAbortController(targetPainting.id, controller)
-      pushGenerationState(generationState)
+      cacheService.set(cacheKey, paintingGenerationStateToCache(generationState))
       onPrepared()
 
       try {
-        const generatedFiles = await paintingGenerate({
+        const { files, requestedSize } = await paintingGenerate({
           painting: targetPainting,
           provider,
+          model,
           tab: 'default',
           abortController: controller
         })
         await updatePainting(targetPainting.id, {
+          requestedSize: requestedSize ?? null,
           files: {
-            output: generatedFiles.map((file) => file.id),
+            output: files.map((file) => file.id),
             input: targetPainting.inputFiles?.map((entry) => entry.id) ?? []
           }
         })
         cacheService.set(cacheKey, null)
-        // Merge the freshly-generated output into the in-memory draft; do not
-        // re-read from the DB record (which would drop params / mode again).
-        applyIfVisible({ ...targetPainting, files: generatedFiles })
+        applyIfVisible(targetPainting.id, {
+          files,
+          requestedSize,
+          generationStatus: null,
+          generationTaskId: null,
+          generationError: null,
+          generationProgress: null
+        })
         await refresh()
       } catch (error) {
         const isCanceled = controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')
@@ -134,7 +138,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
           generationError: isCanceled ? null : error instanceof Error ? error.message : String(error)
         }
         cacheService.set(cacheKey, paintingGenerationStateToCache(failedState))
-        applyIfVisible({ ...targetPainting, ...failedState })
+        applyIfVisible(targetPainting.id, failedState)
         if (!isCanceled) {
           presentPaintingGenerateError(error)
         }
@@ -142,7 +146,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
         clearPaintingAbortController(targetPainting.id, controller)
       }
     },
-    [applyIfVisible, createPainting, painting, provider, refresh, onPaintingChange, updatePainting]
+    [applyIfVisible, createPainting, model, painting, provider, refresh, onPaintingChange, updatePainting]
   )
 
   const cancel = useCallback((paintingId: string) => {

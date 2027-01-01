@@ -9,6 +9,15 @@ import { cn } from '@renderer/utils/style'
 
 const RELEASE_NOTE_CATEGORY_PREFIX = 'release-note-category:'
 
+function fixPublishedSkillPlaceholder(content: string): string {
+  if (!content.startsWith('Cherry Studio 2.2.8 - ')) return content
+
+  return content.replace(
+    /^(- \[Agent\] Skills that are restricted to manual selection now work when chosen from the composer skill list, not only when typed as |- \[智能体\] 仅限手动选择的技能现在可从输入框技能列表中选择使用，而不只限于输入 )\/skill:<name>([.。])$/m,
+    '$1`/skill:<name>`$2'
+  )
+}
+
 function remarkReleaseNoteCategories() {
   return (tree: Root) => {
     visit(tree, 'listItem', (item) => {
@@ -27,12 +36,11 @@ function remarkReleaseNoteCategories() {
 const remarkPlugins = [remarkReleaseNoteCategories]
 
 function ReleaseNoteInlineCode({ children, node, ...props }: ComponentPropsWithoutRef<'code'> & { node?: unknown }) {
-  void node
   const value = typeof children === 'string' ? children : ''
 
   if (value.startsWith(RELEASE_NOTE_CATEGORY_PREFIX)) {
     return (
-      <span className="inline-flex items-center whitespace-nowrap rounded-sm border border-border-subtle bg-background-subtle px-1.5 py-0.5 align-middle font-medium text-foreground text-xs leading-4">
+      <span className="inline-flex items-center rounded-sm border border-border-subtle bg-background-subtle px-1.5 py-0.5 align-middle text-xs leading-4 font-medium whitespace-nowrap text-foreground">
         {value.slice(RELEASE_NOTE_CATEGORY_PREFIX.length)}
       </span>
     )
@@ -44,9 +52,10 @@ function ReleaseNoteInlineCode({ children, node, ...props }: ComponentPropsWitho
 type ReleaseNotesProps = {
   content: string
   className?: string
+  disallowedElements?: readonly string[]
 }
 
-export const ReleaseNotes: FC<ReleaseNotesProps> = ({ content, className }) => {
+export const ReleaseNotes: FC<ReleaseNotesProps> = ({ content, className, disallowedElements }) => {
   const id = useId()
   const { t } = useTranslation()
   return (
@@ -55,12 +64,13 @@ export const ReleaseNotes: FC<ReleaseNotesProps> = ({ content, className }) => {
       id={id}
       footnoteLabel={t('common.footnotes')}
       remarkPlugins={remarkPlugins}
+      disallowedElements={disallowedElements}
       className={cn(
-        'text-muted-foreground text-sm leading-6 [&>div>p:first-child]:text-[15px] [&>div>p:not(:first-child)]:pt-2 [&>div>p]:font-medium [&>div>p]:text-foreground [&>div]:space-y-3 [&_li]:my-0! [&_li]:py-1 [&_ol]:my-0! [&_ol]:list-outside [&_ol]:pl-5 [&_p]:m-0! [&_ul]:my-0! [&_ul]:list-outside [&_ul]:pl-5',
+        'text-sm leading-6 text-muted-foreground [&_li]:my-0! [&_li]:py-1 [&_ol]:my-0! [&_ol]:list-outside [&_ol]:pl-5 [&_p]:m-0! [&_ul]:my-0! [&_ul]:list-outside [&_ul]:pl-5 [&>div]:space-y-3 [&>div>p]:font-medium [&>div>p]:text-foreground [&>div>p:first-child]:text-[15px] [&>div>p:not(:first-child)]:pt-2',
         className
       )}
       components={{ inlineCode: ReleaseNoteInlineCode }}>
-      {content}
+      {fixPublishedSkillPlaceholder(content)}
     </Markdown>
   )
 }

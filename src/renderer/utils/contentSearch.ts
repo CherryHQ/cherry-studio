@@ -34,8 +34,7 @@ export function findTextMatches(text: string, searchText: string, options: TextS
 }
 
 /**
- * Collect DOM ranges matching `searchText` under `root`. Text nodes are
- * concatenated before matching so matches spanning element boundaries remain searchable.
+ * Match across inline formatting while keeping text in different blocks or lines separate.
  */
 export function findRangesInScope(
   root: HTMLElement,
@@ -44,14 +43,29 @@ export function findRangesInScope(
   filter: NodeFilter
 ): Range[] {
   const ranges: Range[] = []
-  const treeWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, filter)
   const allTextNodes: { node: Node; startOffset: number }[] = []
   let fullText = ''
+  let pendingBreak = false
 
-  while (treeWalker.nextNode()) {
-    allTextNodes.push({ node: treeWalker.currentNode, startOffset: fullText.length })
-    fullText += treeWalker.currentNode.nodeValue
+  function collectText(node: Node): void {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const accepted = typeof filter === 'function' ? filter(node) : filter.acceptNode(node)
+      if (accepted !== NodeFilter.FILTER_ACCEPT || !node.nodeValue) return
+      if (pendingBreak && fullText) fullText += '\n'
+      allTextNodes.push({ node, startOffset: fullText.length })
+      fullText += node.nodeValue
+      pendingBreak = false
+      return
+    }
+
+    const boundary =
+      node instanceof Element &&
+      node.matches('p, div, br, hr, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, pre, dt, dd, figcaption')
+    if (boundary) pendingBreak = true
+    node.childNodes.forEach(collectText)
+    if (boundary) pendingBreak = true
   }
+  collectText(root)
 
   for (const match of findTextMatches(fullText, searchText, options)) {
     let startNode: Node | null = null

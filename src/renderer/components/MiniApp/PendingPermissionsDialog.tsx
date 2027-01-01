@@ -25,10 +25,10 @@ export const PendingPermissionsDialog: FC<{
       onOpenChange={(open) => {
         if (!open) onCancel()
       }}>
-      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined} className="sm:max-w-md">
-        <DialogHeader className="min-w-0">
+      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined} size="compact">
+        <DialogHeader>
           <DialogTitle className="truncate">{t('miniApp.detail.pending_title')}</DialogTitle>
-          <p className="truncate text-muted-foreground text-sm">{name}</p>
+          <p className="truncate text-sm text-muted-foreground">{name}</p>
         </DialogHeader>
         <div data-testid="pending-permissions" className="flex min-w-0 flex-col gap-3 py-2">
           <p className="text-sm">{t('miniApp.detail.pending_hint')}</p>

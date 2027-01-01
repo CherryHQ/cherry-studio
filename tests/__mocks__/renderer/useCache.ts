@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { vi } from 'vitest'
 
 import type {
@@ -28,6 +29,9 @@ type SetAction<V> = V | ((prev: V) => V)
 const mockMemoryCache = new Map<string, any>()
 const mockSharedCache = new Map<SharedCacheKey, any>()
 const mockPersistCache = new Map<RendererPersistCacheKey, any>()
+
+// Production memoizes the persist setter per key; effects that depend on it must not re-run every render.
+const mockPersistSetters = new Map<RendererPersistCacheKey, any>()
 
 // Initialize caches with defaults.
 // The shared map is deliberately NOT pre-populated: production resolves schema
@@ -212,14 +216,26 @@ export const mockUseSharedCache = vi.fn(
 /**
  * Mock useSharedCacheValue hook (read-only shared cache observer)
  *
- * Mirrors production semantics: returns the stored value or undefined on a
- * physical miss — it never materializes a default into the cache (consumers
+ * Mirrors production semantics: subscribes to store changes and returns the
+ * stored value or undefined on a physical miss — it never materializes a default into the cache (consumers
  * apply their own `?? fallback`). Template-key instances therefore return
  * undefined until a test seeds them via MockUseCacheUtils.setSharedCacheValue.
  */
 export const mockUseSharedCacheValue = vi.fn(
   <K extends SharedCacheKey>(key: K): InferSharedCacheValue<K> | undefined => {
-    return mockSharedCache.get(key)
+    return useSyncExternalStore(
+      (onStoreChange) => {
+        let subscribers = mockSharedSubscribers.get(key)
+        if (!subscribers) {
+          subscribers = new Set()
+          mockSharedSubscribers.set(key, subscribers)
+        }
+        subscribers.add(onStoreChange)
+        return () => subscribers.delete(onStoreChange)
+      },
+      () => mockSharedCache.get(key),
+      () => mockSharedCache.get(key)
+    )
   }
 )
 
@@ -259,17 +275,23 @@ export const mockUsePersistCache = vi.fn(
     }
 
     // Mock setValue function (mirrors production functional-updater handling)
-    const setValue = vi.fn((value: SetAction<RendererPersistCacheSchema[K]>) => {
-      if (typeof value === 'function') {
-        const prev = (mockPersistCache.get(key) ?? DefaultRendererPersistCache[key]) as RendererPersistCacheSchema[K]
-        mockPersistCache.set(key, value(prev))
-      } else {
-        mockPersistCache.set(key, value)
-      }
-      notifyPersistSubscribers(key)
-    })
+    if (!mockPersistSetters.has(key)) {
+      mockPersistSetters.set(
+        key,
+        vi.fn((value: SetAction<RendererPersistCacheSchema[K]>) => {
+          if (typeof value === 'function') {
+            const prev = (mockPersistCache.get(key) ??
+              DefaultRendererPersistCache[key]) as RendererPersistCacheSchema[K]
+            mockPersistCache.set(key, value(prev))
+          } else {
+            mockPersistCache.set(key, value)
+          }
+          notifyPersistSubscribers(key)
+        })
+      )
+    }
 
-    return [currentValue, setValue]
+    return [currentValue, mockPersistSetters.get(key)]
   }
 )
 
@@ -314,6 +336,7 @@ export const MockUseCacheUtils = {
     mockMemoryCache.clear()
     mockSharedCache.clear()
     mockPersistCache.clear()
+    mockPersistSetters.clear()
 
     Object.entries(DefaultUseCache).forEach(([key, value]) => {
       mockMemoryCache.set(key, value)
@@ -349,6 +372,14 @@ export const MockUseCacheUtils = {
    */
   setSharedCacheValue: <K extends SharedCacheKey>(key: K, value: InferSharedCacheValue<K>) => {
     mockSharedCache.set(key, value)
+    notifySharedSubscribers(key)
+  },
+
+  /**
+   * Delete a shared cache value for testing
+   */
+  deleteSharedCacheValue: <K extends SharedCacheKey>(key: K) => {
+    mockSharedCache.delete(key)
     notifySharedSubscribers(key)
   },
 

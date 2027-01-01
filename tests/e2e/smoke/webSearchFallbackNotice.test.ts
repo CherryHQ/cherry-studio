@@ -222,12 +222,21 @@ test('shows the provider fallback notice after a real search dispatch', async ({
     await expect(notice).toBeVisible()
     await expect(notice).toHaveText(noticeText)
     await notifications.hover()
-    const processed = page.getByText('Processed', { exact: true })
-    await processed.first().click()
-    await processed.last().click()
-    const card = page.getByText(query)
+    const completedTrigger = page.getByTestId('completed-process-trigger')
+    await expect(completedTrigger).toBeVisible({ timeout: 60_000 })
+    if ((await completedTrigger.getAttribute('aria-expanded')) !== 'true') {
+      await completedTrigger.click()
+    }
+    const toolHistory = chatView.getByTestId('tool-history-content')
+    const searchTrigger = toolHistory.getByRole('button', { name: `${query} 1 search result(s)`, exact: true })
+    await expect(searchTrigger).toBeVisible({ timeout: 60_000 })
+    if ((await searchTrigger.getAttribute('aria-expanded')) !== 'true') {
+      await searchTrigger.click()
+    }
+    const card = searchTrigger.getByText(query, { exact: true })
     await expect(card).toBeVisible()
-    await expect(page.getByText('1 search result(s)')).toBeVisible()
+    await expect(searchTrigger.getByText('1 search result(s)', { exact: true })).toBeVisible()
+    await expect(toolHistory.getByRole('link', { name: /Cherry Studio fallback result/ })).toBeVisible()
     await notifications.hover()
     const screenshot = testInfo.outputPath('web-search-fallback.png')
     await page.screenshot({ path: screenshot })
