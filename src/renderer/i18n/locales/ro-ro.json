@@ -2680,6 +2680,7 @@
   "interpretation.caption.notice.gap_direction_change": "Limba s-a schimbat. {{seconds}} s fără subtitrări.",
   "interpretation.caption.notice.gap_not_recognized": "O parte din vorbire nu a fost recunoscută. {{seconds}} s fără subtitrări.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s de vorbire nu au fost traduse.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s fără subtitrări.",
   "interpretation.caption.notice.listening": "Ascultă. Subtitrările apar când vorbește cineva.",
   "interpretation.caption.notice.no_signal": "Nu se aude nimic. Verifică dacă microfonul este dezactivat.",
   "interpretation.caption.notice.noise": "Se aude zgomot, dar nu vorbește nimeni.",

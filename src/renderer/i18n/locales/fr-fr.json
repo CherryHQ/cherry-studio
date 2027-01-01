@@ -2677,6 +2677,7 @@
   "interpretation.caption.notice.gap_direction_change": "La langue a changé. {{seconds}} s sans sous-titres.",
   "interpretation.caption.notice.gap_not_recognized": "Une partie des paroles n’a pas été reconnue. {{seconds}} s sans sous-titres.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s de paroles n’ont pas été traduites.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s sans sous-titres.",
   "interpretation.caption.notice.listening": "À l’écoute. Les sous-titres s’affichent dès que quelqu’un parle.",
   "interpretation.caption.notice.no_signal": "Aucun son ne parvient. Vérifiez que le micro n’est pas coupé.",
   "interpretation.caption.notice.noise": "Il y a du bruit, mais personne ne parle.",

@@ -2677,6 +2677,7 @@
   "interpretation.caption.notice.gap_direction_change": "Die Sprache wurde gewechselt. {{seconds}} s ohne Untertitel.",
   "interpretation.caption.notice.gap_not_recognized": "Ein Teil der Sprache wurde nicht erkannt. {{seconds}} s ohne Untertitel.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s wurden nicht übersetzt.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s ohne Untertitel.",
   "interpretation.caption.notice.listening": "Hört zu. Untertitel erscheinen, sobald jemand spricht.",
   "interpretation.caption.notice.no_signal": "Es kommt kein Ton an. Prüfen Sie, ob das Mikrofon stummgeschaltet ist.",
   "interpretation.caption.notice.noise": "Es ist etwas zu hören, aber niemand spricht.",

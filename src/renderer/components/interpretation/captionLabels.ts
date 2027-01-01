@@ -25,5 +25,7 @@ const GAP_LABELS = {
 } as const satisfies Record<InterpretationGap['reason'], string>
 
 export function gapText(t: TFunction, { fromMs, toMs, reason }: InterpretationGap): string {
-  return t(GAP_LABELS[reason], { seconds: Math.round((toMs - fromMs) / 1000) })
+  // A kept transcript can have a reason that only later versions know.
+  const label = GAP_LABELS[reason] ?? 'interpretation.caption.notice.gap_other'
+  return t(label, { seconds: Math.round((toMs - fromMs) / 1000) })
 }

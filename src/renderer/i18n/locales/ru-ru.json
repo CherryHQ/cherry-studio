@@ -2717,6 +2717,7 @@
   "interpretation.caption.notice.gap_direction_change": "Язык изменился. {{seconds}} с без субтитров.",
   "interpretation.caption.notice.gap_not_recognized": "Часть речи не распознана. {{seconds}} с без субтитров.",
   "interpretation.caption.notice.gap_not_translated": "Не переведено {{seconds}} с речи.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} с без субтитров.",
   "interpretation.caption.notice.listening": "Слушаю. Субтитры появятся, когда кто-нибудь заговорит.",
   "interpretation.caption.notice.no_signal": "Звук не поступает. Проверьте, не выключен ли микрофон.",
   "interpretation.caption.notice.noise": "Есть звук, но никто не говорит.",
