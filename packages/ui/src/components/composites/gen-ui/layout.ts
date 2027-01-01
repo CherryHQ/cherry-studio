@@ -1,6 +1,15 @@
 import type { GenUiNodeProps } from '@cherrystudio/gen-ui-protocol'
+import type { IconSize } from '@cherrystudio/ui/components/primitives/icon'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+const CLAMP = { 1: 'line-clamp-1', 2: 'line-clamp-2', 3: 'line-clamp-3' }
+const JUSTIFY = {
+  start: 'justify-start',
+  center: 'justify-center',
+  end: 'justify-end',
+  between: 'justify-between'
+} as const
+const GEN_UI_ICON_SIZE: Record<GenUiNodeProps<'Icon'>['size'], IconSize> = { sm: 'sm', md: 'md', lg: 'xl' }
 const GAP = { none: 'gap-0', xs: 'gap-1', sm: 'gap-2', md: 'gap-3', lg: 'gap-5' }
 const ALIGN = { start: 'items-start', center: 'items-center', end: 'items-end', stretch: 'items-stretch' }
 const SELF = { start: 'self-start', center: 'self-center', end: 'self-end', stretch: 'self-stretch' }
@@ -14,7 +23,7 @@ const HEIGHT = { sm: 'h-16', md: 'h-32', lg: 'h-48' }
 export const SCROLL_LIMIT = { sm: 'max-h-32', md: 'max-h-56', lg: 'max-h-80' }
 
 type Item = Pick<GenUiNodeProps<'Stack'>, 'grow' | 'shrink' | 'alignSelf' | 'basis'>
-export function itemClasses({ grow, shrink, alignSelf, basis }: Item) {
+function itemClasses({ grow, shrink, alignSelf, basis }: Item) {
   return cn(
     basis === 'content' && 'basis-auto',
     basis === 'fill' && 'grow basis-0',
@@ -44,3 +53,71 @@ export function boxClasses(props: GenUiNodeProps<'Stack' | 'Grid'>) {
     itemClasses(props)
   )
 }
+
+const BADGE_INTERACTIVE_TEXT =
+  'group-hover/badge:underline group-hover/badge:underline-offset-2 group-focus-visible/badge:underline group-focus-visible/badge:underline-offset-2'
+const BADGE_INTERACTIVE_FOREGROUND = 'group-hover/badge:text-foreground group-focus-visible/badge:text-foreground'
+
+function layoutFor(mode: 'flow' | 'inline' | 'badge') {
+  const badge = mode === 'badge'
+  const inline = mode === 'inline'
+  return {
+    root: badge ? ('span' as const) : ('div' as const),
+    rootClass: badge ? 'pointer-events-none w-auto' : 'w-full',
+    tabIndex: badge ? undefined : -1,
+    textTag: badge ? ('span' as const) : ('p' as const),
+    badgeClass: badge ? 'h-4 min-w-0 shrink px-1 py-0' : 'w-fit max-w-full wrap-anywhere whitespace-normal',
+    badgeLabel: badge ? cn('min-w-0 truncate', BADGE_INTERACTIVE_TEXT) : undefined,
+
+    stack(props: GenUiNodeProps<'Stack'>) {
+      const row = props.direction === 'horizontal'
+      return cn(
+        'flex',
+        boxClasses(props),
+        row ? 'flex-row' : 'flex-col',
+        props.justify && JUSTIFY[props.justify],
+        (props.wrap || (inline && row)) && 'flex-wrap',
+        badge && 'flex-row flex-nowrap items-center',
+        badge && props.gap !== 'none' && 'gap-1'
+      )
+    },
+    text(props: GenUiNodeProps<'Text'>) {
+      const truncate = badge || props.truncate
+      return {
+        title: truncate || props.lineClamp ? props.text : undefined,
+        variant: badge && props.variant !== 'caption' ? ('label' as const) : props.variant,
+        className: cn(
+          truncate ? 'min-w-0 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
+          props.truncate && !badge && 'flex-1',
+          props.variant === 'label' && !truncate && 'max-w-full shrink-0',
+          !truncate && props.lineClamp && CLAMP[props.lineClamp],
+          !badge && itemClasses(props),
+          badge && BADGE_INTERACTIVE_TEXT,
+          badge && (!props.tone || props.tone === 'default' || props.tone === 'muted') && BADGE_INTERACTIVE_FOREGROUND,
+          inline && props.shrink === false && 'max-w-full',
+          inline && truncate && props.shrink !== false && 'grow basis-0'
+        )
+      }
+    },
+    icon(props: GenUiNodeProps<'Icon'>) {
+      return {
+        size: badge ? ('xs' as const) : GEN_UI_ICON_SIZE[props.size],
+        className: props.symbol === 'dot' ? cn('fill-current', !badge && 'size-2') : undefined
+      }
+    },
+    button(props: GenUiNodeProps<'Button'> & { composed: boolean }) {
+      return cn(
+        'max-w-full min-w-0 wrap-anywhere whitespace-normal',
+        props.width === 'fill' ? 'w-full' : 'w-fit',
+        props.width !== 'content' && 'shrink',
+        props.align === 'start' && 'justify-start text-start',
+        itemClasses(props),
+        inline && 'flex-wrap',
+        // A text action needs its label. A composed action can give space back inside its own row.
+        inline && (!props.composed ? 'basis-auto' : 'min-w-[min(100%,2rem)]')
+      )
+    }
+  }
+}
+
+export const genUiLayouts = { flow: layoutFor('flow'), inline: layoutFor('inline'), badge: layoutFor('badge') }

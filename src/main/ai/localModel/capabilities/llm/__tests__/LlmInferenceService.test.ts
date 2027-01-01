@@ -259,6 +259,26 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     expect(clientRequestMock).not.toHaveBeenCalled()
   })
 
+  it.each(['vulkan', 'cuda'])('checks CPU capacity when %s reports only total VRAM', async (backend) => {
+    const modelId = 'lfm2.5-1.2b-q4_k_m'
+    const gpuMemory = { kind: 'dedicated', totalBytes: 8 * 1024 ** 3 }
+    const load = (availableBytes: number) => {
+      probe.mockResolvedValueOnce({ backend, gpuMemory, totalBytes: 24 * 1024 ** 3, availableBytes })
+      clientRequestMock.mockImplementationOnce(async (_, input, { signal, onHostCall }) => ({
+        engine: input.engine,
+        ...(await onHostCall('prepareLoad', null, signal))
+      }))
+      return service.load(modelId)
+    }
+
+    await load(12 * 1024 ** 3)
+    expect(service.residency()?.session).toMatchObject({ backend: 'cpu', slots: 1 })
+    expect(service.getResidentPlan()?.memory).toMatchObject({ fit: 'runnable', contextSize: CONFIGURED_CTX })
+
+    await service.unload(modelId)
+    await expect(load(1024 ** 3)).rejects.toThrow(/budget/i)
+  })
+
   it('checks the live budget at allocation time and requires the selected accelerator', async ({ onTestFinished }) => {
     vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64' })
     onTestFinished(() => {

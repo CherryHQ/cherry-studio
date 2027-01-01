@@ -458,6 +458,44 @@ describe('packaged dependency contents', () => {
     }
   })
 
+  it.each([
+    ['darwin', 'arm64'],
+    ['darwin', 'x64'],
+    ['linux', 'arm64'],
+    ['linux', 'x64'],
+    ['win32', 'arm64'],
+    ['win32', 'x64']
+  ])('keeps only the %s %s WebRTC addon unpacked without wrapper sources', (platform, arch) => {
+    const patterns = [...config.files, ...getNativeModuleFilters(platform, arch)]
+    const allTargets = [
+      'darwin-arm64',
+      'darwin-x64',
+      'linux-arm64-glibc',
+      'linux-arm64-musl',
+      'linux-x64-glibc',
+      'linux-x64-musl',
+      'win32-arm64',
+      'win32-x64'
+    ]
+    const expectedTargets =
+      platform === 'linux' ? [`${platform}-${arch}-glibc`, `${platform}-${arch}-musl`] : [`${platform}-${arch}`]
+    for (const modules of ['node_modules', 'node_modules/consumer/node_modules']) {
+      for (const file of ['package.json', 'dist/index.js']) {
+        expect(includesFile(`${modules}/@webrtc-node/webrtc/${file}`, patterns), file).toBe(true)
+      }
+      expect(includesFile(`${modules}/@webrtc-node/webrtc/src/native/addon.cc`, patterns)).toBe(false)
+      for (const target of allTargets) {
+        const pkg = `${modules}/@webrtc-node/webrtc-${target}`
+        for (const file of ['package.json', 'webrtc_node.node']) {
+          expect(includesFile(`${pkg}/${file}`, patterns), `${pkg}/${file}`).toBe(expectedTargets.includes(target))
+        }
+      }
+    }
+    const unpackedPkg = `node_modules/@webrtc-node/webrtc-${expectedTargets[0]}`
+    expect(includesFile(`${unpackedPkg}/package.json`, config.asarUnpack)).toBe(true)
+    expect(includesFile(`${unpackedPkg}/webrtc_node.node`, config.asarUnpack)).toBe(true)
+  })
+
   it('keeps the files each trimmed package loads at runtime', () => {
     for (const file of [
       'node_modules/mammoth/lib/index.js',

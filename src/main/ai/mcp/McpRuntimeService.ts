@@ -95,6 +95,12 @@ import { projectServerInstructions } from './serverInstructions'
 import { ServerLogBuffer } from './ServerLogBuffer'
 import { forgetStdioLegacyHint } from './stdioLegacyHint'
 
+export interface McpTimeoutOverride {
+  readonly timeoutMs: number
+  readonly resetTimeoutOnProgress?: boolean
+  readonly maxTotalTimeoutMs?: number
+}
+
 type CallToolArgs = {
   mount?: HostedMount
   serverId: string
@@ -108,6 +114,9 @@ type CallToolArgs = {
   signal?: AbortSignal
   onProgress?: (progress: Progress) => void
   interactionContext?: McpInteractionContext
+  timeoutOverride?: McpTimeoutOverride
+  /** Notifies the caller when a desktop elicitation starts; the returned callback signals its end. */
+  onDesktopElicitation?: () => () => void
 }
 type RuntimeToolOutcome = McpCallToolOrTaskResult & { issuingServerKey?: string }
 type RuntimeCallToolArgs = Omit<CallToolArgs, 'serverId'> & { server: McpServer }
@@ -1248,7 +1257,9 @@ export class McpRuntimeService extends BaseService {
       scope,
       signal,
       onProgress,
-      interactionContext
+      interactionContext,
+      timeoutOverride,
+      onDesktopElicitation
     }: RuntimeCallToolArgs,
     mode: 'complete' | 'task'
   ): Promise<RuntimeToolOutcome> {
@@ -1295,12 +1306,18 @@ export class McpRuntimeService extends BaseService {
           if (mount && !mount.current(name)) throw new McpConfigurationError('Hosted MCP mount expired')
           checkDispatch()
         }
-        const host: McpInteractionContext | undefined = mount
+        const resolvedHost: McpInteractionContext | undefined = mount
           ? {
               ...this.resolveInteractionContext(server.id, {
                 sessionId: mount.scope.sessionId,
                 agentId: mount.scope.agentId,
-                requestId: toolCallId
+                requestId: toolCallId,
+                ...(interactionContext?.requestElicitation
+                  ? { requestElicitation: interactionContext.requestElicitation }
+                  : {}),
+                ...(interactionContext?.elicitationCapabilities
+                  ? { elicitationCapabilities: interactionContext.elicitationCapabilities }
+                  : {})
               }),
               roots: mount.roots,
               requestRoots: async () => {
@@ -1314,6 +1331,22 @@ export class McpRuntimeService extends BaseService {
               }
             }
           : this.resolveInteractionContext(server.id, { ...interactionContext, requestId: toolCallId })
+        let host = resolvedHost
+        // Desktop agent sessions resolve elicitation here rather than through the gateway caller.
+        if (onDesktopElicitation && resolvedHost?.requestElicitation && !interactionContext?.requestElicitation) {
+          const requestElicitation = resolvedHost.requestElicitation
+          host = {
+            ...resolvedHost,
+            requestElicitation: async (request, requestSignal) => {
+              const finish = onDesktopElicitation()
+              try {
+                return await requestElicitation(request, requestSignal)
+              } finally {
+                finish()
+              }
+            }
+          }
+        }
         const connection = await this.getOrCreateConnection(server, host ?? null, effectiveSignal)
         let appResourceUri: string | undefined
         if (audience) {
@@ -1327,9 +1360,9 @@ export class McpRuntimeService extends BaseService {
         const policy = resolveMcpRequestOptions(server)
         const callOptions: McpCallToolOptions = {
           signal: effectiveSignal,
-          timeoutMs: policy.timeout,
-          resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
-          maxTotalTimeoutMs: policy.maxTotalTimeout,
+          timeoutMs: timeoutOverride?.timeoutMs ?? policy.timeout,
+          resetTimeoutOnProgress: timeoutOverride?.resetTimeoutOnProgress ?? policy.resetTimeoutOnProgress,
+          maxTotalTimeoutMs: timeoutOverride?.maxTotalTimeoutMs ?? policy.maxTotalTimeout,
           interactionContext: host,
           onProgress: (progress, total) => {
             const update: Progress = { progress, ...(total === undefined ? {} : { total }) }
@@ -1597,12 +1630,15 @@ export class McpRuntimeService extends BaseService {
     serverId: string,
     method: McpForwardMethod,
     params: Record<string, unknown>,
-    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'>
+    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'> & {
+      timeoutOverride?: McpTimeoutOverride
+    }
   ): Promise<McpForwardResult> {
     const server = this.getServerById(serverId)
     if (isHostedMcpServer(server)) throw new McpConfigurationError('Hosted MCP requires an Agent mount')
     const checkDispatch = method === 'tools/call' ? this.bindDispatch(server, String(params.name)) : undefined
     const policy = resolveMcpRequestOptions(server)
+    const { timeoutOverride, ...forwardOptions } = options
     const result = await this.runRequest(
       server,
       'mcp.forward',
@@ -1611,10 +1647,10 @@ export class McpRuntimeService extends BaseService {
         checkDispatch?.()
         options.signal.throwIfAborted()
         return connection.forwardRequest(method, params, {
-          ...options,
-          timeoutMs: policy.timeout,
-          resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
-          maxTotalTimeoutMs: policy.maxTotalTimeout
+          ...forwardOptions,
+          timeoutMs: timeoutOverride?.timeoutMs ?? policy.timeout,
+          resetTimeoutOnProgress: timeoutOverride?.resetTimeoutOnProgress ?? policy.resetTimeoutOnProgress,
+          maxTotalTimeoutMs: timeoutOverride?.maxTotalTimeoutMs ?? policy.maxTotalTimeout
         })
       },
       options.signal
@@ -2045,9 +2081,25 @@ export class McpRuntimeService extends BaseService {
   ): McpInteractionContext | undefined {
     if (!context) return undefined
     if (context.sessionId) {
-      const host = application.get('AgentSessionRuntimeService').getMcpInteractionHost(context.sessionId)
-      if (!host) return undefined
-      context = { ...context, ...host }
+      let host: McpInteractionContext | undefined
+      try {
+        const sessionRuntime = application.get('AgentSessionRuntimeService')
+        host =
+          typeof sessionRuntime?.getMcpInteractionHost === 'function'
+            ? sessionRuntime.getMcpInteractionHost(context.sessionId)
+            : undefined
+      } catch {
+        host = undefined
+      }
+      if (!host) {
+        return context.requestElicitation ? context : undefined
+      }
+      context = {
+        ...context,
+        ...host,
+        ...(context.requestElicitation ? { requestElicitation: context.requestElicitation } : {}),
+        ...(context.elicitationCapabilities ? { elicitationCapabilities: context.elicitationCapabilities } : {})
+      }
     }
     if (!context.windowId || !context.topicId || context.requestElicitation) return context
     const host = context

@@ -5,11 +5,13 @@ import {
   type NativeRequest,
   type NativeSpeechStreamRequest,
   type NativeSuccess,
+  type NativeTranscriptionStreamRequest,
   nativeResponseSchema,
   SystemSpeechError,
   type SystemSpeechErrorCode
 } from './contracts'
 import { openSpeechStream } from './speechStream'
+import { openTranscriptionStream } from './transcriptionStream'
 
 export interface SystemSpeechNativeClientOptions {
   helperPath: string
@@ -85,6 +87,11 @@ export class SystemSpeechNativeClient {
   async stream(request: NativeSpeechStreamRequest, options: { signal?: AbortSignal } = {}) {
     await this.requireHelper(options.signal)
     return openSpeechStream(this.options, request, options.signal)
+  }
+
+  async transcribeStream(request: NativeTranscriptionStreamRequest, options: { signal?: AbortSignal } = {}) {
+    await this.requireHelper(options.signal)
+    return openTranscriptionStream(this.options, request, options.signal)
   }
 
   private async requireHelper(signal?: AbortSignal): Promise<void> {

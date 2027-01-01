@@ -44,7 +44,8 @@ type TranscriptionResources =
 export type TranscriptionModelDefinition = VoiceModelDefinition &
   TranscriptionResources & {
     id: LocalTranscriptionModelId
-    readonly transcriptionOperations: readonly TranscriptionOperation[]
+    /** Depends on the environment because a recogniser may only stream on newer systems. */
+    transcriptionOperations(environment: VoiceEnvironment): readonly TranscriptionOperation[]
     locales(signal?: AbortSignal): Promise<{ supported: string[]; installed: string[] }>
   }
 

@@ -15,7 +15,7 @@ import {
   useEffect
 } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -32,7 +32,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { voiceTargetManager } from '@renderer/services/voice'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import {
   COMPOSER_CLIPBOARD_FRAGMENT_MIME,
   createComposerClipboardFragment
@@ -1091,6 +1091,32 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
     render(<>{mocks.surfaceProps?.queueContent}</>)
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
+  })
+
+  it('shows a failed dictation above the input and retries into the same composer', async () => {
+    const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+      phase: 'failed',
+      error: 'locale_limit_reached',
+      elapsedMs: 0,
+      recoveryAvailable: false
+    })
+    const markCurrent = vi.spyOn(voiceTargetManager, 'markCurrent').mockReturnValue(true)
+    const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+      result: Promise.resolve(),
+      stop: async () => {},
+      cancel: async () => {}
+    })
+    onTestFinished(() => [snapshot, markCurrent, start].forEach((spy) => spy.mockRestore()))
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    const { container } = render(<QuickPanelProvider>{mocks.surfaceProps?.queueContent}</QuickPanelProvider>)
+    const notice = within(container).getByRole('status')
+    expect(notice).toHaveTextContent('settings.voice.status.locale_limit_reached')
+
+    await userEvent.setup().click(within(notice).getByRole('button', { name: 'common.retry' }))
+
+    expect(markCurrent).toHaveBeenCalledWith(mocks.surfaceProps?.voiceTarget?.targetId)
+    expect(start).toHaveBeenCalledOnce()
   })
 
   it('does not flash the quota notice banner while Cherry Cloud availability is unknown or stale', () => {
@@ -4840,30 +4866,7 @@ describe('ChatComposer', () => {
     expect(forkAndResend).toHaveBeenCalledWith('message-1', [{ type: 'text', text: 'edited prompt' }], undefined)
   })
 
-  it('does not lock the model selector while editing without a multi-model cohort', async () => {
-    const message = {
-      id: 'message-1',
-      role: 'user',
-      topicId: topic.id,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      status: 'success'
-    } as const
-    const parts = [{ type: 'text', text: 'old prompt' }] as any[]
-
-    render(
-      <MessageEditingProvider>
-        <StartEditingOnMount message={message as any} parts={parts} />
-        <ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />
-      </MessageEditingProvider>
-    )
-
-    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
-
-    expect(screen.getByTestId('model-selector')).toBeInTheDocument()
-    expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute('data-disabled', 'false')
-  })
-
-  it('does not carry models selected during an edit into the next normal send', async () => {
+  it('restores the normal multi-model draft after a single-model edit resend', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn().mockResolvedValue(undefined)
     const forkAndResend = vi.fn().mockResolvedValue(undefined)
@@ -4884,20 +4887,24 @@ describe('ChatComposer', () => {
       </MessageEditingProvider>
     )
 
+    await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+    await user.click(screen.getByRole('button', { name: 'select models 1 and 2' }))
     await user.click(screen.getByRole('button', { name: 'start editing' }))
     await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
-    await user.click(screen.getByText('toggle model multi select'))
-    await user.click(screen.getByText('select models 1 and 2'))
+    expect(screen.queryByRole('button', { name: 'toggle model multi select' })).not.toBeInTheDocument()
 
     await mocks.surfaceProps?.onSendDraft({ text: 'edited prompt', tokens: [] })
 
     await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
-    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '2')
 
     await mocks.surfaceProps?.onSendDraft({ text: 'next prompt', tokens: [] })
 
-    expect(onSend).toHaveBeenCalledWith('next prompt', expect.objectContaining({ mentionedModels: [model.id] }))
+    expect(onSend).toHaveBeenCalledWith(
+      'next prompt',
+      expect.objectContaining({ mentionedModels: [model.id, modelB.id] })
+    )
   })
 
   it('restores the resolved runtime model when editing started while model loading was pending', async () => {
@@ -9413,6 +9420,51 @@ describe('ChatComposer', () => {
       await user.keyboard('{Enter}')
       await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2))
       expect(onSend).toHaveBeenLastCalledWith('H', expect.objectContaining({ mentionedModels: [aimockModel.id] }))
+    })
+
+    it('changes the assistant resend target instead of offering temporary multi-model mentions (#31214)', async () => {
+      const user = userEvent.setup()
+      const disabledProvider = { ...codexProvider, isEnabled: false }
+      const enabledProvider = { ...codexProvider, id: localModel.providerId, name: 'Local' }
+      mocks.assistant = { ...mocks.assistant, modelId: codexModel.id }
+      mocks.model = codexModel
+      mocks.selectedModel = localModel
+      mocks.modelsRecords = [codexModel, localModel]
+      const forkAndResend = vi.fn().mockResolvedValue(undefined)
+      mocks.chatWrite = { forkAndResend, getDirectAssistantModelIds: () => [] }
+      const message = { id: 'no-reply', topicId: topic.id, role: 'user', status: 'success' }
+      const parts = [{ type: 'text', text: 'Original prompt' }]
+      const renderComposer = (editing: boolean) => (
+        <QuickPanelProvider>
+          <MessageEditingProvider>
+            <StartEditingOnMount enabled={editing} message={message} parts={parts} />
+            <StartEditingButton message={message} parts={parts} />
+            <ChatPlacementComposer
+              placement="docked"
+              topic={topic}
+              onSend={vi.fn()}
+              resolvedProviders={[disabledProvider, enabledProvider]}
+            />
+          </MessageEditingProvider>
+        </QuickPanelProvider>
+      )
+      const view = render(renderComposer(true))
+      await waitFor(() => expect(screen.getByText(disabledTextFor(disabledProvider.name))).toBeVisible())
+      expect(screen.queryByRole('button', { name: 'toggle model multi select' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'true')
+
+      await user.click(screen.getByRole('button', { name: 'select model 2' }))
+      expect(mocks.setModel).toHaveBeenCalledWith(localModel, {})
+      mocks.assistant = { ...mocks.assistant, modelId: localModel.id }
+      mocks.model = localModel
+      view.rerender(renderComposer(false))
+      await waitFor(() => expect(screen.queryByText(disabledTextFor(disabledProvider.name))).not.toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: 'chat.input.send' }))
+      await waitFor(() => expect(forkAndResend).toHaveBeenCalledWith(message.id, parts, expect.anything()))
+
+      await user.click(screen.getByRole('button', { name: 'start editing' }))
+      expect(screen.queryByRole('button', { name: 'toggle model multi select' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'false')
     })
 
     it('uses inherited-edit guidance when editing a user message with locked disabled models (#29970)', async () => {

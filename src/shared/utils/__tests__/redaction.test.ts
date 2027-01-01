@@ -7,6 +7,7 @@ import {
   redactDeep,
   redactEmbeddedUrls,
   REDACTED,
+  redactDiagnosticText,
   redactLiteral,
   redactRecord,
   redactSecretText,
@@ -388,6 +389,89 @@ describe('redactSecretText', () => {
     const message = realTomlParseErrorMessage(`api_key = "sk-ant-don't-SECRET"\nbroken=====`)
     expect(message).toContain('SECRET') // sanity: the real message does leak it pre-redaction
     expect(redactSecretText(message)).not.toContain('SECRET')
+  })
+})
+
+describe('redactDiagnosticText', () => {
+  it.each([
+    ['open /Users/alice/Documents/a.pdf', 'open ~/Documents/a.pdf'],
+    ['open /home/carol/c.pdf', 'open ~/c.pdf'],
+    ['open C:\\Users\\bob\\Desktop\\b.pdf', 'open ~\\Desktop\\b.pdf'],
+    ['open c:\\users\\bob\\Desktop', 'open ~\\Desktop'],
+    ['{"path":"C:\\\\Users\\\\bob\\\\Desktop"}', '{"path":"~\\\\Desktop"}'],
+    ['open C:\\Users\\John Smith\\AppData\\x.log', 'open ~\\AppData\\x.log'],
+    ['open C:/Users/John Smith/AppData', 'open ~/AppData'],
+    ['read C:\\Users\\Jane Mary Doe\\prefs.json', 'read ~\\prefs.json'],
+    ['read C:/Users/Jane Mary Doe/prefs.json', 'read ~/prefs.json'],
+    ['read C:\\Users\\Jane Doe/prefs.json', 'read ~/prefs.json'],
+    ['read C:/Users/Jane Doe\\prefs.json', 'read ~\\prefs.json'],
+    ['{"path":"C:\\\\Users\\\\Jane Doe/prefs.json"}', '{"path":"~/prefs.json"}'],
+    ['{"path":"C:\\\\Users\\\\Jane Mary Doe\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}'],
+    ['read C:\\Users\\Jane 123\\prefs.json', 'read ~\\prefs.json'],
+    ['read C:/Users/Jane 123/prefs.json', 'read ~/prefs.json'],
+    ['read C:\\Users\\Jane 123\\2024\\x.log', 'read ~\\2024\\x.log'],
+    ['{"path":"C:\\\\Users\\\\Jane 123\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}'],
+    ['open C:/Users/Jane Doe/My Documents/file.txt', 'open ~/My Documents/file.txt'],
+    ['C:/Users/Jane Doe/Documents is missing', '~/Documents is missing'],
+    ['C:/Users/Jane Doe/projects is missing', '~/projects is missing'],
+    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.'],
+    ['Cannot open C:/Users/Jane Doe/projects.', 'Cannot open ~/projects.'],
+    ['Cannot open C:/Users/Jane Doe/projects: EPERM', 'Cannot open ~/projects: EPERM'],
+    ['Cannot open C:\\Users\\Jane Doe/downloads, please check', 'Cannot open ~/downloads, please check'],
+    ['C:\\Users\\Jane Doe/projects is missing', '~/projects is missing']
+  ])('replaces the home directory in %s', (text, expected) => {
+    expect(redactDiagnosticText(text)).toBe(expected)
+  })
+
+  it('stops a username at the first word when no separator follows it', () => {
+    expect(redactDiagnosticText('missing C:\\Users\\bob is gone; retry')).toBe('missing ~ is gone; retry')
+  })
+
+  it('does not absorb the rest of a sentence into a Windows username', () => {
+    expect(redactDiagnosticText('C:\\Users\\bob failed with code 5/6')).toBe('~ failed with code 5/6')
+    expect(redactDiagnosticText('C:/Users/bob failed with code 5/6')).toBe('~ failed with code 5/6')
+    expect(redactDiagnosticText('C:/Users/bob failed with code 5/6.')).toBe('~ failed with code 5/6.')
+    expect(redactDiagnosticText('C:/Users/bob last modified on 5/6/2026')).toBe('~ last modified on 5/6/2026')
+    expect(redactDiagnosticText('Cannot open C:\\Users\\bob for read/write access')).toBe(
+      'Cannot open ~ for read/write access'
+    )
+  })
+
+  it.each([
+    ['Cannot open C:/Users/bob for read/write.', 'Cannot open ~ for read/write.'],
+    ['Cannot open C:/Users/bob for read/write, then retry', 'Cannot open ~ for read/write, then retry'],
+    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}'],
+    [
+      '{"message":"Cannot open C:\\\\Users\\\\bob for read/write access"}',
+      '{"message":"Cannot open ~ for read/write access"}'
+    ]
+  ])('keeps a sentence-ending slash expression after a Windows home directory in %s', (text, expected) => {
+    expect(redactDiagnosticText(text)).toBe(expected)
+  })
+
+  it('masks the whole account name when a forward-slash path could continue into prose', () => {
+    // `bob for read/write access` reads like `Jane Doe/projects is missing`; leaking a surname costs more than prose.
+    expect(redactDiagnosticText('Cannot open C:/Users/bob for read/write access')).toBe('Cannot open ~/write access')
+  })
+
+  it('still masks a multi-word username when a backslash path follows it in prose', () => {
+    expect(redactDiagnosticText('C:\\Users\\John Smith\\Documents is missing')).toBe('~\\Documents is missing')
+    expect(redactDiagnosticText('{"path":"C:\\\\Users\\\\John Smith\\\\x"}')).toBe('{"path":"~\\\\x"}')
+  })
+
+  it('leaves lowercase API routes that look like POSIX home paths intact', () => {
+    expect(redactDiagnosticText('GET /users/me returned 404')).toBe('GET /users/me returned 404')
+  })
+
+  it('leaves URL paths that merely contain a home-like segment intact', () => {
+    const text = 'GET https://example.com/home/docs and https://example.com/Users/list failed'
+    expect(redactDiagnosticText(text)).toBe(text)
+  })
+
+  it('redacts secrets together with the home directory', () => {
+    const result = redactDiagnosticText('Bearer sk-proj-abcdefghijklmnopqrstuvwxyz123456 at /Users/alice/app.js')
+    expect(result).not.toContain('sk-proj-abcdefghijklmnopqrstuvwxyz123456')
+    expect(result).not.toContain('alice')
   })
 })
 

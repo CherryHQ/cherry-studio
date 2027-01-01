@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-31-retired-builtin-official-migration.md
+2026-12-31-retired-builtin-official-migration.md: 0e1a4809e039de9b1d98d989589181fa066e0b68
+2026-12-31-retired-builtin-official-migration.zh.md: ad666a7601b18043b85cbff9c66027d30aec5614

@@ -395,8 +395,8 @@ describe('addNoteInDirectory', () => {
 describe('uploadNotes', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('imports picker and folder Markdown files with one .md suffix and keeps both same-name notes', async () => {
-    const saved = new Map<string, string>()
+  it('imports picker and folder Markdown files under visible, distinct names with one .md suffix', async () => {
+    const saved = new Map([['/notes/_.NET.md', 'Existing']])
     const file = {
       mkdir: vi.fn(),
       checkFileName: async (dir: string, name: string) => ({
@@ -405,7 +405,7 @@ describe('uploadNotes', () => {
       write: async (path: string, content: string) => saved.set(path, content)
     }
     vi.stubGlobal('api', { file })
-    const inputs = ['README.md', 'README.markdown', 'guide/CHANGELOG.MD', 'guide/FAQ.MarkDown', 'skip.txt'].map(
+    const inputs = ['README.md', 'README.markdown', 'guide/.NET/CHANGELOG.MD', '.NET.MarkDown', 'skip.txt'].map(
       (path) => {
         const name = path.slice(path.lastIndexOf('/') + 1)
         const bytes = name === 'README.markdown' ? Buffer.from('\uFEFF' + path, 'utf16le') : Buffer.from(path)
@@ -422,12 +422,13 @@ describe('uploadNotes', () => {
       skippedFiles: 1,
       failedFiles: 0
     })
-    expect(saved.size).toBe(4)
+    expect(saved.size).toBe(5)
+    expect(saved.get('/notes/_.NET.md')).toBe('Existing')
+    expect(saved.get('/notes/_.NET1.md')).toBe('.NET.MarkDown')
     expect(new Set([saved.get('/notes/README.md'), saved.get('/notes/README1.md')])).toEqual(
       new Set(['README.md', 'README.markdown'])
     )
-    expect(saved.get('/notes/guide/CHANGELOG.md')).toBe('guide/CHANGELOG.MD')
-    expect(saved.get('/notes/guide/FAQ.md')).toBe('guide/FAQ.MarkDown')
+    expect(saved.get('/notes/guide/_.NET/CHANGELOG.md')).toBe('guide/.NET/CHANGELOG.MD')
   })
 
   it('rejects unverified GBK notes before writing and decodes mixed batches using per-file encodings', async () => {
