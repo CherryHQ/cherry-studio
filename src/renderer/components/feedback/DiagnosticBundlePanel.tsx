@@ -216,7 +216,7 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({
     <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-0 overflow-hidden">
       <ScrollArea contentProps={{ className: 'px-6 py-2' }} className="min-h-0">
         {attachedDiagnosis ? (
-          <p className="text-muted-foreground mb-4 text-sm">
+          <p className="mb-4 text-sm text-muted-foreground">
             {t('settings.about.diagnostics.report.ai_diagnosis_included')}
           </p>
         ) : null}
@@ -251,7 +251,7 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({
       </ScrollArea>
 
       {actionError ? (
-        <p role="alert" className="text-error px-6 pt-3 text-xs">
+        <p role="alert" className="px-6 pt-3 text-xs text-error">
           {actionError}
         </p>
       ) : null}

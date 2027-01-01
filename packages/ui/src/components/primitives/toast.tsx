@@ -5,6 +5,7 @@ import { createContext, use, useEffect, useMemo, useRef, useState, useSyncExtern
 
 import { cn } from '../../lib/utils'
 import { Button } from './button'
+import { Icon } from './icon'
 
 export type ToastType = 'error' | 'success' | 'warning' | 'info' | 'loading'
 type StaticToastType = Exclude<ToastType, 'loading'>
@@ -363,11 +364,11 @@ export const ToastProvider = ({ children, labels }: { children: React.ReactNode;
 )
 
 const typeIconMap: Record<ToastType, React.ReactNode> = {
-  error: <AlertCircle className="size-4 text-error" />,
-  success: <CheckCircle2 className="size-4 text-success" />,
-  warning: <AlertTriangle className="size-4 text-warning" />,
-  info: <Info className="size-4 text-info" />,
-  loading: <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
+  error: <Icon icon={AlertCircle} size="md" tone="error" />,
+  success: <Icon icon={CheckCircle2} size="md" tone="success" />,
+  warning: <Icon icon={AlertTriangle} size="md" tone="warning" />,
+  info: <Icon icon={Info} size="md" tone="info" />,
+  loading: <Icon icon={LoaderCircle} size="md" tone="muted" className="animate-spin" />
 }
 
 const getToastA11yProps = (type: ToastType): Pick<React.HTMLAttributes<HTMLDivElement>, 'aria-live' | 'role'> => {

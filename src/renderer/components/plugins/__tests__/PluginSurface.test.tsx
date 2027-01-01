@@ -103,6 +103,50 @@ it('keeps the full badge name and only activates an explicitly bound host contro
   act(() => views.dispose())
 })
 
+it('gives interactive badges distinct hover affordance and activates summary badges', async () => {
+  const user = userEvent.setup()
+  const label = '#42 · Failed · +1'
+  request.mockResolvedValueOnce(
+    surfaceReading.parse({
+      revision: 3,
+      bindings: [{ kind: 'summary', slot: 'badge', ref: 'summary' }],
+      badge: {
+        label,
+        tone: 'error',
+        opensSummary: true,
+        content: {
+          elements: [
+            { type: 'Stack', id: 's', props: { direction: 'horizontal' }, children: ['n', 'm'] },
+            { type: 'Text', id: 'n', props: { text: '#42', variant: 'caption' } },
+            { type: 'Text', id: 'm', props: { text: '+1', variant: 'caption', tone: 'muted' } }
+          ]
+        }
+      }
+    })
+  )
+  const views = new SurfaceViews('cherry.demo', 3)
+  const activate = vi.fn().mockResolvedValue(undefined)
+  const app = render(<SurfaceBadge scope={scope} views={views} onActivate={activate} />)
+  const pane = within(app.container)
+  const button = await pane.findByRole('button', { name: label })
+  expect(button.className).toContain('group/badge')
+  expect(button.className).toContain('hover:bg-secondary-hover')
+  const numberEl = within(button).getByText('#42')
+  expect(numberEl.className).toContain('group-hover/badge:underline')
+  expect(numberEl.className).toContain('group-hover/badge:text-foreground')
+  await user.click(button)
+  expect(activate).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ pluginId: 'cherry.demo', generation: 3, revision: 3, slot: 'badge', ref: 'summary' })
+  )
+
+  // Passive badges omit interactive group and hover surface classes.
+  app.rerender(<SurfaceBadge scope={scope} views={views} />)
+  const passive = pane.getByRole('img', { name: label })
+  expect(passive.className).not.toContain('group/badge')
+  expect(passive.className).not.toContain('hover:bg-secondary-hover')
+  act(() => views.dispose())
+})
+
 it('ignores extra styling and JSX overrides on plugin documents and their hints', async () => {
   type Props = ComponentProps<typeof SurfaceGenUi>
   expectTypeOf<Extract<keyof Props, 'style' | 'className' | 'actionHint' | 'imageComponent'>>().toEqualTypeOf<never>()
