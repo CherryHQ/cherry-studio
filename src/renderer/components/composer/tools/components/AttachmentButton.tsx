@@ -31,15 +31,20 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
       const useAllFiles = extensions.length > 20
 
       setSelecting(true)
-      const _files = await window.api.file.select({
-        properties: ['openFile', 'multiSelections'],
-        filters: [
-          {
-            name: 'Files',
-            extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', ''))
-          }
-        ]
-      })
+      const _files = await window.api.file
+        .select({
+          properties: ['openFile', 'multiSelections'],
+          filters: [
+            {
+              name: 'Files',
+              extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', ''))
+            }
+          ]
+        })
+        .catch(() => {
+          toast.error(t('chat.input.file_error'))
+          return null
+        })
       setSelecting(false)
       window.requestAnimationFrame(() => restoreFocus?.())
 
