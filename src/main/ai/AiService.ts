@@ -2247,6 +2247,8 @@ export class AiService extends BaseService {
       }
     }
     const remote = await listModelsFromProvider(provider, undefined, { throwOnError: request.throwOnError })
+    // Registry supplementation must not reintroduce models hidden by the provider's discovery policy.
+    if (remote.hiddenModelIds) return { models: remote.models, hiddenModelIds: remote.hiddenModelIds }
     let models = remote.models
     if (provider.supplementModelsFromRegistry) {
       const registryModels = providerRegistryService.listProviderRegistryModels({
@@ -2284,15 +2286,14 @@ export class AiService extends BaseService {
       isExternalCli: isExternalCliProvider(provider),
       supportsChat: model.supportsChat !== false && (chatPrimary || !isNonChatModel(model)),
       listModels: async (signal: AbortSignal) => {
-        const { models } = await listModelsFromProvider(
+        const { models, hiddenModelIds = [] } = await listModelsFromProvider(
           { ...provider, defaultChatEndpoint: endpoint.endpointType },
           signal,
           { throwOnError: true }
         )
-        return models.flatMap((candidate) =>
-          candidate.apiModelId === undefined
-            ? []
-            : [resolveWireModelId({ ...model, apiModelId: candidate.apiModelId }, endpoint.endpointType)]
+        const ids = models.flatMap((candidate) => (candidate.apiModelId === undefined ? [] : [candidate.apiModelId]))
+        return [...ids, ...hiddenModelIds].map((apiModelId) =>
+          resolveWireModelId({ ...model, apiModelId }, endpoint.endpointType)
         )
       },
       checkConversation: (signal: AbortSignal) =>

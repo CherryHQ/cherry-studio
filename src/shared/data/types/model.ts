@@ -490,4 +490,6 @@ export interface ListedModels<M = Partial<Model>> {
   models: M[]
   /** Names the provider lists but that are dropped from the model list. */
   skippedModels?: string[]
+  /** Live API IDs hidden from automatic discovery but valid for saved models. */
+  hiddenModelIds?: string[]
 }

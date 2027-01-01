@@ -2384,8 +2384,9 @@ describe('listModels — Hostlinku', () => {
       }
     })
 
-    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    const { models, hiddenModelIds } = await listModels(provider, undefined, { throwOnError: true })
 
+    expect(hiddenModelIds).toEqual(['serverless-model', 'unknown-mode', 'gpt-6-3-astra'])
     expect(models).toMatchObject([{ apiModelId: 'deepseek-v4-1-flash', providerId: 'hostlinku' }])
     expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
     const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers: HeadersInit }

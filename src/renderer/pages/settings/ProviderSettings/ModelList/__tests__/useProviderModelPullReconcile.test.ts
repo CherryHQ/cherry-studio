@@ -579,6 +579,34 @@ describe('useProviderModelPullReconcile', () => {
     expect(result.current.staleModelIds).toEqual([])
   })
 
+  it('keeps a manually added Hostlinku Performance model and cleans only retired models', async () => {
+    const providerId = 'hostlinku'
+    const saved = (apiModelId: string) => ({
+      ...localModel,
+      providerId,
+      apiModelId,
+      presetModelId: apiModelId,
+      id: providerId + '::' + apiModelId
+    })
+    const manual = saved('gpt-6-3-astra')
+    const retired = saved('retired')
+    useProviderMock.mockReturnValue({ provider: { id: providerId }, enableProvider: enableProviderMock })
+    useModelsMock.mockReturnValue({ models: [manual, retired] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [], hiddenModelIds: [manual.apiModelId] })
+    const { result } = renderHook(() => useProviderModelPullReconcile(providerId))
+    act(() => {
+      result.current.openPullReconcile()
+    })
+    await waitFor(() => expect(result.current.staleModelIds).toEqual([retired.id]))
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(reconcileTriggerMock).toHaveBeenCalledWith({
+      params: { providerId },
+      body: { toAdd: [], toRemove: [retired.id] }
+    })
+  })
+
   it('cleans stale models through reconcile', async () => {
     reconcileTriggerMock.mockResolvedValueOnce([catalogModel, fetchedModel])
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
