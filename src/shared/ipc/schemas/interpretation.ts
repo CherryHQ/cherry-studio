@@ -12,7 +12,11 @@ import type {
   InterpretationSnapshot,
   InterpretationSystemSoundState,
   InterpretationTranscript,
-  InterpretationTranscriptItem
+  InterpretationTranscriptItem,
+  SpokenReadingRequest,
+  SpokenSample,
+  SpokenTranslationState,
+  SpokenVoiceList
 } from '@shared/ai/interpretation'
 
 import { defineRoute } from '../define'
@@ -178,6 +182,31 @@ export const interpretationRequestSchemas = {
         .refine((samples) => samples.length === CAPTURE_CHUNK_FRAMES && samples.every(Number.isFinite))
     }),
     output: z.boolean()
+  }),
+  'ai.interpretation.spoken.get_state': defineRoute({
+    input: z.void(),
+    output: z.custom<SpokenTranslationState>()
+  }),
+  'ai.interpretation.spoken.list_voices': defineRoute({
+    input: z.strictObject({ language: languageTag }),
+    output: z.custom<SpokenVoiceList>()
+  }),
+  /** With the saved voice and speed. Refused as busy while a session or a dictation would hear it. */
+  'ai.interpretation.spoken.sample': defineRoute({
+    input: z.strictObject({ language: languageTag, text: z.string().min(1).max(500) }),
+    output: z.custom<SpokenSample>()
+  }),
+  /**
+   * `output` says which device the page plays on, or null if the chosen one is missing. Send it when the page is
+   * ready and after every change: it stops what is being read. `closed` says that the page plays nothing any more.
+   */
+  'ai.interpretation.spoken.report': defineRoute({
+    input: z.discriminatedUnion('type', [
+      z.strictObject({ type: z.literal('output'), deviceId: z.string().max(512).nullable() }),
+      z.strictObject({ type: z.literal('closed') }),
+      z.strictObject({ type: z.enum(['ended', 'failed']), readingId: z.uuid() })
+    ]),
+    output: z.void()
   })
 }
 
@@ -199,4 +228,7 @@ export type InterpretationEventSchemas = {
   'ai.interpretation.system_sound.check_requested': { readonly checkId: string }
   /** Sent to the caption window: everything that is wanted now. What is not in the list ends. */
   'ai.interpretation.capture.requested': readonly InterpretationCaptureRequest[]
+  /** Sent to the caption window. Null when it has to be silent at once. */
+  'ai.interpretation.spoken.requested': SpokenReadingRequest | null
+  'ai.interpretation.spoken.state_changed': SpokenTranslationState
 }

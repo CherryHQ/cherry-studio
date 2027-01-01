@@ -572,6 +572,20 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.minutes.model_id': string | null
     // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.catch_up': boolean
+    // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.device_id': string | null
+    // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.enabled': boolean
+    // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.headphones': PreferenceTypes.InterpretationOutputDevices
+    // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.speed': number
+    // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.voices': PreferenceTypes.InterpretationVoices
+    // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.volume': number
+    // target-key-definitions/complex/complex
     'feature.interpretation.transcript.keep': PreferenceTypes.InterpretationTranscriptKeeping
     // target-key-definitions/complex/complex
     'feature.local_model.chat_settings': PreferenceTypes.LocalChatModelSettings
@@ -1163,6 +1177,13 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.minutes.auto': false,
     'feature.interpretation.minutes.confirmed_receivers': [],
     'feature.interpretation.minutes.model_id': null,
+    'feature.interpretation.spoken.catch_up': true,
+    'feature.interpretation.spoken.device_id': null,
+    'feature.interpretation.spoken.enabled': false,
+    'feature.interpretation.spoken.headphones': [],
+    'feature.interpretation.spoken.speed': 1,
+    'feature.interpretation.spoken.voices': {  },
+    'feature.interpretation.spoken.volume': 80,
     'feature.interpretation.transcript.keep': 'ask',
     'feature.local_model.chat_settings': {  },
     'feature.local_model.download_source': 'auto',
@@ -1348,7 +1369,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 427
+ * - 总配置项: 434
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

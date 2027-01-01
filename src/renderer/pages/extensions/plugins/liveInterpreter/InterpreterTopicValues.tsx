@@ -7,7 +7,7 @@ import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { isMac } from '@renderer/utils/platform'
 import type { PluginTopicValuesProps } from '@renderer/utils/pluginUi'
-import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
+import type { InterpretationEngineInfo, SpokenTranslationProblem } from '@shared/ai/interpretation'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { isActive } from './interpreterSetup'
@@ -18,11 +18,20 @@ import { useInterpreterSetup } from './useInterpreterSetup'
 import { useKeptTranscripts } from './useKeptTranscripts'
 import { useMicrophones, useMicrophoneState } from './useMicrophone'
 import { useSoundSource } from './useSoundSource'
+import { useSpokenState } from './useSpokenState'
 
 const SOURCE_LABELS = {
   system: 'interpretation.settings.source_system',
   both: 'interpretation.settings.source_both_row'
 } as const
+
+const SPOKEN_PROBLEMS = {
+  'voice-unavailable': 'interpretation.settings.spoken.attention_voice',
+  'voice-failed': 'interpretation.settings.spoken.attention_voice',
+  'output-unavailable': 'interpretation.settings.spoken.output_missing',
+  'not-played': 'interpretation.settings.spoken.attention_silent',
+  'hears-own-sound': 'interpretation.settings.spoken.attention_silent'
+} as const satisfies Record<SpokenTranslationProblem['reason'], string>
 
 /** What each topic is currently set to, for its row on the first page. */
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
@@ -48,6 +57,8 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
     if (usesSystem && system?.permission === 'denied') return t('interpretation.error.system_sound_permission')
     return undefined
   }
+  const [spoken] = usePreference('feature.interpretation.spoken.enabled')
+  const spokenProblem = useSpokenState()?.problem?.reason
 
   const installing = problem === 'model_installing'
   const place = (info: InterpretationEngineInfo) => {
@@ -69,6 +80,10 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
     },
     captions: {
       label: [t(PRESET_LABELS[look.preset]), t(CONTENT_LABELS[look.content]), look.size].join(' · ')
+    },
+    spoken: {
+      label: t(spoken ? 'common.enabled' : 'common.disabled'),
+      ...(spoken && spokenProblem && { attention: t(SPOKEN_PROBLEMS[spokenProblem]) })
     },
     transcript: {
       label:

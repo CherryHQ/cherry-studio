@@ -9,8 +9,8 @@ import type { InterpretationListeningState, MicrophonePermission } from '@shared
 import type { InterpretationMicrophoneSensitivity } from '@shared/data/preference/preferenceTypes'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
+import { DeviceOption, type DeviceOptionProps } from './DeviceOption'
 import { LevelMeter } from './LevelMeter'
-import { RadioDot } from './RadioDot'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { Segments, Setting, SettingPanel } from './Setting'
 import { SoundSourcePanel } from './SoundSourcePanel'
@@ -156,31 +156,19 @@ function Permission({ permission }: { readonly permission: MicrophonePermission 
   )
 }
 
-interface DeviceProps {
-  readonly name: string
-  readonly checked: boolean
+interface DeviceProps extends Omit<DeviceOptionProps, 'group' | 'children'> {
   /** Absent while the microphone is closed. Only the chosen one is ever open. */
   readonly level?: number
-  /** Absent for a microphone that is not there. */
-  readonly onChoose?: () => void
 }
 
-function Device({ name, checked, level, onChoose }: DeviceProps) {
+function Device({ level, ...option }: DeviceProps) {
   const { t } = useTranslation()
   return (
-    <label className="group relative flex min-h-9 cursor-pointer items-center gap-3 rounded-lg px-2 has-checked:bg-accent has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50">
-      <input
-        type="radio"
-        name="interpreter-microphone"
-        className="sr-only"
-        aria-label={name}
-        checked={checked}
-        onChange={() => onChoose?.()}
-      />
-      <RadioDot />
-      <span className="min-w-0 flex-1 py-1.5 text-sm wrap-anywhere">{name}</span>
-      {checked && level !== undefined && <LevelMeter label={t('settings.voice.microphone.level')} level={level} />}
-    </label>
+    <DeviceOption group="interpreter-microphone" {...option}>
+      {option.checked && level !== undefined && (
+        <LevelMeter label={t('settings.voice.microphone.level')} level={level} />
+      )}
+    </DeviceOption>
   )
 }
 

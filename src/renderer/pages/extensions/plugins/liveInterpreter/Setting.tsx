@@ -122,13 +122,14 @@ interface SliderProps {
   readonly unit?: string
   readonly min: number
   readonly max: number
+  readonly step?: number
   readonly value: number
   readonly onPreview: (value: number) => void
   readonly onSave: (value: number) => void
 }
 
 /** Shows its effect while it moves and saves once, on release. */
-export function SettingSlider({ label, unit = '', min, max, value, onPreview, onSave }: SliderProps) {
+export function SettingSlider({ label, unit = '', min, max, step, value, onPreview, onSave }: SliderProps) {
   return (
     <div className="flex w-44 min-w-0 items-center gap-3">
       <Slider
@@ -136,6 +137,7 @@ export function SettingSlider({ label, unit = '', min, max, value, onPreview, on
         className="min-w-0 flex-1"
         min={min}
         max={max}
+        step={step}
         value={[value]}
         getThumbAriaLabel={() => label}
         getThumbAriaValueText={(shown) => `${shown}${unit}`}

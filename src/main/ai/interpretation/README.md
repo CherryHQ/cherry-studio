@@ -177,6 +177,40 @@ counters moving so lost audio is reported as an `audio-lost` gap.
 `onStateChanged` fires with every state that windows receive. It carries no captions. `onTextDropped` names a session
 once its text is gone from memory, because it was cleared or the next session began. Whatever was made from that text
 has to go as well.
+`onSessionEvent` fires with everything that
+windows receive, captions included.
+
+## Read translations aloud
+
+`SpokenTranslationService` reads finished translations while `feature.interpretation.spoken.enabled` is on. The
+[spoken translation Spec](../../../../.agents/notes/proposed/feature/2026-12-31-spoken-translation.md) owns the rules.
+
+| File in `spokenTranslation/` | Does |
+| --- | --- |
+| `ReadingQueue.ts` | Orders the sentences that wait, speeds up, and skips to the newest |
+| `spokenVoices.ts` | Finds the chosen voice or that of the system, and never replaces a missing one |
+| `ownVoiceRule.ts` | Decides what keeps a session from interpreting its own voice, and remembers when the microphone has to be silent |
+| `SpokenTranslationService.ts` | Follows the session, makes the sound of one sentence at a time, and gives it to the window |
+
+- It follows the session through `onSessionEvent` and never changes it. An engine needs to do nothing for it, except
+  to mark speech that was not translated by the same `lang` on both sides.
+- The caption window plays, through `useSpokenTranslation` in `src/renderer/components/interpretation/spoken/`. It
+  sends `spoken.report` with its output device when it is ready and after every change, with `ended` or `failed`
+  after each reading, and with `closed` when something takes its place, such as an error page. `spoken.requested`
+  carries a WAV file, or null for silence at once. The sound never leaves the application for another program, so that
+  a capture of system sound can leave it out.
+- `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
+  the captions, and `toMs` is absent while it may still be heard.
+- The plugin's page for spoken translation edits `feature.interpretation.spoken.*`. `spoken.list_voices` gives it the
+  installed voices of a language, and the one that reads without a choice.
+- The microphone is silent while it can hear a reading. `connectOwnVoice` of `InterpretationMicrophoneService` puts
+  silence into the chunks by their session time, before gain and speech detection, so a chunk that comes late is
+  treated correctly. Nothing else may decide whether a source can hear the voice.
+- A second source joins through `getSources`. Say `ownSoundLeftOut: true` only if its capture is known to leave out
+  Cherry Studio. Otherwise nothing is read in that session.
+- Beside system sound, a reading waits for a pause only until the oldest sentence is four seconds old. Speech is
+  detected in the mix, and a call may never pause.
+- An engine that returns speech itself would supply its sound where `synthesize` does now. Everything after that stays.
 
 ## Add an engine
 

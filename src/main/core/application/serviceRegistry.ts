@@ -21,6 +21,7 @@ import { InterpretationSessionService } from '@main/ai/interpretation/Interpreta
 import { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
 import { InterpretationSpeechDetectionService } from '@main/ai/interpretation/microphone/InterpretationSpeechDetectionService'
 import { InterpretationMinutesService } from '@main/ai/interpretation/minutes/InterpretationMinutesService'
+import { SpokenTranslationService } from '@main/ai/interpretation/spokenTranslation/SpokenTranslationService'
 import { InterpretationTranscriptService } from '@main/ai/interpretation/transcripts/InterpretationTranscriptService'
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
@@ -261,6 +262,7 @@ export const services = {
   InterpretationSpeechDetectionService,
   InterpretationMinutesService,
   InterpretationTranscriptService,
+  SpokenTranslationService,
   ClaudeCodeWarmQueryManager,
   ClaudeCodeSessionStateService,
   AiStreamManager,

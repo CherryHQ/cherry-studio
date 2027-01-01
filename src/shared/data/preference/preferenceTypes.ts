@@ -106,6 +106,12 @@ export type InterpretationAudioSource = 'microphone' | 'system' | 'both'
 export type InterpretationMicrophoneSensitivity = 'sensitive' | 'medium' | 'noise-resistant'
 /** `ask` until someone has answered. Only `on` stores anything. */
 export type InterpretationTranscriptKeeping = 'ask' | 'on' | 'off'
+/** A voice and the model that it belongs to. */
+export type InterpretationVoice = { modelId: string; voice: string }
+/** By BCP 47 tag. `null` leaves a language unread. */
+export type InterpretationVoices = Record<string, InterpretationVoice | null>
+/** IDs of output devices, as the browser gives them to this application. */
+export type InterpretationOutputDevices = string[]
 
 export const SELECTION_ACTION_RUNNERS = ['default', 'assistant', 'agent'] as const
 export type SelectionActionRunner = (typeof SELECTION_ACTION_RUNNERS)[number]

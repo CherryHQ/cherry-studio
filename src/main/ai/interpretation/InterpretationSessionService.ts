@@ -143,6 +143,9 @@ export class InterpretationSessionService extends BaseService {
   /** For the main process: a gap became known only after its session had ended, or even been replaced. */
   readonly onLateGap: Event<LateGap> = this._onLateGap.event
   private lastEnd?: { readonly sessionId: string; readonly at: number }
+  private readonly _onSessionEvent = new Emitter<InterpretationSessionEvent>()
+  /** For the main process: everything that windows receive in `ai.interpretation.session_event`. */
+  readonly onSessionEvent: Event<InterpretationSessionEvent> = this._onSessionEvent.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -172,6 +175,7 @@ export class InterpretationSessionService extends BaseService {
     this._onStateChanged.dispose()
     this._onTextDropped.dispose()
     this._onLateGap.dispose()
+    this._onSessionEvent.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -639,6 +643,7 @@ export class InterpretationSessionService extends BaseService {
   private publish(sessionId: string, body: EventBody): void {
     const event: InterpretationSessionEvent = { ...body, sequence: ++this.sequence, sessionId }
     application.get('IpcApiService').broadcast('ai.interpretation.session_event', event)
+    this._onSessionEvent.fire(event)
   }
 
   private async reserveAudio(): Promise<Disposable> {

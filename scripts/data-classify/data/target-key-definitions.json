@@ -2212,6 +2212,55 @@
       "description": "How easily a sound counts as speech during live interpretation"
     },
     {
+      "targetKey": "feature.interpretation.spoken.catch_up",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Whether the voice that reads translations aloud speeds up and skips when it falls behind"
+    },
+    {
+      "targetKey": "feature.interpretation.spoken.device_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Output device that translations are read aloud on; null follows the system default"
+    },
+    {
+      "targetKey": "feature.interpretation.spoken.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Whether live interpretation reads finished translations aloud"
+    },
+    {
+      "targetKey": "feature.interpretation.spoken.headphones",
+      "type": "PreferenceTypes.InterpretationOutputDevices",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Output devices that the user marked as headphones, so that the microphone goes on listening while a translation is read aloud"
+    },
+    {
+      "targetKey": "feature.interpretation.spoken.speed",
+      "type": "number",
+      "defaultValue": 1,
+      "status": "classified",
+      "description": "Speed at which translations are read aloud, before it rises to catch up"
+    },
+    {
+      "targetKey": "feature.interpretation.spoken.voices",
+      "type": "PreferenceTypes.InterpretationVoices",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Voice for each language that translations are read aloud in, or null to leave it unread. Without an entry, the voice of the system is used"
+    },
+    {
+      "targetKey": "feature.interpretation.spoken.volume",
+      "type": "number",
+      "defaultValue": 80,
+      "status": "classified",
+      "description": "Volume of translations that are read aloud, in percent"
+    },
+    {
       "targetKey": "feature.interpretation.minutes.auto",
       "type": "boolean",
       "defaultValue": false,

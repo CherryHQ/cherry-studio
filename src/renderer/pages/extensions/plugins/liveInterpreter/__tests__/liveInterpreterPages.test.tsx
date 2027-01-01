@@ -21,7 +21,7 @@ import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plu
 import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
 import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
-import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
+import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID, type SpokenTranslationState } from '@shared/ai/interpretation'
 import { interpretationErrorCodes, transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -230,6 +230,7 @@ beforeEach(async () => {
   captionIpc.answer('ai.interpretation.engine.list', () => engines)
   captionIpc.answer('ai.interpretation.engine.list_models', () => models)
   captionIpc.answer('ai.interpretation.microphone.get_state', () => microphone)
+  captionIpc.answer('ai.interpretation.spoken.get_state', () => ({}))
   captionIpc.answer('local_model.list', () => ({
     host: { diskFreeBytes },
     models: [
@@ -339,6 +340,25 @@ describe('the first page', () => {
       'Dark · Original and translation · 28'
     )
     expect(screen.queryByRole('button', { name: 'Permissions' })).toBeNull()
+  })
+
+  it('says whether translations are read aloud, and why none is', async () => {
+    const spoken = (state: SpokenTranslationState) =>
+      act(async () => captionIpc.emit('ai.interpretation.spoken.state_changed', state))
+    openAt(PAGE)
+    const row = await button('Spoken translation')
+    await waitFor(() => expect(row).toHaveAccessibleDescription('Disabled'))
+    // Nobody misses a voice while reading is off.
+    await spoken({ problem: { reason: 'voice-unavailable', language: 'zh' } })
+    expect(screen.queryByRole('button', { name: 'One language cannot be read aloud' })).toBeNull()
+
+    await act(() => preferenceService.set('feature.interpretation.spoken.enabled', true))
+    expect(row).toHaveAccessibleDescription('Enabled')
+    expect(await button('One language cannot be read aloud')).toBeVisible()
+    await spoken({ problem: { reason: 'hears-own-sound' } })
+    expect(await button('Nothing is read aloud')).toBeVisible()
+    await spoken({})
+    expect(screen.queryByRole('button', { name: 'Nothing is read aloud' })).toBeNull()
   })
 
   it('starts with the chosen engine and languages, and stops', async () => {
