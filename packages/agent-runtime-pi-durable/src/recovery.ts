@@ -107,6 +107,11 @@ export interface DurableRecoveryWork {
   readonly modelRefs: ReadonlyMap<ThreadId, ModelRef[]>
   /** Roots dropped in resume scope because their product host is gone; their native work is left untouched. */
   readonly unhostedRoots: ReadonlySet<ThreadId>
+  /**
+   * Archived children dropped with their unhosted root. They stay in the recovery index so a later admission of that
+   * root still configures them.
+   */
+  readonly unhostedArchives: ReadonlySet<ThreadId>
 }
 
 export const nonterminalTaskStates = [
@@ -240,7 +245,12 @@ export async function readDurableWork(
     // A behavior hint can outlive the goal or child that recorded it until the next clean close.
     if (!(await resolve(id, true)) && (await needsBehaviorRecovery(storage, id))) await resolve(id, false)
   }
-  for (const id of archives) await resolve(id, true)
+  // A legacy index is initialised from this pass. Its archive ids that sit under a dropped root must survive that
+  // write, or an admission after the host returns would configure none of those children.
+  const unhostedArchives = new Set<ThreadId>()
+  for (const id of archives) {
+    if (!(await resolve(id, true))) unhostedArchives.add(runtimeId<'thread'>(String(id)))
+  }
   const modelRefs = new Map<ThreadId, ModelRef[]>()
   const owners = new Map<string, { root: ThreadId; modelId: string }>()
   for (const { conversation, model } of pinnedModels) {
@@ -265,6 +275,7 @@ export async function readDurableWork(
     modelRefs,
     legacyBehavior,
     unhostedRoots: unhosted,
+    unhostedArchives,
     needsInventory: doc?.value.initialized !== true
   }
 }

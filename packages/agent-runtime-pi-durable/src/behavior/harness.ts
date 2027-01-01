@@ -893,6 +893,8 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           if (!index.initialized) {
             for (const thread of work.legacyBehavior) index.behavior[thread] = true
             for (const thread of threads) if (work.roots.get(thread) !== thread) index.archives[thread] = true
+            // Archives that belong to a root still without a product host are kept for a later admission.
+            for (const thread of work.unhostedArchives) index.archives[thread] = true
             index.initialized = true
           }
         }, context)

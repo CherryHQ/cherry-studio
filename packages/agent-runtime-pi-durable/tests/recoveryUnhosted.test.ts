@@ -13,7 +13,7 @@ import { runtimeId, type OperationResult, type ThreadId } from '@cherrystudio/ag
 
 import { createPiDurableRuntime, recoveryIndex, type DurableRecoveryWork } from '../src'
 import { encodeEntry } from '../src/behavior/core/entryCodec'
-import { readDurableWork } from '../src/recovery'
+import { readDurableWork, readPendingArchives } from '../src/recovery'
 import { createScriptedHost } from './fake/scriptedHost'
 
 function confirmed<T>(result: OperationResult<T>): T {
@@ -117,7 +117,8 @@ it('resuming a store does not run the pending task of a root that resume exclude
     executingRoots: new Set(),
     abandoned: new Set(),
     modelRefs: new Map(),
-    unhostedRoots: new Set([seeded.orphan as ThreadId])
+    unhostedRoots: new Set([seeded.orphan as ThreadId]),
+    unhostedArchives: new Set()
   }
   const host = createScriptedHost({
     settings: {
@@ -205,7 +206,8 @@ it('admits an excluded root again once its product host returns', async () => {
     executingRoots: new Set(),
     abandoned: new Set(),
     modelRefs: new Map(),
-    unhostedRoots: new Set([seeded.orphan as ThreadId])
+    unhostedRoots: new Set([seeded.orphan as ThreadId]),
+    unhostedArchives: new Set()
   }
   let currentReads = 0
   const baseHost = createScriptedHost({
@@ -309,7 +311,8 @@ it('admits a running task as pending with its restart counted', async () => {
     executingRoots: new Set(),
     abandoned: new Set(),
     modelRefs: new Map(),
-    unhostedRoots: new Set([seeded.orphan as ThreadId])
+    unhostedRoots: new Set([seeded.orphan as ThreadId]),
+    unhostedArchives: new Set()
   }
   const host = createScriptedHost({
     settings: {
@@ -391,7 +394,8 @@ it('does not run an abandonOnRestart task when its root is admitted again', asyn
     executingRoots: new Set(),
     abandoned: new Set(),
     modelRefs: new Map(),
-    unhostedRoots: new Set([seeded.orphan as ThreadId])
+    unhostedRoots: new Set([seeded.orphan as ThreadId]),
+    unhostedArchives: new Set()
   }
   const host = createScriptedHost({
     settings: {
@@ -488,7 +492,8 @@ it('configures an archived child when its root is admitted again', async () => {
     executingRoots: new Set(),
     abandoned: new Set(),
     modelRefs: new Map(),
-    unhostedRoots: new Set([seeded.root as ThreadId])
+    unhostedRoots: new Set([seeded.root as ThreadId]),
+    unhostedArchives: new Set()
   }
   const configured: string[] = []
   const host = createScriptedHost({
@@ -527,5 +532,76 @@ it('configures an archived child when its root is admitted again', async () => {
     await expect.poll(() => configured).toContain(seeded.child)
   } finally {
     await runtime.shutdown()
+  }
+})
+
+it('keeps a legacy archived child of an unhosted root when the index is initialised', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-unhosted-legacy-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'store.sqlite')
+  const storage = await openNodeSqliteStorage(file)
+  const session = createSession(storage)
+  const seeded = await session.commit(async (tx) => {
+    const sibling = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+    const parent = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+    const taskId = await tx.createTask(owner, null, { conversationId: parent.id, ownership: { kind: 'conversation' } })
+    const child = await tx.createConversation({ ownership: { kind: 'task', taskId } })
+    const origin = { parentToolCallId: 'spawn', fork: false, description: 'Child', modelKey: 'faux/faux-1' }
+    await tx.appendEntry(
+      child.id,
+      copyJson(encodeEntry({ type: 'subagent-origin', value: origin }, 'origin')) as JsonRepresentation<
+        ReturnType<typeof encodeEntry>
+      >
+    )
+    return { sibling: String(sibling.id), parent: String(parent.id), child: String(child.id) }
+  }, BACKGROUND_CONTEXT)
+  await session.close(BACKGROUND_CONTEXT)
+
+  const scanned = await openNodeSqliteStorage(file)
+  const work = await readDurableWork(scanned, (root) => root === seeded.sibling, 'resume')
+  expect(work.needsInventory).toBe(true)
+  expect([...work.unhostedArchives]).toEqual([seeded.child])
+  await scanned.close(BACKGROUND_CONTEXT)
+
+  const runtimeStorage = await openNodeSqliteStorage(file)
+  const models = createModels()
+  models.setProvider(fauxProvider().provider)
+  const registry = createRegistry()
+  registry.install(defineExtension({ name: 'unhosted-owner', tasks: [owner] }))
+  const host = createScriptedHost({
+    settings: {
+      goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
+      autonomy: 'auto',
+      permissionMode: 'default',
+      maxBackground: 2,
+      offloadThreshold: 4000
+    }
+  })
+  const runtime = confirmed(
+    await createPiDurableRuntime({
+      backendId: runtimeId('unhosted-legacy'),
+      openStorage: async () => runtimeStorage,
+      harness: {
+        models,
+        registry,
+        settings: { retry: { enabled: false }, compaction: { enabled: false, keepRecentTokens: 1 } }
+      },
+      behavior: {
+        host,
+        configureChild: () => ({ model: { provider: 'faux', modelId: 'faux-1' } }),
+        recovery: work
+      }
+    })
+  )
+  try {
+    confirmed(await runtime.resume())
+  } finally {
+    await runtime.shutdown()
+  }
+  const reopened = await openNodeSqliteStorage(file)
+  try {
+    expect([...(await readPendingArchives(reopened))].map(String)).toContain(seeded.child)
+  } finally {
+    await reopened.close(BACKGROUND_CONTEXT)
   }
 })
