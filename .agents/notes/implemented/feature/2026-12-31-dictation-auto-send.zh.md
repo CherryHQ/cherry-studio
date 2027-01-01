@@ -57,7 +57,7 @@ Status: implemented
 
 - **自动发送**：一项默认关闭的设置，只有一个参数，即多长的停顿算说完。
 - **停顿**：距离上次听到人声的音频时长，只在听到过说话之后才计算。
-- **未改动的草稿**：输入框的文字和标记自听写开始后没有变过。改了又撤销也算改动。只有未改动的草稿才会自动发送。
+- **未改动的草稿**：输入框的文字和标记自听写开始后没有变过。改了又撤销也算改动，并且从开始改的那一刻算起：在提示词变量或回复标记里打的字，以及还没到位的文件或 MCP 内容，此时都还不在草稿里。只有未改动的草稿才会自动发送。
 - **提交能力**：听写目标的可选能力，可以标识当前草稿，并按发送按钮的方式发送。没有这项能力的目标只接收文字。
 
 ## 所有权与边界
@@ -78,6 +78,7 @@ Status: implemented
 - 没有听到过说话，或最终文字不含任何字母或数字时，不发送。
 - 先把最终文字放进草稿，再发送草稿；一次听写最多发送一次。
 - 听写开始后改动过的草稿不会自动发送，包括打字、附件、引用和输入法组字，改了又撤销也一样。
+- 改动尚未完成时，草稿不会自动发送。凡是稍后才改变草稿的操作，都要先用输入适配器的 `beginPendingEdit` 声明。
 - 每个发送请求只用一次，而且只用于提出请求时的那份草稿。重新显示隐藏的标签页或打开另一个对话，都不会发送草稿。
 - 关闭设置对进行中的听写同样有效，直到其文字插入为止。重新打开则从下一次听写开始生效。
 - 用户停止、取消或重试的听写，录满五分钟的听写，以及被锁屏打断的听写，都不会自动发送。
@@ -92,6 +93,7 @@ Status: implemented
 | 说话人继续说 | 提示消失，停顿从零重新计算 |
 | 停顿达到所选时长 | 停止听写，插入最终文字，发送草稿 |
 | 用户在听写期间打字或修改 | 听写继续，直到用户停止；文字只插入，不发送 |
+| 用户点开提示词变量或回复标记，或粘贴、拖入、选择文件 | 与打字相同，即使最后什么也没改 |
 | 用户在生成最终文字期间修改 | 文字只插入，不发送 |
 | 用户在录音期间关闭设置 | 听写继续，直到用户停止；文字只插入，不发送 |
 | 用户在生成最终文字期间关闭设置 | 文字只插入，不发送 |
@@ -143,8 +145,8 @@ Status: implemented
 - AC1 — `pnpm test:renderer src/renderer/services/voice/__tests__/DictationAutoSend.test.ts`：能发现在以下情况仍发送的问题：设置关闭、尚未说话、停顿不够长、重复发送、文字没有内容、草稿改动过、设置已关闭、手动停止、取消、重试、锁屏或按住说话；也能发现流式或录音式听写始终不发送，或因检测失败而停止。
 - AC2 — `pnpm test:main src/main/ai/voice/__tests__/DictationActivityMonitor.test.ts`：运行真实网络，能发现阈值导致听写在 1.2 秒停顿时结束，或在背景噪声下始终不结束，以及窗口或听写之间共用状态。
 - AC3 — `pnpm test:main src/main/ipc/handlers/__tests__/voice.test.ts`：能发现在窗口没有打开录音时仍进行检测，以及会话丢弃后仍保留检测器。
-- AC4 — `pnpm test:renderer src/renderer/components/composer/__tests__/ComposerSurface.coldInput.test.tsx`：能发现发出的消息缺少刚插入的文字，重新显示标签页或打开另一个对话时误发草稿，忽略撤销过的改动，以及输入框在只读、组字或编辑旧消息时仍自动发送。
+- AC4 — `pnpm test:renderer src/renderer/components/composer/__tests__/ComposerSurface.coldInput.test.tsx src/renderer/components/composer/__tests__/ComposerSurface.test.tsx src/renderer/components/composer/tools/components/__tests__/AttachmentButton.test.tsx src/renderer/components/composer/tools/definitions/__tests__/mcpPromptTool.test.tsx src/renderer/components/composer/tools/definitions/__tests__/mcpResourceTool.test.tsx`：能发现发出的消息缺少刚插入的文字，重新显示标签页或打开另一个对话时误发草稿，忽略撤销过的改动，以及输入框在只读、组字、编辑旧消息或标记，或粘贴、拖入、选择的文件和 MCP 内容尚未到位时自动发送。
 - AC5 — `pnpm test:renderer src/renderer/hooks/__tests__/useDictationShortcuts.test.tsx src/renderer/hooks/__tests__/useDictationMouseHold.test.tsx src/renderer/components/composer/tools/definitions/__tests__/dictationTool.test.tsx`：能发现按住说话仍自动发送、转为免按后不自动发送，以及缺少提示。
 - AC6 — `pnpm test:renderer src/renderer/pages/settings/VoiceSettings/__tests__/DictationAutoSendSettings.test.tsx`：能发现设置默认开启、停顿超出 1 到 5 秒，以及识别关闭时控件仍可用。
 - AC7 — 在 macOS 27 上用独立配置运行 Electron，使用 `en-US` 的 Apple System ASR、本机回环模型，并通过替代的 `getUserMedia` 播放带 0.9 秒停顿的合成语音：设置关闭时，说完 5 秒后仍在录音，且只插入文字；打开后，说完约 0.4 秒出现提示，约 1.6 秒停止听写，聊天输入框发送了一条消息，智能体输入框则连同已有草稿发送了一条；听写期间打字后没有发送；没有选择模型时文字留在输入框中。录音式听写（FunASR Nano、Windows System ASR、macOS 13–25 上的 Apple）只有单元测试覆盖。
-- 故障证据：针对这些规则故意引入 31 处错误，每一处都至少让上述一项测试失败。
+- 故障证据：针对这些规则故意引入 45 处错误，每一处都至少让上述一项测试失败。

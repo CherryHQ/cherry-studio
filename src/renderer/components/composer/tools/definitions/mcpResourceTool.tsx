@@ -111,6 +111,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
           .catch((error) => logger.debug('MCP resource cancellation failed', { error }))
       const requestId = crypto.randomUUID()
       requestIdRef.current = requestId
+      const endPendingEdit = options?.inputAdapter?.beginPendingEdit?.()
       try {
         // A declared binary type cannot be inlined. Insert the deferred read immediately instead of
         // downloading the blob once for classification and again when the runtime reads it.
@@ -145,6 +146,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
           isCurrent: () => isMountedRef.current && generation === selectionGenerationRef.current
         })
       } finally {
+        endPendingEdit?.()
         if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },

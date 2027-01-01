@@ -21,6 +21,8 @@ export interface UseFileDragDropOptions {
   onTextDropped?: (text: string) => void
   onFolderPathDropped?: (path: string) => void
   enabled?: boolean
+  /** Called when a drop is being read, and its result when its content has arrived. */
+  beginPendingEdit?: () => () => void
   t: TFunction
 }
 
@@ -173,7 +175,14 @@ export function useFileDragDrop(options: UseFileDragDropOptions) {
     [options]
   )
 
-  const dragState = useDrag(handleDrop)
+  const dragState = useDrag(async (event: React.DragEvent<HTMLDivElement>) => {
+    const endPendingEdit = options.beginPendingEdit?.()
+    try {
+      await handleDrop(event)
+    } finally {
+      endPendingEdit?.()
+    }
+  })
 
   return {
     isDragging: options.enabled ? dragState.isDragging : false,

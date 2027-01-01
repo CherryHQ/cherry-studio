@@ -45,6 +45,8 @@ export interface QuickPanelInputAdapter {
   focus: () => void
   /** Sends the current content the way the send button does. */
   submit?: () => void
+  /** Announces an edit that is not in the text yet, such as a file being picked; call the result once it is over. */
+  beginPendingEdit?: () => () => void
   subscribeInput?: (listener: (event?: QuickPanelInputEvent) => void) => () => void
 }
 

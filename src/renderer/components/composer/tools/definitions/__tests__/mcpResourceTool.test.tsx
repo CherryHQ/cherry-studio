@@ -317,4 +317,32 @@ describe('McpResourceComposerRuntime', () => {
     expect(mocks.focus).toHaveBeenCalled()
     expect(mocks.ipcRequest).not.toHaveBeenCalledWith('mcp.server.read_resource_preview', expect.anything())
   })
+
+  it('announces a pending edit while a picked resource is being read', async () => {
+    const preview = Promise.withResolvers<{ text: string; totalChars: number }>()
+    mocks.ipcRequest.mockImplementation(async (route: string, { serverId }: { serverId: string }) => {
+      if (route === 'mcp.server.read_resource_preview') return preview.promise
+      return serverId === 's1' ? [{ ...BINARY_RESOURCE, mimeType: 'text/plain' }] : []
+    })
+    render(createChatRuntimeView())
+    act(() => {
+      findResourceLauncher()?.action?.({ quickPanel: { open: mocks.open }, source: 'root-panel' } as any)
+    })
+    const findItem = () =>
+      mocks.updateList.mock.calls
+        .flatMap(([items]) => items)
+        .find((candidate) => candidate.id === 'mcp-resource:s1:file:///report.pdf')
+    await waitFor(() => expect(findItem()?.action).toBeTypeOf('function'))
+
+    const endPendingEdit = vi.fn()
+    const inputAdapter = { insertText: vi.fn(), focus: vi.fn(), beginPendingEdit: vi.fn(() => endPendingEdit) }
+    act(() => {
+      findItem().action({ inputAdapter })
+    })
+    expect(inputAdapter.beginPendingEdit).toHaveBeenCalledOnce()
+    expect(endPendingEdit).not.toHaveBeenCalled()
+    await act(async () => preview.resolve({ text: 'report', totalChars: 6 }))
+    expect(inputAdapter.insertText).toHaveBeenCalledWith('report')
+    expect(endPendingEdit).toHaveBeenCalledOnce()
+  })
 })

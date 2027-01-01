@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useCallback, useRef, useState } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+
+import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 
 import type ComposerSurfaceComponent from '../ComposerSurface'
 import type { ComposerSurfaceActions, ComposerSurfaceProps } from '../ComposerSurface'
@@ -97,6 +99,10 @@ function Harness({
   focusOnActions = false,
   editable,
   editingState,
+  draftTokens,
+  renderLeftControls,
+  setFiles = () => undefined,
+  supportedExts = [],
   voiceTarget
 }: {
   initialText?: string
@@ -106,6 +112,10 @@ function Harness({
   focusOnActions?: boolean
   editable?: boolean
   editingState?: ComposerSurfaceProps['editingState']
+  draftTokens?: ComposerSurfaceProps['draftTokens']
+  renderLeftControls?: ComposerSurfaceProps['renderLeftControls']
+  setFiles?: ComposerSurfaceProps['setFiles']
+  supportedExts?: string[]
   voiceTarget?: ComposerSurfaceProps['voiceTarget']
 }) {
   const [text, setText] = useState(initialText)
@@ -128,6 +138,8 @@ function Harness({
         text={text}
         onTextChange={setText}
         tokens={tokens}
+        draftTokens={draftTokens}
+        renderLeftControls={renderLeftControls}
         managedTokenKinds={[]}
         onTokensChange={() => undefined}
         placeholder="Painting prompt"
@@ -139,13 +151,13 @@ function Harness({
         isLoading={false}
         onSendDraft={onSend}
         onPause={() => undefined}
-        supportedExts={[]}
-        setFiles={() => undefined}
+        supportedExts={supportedExts}
+        setFiles={setFiles}
         filesCount={0}
         isExpanded={false}
         onExpandedChange={() => undefined}
         quickPanelEnabled={false}
-        enableDragDrop={false}
+        enableDragDrop
         enableSpellCheck={false}
         fontSize={14}
         narrowMode
@@ -512,4 +524,92 @@ it('offers no draft to send by itself while an IME is composing', async () => {
   expect(voiceTargetManager.captureDraft(binding)).not.toBeNull()
   // A composition the user gave up is still an edit.
   expect(voiceTargetManager.captureDraft(binding)).not.toBe(untouched)
+})
+
+async function mountWithVoiceTarget(props: Partial<Parameters<typeof Harness>[0]>) {
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const voiceTarget = { targetId: 'composer', sourceEntityId: 'topic', autoSend: true }
+  const { container } = render(<Harness voiceTarget={voiceTarget} {...props} />)
+  await mountRichEditor(container)
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  const binding = voiceTargetManager.captureCurrent()!
+  return { container, captureDraft: () => voiceTargetManager.captureDraft(binding) }
+}
+
+it.each([
+  ['a prompt variable', 'promptVariable', '${city}'],
+  ['a reply', 'reply', '> quoted\n\nanswer']
+] as const)('offers no draft to send by itself while %s is being edited in place', async (_name, kind, promptText) => {
+  const user = userEvent.setup()
+  const text = `Visit ${promptText}`
+  const { container, captureDraft } = await mountWithVoiceTarget({
+    initialText: text,
+    draftTokens: [{ id: 'token', kind, label: 'chip', promptText, index: 0, textOffset: 6 }]
+  })
+  const untouched = captureDraft()
+  expect(untouched).not.toBeNull()
+
+  act(() => container.querySelector<HTMLElement>('[contenteditable="true"]')!.focus())
+  await flushFrame()
+  const chip = container.querySelector(`[data-composer-token-kind="${kind}"]`)!
+  if (kind === 'reply') fireEvent.keyDown(chip, { key: 'Enter' })
+  else fireEvent.mouseDown(chip)
+  await flushFrame()
+  const input = container.querySelector<HTMLTextAreaElement>('[data-composer-token-node] textarea')!
+  await user.type(input, 'Paris')
+  // The chip keeps what is typed to itself until the edit is finished.
+  expect(input.value).toContain('Paris')
+  expect(screen.getByLabelText('Stored draft').textContent).toBe(text)
+  expect(captureDraft()).toBeNull()
+
+  if (kind === 'reply') fireEvent.click(container.querySelector('[data-composer-token-node] form button')!)
+  else await user.keyboard('{Enter}')
+  await flushFrame()
+  expect(captureDraft()).not.toBeNull()
+  // An edit the user gave up is still an edit.
+  expect(captureDraft()).not.toBe(untouched)
+})
+
+it.each(['paste', 'drop'])('offers no draft to send by itself while files from a %s are being read', async (kind) => {
+  const metadata = Promise.withResolvers<null>()
+  const { ipcApi } = await import('@renderer/ipc')
+  vi.spyOn(ipcApi, 'request').mockImplementation((async (route: string) =>
+    route === 'file.get_metadata' ? metadata.promise : undefined) as never)
+  const { api } = window
+  window.api = { ...api, file: { ...api.file, getPathForFile: () => '/tmp/notes.txt' } }
+  onTestFinished(() => void (window.api = api))
+  const { container, captureDraft } = await mountWithVoiceTarget({ initialText: 'draft', supportedExts: ['.txt'] })
+  const untouched = captureDraft()
+  expect(untouched).not.toBeNull()
+
+  const files = [new File(['notes'], 'notes.txt', { type: 'text/plain' })]
+  const transfer = { files, types: ['Files'], items: [], getData: () => '' }
+  const editor = container.querySelector('[contenteditable="true"]')!
+  if (kind === 'paste') fireEvent.paste(editor, { clipboardData: transfer })
+  else fireEvent.drop(editor.closest('.inputbar')!, { dataTransfer: transfer })
+  await flushFrame()
+  expect(captureDraft()).toBeNull()
+
+  metadata.resolve(null)
+  await waitFor(() => expect(captureDraft()).not.toBeNull())
+  expect(captureDraft()).not.toBe(untouched)
+})
+
+it('offers no draft to send by itself while a tool is still adding to it', async () => {
+  let inputAdapter: QuickPanelInputAdapter | undefined
+  const { captureDraft } = await mountWithVoiceTarget({
+    initialText: 'draft',
+    renderLeftControls: (adapter) => {
+      inputAdapter = adapter
+      return null
+    }
+  })
+  const untouched = captureDraft()
+  const endFirst = inputAdapter!.beginPendingEdit!()
+  const endSecond = inputAdapter!.beginPendingEdit!()
+  endFirst()
+  expect(captureDraft()).toBeNull()
+  endSecond()
+  expect(captureDraft()).not.toBeNull()
+  expect(captureDraft()).not.toBe(untouched)
 })

@@ -75,6 +75,8 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
     }
   }, [])
 
+  useEffect(() => pendingPrompt?.options?.inputAdapter?.beginPendingEdit?.(), [pendingPrompt])
+
   const insertPromptText = useCallback(
     (text: string, options?: QuickPanelCallBackOptions) => {
       const inputAdapter = options?.inputAdapter
@@ -97,6 +99,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
           .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
       const requestId = crypto.randomUUID()
       requestIdRef.current = requestId
+      const endPendingEdit = options?.inputAdapter?.beginPendingEdit?.()
       try {
         const result = await ipcApi.request('mcp.server.get_prompt', {
           requestId,
@@ -126,6 +129,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
         })
         return false
       } finally {
+        endPendingEdit?.()
         if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },

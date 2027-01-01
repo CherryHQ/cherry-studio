@@ -167,6 +167,14 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     },
     [onCompositionChange]
   )
+  const pendingEditsRef = useRef(0)
+  const beginPendingEdit = useCallback(() => {
+    draftRevisionRef.current += 1
+    pendingEditsRef.current += 1
+    return () => {
+      pendingEditsRef.current -= 1
+    }
+  }, [])
   const draftSourceRef = useRef(props)
   useLayoutEffect(() => {
     if (!isSameDraft(draftSourceRef.current, props)) draftRevisionRef.current += 1
@@ -174,7 +182,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   }, [props])
   const captureDraft = useCallback(() => {
     const { editingFollowup, editingState, editable } = draftSourceRef.current
-    if (composingRef.current || editable === false || editingState || editingFollowup) return null
+    if (composingRef.current || pendingEditsRef.current > 0) return null
+    if (editable === false || editingState || editingFollowup) return null
     return String(draftRevisionRef.current)
   }, [])
   const submitRequestedRef = useRef(false)
@@ -359,6 +368,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         deferredIntent={intentRef.current}
         onInputAdapterChange={handleInputAdapterChange}
         onCompositionChange={handleCompositionChange}
+        beginPendingEdit={beginPendingEdit}
         onFocusTargetChange={props.focusOnTabActivation || onFocusTargetChange ? handleFocusTargetChange : undefined}
         onVoiceTargetInteraction={markVoiceTargetCurrent}
       />

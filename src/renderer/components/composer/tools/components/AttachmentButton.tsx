@@ -78,7 +78,8 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
         suffix: isDocumentOnly ? t('chat.input.upload.document_only') : undefined,
         disabled,
         action: ({ inputAdapter }) => {
-          void openFileSelectDialog(inputAdapter?.focus)
+          const endPendingEdit = inputAdapter?.beginPendingEdit?.()
+          void openFileSelectDialog(inputAdapter?.focus).finally(endPendingEdit)
         }
       }
     ])

@@ -49,6 +49,8 @@ export type ComposerTokenRenderer = (
 
 interface ComposerTokenNodeOptions {
   renderToken?: ComposerTokenRenderer
+  /** Called when a token is opened for editing in place, and its result when that is over. */
+  beginPendingEdit?: () => () => void
 }
 
 function getInlineNodeSerializedText(node: ProseMirrorNode): string | null {
@@ -150,7 +152,7 @@ declare module '@tiptap/core' {
   }
 }
 
-function ComposerTokenNodeView(props: NodeViewProps & { renderToken?: ComposerTokenRenderer }) {
+function ComposerTokenNodeView(props: NodeViewProps & ComposerTokenNodeOptions) {
   const { t } = useTranslation()
   const token = normalizeComposerTokenAttrs(props.node.attrs)
   const editor = props.editor
@@ -158,6 +160,10 @@ function ComposerTokenNodeView(props: NodeViewProps & { renderToken?: ComposerTo
   const nodeSize = props.node.nodeSize
   const [isPromptVariableEditing, setPromptVariableEditing] = useState(false)
   const [isReplyEditing, setReplyEditing] = useState(false)
+  const isEditing = isPromptVariableEditing || isReplyEditing
+  const { beginPendingEdit } = props
+
+  useLayoutEffect(() => (isEditing ? beginPendingEdit?.() : undefined), [beginPendingEdit, isEditing])
 
   const isPromptVariableEditRequestForCurrentNode = useCallback(
     (detail?: ComposerPromptVariableEditEventDetail) => {
@@ -386,7 +392,8 @@ export const ComposerTokenNode = Node.create<ComposerTokenNodeOptions>({
 
   addOptions() {
     return {
-      renderToken: undefined
+      renderToken: undefined,
+      beginPendingEdit: undefined
     }
   },
 
@@ -456,6 +463,6 @@ export const ComposerTokenNode = Node.create<ComposerTokenNodeOptions>({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer((props) => <ComposerTokenNodeView {...props} renderToken={this.options.renderToken} />)
+    return ReactNodeViewRenderer((props) => <ComposerTokenNodeView {...props} {...this.options} />)
   }
 })

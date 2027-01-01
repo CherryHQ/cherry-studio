@@ -12,6 +12,8 @@ export interface UsePasteHandlerOptions {
   onFolderPathPasted?: (path: string) => void
   pasteLongTextAsFile?: boolean
   pasteLongTextThreshold?: number
+  /** Called when a paste is being read, and its result when its content has arrived. */
+  beginPendingEdit?: () => () => void
   t: TFunction
 }
 
@@ -38,16 +40,21 @@ export interface UsePasteHandlerOptions {
 export function usePasteHandler(options: UsePasteHandlerOptions) {
   const handlePaste = useCallback(
     async (event: ClipboardEvent) => {
-      return await pasteHandling.handlePaste(
-        event,
-        options.supportedExts,
-        options.setFiles,
-        options.pasteLongTextAsFile,
-        options.pasteLongTextThreshold,
-        options.onResize ?? (() => {}),
-        options.t,
-        options.onFolderPathPasted
-      )
+      const endPendingEdit = options.beginPendingEdit?.()
+      try {
+        return await pasteHandling.handlePaste(
+          event,
+          options.supportedExts,
+          options.setFiles,
+          options.pasteLongTextAsFile,
+          options.pasteLongTextThreshold,
+          options.onResize ?? (() => {}),
+          options.t,
+          options.onFolderPathPasted
+        )
+      } finally {
+        endPendingEdit?.()
+      }
     },
     [options]
   )

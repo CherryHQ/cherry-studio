@@ -164,4 +164,39 @@ describe('AttachmentToolRuntime', () => {
 
     expect(inputAdapter.focus).toHaveBeenCalledTimes(1)
   })
+
+  it.each([
+    ['files were chosen', [selectedFile]],
+    ['it was cancelled', null]
+  ])('announces a pending edit while the picker is open, until %s', async (_outcome, files) => {
+    const launcher = createLauncherApi()
+    const picked = Promise.withResolvers<FileMetadata[] | null>()
+    vi.mocked(window.api.file.select).mockReturnValueOnce(picked.promise)
+    const setFiles = vi.fn()
+    const endPendingEdit = vi.fn()
+    const inputAdapter = {
+      getText: () => '',
+      insertText: vi.fn(),
+      deleteTriggerRange: vi.fn(),
+      focus: vi.fn(),
+      beginPendingEdit: vi.fn(() => endPendingEdit)
+    }
+    render(
+      <AttachmentToolRuntime
+        launcher={launcher}
+        couldAddImageFile
+        extensions={['.txt']}
+        files={[]}
+        setFiles={setFiles}
+      />
+    )
+    const [attachmentLauncher] = vi.mocked(launcher.registerLaunchers).mock.calls[0][0]
+    await act(async () => attachmentLauncher.action?.({ inputAdapter, source: 'popover', quickPanel: {} as never }))
+    expect(inputAdapter.beginPendingEdit).toHaveBeenCalledOnce()
+    expect(endPendingEdit).not.toHaveBeenCalled()
+
+    picked.resolve(files)
+    await waitFor(() => expect(endPendingEdit).toHaveBeenCalledOnce())
+    expect(setFiles).toHaveBeenCalledTimes(files ? 1 : 0)
+  })
 })

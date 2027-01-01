@@ -3230,13 +3230,23 @@ describe('ComposerSurface', () => {
     }
     const setFiles = vi.fn()
 
-    mocks.fsReadText.mockResolvedValue('long pasted text')
+    const endPendingEdit = vi.fn()
+    const pastedText = Promise.withResolvers<string>()
+    mocks.fsReadText.mockReturnValue(pastedText.promise)
     mocks.getJSON.mockReturnValue({
       type: 'doc',
       content: [{ type: 'paragraph', content: [{ type: 'composerToken', attrs: pastedToken }] }]
     })
 
-    render(<ComposerSurface {...baseProps} tokens={[pastedToken]} managedTokenKinds={['file']} setFiles={setFiles} />)
+    render(
+      <ComposerSurface
+        {...baseProps}
+        tokens={[pastedToken]}
+        managedTokenKinds={['file']}
+        setFiles={setFiles}
+        beginPendingEdit={() => endPendingEdit}
+      />
+    )
 
     await waitFor(() => expect(mocks.editorPresetOptions?.renderToken).toBeDefined())
     render(
@@ -3255,6 +3265,9 @@ describe('ComposerSurface', () => {
     fireEvent.click(showInInputButton)
 
     await waitFor(() => expect(mocks.fsReadText).toHaveBeenCalledWith('/tmp/pasted_text.txt'))
+    expect(endPendingEdit).not.toHaveBeenCalled()
+    await act(async () => pastedText.resolve('long pasted text'))
+    expect(endPendingEdit).toHaveBeenCalledOnce()
     expect(mocks.deleteRange).toHaveBeenCalledWith({ from: 3, to: 4 })
     expect(mocks.insertContent).toHaveBeenCalledWith([{ type: 'text', text: 'long pasted text' }])
     expect(mocks.chainRun).toHaveBeenCalled()

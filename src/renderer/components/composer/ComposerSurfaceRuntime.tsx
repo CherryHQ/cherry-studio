@@ -391,6 +391,8 @@ export interface ComposerSurfaceProps {
   voiceTarget?: { targetId: string; sourceEntityId: string; autoSend?: boolean }
   /** @internal Keeps the outer deferred surface's voice binding stable while the editor swaps. */
   onInputAdapterChange?: (inputAdapter: QuickPanelInputAdapter | undefined) => void
+  /** @internal Tells the outer deferred surface about an edit before the draft shows it. */
+  beginPendingEdit?: QuickPanelInputAdapter['beginPendingEdit']
   /** Reports the mounted, editable input's focus action, or undefined while unavailable. */
   onFocusTargetChange?: (focus: (() => boolean) | undefined) => void
   /** @internal Marks the outer deferred surface's voice target from rich-editor interactions. */
@@ -737,6 +739,7 @@ export default function ComposerSurfaceRuntime({
   sidePaddingPx = COMPOSER_SIDE_PADDING_PX,
   onFocus,
   onInputAdapterChange,
+  beginPendingEdit,
   onFocusTargetChange,
   onVoiceTargetInteraction,
   voiceTarget,
@@ -955,9 +958,10 @@ export default function ComposerSurfaceRuntime({
       onFolderPathPasted: insertFolderToken,
       pasteLongTextAsFile,
       pasteLongTextThreshold,
+      beginPendingEdit,
       t
     }),
-    [supportedExts, setFiles, insertFolderToken, pasteLongTextAsFile, pasteLongTextThreshold, t]
+    [supportedExts, setFiles, insertFolderToken, pasteLongTextAsFile, pasteLongTextThreshold, beginPendingEdit, t]
   )
 
   const { handlePaste } = usePasteHandler(pasteHandlerOptions)
@@ -972,6 +976,7 @@ export default function ComposerSurfaceRuntime({
       editor.chain().focus().insertComposerLines(buildInsertedInlineContent(editor, droppedText)).run()
     },
     enabled: enableDragDrop,
+    beginPendingEdit,
     t
   })
 
@@ -1098,6 +1103,7 @@ export default function ComposerSurfaceRuntime({
       const editor = editorRef.current
       if (!file || !editor || editor.isDestroyed) return
 
+      const endPendingEdit = beginPendingEdit?.()
       try {
         const fileText = await readTextFile(file.path, { detectEncoding: true })
         const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
@@ -1128,9 +1134,11 @@ export default function ComposerSurfaceRuntime({
         )
       } catch {
         toast.error(t('chat.input.file_error'))
+      } finally {
+        endPendingEdit?.()
       }
     },
-    [setFiles, t]
+    [beginPendingEdit, setFiles, t]
   )
 
   const insertToken = useCallback((token: ComposerDraftToken, updateOnly = false) => {
@@ -1747,9 +1755,10 @@ export default function ComposerSurfaceRuntime({
         markdownLivePreview,
         placeholder: promptSuggestion ? '' : placeholder,
         renderToken: renderComposerToken,
+        beginPendingEdit,
         suggestionSources: activeSuggestionSources
       }),
-    [activeSuggestionSources, markdownLivePreview, placeholder, promptSuggestion, renderComposerToken]
+    [activeSuggestionSources, beginPendingEdit, markdownLivePreview, placeholder, promptSuggestion, renderComposerToken]
   )
 
   // ProseMirror may finish composition without another document update, leaving the quick panel
@@ -2303,6 +2312,7 @@ export default function ComposerSurfaceRuntime({
     return {
       ...createComposerInputAdapter(editor),
       submit: () => submitDraft(false),
+      beginPendingEdit,
       subscribeInput: (listener) => {
         inputListenersRef.current.add(listener)
         return () => {
@@ -2310,7 +2320,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }
-  }, [editor, submitDraft])
+  }, [beginPendingEdit, editor, submitDraft])
 
   useLayoutEffect(() => {
     onInputAdapterChange?.(inputAdapter)

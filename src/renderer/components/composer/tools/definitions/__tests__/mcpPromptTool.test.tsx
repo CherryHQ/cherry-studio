@@ -1,5 +1,5 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import type { TFunction } from 'i18next'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -80,8 +80,17 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
   expect(currentLauncher()?.rootSearchLoading).toBe(false)
   expect(result.current.isLoading).toBe(false)
   const item = result.current.list[0]
-  const inputAdapter = { insertText: vi.fn(), deleteTriggerRange: vi.fn(), getText: vi.fn(), focus: vi.fn() }
+  const endPendingEdit = vi.fn()
+  const inputAdapter = {
+    insertText: vi.fn(),
+    deleteTriggerRange: vi.fn(),
+    getText: vi.fn(),
+    focus: vi.fn(),
+    beginPendingEdit: vi.fn(() => endPendingEdit)
+  }
   act(() => item.action?.({ context: result.current, action: 'enter', item, inputAdapter }))
+  expect(inputAdapter.beginPendingEdit).toHaveBeenCalledOnce()
+  expect(endPendingEdit).not.toHaveBeenCalled()
   expect(request).toHaveBeenCalledWith(
     'mcp.server.get_prompt',
     expect.objectContaining({ serverId: 's1', name: 'Summarize' })
@@ -89,6 +98,65 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
   await waitFor(() =>
     expect(inputAdapter.insertText).toHaveBeenCalledWith('Summarize this.', { tokenizeVariables: false })
   )
+  expect(endPendingEdit).toHaveBeenCalledOnce()
+})
+
+it('announces a pending edit from the argument form until the prompt is inserted', async () => {
+  const Runtime = mcpPromptTool.composer!.runtime!
+  const server = { id: 's1', name: 'Docs', isActive: true }
+  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [server] })
+  const rendered = Promise.withResolvers<{ messages: { content: { type: string; text: string } }[] }>()
+  const request = vi
+    .spyOn(ipcApi, 'request')
+    .mockImplementation((async (route: string) =>
+      route === 'mcp.server.get_prompt'
+        ? rendered.promise
+        : [{ serverId: 's1', serverName: 'Docs', name: 'Review', arguments: [{ name: 'language' }] }]) as never)
+  onTestFinished(() => request.mockRestore())
+  const { Wrapper } = createSWRTestWrapper()
+  const registerLaunchers = vi.fn<(entries: ComposerToolLauncher[]) => () => void>(() => () => undefined)
+  const context = {
+    actions: { onTextChange: vi.fn() },
+    assistant: { settings: { mcpMode: 'auto' } } as Assistant,
+    launcher: { registerLaunchers },
+    scope: TopicType.Chat,
+    state: {} as ToolStateMap,
+    t: ((key: string) => key) as TFunction
+  }
+  const { result } = renderHook(useQuickPanel, {
+    wrapper: ({ children }) => (
+      <Wrapper>
+        <QuickPanelProvider>
+          <Runtime context={context} />
+          {children}
+        </QuickPanelProvider>
+      </Wrapper>
+    )
+  })
+  act(() => registerLaunchers.mock.calls.at(-1)?.[0][0].action?.({ quickPanel: result.current, source: 'root-panel' }))
+  await waitFor(() => expect(result.current.list[0]?.label).toBe('Review'))
+
+  let pendingEdits = 0
+  const inputAdapter = {
+    getText: () => '',
+    insertText: vi.fn(),
+    deleteTriggerRange: vi.fn(),
+    focus: vi.fn(),
+    beginPendingEdit: () => {
+      pendingEdits += 1
+      return () => void (pendingEdits -= 1)
+    }
+  }
+  const item = result.current.list[0]
+  act(() => item.action?.({ context: result.current, action: 'enter', item, inputAdapter }))
+  expect(request).not.toHaveBeenCalledWith('mcp.server.get_prompt', expect.anything())
+  expect(pendingEdits).toBe(1)
+
+  fireEvent.submit(screen.getByRole('textbox').closest('form')!)
+  expect(pendingEdits).toBeGreaterThan(0)
+  await act(async () => rendered.resolve({ messages: [{ content: { type: 'text', text: 'Review this.' } }] }))
+  await waitFor(() => expect(inputAdapter.insertText).toHaveBeenCalledOnce())
+  await waitFor(() => expect(pendingEdits).toBe(0))
 })
 
 describe('collectMcpPromptArgs', () => {

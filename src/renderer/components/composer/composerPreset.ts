@@ -20,6 +20,7 @@ export interface ComposerEditorPresetOptions {
   enableUndoRedo?: boolean
   markdownLivePreview?: boolean
   renderToken?: ComposerTokenRenderer
+  beginPendingEdit?: () => () => void
   suggestionSources?: readonly ComposerSuggestionSource[]
 }
 
@@ -38,6 +39,7 @@ export function createComposerEditorPreset({
   enableUndoRedo = true,
   markdownLivePreview = false,
   renderToken,
+  beginPendingEdit,
   suggestionSources = []
 }: ComposerEditorPresetOptions = {}): EditorOptions['extensions'] {
   return [
@@ -52,7 +54,7 @@ export function createComposerEditorPreset({
       showOnlyCurrent: true,
       includeChildren: false
     }),
-    ComposerTokenNode.configure({ renderToken }),
+    ComposerTokenNode.configure({ renderToken, beginPendingEdit }),
     ComposerDictationPreview,
     ...(suggestionSources.length > 0 ? [createComposerSuggestionExtension(suggestionSources)] : []),
     ...(enableUndoRedo ? [ComposerUndoRedo] : []),
