@@ -22,6 +22,7 @@ import type {
   InterpretationEngineStatus,
   InterpretationGap,
   InterpretationListeningState,
+  InterpretationModelChoice,
   InterpretationPauseReason,
   InterpretationPhase,
   InterpretationSessionEvent,
@@ -152,6 +153,12 @@ export class InterpretationSessionService extends BaseService {
       })
     )
     return infos.filter((info) => info !== undefined)
+  }
+
+  listModels(): InterpretationModelChoice[] {
+    return [...this.engines.values()].flatMap(
+      (engine) => engine.listModels?.().map((model) => ({ ...model, engineId: engine.id })) ?? []
+    )
   }
 
   getSnapshot(): InterpretationSnapshot {

@@ -1,4 +1,7 @@
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
+
+import type { UnsuitableReason } from './modelSuitability'
 
 /** One language direction, as BCP 47 tags. Two-way interpretation uses two directions. */
 export interface InterpretationDirection {
@@ -31,6 +34,24 @@ export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   /** Labels segments with a speaker. */
   readonly speakers: boolean
   readonly status: InterpretationEngineStatus
+}
+
+/** One model that an engine can work with. `local_model.statuses` says whether it is installed. */
+export interface InterpretationModelChoice {
+  readonly engineId: string
+  readonly role: 'recognition' | 'translation'
+  /** Goes into the preference of this role. */
+  readonly modelId: string
+  readonly name: string
+  readonly bundleId: LocalModelBundleId
+  /** BCP 47 tags of what a recogniser understands, or of what a translation model translates into. */
+  readonly languages: readonly string[]
+  readonly selected: boolean
+  readonly recommended: boolean
+  /** Speed and quality were measured in this engine. */
+  readonly measured: boolean
+  /** Every reason why the engine cannot use it on this computer. Absent when it can. */
+  readonly unusable?: readonly UnsuitableReason[]
 }
 
 /**
