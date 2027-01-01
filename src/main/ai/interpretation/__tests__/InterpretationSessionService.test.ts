@@ -78,6 +78,30 @@ describe('InterpretationSessionService', () => {
     expect(dropped).toEqual([replaced, cleared, switchedOff].map((id) => `${id}: 0`))
   })
 
+  it('takes a gap of the session before for a few seconds, without showing it in the next one', async () => {
+    const late: object[] = []
+    service.onLateGap((gap) => late.push(gap))
+    const gap = { fromMs: 1_000, toMs: 2_000, reason: 'audio-lost' } as const
+    const now = vi.spyOn(performance, 'now')
+    const before = await running()
+    expect(service.reportGap(before, gap)).toBe(true)
+    expect(late).toEqual([])
+    now.mockReturnValue(100_000)
+    await service.stop(before)
+    const next = await running()
+    const { sequence } = service.getSnapshot()
+
+    now.mockReturnValue(104_000)
+    expect(service.reportGap(before, gap)).toBe(true)
+    expect(late).toEqual([{ sessionId: before, gap }])
+    expect(service.getSnapshot()).toMatchObject({ sequence, gaps: [] })
+
+    now.mockReturnValue(106_000)
+    expect(service.reportGap(before, gap)).toBe(false)
+    expect(service.reportGap(next, gap)).toBe(true)
+    expect(late).toHaveLength(1)
+  })
+
   it('publishes every phase of a session in order, under rising sequence numbers', async () => {
     const id = await running([EN_ZH, ZH_EN])
     service.pause(id)

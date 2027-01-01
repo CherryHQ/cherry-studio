@@ -254,6 +254,15 @@ describe('CaptionWindow', () => {
       expect(status()).toBe('')
     })
 
+    it.each([
+      ['microphone', 'The microphone cut out. 5 s have captions of the computer only.'],
+      ['system', "The computer's sound cut out. 5 s have captions of the microphone only."]
+    ] as const)('says which of two sources was missing: %s', async (missing, text) => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'audio-lost', missing } })
+      expect(status()).toBe(text)
+    })
+
     it('offers system settings when microphone permission is denied', async () => {
       await open(snapshot('failed', { state: { reason: 'microphone_permission' } }))
       expect(screen.getByRole('alert')).toHaveTextContent('Microphone permission is required for live interpretation.')
@@ -524,6 +533,28 @@ describe('CaptionWindow', () => {
       await send({ type: 'gap', gap: { fromMs: 7_000, toMs: 9_000, reason: 'audio-lost' } })
       await userEvent.click(opener())
       expect(entries()).toEqual([expect.stringMatching(/^00:07 .*2 s/)])
+    })
+
+    it('lists and copies the gaps of both sources, also when they begin together', async () => {
+      const reported = vi.spyOn(console, 'error')
+      const gap = { fromMs: 2_000, toMs: 5_000, reason: 'audio-lost' } as const
+      const user = userEvent.setup()
+      const write = clipboard()
+      const gaps = [
+        { ...gap, missing: 'microphone' as const },
+        { ...gap, missing: 'system' as const }
+      ]
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })], gaps }))
+      await user.click(opener())
+      const lines = [
+        '00:02 The microphone cut out. 3 s have captions of the computer only.',
+        "00:02 The computer's sound cut out. 3 s have captions of the microphone only."
+      ]
+      expect(entries().slice(1)).toEqual(lines)
+      await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
+      expect(write.mock.calls[0][0].split('\n\n').slice(1)).toEqual(lines)
+      // React complains when two entries have one key.
+      expect(reported).not.toHaveBeenCalled()
     })
 
     it('says that nothing is finished yet, and has nothing to copy', async () => {

@@ -47,6 +47,8 @@ import { SessionClock } from './SessionClock'
 const logger = loggerService.withContext('InterpretationSessionService')
 
 const SETTLE_TIMEOUT_MS = 5_000
+/** How long after its end a session may still report a gap once the next one has started. */
+const LATE_GAP_MS = 5_000
 const FRAMES_PER_MS = 16
 const WORKING_PHASES: readonly InterpretationPhase[] = ['starting', 'running', 'switching', 'reconnecting', 'stopping']
 const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, InterpretationErrorReason> = {
@@ -83,6 +85,7 @@ type Session = {
   stopping?: Promise<InterpretationSessionState>
 }
 type EngineInfo = Awaited<ReturnType<InterpretationEngine['getInfo']>>
+export type LateGap = { readonly sessionId: string; readonly gap: InterpretationGap }
 type SessionOutcome = { phase: 'stopped' } | { phase: 'failed'; reason: InterpretationErrorReason }
 type EventBody = InterpretationSessionEvent extends infer Event
   ? Event extends InterpretationSessionEvent
@@ -144,9 +147,10 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onTextDropped = new Emitter<string>()
   /** For the main process, once per session: its text is gone, cleared or replaced by the next session. */
   readonly onTextDropped: Event<string> = this._onTextDropped.event
-  private readonly _onLateGap = new Emitter<string>()
-  /** For the main process: a gap of this session became known only after it had ended. */
-  readonly onLateGap: Event<string> = this._onLateGap.event
+  private readonly _onLateGap = new Emitter<LateGap>()
+  /** For the main process: a gap became known only after its session had ended, or even been replaced. */
+  readonly onLateGap: Event<LateGap> = this._onLateGap.event
+  private lastEnd?: { readonly sessionId: string; readonly at: number }
   private readonly _onAudio = new Emitter<SpeechPcmChunk>()
   /** The sound that the engine of the active session receives, for others who listen to it. They must not block. */
   readonly onAudio: Event<SpeechPcmChunk> = this._onAudio.event
@@ -428,12 +432,14 @@ export class InterpretationSessionService extends BaseService {
 
   /**
    * Records a span of session time where audio could not be delivered. Also accepts the session that ended last:
-   * its transcript is still shown, and only its end tells how long the span was.
+   * its transcript is still shown, and only its end tells how long the span was. When the next session has replaced
+   * it, only `onLateGap` learns of the gap, and only for a few seconds.
    */
   reportGap(sessionId: string, gap: InterpretationGap): boolean {
-    if (!this.isLatest(sessionId) || gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
-    this.addGap({ id: sessionId }, gap)
-    if (!this.session) this._onLateGap.fire(sessionId)
+    if (gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
+    if (this.isLatest(sessionId)) this.addGap({ id: sessionId }, gap)
+    else if (this.lastEnd?.sessionId !== sessionId || performance.now() - this.lastEnd.at > LATE_GAP_MS) return false
+    if (this.session?.id !== sessionId) this._onLateGap.fire({ sessionId, gap })
     return true
   }
 
@@ -638,6 +644,7 @@ export class InterpretationSessionService extends BaseService {
     if (this.session !== session) return this.sessionState
     this.reportLostAudio(session)
     this.session = undefined
+    this.lastEnd = { sessionId: session.id, at: performance.now() }
     this.listening = undefined
     session.run.controller.abort()
     session.audio.dispose()

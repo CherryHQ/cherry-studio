@@ -104,12 +104,20 @@ export interface CaptionSegment {
 /** What voice detection hears. `noise` is sound without speech; `no-signal` is no sound at all. */
 export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-signal'
 
-/** A stretch of session time that has no captions, or no translation when the reason is `not-translated`. */
+/** One thing that a session can listen to. `system` is what the computer plays. */
+export type InterpretationSoundSource = 'microphone' | 'system'
+
+/**
+ * A stretch of session time that has no captions, or no translation when the reason is `not-translated`, or only
+ * those of the other source if `missing` names one.
+ */
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
   /** `audio-lost` means that the microphone was not heard, whatever the engine did. */
   readonly reason: 'connection-lost' | 'direction-change' | 'audio-lost' | 'not-recognized' | 'not-translated'
+  /** Only in a session with two sources. Nothing was heard where the gaps of both overlap. */
+  readonly missing?: InterpretationSoundSource
 }
 
 /** Session time, without pauses. While `running`, it advances from the moment it was received. */

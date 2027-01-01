@@ -249,6 +249,43 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.read(next)).resolves.toMatchObject({ gaps: [GAP] })
     })
 
+    it('contains the gap that arrives when the next session has already replaced the text', async () => {
+      const id = await meet(HELLO, BYE)
+      const before = await transcripts.read(id)
+      const next = await begin()
+      say(HELLO)
+      broadcast.mockClear()
+      const late = { ...GAP, reason: 'audio-lost', missing: 'system' } as const
+      sessions.reportGap(id, late)
+      await expect(transcripts.read(id)).resolves.toEqual({ ...before, gaps: [late], gapCount: 1 })
+      expect((await transcripts.list())[0]).toMatchObject({ sessionId: id, gapCount: 1 })
+      expect(broadcast).toHaveBeenCalledWith('ai.interpretation.transcript.changed', undefined)
+
+      await sessions.stop(next)
+      await expect(transcripts.read(next)).resolves.toMatchObject({ segments: [HELLO], gaps: [] })
+    })
+
+    it('leaves a damaged transcript alone when its last gap arrives', async () => {
+      const id = await meet()
+      const file = path.join(root, id, 'transcript.jsonl')
+      writeFileSync(file, '{"half')
+      await begin()
+      sessions.reportGap(id, GAP)
+      await settle()
+      expect(readFileSync(file, 'utf8')).toBe('{"half')
+    })
+
+    it('does not look for a deleted transcript when its last gap arrives', async () => {
+      const id = await meet()
+      await begin()
+      await transcripts.delete(id)
+      vi.mocked(mockMainLoggerService.warn).mockClear()
+      sessions.reportGap(id, GAP)
+      await settle()
+      expect(onDisk()).toEqual([])
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+    })
+
     it('contains the words that the end cut off, but no session without any', async () => {
       const cutOff = segment('c', 1, ['We should '], { startMs: 5_000 })
       const id = await begin()
