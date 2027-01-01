@@ -44,7 +44,11 @@ import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { toast } from '@renderer/services/toast'
 import { extractHtmlTitle, getFileNameFromHtmlTitle } from '@renderer/utils/formats'
-import { captureScrollableIframeAsBlob, captureScrollableIframeAsDataUrl } from '@renderer/utils/image'
+import {
+  captureScrollableIframeAsBlob,
+  captureScrollableIframeAsDataUrl,
+  type RestrictedCaptureRejectionReason
+} from '@renderer/utils/image'
 import { isMac, isWin } from '@renderer/utils/platform'
 
 import { HtmlArtifactCopyButton } from './HtmlArtifactCopyButton'
@@ -206,34 +210,48 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
   const handleCapture = useCallback(
     async (to: 'file' | 'clipboard') => {
       setCaptureOpen(false)
+      let rejectionReason: RestrictedCaptureRejectionReason | undefined
+      const getFailureMessage = () =>
+        rejectionReason ? t('html_artifacts.capture.unsupported_embedded_content') : t('html_artifacts.capture.failed')
 
       try {
         const title = extractHtmlTitle(html)
         const fileName = getFileNameFromHtmlTitle(title) || 'html-artifact'
-
-        if (to === 'file') {
-          const dataUrl = await captureScrollableIframeAsDataUrl(previewFrameRef, {
-            restrictToLocalResources: restrictCaptureToLocalResources
-          })
-          if (dataUrl) {
-            await window.api.file.saveImage(fileName, dataUrl)
+        const captureOptions = {
+          restrictToLocalResources: restrictCaptureToLocalResources,
+          onRestrictedRejection: (reason: RestrictedCaptureRejectionReason) => {
+            rejectionReason = reason
           }
         }
 
+        if (to === 'file') {
+          const dataUrl = await captureScrollableIframeAsDataUrl(previewFrameRef, captureOptions)
+          if (!dataUrl) {
+            toast.error(getFailureMessage())
+            return
+          }
+          await window.api.file.saveImage(fileName, dataUrl)
+        }
+
         if (to === 'clipboard') {
+          let receivedBlob = false
           await captureScrollableIframeAsBlob(
             previewFrameRef,
             async (blob) => {
-              if (blob) {
-                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-                toast.success(t('message.copy.success'))
-              }
+              if (!blob) return
+              receivedBlob = true
+              await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+              toast.success(t('message.copy.success'))
             },
-            { restrictToLocalResources: restrictCaptureToLocalResources }
+            captureOptions
           )
+          if (!receivedBlob) {
+            toast.error(getFailureMessage())
+          }
         }
       } catch (error) {
         logger.error('Failed to capture HTML artifact preview', error as Error)
+        toast.error(getFailureMessage())
       }
     },
     [html, t, restrictCaptureToLocalResources]

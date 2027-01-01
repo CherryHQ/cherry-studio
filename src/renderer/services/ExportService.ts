@@ -99,6 +99,7 @@ const setExportingState = (isExporting: boolean) => {
 }
 
 type ScrollableCaptureRef = Parameters<typeof captureScrollableAsDataUrlUtil>[0]
+type ScrollableCaptureOptions = Parameters<typeof captureScrollableAsDataUrlUtil>[2]
 type ScrollableBlobCallback = Parameters<typeof captureScrollableAsBlobUtil>[1]
 
 // Image captures temporarily mutate renderer DOM and share the native capture
@@ -115,12 +116,21 @@ export class ExportService {
     return queuedCapture
   }
 
-  public captureScrollableAsDataUrl(elRef: ScrollableCaptureRef, backdropVariable?: string) {
-    return this.enqueueImageCapture(() => captureScrollableAsDataUrlUtil(elRef, backdropVariable))
+  public captureScrollableAsDataUrl(
+    elRef: ScrollableCaptureRef,
+    backdropVariable?: string,
+    options?: ScrollableCaptureOptions
+  ) {
+    return this.enqueueImageCapture(() => captureScrollableAsDataUrlUtil(elRef, backdropVariable, options))
   }
 
-  public captureScrollableAsBlob(elRef: ScrollableCaptureRef, func: ScrollableBlobCallback, backdropVariable?: string) {
-    return this.enqueueImageCapture(() => captureScrollableAsBlobUtil(elRef, func, backdropVariable))
+  public captureScrollableAsBlob(
+    elRef: ScrollableCaptureRef,
+    func: ScrollableBlobCallback,
+    backdropVariable?: string,
+    options?: ScrollableCaptureOptions
+  ) {
+    return this.enqueueImageCapture(() => captureScrollableAsBlobUtil(elRef, func, backdropVariable, options))
   }
 }
 

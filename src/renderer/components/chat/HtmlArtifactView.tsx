@@ -43,7 +43,11 @@ import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileNameFromHtmlTitle } from '@renderer/utils/formats'
 import { stripMetaRefresh } from '@renderer/utils/htmlArtifact'
-import { captureScrollableIframeAsDataUrl, ImageCaptureEvent } from '@renderer/utils/image'
+import {
+  captureScrollableIframeAsDataUrl,
+  ImageCaptureEvent,
+  type RestrictedCaptureRejectionReason
+} from '@renderer/utils/image'
 
 const logger = loggerService.withContext('HtmlArtifactView')
 
@@ -269,6 +273,7 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
   /** False while the preview surface is hidden behind the source view, so export never rasterizes it. */
   captureActive?: boolean
 }) {
+  const { t } = useTranslation()
   const viewportRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const lastReportedHeightRef = useRef<number | null>(null)
@@ -385,7 +390,10 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
     const viewport = viewportRef.current
     if (!viewport || !captureActive) return
 
-    const prepare = async () => {
+    const prepare = async (
+      omittedPlaceholderText = 'HTML preview omitted: contains embedded content that cannot be exported as an image.',
+      onOmitted?: (reason?: RestrictedCaptureRejectionReason) => void
+    ) => {
       const iframe = iframeRef.current
       if (!iframe) return () => {}
       const frameDocument = iframe.contentDocument
@@ -397,10 +405,48 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
         frameDocument?.documentElement.scrollWidth ?? 0,
         iframe.clientWidth
       )
-      const dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, { restrictToLocalResources: true })
-      // Both outer export entry points abort on a rejected preparation. Never leave the
-      // live iframe for an unrestricted retry: the parent clone is outside its CSP.
-      if (!dataUrl) throw new Error('Restricted HTML preview image capture failed')
+      let rejectionReason: RestrictedCaptureRejectionReason | undefined
+      const dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, {
+        restrictToLocalResources: true,
+        onRestrictedRejection: (reason) => {
+          rejectionReason = reason
+        }
+      })
+      if (!dataUrl) {
+        // Never expose the live iframe to the outer clone or retry without restrictions.
+        const previousDisplay = iframe.style.display
+        const hadArtifactAttr = iframe.hasAttribute('data-html-artifact')
+        iframe.style.display = 'none'
+        iframe.setAttribute('data-html-artifact', '')
+
+        const notice = document.createElement('div')
+        notice.setAttribute('data-testid', 'html-artifact-capture-omitted')
+        notice.setAttribute('data-html-artifact-omitted', '')
+        notice.textContent = omittedPlaceholderText
+        notice.style.display = 'flex'
+        notice.style.alignItems = 'center'
+        notice.style.justifyContent = 'center'
+        notice.style.boxSizing = 'border-box'
+        notice.style.width = '100%'
+        notice.style.height = '100%'
+        notice.style.minHeight = '72px'
+        notice.style.padding = '12px 16px'
+        notice.style.borderRadius = '8px'
+        notice.style.border = '1px dashed var(--border, #d4d4d8)'
+        notice.style.backgroundColor = 'var(--background-subtle, #f4f4f5)'
+        notice.style.color = 'var(--muted-foreground, #71717a)'
+        notice.style.fontSize = '13px'
+        notice.style.lineHeight = '1.5'
+        notice.style.textAlign = 'center'
+        iframe.after(notice)
+        onOmitted?.(rejectionReason)
+
+        return () => {
+          notice.remove()
+          iframe.style.display = previousDisplay
+          if (!hadArtifactAttr) iframe.removeAttribute('data-html-artifact')
+        }
+      }
       const snapshot = document.createElement('img')
       snapshot.src = dataUrl
       snapshot.alt = ''
@@ -420,11 +466,17 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
       }
     }
     const onPrepare = (event: Event) => {
-      if (event instanceof ImageCaptureEvent) event.preparations.push(prepare())
+      if (event instanceof ImageCaptureEvent) {
+        event.preparations.push(
+          prepare(t('html_artifacts.capture.omitted_placeholder'), () => {
+            event.warnings.push(t('html_artifacts.capture.partial_export_warning'))
+          })
+        )
+      }
     }
     viewport.addEventListener(ImageCaptureEvent.type, onPrepare)
     return () => viewport.removeEventListener(ImageCaptureEvent.type, onPrepare)
-  }, [captureActive])
+  }, [captureActive, t])
 
   return (
     <div

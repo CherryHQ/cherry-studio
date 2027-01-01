@@ -1143,4 +1143,72 @@ describe('MessageList', () => {
     })
     expect(saveImage).not.toHaveBeenCalled()
   })
+
+  it('surfaces deduplicated capture warnings for topic image export and copy without warning on save failure', async () => {
+    const saveImage = vi.fn().mockResolvedValue(true)
+    const copyImage = vi.fn().mockResolvedValue(undefined)
+    const notifyWarning = vi.fn()
+    let runtime: MessageListRuntime | undefined
+    const actions: Partial<MessageListActions> = {
+      bindRuntime: (nextRuntime) => {
+        runtime = nextRuntime
+        return () => {
+          runtime = undefined
+        }
+      },
+      saveImage,
+      copyImage,
+      notifyWarning
+    }
+
+    render(
+      <MessageListProvider
+        value={createValue([createMessage('user-1', 'user')], undefined, actions, { imageExportFileName: 'Topic' })}>
+        <MessageList />
+      </MessageListProvider>
+    )
+
+    vi.mocked(exportService.captureScrollableAsDataUrl).mockImplementationOnce(async (_ref, _backdrop, options) => {
+      options?.onWarnings?.(['topic-warning', 'topic-warning'])
+      return 'data:image/png;base64,AAAA'
+    })
+    let exportPromise: Promise<void> | undefined
+    act(() => {
+      exportPromise = runtime?.exportTopicImage()
+    })
+    await act(async () => {
+      await exportPromise
+    })
+    expect(saveImage).toHaveBeenCalledWith('Topic', 'data:image/png;base64,AAAA')
+    expect(notifyWarning).toHaveBeenCalledExactlyOnceWith('topic-warning')
+
+    notifyWarning.mockClear()
+    saveImage.mockResolvedValueOnce(false)
+    vi.mocked(exportService.captureScrollableAsDataUrl).mockImplementationOnce(async (_ref, _backdrop, options) => {
+      options?.onWarnings?.(['topic-warning'])
+      return 'data:image/png;base64,AAAA'
+    })
+    act(() => {
+      exportPromise = runtime?.exportTopicImage()
+    })
+    await act(async () => {
+      await expect(exportPromise).rejects.toThrow('Failed to save topic image')
+    })
+    expect(notifyWarning).not.toHaveBeenCalled()
+
+    notifyWarning.mockClear()
+    vi.mocked(exportService.captureScrollableAsDataUrl).mockImplementationOnce(async (_ref, _backdrop, options) => {
+      options?.onWarnings?.(['topic-warning', 'topic-warning'])
+      return 'data:image/png;base64,AAAA'
+    })
+    let copyPromise: Promise<void> | undefined
+    act(() => {
+      copyPromise = runtime?.copyTopicImage()
+    })
+    await act(async () => {
+      await copyPromise
+    })
+    expect(copyImage).toHaveBeenCalledTimes(1)
+    expect(notifyWarning).toHaveBeenCalledExactlyOnceWith('topic-warning')
+  })
 })

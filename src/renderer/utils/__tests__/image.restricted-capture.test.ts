@@ -164,6 +164,42 @@ describe('captureScrollableIframe restricted capture with the real html-to-image
     const { urls } = await capturedFetchUrls(buildCases(uniqueRemote())['svg image href'], false)
     expect(urls.some((url) => url.includes('example.com'))).toBe(true)
   })
+
+  it('fails closed and reports structured rejection reason for nested srcdoc iframes', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const remote = uniqueRemote()
+    const ref = createIframeRef(`<p>Report</p><iframe srcdoc="<img src='${remote}'>"></iframe>`)
+    const onRestrictedRejection = vi.fn()
+
+    const canvas = await captureScrollableIframe(ref, {
+      restrictToLocalResources: true,
+      onRestrictedRejection
+    })
+
+    expect(canvas).toBeUndefined()
+    expect(onRestrictedRejection).toHaveBeenCalledExactlyOnceWith('nested-frame-or-shadow-root')
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('example.com'))).toEqual([])
+  })
+
+  it('fails closed and reports structured rejection reason for open shadow roots', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const remote = uniqueRemote()
+    const ref = createIframeRef('<div id="host"></div>')
+    const shadow = ref.current.contentDocument!.querySelector('#host')!.attachShadow({ mode: 'open' })
+    shadow.innerHTML = `<svg><image href="${remote}"/></svg>`
+    const onRestrictedRejection = vi.fn()
+
+    const canvas = await captureScrollableIframe(ref, {
+      restrictToLocalResources: true,
+      onRestrictedRejection
+    })
+
+    expect(canvas).toBeUndefined()
+    expect(onRestrictedRejection).toHaveBeenCalledExactlyOnceWith('nested-frame-or-shadow-root')
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('example.com'))).toEqual([])
+  })
 })
 
 describe('parseCssUrlTokens', () => {

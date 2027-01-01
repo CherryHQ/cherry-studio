@@ -13,6 +13,7 @@ import {
   captureScrollableAsBlob,
   captureScrollableAsDataUrl,
   captureScrollableIframe,
+  captureScrollableIframeAsBlob,
   checkEntityImageSize,
   convertToBase64,
   copyImageToClipboard,
@@ -1052,6 +1053,69 @@ describe('utils/image', () => {
       const func = vi.fn()
       await captureScrollableAsBlob(ref, func)
       expect(func).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('captureScrollableIframeAsBlob', () => {
+    it('awaits canvas.toBlob and propagates async callback rejections', async () => {
+      const iframe = document.createElement('iframe')
+      document.body.appendChild(iframe)
+      iframe.contentWindow!.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        cb(0)
+        return 0
+      }
+      const fakeBlob = new Blob(['png'], { type: 'image/png' })
+      const fakeCanvas = {
+        toBlob: (cb: BlobCallback) => {
+          setTimeout(() => cb(fakeBlob), 5)
+        }
+      } as unknown as HTMLCanvasElement
+      vi.mocked(htmlToImage.toCanvas).mockResolvedValueOnce(fakeCanvas)
+      try {
+        await expect(
+          captureScrollableIframeAsBlob({ current: iframe }, async () => {
+            throw new Error('clipboard write failed')
+          })
+        ).rejects.toThrow('clipboard write failed')
+      } finally {
+        iframe.remove()
+      }
+    })
+
+    it('returns false without invoking callback when captureScrollableIframe yields undefined', async () => {
+      const func = vi.fn()
+      await expect(captureScrollableIframeAsBlob({ current: null }, func)).resolves.toBe(false)
+      expect(func).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('capture warning propagation', () => {
+    it('forwards deduplicated ImageCaptureEvent warnings on captureScrollableAsDataUrl and captureScrollableAsBlob', async () => {
+      const root = document.createElement('div')
+      Object.defineProperty(root, 'scrollWidth', { value: 100, configurable: true })
+      Object.defineProperty(root, 'scrollHeight', { value: 100, configurable: true })
+      root.addEventListener(ImageCaptureEvent.type, (event) => {
+        const captureEvent = event as ImageCaptureEvent
+        captureEvent.warnings.push('omitted-warning', 'omitted-warning')
+      })
+
+      const dataUrlWarnings = vi.fn()
+      await captureScrollableAsDataUrl({ current: root }, undefined, { onWarnings: dataUrlWarnings })
+      expect(dataUrlWarnings).toHaveBeenCalledExactlyOnceWith(['omitted-warning'])
+
+      const blobWarnings = vi.fn()
+      let asyncFinished = false
+      await captureScrollableAsBlob(
+        { current: root },
+        async () => {
+          await Promise.resolve()
+          asyncFinished = true
+        },
+        undefined,
+        { onWarnings: blobWarnings }
+      )
+      expect(asyncFinished).toBe(true)
+      expect(blobWarnings).toHaveBeenCalledExactlyOnceWith(['omitted-warning'])
     })
   })
 

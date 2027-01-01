@@ -14,7 +14,7 @@ const helper = image.slice(
   image.indexOf('export interface CaptureScrollableIframeOptions'),
   image.indexOf('export const captureScrollableIframeAsBlob')
 )
-const start = view.indexOf('    const prepare = async () => {', view.indexOf('// Image export:'))
+const start = view.indexOf('    const prepare = async (', view.indexOf('// Image export:'))
 const preparation = view.slice(start, view.indexOf('    const onPrepare', start))
 assert.ok(start > 0 && preparation.includes('restrictToLocalResources: true'))
 const simpleFilterStart = image.indexOf('filter: (node: Node)', image.indexOf('export async function captureElement'))
@@ -38,10 +38,14 @@ const original=iframe.contentWindow.requestAnimationFrame;
 if(forceFailure) iframe.contentWindow.requestAnimationFrame=()=>{throw new Error('forced capture failure')};
 try {
 restore=await prepare();
+const iframeHidden=iframe.style.display==='none';
+const iframeMarkedArtifact=iframe.hasAttribute('data-html-artifact');
+const placeholderCount=root.querySelectorAll('[data-html-artifact-omitted]').length;
+const snapshotCount=root.querySelectorAll(':scope > img').length;
 const HTML_ARTIFACT_ATTRIBUTE='data-html-artifact';
 const simpleOptions={${simpleFilter}};
 const canvas=await library.toCanvas(root,{fontEmbedCSS:'',...(filterHidden?{filter:n=>!(n instanceof HTMLElement)||getComputedStyle(n).display!=='none'}:simpleOptions)});
-return {ok:true,png:canvas.toDataURL()};
+return {ok:true,png:canvas.toDataURL(),iframeHidden,iframeMarkedArtifact,placeholderCount,snapshotCount};
 }catch(e){return {ok:false,error:String(e)}}finally{restore?.();iframe.contentWindow.requestAnimationFrame=original;}
 };`,
     resolveDir: repo,
@@ -156,15 +160,21 @@ async function main() {
           'video poster remote',
           'safe content'
         ].includes(name)
-        assert.equal(result.ok, safe, `${name}: ${result.error}`)
+        assert.equal(result.ok, true, `${name}: ${result.error}`)
+        assert.equal(result.iframeHidden, true, `${name}: live iframe must be hidden during outer capture`)
         if (safe) {
-          assert.equal(await page.locator('iframe').evaluate((el) => el.style.display), '')
-          assert.equal(await page.locator('#root > img').count(), 0)
-          fs.writeFileSync(
-            path.join(tmp, `${name}-${filterHidden}.png`),
-            Buffer.from(result.png.split(',')[1], 'base64')
-          )
+          assert.equal(result.snapshotCount, 1, `${name}: expected snapshot img`)
+          assert.equal(result.placeholderCount, 0, `${name}: unexpected omission placeholder`)
+        } else {
+          assert.equal(result.snapshotCount, 0, `${name}: unsafe case must not produce snapshot img`)
+          assert.equal(result.placeholderCount, 1, `${name}: unsafe case must show omission placeholder`)
+          assert.equal(result.iframeMarkedArtifact, true, `${name}: unsafe iframe must carry data-html-artifact`)
         }
+        assert.equal(await page.locator('iframe').evaluate((el) => el.style.display), '')
+        assert.equal(await page.locator('iframe').evaluate((el) => el.hasAttribute('data-html-artifact')), false)
+        assert.equal(await page.locator('[data-html-artifact-omitted]').count(), 0)
+        assert.equal(await page.locator('#root > img').count(), 0)
+        fs.writeFileSync(path.join(tmp, `${name}-${filterHidden}.png`), Buffer.from(result.png.split(',')[1], 'base64'))
         console.log(`PASS ${name}, outer filter=${filterHidden}`)
         await page.close()
       }

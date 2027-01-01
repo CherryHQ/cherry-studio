@@ -261,14 +261,67 @@ describe('HtmlArtifactView', () => {
     expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
   })
 
-  it('rejects export preparation when restricted rasterization fails instead of leaving an unrestricted fallback', async () => {
-    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce(undefined)
+  it('omits the live iframe with a static placeholder when restricted rasterization fails', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockImplementationOnce(async (_ref, options) => {
+      options?.onRestrictedRejection?.('nested-frame-or-shadow-root')
+      return undefined
+    })
     render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
     const event = new ImageCaptureEvent()
     screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
     expect(event.preparations).toHaveLength(1)
-    await expect(event.preparations[0]).rejects.toThrow('Restricted HTML preview image capture failed')
-    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), { restrictToLocalResources: true })
+    const restore = await event.preparations[0]
+    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ restrictToLocalResources: true })
+    )
+    expect(iframe.style.display).toBe('none')
+    expect(iframe).toHaveAttribute('data-html-artifact', '')
+    expect(screen.getByTestId('html-artifact-capture-omitted')).toHaveTextContent(
+      'html_artifacts.capture.omitted_placeholder'
+    )
+    expect(event.warnings).toEqual(['html_artifacts.capture.partial_export_warning'])
+    await restore()
+    expect(iframe.style.display).toBe('')
+    expect(iframe).not.toHaveAttribute('data-html-artifact')
+    expect(screen.queryByTestId('html-artifact-capture-omitted')).toBeNull()
+  })
+
+  it('keeps ordinary message report text visible while omitting a fragment with a nested srcdoc iframe', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockImplementationOnce(async (_ref, options) => {
+      options?.onRestrictedRejection?.('nested-frame-or-shadow-root')
+      return undefined
+    })
+    render(
+      <div data-testid="message-capture-root">
+        <p>Quarterly report summary</p>
+        <HtmlArtifactView
+          html='<div><p>Embedded note</p><iframe srcdoc="<p>Nested card</p>"></iframe></div>'
+          title="Report Card"
+          kind="fragment"
+        />
+      </div>
+    )
+    const root = screen.getByTestId('message-capture-root')
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    const event = new ImageCaptureEvent()
+    for (const element of [root, ...root.querySelectorAll('[data-image-capture-content]')]) {
+      element.dispatchEvent(event)
+    }
+    expect(event.preparations).toHaveLength(1)
+    const restore = await event.preparations[0]
+    expect(screen.getByText('Quarterly report summary')).toBeVisible()
+    expect(iframe.style.display).toBe('none')
+    expect(iframe).toHaveAttribute('data-html-artifact', '')
+    expect(screen.getByTestId('html-artifact-capture-omitted')).toHaveTextContent(
+      'html_artifacts.capture.omitted_placeholder'
+    )
+    expect(event.warnings).toEqual(['html_artifacts.capture.partial_export_warning'])
+    await restore()
+    expect(iframe.style.display).toBe('')
+    expect(iframe).not.toHaveAttribute('data-html-artifact')
+    expect(screen.queryByTestId('html-artifact-capture-omitted')).toBeNull()
   })
 
   it('restores the iframe after a successful snapshot preparation', async () => {
