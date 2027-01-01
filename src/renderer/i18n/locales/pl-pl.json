@@ -6603,6 +6603,7 @@
   "settings.mcp.baseUrlTooltip": "Bazowy URL serwera zdalnego",
   "settings.mcp.builtinServers": "Wbudowane serwery",
   "settings.mcp.builtinServersDescriptions.automatio": "Jeden agent AI do automatyzacji, programowania i researchu. Wymaga konta Automatio (start za darmo). Wywołania narzędzi zużywają kredyty.",
+  "settings.mcp.builtinServersDescriptions.battle_training": "Przeglądaj rankingi, mecze i zasady areny battle.training. Za darmo; zmiany konta, botów i wysyłki wymagają potwierdzenia.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Implementacja serwera MCP integrująca API Brave Search, zapewniająca funkcje wyszukiwania w sieci i wyszukiwania lokalnego. Wymaga skonfigurowania zmiennej środowiskowej BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.brewser": "Przeglądarka na własnym serwerze, dla Ciebie i agenta. Przejmij sterowanie, aby się zalogować lub zapłacić. Brewser musi działać.",
   "settings.mcp.builtinServersDescriptions.browser": "Przeglądaj strony z migawkami, klikaj i wprowadzaj tekst w elementach, przełączaj karty i obsługuj okna dialogowe. Domyślnie działa w tle.",

@@ -16,6 +16,7 @@ import {
   Search,
   SearchCode,
   Settings2,
+  Swords,
   Workflow,
   Wrench
 } from 'lucide-react'
@@ -71,6 +72,7 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.kling]: Film,
   [BuiltinMcpServerNames.klingCn]: Film,
   [BuiltinMcpServerNames.hypepaper]: GraduationCap,
+  [BuiltinMcpServerNames.battleTraining]: Swords,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
   [BuiltinMcpServerNames.sequentialThinking]: Workflow,
   [BuiltinMcpServerNames.fetch]: Globe,

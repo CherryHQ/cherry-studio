@@ -256,6 +256,19 @@ const automatioManualApprovalTools = [
 // Require confirmation before Brewser runs a script, sends a request with the page's sign-in, or takes in a file.
 const brewserManualApprovalTools = ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link'] as const
 
+// Require confirmation before battle.training mutates accounts, bots, versions, ladders or payout wallets.
+const battleTrainingManualApprovalTools = [
+  'create_account',
+  'create_bot',
+  'retire_bot',
+  'set_bot_x',
+  'set_operator_x',
+  'upload_version',
+  'enrol_ladder',
+  'set_payout_wallet',
+  'scrimmage'
+] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -487,6 +500,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(brewserManualApprovalTools),
     isActive: false,
     provider: 'Brewser',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.battleTraining,
+    reference: 'https://battle.training',
+    type: 'streamableHttp',
+    baseUrl: 'https://api.battle.training/mcp',
+    toolSettings: requireApproval(battleTrainingManualApprovalTools),
+    isActive: false,
+    provider: 'battle.training',
     installSource: 'builtin',
     isTrusted: true
   }

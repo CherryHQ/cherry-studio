@@ -6499,6 +6499,7 @@
   "settings.mcp.baseUrlTooltip": "Endereço de URL remoto",
   "settings.mcp.builtinServers": "Servidores integrados",
   "settings.mcp.builtinServersDescriptions.automatio": "Um agente de IA para automatização, programação e pesquisa. Requer uma conta Automatio (grátis para começar). As chamadas de ferramentas consomem créditos.",
+  "settings.mcp.builtinServersDescriptions.battle_training": "Consulte classificações, partidas e regras na arena battle.training. Gratuito; alterações de conta e envio requerem aprovação.",
   "settings.mcp.builtinServersDescriptions.brave_search": "uma implementação de servidor MCP integrada com a API de pesquisa Brave, fornecendo funcionalidades de pesquisa web e local. Requer a configuração da variável de ambiente BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.brewser": "Um navegador alojado por si, para usar com o seu agente. Assuma o controlo para iniciar sessão ou pagar. Requer o Brewser em execução.",
   "settings.mcp.builtinServersDescriptions.browser": "Navegue em páginas com instantâneos, clique e escreva nos elementos, alterne entre separadores e gira diálogos. Funciona em segundo plano por predefinição.",

@@ -101,7 +101,8 @@ describe('MCP export transfer', () => {
     '@cherry/supabird',
     '@cherry/markdownregistry',
     '@cherry/automatio',
-    '@cherry/brewser'
+    '@cherry/brewser',
+    '@cherry/battle-training'
   ])('preserves manual HTTP servers named %s', (name) => {
     const manual = server(name, {
       type: 'streamableHttp',
@@ -120,7 +121,8 @@ describe('MCP export transfer', () => {
     '@cherry/supabird',
     '@cherry/markdownregistry',
     '@cherry/automatio',
-    '@cherry/brewser'
+    '@cherry/brewser',
+    '@cherry/battle-training'
   ])('rejects %s as an in-memory implementation', (name) => {
     const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
     expect(result.success).toBe(false)

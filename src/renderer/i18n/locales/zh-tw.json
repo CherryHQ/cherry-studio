@@ -6499,6 +6499,7 @@
   "settings.mcp.baseUrlTooltip": "遠端 URL 位址",
   "settings.mcp.builtinServers": "內建伺服器",
   "settings.mcp.builtinServersDescriptions.automatio": "用於自動化、程式開發和研究的 AI 智能體。需要 Automatio 帳號（可免費開始）。工具呼叫會消耗點數。",
+  "settings.mcp.builtinServersDescriptions.battle_training": "查詢 battle.training 代理競技場排行榜、賽況與規則。免費使用，帳號、上傳與寫入操作需手動確認。",
   "settings.mcp.builtinServersDescriptions.brave_search": "一個整合了 Brave 搜尋 API 的 MCP 伺服器實作，提供網頁與本機搜尋雙重功能。需要設定 BRAVE_API_KEY 環境變數",
   "settings.mcp.builtinServersDescriptions.brewser": "自行架設、與智慧代理一起使用的瀏覽器。登入或付款時由您接手。需先執行 Brewser。",
   "settings.mcp.builtinServersDescriptions.browser": "透過頁面快照瀏覽網頁，點選和輸入、切換分頁及處理對話框。預設在背景執行。",

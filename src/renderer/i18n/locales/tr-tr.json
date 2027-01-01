@@ -6499,6 +6499,7 @@
   "settings.mcp.baseUrlTooltip": "Uzak sunucunun temel URL'si",
   "settings.mcp.builtinServers": "Yerleşik Sunucular",
   "settings.mcp.builtinServersDescriptions.automatio": "Otomasyon, kodlama ve araştırma için tek bir yapay zekâ ajanı. Automatio hesabı gerektirir (başlangıç ücretsiz). Araç çağrıları kredi kullanır.",
+  "settings.mcp.builtinServersDescriptions.battle_training": "battle.training arenasında sıralama, maç ve kuralları okuyun. Ücretsiz; hesap, bot ve yükleme işlemleri onay gerektirir.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Hem web hem de yerel arama işlevleri sunan, Brave Search API ile entegre bir MCP sunucu uygulaması. BRAVE_API_KEY ortam değişkeninin yapılandırılmasını gerektirir",
   "settings.mcp.builtinServersDescriptions.brewser": "Kendi barındırdığınız, ajanınızla kullandığınız tarayıcı. Giriş veya ödeme için devralın. Brewser çalışıyor olmalı.",
   "settings.mcp.builtinServersDescriptions.browser": "Sayfa anlık görüntüleriyle gezinin, öğelere tıklayıp metin girin, sekmeler arasında geçiş yapın ve iletişim kutularını yönetin. Varsayılan olarak arka planda çalışır.",

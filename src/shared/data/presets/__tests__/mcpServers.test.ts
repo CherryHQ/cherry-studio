@@ -195,6 +195,34 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps @cherry/battle-training opt-in and prompts before mutating accounts, bots or wallets', () => {
+    const server = preset(BuiltinMcpServerNames.battleTraining)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://api.battle.training/mcp',
+      reference: 'https://battle.training',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'battle-training', isActive: true }
+    for (const tool of [
+      'create_account',
+      'create_bot',
+      'retire_bot',
+      'set_bot_x',
+      'set_operator_x',
+      'upload_version',
+      'enrol_ladder',
+      'set_payout_wallet',
+      'scrimmage'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['get_started', 'get_rules', 'get_ladder', 'list_matches', 'get_live']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({
