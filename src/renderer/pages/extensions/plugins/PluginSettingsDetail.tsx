@@ -412,9 +412,16 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
   const topics = entry?.contribution.topics
   const topic = topics?.find(({ id }) => id === topicId)
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  // Local packages have no server, so there is no start to wait for.
+  const hasServer = Boolean(catalogItem?.builtin || catalogItem?.official)
   const isStarting =
     !registry.isEnabled(pluginId) &&
-    (loading || (isEnabled && catalogItem?.runtimeState !== 'faulted' && catalogItem?.runtimeState !== 'disposed'))
+    (loading ||
+      (isEnabled &&
+        hasServer &&
+        !registry.lacksUi(pluginId) &&
+        catalogItem?.runtimeState !== 'faulted' &&
+        catalogItem?.runtimeState !== 'disposed'))
   // An update or a changed permission restarts the plugin. Its dialog and focus must outlive that.
   const onPermissions = topicId === permissionsTopic && Boolean(topics || (isStarting && catalogItem))
   const onTopicPage = topic !== undefined || onPermissions
@@ -498,8 +505,8 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
 
   useIpcOn('plugin.state_changed', (summary) => {
     if (summary.id !== pluginId) return
-    setLoading(false)
     if (summary.installState === 'uninstalled') {
+      setLoading(false)
       catalogRequest.current = undefined
       setCatalogItem(null)
       syncCachedPlugin(pluginId, null)
