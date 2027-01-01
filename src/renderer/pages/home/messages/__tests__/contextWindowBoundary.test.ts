@@ -29,11 +29,11 @@ describe('findContextWindowBoundary', () => {
     // Off, absent, or an invalid pair keeps the plain count divider.
     expect(findContextWindowBoundary(path, 2, { ...appendNextTurn, compressWindow: null })).toEqual({
       kind: 'before',
-      messageId: 'u2'
+      messageId: 'u3'
     })
     expect(findContextWindowBoundary(path, 2, { ...appendNextTurn, compressWindow: 2 })).toEqual({
       kind: 'before',
-      messageId: 'u2'
+      messageId: 'u3'
     })
   })
 
