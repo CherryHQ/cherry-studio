@@ -2830,6 +2830,7 @@
   "interpretation.settings.system_sound_macos": "Der Computerton benötigt macOS 14.2 oder neuer.",
   "interpretation.settings.system_sound_own_included": "Auch der eigene Ton von Cherry Studio ist zu hören, zum Beispiel beim Vorlesen.",
   "interpretation.settings.system_sound_unchecked": "Die Berechtigung wird beim Start des Dolmetschens geprüft",
+  "interpretation.settings.system_sound_unopened": "Der Computerton konnte nicht geöffnet werden. Prüfen Sie, ob Lautsprecher oder Kopfhörer angeschlossen sind.",
   "interpretation.settings.text": "Text",
   "interpretation.settings.topic_captions": "Untertitel",
   "interpretation.settings.topic_general": "Allgemein",

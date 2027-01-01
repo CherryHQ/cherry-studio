@@ -93,7 +93,7 @@ function SystemSoundStatus({ uses, system, level, check: { active, checking, err
   // During a session the audio is in use, and a check would be refused.
   const again = !active && (
     <Button variant="outline" size="sm" onClick={() => void check()}>
-      {t('interpretation.settings.system_sound_check')}
+      {t(isMac ? 'interpretation.settings.system_sound_check' : 'common.retry')}
     </Button>
   )
   if (error)
@@ -115,7 +115,12 @@ function SystemSoundStatus({ uses, system, level, check: { active, checking, err
       </SourceProblem>
     )
   if (system.permission === 'unknown')
-    return <SourceStatus action={again}>{t('interpretation.settings.system_sound_unchecked')}</SourceStatus>
+    // Only macOS asks for a permission. Elsewhere nothing is unknown until an attempt has failed.
+    return isMac ? (
+      <SourceStatus action={again}>{t('interpretation.settings.system_sound_unchecked')}</SourceStatus>
+    ) : (
+      <SourceProblem action={again}>{t('interpretation.settings.system_sound_unopened')}</SourceProblem>
+    )
   return (
     <>
       <SourceStatus

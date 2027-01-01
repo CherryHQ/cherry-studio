@@ -1,0 +1,1 @@
+export { testInterpretationMicrophone } from './microphoneTest'

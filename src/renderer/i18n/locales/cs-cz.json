@@ -2834,6 +2834,7 @@
   "interpretation.settings.system_sound_macos": "Zvuk počítače vyžaduje macOS 14.2 nebo novější.",
   "interpretation.settings.system_sound_own_included": "Slyšet je i vlastní zvuk Cherry Studio, například při předčítání.",
   "interpretation.settings.system_sound_unchecked": "Oprávnění se zkontroluje při spuštění tlumočení",
+  "interpretation.settings.system_sound_unopened": "Zvuk počítače nelze otevřít. Zkontrolujte, zda jsou připojeny reproduktory nebo sluchátka.",
   "interpretation.settings.text": "Text",
   "interpretation.settings.topic_captions": "Titulky",
   "interpretation.settings.topic_general": "Obecné",

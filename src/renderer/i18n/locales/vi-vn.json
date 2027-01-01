@@ -2830,6 +2830,7 @@
   "interpretation.settings.system_sound_macos": "Âm thanh máy tính cần macOS 14.2 trở lên.",
   "interpretation.settings.system_sound_own_included": "Âm thanh của chính Cherry Studio cũng được nghe thấy, ví dụ khi đọc to.",
   "interpretation.settings.system_sound_unchecked": "Quyền được kiểm tra khi bắt đầu phiên dịch",
+  "interpretation.settings.system_sound_unopened": "Không thể mở âm thanh của máy tính. Hãy kiểm tra xem loa hoặc tai nghe đã được kết nối chưa.",
   "interpretation.settings.text": "Văn bản",
   "interpretation.settings.topic_captions": "Phụ đề",
   "interpretation.settings.topic_general": "Chung",

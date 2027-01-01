@@ -2830,6 +2830,7 @@
   "interpretation.settings.system_sound_macos": "The computer's sound needs macOS 14.2 or later.",
   "interpretation.settings.system_sound_own_included": "Cherry Studio's own sound is heard as well, for example when it reads aloud.",
   "interpretation.settings.system_sound_unchecked": "The permission is checked when interpretation starts",
+  "interpretation.settings.system_sound_unopened": "The computer's sound could not be opened. Check that speakers or headphones are connected.",
   "interpretation.settings.text": "Text",
   "interpretation.settings.topic_captions": "Captions",
   "interpretation.settings.topic_general": "General",
