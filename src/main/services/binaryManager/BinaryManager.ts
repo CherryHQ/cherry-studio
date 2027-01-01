@@ -758,11 +758,14 @@ export class BinaryManager extends BaseService {
         const version = activeEntry?.version ?? entries.at(-1)?.version
         if (!activeEntry) {
           // Installed artifacts are not an applied recipe. A leftover shim counts
-          // as runnable only when mise itself can still resolve its target.
+          // as runnable only when mise itself can still resolve its target, and only a runnable
+          // executable gives the broken entry a version to report: an inactive artifact's version
+          // must not be published as the current one.
           const runnable = await this.resolveRunnableShim(name, tool)
+          const brokenVersion = runnable ? version : undefined
           return {
-            application: { status: 'broken', ...(version ? { version } : {}) },
-            ...(runnable ? { mise: { path: runnable.path, ...(version ? { version } : {}) } } : {})
+            application: { status: 'broken', ...(brokenVersion ? { version: brokenVersion } : {}) },
+            ...(runnable ? { mise: { path: runnable.path, ...(brokenVersion ? { version: brokenVersion } : {}) } } : {})
           }
         }
         const runnable = await this.resolveRunnableShim(name, tool)
