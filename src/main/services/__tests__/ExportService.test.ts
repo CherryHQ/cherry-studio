@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import { pathToFileURL } from 'node:url'
+import type * as NodeUrl from 'node:url'
 import * as os from 'os'
 import * as path from 'path'
 
@@ -276,6 +277,7 @@ describe('ExportService.exportToWord', () => {
       afterEach(() => {
         fs.rmSync(imageDir, { recursive: true, force: true })
         vi.doUnmock('@main/utils/image')
+        vi.doUnmock('node:url')
       })
 
       async function imageBytes(
@@ -325,6 +327,10 @@ describe('ExportService.exportToWord', () => {
         }
         const imageRelationships = relationships.filter((value) => value.includes('/image"'))
         expect(imageRelationships.every((value) => !value.includes('TargetMode="External"'))).toBe(true)
+        const docPrIds = [...xml.matchAll(/<wp:docPr\b[^>]*\bid="(\d+)"/g)].map((match) => Number(match[1]))
+        expect(docPrIds).toHaveLength(media.length)
+        expect(docPrIds.every((id) => Number.isInteger(id) && id > 0)).toBe(true)
+        expect(new Set(docPrIds).size).toBe(docPrIds.length)
         return { zip, xml, rels, media }
       }
 
@@ -558,10 +564,105 @@ describe('ExportService.exportToWord', () => {
         expect(rels).not.toContain('TargetMode="External"')
       })
 
+      it('assigns unique positive wp:docPr IDs when embedding two distinct images', async () => {
+        const red = await imageBytes('png', 120, 80, 'red')
+        const blue = await imageBytes('png', 120, 80, 'blue')
+        const first = imageFile(red, 'first.png')
+        const second = imageFile(blue, 'second.png')
+        const { xml, media } = await exportImages(
+          `![first](${pathToFileURL(first).href}) ![second](${pathToFileURL(second).href})`
+        )
+        expect(media).toEqual([red, blue])
+        const docPrIds = [...xml.matchAll(/<wp:docPr\b[^>]*\bid="(\d+)"/g)].map((match) => Number(match[1]))
+        expect(docPrIds).toHaveLength(2)
+        expect(new Set(docPrIds).size).toBe(2)
+      })
+
+      it('assigns unique positive wp:docPr IDs when the same image is referenced twice', async () => {
+        const bytes = await imageBytes('png', 120, 80, 'green')
+        const url = pathToFileURL(imageFile(bytes, 'repeat.png')).href
+        const { xml, media } = await exportImages(`![first](${url}) ![second](${url})`)
+        expect(media).toEqual([bytes, bytes])
+        const docPrIds = [...xml.matchAll(/<wp:docPr\b[^>]*\bid="(\d+)"/g)].map((match) => Number(match[1]))
+        expect(docPrIds).toHaveLength(2)
+        expect(new Set(docPrIds).size).toBe(2)
+      })
+
+      it('rejects remote file URLs and UNC paths under Windows fileURLToPath semantics', async () => {
+        const valid = await imageBytes('png', 120, 80, 'red')
+        const fileURLToPathSpy = vi.fn()
+        vi.doMock('node:url', async (importOriginal) => {
+          const actual = await importOriginal<typeof NodeUrl>()
+          fileURLToPathSpy.mockImplementation((input: string | URL) => actual.fileURLToPath(input, { windows: true }))
+          return { ...actual, fileURLToPath: fileURLToPathSpy }
+        })
+        const statSpy = vi.spyOn(fs.promises, 'stat')
+        const readFileSpy = vi.spyOn(fs.promises, 'readFile')
+        const remoteCases = [
+          ['host', 'file://server/share/photo.png'],
+          ['ipv4', 'file://127.0.0.1/share/photo.png'],
+          ['ipv6', 'file://[::1]/share/photo.png'],
+          ['slash-unc', '//server/share/photo.png'],
+          ['backslash-unc', String.raw`\\server\share\photo.png`],
+          ['angle-unc', String.raw`<\\server\share\photo.png>`]
+        ] as const
+        const inlineMarkdown = remoteCases.map(([alt, src]) => `![inline-${alt}](${src})`).join(' ')
+        const refUses = remoteCases.map(([alt]) => `![ref-${alt}][r-${alt}]`).join(' ')
+        const refDefs = remoteCases.map(([alt, src]) => `[r-${alt}]: ${src}`).join('\n')
+        const { media, xml, rels } = await exportImages(
+          `![valid](data:image/png;base64,${valid.toString('base64')}) ${inlineMarkdown} ${refUses}\n\n${refDefs}`
+        )
+        expect(media).toEqual([valid])
+        expect(fileURLToPathSpy).not.toHaveBeenCalled()
+        expect(statSpy).not.toHaveBeenCalled()
+        expect(readFileSpy).not.toHaveBeenCalled()
+        expect(xml).not.toContain('<w:hyperlink')
+        expect(rels).not.toContain('TargetMode="External"')
+        const text = textsOf(xml).join('')
+        for (const alt of ['slash-unc', 'backslash-unc', 'angle-unc']) {
+          expect(text).toContain(`inline-${alt}`)
+          expect(text).toContain(`ref-${alt}`)
+        }
+        for (const [alt, src] of remoteCases.slice(0, 3)) {
+          expect(text).toContain(`![inline-${alt}](${src})`)
+          expect(text).toContain(`![ref-${alt}][r-${alt}]`)
+        }
+      })
+
+      it('blocks file URLs that resolve to UNC paths before touching the filesystem', async () => {
+        const statSpy = vi.spyOn(fs.promises, 'stat')
+        const readFileSpy = vi.spyOn(fs.promises, 'readFile')
+        const { media, xml } = await exportImages(
+          '![inline-unc](file:////server/share/photo.png) ![ref-unc][unc]\n\n[unc]: file:////server/share/photo.png'
+        )
+        expect(media).toEqual([])
+        expect(statSpy).not.toHaveBeenCalled()
+        expect(readFileSpy).not.toHaveBeenCalled()
+        expect(textsOf(xml).filter((value) => value.trim())).toEqual(['inline-unc', 'ref-unc'])
+      })
+
+      it('embeds an image from a file://localhost/ URL', async () => {
+        const bytes = await imageBytes()
+        const localhostUrl = pathToFileURL(imageFile(bytes, 'local.png')).href.replace(/^file:\/\//, 'file://localhost')
+        const { media } = await exportImages(`![localhost](${localhostUrl})`)
+        expect(media).toEqual([bytes])
+      })
+
+      it('does not rewrite protocol-relative links to file URLs when an image is present', async () => {
+        const bytes = await imageBytes()
+        const { media, rels } = await exportImages(
+          `![img](data:image/png;base64,${bytes.toString('base64')}) [rel](//example.com/page)`
+        )
+        expect(media).toEqual([bytes])
+        expect(rels).toContain('Target="//example.com/page"')
+        expect(rels).not.toContain('file:///example.com/page')
+      })
+
       it.each([
         String.raw`file://C:\kb\空 格%25.png`,
         String.raw`C:\kb\空 格%25.png`,
-        'file:///C:/kb/%E7%A9%BA%20%E6%A0%BC%2525.png'
+        'file:///C:/kb/%E7%A9%BA%20%E6%A0%BC%2525.png',
+        'file://C:/kb/%E7%A9%BA%20%E6%A0%BC%2525.png'
       ])('normalizes Windows reference %s before Markdown URL encoding', async (src) => {
         const bytes = await imageBytes()
         const expectedPath = process.platform === 'win32' ? String.raw`C:\kb\空 格%25.png` : '/C:/kb/空 格%25.png'

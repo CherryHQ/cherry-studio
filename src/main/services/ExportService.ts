@@ -23,8 +23,14 @@ const logger = loggerService.withContext('ExportService')
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const docxImageTypes = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp' } as const
 const isWindowsFileReference = (src: string) => /^(?:file:\/\/)?[a-z]:\\/i.test(src)
+const isPosixAbsolutePath = (src: string) => src.startsWith('/') && !src.startsWith('//')
+const isLocalFileUrl = (src: string) => {
+  if (!/^file:\/\//i.test(src)) return false
+  const parsed = URL.parse(src)
+  return parsed?.protocol === 'file:' && parsed.hostname === ''
+}
 const isRecognizedLocalFileReference = (src: string) =>
-  isWindowsFileReference(src) || src.startsWith('/') || (/^file:\/\//i.test(src) && URL.canParse(src))
+  isWindowsFileReference(src) || isPosixAbsolutePath(src) || isLocalFileUrl(src)
 const isImageDataUri = (src: string) => /^data:image\//i.test(src)
 
 // XML 1.0 excludes these code points. Unicode mode preserves valid surrogate pairs.
@@ -109,6 +115,7 @@ export class ExportService {
         }
       } else if (isRecognizedLocalFileReference(src)) {
         const filePath = /^file:\/\//i.test(src) ? fileURLToPath(src) : src
+        if (/^(?:\\\\|\/\/)/.test(filePath)) return null
         const stat = await fs.promises.stat(filePath)
         if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES) return null
         bytes = await fs.promises.readFile(filePath)
@@ -507,7 +514,7 @@ export class ExportService {
         if (isWindowsFileReference(url)) {
           return pathToFileURL(url.replace(/^file:\/\//i, ''), { windows: true }).href
         }
-        if (url.startsWith('/')) return pathToFileURL(url, { windows: false }).href
+        if (isPosixAbsolutePath(url)) return pathToFileURL(url, { windows: false }).href
         return defaultNormalizeLink(url)
       }
       // Link validation also changes reference definitions; image-free exports keep the default parser.
