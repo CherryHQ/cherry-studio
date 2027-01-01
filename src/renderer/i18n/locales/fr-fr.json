@@ -4754,6 +4754,7 @@
   "provider.sophnet": "SophNet",
   "provider.stepfun": "StepFun",
   "provider.system": "OCR système",
+  "provider.teapot-router": "Teapot Router",
   "provider.tencent-cloud-ti": "Tencent Cloud TI",
   "provider.tesseract": "Tesseract",
   "provider.together": "Together",

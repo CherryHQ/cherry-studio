@@ -59649,6 +59649,463 @@
       "providerId": "stepfun"
     },
     {
+      "apiModelId": "claude-fable-5",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "claude-fable-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.34
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 3.4
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 3.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 17
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "claude-fable-5-2",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "claude-fable-5-2",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.068
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 2.72
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.72
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 13.6
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "claude-haiku-4-5",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "claude-haiku-4-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.034
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.34
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.34
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.7
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "claude-opus-5",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "claude-opus-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.17
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.7
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.7
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 8.5
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "claude-opus-5-5",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "claude-opus-5-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.068
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.36
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.36
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 6.8
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "claude-sonnet-5",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "claude-sonnet-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.068
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.68
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.68
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.4
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "claude-sonnet-5-5",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "claude-sonnet-5-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.034
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.68
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.68
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.4
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "gpt-6.1-sol",
+      "capabilities": {
+        "remove": ["file-search"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "gpt-6-1-sol",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0065
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.1625
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.13
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.013
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 0.325
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 0.26
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 0.975
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.65
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "gpt-6.1-terra",
+      "capabilities": {
+        "remove": ["file-search"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "gpt-6-1-terra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00325
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.08125
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.065
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.0065
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 0.1625
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 0.13
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 0.4875
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.325
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "gpt-6.2-astra",
+      "capabilities": {
+        "remove": ["file-search"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "gpt-6-2-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.026
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.65
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.52
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.052
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 1.3
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 1.04
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 3.9
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.6
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "gpt-6.2-sol",
+      "capabilities": {
+        "remove": ["file-search"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "gpt-6-2-sol",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0065
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.1625
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.13
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.013
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 0.325
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 0.26
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 0.975
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.65
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "gpt-6.3-astra",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-search"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text", "image"],
+      "modelId": "gpt-6-3-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.026
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.65
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.52
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.052
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 1.3
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 1.04
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 3.9
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.6
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
+      "apiModelId": "gpt-6-astra",
+      "capabilities": {
+        "remove": ["file-search"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "gpt-6-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.065
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.8125
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.65
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.13
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 1.625
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 1.3
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 4.875
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.25
+        }
+      },
+      "providerId": "teapot-router"
+    },
+    {
       "apiModelId": "deepseek-ai/DeepSeek-V4-Pro",
       "modelId": "deepseek-v4-pro",
       "providerId": "together",
@@ -62297,5 +62754,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "5cd8a1be85af3c48"
 }

@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 179
+ * Total icons: 180
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -163,6 +163,7 @@ import { StepIcon } from './step'
 import { StreamlakeIcon } from './streamlake'
 import { SunoIcon } from './suno'
 import { TavilyIcon } from './tavily'
+import { TeapotRouterIcon } from './teapot-router/teapot-router'
 import { TencentCloudTiIcon } from './tencent-cloud-ti'
 import { TesseractJsIcon } from './tesseract-js'
 import { ThinkAnyIcon } from './think-any'
@@ -344,6 +345,7 @@ export const PROVIDER_ICON_CATALOG = {
   streamlake: StreamlakeIcon,
   suno: SunoIcon,
   tavily: TavilyIcon,
+  'teapot-router': TeapotRouterIcon,
   'tencent-cloud-ti': TencentCloudTiIcon,
   'tesseract-js': TesseractJsIcon,
   'think-any': ThinkAnyIcon,
