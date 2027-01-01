@@ -10,13 +10,17 @@ const SAMPLE_RATE = 16_000
 const DELIVERY_CHECK_MS = 1_000
 /** An open microphone delivers many times a second, also in a silent room. */
 const QUIET_LIMIT_MS = 3_000
+/** The worklet answers within one block. Without an answer the main process makes an estimate. */
+const STOP_ANSWER_MS = 500
 
-interface WorkletMessage {
+interface PcmMessage {
   readonly type: 'pcm'
   readonly startFrame: number
   readonly capturedAt: number
   readonly samples: Float32Array<ArrayBuffer>
 }
+
+type WorkletMessage = PcmMessage | { readonly type: 'stopped'; readonly frames: number }
 
 export interface CaptureWorkletNode {
   readonly port: Pick<MessagePort, 'onmessage' | 'postMessage' | 'close'>
@@ -79,7 +83,7 @@ export class InterpretationCapture {
   constructor(
     readonly captureId: string,
     readonly deviceId: string | null,
-    private readonly write: (chunk: Omit<WorkletMessage, 'type'>) => Promise<boolean>,
+    private readonly write: (chunk: Omit<PcmMessage, 'type'>) => Promise<boolean>,
     private readonly onEvent: (event: InterpretationCaptureEvent) => void,
     deps: InterpretationCaptureDeps = {}
   ) {
@@ -201,30 +205,46 @@ export class InterpretationCapture {
     }
   }
 
+  /** Turns the microphone off at once. Then says how much was captured, unless another event already ended it. */
   close(): Promise<void> {
     if (this.closed) return this.closing ?? Promise.resolve()
     this.closed = true
     this.unsubscribeDevices?.()
     this.unsubscribeDevices = undefined
     clearInterval(this.deliveryCheck)
+    const neverDelivered = deliveredFrames(this.stream?.getTracks()[0]) === 0
     if (this.stream) {
       this.stopTracks(this.stream)
       this.stream = undefined
     }
-    try {
-      this.node?.port.postMessage({ type: 'stop' })
-    } catch {
-      // Port may already be closed.
-    }
     this.source?.disconnect()
     this.source = undefined
-    this.node?.disconnect()
-    this.node?.port.close()
+    const { node, context } = this
     this.node = undefined
-    const context = this.context
     this.context = undefined
-    this.closing = context ? context.close().catch(() => undefined) : Promise.resolve()
+    const stopped = node && this.stopWorklet(node)
+    this.closing = (async () => {
+      if (stopped && !this.reportedTerminal) {
+        const frames = await stopped
+        if (frames !== undefined) this.onEvent({ type: 'closed', frames: neverDelivered ? 0 : frames })
+      }
+      node?.disconnect()
+      node?.port.close()
+      await context?.close().catch(() => undefined)
+    })()
     return this.closing
+  }
+
+  private stopWorklet({ port }: CaptureWorkletNode): Promise<number | undefined> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, STOP_ANSWER_MS)
+      port.onmessage = ({ data }: MessageEvent<WorkletMessage>) => {
+        if (data.type !== 'stopped') return
+        clearTimeout(timer)
+        resolve(data.frames)
+      }
+      port.postMessage({ type: 'stop' })
+    })
   }
 
   /** A device can stop delivering without ending its track. */
@@ -239,7 +259,7 @@ export class InterpretationCapture {
         frames = delivered
         deliveredAt = now
       } else if (now - deliveredAt >= QUIET_LIMIT_MS) {
-        this.finishWith({ type: 'unavailable', quietMs: Math.round(now - deliveredAt) })
+        this.finishWith({ type: 'unavailable', quietSince: Math.round(Date.now() - (now - deliveredAt)) })
       }
     }, DELIVERY_CHECK_MS)
   }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type ChunkMessage = { type: 'pcm'; startFrame: number; capturedAt: number; samples: Float32Array }
+type StoppedMessage = { type: 'stopped'; frames: number }
 
 interface Processor {
   port: { onmessage: (event: { data: { type: 'ack'; frames: number } | { type: 'stop' } }) => void }
@@ -9,15 +10,21 @@ interface Processor {
 
 let ProcessorClass: new () => Processor
 let messages: ChunkMessage[]
+let stopped: StoppedMessage[]
 
 beforeEach(async () => {
   vi.resetModules()
   vi.useFakeTimers({ toFake: ['Date'] })
   messages = []
+  stopped = []
   vi.stubGlobal(
     'AudioWorkletProcessor',
     class {
-      port = { onmessage: () => {}, postMessage: (value: ChunkMessage) => messages.push(value) }
+      port = {
+        onmessage: () => {},
+        postMessage: (value: ChunkMessage | StoppedMessage) =>
+          value.type === 'pcm' ? messages.push(value) : stopped.push(value)
+      }
     }
   )
   vi.stubGlobal('registerProcessor', (_name: string, constructor: typeof ProcessorClass) => {
@@ -81,6 +88,19 @@ describe('interpretationCaptureProcessor', () => {
       vi.setSystemTime(Date.now() + stepMs)
     }
   }
+
+  it('answers a stop with all frames in whole chunks, also those that were dropped', () => {
+    const processor = new ProcessorClass()
+    // 208 blocks are 26,624 frames: 16 chunks and a started one. No chunk is a whole number of blocks.
+    run(processor, 208)
+    processor.port.onmessage({ data: { type: 'stop' } })
+    expect(stopped).toEqual([{ type: 'stopped', frames: 25_600 }])
+
+    const waiting = new ProcessorClass()
+    for (let i = 0; i < 105; i++) waiting.process([[new Float32Array(1_600)]])
+    waiting.port.onmessage({ data: { type: 'stop' } })
+    expect(stopped.at(-1)).toEqual({ type: 'stopped', frames: 105 * 1_600 })
+  })
 
   it('counts the time in which the audio engine stood still, so the main process sees a gap', () => {
     const processor = new ProcessorClass()

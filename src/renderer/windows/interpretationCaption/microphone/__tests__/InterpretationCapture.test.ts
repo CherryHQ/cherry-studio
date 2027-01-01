@@ -21,9 +21,14 @@ function createHarness(deviceId: string | null = null) {
   const resume = vi.fn(async () => undefined)
   const closeContext = vi.fn(async () => undefined)
   const source = { connect: vi.fn(), disconnect: vi.fn() }
+  const worklet = { answersStop: true }
   const port = {
     onmessage: null as ((event: MessageEvent) => void) | null,
-    postMessage: vi.fn(),
+    /** The worklet had captured three chunks. `answersStop = false` stands for one that hangs. */
+    postMessage: vi.fn((message: { type: string }) => {
+      if (message.type !== 'stop' || !worklet.answersStop) return
+      queueMicrotask(() => port.onmessage?.({ data: { type: 'stopped', frames: 4_800 } } as MessageEvent))
+    }),
     close: vi.fn()
   }
   const node: CaptureWorkletNode = {
@@ -65,6 +70,7 @@ function createHarness(deviceId: string | null = null) {
     getUserMedia,
     node,
     port,
+    worklet,
     closeContext,
     events,
     write,
@@ -80,7 +86,7 @@ describe('InterpretationCapture', () => {
   afterEach(() => vi.useRealTimers())
 
   it('reports a microphone that stops delivering without ending, and since when', async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ now: 1_000_000 })
     const h = createHarness('usb-1')
     const stats = { deliveredFrames: 0 }
     h.tracks[0].stats = stats
@@ -94,8 +100,51 @@ describe('InterpretationCapture', () => {
     await vi.advanceTimersByTimeAsync(2_900)
     expect(h.events).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(100)
-    expect(h.events.at(-1)).toEqual({ type: 'unavailable', quietMs: 3_000 })
+    expect(h.events.at(-1)).toEqual({ type: 'unavailable', quietSince: 1_010_000 })
     expect(h.tracks[0].stop).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(h.events).toHaveLength(2)
+  })
+
+  it('turns the microphone off at once when closed, and then says how much it had captured', async () => {
+    const h = createHarness('usb-1')
+    await h.capture.start()
+    // The main process has not answered yet when the capture ends.
+    const answer = Promise.withResolvers<boolean>()
+    h.write.mockReturnValueOnce(answer.promise)
+    const samples = new Float32Array(1_600)
+    h.port.onmessage?.({ data: { type: 'pcm', startFrame: 0, capturedAt: 5_000, samples } } as MessageEvent)
+
+    const closing = h.capture.close()
+    expect(h.tracks[0].stop).toHaveBeenCalledOnce()
+    expect(h.port.close).not.toHaveBeenCalled()
+    await closing
+    expect(h.events.slice(1)).toEqual([{ type: 'closed', frames: 4_800 }])
+    expect(h.port.close).toHaveBeenCalledOnce()
+    expect(h.closeContext).toHaveBeenCalledOnce()
+
+    answer.resolve(false)
+    await h.capture.close()
+    expect(h.events).toHaveLength(2)
+  })
+
+  it('counts nothing as captured when the device had not delivered yet', async () => {
+    const h = createHarness('usb-1')
+    h.tracks[0].stats = { deliveredFrames: 0 }
+    await h.capture.start()
+    await h.capture.close()
+    expect(h.events.at(-1)).toEqual({ type: 'closed', frames: 0 })
+  })
+
+  it('closes without a count when the audio engine does not answer', async () => {
+    vi.useFakeTimers()
+    const h = createHarness('usb-1')
+    h.worklet.answersStop = false
+    await h.capture.start()
+    void h.capture.close()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(h.closeContext).toHaveBeenCalledOnce()
+    expect(h.events).toHaveLength(1)
   })
 
   it('sends nothing before the device has delivered, because silence would pass for its return', async () => {
@@ -137,9 +186,9 @@ describe('InterpretationCapture', () => {
     h.write.mockResolvedValueOnce(false)
     h.port.onmessage?.({ data: { type: 'pcm', startFrame: 1_600, capturedAt: 5_100, samples } } as MessageEvent)
     await vi.waitFor(() => expect(h.tracks[0].stop).toHaveBeenCalledOnce())
-    expect(h.closeContext).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(h.closeContext).toHaveBeenCalledOnce())
     expect(h.port.close).toHaveBeenCalledOnce()
-    expect(h.events).toHaveLength(1)
+    expect(h.events.slice(1)).toEqual([{ type: 'closed', frames: 4_800 }])
   })
 
   it('omits deviceId when following the system default and reports default-changed only when default changes', async () => {
