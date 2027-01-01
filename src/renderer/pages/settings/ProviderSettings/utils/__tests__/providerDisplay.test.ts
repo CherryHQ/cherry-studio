@@ -71,6 +71,7 @@ describe('provider search', () => {
     expect(matchKeywordsInProvider(['千问', '平台'], dashscope)).toBe(true)
     expect(matchPresetInstanceSearch('千问AI平台', dashscope)).toBe(true)
     expect(matchPresetInstanceSearch('qianwenaiplatform', dashscope)).toBe(true)
+    expect(matchPresetInstanceSearch('Qianwen AI platform - CN', dashscope)).toBe(true)
     expect(matchKeywordsInProvider(['dashscope'], dashscope)).toBe(true)
     expect(matchKeywordsInProvider(['openai'], dashscope)).toBe(false)
   })

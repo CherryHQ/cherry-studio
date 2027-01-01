@@ -10,9 +10,9 @@ Status: implemented
 
 ## 决策
 
-新增 `src/renderer/utils/providerSearch.ts`，包含 `normalizeProviderSearchText`（NFKC、转小写、去掉非字母数字字符）、`splitProviderQuery`、`matchesProviderSearchText`、`matchesProviderKeywords` 与 `matchesProviderQuery`。空关键词命中；非空但归一化为空（只有空白或标点）的关键词不命中；否则先尝试现有 `matchesSearchText`，再尝试归一化子串。关键词按空白拆分并做 AND，搜索文本每次调用只归一化一次。
+新增 `src/renderer/utils/providerSearch.ts`，包含 `normalizeProviderSearchText`（NFKC、转小写、去掉非字母数字字符）、`splitProviderQuery`、`matchesProviderSearchText`、`matchesProviderKeywords` 与 `matchesProviderQuery`。关键词列表中空关键词命中。归一化为空的 token 在存在实质 token 时作为分隔符忽略；若列表只有非空但无实质内容的 token 则不命中，因此 `Qianwen AI platform - CN` 这类含独立标点的精确显示名仍可命中，而纯标点查询仍被拒绝。每个实质 token 先尝试现有 `matchesSearchText`，再尝试归一化子串。关键词按空白拆分并做 AND，搜索文本每次调用只归一化一次。
 
-在 `providerDisplay.ts` 的 `matchKeywordsInProvider` 与新增的 `matchPresetInstanceSearch` 中使用共享 helper。ProviderLogoPicker 用 `matchesProviderQuery` 过滤 `${id} ${name}`。PresetInstancePicker 使用 `matchPresetInstanceSearch` 并带上 source provider 与 name。Redaction Exemptions 服务商选择器使用 `getProviderDisplayName` 作为 label，并用 `filterOption` 匹配服务商搜索串、显示名、catalog 名与 id，同时为缺失的已保存 id 保留默认 label/value/description 兜底。模型豁免选择器不变。不修改 `matchesSearchText`、`getSearchMatchScore`、provider-registry 数据、locale catalog、显示名或设置全局搜索。
+在 `src/renderer/utils/providerSearch.ts` 的共享 helper（`matchKeywordsInProvider` 与新增的 `matchPresetInstanceSearch`）中实现，并由 `providerDisplay.ts` re-export。ProviderLogoPicker 用 `matchesProviderQuery` 过滤 `${id} ${name}`。PresetInstancePicker 使用 `matchPresetInstanceSearch` 并带上 source provider 与 name。Redaction Exemptions 服务商选择器使用 `getProviderDisplayName` 作为 label，并用 `filterOption` 匹配服务商搜索串、显示名、catalog 名与 id，同时为缺失的已保存 id 保留默认 label/value/description 兜底。模型豁免选择器不变。不修改 `matchesSearchText`、`getSearchMatchScore`、provider-registry 数据、locale catalog、显示名或设置全局搜索。
 
 ## 考虑过的替代方案
 
@@ -24,11 +24,11 @@ Status: implemented
 
 ## 影响
 
-所有服务商搜索入口共享服务商感知的归一化与拼音首字母匹配；搜索可能返回更多结果，纯标点关键词不再匹配 provider id。Redaction 服务商选择器对系统服务商显示本地化 label，同时保持 custom 和缺失已保存选项的行为。无需迁移或持久化数据变更。ProviderLogoPicker 非 system 图标 key 仍只按原始 key/label 搜索。后续别名实现堆叠在本修复之上并复用共享 matcher。ModelSelector 保留既有的字面标点与非 NFKC 边界。
+服务商选择器搜索入口共享服务商感知的归一化与拼音首字母匹配；搜索可能返回更多结果，纯标点查询不再匹配 provider id，而有实质关键词时的标点分隔词不会阻断精确显示名匹配。ModelSelector 与本地 Agent 模型分组保留既有模型搜索评分器与字面标点边界。Redaction 服务商选择器对系统服务商显示本地化 label，同时保持 custom 和缺失已保存选项的行为。无需迁移或持久化数据变更。ProviderLogoPicker 非 system 图标 key 仍只按原始 key/label 搜索。后续别名实现堆叠在本修复之上并复用共享 matcher。
 
 ## 验证
 
-- Regression — `src/renderer/utils/__tests__/providerSearch.test.ts`：空/空白/纯标点关键词、NFKC 全角、缺空格/标点匹配、拼音首字母、多关键词顺序与原始优先行为。
+- Regression — `src/renderer/utils/__tests__/providerSearch.test.ts`：空/空白/纯标点关键词、精确显示名中的标点分隔（`Qianwen AI platform - CN`、紧凑形式、en dash）、独立 `-` 拒绝、NFKC 全角、缺空格/标点匹配、拼音首字母、多关键词顺序与原始优先行为。
 - Regression — `src/renderer/pages/settings/ProviderSettings/utils/__tests__/providerDisplay.test.ts`：canonical `千问 AI 平台` 搜索串匹配 `千问AI平台`、PresetInstancePicker matcher、non-canonical id/name 匹配与模型索引附加文本。
 - Regression — `src/renderer/components/__tests__/ProviderLogoPicker.test.tsx`：归一化服务商名/id、多关键词与拼音匹配，以及原始图标 key 搜索。
 - Regression — `src/renderer/pages/settings/ToolSettings/RedactionSettings/__tests__/RedactionSettings.test.tsx`：本地化系统服务商 label 与归一化/id 搜索，同时保留现有 `Provider 14` 与缺失选项用例。
