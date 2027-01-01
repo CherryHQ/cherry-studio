@@ -80,6 +80,8 @@ A run is `writing`, then `merging` if the meeting was split, and ends as `done`,
 | The plugin is switched off | The request is aborted and the run is deleted from memory | None |
 | The application quits | The request is aborted and the run is lost | Write again |
 
+Writing what is missing continues with the same receiver. If the person chose another model in the meantime, that one writes everything again, so that minutes always come from one model.
+
 Minutes with a missing stretch are shown as incomplete and name it. The transcript is never touched, whatever happens.
 
 ## Falsifiable assumptions and revisit conditions
@@ -142,7 +144,7 @@ Points that fail go back to the model in one further request with the same part 
 
 ### Long meetings
 
-1. A meeting that fits into the model is one part. The size comes from the context window of the model, minus room for the answer. Without a declared window it is 32,000 tokens, and 4,000 for Ollama and LM Studio. A part never has more than 60,000 tokens, because very long requests lose details.
+1. A meeting that fits into the model is one part. The size comes from the context window of the model, minus room for the instructions and the answer. Without a declared window, 32,000 tokens are assumed, and 4,000 for Ollama and LM Studio. A model can also declare a limit for the input alone. A request never has more than 60,000 tokens, because very long requests lose details.
 2. A longer meeting is cut at the longest pause near the limit. Each part begins with the last four sentences of the one before.
 3. Parts are written one after another. The progress names the part and their number.
 4. Merging sends the points, not the transcript. The model may combine points of one section, write a new summary, and say that a later point answers an open question. The sources of a combined point are the sources of its points, set by code. Tasks with different owners or dates are not combined.
