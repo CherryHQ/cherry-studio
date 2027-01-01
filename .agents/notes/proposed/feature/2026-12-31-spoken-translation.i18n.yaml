@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-spoken-translation.md
-2026-12-31-spoken-translation.md: a64a93836f7506c6d9b9698b6839df2212c86826
-2026-12-31-spoken-translation.zh.md: 63ddfb5f81679c6beb5cb977cdb536bd1982d3c2
+2026-12-31-spoken-translation.md: 667ea023eebaccc39503319a9b4fb18715b12d2a
+2026-12-31-spoken-translation.zh.md: 7848aef04d759c0b4bb16b0c60ec2167fad54e32
