@@ -161,6 +161,21 @@ describe('ConversationHandoff', () => {
 
     expect(screen.getByText(/Default Chat Model/)).toBeInTheDocument()
   })
+  it('names the provider that will receive the transcript', () => {
+    // A Local Agent has no provider model, so the fallback is the one recipient the user must see.
+    render(
+      <ConversationHandoff
+        sessionId="topic"
+        modelId={modelId}
+        modelName="Default Chat Model"
+        modelProviderId="cherryai"
+        hasMessages
+      />
+    )
+    fireEvent.click(screen.getByText('handoff.create'))
+
+    expect(screen.getByText(/cherryai.*Default Chat Model/)).toBeInTheDocument()
+  })
   it('falls back to the model id when no display name is supplied', () => {
     render(<ConversationHandoff sessionId="topic" modelId={modelId} hasMessages />)
     fireEvent.click(screen.getByText('handoff.create'))

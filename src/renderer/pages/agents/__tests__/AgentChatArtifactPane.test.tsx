@@ -464,7 +464,9 @@ vi.mock('@renderer/hooks/useModel', () => ({
   useModelById: (modelId?: string | null) => ({
     model: modelId ? { id: modelId, name: 'Model 1' } : undefined,
     isLoading: false
-  })
+  }),
+  // AgentChat reads the default models for the local-agent handoff fallback.
+  useDefaultModel: () => ({ defaultModel: undefined, quickModel: undefined })
 }))
 
 vi.mock('@renderer/hooks/agent/useAgentWorkspaceWarning', () => ({

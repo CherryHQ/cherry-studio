@@ -23,6 +23,8 @@ interface Props {
   modelId?: UniqueModelId
   /** Display name for {@link modelId}, shown when the dialog has no picker to identify it. */
   modelName?: string
+  /** Provider of {@link modelId}: the transcript leaves the device for this provider, so it is named too. */
+  modelProviderId?: string
   /** Composer models when several are selected; the user picks one for generation. */
   modelCandidates?: Model[]
   hasMessages: boolean
@@ -79,6 +81,7 @@ function ConversationHandoffSession({
   sessionId,
   modelId,
   modelName,
+  modelProviderId,
   modelCandidates,
   hasMessages,
   percentage,
@@ -225,7 +228,8 @@ function ConversationHandoffSession({
             // A single-model handoff has no picker, so name the model that will receive the
             // transcript before the user generates anything.
             <p className="text-xs text-muted-foreground">
-              {t('handoff.model')}: {modelName ?? modelId}
+              {t('handoff.model')}: {modelProviderId ? `${getProviderDisplayNameById(modelProviderId)} · ` : ''}
+              {modelName ?? modelId}
             </p>
           ) : null}
           {needsModelChoice && modelCandidates ? (

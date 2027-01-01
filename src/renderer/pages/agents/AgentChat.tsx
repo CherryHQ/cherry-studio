@@ -875,6 +875,7 @@ const AgentChat = ({
             sessionId={runtimeSessionId}
             modelId={activeModel?.id ?? handoffFallbackModel?.id}
             modelName={activeModel?.name ?? handoffFallbackModel?.name}
+            modelProviderId={activeModel?.providerId ?? handoffFallbackModel?.providerId}
             hasMessages={runtimeUiMessages.length > 0}
             percentage={handoffUsage.percentage}
             onNewTopic={
