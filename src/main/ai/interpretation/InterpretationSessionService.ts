@@ -291,9 +291,10 @@ export class InterpretationSessionService extends BaseService {
 
   /**
    * Says who speaks in a caption, for whoever listens besides the engine. It may come after the caption was shown
-   * and after the session ended, and later revisions keep it. Ignored once that caption is gone.
+   * and after the session ended, and later revisions keep it. Without a speaker it takes back what was said before.
+   * Ignored once that caption is gone.
    */
-  labelSpeaker(sessionId: string, segmentId: string, speakerId: string): void {
+  labelSpeaker(sessionId: string, segmentId: string, speakerId: string | undefined): void {
     if (!this.holdsTranscript(sessionId)) return
     const change = this.transcript.label(segmentId, speakerId)
     if (change) this.publish(sessionId, { type: 'speaker', ...change })

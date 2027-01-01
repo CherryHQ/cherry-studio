@@ -138,8 +138,8 @@ export type InterpretationPhase = InterpretationSessionState['phase']
 export type InterpretationSessionEvent = { readonly sequence: number; readonly sessionId: string } & (
   | { readonly type: 'state'; readonly state: InterpretationSessionState; readonly clock: InterpretationClock }
   | { readonly type: 'segment'; readonly segment: CaptionSegment }
-  /** These captions are by this speaker, whatever they said before. Their text and revision stay. */
-  | { readonly type: 'speaker'; readonly speaker: CaptionSpeaker; readonly segmentIds: readonly string[] }
+  /** These captions are by this speaker, or by nobody known if there is none. Their text and revision stay. */
+  | { readonly type: 'speaker'; readonly speaker?: CaptionSpeaker; readonly segmentIds: readonly string[] }
   | { readonly type: 'listening'; readonly listening: InterpretationListeningState }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
   | { readonly type: 'cleared' }
