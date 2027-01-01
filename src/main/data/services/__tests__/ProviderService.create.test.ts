@@ -97,7 +97,8 @@ describe('ProviderService.create — endpoint config overrides', () => {
       .from(userProviderTable)
       .where(eq(userProviderTable.providerId, 'cherryin-express'))
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]).toEqual({
-      baseUrl: 'https://express-ent-admin.cherryin.ai/v1beta'
+      baseUrl: 'https://express-ent-admin.cherryin.ai/v1beta',
+      revision: expect.any(String)
     })
     expect(row.defaultChatEndpoint).toBeNull()
   })

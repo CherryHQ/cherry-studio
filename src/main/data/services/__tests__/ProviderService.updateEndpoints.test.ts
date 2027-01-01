@@ -62,10 +62,10 @@ describe('ProviderService.update — endpoint config overrides', () => {
     const provider = providerService.getByProviderId('legacy-reasoning-format')
     const endpointConfig = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
 
+    // This row predates revisions and is only read here, so no revision is invented for it.
     expect(endpointConfig).toEqual({
       baseUrl: 'https://proxy.example/v1',
-      adapterFamily: 'openai',
-      revision: expect.any(String)
+      adapterFamily: 'openai'
     })
     expect(endpointConfig).not.toHaveProperty('reasoningFormatType')
   })
