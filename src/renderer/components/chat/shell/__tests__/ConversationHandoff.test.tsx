@@ -27,8 +27,7 @@ beforeEach(() => {
   window.api = { file: { save } } as never
   vi.mocked(ipcApi.request).mockResolvedValue('## Goals\nContinue the task')
 })
-const savedHandoff = () =>
-  vi.mocked(ipcApi.request).mock.calls.some(([command]) => command === 'file.save_text')
+const savedHandoff = () => vi.mocked(ipcApi.request).mock.calls.some(([command]) => command === 'file.save_text')
 
 describe('ConversationHandoff', () => {
   it('lets the user choose a handoff model when several composer models are selected', async () => {
