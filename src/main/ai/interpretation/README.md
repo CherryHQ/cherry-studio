@@ -124,7 +124,9 @@ counters moving so lost audio is reported as an `audio-lost` gap.
 
 ## React in the main process
 
-`onStateChanged` fires with every state that windows receive. It carries no captions.
+`onStateChanged` fires with every state that windows receive. It carries no captions. `onTextDropped` names a session
+once its text is gone from memory, because it was cleared or the next session began. Whatever was made from that text
+has to go as well.
 
 ## Add an engine
 
@@ -194,8 +196,9 @@ await window.api.ipcApi.request('ai.interpretation.session.start', {
 3. Follow `onStateChanged`. `failed` and `cancelled` can have `minutes` as well. Name their `missing` stretches, and
    offer `retry`, which sends only those.
 
-The service reads the text itself and never takes it from a caller. The run is deleted together with the text: when
-another session starts, when the text is cleared, and when the plugin is switched off.
+The service reads the text itself and never takes it from a caller. The run is deleted together with the text, which
+`InterpretationSessionService.onTextDropped` reports: when another session starts, when the text is cleared, and when the
+plugin is switched off.
 
 Everything in [`minutes`](minutes) that writes and checks is a plain function. `writeMinutes.ts` leads through it:
 `planParts` splits, `minutesRequest` asks, `readAnswer` reads, `checkPoints` checks, `correctLines` asks once more, and

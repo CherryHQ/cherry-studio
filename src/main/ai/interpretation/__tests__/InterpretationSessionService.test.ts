@@ -59,6 +59,25 @@ describe('InterpretationSessionService', () => {
     return sessionId
   }
 
+  it('names each session once whose text is gone, whatever deleted it', async () => {
+    const dropped: string[] = []
+    service.onTextDropped((sessionId) => dropped.push(`${sessionId}: ${captions().length}`))
+    const spoken = async () => {
+      const id = await running()
+      engine.emit({ type: 'segment', segment: segment('s1', 1, ['Hello.'], { final: true }) })
+      await service.stop(id)
+      return id
+    }
+    const replaced = await spoken()
+    expect(dropped).toEqual([])
+    const cleared = await spoken()
+    service.clearTranscript(cleared)
+    service.clearTranscript(cleared)
+    const switchedOff = await spoken()
+    switchPlugin(false)
+    expect(dropped).toEqual([replaced, cleared, switchedOff].map((id) => `${id}: 0`))
+  })
+
   it('publishes every phase of a session in order, under rising sequence numbers', async () => {
     const id = await running([EN_ZH, ZH_EN])
     service.pause(id)

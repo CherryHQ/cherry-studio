@@ -129,9 +129,9 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onStateChanged = new Emitter<InterpretationSessionState>()
   /** For the main process. Windows receive the same states in `ai.interpretation.session_event`. */
   readonly onStateChanged: Event<InterpretationSessionState> = this._onStateChanged.event
-  private readonly _onTranscriptCleared = new Emitter<string>()
-  /** For the main process: the ID of the session whose text was deleted. A new session deletes it without this. */
-  readonly onTranscriptCleared: Event<string> = this._onTranscriptCleared.event
+  private readonly _onTextDropped = new Emitter<string>()
+  /** For the main process, once per session: its text is gone, cleared or replaced by the next session. */
+  readonly onTextDropped: Event<string> = this._onTextDropped.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -159,7 +159,7 @@ export class InterpretationSessionService extends BaseService {
 
   protected override onDestroy(): void {
     this._onStateChanged.dispose()
-    this._onTranscriptCleared.dispose()
+    this._onTextDropped.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -238,10 +238,13 @@ export class InterpretationSessionService extends BaseService {
         connected: true,
         commands: Promise.resolve()
       }
+      const replaced =
+        this.sessionState.phase !== 'idle' && this.transcript.segments.length ? this.sessionState.sessionId : undefined
       this.session = session
       this.transcript = new CaptionTranscript()
       this.clock = new SessionClock()
       const state = this.transition(session, { phase: 'starting' })
+      if (replaced) this._onTextDropped.fire(replaced)
       void this.launch(session)
       return state
     } finally {
@@ -331,9 +334,10 @@ export class InterpretationSessionService extends BaseService {
     if (this.session || state.phase === 'idle' || state.sessionId !== sessionId) {
       throw new InterpretationRuntimeError('invalid_request')
     }
+    const hadText = this.transcript.segments.length > 0
     this.transcript = new CaptionTranscript()
     this.publish(sessionId, { type: 'cleared' })
-    this._onTranscriptCleared.fire(sessionId)
+    if (hadText) this._onTextDropped.fire(sessionId)
   }
 
   /**

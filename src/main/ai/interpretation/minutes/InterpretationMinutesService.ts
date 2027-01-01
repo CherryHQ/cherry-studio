@@ -62,13 +62,12 @@ export class InterpretationMinutesService extends BaseService {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(
       sessions.onStateChanged((state) => {
-        if (state.phase === 'starting') this.discard()
         if (state.phase === 'stopped' || state.phase === 'failed') void this.startAutomatically(state.sessionId)
       })
     )
-    // Also fires when the plugin is switched off.
+    // Cleared, replaced by the next session, or deleted because the plugin was switched off.
     this.registerDisposable(
-      sessions.onTranscriptCleared((sessionId) => {
+      sessions.onTextDropped((sessionId) => {
         if (this.run?.transcript.sessionId === sessionId) this.discard()
       })
     )
