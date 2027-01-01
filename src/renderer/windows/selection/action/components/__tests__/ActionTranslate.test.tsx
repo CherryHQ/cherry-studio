@@ -150,10 +150,6 @@ vi.mock('@renderer/components/CopyButton', () => ({
   default: () => <button type="button">copy</button>
 }))
 
-vi.mock('../WindowFooter', () => ({
-  default: ({ children }: { children?: React.ReactNode }) => <div data-testid="window-footer">{children}</div>
-}))
-
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: i18nMock.t
@@ -203,6 +199,32 @@ describe('ActionTranslate', () => {
     )
     state.readAloud.mockClear()
     state.addNote.mockClear()
+  })
+
+  it('does not start a translation after stopping pending language detection, but can retry', async () => {
+    const detection = Promise.withResolvers<TranslateLangCode>()
+    state.detectLanguage.mockReturnValueOnce(detection.promise)
+    state.detectLanguage.mockResolvedValue('en-us')
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'selection.action.window.esc_stop' }))
+
+    await act(async () => detection.resolve('en-us'))
+    expect(state.translate).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('action-result-content')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'selection.action.window.r_regenerate' }))
+    expect(await screen.findByText('这里没有默认导出。')).toBeVisible()
+    expect(state.translate).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not translate a selection whose window unmounted during detection', async () => {
+    const detection = Promise.withResolvers<TranslateLangCode>()
+    state.detectLanguage.mockReturnValue(detection.promise)
+    const view = render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
+    await screen.findByRole('button', { name: 'selection.action.window.esc_stop' })
+    view.unmount()
+    await act(async () => detection.resolve('en-us'))
+    expect(state.translate).not.toHaveBeenCalled()
   })
 
   it('keeps the active result when detection callbacks refresh without changed inputs', async () => {
