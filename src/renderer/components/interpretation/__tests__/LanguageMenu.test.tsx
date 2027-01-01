@@ -138,31 +138,34 @@ describe('LanguageMenu', () => {
   it.each([
     ['a few', ['zh', 'en'], false],
     ['many', MANY, true]
-  ])('opens while a choice has to wait, but lets nobody choose among %s languages', async (_how, languages, searched) => {
-    const menu = (busy: boolean) => (
-      <LanguageMenu label="First language" languages={languages} value="zh" onChange={onChange} busy={busy} />
-    )
-    const { rerender } = render(menu(false))
-    const button = screen.getByLabelText('First language: Chinese')
-    button.focus()
-    rerender(menu(true))
-    expect(button).toHaveFocus()
+  ])(
+    'opens while a choice has to wait, but lets nobody choose among %s languages',
+    async (_how, languages, searched) => {
+      const menu = (busy: boolean) => (
+        <LanguageMenu label="First language" languages={languages} value="zh" onChange={onChange} busy={busy} />
+      )
+      const { rerender } = render(menu(false))
+      const button = screen.getByLabelText('First language: Chinese')
+      button.focus()
+      rerender(menu(true))
+      expect(button).toHaveFocus()
 
-    await userEvent.keyboard('{Enter}')
-    expect(options()).toHaveLength(languages.length)
-    for (const option of screen.getAllByRole('option')) expect(option).toHaveAttribute('aria-disabled', 'true')
-    if (searched) await search('engl')
-    else await userEvent.keyboard('{ArrowDown}')
-    await userEvent.keyboard('{Enter}')
-    await userEvent.click(screen.getByRole('option', { name: 'English' }), { pointerEventsCheck: 0 })
-    expect(onChange).not.toHaveBeenCalled()
-    expect(MockUseCacheUtils.getPersistCacheValue('ui.interpretation.recent_languages')).toEqual([])
+      await userEvent.keyboard('{Enter}')
+      expect(options()).toHaveLength(languages.length)
+      for (const option of screen.getAllByRole('option')) expect(option).toHaveAttribute('aria-disabled', 'true')
+      if (searched) await search('engl')
+      else await userEvent.keyboard('{ArrowDown}')
+      await userEvent.keyboard('{Enter}')
+      await userEvent.click(screen.getByRole('option', { name: 'English' }), { pointerEventsCheck: 0 })
+      expect(onChange).not.toHaveBeenCalled()
+      expect(MockUseCacheUtils.getPersistCacheValue('ui.interpretation.recent_languages')).toEqual([])
 
-    rerender(menu(false))
-    await userEvent.click(screen.getByRole('option', { name: 'English' }))
-    expect(onChange).toHaveBeenCalledExactlyOnceWith('en')
-    expect(button).toHaveFocus()
-  })
+      rerender(menu(false))
+      await userEvent.click(screen.getByRole('option', { name: 'English' }))
+      expect(onChange).toHaveBeenCalledExactlyOnceWith('en')
+      expect(button).toHaveFocus()
+    }
+  )
 
   it('says when no language matches', async () => {
     await open(MANY)
