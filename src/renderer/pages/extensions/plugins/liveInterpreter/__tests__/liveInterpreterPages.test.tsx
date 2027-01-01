@@ -478,6 +478,39 @@ describe('the local models', () => {
     await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
   })
 
+  it.each([
+    ['unsupported-platform', 'The local models do not run on this operating system.'],
+    ['unsupported-architecture', 'The local models do not run on the processor of this computer.'],
+    ['unsupported-version', 'The local models need a newer version of macOS. Update the system to use them.']
+  ])('says why this computer cannot use them: %s', async (reason, words) => {
+    engines = [{ ...LOCAL, status: 'unsupported' }]
+    models = [HEARS, { ...TRANSLATES, unusable: ['unsupported-language', reason] }]
+    openAt(PAGE)
+    expect(await screen.findByRole('alert')).toHaveTextContent(words)
+    expect(await button('Start')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
+
+    await userEvent.click(await button('Recognition and translation'))
+    expect(await screen.findByRole('radio', { name: 'Example Local' })).toBeDisabled()
+    expect(screen.getAllByText(words)).toHaveLength(2)
+    // A choice would not help.
+    expect(screen.queryByText('Example Hears')).toBeNull()
+  })
+
+  it.each([
+    ['segment-only', 'Example Slow writes only after a pause in speech, too late for captions. Choose another model.'],
+    ['unsupported-language', 'Example Slow cannot be used for interpretation here. Choose another model.']
+  ])('names the chosen model that does not fit, and offers the others: %s', async (reason, words) => {
+    engines = [{ ...LOCAL, status: 'unsupported' }]
+    const slow = { ...HEARS, modelId: 'slow', name: 'Example Slow', bundleId: 'slow-files', unusable: [reason] }
+    const notChosen = { ...HEARS, modelId: 'old', selected: false, unusable: ['unsupported-platform'] }
+    models = [notChosen, slow, { ...HEARS, selected: false }, TRANSLATES]
+    openAt(RECOGNITION)
+    expect(await screen.findByRole('alert')).toHaveTextContent(words)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Example Hears' }))
+    expect(read('feature.interpretation.local.recognition_model')).toBe('hears')
+  })
+
   it('offers a choice only between models that work here', async () => {
     const other = { ...TRANSLATES, modelId: 'other', name: 'Example Other', bundleId: 'other', selected: false }
     models = [

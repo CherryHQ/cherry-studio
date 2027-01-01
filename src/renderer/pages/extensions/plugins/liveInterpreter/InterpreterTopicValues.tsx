@@ -21,8 +21,8 @@ import { useMicrophones, useMicrophoneState } from './useMicrophone'
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const { t } = useTranslation()
   const nameOf = useLanguageName()
-  const { engine, models, pair, problem } = useInterpreterSetup()
-  const problemText = useProblemText(models)
+  const { engine, modelsOf, pair, problem } = useInterpreterSetup()
+  const problemText = useProblemText(modelsOf(engine?.id))
   const { look } = useCaptionLook()
   const session = useCaptionSession()
   const [toggle] = usePreference('shortcut.interpretation.toggle')

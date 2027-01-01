@@ -61,6 +61,8 @@ The settings pages stay a consumer. The session does not know them, and every wa
 | Chosen engine is missing or not ready | The choice stays. The first page and the topic name the engine and the reason, and Start is not available. |
 | No engine at all | The first page says that no engine is installed. |
 | A model is missing | The first page and the topic say so and offer the installation. Start becomes available by itself afterwards. |
+| The local models cannot run on this computer | The first page and the topic say whether the operating system, its version or the processor is the reason. No model is offered, because none would help. |
+| A chosen model does not suit interpretation | The first page and the topic name the model and the reason, and the other models stay available. |
 | A session breaks off | The first page shows the reason next to Start until the next session begins. |
 | Engine cannot interpret the language pair | The languages show it, and Start is not available. |
 | Languages change during a session | The session switches direction. If the engine refuses, the pair stays as it was. |
@@ -147,6 +149,7 @@ No table or column changes, and other built-in plugins keep their state. The int
 - AC12 — The sound topic changes the microphone, the gain and the sensitivity, shows the level of a session or a test, and leads to the system's settings when the permission is missing. (verification: renderer)
 - AC13 — The transcript page copies the text, and clears it only after a confirmation and only once the session has ended. (verification: renderer)
 - AC14 — The tray menu starts, pauses, resumes and stops a session, offers only what is possible at that moment, and has no such entry while the plugin is off. (verification: unit)
+- AC15 — When the local models cannot run, the first page and the topic name the reason. They offer another model only where one can be used. (verification: renderer)
 
 ## Risks
 

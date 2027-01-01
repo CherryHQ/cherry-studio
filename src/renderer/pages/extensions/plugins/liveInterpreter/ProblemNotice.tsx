@@ -27,7 +27,7 @@ export function hasProblem({ setup: { problem }, session: { active, refusal, fai
 export function ProblemNotice(props: Props) {
   const { t } = useTranslation()
   const { setup, session } = props
-  const problemText = useProblemText(setup.models)
+  const problemText = useProblemText(setup.modelsOf(setup.engine?.id))
   if (!hasProblem(props)) return null
 
   const problem = session.active ? undefined : setup.problem

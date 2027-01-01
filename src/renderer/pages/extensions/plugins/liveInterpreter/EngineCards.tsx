@@ -17,12 +17,16 @@ import type { InterpreterSetup } from './useInterpreterSetup'
 
 /** The engines side by side, with what tells them apart, and the models of the chosen one. */
 export function EngineCards({
-  setup: { engines, engine, models, chooseEngine }
+  setup: { engines, engine, models, modelsOf, chooseEngine }
 }: {
   readonly setup: InterpreterSetup
 }) {
   const { t } = useTranslation()
   if (!engines) return null
+  // Choosing helps only if something fits both steps of the engine.
+  const choosable = (['recognition', 'translation'] as const).every((role) =>
+    models.some((model) => model.role === role)
+  )
 
   return (
     <SettingPanel
@@ -46,7 +50,7 @@ export function EngineCards({
             <EngineCard
               key={info.id}
               engine={info}
-              models={info.id === engine?.id ? models : []}
+              models={modelsOf(info.id)}
               checked={info.id === engine?.id}
               onChoose={() => chooseEngine(info.id)}
             />
@@ -57,7 +61,7 @@ export function EngineCards({
           {t('interpretation.settings.no_engine')}
         </p>
       )}
-      {models.length > 0 && <EngineModels models={models} />}
+      {choosable && <EngineModels models={models} />}
     </SettingPanel>
   )
 }
