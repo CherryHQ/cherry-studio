@@ -307,17 +307,19 @@ export class CloudLane {
    */
   private settle(isLineBroken: boolean): TimeRange | undefined {
     let missed: TimeRange | undefined
-    for (const { utterance, lastWords } of this.open.values()) {
+    for (const open of this.open.values()) {
+      const { utterance, lastWords } = open
       const { startMs, original, translation } = utterance
       const isHeard = utterance.originalState !== 'open'
       // The next link must not hear any of these words again.
       const captionedMs = wordsOf(utterance) ? lastWords.toMs : startMs
       const spokenUntilMs = utterance.endMs ?? Math.max(captionedMs, this.answeredMs ?? 0)
-      const lastWordMs = lastWords.fromMs > startMs ? lastWords.fromMs : lastWords.toMs
+      const surelyUntilMs = this.surelyHeardUntil(open)
+      const lastWordMs = surelyUntilMs > startMs ? surelyUntilMs : lastWords.toMs
       const endMs = isHeard ? spokenUntilMs : original ? Math.min(lastWordMs, spokenUntilMs) : startMs
       if (!isHeard || isLineBroken) {
         const isCaptioned = !isHeard && (translation || utterance.words || !isLineBroken)
-        const fromMs = isCaptioned ? Math.min(lastWords.fromMs, endMs) : startMs
+        const fromMs = isCaptioned ? Math.min(surelyUntilMs, endMs) : startMs
         missed = span(missed, { fromMs, toMs: spokenUntilMs })
       }
       this.listener.utterance({
@@ -329,6 +331,16 @@ export class CloudLane {
     }
     this.open.clear()
     return missed
+  }
+
+  /**
+   * Words arrive a moment after they were said. Once the speech is over, they no longer show how far it was heard,
+   * unless they come with their times.
+   */
+  private surelyHeardUntil({ utterance, lastWords }: OpenUtterance): number {
+    const spokenUntilMs = utterance.endMs ?? (this.finishing ? this.held.endMs : undefined)
+    if (spokenUntilMs === undefined || utterance.words?.length) return lastWords.fromMs
+    return Math.max(utterance.startMs, Math.min(lastWords.fromMs, spokenUntilMs - LOOKBACK_MS))
   }
 
   private beginTrouble(): void {
@@ -359,7 +371,7 @@ export class CloudLane {
 
   private end(reason: InterpretationGap['reason'], unheard: Unheard): void {
     if (this.over) return
-    const reportedMs = Math.max(this.reportedMs, ...[...this.open.values()].map(({ lastWords }) => lastWords.fromMs))
+    const reportedMs = Math.max(this.reportedMs, ...[...this.open.values()].map((open) => this.surelyHeardUntil(open)))
     const missed = this.settle(reason === 'connection-lost')
     if (missed) this.lost = span(this.lost, missed)
     const fromMs = unheard === 'since-report' ? reportedMs : (this.answeredMs ?? this.held.startMs)
