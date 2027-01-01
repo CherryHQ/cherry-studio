@@ -62,7 +62,8 @@ function snapshot(
   labels: Language,
   account: string,
   repository?: ExpectedGitHubRepo,
-  supportsBadgeAction?: boolean
+  supportsBadgeAction?: boolean,
+  supportsBadgeSummary?: boolean
 ): SurfaceSnapshot<SurfaceAction> {
   const entries = rows.map((row) => {
     const { host, owner, repo, number, checksFailed, checksPending, checksPassed } = row
@@ -99,13 +100,18 @@ function snapshot(
   const checks = count ? labels['details.pr.checks_failed'].replace('{{count}}', String(count)) : primary.label
   const number = '#' + primary.row.number
   const more = entries.length > 1 ? '+' + (entries.length - 1) : ''
+  const badgeTarget = supportsBadgeAction
+    ? entries.length > 1 && supportsBadgeSummary
+      ? { opensSummary: true as const, icon: primary.icon }
+      : { actionRef: primary.ref, icon: primary.icon }
+    : undefined
   return {
     header,
     actions,
     badge: {
       tone: primary.tone,
       label: [number, primary.state, checks, more].filter(Boolean).join(' · '),
-      ...(supportsBadgeAction && { actionRef: primary.ref, icon: primary.icon }),
+      ...badgeTarget,
       content: genUi(
         <ui.Stack id="status" direction="horizontal" align="center" gap="xs">
           {!supportsBadgeAction && (
@@ -400,7 +406,14 @@ export function createReviewSurfaces(
         }
       }
       if (!rows.length && unavailable) throw unavailable
-      return snapshot(rows, language(scope.locale), account, repository, reader?.supportsBadgeAction)
+      return snapshot(
+        rows,
+        language(scope.locale),
+        account,
+        repository,
+        reader?.supportsBadgeAction,
+        reader?.supportsBadgeSummary
+      )
     },
     async readPage({ route, scope, target, locale }, signal, reader) {
       const configured = await adapter.getAuthStatus(signal, true)

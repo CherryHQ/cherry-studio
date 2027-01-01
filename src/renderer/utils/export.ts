@@ -1,11 +1,13 @@
+import { ipcApi } from '@renderer/ipc'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { readTextFile } from '@renderer/utils/file'
+import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
 import { markdownToPlainText } from '@renderer/utils/markdown'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
 import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
 import { getNamingTextContent, getToolCitationExport } from '@renderer/utils/message/find'
+import type { FileHandle } from '@shared/data/types/file'
 import { readCherryMeta } from '@shared/data/types/uiParts'
-import { tryFileUrlToPath } from '@shared/utils/file'
 
 // A period inside "Node.js" or "3.12", or after a leading list number, does not end the sentence.
 const TITLE_PERIOD_REGEX = /(?<!^\d+(?:\.\d+)*)(?:(?<![A-Za-z0-9])\.|\.(?![A-Za-z0-9]))/
@@ -172,30 +174,34 @@ export const processCitations = (
 
 /**
  * Reads each pasted-text file part's stored content, keyed by `fileTokenSourceId`, so
- * copy reproduces the pasted text. An unreadable file, or a URL that is not a file path,
- * falls back to the token label.
- * Distinct source IDs are read concurrently; duplicate IDs retry later paths until one succeeds.
+ * copy reproduces the pasted text. Resolve managed files by ID because a saved URL
+ * may point to an old data directory. Unreadable files fall back to the token label.
+ * Distinct source IDs are read concurrently; duplicate IDs retry later handles until one succeeds.
  */
 async function readPastedTextFileContents(messages: readonly ExportableMessage[]): Promise<Map<string, string>> {
-  const candidatesBySourceId = new Map<string, string[]>()
+  const candidatesBySourceId = new Map<string, FileHandle[]>()
   for (const message of messages) {
     for (const part of message.parts ?? []) {
       if (part.type !== 'file') continue
       const meta = readCherryMeta(part)
       if (meta?.composerFileKind !== 'pasted-text' || !meta.fileTokenSourceId) continue
-      const path = part.url ? tryFileUrlToPath(part.url) : undefined
-      if (path === undefined) continue
+      const handle = fileHandleFromPart(part)
+      if (!handle) continue
       const existing = candidatesBySourceId.get(meta.fileTokenSourceId)
-      if (existing) existing.push(path)
-      else candidatesBySourceId.set(meta.fileTokenSourceId, [path])
+      if (existing) existing.push(handle)
+      else candidatesBySourceId.set(meta.fileTokenSourceId, [handle])
     }
   }
 
   const contents = new Map<string, string>()
   await Promise.all(
-    [...candidatesBySourceId].map(async ([sourceId, paths]) => {
-      for (const path of paths) {
+    [...candidatesBySourceId].map(async ([sourceId, handles]) => {
+      for (const handle of handles) {
         try {
+          const path =
+            handle.kind === 'entry'
+              ? await ipcApi.request('file.get_physical_path', { id: handle.entryId })
+              : handle.path
           contents.set(sourceId, await readTextFile(path, { detectEncoding: true }))
           return
         } catch {

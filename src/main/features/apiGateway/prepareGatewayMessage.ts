@@ -126,6 +126,7 @@ export async function prepareGatewayMessage(
       ? provider.settings?.cacheControl?.ttl
       : undefined
   const converter = MessageConverterFactory.create(inputFormat, {
+    targetEndpointType: endpoint.endpointType,
     ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
     ...(cacheControlTtl ? { cacheControlTtl } : {})
   })

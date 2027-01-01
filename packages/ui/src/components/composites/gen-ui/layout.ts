@@ -1,4 +1,5 @@
 import type { GenUiNodeProps } from '@cherrystudio/gen-ui-protocol'
+import type { IconSize } from '@cherrystudio/ui/components/primitives/icon'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 const CLAMP = { 1: 'line-clamp-1', 2: 'line-clamp-2', 3: 'line-clamp-3' }
@@ -8,7 +9,7 @@ const JUSTIFY = {
   end: 'justify-end',
   between: 'justify-between'
 } as const
-const ICON_SIZE = { sm: 14, md: 16, lg: 24 } as const
+const GEN_UI_ICON_SIZE: Record<GenUiNodeProps<'Icon'>['size'], IconSize> = { sm: 'sm', md: 'md', lg: 'xl' }
 const GAP = { none: 'gap-0', xs: 'gap-1', sm: 'gap-2', md: 'gap-3', lg: 'gap-5' }
 const ALIGN = { start: 'items-start', center: 'items-center', end: 'items-end', stretch: 'items-stretch' }
 const SELF = { start: 'self-start', center: 'self-center', end: 'self-end', stretch: 'self-stretch' }
@@ -53,6 +54,10 @@ export function boxClasses(props: GenUiNodeProps<'Stack' | 'Grid'>) {
   )
 }
 
+const BADGE_INTERACTIVE_TEXT =
+  'group-hover/badge:underline group-hover/badge:underline-offset-2 group-focus-visible/badge:underline group-focus-visible/badge:underline-offset-2'
+const BADGE_INTERACTIVE_FOREGROUND = 'group-hover/badge:text-foreground group-focus-visible/badge:text-foreground'
+
 function layoutFor(mode: 'flow' | 'inline' | 'badge') {
   const badge = mode === 'badge'
   const inline = mode === 'inline'
@@ -62,7 +67,7 @@ function layoutFor(mode: 'flow' | 'inline' | 'badge') {
     tabIndex: badge ? undefined : -1,
     textTag: badge ? ('span' as const) : ('p' as const),
     badgeClass: badge ? 'h-4 min-w-0 shrink px-1 py-0' : 'w-fit max-w-full wrap-anywhere whitespace-normal',
-    badgeLabel: badge ? 'min-w-0 truncate' : undefined,
+    badgeLabel: badge ? cn('min-w-0 truncate', BADGE_INTERACTIVE_TEXT) : undefined,
 
     stack(props: GenUiNodeProps<'Stack'>) {
       const row = props.direction === 'horizontal'
@@ -87,6 +92,8 @@ function layoutFor(mode: 'flow' | 'inline' | 'badge') {
           props.variant === 'label' && !truncate && 'max-w-full shrink-0',
           !truncate && props.lineClamp && CLAMP[props.lineClamp],
           !badge && itemClasses(props),
+          badge && BADGE_INTERACTIVE_TEXT,
+          badge && (!props.tone || props.tone === 'default' || props.tone === 'muted') && BADGE_INTERACTIVE_FOREGROUND,
           inline && props.shrink === false && 'max-w-full',
           inline && truncate && props.shrink !== false && 'grow basis-0'
         )
@@ -94,13 +101,8 @@ function layoutFor(mode: 'flow' | 'inline' | 'badge') {
     },
     icon(props: GenUiNodeProps<'Icon'>) {
       return {
-        size: badge ? 12 : ICON_SIZE[props.size],
-        className: cn(
-          'shrink-0',
-          props.size === 'sm' && 'size-3.5',
-          props.symbol === 'dot' && 'size-2 fill-current',
-          badge && 'size-3'
-        )
+        size: badge ? ('xs' as const) : GEN_UI_ICON_SIZE[props.size],
+        className: props.symbol === 'dot' ? cn('fill-current', !badge && 'size-2') : undefined
       }
     },
     button(props: GenUiNodeProps<'Button'> & { composed: boolean }) {

@@ -197,6 +197,9 @@ const supabirdManualApprovalTools = [
   'get_community_moderators'
 ] as const
 
+// Require confirmation before the text of a user's file or draft is sent to Markdown Registry.
+const markdownregistryManualApprovalTools = ['trace_file', 'check_writing'] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -395,6 +398,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(supabirdManualApprovalTools),
     isActive: false,
     provider: 'SupaBird',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.markdownregistry,
+    reference: 'https://markdownregistry.com/mcp/registry',
+    type: 'streamableHttp',
+    baseUrl: 'https://markdownregistry.com/mcp/registry',
+    toolSettings: requireApproval(markdownregistryManualApprovalTools),
+    isActive: false,
+    provider: 'Markdown Registry',
     installSource: 'builtin',
     isTrusted: true
   }

@@ -16,6 +16,7 @@ import {
   getAgentDraftCacheKey,
   toConversationDraft
 } from '@renderer/components/composer/variants/agent/agentDraftCache'
+import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
@@ -117,13 +118,14 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
     () => hasDraftContent(composerDraftService.read(key))
   )
   const [handingOff, setHandingOff] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   useSelectionAgentWindowRules({
     // An edit of a sent message is unsaved work too, though it never reaches the draft cache.
-    idle: turnSeen && !turn.isTurnActive && !waitsOnUser && !hasDraft && !runtime.editing,
+    idle: turnSeen && !turn.isTurnActive && !waitsOnUser && !hasDraft && !runtime.editing && !confirmDiscard,
     collapsible: !turnSeen || turn.isTurnActive || waitsOnUser,
     // The main window takes focus during a hand-off; collapsing on that blur would strand a capsule.
-    pinned: headerProps.isPinned || handingOff,
-    onEscape: turn.isStreamLive ? () => void runtime.stop() : undefined
+    pinned: headerProps.isPinned || handingOff || confirmDiscard,
+    onEscape: turn.isStreamLive && !confirmDiscard ? () => void runtime.stop() : undefined
   })
   useSelectionAgentSummary(
     agent
@@ -139,6 +141,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
 
   // The main window composer receives the unsent draft; this window closes only once it has landed.
   const openInMainWindow = async () => {
+    setConfirmDiscard(false)
     setHandingOff(true)
     try {
       const draft = composerDraftService.read(key)
@@ -172,9 +175,15 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
           }
           title={agent?.name ?? ''}
           subtitle={session?.name || undefined}
-          onOpenInMainWindow={() => void openInMainWindow()}
+          onOpenInMainWindow={() => {
+            if (runtime.editing || composerDraftService.hasEdit(key)) setConfirmDiscard(true)
+            else void openInMainWindow()
+          }}
           {...headerProps}
         />
+        {confirmDiscard && (
+          <DiscardChangesDialog onCancel={() => setConfirmDiscard(false)} onDiscard={() => void openInMainWindow()} />
+        )}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {session && (
             <AgentSessionMessages
