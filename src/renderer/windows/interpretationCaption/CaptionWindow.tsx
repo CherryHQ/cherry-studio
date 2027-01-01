@@ -185,7 +185,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
             <CaptionFlow segments={session.segments} style={style} metrics={metrics} />
           </div>
         )}
-        {placement && width === undefined && <CaptionSides visible={showsToolbar} width={placement.widthPercent} />}
+        {placement && width === undefined && <CaptionSides grips={showsToolbar} width={placement.widthPercent} />}
       </div>
       {!ended && (
         <div
