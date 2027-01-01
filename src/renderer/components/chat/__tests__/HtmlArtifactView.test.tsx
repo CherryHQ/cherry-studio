@@ -4,6 +4,9 @@ import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, ReactNode, Ref, RefObject } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as ImageUtils from '@renderer/utils/image'
+import { captureScrollableIframeAsDataUrl, ImageCaptureEvent } from '@renderer/utils/image'
+
 import { HtmlArtifactPopupHost } from '../HtmlArtifactPopupHost'
 import { HtmlArtifactView } from '../HtmlArtifactView'
 import { ScrollOwnershipProvider } from '../messages/list/ScrollOwnershipContext'
@@ -84,6 +87,10 @@ vi.mock('@renderer/components/CodeBlockView/HtmlPreviewFrame', async (importOrig
     default: mocks.HtmlPreviewFrame
   }
 })
+vi.mock('@renderer/utils/image', async (importOriginal) => ({
+  ...(await importOriginal<typeof ImageUtils>()),
+  captureScrollableIframeAsDataUrl: vi.fn()
+}))
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({ error: mocks.loggerError })
@@ -252,6 +259,73 @@ describe('HtmlArtifactView', () => {
     await user.click(screen.getByRole('button', { name: 'html_artifacts.preview' }))
     expect(screen.getByTestId('html-artifact-consent-card')).toBeInTheDocument()
     expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+  })
+
+  it('rejects export preparation when restricted rasterization fails instead of leaving an unrestricted fallback', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce(undefined)
+    render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    expect(event.preparations).toHaveLength(1)
+    await expect(event.preparations[0]).rejects.toThrow('Restricted HTML preview image capture failed')
+    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), { restrictToLocalResources: true })
+  })
+
+  it('restores the iframe after a successful snapshot preparation', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
+    render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    const restore = await event.preparations[0]
+    expect(iframe.style.display).toBe('none')
+    expect(iframe.nextElementSibling?.tagName).toBe('IMG')
+    await restore()
+    expect(iframe.style.display).toBe('')
+    expect(iframe.nextElementSibling).toBeNull()
+  })
+
+  it('keeps a hidden preview out of source-view image export', async () => {
+    // Export prepares every marked descendant before the outer visibility filter, so a preview left
+    // mounted behind the source view would abort the whole capture with its restricted-iframe failure.
+    const user = userEvent.setup()
+    render(
+      <HtmlArtifactView
+        html='<iframe src="https://example.invalid/x" height="450"></iframe>'
+        title="Preview"
+        kind="fragment"
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+
+    const preview = screen.getByTestId('adaptive-html-preview')
+    expect(preview).not.toHaveAttribute('data-image-capture-content')
+
+    const event = new ImageCaptureEvent()
+    preview.dispatchEvent(event)
+    expect(event.preparations).toHaveLength(0)
+    expect(captureScrollableIframeAsDataUrl).not.toHaveBeenCalled()
+  })
+
+  it('offsets the full snapshot to the scrolled viewport inside the existing zoom layer', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
+    render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
+    fireEvent.click(screen.getByRole('button', { name: 'preview.zoom_in' }))
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    Object.defineProperty(iframe.contentWindow, 'scrollX', { configurable: true, value: 40 })
+    Object.defineProperty(iframe.contentWindow, 'scrollY', { configurable: true, value: 400 })
+    Object.defineProperty(iframe.contentDocument!.documentElement, 'scrollWidth', { configurable: true, value: 1200 })
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    const restore = await event.preparations[0]
+    const snapshot = iframe.nextElementSibling as HTMLImageElement
+    expect(snapshot.style.width).toBe('1200px')
+    expect(snapshot.style.maxWidth).toBe('none')
+    expect(snapshot.style.transform).toBe('translate(-40px, -400px)')
+    expect(screen.getByTestId('adaptive-html-zoom-layer').style.transform).toBe('scale(1.1)')
+    await restore()
+    expect(iframe.nextElementSibling).toBeNull()
+    expect(iframe.contentWindow!.scrollY).toBe(400)
   })
 
   it('switches directly between HTML and code in the message surface', () => {

@@ -28,6 +28,11 @@ export function useLocalModelSnapshot(id: LocalModelBundleId) {
 
   const remove = useCallback(() => removeLocalModel(id), [id])
 
+  const importRuntime = useCallback(
+    (sourcePath: string) => ipcApi.request('local_model.import_runtime', { id, sourcePath }),
+    [id]
+  )
+
   return {
     status: snapshot?.status ?? 'not_downloaded',
     errorCode: snapshot?.errorCode ?? null,
@@ -46,6 +51,7 @@ export function useLocalModelSnapshot(id: LocalModelBundleId) {
     etaSeconds: snapshot?.etaSeconds,
     download,
     cancel,
-    remove
+    remove,
+    importRuntime
   }
 }

@@ -25,7 +25,9 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
 import { Dify } from '@cherrystudio/ui/icons/providers'
+import automatioLogo from '@renderer/assets/images/mcp/automatio.svg'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
+import brewserLogo from '@renderer/assets/images/mcp/brewser.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
 import markdownregistryLogo from '@renderer/assets/images/mcp/markdownregistry.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
@@ -86,7 +88,9 @@ const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = 
   [BuiltinMcpServerNames.braveSearch]: braveLogo,
   [BuiltinMcpServerNames.didiMcp]: didiLogo,
   [BuiltinMcpServerNames.supabird]: supabirdLogo,
-  [BuiltinMcpServerNames.markdownregistry]: markdownregistryLogo
+  [BuiltinMcpServerNames.markdownregistry]: markdownregistryLogo,
+  [BuiltinMcpServerNames.automatio]: automatioLogo,
+  [BuiltinMcpServerNames.brewser]: brewserLogo
 }
 
 const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
