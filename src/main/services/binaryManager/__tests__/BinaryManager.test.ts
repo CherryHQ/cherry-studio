@@ -3963,6 +3963,8 @@ describe('BinaryManager', () => {
     }
 
     it('passes the selected macOS cache to mise, managed Python, and post-install uv without moving HOME/XDG', async () => {
+      const originalArch = Object.getOwnPropertyDescriptor(process, 'arch')!
+      Object.defineProperty(process, 'arch', { value: 'arm64', configurable: true })
       platformMock.isMac = true
       const getPath = vi.mocked(application.getPath).getMockImplementation()!
       vi.mocked(application.getPath).mockImplementation((key, filename) => {
@@ -3999,7 +4001,138 @@ describe('BinaryManager', () => {
       } finally {
         vi.mocked(application.getPath).mockImplementation(getPath)
         platformMock.isMac = false
+        Object.defineProperty(process, 'arch', originalArch)
       }
+    })
+
+    describe('BabelDOC wheel-only installation on Intel macOS', () => {
+      const originalArch = Object.getOwnPropertyDescriptor(process, 'arch')!
+
+      beforeEach(() => {
+        platformMock.isMac = true
+      })
+
+      afterEach(() => {
+        platformMock.isMac = false
+        Object.defineProperty(process, 'arch', originalArch)
+      })
+
+      it('sets UV_NO_BUILD=1 and passes --no-build when installing BabelDOC on Intel macOS', async () => {
+        Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = {
+          env: { PIP_INDEX_URL: 'https://pypi.org/simple' },
+          usesDefaultChinaPipIndex: false
+        }
+        stubPinnedBabeldocInstall()
+
+        await expect((service as any).installWithMise(PINNED_BABELDOC, undefined, [])).resolves.toBe('0.6.4.post4')
+
+        expect(miseUseCalls()[0]?.[2].env).toMatchObject({
+          UV_PYTHON: MANAGED_PYTHON,
+          UV_PYTHON_DOWNLOADS: 'never',
+          UV_NO_BUILD: '1'
+        })
+        const pipCall = mockExecFileAsync.mock.calls.find((call) => call[0] === UV_BIN && call[1][0] === 'pip')
+        expect(pipCall?.[1]).toEqual(['pip', 'install', '--no-build', '--python', BABELDOC_ENVIRONMENT, 'bitstring<5'])
+      })
+
+      it('keeps UV_NO_BUILD=1 and --no-build across China mirror retries for BabelDOC on Intel macOS', async () => {
+        Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = {
+          env: {},
+          usesDefaultChinaPipIndex: true
+        }
+        stubPinnedBabeldocInstall()
+        const baseImpl = mockExecFileAsync.getMockImplementation()!
+        let useAttempts = 0
+        let pipAttempts = 0
+        mockExecFileAsync.mockImplementation(async (bin: string, args: string[], opts: any) => {
+          if (args[0] === 'use') {
+            useAttempts++
+            if (useAttempts === 1) throw new Error('first mirror failed')
+          }
+          if (bin === UV_BIN && args[0] === 'pip') {
+            pipAttempts++
+            if (pipAttempts === 1) throw new Error('first mirror pip failed')
+          }
+          return baseImpl(bin, args, opts)
+        })
+
+        await expect((service as any).installWithMise(PINNED_BABELDOC, undefined, [])).resolves.toBe('0.6.4.post4')
+
+        const useCalls = miseUseCalls()
+        expect(useCalls).toHaveLength(2)
+        for (const call of useCalls) {
+          expect(call[2].env).toMatchObject({ UV_NO_BUILD: '1' })
+        }
+        const useIndexes = useCalls.map((call: any[]) => call[2].env.UV_DEFAULT_INDEX)
+        expect(useIndexes[0]).toBeTruthy()
+        expect(useIndexes[1]).toBeTruthy()
+        expect(new Set(useIndexes).size).toBe(2)
+
+        const pipCalls = mockExecFileAsync.mock.calls.filter((call) => call[0] === UV_BIN && call[1][0] === 'pip')
+        expect(pipCalls).toHaveLength(2)
+        for (const call of pipCalls) {
+          expect(call[1]).toEqual(['pip', 'install', '--no-build', '--python', BABELDOC_ENVIRONMENT, 'bitstring<5'])
+        }
+      })
+
+      it('does not force wheel-only builds when installing BabelDOC on Apple Silicon macOS', async () => {
+        Object.defineProperty(process, 'arch', { value: 'arm64', configurable: true })
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+        stubPinnedBabeldocInstall()
+
+        await expect((service as any).installWithMise(PINNED_BABELDOC, undefined, [])).resolves.toBe('0.6.4.post4')
+
+        expect(miseUseCalls()[0]?.[2].env).not.toHaveProperty('UV_NO_BUILD')
+        const pipCall = mockExecFileAsync.mock.calls.find((call) => call[0] === UV_BIN && call[1][0] === 'pip')
+        expect(pipCall?.[1]).toEqual(['pip', 'install', '--python', BABELDOC_ENVIRONMENT, 'bitstring<5'])
+      })
+
+      it('does not force wheel-only builds for other pipx tools on Intel macOS', async () => {
+        Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+        const otherTool = {
+          name: 'hermes-agent',
+          tool: 'pipx:hermes-agent[extras=web]',
+          pipDependencies: ['packaging>=23']
+        }
+        const otherInstallPath = '/mock/mise/installs/pipx-hermes-agent/1.0.0'
+        const otherEnvironment = path.join(otherInstallPath, 'hermes-agent')
+        ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === UV_BIN)
+        mockExecFileAsync.mockImplementation(async (bin: string, args: string[]) => {
+          if (bin === UV_BIN && args[1] === 'find') return { stdout: `${MANAGED_PYTHON}\n`, stderr: '' }
+          if (bin === MANAGED_PYTHON) return { stdout: 'Python 3.12.13\n', stderr: '' }
+          if (args[0] === 'ls' && args[2] === otherTool.tool) {
+            return {
+              stdout: JSON.stringify({
+                'pipx:hermes-agent': [{ version: '1.0.0', active: true, install_path: otherInstallPath }]
+              }),
+              stderr: ''
+            }
+          }
+          return { stdout: '', stderr: '' }
+        })
+        ;(mockFsp.readdir as any).mockResolvedValue(['bin', 'hermes-agent'])
+        ;(mockFsp.access as any).mockImplementation(async (candidate: string) => {
+          if (candidate !== path.join(otherEnvironment, 'pyvenv.cfg')) throw new Error('ENOENT')
+        })
+
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+
+        await expect((service as any).installWithMise(otherTool, undefined, [])).resolves.toBe('1.0.0')
+
+        expect(miseUseCalls()[0]?.[2].env).not.toHaveProperty('UV_NO_BUILD')
+        const pipCall = mockExecFileAsync.mock.calls.find((call) => call[0] === UV_BIN && call[1][0] === 'pip')
+        expect(pipCall?.[1]).toEqual(['pip', 'install', '--python', otherEnvironment, 'packaging>=23'])
+      })
     })
 
     it('enforces a declared pin in the active mise install environment', async () => {

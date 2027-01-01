@@ -128,6 +128,8 @@ Python is the one runtime BinaryManager does not ask mise for. mise installs Pyt
 
 After a successful `pipx:` install, BinaryManager drops the global `python` selection with `mise unuse -g --no-prune python`: earlier versions wrote that entry for themselves and leaving it behind keeps mise reporting a runtime it no longer owns as active. `--no-prune` is required, not cosmetic — plain `mise unuse` uninstalls the version as well, and a `pipx:` tool installed by an earlier version has a `pyvenv.cfg` pointing straight into that install directory. The step is skipped when the user added Python as a custom tool, since that selection is theirs, and a failure is logged rather than failing an install that already succeeded.
 
+On Intel macOS (`darwin-x64`), `pipx:babeldoc-stream` installs set `UV_NO_BUILD=1` on `mise use` (including China mirror retries) and pass `--no-build` to post-install `uv pip install`. Because recent `cryptography` and `pymupdf` releases dropped macOS `x86_64` wheels, disallowing sdist builds forces `uv` to select versions with prebuilt `x86_64` or `universal2` wheels instead of falling back to failing native source builds.
+
 ### Failure outcomes
 
 | Failure point | Authoritative outcome |
