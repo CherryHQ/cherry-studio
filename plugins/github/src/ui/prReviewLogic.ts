@@ -1,3 +1,4 @@
+import { type ChecksSummary, hasMergeConflicts, summarizeChecks } from '../review'
 import type {
   AccountPullRequestDetail,
   PullRequestDetail,
@@ -29,45 +30,13 @@ export function groupChecks(checks: readonly PullRequestCheck[]): GroupedChecks 
   return { attention, running, completed }
 }
 
-export interface ChecksSummary {
-  readonly failed: number
-  readonly pending: number
-  readonly passed: number
-  readonly skipped: number
-  readonly total: number
-  readonly overallState: 'NONE' | 'FAILURE' | 'PENDING' | 'SUCCESS'
-}
-
-/** Counts checks by actionable outcome, keeping SKIPPED/NEUTRAL separate from passed runs. */
-export function summarizeChecks(
-  checks: readonly PullRequestCheck[],
-  summary?: AccountPullRequestDetail['checksSummary']
-): ChecksSummary {
-  if (summary && (summary.truncated || summary.total > checks.length)) {
-    const { failed, pending, passed, total, state } = summary
-    return {
-      failed,
-      pending,
-      passed,
-      total,
-      skipped: Math.max(0, total - failed - pending - passed),
-      overallState: state
-    }
-  }
-  let failed = 0
-  let pending = 0
-  let passed = 0
-  let skipped = 0
-  for (const check of checks) {
-    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') failed += 1
-    else if (check.normalizedState === 'PENDING') pending += 1
-    else if (check.normalizedState === 'SUCCESS') passed += 1
-    else skipped += 1
-  }
-  const total = checks.length
-  const overallState: ChecksSummary['overallState'] =
-    total === 0 ? 'NONE' : failed > 0 ? 'FAILURE' : pending > 0 ? 'PENDING' : 'SUCCESS'
-  return { failed, pending, passed, skipped, total, overallState }
+export const CHECK_STATE_LABEL_KEYS: Record<PullRequestCheck['normalizedState'], string> = {
+  FAILURE: 'pr.checks.state.failure',
+  CANCELLED: 'pr.checks.state.cancelled',
+  PENDING: 'pr.checks.state.pending',
+  SUCCESS: 'pr.checks.state.success',
+  SKIPPED: 'pr.checks.state.skipped',
+  NEUTRAL: 'pr.checks.state.neutral'
 }
 
 /** Formats elapsed runtime between ISO timestamps; ignores inverted timestamps GitHub emits on skipped runs. */
@@ -166,7 +135,7 @@ export function resolveMergeBlock(detail: MergeRequirementDetail): MergeBlockSta
   if (detail.isDraft) {
     return { kind: 'draft', reasonKey: 'pr.merge.blocked_draft', bypassable: false }
   }
-  if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') {
+  if (hasMergeConflicts(detail)) {
     return { kind: 'conflicts', reasonKey: 'pr.merge.blocked_conflicts', bypassable: false }
   }
   if (detail.mergeStateStatus === 'BLOCKED') {
@@ -214,7 +183,7 @@ export function resolvePrimaryAction(
   if (detail.state === 'CLOSED') return 'closed'
   if (detail.isDraft) return 'ready'
   if (detail.autoMerge) return 'auto-merge-armed'
-  if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') return 'conflicts'
+  if (hasMergeConflicts(detail)) return 'conflicts'
   const checksRunning = detail.checksSummary
     ? detail.checksSummary.pending > 0 || detail.checksSummary.state === 'PENDING'
     : detail.checks.some((check) => check.normalizedState === 'PENDING')

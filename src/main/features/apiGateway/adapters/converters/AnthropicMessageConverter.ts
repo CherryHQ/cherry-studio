@@ -5,7 +5,7 @@
  * Handles messages, tools, and special content types (images, thinking, tool results).
  */
 
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { JSONSchema7 as JsonSchemaLike } from '@ai-sdk/provider'
@@ -31,18 +31,10 @@ import { hasToolId } from '../../utils/anthropicToolHistory'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapAnthropicThinkingToProviderOptions } from './providerOptionsMapper'
 import { ReplayToolIds } from './replayToolIds'
-import { isBlankToolName } from './toolName'
+import { buildResponsesToolName, isBlankToolName, isResponsesCompatibleToolName } from './toolName'
 
 export interface AnthropicConverterOptions extends ReasoningCacheReaders {
   cacheControlTtl?: AnthropicCacheTtl
-}
-
-const RESPONSES_TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
-const RESPONSES_TOOL_NAME_MAX_LENGTH = 64
-const TOOL_NAME_HASH_LENGTH = 12
-
-function isResponsesCompatibleToolName(name: string): boolean {
-  return name.length <= RESPONSES_TOOL_NAME_MAX_LENGTH && RESPONSES_TOOL_NAME_PATTERN.test(name)
 }
 
 function sanitizeDescription(value: string): string {
@@ -57,13 +49,6 @@ function sanitizeDescription(value: string): string {
     out += value[i]
   }
   return out
-}
-
-function buildResponsesToolName(name: string, attempt: number): string {
-  const sanitized = Array.from(name, (char) => (RESPONSES_TOOL_NAME_PATTERN.test(char) ? char : '_')).join('') || '_'
-  const hash = createHash('sha1').update(`${name}\0${attempt}`).digest('hex').slice(0, TOOL_NAME_HASH_LENGTH)
-  const prefixLength = RESPONSES_TOOL_NAME_MAX_LENGTH - hash.length - 1
-  return `${sanitized.slice(0, prefixLength)}_${hash}`
 }
 
 /** The `apiModelId` half of a gateway `providerId:apiModelId` address, split at the
@@ -502,11 +487,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       return toolName
     }
 
-    let attempt = 0
-    let providerToolName = buildResponsesToolName(toolName, attempt)
-    while (this.clientToolNames.has(providerToolName)) {
-      providerToolName = buildResponsesToolName(toolName, ++attempt)
-    }
+    const providerToolName = buildResponsesToolName(toolName, this.clientToolNames)
     this.providerToolNames.set(toolName, providerToolName)
     this.clientToolNames.set(providerToolName, toolName)
     return providerToolName

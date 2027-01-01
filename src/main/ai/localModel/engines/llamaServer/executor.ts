@@ -21,6 +21,13 @@ import {
 import { generationOutput, samplingOverrides, thinking, toolResultText, toolDefinition, messageText } from '../sdk'
 import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
+import { isRealUserMessage, planContextShift, resolveContextShiftBudget } from './contextShift'
+import {
+  createToolCallAccumulator,
+  formatLfmPythonicToolCalls,
+  normalizeToolCallName,
+  shouldInlineLfmToolCalls
+} from './toolCallNormalization'
 
 interface ResidentServer extends LlmLoadPlan {
   pid?: number
@@ -33,6 +40,7 @@ interface ResidentServer extends LlmLoadPlan {
   ffmpegDir?: string
   context: number
   effectiveContextSize?: number
+  inlinePythonicToolCalls?: boolean
   url: string
   key: string
   connection: Agent
@@ -214,6 +222,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     void connection.destroy()
   })
   let effectiveContextSize: number | undefined
+  let inlinePythonicToolCalls = false
   try {
     const propsRes = await connection.request({
       origin: url,
@@ -223,9 +232,14 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
       headers: { Authorization: `Bearer ${key}` }
     })
     if (propsRes.statusCode === 200) {
-      const props = (await propsRes.body.json()) as { default_generation_settings?: { n_ctx?: number } }
+      const props = (await propsRes.body.json()) as {
+        default_generation_settings?: { n_ctx?: number }
+        chat_template?: unknown
+        chat_template_caps?: { supports_tool_calls?: unknown; supports_tools?: unknown }
+      }
       const nCtx = props.default_generation_settings?.n_ctx
       if (typeof nCtx === 'number' && Number.isInteger(nCtx) && nCtx > 0) effectiveContextSize = nCtx
+      inlinePythonicToolCalls = shouldInlineLfmToolCalls(props)
     } else {
       await propsRes.body.dump()
     }
@@ -254,6 +268,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     ffmpegDir,
     context: input.runtime.maxContextSize,
     effectiveContextSize,
+    inlinePythonicToolCalls,
     url,
     key,
     connection,
@@ -262,8 +277,8 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
   return resident
 }
 
-function chatMessages(history: LanguageModelV3Prompt, replay: boolean) {
-  const lastUser = replay ? history.findLastIndex((message) => message.role === 'user') : -1
+function chatMessages(history: LanguageModelV3Prompt, replay: boolean, inlinePythonicToolCalls = false) {
+  const lastUser = replay ? history.findLastIndex(isRealUserMessage) : -1
   const messages: Record<string, unknown>[] = []
   for (const [index, message] of history.entries()) {
     if (message.role === 'tool') {
@@ -271,24 +286,33 @@ function chatMessages(history: LanguageModelV3Prompt, replay: boolean) {
         if (part.type === 'tool-result')
           messages.push({ role: 'tool', tool_call_id: part.toolCallId, content: toolResultText(part.output) })
     } else if (message.role === 'assistant') {
-      const calls = message.content
-        .filter((part) => part.type === 'tool-call')
-        .map((call) => ({
+      const toolCallParts = message.content.filter((part) => part.type === 'tool-call')
+      // Only the current tool loop needs Qwen's reasoning to continue. Keep older turns out of the prompt.
+      const reasoning =
+        toolCallParts.length && lastUser >= 0 && index > lastUser
+          ? message.content.flatMap((part) => (part.type === 'reasoning' ? [part.text] : [])).join('\n')
+          : undefined
+      if (inlinePythonicToolCalls && toolCallParts.length > 0) {
+        const text = messageText(message)
+        const pythonic = formatLfmPythonicToolCalls(toolCallParts)
+        messages.push({
+          role: 'assistant',
+          content: text ? `${text}\n${pythonic}` : pythonic,
+          ...(reasoning && { reasoning_content: reasoning })
+        })
+      } else {
+        const calls = toolCallParts.map((call) => ({
           id: call.toolCallId,
           type: 'function',
           function: { name: call.toolName, arguments: JSON.stringify(call.input ?? {}) }
         }))
-      // Only the current tool loop needs Qwen's reasoning to continue. Keep older turns out of the prompt.
-      const reasoning =
-        calls.length && lastUser >= 0 && index > lastUser
-          ? message.content.flatMap((part) => (part.type === 'reasoning' ? [part.text] : [])).join('\n')
-          : undefined
-      messages.push({
-        role: 'assistant',
-        content: messageText(message),
-        ...(calls.length && { tool_calls: calls }),
-        ...(reasoning && { reasoning_content: reasoning })
-      })
+        messages.push({
+          role: 'assistant',
+          content: messageText(message),
+          ...(calls.length && { tool_calls: calls }),
+          ...(reasoning && { reasoning_content: reasoning })
+        })
+      }
     } else if (message.role === 'user' && message.content.some((part) => part.type === 'file')) {
       const content = message.content.map((part) => {
         if (part.type === 'text') return { type: 'text', text: part.text }
@@ -311,7 +335,7 @@ interface ChatChunk {
     delta: {
       content?: string
       reasoning_content?: string
-      tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }>
+      tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>
     }
   }>
   usage?: { prompt_tokens: number; completion_tokens: number }
@@ -350,11 +374,16 @@ async function complete(
   previousTokens = 0
 ): Promise<LanguageModelV3GenerateResult> {
   const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
-  const prompt = {
-    messages: chatMessages(input.prompt, enableThinking && !!input.tools?.length),
+  const buildPromptPayload = (promptSlice: LanguageModelV3Prompt) => ({
+    messages: chatMessages(
+      promptSlice,
+      enableThinking && !!input.tools?.length,
+      Boolean(server.inlinePythonicToolCalls)
+    ),
     tools: input.tools?.map((tool) => ({ type: 'function', function: toolDefinition(tool) })),
     chat_template_kwargs: { enable_thinking: enableThinking }
-  }
+  })
+  const fullPayload = buildPromptPayload(input.prompt)
   async function post(endpoint: string, body: unknown) {
     const response = await server.connection.request({
       origin: server.url,
@@ -369,48 +398,167 @@ async function complete(
     })
     if (response.statusCode !== 200) {
       const raw = await response.body.text()
-      let error: { error?: { type?: string; message?: string } } | undefined
+      let error: { error?: { type?: string; message?: string; n_ctx?: number; n_prompt_tokens?: number } } | undefined
       try {
-        error = JSON.parse(raw) as { error?: { type?: string; message?: string } }
+        error = JSON.parse(raw) as {
+          error?: { type?: string; message?: string; n_ctx?: number; n_prompt_tokens?: number }
+        }
       } catch {
         // Non-JSON error response (e.g. plain text or empty body from llama-server).
       }
       const fallbackMessage = raw.trim() || `Local inference failed (HTTP ${response.statusCode})`
-      throw Object.assign(
-        new Error(error?.error?.message ?? fallbackMessage),
-        error?.error?.type === 'exceed_context_size_error' ? { code: LLM_CONTEXT_OVERFLOW } : {}
-      )
+      const isOverflow = error?.error?.type === 'exceed_context_size_error'
+      const nCtx = error?.error?.n_ctx
+      throw Object.assign(new Error(error?.error?.message ?? fallbackMessage), {
+        statusCode: response.statusCode,
+        ...(isOverflow && { code: LLM_CONTEXT_OVERFLOW }),
+        ...(isOverflow && typeof nCtx === 'number' && Number.isInteger(nCtx) && nCtx > 0 && { nCtx })
+      })
     }
     return response
   }
-  if (input.maxInputTokens) {
-    const response = await post('/v1/chat/completions/input_tokens', prompt)
-    const { input_tokens: count } = (await response.body.json()) as { input_tokens: number }
-    if (count > input.maxInputTokens) {
+  const measureOptionalInputTokens = async (payload: ReturnType<typeof buildPromptPayload>) => {
+    try {
+      const response = await post('/v1/chat/completions/input_tokens', payload)
+      const { input_tokens: count } = (await response.body.json()) as { input_tokens?: unknown }
+      return typeof count === 'number' && Number.isFinite(count) && count >= 0 ? count : undefined
+    } catch (error) {
+      const statusCode = (error as { statusCode?: unknown }).statusCode
+      if (statusCode === 404 || statusCode === 405 || statusCode === 501) return undefined
+      throw error
+    }
+  }
+  const configuredInputLimit =
+    typeof input.maxInputTokens === 'number' && Number.isFinite(input.maxInputTokens) && input.maxInputTokens > 0
+      ? input.maxInputTokens
+      : undefined
+  const resolveSlotContext = () =>
+    typeof server.effectiveContextSize === 'number' && server.effectiveContextSize > 0
+      ? server.effectiveContextSize
+      : server.context > 0
+        ? server.context
+        : undefined
+  let initialCount: number | undefined
+  if (configuredInputLimit !== undefined) {
+    const response = await post('/v1/chat/completions/input_tokens', fullPayload)
+    const { input_tokens: count } = (await response.body.json()) as { input_tokens?: unknown }
+    if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
+      initialCount = count
+      if (count > configuredInputLimit) {
+        throw Object.assign(
+          new Error(
+            `Prompt contains ${count} tokens and exceeds the configured input limit of ${configuredInputLimit}`
+          ),
+          { code: LLM_CONTEXT_OVERFLOW }
+        )
+      }
+    }
+  }
+  const plan = planContextShift(input.prompt)
+  const fitPromptToContext = async (
+    slotContext: number | undefined,
+    measuredFullCount?: number
+  ): Promise<{
+    prompt: LanguageModelV3Prompt
+    payload: ReturnType<typeof buildPromptPayload>
+    droppedRounds: number
+  }> => {
+    const unchanged = { prompt: input.prompt, payload: fullPayload, droppedRounds: 0 }
+    if (plan.droppableRounds.length === 0 || slotContext === undefined) return unchanged
+    const budget = resolveContextShiftBudget(slotContext, input.maxOutputTokens)
+    if (!budget) return unchanged
+    const fullCount = measuredFullCount ?? (await measureOptionalInputTokens(fullPayload))
+    if (fullCount === undefined || fullCount <= budget.shiftTarget) return unchanged
+    const measureDropped = async (dropCount: number) => {
+      const promptSlice = plan.dropOldestRounds(dropCount)
+      const payload = buildPromptPayload(promptSlice)
+      const count = await measureOptionalInputTokens(payload)
+      return { prompt: promptSlice, payload, count, droppedRounds: dropCount }
+    }
+    const one = await measureDropped(1)
+    if (one.count === undefined) return unchanged
+    if (one.count <= budget.shiftTarget) return { prompt: one.prompt, payload: one.payload, droppedRounds: 1 }
+    const maxDrop = plan.droppableRounds.length
+    if (maxDrop === 1) {
+      if (one.count > budget.hardLimit) {
+        throw Object.assign(
+          new Error(`Prompt contains ${one.count} tokens and exceeds the available context size of ${slotContext}`),
+          { code: LLM_CONTEXT_OVERFLOW }
+        )
+      }
+      return { prompt: one.prompt, payload: one.payload, droppedRounds: 1 }
+    }
+    const minimal = await measureDropped(maxDrop)
+    if (minimal.count === undefined) return unchanged
+    if (minimal.count > budget.hardLimit) {
       throw Object.assign(
-        new Error(`Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`),
+        new Error(`Prompt contains ${minimal.count} tokens and exceeds the available context size of ${slotContext}`),
         { code: LLM_CONTEXT_OVERFLOW }
       )
     }
+    if (minimal.count > budget.shiftTarget) {
+      return { prompt: minimal.prompt, payload: minimal.payload, droppedRounds: maxDrop }
+    }
+    let low = 2
+    let high = maxDrop
+    let best = minimal
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      const candidate = await measureDropped(mid)
+      if (candidate.count === undefined) return unchanged
+      if (candidate.count <= budget.shiftTarget) {
+        best = candidate
+        high = mid
+      } else {
+        low = mid + 1
+      }
+    }
+    return { prompt: best.prompt, payload: best.payload, droppedRounds: best.droppedRounds }
   }
-  const response = await post('/v1/chat/completions', {
-    ...prompt,
-    id_slot: slot,
-    return_progress: true,
-    stream: true,
-    stream_options: { include_usage: true },
-    temperature: sampling.temperature,
-    top_p: sampling.topP,
-    top_k: sampling.topK,
-    presence_penalty: sampling.presencePenalty,
-    max_tokens: input.maxOutputTokens,
-    // Cap thinking tokens to 0 when disabled so models ignoring enable_thinking (e.g. gpt-oss Harmony) skip analysis.
-    ...(!enableThinking && { reasoning_budget_tokens: 0 })
-  })
+  const sendCompletion = (payload: ReturnType<typeof buildPromptPayload>) =>
+    post('/v1/chat/completions', {
+      ...payload,
+      id_slot: slot,
+      return_progress: true,
+      stream: true,
+      stream_options: { include_usage: true },
+      temperature: sampling.temperature,
+      top_p: sampling.topP,
+      top_k: sampling.topK,
+      presence_penalty: sampling.presencePenalty,
+      max_tokens: input.maxOutputTokens,
+      // Cap thinking tokens to 0 when disabled so models ignoring enable_thinking (e.g. gpt-oss Harmony) skip analysis.
+      ...(!enableThinking && { reasoning_budget_tokens: 0 })
+    })
+  const currentSlotContext = resolveSlotContext()
+  let active = await fitPromptToContext(currentSlotContext, initialCount)
+  let response
+  try {
+    response = await sendCompletion(active.payload)
+  } catch (error) {
+    const err = error as { code?: unknown; nCtx?: unknown }
+    if (err.code !== LLM_CONTEXT_OVERFLOW || plan.droppableRounds.length === 0) throw error
+    const reportedNCtx =
+      typeof err.nCtx === 'number' && Number.isInteger(err.nCtx) && err.nCtx > 0 ? err.nCtx : undefined
+    if (
+      reportedNCtx !== undefined &&
+      (server.effectiveContextSize === undefined || reportedNCtx < server.effectiveContextSize)
+    ) {
+      server.effectiveContextSize = reportedNCtx
+    }
+    const nextSlotContext = resolveSlotContext()
+    if (nextSlotContext === undefined || (currentSlotContext !== undefined && nextSlotContext >= currentSlotContext)) {
+      throw error
+    }
+    const refitted = await fitPromptToContext(nextSlotContext)
+    if (refitted.droppedRounds <= active.droppedRounds) throw error
+    active = refitted
+    response = await sendCompletion(active.payload)
+  }
   let hasReasoning = false
   let hasSuppressedReasoning = false
   let hasAnswer = false
-  const calls = new Map<number, { id?: string; name: string; args: string }>()
+  const calls = createToolCallAccumulator()
   let finishReason: LanguageModelV3FinishReason['unified'] = 'other'
   let inputTokens = 0,
     outputTokens = 0
@@ -426,7 +574,7 @@ async function complete(
           return complete(
             server,
             slot,
-            { ...input, maxOutputTokens: remaining },
+            { ...input, prompt: active.prompt, maxOutputTokens: remaining },
             signal,
             emit,
             false,
@@ -446,14 +594,12 @@ async function complete(
         finishReason,
         inputTokens,
         outputTokens + previousTokens,
-        [...calls.entries()]
-          .sort(([a], [b]) => a - b)
-          .map(([, call]) => ({
-            type: 'tool-call' as const,
-            toolCallId: call.id ?? generateId(),
-            toolName: call.name,
-            input: call.args.trim() || '{}'
-          }))
+        calls.finalize().map((call) => ({
+          type: 'tool-call' as const,
+          toolCallId: call.id ?? generateId(),
+          toolName: normalizeToolCallName(call.name, input.tools),
+          input: call.args.trim() || '{}'
+        }))
       )
     }
     const chunk: ChatChunk = JSON.parse(data)
@@ -483,13 +629,7 @@ async function complete(
       hasAnswer ||= content.trim().length > 0
       output.delta('text', content)
     }
-    for (const part of tool_calls ?? []) {
-      const call = calls.get(part.index) ?? { name: '', args: '' }
-      if (part.id) call.id = part.id
-      call.name += part.function?.name ?? ''
-      call.args += part.function?.arguments ?? ''
-      calls.set(part.index, call)
-    }
+    for (const part of tool_calls ?? []) calls.push(part)
     if (choice.finish_reason === 'tool_calls') finishReason = 'tool-calls'
     else if (choice.finish_reason === 'stop' || choice.finish_reason === 'length') finishReason = choice.finish_reason
   }

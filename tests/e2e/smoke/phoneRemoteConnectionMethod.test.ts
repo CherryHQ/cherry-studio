@@ -1,3 +1,4 @@
+import en from '../../../src/renderer/i18n/locales/en-us.json'
 import fr from '../../../src/renderer/i18n/locales/fr-fr.json'
 import it from '../../../src/renderer/i18n/locales/it-it.json'
 import pt from '../../../src/renderer/i18n/locales/pt-pt.json'
@@ -9,7 +10,7 @@ async function openPhoneRemote(
   language: 'en-US' | 'fr-FR' | 'it-IT' | 'pt-PT'
 ) {
   await mainWindow.evaluate(
-    async ({ version, language, font }) => {
+    async ({ version, language, font, title }) => {
       await window.api.preference.setMultiple({
         'app.privacy.policy_version': version,
         'app.onboarding.provider_setup.status': 'skipped',
@@ -21,13 +22,14 @@ async function openPhoneRemote(
       await window.api.ipcApi.request('tab.detach', {
         id: crypto.randomUUID(),
         url: '/app/phone-remote',
-        title: 'Phone Remote',
+        title,
         type: 'route'
       })
     },
     {
       version: LATEST_PRIVACY_POLICY_VERSION,
       language,
+      title: { 'en-US': en, 'fr-FR': fr, 'it-IT': it, 'pt-PT': pt }[language]['deviceConnections.title'],
       font: process.platform === 'darwin' ? 'Menlo' : process.platform === 'win32' ? 'Courier New' : 'DejaVu Sans Mono'
     }
   )

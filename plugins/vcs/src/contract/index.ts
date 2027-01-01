@@ -1,5 +1,7 @@
 import { type CallOptions, defineEvent, defineProvider } from '@cherrystudio/plugin-sdk'
 
+import { versionControlEvents } from './events'
+
 export {
   type CloneProgressStream,
   type CloneProgressUpdate,
@@ -40,6 +42,8 @@ export interface VcsFetchSource {
 }
 
 export interface VcsStatus {
+  /** Absent until the first commit. */
+  readonly headOid?: string
   readonly head: VcsHead
   /** Tracking ref of the current branch, e.g. `origin/main`; `null` when unset. */
   readonly upstream: string | null
@@ -206,6 +210,8 @@ export interface VcsTargetBranchOptions extends CallOptions {
   readonly sessionId?: string
 }
 
+export type VcsTargetBranchSource = 'manual' | 'inferred' | 'worktree' | 'default'
+
 export interface VcsTargetBranch {
   /** Git ref suitable for local Git operations (diff, merge-base, rev-parse), e.g. `refs/remotes/origin/release`. */
   readonly ref: string
@@ -215,6 +221,15 @@ export interface VcsTargetBranch {
   readonly kind: 'local' | 'remote' | 'other'
   /** Remote name when `kind === 'remote'` (e.g. `origin` or `upstream`); `null` otherwise. */
   readonly remoteName: string | null
+  /** Optional provenance describing how this target branch was resolved. */
+  readonly source?: VcsTargetBranchSource
+}
+
+export interface VcsTargetBranchHintInput {
+  /** Local branch name this hint applies to; ignored automatically after switching branches. */
+  readonly branch: string
+  /** Ordered candidate refs (e.g. remote tracking ref first, local branch fallback); first existing commit ref wins. */
+  readonly candidates: readonly string[]
 }
 
 function splitRemoteRefName(
@@ -260,6 +275,7 @@ export interface VcsTargetBranchChangedPayload {
   readonly workspacePath: string
   readonly sessionId: string
   readonly target: VcsTargetBranch
+  readonly source?: 'manual' | 'inferred'
 }
 
 export interface VcsProvider {
@@ -268,6 +284,13 @@ export interface VcsProvider {
   getStatus(cwd: string, opts?: CallOptions): Promise<VcsStatus>
   listBranches(cwd: string, opts?: CallOptions): Promise<readonly VcsBranch[]>
   resolveTargetBranch(cwd: string, opts?: VcsTargetBranchOptions): Promise<VcsTargetBranch | null>
+  /** Sets or clears a non-manual inferred target branch hint (e.g. open PR base) without overriding a manual selection. */
+  setSessionTargetBranchHint?(
+    cwd: string,
+    sessionId: string,
+    hint: VcsTargetBranchHintInput | null,
+    opts?: CallOptions
+  ): Promise<VcsTargetBranch | null>
   checkoutBranch(cwd: string, input: VcsCheckoutBranchInput, opts?: CallOptions): Promise<void>
   listCommits(cwd: string, input?: VcsListCommitsInput, opts?: CallOptions): Promise<readonly VcsCommit[]>
   getDiffSummary(cwd: string, scope: VcsDiffScope, opts?: CallOptions): Promise<readonly VcsChangedFile[]>
@@ -303,7 +326,7 @@ export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 export const gitProviderId = 'cherry.git'
 export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
   gitProviderId,
-  'vcs.targetBranch.changed',
+  versionControlEvents.target,
   { visibility: 'public' }
 )
 export const VCS_TARGET_BRANCH_CHANGED_EVENT = vcsTargetBranchChangedEvent.event

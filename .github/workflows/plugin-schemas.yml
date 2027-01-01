@@ -2,36 +2,32 @@ name: Official plugin schemas
 
 on:
   workflow_dispatch:
-    inputs:
-      operation:
-        type: choice
-        options: [verify, bootstrap, publish]
-        default: verify
-        required: true
-        description: Check locally, initialize an empty distribution repository, or publish an immutable schema tag
   pull_request:
     paths:
       - .github/workflows/plugin-schemas.yml
       - .github/workflows/plugin-release.yml
       - scripts/official-plugins/**
-      - plugins/**
+      - "!scripts/official-plugins/trial*"
+      - scripts/release/plugin-changesets.mjs
+      - scripts/release/check-changesets.mjs
       - packages/plugin-sdk/src/**
       - packages/plugin-sdk/package.json
       - packages/plugin-cli/**
-      - packages/ui/src/**
-      - vitest.config.ts
+      - packages/agent-plugin-format/**
       - src/main/features/plugins/package/official/**
       - src/main/features/plugins/__tests__/officialManifest.test.ts
       - src/main/features/plugins/__tests__/officialArchive.test.ts
       - src/main/features/plugins/__tests__/officialTrust.test.ts
       - src/main/features/plugins/__tests__/officialDownload.test.ts
       - src/main/features/plugins/__tests__/officialFixture.ts
-      - src/shared/utils/pluginWorkerSlots.ts
-      - package.json
-      - pnpm-lock.yaml
+      - src/main/features/plugins/__tests__/npmFixture.ts
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   generate:
@@ -44,25 +40,19 @@ jobs:
       - uses: ./.github/actions/setup-validation
       - name: Check offline validation
         run: |
-          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust,officialDownload}.test.ts scripts/official-plugins/{schemas,package,release}.test.ts
+          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust,officialDownload}.test.ts scripts/official-plugins/{schemas,package,release,community,registry}.test.ts
       - name: Check the plugin CLI and Vite adapter
         run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
+      - name: Build an independent project with the packaged plugin tools
+        run: pnpm --filter @cherrystudio/plugin-cli test:package
+      - name: Check release selection and bilingual Changesets
+        run: bash scripts/official-plugins/changesets.test.sh
       - name: Check plugin selection and reject changed outputs
         run: bash scripts/official-plugins/reproduce.test.sh
-      - name: Reproduce each official plugin and test publication locally
-        run: |
-          for manifest in plugins/*/plugin.json; do
-            id=$(jq -er .name "$manifest")
-            node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned-$id"
-            PLUGIN_ID="$id" bash scripts/official-plugins/publish.test.sh "$RUNNER_TEMP/unsigned-$id/package.tgz"
-          done
-      - name: Compare independent builds and validate both examples
+      - name: Compare independent schema builds and validate both examples
         run: |
           pnpm plugin:schemas "$RUNNER_TEMP/schemas"
-          pnpm plugin:schemas "$RUNNER_TEMP/rebuilt"
-          diff -ru "$RUNNER_TEMP/schemas" "$RUNNER_TEMP/rebuilt"
-          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/minimal.json"
-          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/github.json"
+          bash scripts/official-plugins/publish.sh reproduce-schemas
       - name: Round-trip an unsigned fixture across time zones and umasks
         run: |
           build="$RUNNER_TEMP/fixture"
@@ -81,29 +71,3 @@ jobs:
           overwrite: true
           path: ${{ runner.temp }}/schemas
           if-no-files-found: error
-
-  publish:
-    needs: generate
-    if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      (inputs.operation == 'bootstrap' || inputs.operation == 'publish')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: official-plugin-catalog
-    concurrency:
-      group: official-plugin-publication
-      queue: max
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: official-plugin-schemas
-          path: ${{ runner.temp }}/schemas
-      - name: Publish the verified snapshot and read back its public URLs
-        env:
-          BOOTSTRAP: ${{ inputs.operation == 'bootstrap' }}
-          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
-        run: bash scripts/official-plugins/publish.sh schemas

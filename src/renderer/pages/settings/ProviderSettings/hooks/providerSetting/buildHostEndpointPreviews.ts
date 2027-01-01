@@ -182,7 +182,9 @@ export function buildHostEndpointPreviews(params: {
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
     if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return `${formattedHost}/messages`
     if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
-      return `${formattedHost}/models/{model}:generateContent`
+      const method =
+        routedPrimary.endpoint === 'streamGenerateContent' ? 'streamGenerateContent?alt=sse' : 'generateContent'
+      return `${formattedHost}/models/{model}:${method}`
     }
 
     return formattedHost

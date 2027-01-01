@@ -18,7 +18,7 @@ export function ProfileStatTiles({ stats }: { stats: readonly { label: string; v
           key={stat.label}
           className="flex flex-col-reverse items-center gap-0.5 rounded-xl border border-border-subtle py-2.5">
           <dt className="text-[11px] text-muted-foreground">{stat.label}</dt>
-          <dd className="font-semibold text-base text-foreground tabular-nums leading-tight">
+          <dd className="text-base leading-tight font-semibold text-foreground tabular-nums">
             {formatCompactNumber(stat.value)}
           </dd>
         </div>
@@ -91,7 +91,7 @@ export function AssistantTopicsPage({
           ))}
         </div>
       ) : (
-        <p role="status" className="px-1 text-muted-foreground text-xs">
+        <p role="status" className="px-1 text-xs text-muted-foreground">
           {isLoadingAll ? t('common.loading') : t('chat.topics.empty.title')}
         </p>
       )}
@@ -117,8 +117,8 @@ function TopicRow({
       className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left">
       <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-foreground text-sm">{topic.name || t('chat.default.topic.name')}</span>
-        <span className="block truncate text-muted-foreground text-xs">
+        <span className="block truncate text-sm text-foreground">{topic.name || t('chat.default.topic.name')}</span>
+        <span className="block truncate text-xs text-muted-foreground">
           {formatRelativeTime(topic.lastActivityAt, i18n.language)}
           {topic.messageCount === undefined
             ? null

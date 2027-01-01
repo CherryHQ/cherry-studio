@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pluginTable } from '@data/db/schemas/plugin'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -40,7 +41,6 @@ import { t } from '@main/i18n'
 import { HostedMcpServer } from '@main/services/plugins/HostedMcpServer'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
-import type { McpTool } from '@shared/types/mcp'
 
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
@@ -159,6 +159,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     MockApplicationUtils.setService('PluginRegistryService', { getHostedMcpServer: () => registration })
     MockApplicationUtils.setService('McpRuntimeService', {
       getConnectedServerInstructions: () => undefined,
+      getConnectedServerCapabilities: () => (catalogTools.length ? { tools: {} } : undefined),
       stopServer: async () => {}
     })
     registration.publish(id)

@@ -222,7 +222,7 @@ function ParameterField({
             effectiveContextSize !== undefined &&
             effectiveContextSize < value &&
             draft === String(saved.current) && (
-              <p className="text-warning text-xs leading-4">
+              <p className="text-xs leading-4 text-warning">
                 {t('settings.dependencies.localModels.parameters.effectiveContextNotice', {
                   effective: effectiveContextSize.toLocaleString(),
                   configured: value.toLocaleString()

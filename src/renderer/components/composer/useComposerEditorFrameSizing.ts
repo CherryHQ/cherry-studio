@@ -4,7 +4,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   TransitionEvent as ReactTransitionEvent
 } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useResizeDrag } from '@renderer/hooks/useResizeDrag'
 import type { useTimer } from '@renderer/hooks/useTimer'
@@ -93,7 +93,7 @@ export function useComposerEditorFrameSizing({
   const [requestedManualHeight, setManualHeight] = useState<number | null>(null)
   const manualHeight = requestedManualHeight === null ? null : Math.min(requestedManualHeight, maxHeight)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const frame = frameRef.current
     if (!frame || !layerActive) return
     const stage = frame.closest<HTMLElement>('[data-composer-stage]')

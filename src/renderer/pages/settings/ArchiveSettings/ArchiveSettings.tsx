@@ -334,7 +334,7 @@ const ArchiveSettings: FC = () => {
         </div>
       )}
       {hasReferencedFiles && (
-        <div className="space-y-3 break-words text-xs leading-5">
+        <div className="space-y-3 text-xs leading-5 break-words">
           {pendingDelete.items.map((item) => {
             const entryId = category === 'all' ? (item.id.startsWith('files:') ? item.id.slice(6) : undefined) : item.id
             const refs = entryId ? fileReferencePreview.refsByEntryId.get(entryId) : undefined

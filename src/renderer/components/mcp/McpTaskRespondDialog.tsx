@@ -2,10 +2,10 @@ import { ExternalLink } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpTaskDetail } from '@cherrystudio/protocol/domain/mcp'
 import { Button } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
-import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
 import {
   type ElicitationParams,
@@ -100,7 +100,9 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
     setErrorText(undefined)
     try {
       if (inline) {
-        const fresh = await dataApiService.get(`/mcp-tasks/${detail.id}`)
+        const fresh = await dataApiService.get(`/mcp-tasks/${detail.id}`, {
+          query: { sessionId: detail.sessionId ?? undefined }
+        })
         if (!active.current) return
         const keys = new Set(listElicitEntries(fresh ?? null).map((entry) => entry.key))
         if (
@@ -130,6 +132,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
       )
       const accepted = await ipcApi.request('mcp.task.respond_input', {
         taskId: detail.id,
+        sessionId: detail.sessionId ?? undefined,
         decision,
         ...(entries.length === 1 && decision === 'accept' && primary.params.mode !== 'url'
           ? { value: valuesByKey[primary.key] ?? {} }
@@ -220,13 +223,13 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
                 <p className="text-xs font-medium text-foreground">{entry.params.message?.trim() || entry.key}</p>
               )}
               {input ? (
-                <p className="text-muted-foreground text-xs">{input.description}</p>
+                <p className="text-xs text-muted-foreground">{input.description}</p>
               ) : isUrl && entry.params.url ? (
                 <div className="space-y-2">
-                  <pre className="whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-2.5 text-xs">
+                  <pre className="rounded-lg border border-border-subtle bg-muted p-2.5 text-xs break-all whitespace-pre-wrap">
                     {entry.params.url}
                   </pre>
-                  {safeUrl && <p className="break-all text-xs font-medium">{safeUrl.host}</p>}
+                  {safeUrl && <p className="text-xs font-medium break-all">{safeUrl.host}</p>}
                   <p className="text-xs text-muted-foreground">{t('settings.mcp.interaction.url.instructions')}</p>
                   <Button
                     type="button"

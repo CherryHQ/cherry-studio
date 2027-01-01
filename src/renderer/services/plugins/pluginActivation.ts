@@ -7,6 +7,10 @@ import {
   COMMAND_REPLACEMENT_SETTING,
   toDisposable
 } from '@cherrystudio/plugin-sdk'
+import { ipcApi } from '@renderer/ipc'
+import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
+import type { SurfaceViews } from '@renderer/services/SurfaceViews'
+import type { PluginExtension } from '@renderer/types/plugin'
 import {
   getPluginI18nNamespace,
   type UiCommandSet,
@@ -14,11 +18,7 @@ import {
   type UiPluginContext,
   type PluginSettingsContribution,
   type UiPluginI18nConfig
-} from '@cherrystudio/plugin-sdk/ui'
-import { ipcApi } from '@renderer/ipc'
-import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
-import type { SurfaceViews } from '@renderer/services/SurfaceViews'
-import type { PluginExtension } from '@renderer/types/plugin'
+} from '@renderer/utils/pluginUi'
 
 import type { parseUiManifest } from './pluginManifest'
 import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
@@ -173,7 +173,7 @@ export function activateUiPlugin(
         if (mod.usesWindowApi) api = activatePluginApi(pluginId, generation, store, windowOverrides)
         const { views } = mod
         store.addCleanup(() => views.dispose())
-        cacheClearListeners.add(() => views.reset())
+        cacheClearListeners.add((scope) => (scope === 'data' ? views.reset() : views.invalidate()))
       }
       for (const { point, contribution } of mod.extensions) contribute(point, contribution)
     }

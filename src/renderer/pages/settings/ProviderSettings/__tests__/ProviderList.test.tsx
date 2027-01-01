@@ -261,9 +261,9 @@ describe('ProviderList', () => {
     expect(screen.getByTestId('provider-list-item-openai')).toHaveAttribute('data-selected', 'true')
     expect(screen.getByTestId('provider-list-item-anthropic')).toHaveAttribute('data-selected', 'false')
 
-    fireEvent.change(screen.getByPlaceholderText('搜索模型平台...'), {
-      target: { value: 'anth' }
-    })
+    const search = screen.getByRole('textbox', { name: '搜索模型平台...' })
+    expect(search).toHaveAttribute('placeholder', '搜索')
+    fireEvent.change(search, { target: { value: 'anth' } })
 
     expect(screen.queryByText('OpenAI')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('Anthropic'))

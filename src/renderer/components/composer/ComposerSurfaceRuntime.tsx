@@ -133,6 +133,7 @@ import {
   createComposerSuggestionQuickPanelItem,
   createUnifiedPanelSubmenuItems,
   createUnifiedQuickPanelOpenOptions,
+  getComposerInputText,
   getComposerPositionAtTextOffset,
   getComposerSuggestionTriggerContext,
   hasComposerQuickPanelTriggerBoundary,
@@ -423,6 +424,8 @@ export interface ComposerSurfaceProps {
   ) => React.ReactNode
   /** Custom content pinned above the editor, inside the input frame (e.g. a reference-image strip). */
   topContent?: React.ReactNode
+  /** Feedback within the editor bounds that must not affect text measurement. */
+  editorOverlay?: React.ReactNode
   /** Drops the card frame, side gutters, and height controls, for a host whose own surface is the composer. */
   embedded?: boolean
   compactWhenSingleLine?: boolean
@@ -756,6 +759,7 @@ export default function ComposerSurfaceRuntime({
   renderAboveControls,
   renderBelowControls,
   topContent,
+  editorOverlay,
   embedded = false,
   compactWhenSingleLine = false,
   markdownLivePreview = false,
@@ -796,7 +800,10 @@ export default function ComposerSurfaceRuntime({
   const [isEditingBorderHighlighted, setEditingBorderHighlighted] = useState(false)
   const editorRef = useRef<Editor | null>(null)
   const textRef = useRef(text)
-  const pendingLocalTextEchoRef = useRef<string | null>(null)
+  // Reported texts the parent has not rendered yet. A busy parent can render an earlier one after
+  // newer keystrokes; that echo must not replace the content.
+  const localTextEchoesRef = useRef<string[]>([])
+  const syncedTextRef = useRef(text)
   const draftResetRef = useRef(false)
   // The most recent full document serialization; served by getDraft() once the editor is gone.
   const lastSerializedDraftRef = useRef<ComposerSerializedDraft | null>(null)
@@ -925,7 +932,7 @@ export default function ComposerSurfaceRuntime({
       // skip the rebuild or quote/file/knowledge tokens degrade to their serialized text.
       if (nextText === currentText) return
       textRef.current = nextText
-      pendingLocalTextEchoRef.current = nextText
+      localTextEchoesRef.current.push(nextText)
       const nextContent = createPromptVariableContent(nextText)
       const draft = serializeComposerDocument(nextContent)
       lastSerializedDraftRef.current = draft
@@ -1158,7 +1165,7 @@ export default function ComposerSurfaceRuntime({
       if (!editor || editor.isDestroyed) return false
 
       textRef.current = draft.text
-      pendingLocalTextEchoRef.current = null
+      localTextEchoesRef.current = []
 
       if (options?.resetHistory) {
         draftResetRef.current = true
@@ -1402,6 +1409,7 @@ export default function ComposerSurfaceRuntime({
             pendingRootSuggestionExit.generation === lastActiveGenForThisPluginKey - 1
           if (isRestartingExitedRootSource) {
             pendingRootSuggestionExitRef.current = null
+            rootPanelOpenRefreshRequestedRef.current = false
           }
 
           lastActiveRootSuggestionSessionGenByPluginKeyRef.current[pluginKey] = lastActiveGenForThisPluginKey
@@ -1416,11 +1424,6 @@ export default function ComposerSurfaceRuntime({
             position: queryAnchor,
             originalText: triggerText
           } as const
-
-          if (!rootPanelOpenRefreshRequestedRef.current || isRestartingExitedRootSource) {
-            rootPanelOpenRefreshRequestedRef.current = true
-            if (onRootPanelOpen) startTransition(onRootPanelOpen)
-          }
 
           const isCommandQuery = agentSlashCommands && char === ComposerPanelSymbol.Root && !textBeforeTrigger.trim()
           if (isCommandQuery) {
@@ -1445,7 +1448,9 @@ export default function ComposerSurfaceRuntime({
             if (action === 'esc' || action === 'outsideclick' || action === 'screenshot') exit()
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query) || query.includes(char)) {
+          // QuickPanel rejects root queries inside a word. Close any stale completion without reopening the root.
+          const invalidRootQuery = !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
+          if (completion || /\s/.test(query) || query.includes(char) || invalidRootQuery) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&
@@ -1496,6 +1501,11 @@ export default function ComposerSurfaceRuntime({
               onClose
             })
             return
+          }
+
+          if (!rootPanelOpenRefreshRequestedRef.current) {
+            rootPanelOpenRefreshRequestedRef.current = true
+            if (onRootPanelOpen) startTransition(onRootPanelOpen)
           }
 
           // The open root already refreshes its list in place. Reopening the same query resets keyboard selection.
@@ -2142,7 +2152,7 @@ export default function ComposerSurfaceRuntime({
       lastSerializedDraftRef.current = draft
       const nextText = draft.text
       textRef.current = nextText
-      pendingLocalTextEchoRef.current = nextText
+      localTextEchoesRef.current.push(nextText)
       if (onDraftChange) onDraftChange(draft)
       else onTextChange(nextText)
       const inputEventCause = isSyncingTokensRef.current ? 'state-sync' : 'user-input'
@@ -2231,16 +2241,18 @@ export default function ComposerSurfaceRuntime({
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || draftResetRef.current) return
-    const currentText = serializeComposerDocument(editor).text
-    if (currentText === text) {
-      pendingLocalTextEchoRef.current = null
+    const textUnchanged = syncedTextRef.current === text
+    syncedTextRef.current = text
+    const echoes = localTextEchoesRef.current
+    const echoIndex = echoes.lastIndexOf(text)
+    if (echoIndex !== -1) {
+      localTextEchoesRef.current = echoes.slice(echoIndex + 1)
       return
     }
-    if (pendingLocalTextEchoRef.current === text) {
-      pendingLocalTextEchoRef.current = null
-      return
-    }
-    pendingLocalTextEchoRef.current = null
+    // Only the tokens changed while newer keystrokes are still on their way through the parent.
+    if (textUnchanged && echoes.length > 0) return
+    localTextEchoesRef.current = []
+    if (serializeComposerDocument(editor).text === text) return
     setComposerEditorContent(
       editor,
       lastSerializedDraftRef,
@@ -2653,7 +2665,7 @@ export default function ComposerSurfaceRuntime({
       className={cn(
         // Let route visibility take effect before tab activation tries to focus the editor.
         'transition-[background-color,border-color,border-radius,border-width,box-shadow,margin,padding] duration-200 ease-in-out',
-        minimalHome && isCompact && !embedded && 'rounded-full',
+        minimalHome && isCompact && !embedded && !aboveControls && 'rounded-full',
         minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
         minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
@@ -2756,6 +2768,7 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           )}
+          {editorOverlay}
         </div>
         <ComposerFocusShortcut
           focus={focusEditor}
@@ -2839,7 +2852,11 @@ export default function ComposerSurfaceRuntime({
           {/* The tray tucks under the input bar, so notices go above it rather than between. */}
           {aboveControls ? queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
+            <div
+              className={cn(
+                'relative z-0 min-w-0 bg-muted/65 px-2.5 pt-1 dark:bg-muted/35',
+                minimalHome ? '-mb-5 rounded-t-[20px] pb-6' : '-mb-4 rounded-t-2xl pb-5'
+              )}>
               {aboveControls}
             </div>
           ) : null}

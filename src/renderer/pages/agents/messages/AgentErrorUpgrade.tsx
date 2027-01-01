@@ -102,7 +102,7 @@ export function AgentErrorUpgrade({ agentId }: { agentId: string }) {
         </Button>
       )}
       {result && (
-        <span role={result.ok ? 'status' : 'alert'} className="whitespace-pre-wrap text-xs">
+        <span role={result.ok ? 'status' : 'alert'} className="text-xs whitespace-pre-wrap">
           {result.message}
         </span>
       )}

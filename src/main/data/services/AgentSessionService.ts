@@ -737,6 +737,23 @@ export class AgentSessionService {
     return this.readById(id, undefined, options?.includeTaskReuse)
   }
 
+  /** Read `{ id -> agentId }` for active or trashed sessions (used for permanent-delete cleanup). */
+  listAgentIdsBySessionIds(ids: readonly string[]): Map<string, string> {
+    if (ids.length === 0) return new Map()
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionsTable.id, agentId: sessionsTable.agentId })
+      .from(sessionsTable)
+      .where(inArray(sessionsTable.id, [...ids]))
+      .all()
+    const map = new Map<string, string>()
+    for (const row of rows) {
+      if (row.agentId) map.set(row.id, row.agentId)
+    }
+    return map
+  }
+
   getLocalModel(sessionId: string): LocalAgentModelSelection | undefined {
     return this.getLocalModelTx(application.get('DbService').getDb(), sessionId)
   }

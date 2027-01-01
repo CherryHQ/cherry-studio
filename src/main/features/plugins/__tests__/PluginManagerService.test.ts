@@ -1,22 +1,24 @@
+import { EventEmitter } from 'node:events'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { McpServer as SdkServer, Server } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import JSZip from 'jszip'
-import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import {
-  defineProvider,
-  defineServerPlugin,
-  type PluginMcpCall,
-  type ServerPluginContext
-} from '@cherrystudio/plugin-sdk/server'
+import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+import { mcpAutomationHandlers } from '@data/api/handlers/mcpAutomations'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
@@ -32,8 +34,12 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
+import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
+import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { registerRemoteMcpSkills } from '@main/ai/mcp/servers/skills'
+import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
 import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
 import { decisionToPermissionResult } from '@main/ai/runtime/claudeCode/ToolApprovalRegistry'
@@ -47,6 +53,7 @@ import {
   createClaudeAgentToolPolicySnapshot
 } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BaseService } from '@main/core/lifecycle'
+import { mcpHandlers } from '@main/ipc/handlers/mcp'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
@@ -58,7 +65,7 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
 import { prepareOfficialServer } from '../package/official/runtime'
-import { approvalsUrl, catalogUrl } from '../package/official/trust'
+import { catalogUrl } from '../package/official/trust'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -151,21 +158,18 @@ describe('PluginManagerService (SQLite integration)', () => {
   let listToolsSpy: MockInstance<McpRuntimeService['listTools']>
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
+  const hostedServices = new Map<string, unknown>()
   const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
-  let sharedCache: Map<string, unknown>
   let deniedAccess: Record<string, string[]>
-  let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
-  let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
-    persistStore = {}
-    sharedCache = new Map()
     deniedAccess = {}
-    volatileCache = new Map()
     catalogServiceOverride = null
+    hostedServices.clear()
     getToolPolicySnapshot.mockReset()
     closeConnectionsSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
@@ -185,10 +189,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     await runtime._doInit()
     const container = application.getContainer()
     const resolveService = (name: string) => {
+      if (hostedServices.has(name)) return hostedServices.get(name)
       if (name === 'WindowManager') {
         const subscribe = () => ({ dispose() {} })
         return {
-          getWindow: (id: string) => (id === 'closed' ? null : { isDestroyed: () => false }),
+          getWindow: (id: string) =>
+            id === 'closed' ? null : Object.assign(new EventEmitter(), { isDestroyed: () => false }),
           onWindowDestroyed: subscribe,
           onWindowRendererReset: subscribe,
           onWindowReleasedToPool: subscribe
@@ -196,7 +202,10 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'ClaudeCodeSessionStateService') return { getToolPolicySnapshot }
       if (name === 'AgentSessionRuntimeService')
-        return { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+        return {
+          getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          getMcpInteractionHost: () => undefined
+        }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') return runtime
@@ -205,25 +214,6 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy, broadcastToType: vi.fn() }
-      }
-      if (name === 'CacheService') {
-        return {
-          has: (key: string) => volatileCache.has(key),
-          get: (key: string) => volatileCache.get(key),
-          set: (key: string, val: unknown) => {
-            volatileCache.set(key, val)
-          },
-          delete: (key: string) => volatileCache.delete(key),
-          getShared: (key: string) => sharedCache.get(key),
-          setShared: (key: string, val: unknown) => {
-            sharedCache.set(key, val)
-          },
-          deleteShared: (key: string) => sharedCache.delete(key),
-          getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
-          setPersist: (key: string, val: typeof persistStore) => {
-            if (key === 'plugin.persist_cache') persistStore = val
-          }
-        }
       }
       if (name === 'PreferenceService') {
         return {
@@ -306,6 +296,269 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('reads only the selected release documents on discovery and keeps installed listings readable', async () => {
+    const { client, id, assets, releases, publish, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[1]
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/1.1.0'
+    const path = release.sourceSha + '/plugins/independent/'
+    const readme = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'README.zh.md'
+    const changelog = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md'
+    const icon = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'src/assets/icon.svg'
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="3" /></svg>')
+    assets.set(icon, svg)
+    const blob = 'https://github.com/CherryHQ/cherry-studio/blob/' + path
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: release.version,
+          dist: { integrity: release.integrity },
+          cherrySource: release.sourceSha,
+          repository: { directory: 'plugins/independent' }
+        })
+      )
+    )
+    assets.set(readme, Buffer.from('# 示例插件\r\n\r\n浏览评审。\r\n\r\n## 如何使用'))
+    assets.set(
+      changelog,
+      Buffer.from(
+        '# 示例版本历史\r\n\r\n[English](CHANGELOG.md) | 中文\r\n\r\n## 1.1.0\r\n\r\n- 新增本地预览。\r\n\r\n## 1.0.0\r\n\r\n- 首次发布。\r\n'
+      )
+    )
+    const sourceManifest = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'plugin.json'
+    const metadata = {
+      name: id,
+      version: release.version,
+      displayName: 'Demo',
+      author: { name: 'CherryHQ' },
+      extensions: { 'com.cherryai.studio': { hostAccess: ['ui.worker', 'agent.list'] } }
+    }
+    assets.set(sourceManifest, Buffer.from(JSON.stringify(metadata)))
+    const listing = {
+      manifest: {
+        name: id,
+        version: release.version,
+        display: { displayName: 'Demo', developerName: 'CherryHQ' },
+        hostAccess: ['agent.list']
+      },
+      pluginId: id,
+      version: release.version,
+      tarballLength: release.tarballLength,
+      logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64'),
+      changelog: [
+        { version: '1.1.0', notes: '- 新增本地预览。' },
+        { version: '1.0.0', notes: '- 首次发布。' }
+      ],
+      introduction: {
+        title: '示例插件',
+        summary: '浏览评审。',
+        readme: blob + 'README.zh.md'
+      }
+    }
+    expect(await browse()).toEqual([listing])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      registry,
+      readme,
+      changelog,
+      icon,
+      sourceManifest
+    ])
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const preview = await manager.previewOfficialInstall(id, release.version, 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    fetch.mockClear()
+    expect(await browse()).toEqual([{ ...listing, managed: true }])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      registry,
+      readme,
+      changelog,
+      icon,
+      sourceManifest
+    ])
+    expect(await manager.listOfficialPlugins()).toEqual([])
+  })
+
+  it('keeps the signed offer when metadata disagrees or a README is unavailable and never follows registry URLs', async () => {
+    const { client, id, releases, assets, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + release.version
+    const metadata = {
+      name: '@cherrystudio/official-github',
+      version: release.version,
+      dist: { integrity: release.integrity },
+      cherrySource: release.sourceSha,
+      repository: { directory: 'plugins/sample', url: 'https://example.org' }
+    }
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'en' }, { senderId: 'first' })
+    const offer = { pluginId: id, version: release.version, tarballLength: release.tarballLength }
+    for (const mismatch of [
+      { name: '@other/plugin' },
+      { version: '9.0.0' },
+      { dist: { integrity: releases[0].integrity } },
+      { cherrySource: 'a'.repeat(40) },
+      { repository: { directory: 'plugins/../root' } }
+    ]) {
+      assets.set(registry, Buffer.from(JSON.stringify({ ...metadata, ...mismatch })))
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry])
+    }
+    assets.set(registry, Buffer.from(JSON.stringify(metadata)))
+    const readme =
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + release.sourceSha + '/plugins/sample/README.md'
+    const changelog = readme.replace('README.md', 'CHANGELOG.md')
+    const icon = readme.replace('README.md', 'src/assets/icon.svg')
+    const sourceManifest = readme.replace('README.md', 'plugin.json')
+    for (const identity of [
+      { name: 'someone.else', version: release.version },
+      { name: id, version: '0.1.0' }
+    ]) {
+      assets.set(sourceManifest, Buffer.from(JSON.stringify(identity)))
+      expect(await browse()).toEqual([offer])
+    }
+    assets.set(sourceManifest, Buffer.from('{'))
+    for (const raw of [undefined, Buffer.from('# Title only'), Buffer.alloc(32769, 65)]) {
+      if (raw) assets.set(readme, raw)
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        catalogUrl,
+        registry,
+        readme,
+        changelog,
+        icon,
+        sourceManifest
+      ])
+    }
+    for (const raw of [
+      Buffer.from('## 0.9.0\n\n- Wrong version.\n'),
+      Buffer.from('## 1.2.0\n\n## 1.1.0\n\n- Empty entry above.\n'),
+      Buffer.alloc(64 * 1024 + 1, 65)
+    ]) {
+      assets.set(changelog, raw)
+      expect(await browse()).toEqual([offer])
+    }
+    assets.delete(changelog)
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" />')
+    assets.set(icon, svg)
+    expect(await browse()).toEqual([{ ...offer, logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64') }])
+    assets.set(readme, Buffer.from('# Sample\n\nA short introduction.'))
+    assets.set(icon, Buffer.alloc(32 * 1024 + 1))
+    const [entry] = await browse()
+    expect(entry.introduction?.title).toBe('Sample')
+    expect(entry.logoDataUrl).toBeUndefined()
+  })
+
+  it('keeps incompatible releases visible in marketplace browse offers while still blocking downloads', async () => {
+    const { id, client, publish, releases, assets } = await officialFixture()
+    const incompatibleEngines = { cherry: '>=3.0.0 <4', sdk: '^2.0.0' }
+    await publish(2, {
+      releases: releases.map((release) => ({ ...release, engines: incompatibleEngines }))
+    })
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+
+    const latest = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + latest.version
+    const path = latest.sourceSha + '/plugins/github/'
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: latest.version,
+          dist: { integrity: latest.integrity },
+          cherrySource: latest.sourceSha,
+          repository: { directory: 'plugins/github' }
+        })
+      )
+    )
+    assets.set(
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md',
+      Buffer.from('# 版本历史\n\n## 1.2.0\n\n- 需要新版客户端。\n')
+    )
+
+    expect(await manager.listOfficialPlugins()).toEqual([])
+    expect(await browse()).toEqual([
+      {
+        pluginId: id,
+        version: latest.version,
+        tarballLength: latest.tarballLength,
+        incompatible: incompatibleEngines,
+        changelog: [{ version: '1.2.0', notes: '- 需要新版客户端。' }]
+      }
+    ])
+    await expect(manager.previewOfficialInstall(id, latest.version, 'first')).rejects.toThrow('Incompatible release')
+  })
+
+  it('prefers compatible updates first and surfaces a newer incompatible release once on the latest compatible version', async () => {
+    const { id, client, publish, releases, assets } = await officialFixture()
+    const incompatibleEngines = { cherry: '>=3.0.0 <4', sdk: '^2.0.0' }
+    await publish(2, {
+      releases: [releases[0], releases[1], { ...releases[2], engines: incompatibleEngines }]
+    })
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    manager.configureOfficialPlugins(client(), prepare)
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+
+    const latest = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + latest.version
+    const path = latest.sourceSha + '/plugins/github/'
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: latest.version,
+          dist: { integrity: latest.integrity },
+          cherrySource: latest.sourceSha,
+          repository: { directory: 'plugins/github' }
+        })
+      )
+    )
+    assets.set(
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md',
+      Buffer.from('# 版本历史\n\n## 1.2.0\n\n- 需要新版客户端。\n')
+    )
+
+    await manager.refreshOfficialCatalog()
+    const installed = await manager.previewOfficialInstall(id, releases[0].version, 'first')
+    await manager.confirmOfficialInstall(installed.previewId, 'first', installed.capabilityDigest)
+    const [compatibleOffer] = await browse()
+    expect(compatibleOffer).toMatchObject({
+      pluginId: id,
+      version: releases[1].version,
+      base: { version: releases[0].version, digest: installed.digest }
+    })
+    expect(compatibleOffer.incompatible).toBeUndefined()
+
+    const upgrade = await manager.previewOfficialInstall(id, releases[1].version, 'first', {
+      base: { version: releases[0].version, digest: installed.digest }
+    })
+    await manager.confirmOfficialInstall(upgrade.previewId, 'first', upgrade.capabilityDigest, true)
+    await manager.setEnabled(id, true)
+    const [incompatibleUpdate] = await browse()
+    expect(incompatibleUpdate).toMatchObject({
+      pluginId: id,
+      version: latest.version,
+      base: { version: releases[1].version, digest: upgrade.digest },
+      managed: true,
+      incompatible: incompatibleEngines,
+      changelog: [{ version: '1.2.0', notes: '- 需要新版客户端。' }]
+    })
+    expect(await manager.listOfficialPlugins()).toEqual([])
+  })
+
   it('offers only eligible metadata and requires separate window-bound download, install and enable actions', async () => {
     const { id, client, fetch, releases, publish } = await officialFixture({ server: 'throw new Error("not enabled")' })
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
@@ -318,11 +571,11 @@ describe('PluginManagerService (SQLite integration)', () => {
     await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
     const target = { pluginId: id, version: '1.1.0' }
     expect(await list()).toEqual([{ ...target, tarballLength: releases[1].tarballLength }])
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
     const download = () => pluginHandlers['plugin.official.preview'](target, sender)
     const preview = await download()
-    expect(preview).toMatchObject({ ...target, hostAccess: ['agent.context.provide'] })
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(preview).toMatchObject({ ...target, displayName: 'GitHub', hostAccess: ['agent.context.provide'] })
+    expect(fetch).toHaveBeenCalledTimes(2)
     expect(pluginInstallationService.getById(id)).toBeNull()
     const { previewId, capabilityDigest } = preview
     const consent = { previewId, capabilityDigest }
@@ -347,6 +600,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   it('offers only the newest compatible update and binds the consent to a still-installed base and unchanged grants', async () => {
     const { id, client, fetch, publish, releases } = await officialFixture({
       server: 'throw new Error("preview cannot execute code")',
+      worker: (version) => (version === '1.0.0' ? 'void 0' : undefined),
       access: (version) => (version === '1.0.0' ? ['agent.context.provide'] : ['agent.sessions.create'])
     })
     releases[2] = { ...releases[2], engines: { ...releases[2].engines, sdk: '^2.0.0' } }
@@ -370,7 +624,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         sender
       )
     ).rejects.toThrow()
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
     const preview = (window = sender as { senderId: string }) =>
       pluginHandlers['plugin.official.preview_update']({ ...target, base }, window)
     const confirm = (
@@ -429,20 +683,17 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(await manager.pendingOfficialVersion(id)).toBeNull()
   })
 
-  it('refreshes an expired catalog on delayed enable without downloading the package again', async () => {
+  it('enforces revocations on delayed enable after catalog refresh without downloading the package again', async () => {
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
     const { id, confirm, fetch, releases, publish } = await officialInstall(prepare)
     await confirm()
-    const later = Date.now() + 2 * 3600_000
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
     fetch.mockClear()
-    await publish(2)
     await expect(manager.setEnabled(id, true)).resolves.toMatchObject({ runtimeState: 'active' })
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch).not.toHaveBeenCalled()
     await manager.setEnabled(id, false)
 
-    clock.mockReturnValue(later + 2 * 3600_000)
-    await publish(3, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await manager.refreshOfficialCatalog()
     await expect(manager.setEnabled(id, true)).rejects.toThrow('unavailable')
     expect(prepare).toHaveBeenCalledOnce()
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
@@ -586,9 +837,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   )
 
-  it('requires both install consent and host approval of these exact Worker bytes on each activation', async () => {
+  it('publishes signed Workers with their enabled package, independently of legacy settings', async () => {
     const worker = 'throw new Error("Main must never run the Worker")'
-    const { client, id, approve, releases } = await officialFixture({
+    const { client, id, releases, publish } = await officialFixture({
       worker,
       server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
@@ -605,7 +856,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     manager.configureOfficialPlugins(client(), prepareOfficialServer)
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
-    expect(preview.hostAccess).toContain('ui.worker')
+    expect(preview.hostAccess).toEqual(['agent.context.provide'])
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     expect(await manager.readUiManifest(id)).toBeNull()
     const catalog = await manager.getCatalogItem(id)
@@ -617,80 +868,66 @@ describe('PluginManagerService (SQLite integration)', () => {
         logoDataUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/)
       }
     })
-    const grant = {
-      pluginId: id,
-      version: preview.version,
-      integrity: releases[0].integrity,
-      worker: true,
-      live: false
+    deniedAccess[id] = ['ui.worker', 'agent.context.provide']
+    expect((await manager.getCatalogItem(id))?.official).toMatchObject({
+      hostAccess: ['agent.context.provide'],
+      denied: ['agent.context.provide']
+    })
+    const { generation } = await manager.setEnabled(id, true)
+    const active = {
+      kind: 'surfaces',
+      generation,
+      artwork: { 'icon.svg': catalog?.display?.logoDataUrl },
+      declaration: { summary: { id: 'list' } },
+      workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
     }
-    for (const approval of [
-      undefined,
-      { ...grant, integrity: releases[1].integrity },
-      { ...grant, pluginId: 'cherry.other' },
-      grant
-    ]) {
-      await approve(1, approval ? [approval] : [])
-      await manager.refreshOfficialCatalog()
-      const { generation } = await manager.setEnabled(id, true)
-      const manifest = await manager.readUiManifest(id)
-      expect(manifest).toMatchObject({
-        kind: 'surfaces',
-        generation,
-        artwork: { 'icon.svg': catalog?.display?.logoDataUrl },
-        declaration: { summary: { id: 'list' } }
-      })
-      const publication = registry.getSurfaces(id, generation)!
-      const reading = await publication.read(
+    expect(await manager.readUiManifest(id)).toMatchObject(active)
+    const reading = await registry
+      .getSurfaces(id, generation)!
+      .read(
         { windowId: 'first', instance: 'view' },
-        {
-          sessionId: 's',
-          workspaceId: null,
-          workspacePath: null,
-          environmentId: null,
-          locale: 'en-us'
-        },
+        { sessionId: 's', workspaceId: null, workspacePath: null, environmentId: null, locale: 'en-us' },
         new AbortController().signal
       )
-      expect(reading.summary?.elements[0].props).toMatchObject({ text: 'Fallback' })
-      if (approval === grant) {
-        expect(manifest).toMatchObject({
-          workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
-        })
-        expect(reading.viewProps?.summary).toEqual({ items: [42] })
-        const setAccess = (allowed: boolean, key = 'ui.worker') =>
-          pluginHandlers['plugin.official.set_access'](
-            { pluginId: id, version: preview.version, digest: preview.digest, key, allowed },
-            { senderId: 'first' }
-          )
-        await expect(setAccess(true, 'workspace.register')).rejects.toThrow('declared')
-        await setAccess(false)
-        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
-        expect(broadcastSpy).toHaveBeenCalledWith('plugin.surface.reset', {
-          pluginId: id,
-          generation,
-          documentsOnly: true
-        })
-        await setAccess(true)
-        expect(await manager.readUiManifest(id)).toHaveProperty('workers.summary')
-        await approve(1, [])
-        await manager.refreshOfficialCatalog()
-        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
-      } else {
-        expect(manifest).not.toHaveProperty('workers.summary')
-        expect(reading.viewProps).toBeUndefined()
-        if (!approval) {
-          await approve(1, [grant])
-          await manager.refreshOfficialCatalog()
-          expect(await manager.readUiManifest(id)).toMatchObject({
-            generation,
-            workers: { summary: { id: 'list', source: worker } }
-          })
-        }
-      }
-      await manager.setEnabled(id, false)
-      expect(await manager.readUiManifest(id)).toBeNull()
-    }
+    expect(reading.summary?.elements[0].props).toMatchObject({ text: 'Fallback' })
+    expect(reading.viewProps?.summary).toEqual({ items: [42] })
+    const setAccess = (key: string, allowed: boolean) =>
+      pluginHandlers['plugin.official.set_access'](
+        { pluginId: id, version: preview.version, digest: preview.digest, key, allowed },
+        { senderId: 'first' }
+      )
+    await expect(setAccess('workspace.register', true)).rejects.toThrow('declared')
+    await expect(setAccess('ui.worker', false)).rejects.toThrow('declared')
+    await expect(setAccess('ui.worker', true)).rejects.toThrow('declared')
+    await setAccess('agent.context.provide', true)
+    expect((await manager.getCatalogItem(id))?.official?.denied).toEqual([])
+    await manager.refreshOfficialCatalog()
+    expect(await manager.readUiManifest(id)).toMatchObject(active)
+    await manager.setEnabled(id, false)
+    expect(await manager.readUiManifest(id)).toBeNull()
+    expect(registry.getSurfaces(id, generation)).toBeUndefined()
+    await manager.setEnabled(id, true)
+    expect(await manager.readUiManifest(id)).toMatchObject({ workers: active.workers })
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await manager.refreshOfficialCatalog()
+    expect(await manager.readUiManifest(id)).toBeNull()
+  })
+
+  it('adds a Worker without requesting additional host access on update', async () => {
+    const { client, id } = await officialFixture({
+      server: 'throw new Error("disabled update must not execute")',
+      worker: (version) => (version === '1.0.0' ? undefined : 'void 0')
+    })
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    const base = { version: first.version, digest: first.digest }
+    const update = await manager.previewOfficialInstall(id, '1.2.0', 'first', { base })
+    expect(update.update).toEqual({ base, added: [], removed: [], timing: 'disabled' })
+    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest, false)
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.2.0')
+    expect(await manager.readUiManifest(id)).toBeNull()
   })
 
   it('loads the signed server only after enable and publishes the same generation on every retry', async () => {
@@ -1111,6 +1348,242 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('auto-downloads, verifies and enables official Git and GitHub for v2.2.12 enabled built-ins without re-installing after uninstall', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await fixture.publish(2, {
+      revocations: [{ pluginId: 'cherry.github', integrity: fixture.releases[2].integrity }]
+    })
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    pluginStorageService.setKv('builtin.vcs', 'legacy', 'kept')
+    pluginStorageService.setKv('builtin.github', 'legacy', 'kept')
+
+    const prepared: string[] = []
+    const prepare: PrepareOfficialPlugin = vi.fn(async (pkg) => {
+      prepared.push(`${pkg.release.pluginId}@${pkg.release.version}`)
+      return { mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }
+    })
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(prepared).toEqual(['cherry.git@1.0.0', 'cherry.github@1.1.0'])
+      expect(pluginInstallationService.getById('cherry.git')).toMatchObject({
+        source: 'official',
+        version: '1.0.0',
+        installState: 'installed-enabled'
+      })
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.1.0',
+        installState: 'installed-enabled'
+      })
+      expect(manager.listPlugins()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'cherry.git', installState: 'installed-enabled', runtimeState: 'active' }),
+          expect.objectContaining({ id: 'cherry.github', installState: 'installed-enabled', runtimeState: 'active' })
+        ])
+      )
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ id: 'cherry.git', installState: 'installed-enabled', runtimeState: 'active' })
+      )
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ id: 'cherry.github', installState: 'installed-enabled', runtimeState: 'active' })
+      )
+      const legacyRows = dbh.db
+        .select()
+        .from(pluginTable)
+        .all()
+        .filter((row) => row.id === 'builtin.vcs' || row.id === 'builtin.github')
+      expect(legacyRows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: false }),
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false })
+        ])
+      )
+      expect(pluginStorageService.getKv('builtin.vcs', 'legacy')?.value).toBe('kept')
+      expect(pluginStorageService.getKv('builtin.github', 'legacy')?.value).toBe('kept')
+
+      await manager.uninstall('cherry.git')
+      await manager.uninstall('cherry.github')
+      await manager._doStop()
+      await manager._doDestroy()
+
+      fixture.fetch.mockClear()
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+    } finally {
+      if (manager.isReady) await manager._doStop()
+      if (!manager.isDestroyed) await manager._doDestroy()
+    }
+  })
+
+  it('skips automatic official download when retired built-ins are disabled or owned by a non-builtin source', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: false },
+      { id: 'builtin.github', source: 'local', enabled: true }
+    ])
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('retries retired built-in migration after offline startup and settles manual installs across uninstall', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    let offline = true
+    const originalFetch = fixture.fetch.getMockImplementation()!
+    fixture.fetch.mockImplementation(async (...args) => {
+      if (offline) throw new Error('Network offline')
+      return originalFetch(...args)
+    })
+
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+
+      offline = false
+      await manager.refreshOfficialCatalog()
+      const gitPreview = await manager.previewOfficialInstall('cherry.git', '1.0.0', 'first')
+      await manager.confirmOfficialInstall(gitPreview.previewId, 'first', gitPreview.capabilityDigest)
+      await manager.uninstall('cherry.git')
+      await manager._doStop()
+      await manager._doDestroy()
+
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.2.0',
+        installState: 'installed-enabled'
+      })
+      expect(prepare).toHaveBeenCalledOnce()
+    } finally {
+      if (manager.isReady) await manager._doStop()
+      if (!manager.isDestroyed) await manager._doDestroy()
+    }
+  })
+
+  it('respects existing disabled official installations and non-official conflicts without overwriting or fetching', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall('cherry.github', '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.github', source: 'builtin', enabled: true },
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'cherry.git', source: 'local', enabled: false }
+    ])
+    fixture.fetch.mockClear()
+
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        version: '1.0.0',
+        installState: 'installed-disabled'
+      })
+      expect(dbh.db.select().from(pluginTable).all()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false }),
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: true }),
+          expect.objectContaining({ id: 'cherry.git', source: 'local', enabled: false })
+        ])
+      )
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('isolates per-plugin migration download failure so the other retired built-in still migrates', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    const gitRelease = fixture.releases.find((release) => release.pluginId === 'cherry.git')!
+    const originalFetch = fixture.fetch.getMockImplementation()!
+    fixture.fetch.mockImplementation(async (url, init) => {
+      if (String(url) === gitRelease.assetUrl) return new Response(null, { status: 404 })
+      return originalFetch(url, init)
+    })
+
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.2.0',
+        installState: 'installed-enabled'
+      })
+      expect(dbh.db.select().from(pluginTable).all()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: true }),
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false })
+        ])
+      )
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
   async function approvedUpdate(enabled = true) {
     const fixture = await officialInstall()
     const { id } = fixture
@@ -1131,25 +1604,18 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, root, file, update, restart }
   }
 
-  async function liveUpdate(prepare: PrepareOfficialPlugin = prepareOfficialServer, setup = '') {
+  async function liveUpdate(prepare: PrepareOfficialPlugin = prepareOfficialServer, setup = '', imports = '') {
     const fixture = await officialFixture({
       server: (version) => `
         import { defineServerPlugin, os } from '@cherrystudio/plugin-sdk/server'
+        ${imports}
         export default defineServerPlugin({ id:'cherry.github', version:'${version}', setup(ctx) {
           ctx.registerRpcRouter({ release: os.handler(async () => '${version}') })
           ${setup}
         } })
       `
     })
-    const { client, id, approve, releases } = fixture
-    const entries = releases.map(({ pluginId, version, integrity }) => ({
-      pluginId,
-      version,
-      integrity,
-      worker: false,
-      live: true
-    }))
-    await approve(1, entries)
+    const { client, id } = fixture
     manager.configureOfficialPlugins(client(), prepare)
     await manager.refreshOfficialCatalog()
     const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
@@ -1162,25 +1628,31 @@ describe('PluginManagerService (SQLite integration)', () => {
       manager.confirmOfficialInstall(item.previewId, 'first', item.capabilityDigest, false)
     const retry = () =>
       pluginHandlers['plugin.official.retry_update']({ pluginId: id, version: '1.1.0', base }, { senderId: 'second' })
-    return { ...fixture, entries, preview, confirm, retry }
+    return { ...fixture, preview, confirm, retry }
   }
 
-  async function hostedBridge() {
+  const serverImports = `import { Server, McpServer, inputRequired } from '@modelcontextprotocol/server'`
+
+  async function hostedBridge(
+    setup = `
+      ctx.registerMcpServer('review',async () => {
+        const server = new Server({name:'review',version:ctx.version}, {capabilities:{tools:{}}})
+        server.setRequestHandler('tools/list', async () => ({
+          tools:[{name:'get_pull_request', inputSchema:{type:'object'}, annotations:{readOnlyHint:true}}]
+        }))
+        server.setRequestHandler('tools/call', async ({params}, {mcpReq}) => {
+          if (!mcpReq.inputResponses) return inputRequired({inputRequests:{workspace:inputRequired.listRoots()}})
+          const uri = mcpReq.inputResponses.workspace.roots[0].uri
+          return {content:[], structuredContent:{pluginId:ctx.pluginId, uri, number:params.arguments.number}}
+        })
+        return server
+      })`,
+    imports = ''
+  ) {
     listToolsSpy.mockRestore()
     restoreClose()
     const catalog = (catalogServiceOverride = new McpCatalogService())
-    const update = await liveUpdate(
-      prepareOfficialServer,
-      `
-      ctx.registerMcpServer('review',()=>({
-        listTools:()=>[{name:'get_pull_request',inputSchema:{type:'object'}}],
-        async callTool(name, input, scope){
-          await Promise.resolve()
-          return {content:[{type:'text',text:[name,scope.pluginId,scope.agentId,scope.sessionId,scope.workspacePath,input.number].join('|')}]}
-        }
-      }))
-    `
-    )
+    const update = await liveUpdate(prepareOfficialServer, setup, serverImports + '\n' + imports)
     const { id } = update
     const [server] = mcpServerService.listBySourcePluginId(id)
     const a = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -1205,13 +1677,14 @@ describe('PluginManagerService (SQLite integration)', () => {
       sid: string,
       agentId: string,
       copied = false,
-      authorize?: Parameters<typeof buildAgentMcpServers>[12]
+      authorize?: Parameters<typeof buildAgentMcpServers>[12],
+      target = server.id
     ) => {
       const agent = agentService.getAgent(agentId)!
       return buildAgentMcpServers(
         agentSessionService.getById(sid),
         copied ? { ...agent, mcps: [server.id] } : agent,
-        new Set(),
+        new Set([target]),
         undefined,
         null,
         undefined,
@@ -1222,10 +1695,569 @@ describe('PluginManagerService (SQLite integration)', () => {
         undefined,
         undefined,
         authorize
-      )[server.id]
+      )[target]
     }
     return { ...update, server, a, b, bridge, catalog }
   }
+
+  async function connectBridge(endpoint: ReturnType<typeof buildAgentMcpServers>[string], legacy = false) {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const client = new Client(
+      { name: 'mounted-agent', version: '1' },
+      {
+        versionNegotiation: legacy
+          ? { mode: 'legacy' }
+          : { mode: { pin: '2026-07-28' }, probe: { timeoutMs: 1000, maxRetries: 0 } }
+      }
+    )
+    await endpoint.connect(serverTransport)
+    try {
+      await client.connect(clientTransport)
+      return client
+    } catch (error) {
+      await client.close()
+      throw error
+    }
+  }
+
+  function deliveryHarness() {
+    const delivery = new AgentSessionDeliveryService()
+    vi.spyOn(delivery, 'kick').mockImplementation(() => {})
+    const accept = vi.spyOn(delivery, 'accept')
+    hostedServices.set('AgentSessionDeliveryService', delivery)
+    hostedServices.set('AiStreamManager', { isWriteQuiesced: false })
+    hostedServices.set('AgentSessionRuntimeService', {
+      ...application.get('AgentSessionRuntimeService'),
+      getExecutionHead: () => undefined,
+      getMcpInteractionHost: (sessionId: string) => ({ windowId: 'main', topicId: sessionId, model: 'test' })
+    })
+    return accept
+  }
+
+  it('resumes an approved hosted Events watch from its checkpoint and pauses a changed descriptor', async () => {
+    const { id, server, a, b, bridge, preview, confirm, catalog } = await hostedBridge(
+      `
+      ctx.registerMcpServer('review', () => {
+        const events=new EventsExtension({checkIntervalMs:40})
+        events.registerEvent('review.finished',{
+          inputSchema:fromJsonSchema({type:'object',properties:{number:{type:'integer'}},required:['number']}),
+          payloadSchema:fromJsonSchema({type:'object',properties:{result:{type:ctx.version==='1.2.0'?'boolean':'string'}}}),
+          check(_ctx,{number},cursor) {
+            if(cursor===null) return {events:[],cursor:'start'}
+            const event={eventId:'original',data:{result:'PR '+number}}
+            if(cursor==='start') return {events:[event,event],cursor:'42'}
+            if(cursor==='42' && ctx.version==='1.1.0') return {events:[event,{eventId:'next',data:{result:'Rechecked'}}],cursor:'43',truncated:true}
+            return {events:[],cursor}
+          }
+        })
+        return new McpServer({name:'checks',version:ctx.version},{extensions:[events]})
+      })
+    `,
+      `import { fromJsonSchema } from '@modelcontextprotocol/server'
+      import { EventsExtension } from '@modelcontextprotocol/server/ext/events'`
+    )
+    const delivery = deliveryHarness()
+    const service = new McpEventSubscriptionService()
+    hostedServices.set('McpEventSubscriptionService', service)
+    await service._doInit()
+    const select = (active: boolean) => agentService.updateAgent(a, { mcps: active ? [server.id] : [] })
+    select(true)
+    const extensions = (agentId: string, sid: string) => bridge(sid, agentId, false, undefined, 'extensions')
+    const one = await connectBridge(extensions(a, 'one'))
+    const other = await connectBridge(extensions(b, 'other'))
+    const events = async (client: Client) => {
+      const list = await client.callTool({ name: 'mcp_events_list', arguments: { server_id: server.id } })
+      if (list.content[0]?.type !== 'text') throw new Error('Missing events catalog')
+      return JSON.parse(list.content[0].text).events
+    }
+    const args = {
+      server_id: server.id,
+      event_name: 'review.finished',
+      instruction: 'Watch PR',
+      lifecycle: 'persistent',
+      arguments: { number: 42 },
+      debounce_ms: 200
+    }
+    const approve = vi.fn()
+    const request = async (mode: 'deny' | 'unmount' | 'allow') => {
+      const mcp = await createDurableMcp({ extensions: extensions(a, 'one') })
+      try {
+        const tool = mcp.extension.tools!.find((tool) => tool.name === 'mcp__extensions__mcp_events_watch')!
+        const thread = runtimeId<'thread'>('root')
+        const signal = new AbortController().signal
+        const gate = createPiInteractionPorts({
+          root: () => thread,
+          approval: {
+            sessionId: 'one',
+            workspacePath: path.join(tempRoot, 'one'),
+            agentDataPath: tempRoot,
+            additionalReadOnlyRoots: [],
+            getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+            getPermissionMode: () => 'default',
+            isDisabled: () => false,
+            mcp: mcp.metadata,
+            mountedServers: new Set(['extensions'])
+          },
+          toolCallIdentity: async () => ({ toolCallId: mode }),
+          emit(event) {
+            if (event.type !== 'tool-approval-request') return
+            approve(mode)
+            if (mode === 'unmount') {
+              select(false)
+              select(true)
+            }
+            toolApprovalRegistry.dispatch(event.request.approvalId, { approved: mode !== 'deny' })
+          }
+        })
+        const key = callKeyOf(mode)
+        const result = await gate.approvals.authorize(
+          { thread, key, tool: tool.name, args, nested: false, signal },
+          async () => false,
+          (ask) => ask()
+        )
+        if (result.kind !== 'granted') return false
+        await tool.execute(args, { conversationId: thread, taskId: key } as never, { abortSignal: signal } as never)
+        return true
+      } finally {
+        await mcp.close()
+      }
+    }
+    try {
+      await catalog.refreshTools(server.id)
+      expect(catalog.listTools(server.id, { includeDisabled: false, audience: 'model' })).toEqual([])
+      expect(await service.listCatalog(server.id)).toEqual([])
+      await expect(runtime.listEvents(server.id)).rejects.toThrow()
+      expect(await events(one)).toMatchObject([{ name: 'review.finished', serverId: server.id, supported: true }])
+      expect(await events(other)).toEqual([])
+      expect((await other.callTool({ name: 'mcp_events_watch', arguments: args })).isError).toBe(true)
+      expect(
+        (await one.callTool({ name: 'mcp_events_watch', arguments: { ...args, arguments: { number: 'wrong' } } }))
+          .isError
+      ).toBe(true)
+      expect(await request('deny')).toBe(false)
+      expect(await request('unmount')).toBe(false)
+      expect(service.listSubscriptions()).toEqual([])
+      expect(delivery).not.toHaveBeenCalled()
+      expect(await request('allow')).toBe(true)
+      expect(approve.mock.calls.flat()).toEqual(['deny', 'unmount', 'allow'])
+      expect(service.listSubscriptions()).toMatchObject([{ status: 'active', agentId: a, sessionId: 'one' }])
+      await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(1), { timeout: 3500 })
+      expect(delivery.mock.calls[0][0]).toMatchObject({
+        receiverSessionId: 'one',
+        wakeupKind: 'mcp-events',
+        readonlyEventTurn: true,
+        autoApproveHeadlessTools: false
+      })
+      expect(delivery.mock.calls[0][0].content?.match(/PR 42/g)).toHaveLength(1)
+      const upgrade = await preview()
+      expect(await confirm(upgrade)).toMatchObject({ version: '1.1.0' })
+      await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(2), { timeout: 3500 })
+      const next = delivery.mock.calls[1][0].content
+      expect(next).toContain('truncated=true')
+      expect(next).toContain('Rechecked')
+      expect(next).not.toContain('PR 42')
+      const incompatible = await preview('1.2.0', { version: upgrade.version, digest: upgrade.digest })
+      expect(await confirm(incompatible)).toMatchObject({ version: '1.2.0' })
+      await vi.waitFor(() =>
+        expect(service.listSubscriptions()).toMatchObject([{ status: 'paused', lastErrorCode: 'server_changed' }])
+      )
+      expect(await request('allow')).toBe(true)
+      select(false)
+      select(true)
+      service.recoverActiveSubscriptions()
+      expect(service.listSubscriptions().map((row) => row.status)).toEqual(['paused', 'paused'])
+      expect(delivery).toHaveBeenCalledTimes(2)
+    } finally {
+      await Promise.all([one.close(), other.close()])
+      await service._doStop()
+      await manager.setEnabled(id, false)
+    }
+  }, 15000)
+
+  it('coordinates hosted Tasks on the issuing connection and delivers input and results only to their owner', async () => {
+    const { id, server, a, b, bridge, catalog } = await hostedBridge(
+      `
+      ctx.registerMcpServer('review', () => {
+        const store=new InMemoryTaskStore()
+        const tasks=new TasksExtension(store)
+        const events=new EventsExtension()
+        events.registerEvent('review.finished',{emitOnly:true,payloadSchema:fromJsonSchema({type:'object'})})
+        const skills=new SkillsExtension({source:{async list(){return {skills:[]}},async get(){},async read(){}}})
+        const mcp=new McpServer({name:'reviews',version:ctx.version},{extensions:[events,skills,tasks]})
+        mcp.server.onclose=()=>store.close()
+        mcp.registerPrompt('review',{},async()=>({messages:[{role:'user',content:{type:'text',text:'Review this'}}]}))
+        mcp.registerTool('now',{},async()=>({content:[{type:'text',text:'inline'}]}))
+        mcp.registerTool('review', {inputSchema:fromJsonSchema({type:'object',properties:{ask:{type:'boolean'}}})},async ({ask},request)=>{
+          const task = await tasks.create(request,{pollIntervalMs:1000,ttlMs:60000})
+          const handle=store.handle(task.taskId)
+          await handle.status('Checking')
+          if(ask) void handle.requireInput({workspace:inputRequired.listRoots(),confirm:{method:'elicitation/create',params:{
+            mode:'form',message:'Which team?',requestedSchema:{type:'object',properties:{team:{type:'string'}},required:['team']}
+          }}}).then(({confirm,workspace})=>handle.complete({content:[{type:'text',text:confirm.content.team}],structuredContent:{root:workspace.roots[0]?.uri}})).catch(()=>{})
+          return task
+        })
+        return mcp
+      })
+    `,
+      `import { fromJsonSchema } from '@modelcontextprotocol/server'
+      import { TasksExtension, InMemoryTaskStore } from '@modelcontextprotocol/server/ext/tasks'
+      import { EventsExtension } from '@modelcontextprotocol/server/ext/events'
+      import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills'`
+    )
+    const delivery = deliveryHarness()
+    const tasks = new McpTaskService()
+    MockApplicationUtils.setService('McpTaskService', tasks)
+    onTestFinished(() => MockApplicationUtils.clearService('McpTaskService'))
+    await tasks._doInit()
+    tasks.setFastPathMsForTesting(0)
+    agentService.updateAgent(a, { mcps: [server.id] })
+    agentService.updateAgent(b, { mcps: [server.id] })
+    const [one, other] = await Promise.all([connectBridge(bridge('one', a)), connectBridge(bridge('other', b), true)])
+    const cancel = vi.spyOn(runtime, 'cancelTask')
+    const reply = Promise.withResolvers<Awaited<ReturnType<McpRuntimeService['requestInteraction']>>>()
+    const interaction = vi.spyOn(runtime, 'requestInteraction').mockReturnValue(reply.promise)
+    const start = async (client: Client, ask = false) => {
+      const result = await client.callTool({ name: 'review', arguments: { ask } })
+      const block = result.content[0]
+      if (block.type !== 'text') throw new Error('Expected task summary')
+      const { mcpTask } = JSON.parse(block.text)
+      expect(mcpTask).toMatchObject({ serverId: server.id, detached: true })
+      return mcpTask.taskId as string
+    }
+    try {
+      await catalog.refreshTools(server.id)
+      expect(runtime.getConnectedServerCapabilities(server.id)).toMatchObject({
+        tools: {},
+        resources: {},
+        prompts: {},
+        extensions: {
+          'io.modelcontextprotocol/events': {},
+          'io.modelcontextprotocol/skills': {},
+          'io.modelcontextprotocol/tasks': {}
+        }
+      })
+      expect((await one.callTool({ name: 'now', arguments: {} })).content).toEqual([{ type: 'text', text: 'inline' }])
+      expect(tasks.listTasks({ includeTerminal: true })).toEqual([])
+      const [first, second] = await Promise.all([start(one, true), start(other)])
+      const detail = (sessionId?: string) =>
+        mcpAutomationHandlers['/mcp-tasks/:id'].GET({
+          params: { id: first },
+          query: sessionId ? { sessionId } : undefined,
+          body: undefined
+        })
+      const sender = { senderId: 'desktop' }
+      expect(await detail()).toBeNull()
+      expect(await detail('other')).toBeNull()
+      expect(await detail('one')).toMatchObject({ id: first, sessionId: 'one', agentId: a })
+      expect(await tasks.getTask(first, { sessionId: 'two', refresh: true })).toBeNull()
+      expect(await tasks.getTask(first)).toBeNull()
+      expect(tasks.listTasks()).toEqual([])
+      expect(await mcpHandlers['mcp.task.cancel']({ taskId: first }, sender)).toBe(false)
+      expect(await tasks.cancelTask(first, { sessionId: 'other' })).toBe(false)
+      expect(await tasks.getTask(second, { sessionId: 'other', refresh: true })).toMatchObject({
+        status: 'working',
+        statusMessage: 'Checking',
+        agentId: b
+      })
+      const pending = await tasks.getTask(first, { sessionId: 'one', refresh: true })
+      expect(pending).toMatchObject({ status: 'input_required', sessionId: 'one', agentId: a })
+      expect(interaction).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: first, topicId: 'one', kind: 'elicitation' })
+      )
+      const foreignAnswer = {
+        taskId: first,
+        decision: 'accept' as const,
+        questionDigest: pending?.questionDigest ?? undefined,
+        value: { team: 'wrong' }
+      }
+      expect(await mcpHandlers['mcp.task.respond_input'](foreignAnswer, sender)).toBe(false)
+      expect(await mcpHandlers['mcp.task.respond_input']({ ...foreignAnswer, sessionId: 'other' }, sender)).toBe(false)
+      await expect(
+        tasks.respondToTaskInput({
+          taskId: first,
+          sessionId: 'one',
+          decision: 'accept',
+          value: { team: 'wrong' },
+          questionDigest: 'stale'
+        })
+      ).rejects.toThrow(/changed/)
+      reply.resolve({ requestId: 'team', decision: 'accept', value: { team: 'Reviewers' } })
+      await vi.waitFor(
+        async () =>
+          expect(await tasks.getTask(first, { sessionId: 'one', refresh: true })).toMatchObject({
+            status: 'completed',
+            result: {
+              content: [{ text: 'Reviewers' }],
+              structuredContent: { root: pathToFileURL(path.join(tempRoot, 'one')).href }
+            }
+          }),
+        { timeout: 3000 }
+      )
+      expect(delivery).toHaveBeenCalledWith(
+        expect.objectContaining({ receiverSessionId: 'one', wakeupKind: 'mcp-task' })
+      )
+      expect(interaction).toHaveBeenCalledTimes(1)
+      const count = delivery.mock.calls.length
+      const third = await start(one)
+      const active = await tasks.getTask(third, { sessionId: 'one' })
+      agentService.updateAgent(a, { mcps: [] })
+      agentService.updateAgent(a, { mcps: [server.id] })
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith(server.id, active?.remoteTaskId, expect.anything()))
+      expect(await tasks.getTask(third, { sessionId: 'one', refresh: true })).toMatchObject({
+        status: 'cancelled',
+        result: null
+      })
+      expect(tasks.listTasks({ sessionId: 'other' })).toMatchObject([{ id: second, status: 'working' }])
+      tasks.flushPendingWakeups()
+      expect(delivery.mock.calls).toHaveLength(count)
+      expect(await mcpHandlers['mcp.task.cancel']({ taskId: second, sessionId: 'other' }, sender)).toBe(true)
+      expect(await tasks.getTask(second, { sessionId: 'other' })).toMatchObject({ status: 'cancelled' })
+      const last = await start(other)
+      const before = delivery.mock.calls.length
+      await manager.setEnabled(id, false)
+      await manager.setEnabled(id, true)
+      await catalog.refreshTools(server.id)
+      expect(await tasks.getTask(last, { sessionId: 'other', refresh: true })).toMatchObject({
+        status: 'cancelled',
+        result: null
+      })
+      tasks.flushPendingWakeups()
+      expect(delivery.mock.calls).toHaveLength(before)
+    } finally {
+      reply.resolve({ requestId: 'team', decision: 'cancel' })
+      await Promise.all([one.close(), other.close()])
+      await tasks._doStop()
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('loads paginated hosted Skills through the Agent tools and never exposes their template to direct reads', async () => {
+    const { id, server, a, b, bridge } = await hostedBridge(
+      `
+      ctx.registerMcpServer('review', async () => {
+        const files = {
+          'SKILL.md':'---\\nname: review\\ndescription: Review a patch\\n---\\nRead references/info.md.',
+          'references/info.md':'Only the verified attachment.'
+        }
+        const baseUri = 'docs://workflows/'
+        const entry = await skillEntry('review',files,{baseUri})
+        const skills = new SkillsExtension({baseUri,source:{
+          async list({cursor}) {return cursor === 'page-2' ? {skills:[entry]} : {skills:[],nextCursor:'page-2'}},
+          async get(uri) {return uri === entry.uri ? entry : undefined},
+          async listResources() { return [{name:'review',uri:entry.uri}] },
+          async read(uri) {return {text:files[uri.slice((baseUri+'review/').length)] ?? 'not in the manifest'}}
+        }})
+        return new McpServer({name:'workflows',version:ctx.version},{extensions:[skills]})
+      })
+    `,
+      `import { SkillsExtension, skillEntry } from '@modelcontextprotocol/server/ext/skills'`
+    )
+    agentService.updateAgent(a, { mcps: [server.id] })
+    const agentSkills = (agentId: string, sessionId: string) =>
+      connectMcpTestClient(() => {
+        const tools = new SdkServer({ name: 'extensions', version: '1' })
+        registerRemoteMcpSkills(tools, agentId, sessionId)
+        return tools
+      })
+    const [one, other, direct] = await Promise.all([
+      agentSkills(a, 'one'),
+      agentSkills(b, 'other'),
+      connectBridge(bridge('one', a))
+    ])
+    const skillUri = 'docs://workflows/review/SKILL.md'
+    const fileUri = 'docs://workflows/review/references/info.md'
+    const identity = { server_id: server.id, skill_uri: skillUri }
+    const discover = (owner?: { agentId: string; sessionId: string }, includeDisabled = false) =>
+      mcpHandlers['mcp.server.list_skills'](
+        { serverId: server.id, requestId: crypto.randomUUID(), owner, includeDisabled },
+        { senderId: 'desktop' }
+      )
+    const owner = { agentId: a, sessionId: 'one' }
+    const read = (uri: string, client = one) =>
+      client.callTool({ name: 'read_mcp_skill_file', arguments: { ...identity, resource_uri: uri } })
+    const list = (client: Client) => client.callTool({ name: 'list_mcp_skills', arguments: {} })
+    const parse = (result: Awaited<ReturnType<typeof list>>) => {
+      expect(result.isError).not.toBe(true)
+      const block = result.content[0]
+      if (block.type !== 'text') throw new Error('Missing skill response')
+      return JSON.parse(block.text)
+    }
+    try {
+      expect((await direct.listTools()).tools).toEqual([])
+      expect((await direct.listResources()).resources).toEqual([])
+      expect((await direct.listResourceTemplates()).resourceTemplates).toEqual([])
+      expect(await discover()).toEqual([])
+      expect(await discover({ agentId: b, sessionId: 'other' })).toEqual([])
+      expect(await discover({ agentId: b, sessionId: 'one' })).toEqual([])
+      expect(await discover(owner)).toMatchObject([{ serverId: server.id, uri: skillUri }])
+      expect(parse(await list(one))).toMatchObject([{ serverId: server.id, skills: [{ ...identity, name: 'review' }] }])
+      expect(parse(await list(other))).toEqual([])
+      expect((await read(fileUri, other)).isError).toBe(true)
+      expect(parse(await one.callTool({ name: 'load_mcp_skill', arguments: identity }))).toMatchObject({
+        entry: { serverId: server.id, uri: skillUri },
+        content: { text: expect.stringContaining('Read references/info.md.') }
+      })
+      expect(parse(await read(fileUri))).toMatchObject({
+        origin: { serverId: server.id, skillUri },
+        content: { text: 'Only the verified attachment.' }
+      })
+      for (const uri of ['docs://workflows/review/unlisted.md', 'docs://workflows/review/%2e%2e/other.md']) {
+        expect((await read(uri)).isError).toBe(true)
+      }
+      for (const uri of [skillUri, fileUri]) await expect(direct.readResource({ uri })).rejects.toThrow()
+      await expect(runtime.getSkill(server.id, skillUri)).rejects.toThrow()
+      const get = runtime.getSkill.bind(runtime)
+      vi.spyOn(runtime, 'getSkill').mockImplementationOnce(async (...args) => {
+        const entry = await get(...args)
+        agentService.updateAgent(a, { mcps: [] })
+        agentService.updateAgent(a, { mcps: [server.id] })
+        return entry
+      })
+      expect((await read(fileUri)).isError).toBe(true)
+      expect(parse(await read(fileUri))).toMatchObject({ content: { text: 'Only the verified attachment.' } })
+      mcpServerService.update(server.id, { skillPermissions: { [skillUri]: 'disabled' } })
+      expect(await discover(owner, true)).toEqual([])
+      expect(parse(await list(one))).toEqual([{ serverId: server.id, skills: [] }])
+      expect((await read(fileUri)).isError).toBe(true)
+    } finally {
+      await Promise.all([one.close(), other.close(), direct.close()])
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('admits only published hosted resources and prompts and invalidates old mounts', async () => {
+    const { id, server, a, b, bridge } = await hostedBridge(`
+      ctx.registerMcpServer('review', () => {
+        const server = new Server({name:'docs',version:'1'}, {capabilities:{
+          resources:{subscribe:true, listChanged:true}, prompts:{listChanged:true}
+        }})
+        server.setRequestHandler('resources/list', async () => ({resources:[
+          {name:'notes',uri:'docs://notes'}, {name:'app',uri:'ui://private/app'}
+        ]}))
+        server.setRequestHandler('resources/templates/list', async () => ({
+          resourceTemplates:[{name:'item',uriTemplate:'docs://items/{id}'}]
+        }))
+        server.setRequestHandler('resources/read', async ({params:{uri}}) => {
+          if (uri === 'docs://items/change') {
+            await server.sendResourceUpdated({uri:'docs://notes'})
+            await server.sendResourceListChanged()
+            await server.sendPromptListChanged()
+          }
+          return {contents:[{uri:uri === 'docs://items/mismatch' ? 'docs://other' : uri, text:uri}]}
+        })
+        server.setRequestHandler('prompts/list', async () => ({
+          prompts:[{name:'review',arguments:[{name:'id',required:true}]}]
+        }))
+        server.setRequestHandler('prompts/get', async ({params}) => ({
+          messages:[{role:'user',content:{type:'text',text:'Review '+params.arguments.id}}]
+        }))
+        return server
+      })
+    `)
+    agentService.updateAgent(a, { mcps: [server.id] })
+    agentService.updateAgent(b, { mcps: [server.id] })
+    const one = await connectBridge(bridge('one', a), true)
+    const other = await connectBridge(bridge('other', b))
+    const read = (client: Client, uri: string) => client.readResource({ uri }, { cacheMode: 'refresh' })
+    const prompt = (client: Client, name: string) => client.getPrompt({ name, arguments: { id: '42' } })
+    try {
+      const window = { senderId: 'desktop' }
+      const source = { serverId: server.id, owner: { agentId: a, sessionId: 'one' } }
+      const foreign = { serverId: server.id, owner: { agentId: b, sessionId: 'one' } }
+      const preview = (input: typeof source, uri = 'docs://notes') =>
+        mcpHandlers['mcp.server.read_resource_preview']({ ...input, uri, maxChars: 4 }, window)
+      const render = (input: typeof source) =>
+        mcpHandlers['mcp.server.get_prompt']({ ...input, name: 'review', args: { id: '42' } }, window)
+      for (const input of [{ serverId: server.id }, foreign]) {
+        expect(await mcpHandlers['mcp.server.list_resources'](input, window)).toEqual([])
+        expect(await mcpHandlers['mcp.server.list_prompts'](input, window)).toEqual([])
+      }
+      expect(await mcpHandlers['mcp.server.list_resources'](source, window)).toMatchObject([
+        { serverId: server.id, uri: 'docs://notes' }
+      ])
+      expect(await mcpHandlers['mcp.server.list_prompts'](source, window)).toMatchObject([
+        { serverId: server.id, name: 'review' }
+      ])
+      expect(await preview(source)).toMatchObject({ text: 'docs', totalChars: 12 })
+      expect(await render(source)).toMatchObject({ messages: [{ content: { text: 'Review 42' } }] })
+      await expect(preview(source, 'ui://private/app')).rejects.toThrow()
+      await expect(preview(foreign)).rejects.toThrow()
+      await expect(render(foreign)).rejects.toThrow()
+      expect(one.getServerCapabilities()).toMatchObject({
+        resources: { subscribe: true },
+        prompts: { listChanged: true }
+      })
+      expect(one.getServerCapabilities()?.tools).toBeUndefined()
+      expect(other.getServerCapabilities()?.tools).toBeUndefined()
+      expect((await other.listTools()).tools).toEqual([])
+      expect((await one.listResources()).resources).toEqual([{ name: 'notes', uri: 'docs://notes' }])
+      expect((await other.listResourceTemplates()).resourceTemplates).toEqual([
+        { name: 'item', uriTemplate: 'docs://items/{id}' }
+      ])
+      expect(await read(one, 'docs://notes')).toMatchObject({ contents: [{ text: 'docs://notes' }] })
+      expect(await read(other, 'docs://items/42')).toMatchObject({ contents: [{ text: 'docs://items/42' }] })
+      expect((await other.listPrompts()).prompts).toMatchObject([
+        { name: 'review', arguments: [{ name: 'id', required: true }] }
+      ])
+      expect(await prompt(one, 'review')).toMatchObject({
+        messages: [{ role: 'user', content: { text: 'Review 42' } }]
+      })
+      for (const uri of ['docs://private', 'docs://items/mismatch', 'ui://private/app'])
+        await expect(read(one, uri)).rejects.toThrow()
+      await expect(prompt(other, 'private')).rejects.toThrow()
+      const modernUpdated = vi.fn()
+      const catalogChanged = vi.fn()
+      other.setNotificationHandler('notifications/resources/updated', ({ params }) => modernUpdated(params.uri))
+      other.setNotificationHandler('notifications/resources/list_changed', () => catalogChanged('resources'))
+      other.setNotificationHandler('notifications/prompts/list_changed', () => catalogChanged('prompts'))
+      const stream = await other.listen({
+        resourceSubscriptions: ['docs://notes', 'docs://private'],
+        resourcesListChanged: true,
+        promptsListChanged: true
+      })
+      expect(stream.honoredFilter.resourceSubscriptions).toEqual(['docs://notes'])
+      await read(other, 'docs://items/change')
+      await vi.waitFor(
+        () => {
+          expect(modernUpdated).toHaveBeenCalledWith('docs://notes')
+          expect(catalogChanged).toHaveBeenCalledWith('resources')
+          expect(catalogChanged).toHaveBeenCalledWith('prompts')
+        },
+        { timeout: 2500 }
+      )
+      await stream.close()
+      const updated = vi.fn()
+      one.setNotificationHandler('notifications/resources/updated', ({ params }) => updated(params.uri))
+      await expect(one.subscribeResource({ uri: 'docs://private' })).rejects.toThrow()
+      await one.subscribeResource({ uri: 'docs://notes' })
+      await read(other, 'docs://items/change')
+      await vi.waitFor(() => expect(updated).toHaveBeenCalledWith('docs://notes'))
+      await expect(
+        runtime.getResource({ serverId: server.id, uri: 'docs://notes', interactionContext: { sessionId: 'one' } })
+      ).rejects.toThrow()
+      await expect(runtime.getPrompt({ serverId: server.id, name: 'review', args: { id: '42' } })).rejects.toThrow()
+      expect(await runtime.listPrompts(server.id)).toEqual([])
+      expect(await runtime.listResources(server.id)).toEqual([])
+      agentService.updateAgent(a, { mcps: [] })
+      agentService.updateAgent(a, { mcps: [server.id] })
+      await expect(read(one, 'docs://notes')).rejects.toThrow()
+      await expect(prompt(one, 'review')).rejects.toThrow()
+      await read(other, 'docs://items/change')
+      expect(updated).toHaveBeenCalledTimes(1)
+      expect(modernUpdated).toHaveBeenCalledTimes(1)
+      expect(await prompt(other, 'review')).toMatchObject({ messages: [{ content: { text: 'Review 42' } }] })
+      const finalWatch = await other.listen({ resourceSubscriptions: ['docs://notes'] })
+      expect(finalWatch.honoredFilter.resourceSubscriptions).toEqual(['docs://notes'])
+      await manager.uninstall(id)
+      expect(mcpServerService.listBySourcePluginId(id)).toEqual([])
+      await expect(read(other, 'docs://notes')).rejects.toThrow()
+      await expect(prompt(other, 'review')).rejects.toThrow()
+      await finalWatch.close()
+    } finally {
+      await Promise.all([one.close(), other.close()])
+      if (registry.getHostedMcpServer(id, server.id)) await manager.setEnabled(id, false)
+    }
+  })
 
   it('binds each hosted bridge to the mounted Agent and session, independent of pages and other requests', async () => {
     const { id, server, a, b, bridge, catalog } = await hostedBridge()
@@ -1260,10 +2292,11 @@ describe('PluginManagerService (SQLite integration)', () => {
       const read = (client: Client) =>
         client.callTool({
           name: 'get_pull_request',
-          arguments: { number: 42, sessionId: 'other', workspacePath: 'forged' }
+          arguments: { number: 42, sessionId: 'other', workspacePath: 'forged' },
+          _meta: { agentId: b, sessionId: 'other', workspacePath: 'forged' }
         })
       const expected = (sid: string) => ({
-        content: [{ type: 'text', text: ['get_pull_request', id, a, sid, path.join(tempRoot, sid), 42].join('|') }]
+        structuredContent: { pluginId: id, uri: pathToFileURL(path.join(tempRoot, sid)).href, number: 42 }
       })
       expect(await Promise.all([read(one), read(two)])).toMatchObject([expected('one'), expected('two')])
       agentService.updateAgent(a, { mcps: [] })
@@ -1280,20 +2313,98 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('keeps the Agent available during a slow hosted handshake and negotiates all capabilities on reconnect', async () => {
+    const { id, server, a, bridge, catalog } = await hostedBridge(`
+      ctx.registerMcpServer('review', () => {
+        const mcp = new McpServer({name:'notes',version:ctx.version})
+        mcp.registerPrompt('review',{},async()=>({messages:[{role:'user',content:{type:'text',text:'Ready'}}]}))
+        return mcp
+      })
+    `)
+    agentService.updateAgent(a, { mcps: [server.id] })
+    const entry = registry.getHostedMcpServer(id, server.id)!
+    const open = entry.open.bind(entry)
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(entry, 'open').mockImplementationOnce(async (context) => {
+      await release.promise
+      return open(context)
+    })
+    try {
+      const pending = await connectBridge(bridge('one', a))
+      try {
+        expect((await pending.listTools()).tools).toEqual([])
+        expect(pending.getServerCapabilities()?.prompts).toBeUndefined()
+      } finally {
+        await pending.close()
+      }
+      release.resolve()
+      await catalog.warmToolsCache(server.id)
+      const client = await connectBridge(bridge('one', a))
+      try {
+        expect(client.getServerCapabilities()?.tools).toBeUndefined()
+        expect(client.getServerCapabilities()?.resources).toBeUndefined()
+        expect((await client.listPrompts()).prompts).toMatchObject([{ name: 'review' }])
+      } finally {
+        await client.close()
+      }
+    } finally {
+      release.resolve()
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('defers a live update while a hosted server factory is opening and closes the instance once', async () => {
+    const { id, server, catalog, preview, confirm, retry } = await hostedBridge()
+    const release = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const entry = registry.getHostedMcpServer(id, server.id)!
+    const open = entry.open.bind(entry)
+    const closed = vi.fn()
+    vi.spyOn(entry, 'open').mockImplementationOnce(async (context) => {
+      const instance = await open(context)
+      const protocol = 'server' in instance ? instance.server : instance
+      protocol.onclose = closed
+      started.resolve()
+      await release.promise
+      return instance
+    })
+    const upgrade = await preview()
+    const discovery = catalog.refreshTools(server.id)
+    try {
+      await started.promise
+      expect(await confirm(upgrade)).toMatchObject({ version: '1.0.0' })
+      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('busy')
+      expect(entry.signal.aborted).toBe(false)
+      release.resolve()
+      await discovery
+      expect(await retry()).toMatchObject({ version: '1.1.0' })
+      expect(closed).toHaveBeenCalledTimes(1)
+      expect(entry.signal.aborted).toBe(true)
+    } finally {
+      release.resolve()
+      await discovery.catch(() => undefined)
+      await manager.setEnabled(id, false)
+    }
+  })
+
   it('cancels only the unmounted Agent and defers a live update until the other hosted call finishes', async () => {
     const { id, server, a, b, bridge, catalog, preview, confirm, retry } = await hostedBridge()
     const release = Promise.withResolvers<void>()
     const calls = new Map<string, AbortSignal>()
-    const callTool = vi.fn(async (_name: string, _args: unknown, scope: PluginMcpCall) => {
-      calls.set(scope.agentId, scope.signal)
+    const instance = new Server({ name: 'review', version: '1' }, { capabilities: { tools: {} } })
+    instance.setRequestHandler('tools/list', async () => ({
+      tools: [{ name: 'get_pull_request', inputSchema: { type: 'object' } }]
+    }))
+    const callTool = vi.fn(async (label: string, signal: AbortSignal) => {
+      calls.set(label, signal)
       await release.promise
-      return { content: [{ type: 'text' as const, text: scope.agentId }] }
+      return { content: [{ type: 'text' as const, text: label }] }
     })
+    instance.setRequestHandler('tools/call', ({ params }, ctx) =>
+      callTool(String(params.arguments?.label), ctx.mcpReq.signal)
+    )
     const endpoint = registry.getHostedMcpServer(id, server.id)!
-    vi.spyOn(endpoint, 'open').mockReturnValue({
-      listTools: () => [{ name: 'get_pull_request', inputSchema: { type: 'object' } }],
-      callTool
-    })
+    vi.spyOn(endpoint, 'open').mockReturnValue(instance)
     const clients: Client[] = []
     const connect = async (sid: string, agentId: string) => {
       agentService.updateAgent(agentId, { mcps: [server.id] })
@@ -1308,8 +2419,9 @@ describe('PluginManagerService (SQLite integration)', () => {
       await catalog.refreshTools(server.id)
       const update = await preview()
       const [one, other] = await Promise.all([connect('one', a), connect('other', b)])
-      const read = (client: Client) => client.callTool({ name: 'get_pull_request', arguments: { number: 42 } })
-      const outcomes = Promise.allSettled([read(one), read(other)])
+      const read = (client: Client, label: string) =>
+        client.callTool({ name: 'get_pull_request', arguments: { label } })
+      const outcomes = Promise.allSettled([read(one, a), read(other, b)])
       await vi.waitFor(() => expect(calls.size).toBe(2))
       agentService.updateAgent(a, { mcps: [] })
       expect(calls.get(a)!.aborted).toBe(true)
@@ -1322,7 +2434,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         { status: 'fulfilled', value: { content: [{ text: b }] } }
       ])
       expect(await retry()).toMatchObject({ version: '1.1.0' })
-      await expect(read(other)).rejects.toThrow()
+      await expect(read(other, b)).rejects.toThrow()
       expect(callTool).toHaveBeenCalledTimes(2)
       expect(endpoint.signal.aborted).toBe(true)
     } finally {
@@ -1343,10 +2455,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     const name = 'get_pull_request'
     const args = { number: 42 }
     const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'PR 42' }] }))
-    vi.spyOn(registry.getHostedMcpServer(id, server.id)!, 'open').mockReturnValue({
-      listTools: () => [{ name, inputSchema: { type: 'object' } }],
-      callTool
-    })
+    const instance = new Server({ name: 'review', version: '1' }, { capabilities: { tools: {} } })
+    instance.setRequestHandler('tools/list', async () => ({
+      tools: [{ name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }]
+    }))
+    instance.setRequestHandler('tools/call', callTool)
+    vi.spyOn(registry.getHostedMcpServer(id, server.id)!, 'open').mockReturnValue(instance)
     const select = (enabled: boolean) => agentService.updateAgent(a, { mcps: enabled ? [server.id] : [] })
     const configure = (enabled: boolean) =>
       mcpServerService.update(server.id, { toolSettings: { [name]: { autoApprove: false, enabled } } })
@@ -1524,20 +2638,20 @@ describe('PluginManagerService (SQLite integration)', () => {
       `
       if(ctx.version!=='1.2.0') ctx.registerMcpServer('review', () => {
         let fail = ctx.version === '1.1.0'
-        return {
-          listTools() {
-            if(fail) { fail=false; throw new Error('discovery offline') }
-            return [ctx.version==='1.0.0'?'before':'after','unchanged'].map(name=>({
-              name, inputSchema:{type:'object'},annotations:{readOnlyHint:true}
-            }))
-          },
-          async callTool(){return {content:[{type:'text',text:'unexpected'}]}}
-        }
+        const server = new Server({name:'review',version:ctx.version}, {capabilities:{tools:{}}})
+        server.setRequestHandler('tools/list', async () => {
+          if(fail) { fail=false; throw new Error('discovery offline') }
+          return {tools:[ctx.version==='1.0.0'?'before':'after','unchanged'].map(name=>({
+            name, inputSchema:{type:'object'},annotations:{readOnlyHint:true}
+          }))}
+        })
+        return server
       })
-    `
+    `,
+      serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
-    const status = () => sharedCache.get(`mcp.status.${server.id}`)
+    const status = () => application.get('CacheService').getShared(`mcp.status.${server.id}`)
     expect(status()).toMatchObject({ state: 'ready' })
     const tools = () => catalog.listTools(server.id, { audience: 'model', includeDisabled: false }).map((t) => t.name)
     mcpServerService.update(server.id, { toolSettings: { unchanged: { enabled: false } } })
@@ -1555,7 +2669,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const update = await preview()
     await confirm(update)
     expect(old.signal.aborted).toBe(true)
-    expect(() => old.open()).toThrow()
+    expect(() => old.open({ era: 'modern' })).toThrow()
     expect(status()).toMatchObject({ state: 'ready' })
     expect(tools()).toEqual([])
     await expect(catalog.refreshTools(server.id)).rejects.toThrow()
@@ -1591,11 +2705,17 @@ describe('PluginManagerService (SQLite integration)', () => {
       prepareOfficialServer,
       `
       let retry=false
-      ctx.registerMcpServer('review',()=>({
-        listTools(){return []},
-        close(){ if(!retry){retry=true;throw new Error("close failed")} }
-      }))
-    `
+      ctx.registerMcpServer('review',() => {
+        const server = new McpServer({ name:'review', version:ctx.version })
+        const close = server.close.bind(server)
+        server.close = async () => {
+          if (!retry) { retry=true; throw new Error('close failed') }
+          await close()
+        }
+        return server
+      })
+    `,
+      serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
     await runtime.listTools(server.id)
@@ -1643,25 +2763,6 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.setEnabled(id, false)
   })
 
-  it.each([0, 1])(
-    'requires signed live approval of both archives even after disable and re-enable (missing %i)',
-    async (index) => {
-      const { id, approve, entries, preview, confirm } = await liveUpdate()
-      const update = await preview()
-      await approve(
-        1,
-        entries.filter((_, i) => i !== index)
-      )
-      await manager.refreshOfficialCatalog()
-      expect(await confirm(update)).toMatchObject({ version: '1.0.0' })
-      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('restart')
-      await manager.setEnabled(id, false)
-      expect(await manager.setEnabled(id, true)).toMatchObject({ version: '1.0.0' })
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await manager.setEnabled(id, false)
-    }
-  )
-
   it('admits an approved disabled update on its first explicit enable in the same process', async () => {
     const { id, update } = await approvedUpdate(false)
     expect(await manager.setEnabled(id, true)).toMatchObject({ version: update.version, runtimeState: 'active' })
@@ -1681,10 +2782,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(prepare).toHaveBeenCalledOnce()
   })
 
-  it('uses the updated server RPC only after a clean restart without approval for live replacement', async () => {
-    const { id, approve, preview, confirm, client } = await liveUpdate()
-    await approve(1, [])
-    await manager.refreshOfficialCatalog()
+  it('uses the updated server RPC only after a clean restart when the running plugin reports restart', async () => {
+    const prepareWithRestart: PrepareOfficialPlugin = async (pkg, signal, generation) => {
+      const prepared = await prepareOfficialServer(pkg, signal, generation)
+      return { ...prepared, switchState: () => 'restart' as const }
+    }
+    const { id, preview, confirm, client } = await liveUpdate(prepareWithRestart)
     const before = await preview()
     expect(before.update?.timing).toBe('restart')
     await confirm(before)
@@ -1827,9 +2930,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it('resumes only the enabled base on an expired checkpoint and postpones the approved trial', async () => {
-    const { id, restart, fetch, publish, preview, update } = await approvedUpdate()
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+  it('promotes an approved update on restart offline without a catalog expiry cliff', async () => {
+    const { id, restart, fetch, update } = await approvedUpdate()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 40 * 86400_000)
     fetch.mockRejectedValueOnce(new Error('offline'))
     const versions: string[] = []
     const prepare: PrepareOfficialPlugin = async (pkg) => {
@@ -1838,25 +2941,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
     await restart(prepare)
     try {
-      expect(versions).toEqual(['1.0.0'])
-      await expect(manager.refreshOfficialCatalog()).rejects.toThrow('Expired catalog')
+      expect(versions).toEqual(['1.1.0'])
       expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
-      expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await expect(
-        manager.previewOfficialInstall(id, '1.2.0', 'first', {
-          base: { version: preview.version, digest: preview.digest }
-        })
-      ).rejects.toThrow('already pending')
-      await publish(2)
-      await manager.refreshOfficialCatalog()
-      await manager.setEnabled(id, false)
-      await manager.setEnabled(id, true)
-      expect(versions).toEqual(['1.0.0', '1.0.0'])
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await restart(prepare)
-      expect(versions).toEqual(['1.0.0', '1.0.0', '1.1.0'])
       expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
     } finally {
       await manager._doStop()
     }
@@ -1904,29 +2992,30 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(early).toBeUndefined()
   })
 
-  it('requires fresh admission to enable a disabled installation on an expired checkpoint', async () => {
-    const { id, restart, fetch } = await approvedUpdate(false)
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+  it('allows enabling a disabled installation offline from a verified checkpoint without expiry', async () => {
+    const { id, restart, fetch, update } = await approvedUpdate(false)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 40 * 86400_000)
     fetch.mockRejectedValueOnce(new Error('offline'))
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
     await restart(prepare)
     try {
-      await expect(manager.setEnabled(id, true)).rejects.toThrow('offline')
-      await expect(manager.setEnabled(id, true)).rejects.toThrow('Expired catalog')
-      expect(prepare).not.toHaveBeenCalled()
-      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).resolves.toMatchObject({
+        version: update.version,
+        runtimeState: 'active'
+      })
+      expect(prepare).toHaveBeenCalledOnce()
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
     } finally {
       await manager._doStop()
     }
   })
 
   it.each(['revoked', 'below floor', 'tampered archive', 'tampered signature'])(
-    'blocks unsafe recovery on an expired checkpoint (%s)',
+    'blocks unsafe recovery offline (%s)',
     async (reason) => {
-      const { id, root, restart, fetch, publish, preview, releases } = await approvedUpdate()
+      const { id, root, restart, fetch, publish, update, releases } = await approvedUpdate()
       if (reason === 'tampered archive') {
-        fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'changed')
+        fs.appendFileSync(path.join(root, `${update.digest}.tgz`), 'changed')
       } else if (reason === 'tampered signature') {
         const file = application.getPath('feature.plugins.packages', '.official-catalog.json')
         const checkpoint = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -1937,19 +3026,17 @@ describe('PluginManagerService (SQLite integration)', () => {
         await publish(
           2,
           reason === 'revoked'
-            ? { revocations: [{ pluginId: id, integrity: releases[0].integrity }] }
-            : { minimumSafeVersions: { [id]: '1.1.0' } }
+            ? { revocations: [{ pluginId: id, integrity: releases[1].integrity }] }
+            : { minimumSafeVersions: { [id]: '1.2.0' } }
         )
         await manager.refreshOfficialCatalog()
       }
-      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
       fetch.mockRejectedValueOnce(new Error('offline'))
       const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
       await restart(prepare)
       try {
         expect(prepare).not.toHaveBeenCalled()
         expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
-        expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
       } finally {
         await manager._doStop()
       }
@@ -3711,7 +4798,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId1 = installed1.mcpServers[0]?.installedServerId
     expect(serverId1).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
     })
 
     const zipV2 = new JSZip()
@@ -3733,7 +4820,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId2 = installed2.mcpServers[0]?.installedServerId
     expect(serverId2).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
     })
   })
 
