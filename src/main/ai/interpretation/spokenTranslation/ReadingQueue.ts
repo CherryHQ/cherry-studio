@@ -45,7 +45,8 @@ export class ReadingQueue {
     this.waiting = []
   }
 
-  private oldestAge(now: number): number {
+  /** In milliseconds since its translation was finished. Zero if nothing waits. */
+  oldestAge(now: number): number {
     return Math.max(0, ...this.waiting.map(({ finishedAt }) => now - finishedAt))
   }
 }

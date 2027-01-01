@@ -52,6 +52,7 @@ describe('the own voice', () => {
   let windows: ReturnType<typeof installWindows>
   let dictation: boolean
   let speaking: boolean
+  let room: number
   let captureId: string
   let sessionId: string
   let startFrame: number
@@ -69,6 +70,7 @@ describe('the own voice', () => {
     windows = installWindows()
     dictation = speaking = false
     startFrame = 0
+    room = ROOM
     events = []
     installRuntime({
       InterpretationSessionService: () => sessions,
@@ -121,7 +123,7 @@ describe('the own voice', () => {
   }
 
   const deliver = () => {
-    const samples = new Float32Array(CAPTURE_CHUNK_FRAMES).fill(ROOM)
+    const samples = new Float32Array(CAPTURE_CHUNK_FRAMES).fill(room)
     microphone.write(CAPTION_WINDOW, { captureId, startFrame, samples })
     startFrame += CAPTURE_CHUNK_FRAMES
   }
@@ -268,6 +270,21 @@ describe('the own voice', () => {
     expect(playing()).toBeNull()
   })
 
+  it('does not raise the hum of a quiet room after a reading', async () => {
+    setPreference('feature.interpretation.microphone.auto_gain', true)
+    room = 0.001
+    await start()
+    await listen(3_000)
+    // Begins and ends in the middle of a chunk.
+    await vi.advanceTimersByTimeAsync(50)
+    await say('one')
+    await listen(2_000)
+    await finishReading()
+    await listen(3_000)
+    const [chunk] = engine.run.write.mock.lastCall!
+    expect(Math.max(...chunk.samples)).toBeLessThan(0.002)
+  })
+
   it('does not make the window say that the microphone is dead', async () => {
     await start()
     await listen(2_000)
@@ -299,6 +316,88 @@ describe('the own voice', () => {
       await start()
       expect(spoken.getState().problem).toBeUndefined()
       setPreference('feature.interpretation.spoken.enabled', true)
+      expect(spoken.getState().problem).toEqual({ reason: 'hears-own-sound' })
+    })
+  })
+
+  describe('with the microphone and system sound without the voice', () => {
+    let leftOut: boolean
+    beforeEach(() => {
+      leftOut = true
+      vi.spyOn(microphone, 'getSources').mockImplementation(() => [MICROPHONE, systemSound(leftOut)])
+    })
+
+    /** A call in which nobody pauses. Detection hears it in the mix, so it never reports silence. */
+    async function keepCalling(ms: number) {
+      for (let passed = 0; passed < ms; passed += 500) {
+        await listen(500, { speech: true })
+        const reading = spoken.getState().reading
+        const { elapsedMs } = sessions.getClock(sessionId)!
+        if (reading && reading.toMs === undefined && elapsedMs - reading.fromMs >= voices.durationMs) {
+          await finishReading()
+        }
+      }
+    }
+    const read = () => {
+      const segments = windows.states.flatMap(({ reading }) => (reading ? [reading.segmentId] : []))
+      return [...new Set(segments)]
+    }
+
+    it('reads every sentence of a call that never pauses, as long as the voice keeps up', async () => {
+      await start()
+      await keepCalling(2_000)
+      for (let sentence = 1; sentence <= 5; sentence++) {
+        await say(`${sentence}`, sentence * 4_000)
+        await keepCalling(4_000)
+      }
+      await keepCalling(4_000)
+      expect(read()).toEqual(['1', '2', '3', '4', '5'])
+    })
+
+    it('goes on with the newest sentence of such a call when the oldest waits for more than eight seconds', async () => {
+      voices.durationMs = 10_000
+      await start()
+      await keepCalling(2_000)
+      await say('long', 1_000)
+      await keepCalling(5_000)
+      expect(read()).toEqual(['long'])
+      voices.durationMs = 2_000
+      for (const [index, text] of ['old', 'older', 'newest'].entries()) {
+        await say(text, 2_000 + index)
+        await listen(3_500, { speech: true })
+      }
+      await finishReading()
+      await keepCalling(5_000)
+      expect(read()).toEqual(['long', 'newest'])
+    })
+
+    it('still waits for a pause at first, so that people in the room can finish', async () => {
+      await start()
+      await listen(1_000, { speech: true })
+      await say('one')
+      await listen(1_000, { speech: true })
+      expect(windows.sent).toHaveLength(0)
+      await listen(1_000)
+      expect(windows.sent).toHaveLength(1)
+    })
+
+    it('stops when system sound turns out to contain the voice, and the reason goes when it does not', async () => {
+      setPreference('feature.interpretation.spoken.headphones', ['speakers'])
+      leftOut = false
+      await start()
+      expect(spoken.getState().problem).toEqual({ reason: 'hears-own-sound' })
+      leftOut = true
+      await listen(1_000)
+      expect(spoken.getState().problem).toBeUndefined()
+      await say('one')
+      expect(playing()).toBeTruthy()
+      await finishReading()
+      await listen(2_000)
+      await say('two', 1_000)
+      expect(playing()).toBeTruthy()
+      leftOut = false
+      await listen(1_000)
+      expect(playing()).toBeNull()
       expect(spoken.getState().problem).toEqual({ reason: 'hears-own-sound' })
     })
   })
