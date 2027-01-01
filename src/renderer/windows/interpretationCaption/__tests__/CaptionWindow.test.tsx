@@ -62,7 +62,8 @@ describe('CaptionWindow', () => {
     captionIpc.answer('ai.interpretation.caption_window.set_layout', (layout) => ({
       stripSide: 'above',
       stripHeight: (layout as { stripHeight: number }).stripHeight,
-      maxCaptionHeight: 500
+      maxCaptionHeight: 500,
+      widthPercent: 64
     }))
     captionIpc.answer('ai.interpretation.engine.list', () => [
       {
@@ -393,6 +394,44 @@ describe('CaptionWindow', () => {
       point(button, 'pointerdown', 0)
       point(button, 'pointermove', 50)
       expect(steps()).toEqual([])
+    })
+  })
+
+  describe('changing the width', () => {
+    const captions = () => screen.getByRole('group', { name: 'Live captions' })
+    const handle = () => within(captions()).getByRole('slider', { name: 'Width' })
+    const pulls = () => captionIpc.requestsTo('ai.interpretation.caption_window.drag_side')
+    const point = (element: Element, type: string, screenX: number) =>
+      fireEvent(element, new MouseEvent(type, { bubbles: true, screenX }))
+
+    it.each(['left', 'right'] as const)('pulls the %s side without moving the captions', async (side) => {
+      await open(snapshot('running'))
+      const target = side === 'right' ? handle() : captions().querySelector('[data-pulls][aria-hidden]')!
+      point(target, 'pointerdown', 0)
+      point(target, 'pointermove', 20)
+      await waitFor(() => expect(pulls()).toHaveLength(2))
+      point(target, 'pointerup', 20)
+      expect(pulls()).toEqual(['start', 'move', 'end'].map((step) => ({ side, step })))
+      expect(captionIpc.requestsTo('ai.interpretation.caption_window.drag')).toEqual([])
+    })
+
+    it('has a slider for the keyboard, which says how wide the captions are', async () => {
+      await open(snapshot('running'))
+      expect(handle()).toHaveAttribute('aria-valuetext', '64%')
+      act(() => handle().focus())
+      await userEvent.keyboard('{ArrowRight}{Shift>}{ArrowLeft}{/Shift}{Shift>}{Home}{/Shift}{End}a')
+      expect(captionIpc.requestsTo('ai.interpretation.caption_window.widen_by')).toEqual([1, -5, -100, 100])
+      expect(captionIpc.requestsTo('ai.interpretation.caption_window.move_by')).toEqual([])
+    })
+
+    it('shows the handles with the toolbar only, and none on the closing card', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      await open(snapshot('running'))
+      expect(handle()).not.toBeEmptyDOMElement()
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(handle()).toBeEmptyDOMElement()
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(screen.queryByRole('slider', { name: 'Width' })).not.toBeInTheDocument()
     })
   })
 
@@ -777,6 +816,8 @@ describe('CaptionWindow', () => {
       expect(captions()).toHaveFocus()
       expect(toolbar()).toBeVisible()
       await user.tab()
+      expect(screen.getByRole('slider', { name: 'Width' })).toHaveFocus()
+      await user.tab()
       expect(button('Pause')).toHaveFocus()
       act(() => button('Pause').blur())
       expect(toolbar()).not.toBeInTheDocument()
@@ -793,8 +834,7 @@ describe('CaptionWindow', () => {
       const { user } = await openWithTimers(snapshot('paused', { state: { reason: 'user' } }))
       await introductionOver()
       expect(toolbar()).toHaveTextContent('Paused')
-      await user.tab()
-      await user.tab()
+      for (let i = 0; i < 3; i++) await user.tab()
       expect(button('Continue')).toHaveFocus()
       await user.keyboard('{Enter}')
       expect(captionIpc.requestsTo('ai.interpretation.session.resume')).toEqual([{ sessionId: SESSION }])
@@ -942,11 +982,14 @@ describe('CaptionWindow', () => {
       )
       const placeAll = () =>
         act(async () =>
-          answers
-            .splice(0)
-            .forEach((answer, index, all) =>
-              answer({ stripSide: 'above', stripHeight: strips().at(index - all.length), maxCaptionHeight: 500 })
-            )
+          answers.splice(0).forEach((answer, index, all) =>
+            answer({
+              stripSide: 'above',
+              stripHeight: strips().at(index - all.length),
+              maxCaptionHeight: 500,
+              widthPercent: 64
+            })
+          )
         )
       await userEvent.hover(button('Text to show'))
       await placeAll()
@@ -974,8 +1017,10 @@ describe('CaptionWindow', () => {
       expect(screen.getByRole('tooltip')).toHaveTextContent('Stop')
 
       await user.unhover(button('Stop'))
-      await user.keyboard('{Tab}')
-      expect(document.activeElement).toHaveAccessibleName()
+      for (let i = 0; i < 2; i++) {
+        await user.keyboard('{Tab}')
+        expect(document.activeElement).toHaveAccessibleName()
+      }
       await user.keyboard('{Tab}')
       expect(button('Pause')).toHaveFocus()
       await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Pause'))

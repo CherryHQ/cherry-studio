@@ -59,3 +59,44 @@ export function placeCaptionBox(
     height
   }
 }
+
+const centredX = (width: number, workArea: ScreenRect) => workArea.x + Math.round((workArea.width - width) / 2)
+
+/** Whether the captions have as much room on the left as on the right. Sizes in whole pixels can miss it by one. */
+function isCaptionBoxCentred({ x, width }: ScreenRect, workArea: ScreenRect): boolean {
+  return Math.abs(x - centredX(width, workArea)) <= 1
+}
+
+/** Changes the width and keeps one side, or the middle, where it is. */
+export function widenCaptionBox(
+  box: ScreenRect,
+  width: number,
+  workArea: ScreenRect,
+  held: 'left' | 'center' | 'right'
+): ScreenRect {
+  if (held === 'center' && isCaptionBoxCentred(box, workArea)) {
+    // Halves of odd widths would add up and push the captions out of the middle.
+    return { ...box, width, x: centredX(width, workArea) }
+  }
+  const grown = width - box.width
+  const x = box.x - { left: 0, center: Math.round(grown / 2), right: grown }[held]
+  return { ...box, width, x: clamp(x, workArea.x, workArea.x + workArea.width - width) }
+}
+
+export type CaptionBoxSide = 'left' | 'right'
+
+/** The captions, and their width in percent of the display, after `side` was pulled `byX` pixels to the right. */
+export function pullCaptionBoxSide(
+  box: ScreenRect,
+  side: CaptionBoxSide,
+  byX: number,
+  workArea: ScreenRect
+): { readonly box: ScreenRect; readonly width: number } {
+  // Centred captions stay centred, so both sides move.
+  const centred = isCaptionBoxCentred(box, workArea)
+  const wider = (side === 'left' ? -byX : byX) * (centred ? 2 : 1)
+  const percent = Math.round(((box.width + wider) / workArea.width) * 100)
+  const width = clamp(percent, minCaptionWidthPercent(workArea), 100)
+  const held = centred ? 'center' : side === 'left' ? 'right' : 'left'
+  return { box: widenCaptionBox(box, captionBoxWidth(workArea, width), workArea, held), width }
+}

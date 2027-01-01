@@ -6,7 +6,7 @@ import { CAPTION_EDGE_MARGIN } from '@shared/utils/interpretationCaption'
 const ROWS = ['top', 'middle', 'bottom'] as const
 const COLUMNS = ['left', 'center', 'right'] as const
 type Row = (typeof ROWS)[number]
-export type Column = (typeof COLUMNS)[number]
+type Column = (typeof COLUMNS)[number]
 
 export type CaptionSpot = `${Row}_${Column}`
 /** From the top left, row by row. */
@@ -69,15 +69,4 @@ export function moveBox(box: ScreenRect, workArea: ScreenRect, reach = 0): Scree
     x: settle(box.x, x, workArea.x, workArea.width - box.width),
     y: settle(box.y, y, workArea.y, workArea.height - box.height)
   }
-}
-
-/** Changes the width and keeps one side, or the middle, where it is. */
-export function widenBox(box: ScreenRect, width: number, workArea: ScreenRect, held: Column): ScreenRect {
-  if (held === 'center' && linesOf(box, workArea).column === 'center') {
-    // Halves of odd widths would add up and push the captions out of the middle.
-    return { ...box, width, x: stopsAlong(workArea.x, workArea.width, width)[1] }
-  }
-  const grown = width - box.width
-  const x = box.x - { left: 0, center: Math.round(grown / 2), right: grown }[held]
-  return { ...box, width, x: clamp(x, workArea.x, workArea.x + workArea.width - width) }
 }

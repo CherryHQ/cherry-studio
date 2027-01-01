@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import type { Rectangle } from 'electron'
 import { screen } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -73,6 +74,7 @@ describe('InterpretationCaptionWindowService', () => {
   beforeEach(async () => {
     BaseService.resetInstances()
     MockMainCacheServiceUtils.resetMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     displayEvents.removeAllListeners()
     displays = [LAPTOP]
     cursor = { x: 700, y: 400 }
@@ -222,7 +224,7 @@ describe('InterpretationCaptionWindowService', () => {
 
       // The strip is above the captions, whose bottom edge stays 16 pixels from the edge of the work area.
       expect(window.bounds).toEqual({ x: 1800, y: 1080 - 16 - 100 - 44, width: 1200, height: 144 })
-      expect(placement).toEqual({ stripSide: 'above', stripHeight: 44, maxCaptionHeight: 594 })
+      expect(placement).toEqual({ stripSide: 'above', stripHeight: 44, maxCaptionHeight: 594, widthPercent: 63 })
     })
 
     it('keeps the edge nearest to the screen edge when the height changes', async () => {
@@ -261,7 +263,7 @@ describe('InterpretationCaptionWindowService', () => {
       expect(placed.at(-1)).toEqual([
         WINDOW,
         'ai.interpretation.caption_window.placed',
-        { stripSide: 'below', stripHeight: 44, maxCaptionHeight: 495 }
+        { stripSide: 'below', stripHeight: 44, maxCaptionHeight: 495, widthPercent: 64 }
       ])
 
       captions.drag(WINDOW, 'move')
@@ -383,6 +385,80 @@ describe('InterpretationCaptionWindowService', () => {
       })
     })
 
+    describe('pulling a side', () => {
+      const AT = { x: 200, y: 300, width: 720, height: 100 }
+      const width = () => application.get('PreferenceService').get('feature.interpretation.caption.width')
+      const pull = (side: 'left' | 'right', ...steps: readonly ('start' | 'move' | 'end' | 'cancel')[]) =>
+        Promise.all(steps.map((step) => captions.dragSide(WINDOW, { side, step })))
+
+      async function placedAt(box: Rectangle) {
+        const window = await running()
+        stripAndBox(100)
+        await captions.setPlace({ box, width: 50 })
+        told.length = 0
+        return window
+      }
+
+      it('follows the pointer, and keeps the width and the place when it lets go', async () => {
+        const window = await placedAt(AT)
+        const { y, height } = window.bounds
+        await pull('left', 'start')
+        cursor = { x: cursor.x - 144, y: cursor.y + 50 }
+        await pull('left', 'move')
+        expect(window.bounds).toEqual({ x: 56, y, width: 864, height })
+        // The page measures itself again at every width.
+        expect(stripAndBox(100)).toMatchObject({ widthPercent: 60 })
+        expect(window.bounds).toEqual({ x: 56, y, width: 864, height })
+        expect([width(), told]).toEqual([50, []])
+
+        cursor = { x: cursor.x + 72, y: cursor.y }
+        await pull('left', 'end')
+        expect(window.bounds).toEqual({ x: 128, y, width: 792, height })
+        expect(width()).toBe(55)
+        expect(told).toEqual([{ workArea: LAPTOP, anchor: { ...AT, x: 128, width: 792 }, width: 55, moved: true }])
+        expect(placed.at(-1)).toMatchObject([WINDOW, 'ai.interpretation.caption_window.placed', { widthPercent: 55 }])
+
+        cursor = { x: 0, y: 0 }
+        await pull('left', 'move')
+        expect(window.bounds).toMatchObject({ x: 128, width: 792 })
+      })
+
+      it('changes nothing after a press that was no drag', async () => {
+        const window = await placedAt(AT)
+        const before = window.bounds
+        await pull('right', 'start')
+        cursor = { x: cursor.x + 3, y: cursor.y }
+        await pull('right', 'cancel', 'move', 'end')
+        expect(window.bounds).toEqual(before)
+        expect([width(), told]).toEqual([50, []])
+      })
+
+      it('lets go when the session ends and its card takes the place of the captions', async () => {
+        const window = await placedAt(AT)
+        await pull('right', 'start')
+        cursor = { x: cursor.x + 144, y: cursor.y }
+        await pull('right', 'move')
+        captions.setLayout(WINDOW, { width: 560, height: 120, stripHeight: 0 })
+        const card = window.bounds
+        expect(card).toMatchObject({ x: 200 + (720 - 560) / 2, width: 560 })
+        await pull('right', 'move', 'end')
+        expect(window.bounds).toEqual(card)
+        expect(width()).toBe(50)
+      })
+
+      it('takes steps from the keyboard, each from where the last one ended', async () => {
+        const window = await placedAt(AT)
+        for (const percent of [1, 1, 5, -2]) await captions.widenBy(WINDOW, percent)
+        expect(window.bounds).toMatchObject({ x: 200, width: 792 })
+        expect(width()).toBe(55)
+        await captions.widenBy(WINDOW, -100)
+        expect(window.bounds).toMatchObject({ x: 200, width: 461 })
+        await captions.widenBy(WINDOW, 100)
+        expect(window.bounds).toMatchObject({ x: 0, width: 1440 })
+        expect(width()).toBe(100)
+      })
+    })
+
     it('ignores every window but its own', async () => {
       const window = await running()
       stripAndBox(100)
@@ -391,6 +467,10 @@ describe('InterpretationCaptionWindowService', () => {
         expect(captions.setLayout(sender, { height: 300, stripHeight: 0 })).toBeNull()
         captions.drag(sender, 'start')
         captions.moveBy(sender, { x: 10, y: 10 })
+        await captions.widenBy(sender, 10)
+        await captions.dragSide(sender, { side: 'left', step: 'start' })
+        cursor = { x: cursor.x + 200, y: cursor.y }
+        await captions.dragSide(sender, { side: 'left', step: 'end' })
         captions.passClicks(sender, true)
       }
       expect(window.bounds).toEqual(before)
