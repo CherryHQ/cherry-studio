@@ -1094,6 +1094,7 @@ const AgentChatSessionCenter = ({
       )}
       {!isMultiSelectMode && (
         <AgentSessionMetricsBar
+          sessionId={sessionId}
           messages={runtime.uiMessages}
           partsByMessageId={runtime.partsByMessageId}
           partial={runtime.hasOlder}

@@ -4,10 +4,16 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
+import type { AgentSessionStats } from '@shared/ai/agentSessionStats'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import type * as SessionMetrics from '../../sessionMetrics'
 import { AgentSessionMetricsBar } from '../AgentSessionMetricsBar'
+
+const sessionStats = vi.hoisted(() => ({ current: null as AgentSessionStats | null }))
+vi.mock('@renderer/hooks/agent/useAgentSessionStats', () => ({
+  useAgentSessionStats: () => sessionStats.current
+}))
 
 const buildMetrics = vi.hoisted(() => vi.fn())
 vi.mock('../../sessionMetrics', async (importOriginal) => {
@@ -32,6 +38,7 @@ const messages = [
 
 describe('AgentSessionMetricsBar', () => {
   beforeEach(() => {
+    sessionStats.current = null
     buildMetrics.mockClear()
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('agent.session.show_metrics_bar', true)
@@ -164,5 +171,29 @@ describe('AgentSessionMetricsBar', () => {
     expect(screen.queryByTestId('agent-session-metrics-bar')).not.toBeInTheDocument()
     rerender(<AgentSessionMetricsBar messages={[...messages]} partsByMessageId={{}} />)
     expect(buildMetrics).not.toHaveBeenCalled()
+  })
+
+  it('takes the usage figures from the main-process aggregate when it has data', () => {
+    sessionStats.current = {
+      invocationCount: 2,
+      cacheHitRate: 0.5,
+      cacheReadTokens: 600,
+      cacheWriteTokens: 200,
+      noCacheTokens: 200,
+      tokensPerSecond: 25,
+      measuredOutputTokens: 500,
+      generationDurationMs: 20000,
+      avgTimeFirstTokenMs: 1500,
+      latestTimeFirstTokenMs: 1200,
+      ttftInvocationCount: 2
+    }
+    render(<AgentSessionMetricsBar sessionId="session-1" messages={messages} partsByMessageId={{}} />)
+
+    const text = screen.getByTestId('agent-session-metrics-bar').textContent ?? ''
+    // Input comes from the aggregate's cache and no-cache tokens, and TTFT is the aggregate average.
+    expect(text).toMatch(/1(000|K|,000)/)
+    expect(text).toContain('50%')
+    expect(text).toContain('1.5s')
+    expect(text).toContain('25')
   })
 })

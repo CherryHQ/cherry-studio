@@ -4,29 +4,57 @@ import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
+import { useAgentSessionStats } from '@renderer/hooks/agent/useAgentSessionStats'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import { hasAgentSessionStats, type AgentSessionStats } from '@shared/ai/agentSessionStats'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
-import { buildAgentSessionMetrics } from '../sessionMetrics'
+import { buildAgentSessionMetrics, type AgentSessionMetrics } from '../sessionMetrics'
 
 interface AgentSessionMetricsBarProps {
+  sessionId?: string
   messages: readonly CherryUIMessage[]
   partsByMessageId: MessagePartRows
   /** Older history is not loaded yet, so counts and token sums cover only the loaded messages. */
   partial?: boolean
 }
 
-export function AgentSessionMetricsBar({ messages, partsByMessageId, partial = false }: AgentSessionMetricsBarProps) {
+/**
+ * The main-process aggregate wins over the message summation: it counts non-gateway local turns,
+ * excludes gateway double counts, and keeps the invocation time-to-first-token that runtime-format
+ * message stats no longer carry.
+ */
+function mergeAggregate(counted: AgentSessionMetrics, aggregate: AgentSessionStats | null): AgentSessionMetrics {
+  if (!aggregate || !hasAgentSessionStats(aggregate)) return counted
+  const inputTokens = aggregate.cacheReadTokens + aggregate.cacheWriteTokens + aggregate.noCacheTokens
+  return {
+    ...counted,
+    usageIncomplete: false,
+    ...(inputTokens > 0 ? { inputTokens } : {}),
+    ...(aggregate.cacheHitRate !== null ? { cacheHitRate: aggregate.cacheHitRate } : {}),
+    ...(aggregate.avgTimeFirstTokenMs !== null ? { timeFirstTokenMs: aggregate.avgTimeFirstTokenMs } : {}),
+    ...(aggregate.tokensPerSecond !== null ? { tokensPerSecond: aggregate.tokensPerSecond } : {})
+  }
+}
+
+export function AgentSessionMetricsBar({
+  sessionId,
+  messages,
+  partsByMessageId,
+  partial = false
+}: AgentSessionMetricsBarProps) {
   const { t, i18n } = useTranslation()
   const [showMetricsBar] = usePreference('agent.session.show_metrics_bar')
   const [expanded, setExpanded] = useState(false)
   // The caller hands over new collections whenever history changes, so the visibility gate has to live
   // inside the memo: aggregating first and discarding the result would traverse the transcript on every
   // update while the bar is hidden.
-  const metrics = useMemo(
+  const counted = useMemo(
     () => (showMetricsBar ? buildAgentSessionMetrics(messages, partsByMessageId) : null),
     [showMetricsBar, messages, partsByMessageId]
   )
+  const aggregate = useAgentSessionStats(showMetricsBar ? sessionId : undefined)
+  const metrics = useMemo(() => (counted ? mergeAggregate(counted, aggregate) : null), [counted, aggregate])
 
   const compactFormatter = useMemo(
     () => new Intl.NumberFormat(i18n.resolvedLanguage, { notation: 'compact', maximumFractionDigits: 1 }),
@@ -43,7 +71,7 @@ export function AgentSessionMetricsBar({ messages, partsByMessageId, partial = f
     [i18n.resolvedLanguage]
   )
 
-  if (!showMetricsBar || !metrics || messages.length === 0) return null
+  if (!showMetricsBar || !counted || !metrics || messages.length === 0) return null
 
   const unavailable = t('chat.message.token_details.unavailable')
   // While older history is unloaded the sums are lower bounds, so mark them as such.
