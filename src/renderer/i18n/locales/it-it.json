@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "Ogni traduzione viene letta appena è definitiva. I sottotitoli restano come sono.",
   "interpretation.settings.spoken.headphones": "Sono cuffie",
   "interpretation.settings.spoken.headphones_hint": "Con le cuffie il microfono continua ad ascoltare e le traduzioni vengono lette senza attendere. Con gli altoparlanti lascia disattivata questa opzione: la voce attende allora una pausa e non viene captata e tradotta di nuovo.",
+  "interpretation.settings.spoken.headphones_recommended": "Quando microfono e audio di sistema vengono usati insieme, sono consigliate le cuffie. Con gli altoparlanti va perso molto di ciò che dicono le persone nella stanza. Indossale e contrassegnale qui sotto.",
   "interpretation.settings.spoken.headphones_unknown": "Per indicare le tue cuffie, sceglile nell’elenco.",
   "interpretation.settings.spoken.install_mac": "Per aggiungerne una, apri le impostazioni di accessibilità, scegli “Contenuti letti ad alta voce” o “Leggi e pronuncia” e scarica una voce per questa lingua tra le voci di sistema: {{language}}.",
   "interpretation.settings.spoken.install_models": "Se esiste un modello vocale per questa lingua ({{language}}), puoi scaricarlo nelle impostazioni dei modelli locali.",

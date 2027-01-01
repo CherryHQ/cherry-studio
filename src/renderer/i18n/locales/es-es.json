@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "Cada traducción se lee en cuanto es definitiva. Los subtítulos no cambian.",
   "interpretation.settings.spoken.headphones": "Son auriculares",
   "interpretation.settings.spoken.headphones_hint": "Con auriculares, el micrófono sigue escuchando y las traducciones se leen sin esperar. Déjelo desactivado con altavoces: la voz espera entonces a que haya una pausa, y no se capta ni se vuelve a traducir.",
+  "interpretation.settings.spoken.headphones_recommended": "Cuando se usan a la vez el micrófono y el sonido del sistema, se recomiendan auriculares. Con altavoces se pierde mucho de lo que dicen las personas de la sala. Póngaselos y márquelos abajo.",
   "interpretation.settings.spoken.headphones_unknown": "Para marcar sus auriculares, elíjalos en la lista.",
   "interpretation.settings.spoken.install_mac": "Para añadir una, abra los ajustes de accesibilidad, elija «Contenido leído» o «Leer y hablar» y descargue una voz para este idioma entre las voces del sistema: {{language}}.",
   "interpretation.settings.spoken.install_models": "Si existe un modelo de voz para este idioma ({{language}}), puede descargarlo en los ajustes de modelos locales.",

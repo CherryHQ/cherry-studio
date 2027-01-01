@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "Cada tradução é lida assim que fica definitiva. As legendas não mudam.",
   "interpretation.settings.spoken.headphones": "São auscultadores",
   "interpretation.settings.spoken.headphones_hint": "Com auscultadores, o microfone continua a ouvir e as traduções são lidas sem esperar. Com altifalantes, deixe esta opção desligada: a voz espera então por uma pausa e não é captada nem traduzida de novo.",
+  "interpretation.settings.spoken.headphones_recommended": "Quando o microfone e o som do sistema são usados em conjunto, recomendam-se auscultadores. Com altifalantes, perde-se muito do que dizem as pessoas na sala. Coloque-os e assinale-os abaixo.",
   "interpretation.settings.spoken.headphones_unknown": "Para indicar os seus auscultadores, escolha-os na lista.",
   "interpretation.settings.spoken.install_mac": "Para adicionar uma, abra as definições de acessibilidade, escolha “Conteúdo enunciado” ou “Ler e falar” e descarregue uma voz para este idioma entre as vozes do sistema: {{language}}.",
   "interpretation.settings.spoken.install_models": "Se existir um modelo de voz para este idioma ({{language}}), pode descarregá-lo nas definições dos modelos locais.",

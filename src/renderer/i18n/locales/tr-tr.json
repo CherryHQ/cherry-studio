@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "Her çeviri kesinleşince okunur. Altyazılar değişmez.",
   "interpretation.settings.spoken.headphones": "Bu bir kulaklık",
   "interpretation.settings.spoken.headphones_hint": "Kulaklıkla mikrofon dinlemeye devam eder ve çeviriler beklemeden okunur. Hoparlör kullanırken kapalı bırakın: ses o zaman konuşmada bir duraklama bekler ve kaydedilip yeniden çevrilmez.",
+  "interpretation.settings.spoken.headphones_recommended": "Mikrofon ve sistem sesi birlikte kullanılırken kulaklık önerilir. Hoparlörde, odadakilerin söylediklerinin çoğu kaybolur. Kulaklığı takın ve aşağıda işaretleyin.",
   "interpretation.settings.spoken.headphones_unknown": "Kulaklığınızı işaretlemek için listeden seçin.",
   "interpretation.settings.spoken.install_mac": "Ses eklemek için erişilebilirlik ayarlarını açın, “Seslendirilen İçerik” veya “Okuma ve Konuşma” bölümüne girin ve sistem sesleri arasından bu dil için bir ses indirin: {{language}}.",
   "interpretation.settings.spoken.install_models": "Bu dil ({{language}}) için bir ses modeli varsa yerel modeller ayarlarından indirebilirsiniz.",

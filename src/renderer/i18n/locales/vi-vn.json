@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "Mỗi bản dịch được đọc ngay khi đã hoàn tất. Phụ đề vẫn giữ nguyên.",
   "interpretation.settings.spoken.headphones": "Đây là tai nghe",
   "interpretation.settings.spoken.headphones_hint": "Với tai nghe, micrô vẫn tiếp tục nghe và bản dịch được đọc mà không phải chờ. Hãy tắt mục này khi dùng loa: giọng đọc sẽ chờ mọi người ngừng nói, và không bị thu lại và dịch thêm lần nữa.",
+  "interpretation.settings.spoken.headphones_recommended": "Khi dùng micrô cùng với âm thanh hệ thống, nên dùng tai nghe. Qua loa ngoài, nhiều điều mọi người trong phòng nói sẽ bị mất. Hãy đeo tai nghe và đánh dấu ở bên dưới.",
   "interpretation.settings.spoken.headphones_unknown": "Để đánh dấu tai nghe, hãy chọn tai nghe trong danh sách.",
   "interpretation.settings.spoken.install_mac": "Để thêm giọng đọc, hãy mở cài đặt trợ năng, chọn “Nội dung được đọc” hoặc “Đọc và nói”, rồi tải giọng đọc {{language}} trong phần giọng nói hệ thống.",
   "interpretation.settings.spoken.install_models": "Nếu có mô hình giọng nói đọc được {{language}}, bạn có thể tải về trong cài đặt mô hình cục bộ.",

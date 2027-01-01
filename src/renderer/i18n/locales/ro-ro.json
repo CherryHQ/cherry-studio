@@ -2820,6 +2820,7 @@
   "interpretation.settings.spoken.enabled_hint": "Fiecare traducere este citită imediat ce este finală. Subtitrările rămân neschimbate.",
   "interpretation.settings.spoken.headphones": "Acestea sunt căști",
   "interpretation.settings.spoken.headphones_hint": "Cu căști, microfonul continuă să asculte, iar traducerile sunt citite fără așteptare. Pentru difuzoare, lasă opțiunea dezactivată: vocea așteaptă atunci o pauză în vorbire și nu este captată și tradusă din nou.",
+  "interpretation.settings.spoken.headphones_recommended": "Când microfonul și sunetul sistemului sunt folosite împreună, sunt recomandate căștile. Prin difuzoare se pierde mult din ce spun oamenii din încăpere. Pune-le și marchează-le mai jos.",
   "interpretation.settings.spoken.headphones_unknown": "Pentru a marca propriile căști, alege-le din listă.",
   "interpretation.settings.spoken.install_mac": "Pentru a adăuga una, deschide setările de accesibilitate, alege „Conținut rostit” sau „Citire și vorbire” și descarcă o voce pentru această limbă din vocile de sistem: {{language}}.",
   "interpretation.settings.spoken.install_models": "Dacă există un model vocal pentru această limbă ({{language}}), îl poți descărca din setările modelelor locale.",

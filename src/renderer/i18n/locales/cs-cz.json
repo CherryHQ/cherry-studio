@@ -2820,6 +2820,7 @@
   "interpretation.settings.spoken.enabled_hint": "Každý překlad se přečte, jakmile je konečný. Titulky zůstávají beze změny.",
   "interpretation.settings.spoken.headphones": "Toto jsou sluchátka",
   "interpretation.settings.spoken.headphones_hint": "Se sluchátky mikrofon poslouchá dál a překlady se čtou bez čekání. U reproduktorů nechte vypnuto: hlas pak počká, až lidé udělají pauzu, a nezachytí se ani znovu nepřeloží.",
+  "interpretation.settings.spoken.headphones_recommended": "Když se používá mikrofon spolu se systémovým zvukem, doporučujeme sluchátka. Přes reproduktory se ztratí velká část toho, co lidé v místnosti řeknou. Nasaďte si je a označte je níže.",
   "interpretation.settings.spoken.headphones_unknown": "Chcete-li označit svá sluchátka, vyberte je v seznamu.",
   "interpretation.settings.spoken.install_mac": "Chcete-li nějaký přidat, otevřete nastavení zpřístupnění, zvolte „Mluvený obsah“ nebo „Čtení a mluvení“ a mezi systémovými hlasy stáhněte hlas pro tento jazyk: {{language}}.",
   "interpretation.settings.spoken.install_models": "Pokud pro tento jazyk ({{language}}) existuje hlasový model, můžete ho stáhnout v nastavení lokálních modelů.",

@@ -37,6 +37,8 @@ const ANSWER_TIMEOUT_MS = 3_000
 const PAUSE_MS = 1_000
 /** With system sound, a sentence that is this old no longer waits for a pause, because a call may never make one. */
 const LONGEST_WAIT_MS = 4_000
+/** Beside a call, people in the room are heard for this long between two readings. Three in four clauses fit in. */
+const LISTEN_BETWEEN_MS = 3_000
 /** A longer wait for a pause could look as if the voice were broken. */
 const UNEXPLAINED_WAIT_MS = 4_000
 const SAMPLE_TIMEOUT_MS = 60_000
@@ -89,6 +91,8 @@ export class SpokenTranslationService extends BaseService {
   /** Session time up to which the microphone was heard, and since when nobody has spoken. */
   private heardMs = 0
   private quietSinceMs = 0
+  /** Session time up to which the latest reading kept the microphone silent. */
+  private readUntilMs = 0
   private pause?: PromiseWithResolvers<void>
   /** Runs from the first wait for a pause until something is read or nothing waits any more. */
   private waitTimer?: ReturnType<typeof setTimeout>
@@ -199,7 +203,7 @@ export class SpokenTranslationService extends BaseService {
       this.finished.clear()
       this.voices.clear()
       this.silentSpans.clear()
-      this.heardMs = this.quietSinceMs = 0
+      this.heardMs = this.quietSinceMs = this.readUntilMs = 0
       this.unanswered = false
       const problem = this.lastingProblem()
       this.publish(problem ? { problem } : {})
@@ -214,6 +218,7 @@ export class SpokenTranslationService extends BaseService {
     const refused = problem?.reason === 'hears-own-sound'
     if (refused) this.silence()
     if (refused !== (this.spokenState.problem?.reason === 'hears-own-sound')) this.setProblem(problem)
+    else if (this.hearsRoomAndCall() !== Boolean(this.spokenState.hearsRoomAndCall)) this.publish(this.spokenState)
   }
 
   private take({ id, startMs, source, translation }: CaptionSegment): void {
@@ -326,8 +331,9 @@ export class SpokenTranslationService extends BaseService {
   /** People must not be cut off by a voice that silences the microphone. What a call says is heard in any case. */
   private mustWait(): boolean {
     if (this.rule() !== 'silence-microphone' || this.heardMs - this.quietSinceMs >= PAUSE_MS) return false
-    const hearsCall = this.sources().some(({ kind }) => kind === 'system-sound')
-    return !hearsCall || this.queue.oldestAge(Date.now()) < LONGEST_WAIT_MS
+    if (!this.hearsRoomAndCall()) return true
+    const justRead = this.heardMs - this.readUntilMs < LISTEN_BETWEEN_MS
+    return justRead || this.queue.oldestAge(Date.now()) < LONGEST_WAIT_MS
   }
 
   private nextPause(signal: AbortSignal): Promise<void> {
@@ -356,6 +362,12 @@ export class SpokenTranslationService extends BaseService {
   private rule(): OwnVoiceRule {
     const headphones = application.get('PreferenceService').get(HEADPHONES_KEY)
     return ownVoiceRule(this.sources(), typeof this.output === 'string' && headphones.includes(this.output))
+  }
+
+  private hearsRoomAndCall(): boolean {
+    if (ENDED_PHASES.includes(this.session.phase)) return false
+    const kinds = this.sources().map(({ kind }) => kind)
+    return kinds.includes('microphone') && kinds.includes('system-sound')
   }
 
   private sources(): readonly ListeningSource[] {
@@ -397,6 +409,7 @@ export class SpokenTranslationService extends BaseService {
       const toMs = Math.max(reading.fromMs, clock ? clock.elapsedMs + (clock.running ? ECHO_MS : 0) : reading.fromMs)
       this.silentSpans.end(toMs)
       this.quietSinceMs = Math.max(this.quietSinceMs, toMs)
+      this.readUntilMs = toMs
       this.publish({ ...this.spokenState, reading: { ...reading, toMs } })
     }
     playback.ended.resolve()
@@ -472,8 +485,8 @@ export class SpokenTranslationService extends BaseService {
     if (problem || previous) this.publish({ ...state, ...(problem && { problem }) })
   }
 
-  private publish(state: SpokenTranslationState): void {
-    this.spokenState = state
-    application.get('IpcApiService').broadcast('ai.interpretation.spoken.state_changed', state)
+  private publish({ hearsRoomAndCall: _, ...state }: SpokenTranslationState): void {
+    this.spokenState = { ...state, ...(this.hearsRoomAndCall() && { hearsRoomAndCall: true }) }
+    application.get('IpcApiService').broadcast('ai.interpretation.spoken.state_changed', this.spokenState)
   }
 }

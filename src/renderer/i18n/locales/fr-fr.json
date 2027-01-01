@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "Chaque traduction est lue dès qu’elle est définitive. Les sous-titres ne changent pas.",
   "interpretation.settings.spoken.headphones": "Ce sont des écouteurs",
   "interpretation.settings.spoken.headphones_hint": "Avec des écouteurs, le microphone continue d’écouter et les traductions sont lues sans attendre. Laissez cette option désactivée avec des haut-parleurs : la voix attend alors une pause, et n’est pas captée ni traduite à nouveau.",
+  "interpretation.settings.spoken.headphones_recommended": "Lorsque le microphone et le son du système sont utilisés ensemble, des écouteurs sont recommandés. Avec des haut-parleurs, une grande partie de ce qui est dit dans la pièce est perdue. Mettez-les et indiquez-les ci-dessous.",
   "interpretation.settings.spoken.headphones_unknown": "Pour indiquer vos écouteurs, choisissez-les dans la liste.",
   "interpretation.settings.spoken.install_mac": "Pour en ajouter une, ouvrez les réglages d’accessibilité, choisissez « Contenu énoncé » ou « Lire et énoncer », puis téléchargez une voix pour cette langue parmi les voix du système : {{language}}.",
   "interpretation.settings.spoken.install_models": "S’il existe un modèle vocal pour cette langue ({{language}}), vous pouvez le télécharger dans les paramètres des modèles locaux.",

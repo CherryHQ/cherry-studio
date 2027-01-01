@@ -161,7 +161,9 @@ windows receive, captions included.
 - A second source joins through `getSources`. Say `ownSoundLeftOut: true` only if its capture is known to leave out
   Cherry Studio. Otherwise nothing is read in that session.
 - Beside system sound, a reading waits for a pause only until the oldest sentence is four seconds old. Speech is
-  detected in the mix, and a call may never pause.
+  detected in the mix, and a call may never pause. Between two readings the microphone stays open for three seconds,
+  so that people in the room are heard as well. `hearsRoomAndCall` in the state says that a session listens to both,
+  and the plugin's page then recommends headphones.
 - An engine that returns speech itself would supply its sound where `synthesize` does now. Everything after that stays.
 
 ## Add an engine

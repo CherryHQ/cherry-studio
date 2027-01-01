@@ -212,6 +212,11 @@ export interface SpokenTranslationState {
    * the microphone. Never set with headphones, and no problem.
    */
   readonly waitingForPause?: true
+  /**
+   * The session listens to the microphone and to system sound, such as to a call. Through loudspeakers, readings then
+   * keep the microphone silent for much of the time.
+   */
+  readonly hearsRoomAndCall?: true
 }
 
 export interface SpokenVoiceOption {

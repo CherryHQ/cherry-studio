@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "Each translation is read once it is final. The captions stay as they are.",
   "interpretation.settings.spoken.headphones": "These are headphones",
   "interpretation.settings.spoken.headphones_hint": "With headphones, the microphone keeps listening and translations are read without waiting. With loudspeakers, leave this off: the voice then waits until people pause, and is not captured and translated again.",
+  "interpretation.settings.spoken.headphones_recommended": "Headphones are recommended while the microphone and system sound are used together. Through loudspeakers, much of what people in the room say is lost. Put them on and mark them below.",
   "interpretation.settings.spoken.headphones_unknown": "To mark your headphones, choose them in the list.",
   "interpretation.settings.spoken.install_mac": "To add one, open the accessibility settings, choose “Spoken Content” or “Read & Speak”, and download a {{language}} voice under the system voices.",
   "interpretation.settings.spoken.install_models": "You can download a speech model that reads {{language}}, if there is one, in the settings for local models.",

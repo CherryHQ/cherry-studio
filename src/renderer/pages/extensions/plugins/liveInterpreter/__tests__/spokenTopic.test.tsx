@@ -37,6 +37,7 @@ const VOICES = 'feature.interpretation.spoken.voices'
 const DEVICE = 'feature.interpretation.spoken.device_id'
 const HEADPHONES = 'feature.interpretation.spoken.headphones'
 const LANGUAGES = 'feature.interpretation.languages'
+const RECOMMENDATION = /^Headphones are recommended/
 const SILENT_MICROPHONE = /the microphone is silent, and what people say then is lost/
 const SYSTEM_SOUND = /can't be read aloud together with system sound/
 
@@ -125,6 +126,18 @@ describe('the switch', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Headset' }))
     expect(await screen.findByText(SILENT_MICROPHONE)).toBeVisible()
     expect(await toggle('These are headphones')).not.toBeChecked()
+  })
+
+  it('recommends headphones while a session also hears a call, until the output is marked as headphones', async () => {
+    open({ [ENABLED]: true })
+    await screen.findByText(SILENT_MICROPHONE)
+    expect(screen.queryByText(RECOMMENDATION)).toBeNull()
+    await spoken({ hearsRoomAndCall: true })
+    expect(screen.getByText(RECOMMENDATION)).toBeVisible()
+    expect(screen.getByText(SILENT_MICROPHONE)).toBeVisible()
+
+    await userEvent.click(await toggle('These are headphones'))
+    await waitFor(() => expect(screen.queryByText(RECOMMENDATION)).toBeNull())
   })
 
   it('says why nothing is read in a session with system sound, instead of speaking about the microphone', async () => {

@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "อ่านคำแปลแต่ละประโยคเมื่อแปลเสร็จสมบูรณ์ คำบรรยายยังแสดงตามปกติ",
   "interpretation.settings.spoken.headphones": "นี่คือหูฟัง",
   "interpretation.settings.spoken.headphones_hint": "เมื่อใช้หูฟัง ไมโครโฟนจะฟังต่อไป และคำแปลจะถูกอ่านโดยไม่ต้องรอ หากใช้ลำโพงให้ปิดไว้ เสียงอ่านจะรอให้ผู้พูดหยุดพักก่อน จึงไม่ถูกบันทึกและแปลซ้ำ",
+  "interpretation.settings.spoken.headphones_recommended": "เมื่อใช้ไมโครโฟนและเสียงของระบบพร้อมกัน แนะนำให้ใช้หูฟัง หากใช้ลำโพง สิ่งที่คนในห้องพูดจะหายไปมาก สวมหูฟังแล้วทำเครื่องหมายไว้ด้านล่าง",
   "interpretation.settings.spoken.headphones_unknown": "หากต้องการระบุหูฟังของคุณ ให้เลือกจากรายการ",
   "interpretation.settings.spoken.install_mac": "หากต้องการเพิ่ม ให้เปิดการตั้งค่าการช่วยการเข้าถึง เลือก “เนื้อหาที่พูด” หรือ “อ่านและพูด” แล้วดาวน์โหลดเสียง{{language}}ในเสียงของระบบ",
   "interpretation.settings.spoken.install_models": "หากมีโมเดลเสียงที่อ่าน{{language}}ได้ คุณดาวน์โหลดได้ในการตั้งค่าโมเดลในเครื่อง",

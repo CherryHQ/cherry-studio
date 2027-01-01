@@ -1,4 +1,4 @@
-import { Info, TriangleAlert, Volume2 } from 'lucide-react'
+import { Headphones, Info, TriangleAlert, Volume2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -189,7 +189,7 @@ function Notices({ outputMissing, worn }: NoticesProps) {
   const { t } = useTranslation()
   const nameOf = useLanguageName()
   const session = useCaptionSession()
-  const { reading, problem } = useSpokenState() ?? {}
+  const { reading, problem, hearsRoomAndCall } = useSpokenState() ?? {}
   if (problem?.reason === 'hears-own-sound')
     return <Notice urgent>{t('interpretation.settings.spoken.system_sound')}</Notice>
   if (outputMissing) return <Notice urgent>{t('interpretation.settings.spoken.output_missing_notice')}</Notice>
@@ -207,6 +207,12 @@ function Notices({ outputMissing, worn }: NoticesProps) {
       )}
       {problem?.reason === 'not-played' && <Notice urgent>{t('interpretation.settings.spoken.not_played')}</Notice>}
       {!worn && <Notice>{t('interpretation.settings.spoken.microphone_silent')}</Notice>}
+      {!worn && hearsRoomAndCall && (
+        <p role="note" className="flex items-start gap-2 text-sm font-medium">
+          <Headphones aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+          {t('interpretation.settings.spoken.headphones_recommended')}
+        </p>
+      )}
       {segment && (
         <p role="status" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
           <Volume2 aria-hidden className="size-4 shrink-0 text-success" />

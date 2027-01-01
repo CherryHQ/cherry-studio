@@ -402,12 +402,47 @@ describe('the own voice', () => {
       await start()
       await keepCalling(2_000)
       for (let sentence = 1; sentence <= 5; sentence++) {
-        await say(`${sentence}`, sentence * 4_000)
-        await keepCalling(4_000)
+        await say(`${sentence}`, sentence * 6_000)
+        await keepCalling(6_000)
       }
       await keepCalling(4_000)
       expect(read()).toEqual(['1', '2', '3', '4', '5'])
       expect(windows.states.filter(({ waitingForPause }) => waitingForPause)).toEqual([])
+    })
+
+    it('hears the room for three seconds between two sentences of such a call', async () => {
+      await start()
+      await keepCalling(2_000)
+      await say('one', 1_000)
+      await say('two', 1_500)
+      await keepCalling(20_000)
+      expect(read()).toEqual(['one', 'two'])
+      const [, between] = heardByEngine()
+      expect(between[1] - between[0]).toBeGreaterThanOrEqual(3_000)
+      expect(between[1] - between[0]).toBeLessThanOrEqual(3_000 + 2 * CHUNK_MS)
+    })
+
+    it('goes on after a second between two sentences when nobody speaks', async () => {
+      await start()
+      await keepCalling(2_000)
+      await say('one', 1_000)
+      await say('two', 1_500)
+      await keepCalling(6_000)
+      await finishReading()
+      await listen(1_400)
+      expect(read()).toEqual(['one'])
+      await listen(200)
+      expect(read()).toEqual(['one', 'two'])
+    })
+
+    it('tells the windows that it hears both, until the session ends', async () => {
+      await start()
+      expect(spoken.getState().hearsRoomAndCall).toBe(true)
+      await say('one')
+      await listen(1_500)
+      expect(spoken.getState()).toMatchObject({ reading: { segmentId: 'one' }, hearsRoomAndCall: true })
+      await sessions.stop(sessionId)
+      expect(windows.states.at(-1)).not.toHaveProperty('hearsRoomAndCall')
     })
 
     it('goes on with the newest sentence of such a call when the oldest waits for more than eight seconds', async () => {

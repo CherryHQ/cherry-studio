@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "每句译文定稿以后读出来，字幕照常显示。",
   "interpretation.settings.spoken.headphones": "这是耳机",
   "interpretation.settings.spoken.headphones_hint": "戴耳机时，麦克风会继续收听，译文不用等停顿就能读出来。用扬声器时请关着：译音会等人们停顿时再读，也不会被采集并再次翻译。",
+  "interpretation.settings.spoken.headphones_recommended": "同时使用麦克风和系统声音时，建议戴耳机，并在下面标记。用扬声器时，房间里的人说的话有很多会丢失。",
   "interpretation.settings.spoken.headphones_unknown": "要标记耳机，请先在列表里选中它。",
   "interpretation.settings.spoken.install_mac": "要添加音色，请打开辅助功能设置，进入“朗读内容”或“朗读与语音”，在系统声音里下载{{language}}语音。",
   "interpretation.settings.spoken.install_models": "如果有能读{{language}}的语音模型，可以在本地模型设置里下载。",

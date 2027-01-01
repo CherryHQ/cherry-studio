@@ -2817,6 +2817,7 @@
   "interpretation.settings.spoken.enabled_hint": "每句譯文定稿後讀出來，字幕照常顯示。",
   "interpretation.settings.spoken.headphones": "這是耳機",
   "interpretation.settings.spoken.headphones_hint": "戴耳機時，麥克風會繼續收聽，譯文不用等停頓就能讀出來。使用揚聲器時請關閉：譯音會等人們停頓時再讀，也不會被擷取並再次翻譯。",
+  "interpretation.settings.spoken.headphones_recommended": "同時使用麥克風和系統聲音時，建議戴耳機，並在下面標記。用揚聲器時，房間裡的人說的話有很多會遺失。",
   "interpretation.settings.spoken.headphones_unknown": "要標記耳機，請先在清單中選取它。",
   "interpretation.settings.spoken.install_mac": "要加入語音，請開啟輔助使用設定，進入「朗讀內容」或「朗讀與語音」，在系統聲音中下載{{language}}語音。",
   "interpretation.settings.spoken.install_models": "如果有能讀{{language}}的語音模型，可以在本機模型設定中下載。",
