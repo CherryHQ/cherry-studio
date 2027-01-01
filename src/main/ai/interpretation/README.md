@@ -150,6 +150,8 @@ windows receive, captions included.
   a capture of system sound can leave it out.
 - `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
   the captions, and `toMs` is absent while it may still be heard.
+- The plugin's page for spoken translation edits `feature.interpretation.spoken.*`. `spoken.list_voices` gives it the
+  installed voices of a language, and the one that reads without a choice.
 - The microphone is silent while it can hear a reading. `connectOwnVoice` of `InterpretationMicrophoneService` puts
   silence into the chunks by their session time, before gain and speech detection, so a chunk that comes late is
   treated correctly. Nothing else may decide whether a source can hear the voice.
