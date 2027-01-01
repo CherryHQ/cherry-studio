@@ -25797,11 +25797,11 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.0042
+          "perMillionTokens": 0.004445
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.14
+          "perMillionTokens": 0.148149
         },
         "output": {
           "currency": "USD",
@@ -25833,7 +25833,7 @@
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.4116
+          "perMillionTokens": 0.423281
         }
       },
       "providerId": "hips"
@@ -25861,7 +25861,7 @@
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.4116
+          "perMillionTokens": 0.423281
         }
       },
       "providerId": "hips"
@@ -26454,7 +26454,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.125
+          "perMillionTokens": 0.132276
         },
         "cacheWrite": {
           "currency": "USD",
@@ -26630,7 +26630,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.21
+          "perMillionTokens": 0.211641
         },
         "cacheWrite": {
           "currency": "USD",
@@ -26638,11 +26638,11 @@
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2.1
+          "perMillionTokens": 2.116403
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10.5
+          "perMillionTokens": 10.582011
         }
       },
       "providerId": "hips"
@@ -64398,5 +64398,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "fc2acebeae58e9c5"
+  "version": "0db268ab3d205746"
 }

@@ -50,7 +50,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 393216 },
-      pricing: price(0.14, 0.0042, 0.56)
+      pricing: price(0.148149, 0.004445, 0.56)
     },
     {
       modelId: 'deepseek-v4-1-flash',
@@ -59,7 +59,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 393216 },
-      pricing: price(0.1372, 0.004116, 0.4116)
+      pricing: price(0.1372, 0.004116, 0.423281)
     },
     {
       modelId: 'deepseek-v4-1-flash',
@@ -68,7 +68,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 393216 },
-      pricing: price(0.1372, 0.004116, 0.4116)
+      pricing: price(0.1372, 0.004116, 0.423281)
     },
     {
       modelId: 'deepseek-v4-pro',
@@ -126,7 +126,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'structured-output'] },
       inputModalities: ['text'],
       limits: { contextWindow: 1048576, maxOutputTokens: 131072 },
-      pricing: price(1.05, 0.125, 3.36, null)
+      pricing: price(1.05, 0.132276, 3.36, null)
     },
     {
       modelId: 'glm-5-4',
@@ -170,7 +170,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 1048576 },
-      pricing: price(2.1, 0.21, 10.5, null)
+      pricing: price(2.116403, 0.211641, 10.582011, null)
     },
     {
       modelId: 'mimo-v2-6-pro',
