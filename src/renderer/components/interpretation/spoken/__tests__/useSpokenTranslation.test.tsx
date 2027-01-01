@@ -1,5 +1,6 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, renderHook } from '@testing-library/react'
+import { Activity, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { captionIpc } from '@renderer/components/interpretation/__tests__/captionFixtures'
@@ -157,11 +158,46 @@ describe('useSpokenTranslation', () => {
     expect(fakeAudio.contexts[0].closed).toBe(true)
   })
 
-  it('is silent when the window closes', async () => {
+  it('reports a browser that refuses to play at all', async () => {
+    await open()
+    vi.stubGlobal('AudioContext', () => {
+      throw new DOMException('too many', 'NotSupportedError')
+    })
+    await read('one')
+
+    expect(reports()[1]).toEqual({ type: 'failed', readingId: 'one' })
+  })
+
+  it('is silent and says so when something else takes its place', async () => {
     const { unmount } = await open()
     await read('one')
     unmount()
 
     expect(fakeAudio.heard()).toEqual([])
+    expect(reports()[1]).toEqual({ type: 'closed' })
+  })
+
+  it('is silent when the page is loaded again', async () => {
+    await open()
+    await read('one')
+    window.dispatchEvent(new Event('beforeunload'))
+
+    expect(fakeAudio.heard()).toEqual([])
+    expect(reports()).toHaveLength(1)
+  })
+
+  it('names its device again when React brings the page back', async () => {
+    let mode: 'visible' | 'hidden' = 'visible'
+    const wrapper = ({ children }: { children: ReactNode }) => <Activity mode={mode}>{children}</Activity>
+    const { rerender } = renderHook(() => useSpokenTranslation(), { wrapper })
+    await settle()
+    mode = 'hidden'
+    rerender()
+    mode = 'visible'
+    rerender()
+    await settle()
+
+    const device = { type: 'output', deviceId: 'speakers' }
+    expect(reports()).toEqual([device, { type: 'closed' }, device])
   })
 })

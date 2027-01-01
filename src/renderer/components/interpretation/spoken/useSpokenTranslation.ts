@@ -71,6 +71,9 @@ export function useSpokenTranslation(): void {
     return () => {
       window.removeEventListener('beforeunload', stop)
       stop()
+      // The window can stay without this page, for example with an error page in its place.
+      outputRef.current = undefined
+      report({ type: 'closed' })
     }
   }, [player])
 }
