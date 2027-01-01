@@ -31,6 +31,10 @@ vi.mock('@main/utils/processRunner', async (original) => {
   }
 })
 
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+
+import { PluginManagerService } from '../../PluginManagerService'
+import { installSkillFromDirectory } from '../PluginSkillDistribution'
 import { fetchRemoteSkill } from '../skillRemoteSource'
 
 /** Real HTTPS + git-http-backend fixture, no external host, token, URL rewrite or mocked Git response. */
@@ -227,6 +231,22 @@ describe.skipIf(process.platform !== 'linux')(
       expect(await fs.readdir(fetched.skillDir)).toEqual(['SKILL.md', 'body.txt'])
       expect(requests.some((request) => request.url.includes('git-upload-pack'))).toBe(true)
       expect(git(['--git-dir', bare, 'rev-parse', 'refs/heads/feature/demo'])).toBe(moved)
+    }, 30_000)
+
+    it('installs the fetched Gitea skill through the plugin pipeline and removes it on uninstall', async () => {
+      const fetched = await fetchRemoteSkill(
+        'gitea',
+        `${base}/owner/repo/src/branch/feature/demo/skills/writer/SKILL.md`
+      )
+      const manager = new PluginManagerService()
+      const installed = await installSkillFromDirectory(manager, { directoryPath: fetched.skillDir })
+
+      expect(installed.source).toBe('plugin')
+      expect(installed.sourcePluginId).toBeTruthy()
+      expect(agentGlobalSkillService.getById(installed.id)).not.toBeNull()
+
+      await manager.uninstall(installed.sourcePluginId!)
+      expect(agentGlobalSkillService.getById(installed.id)).toBeNull()
     }, 30_000)
 
     it('rejects an authentication challenge without reading a helper, inherited headers/cookies or netrc, and cleans up (AC6)', async () => {
