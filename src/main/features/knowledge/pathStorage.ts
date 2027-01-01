@@ -313,7 +313,9 @@ async function assertCaseOnlyRenameTargetIsSelf(from: AbsoluteFilePath, to: Abso
   let fromStat
   let toStat
   try {
-    ;[fromStat, toStat] = await Promise.all([fs.stat(from), fs.stat(to)])
+    // bigint: Windows NTFS file reference numbers exceed 2^53, so as doubles two distinct files can
+    // round to the same ino and a real orphan would look like the source itself.
+    ;[fromStat, toStat] = await Promise.all([fs.stat(from, { bigint: true }), fs.stat(to, { bigint: true })])
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       // Either the target is absent (case-sensitive volume, nothing to collide with) or the

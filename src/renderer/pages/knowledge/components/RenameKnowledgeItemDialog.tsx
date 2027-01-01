@@ -21,11 +21,16 @@ interface RenameKnowledgeItemDialogProps {
 const RenameKnowledgeItemDialog = ({ open, initialName, onSubmit, onOpenChange }: RenameKnowledgeItemDialogProps) => {
   const { t } = useTranslation()
 
+  // Field-level validation: a rejected name belongs beside the input, not in the operation-failure
+  // banner, which is reserved for a failed rename.
+  const validateName = (name: string) => {
+    const validation = validateRenamedFileName(initialName, name)
+    return validation.valid ? null : t(RENAME_ERROR_KEYS[validation.reason])
+  }
+
   const handleSubmit = async (name: string) => {
     const validation = validateRenamedFileName(initialName, name)
-    if (!validation.valid) {
-      throw new Error(t(RENAME_ERROR_KEYS[validation.reason]))
-    }
+    if (!validation.valid) return
     if (validation.name !== initialName) {
       await onSubmit(validation.name)
     }
@@ -42,6 +47,7 @@ const RenameKnowledgeItemDialog = ({ open, initialName, onSubmit, onOpenChange }
       submitErrorMessage={t('knowledge.data_source.rename.failed')}
       namePlaceholder={t('knowledge.data_source.rename.placeholder')}
       nameRequiredMessage={t('knowledge.data_source.rename.error.empty')}
+      validateName={validateName}
       onSubmit={handleSubmit}
       onOpenChange={onOpenChange}
     />

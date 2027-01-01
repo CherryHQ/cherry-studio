@@ -150,13 +150,18 @@ export async function renameKnowledgeFileItem(
       rowUpdated = true
       store?.renameMaterial(itemId, materialRelativePath)
     } catch (error) {
-      if (rowUpdated) {
-        knowledgeItemService.updateFileRelativePaths(itemId, {
-          relativePath: oldRelativePath,
-          ...(newIndexedRelativePath && { indexedRelativePath: item.data.indexedRelativePath })
-        })
+      // Put the files back even if the row restore itself fails: a row left at the new name with the
+      // files at the old one is worse than either half alone, and the material would keep the old id.
+      try {
+        if (rowUpdated) {
+          knowledgeItemService.updateFileRelativePaths(itemId, {
+            relativePath: oldRelativePath,
+            ...(newIndexedRelativePath && { indexedRelativePath: item.data.indexedRelativePath })
+          })
+        }
+      } finally {
+        await restoreFiles()
       }
-      await restoreFiles()
       throw error
     }
   })
