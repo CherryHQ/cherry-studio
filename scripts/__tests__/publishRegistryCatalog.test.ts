@@ -10,7 +10,8 @@ import { stampAndSerialize } from '../../packages/provider-registry/scripts/cata
 import {
   isCatalogManifestCompatible,
   REGISTRY_MIN_APP_VERSION,
-  REGISTRY_SCHEMA_VERSION
+  REGISTRY_SCHEMA_VERSION,
+  RegistryLoader
 } from '../../packages/provider-registry/src/registry-loader'
 import { publishRegistryCatalog } from '../publishRegistryCatalog'
 
@@ -312,6 +313,229 @@ describe('publishRegistryCatalog', () => {
 
     const v4Manifest = JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v4', 'manifest.json'), 'utf8'))
     expect(v4Manifest).toMatchObject({ schemaVersion: 4, minAppVersion: '2.1.11' })
+  })
+
+  it('preserves published v5 local catalogs and v5 reader availability when advancing to v6', async () => {
+    const { destinationDirectory } = makeDirectories()
+    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: 5,
+      minAppVersion: '2.2.4',
+      sourceAppVersion: '2.2.12',
+      revision: 175
+    })
+
+    const v5Directory = path.join(destinationDirectory, 'v5')
+    const seededManifest = JSON.parse(fs.readFileSync(path.join(v5Directory, 'manifest.json'), 'utf8'))
+    const seededLocalModelsRaw = fs.readFileSync(path.join(v5Directory, 'local-models.json'))
+    const seededLocalRuntimesRaw = fs.readFileSync(path.join(v5Directory, 'local-runtimes.json'))
+    const seededLocalModelsVersion = seededManifest.files['local-models.json']
+    const seededLocalRuntimesVersion = seededManifest.files['local-runtimes.json']
+    expect(seededLocalModelsVersion).toBeTruthy()
+    expect(seededLocalRuntimesVersion).toBeTruthy()
+    expect(JSON.parse(seededLocalModelsRaw.toString('utf8')).models).toContainEqual(
+      expect.objectContaining({ id: 'qwen4-35b-a3b-ud-iq4_xs' })
+    )
+
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: REGISTRY_SCHEMA_VERSION,
+      minAppVersion: REGISTRY_MIN_APP_VERSION,
+      sourceAppVersion: '2.2.12',
+      revision: 176
+    })
+
+    const v5Manifest = JSON.parse(fs.readFileSync(path.join(v5Directory, 'manifest.json'), 'utf8'))
+    expect(v5Manifest).toMatchObject({
+      schemaVersion: 5,
+      minAppVersion: '2.2.4',
+      revision: 176,
+      files: {
+        'local-models.json': seededLocalModelsVersion,
+        'local-runtimes.json': seededLocalRuntimesVersion
+      }
+    })
+    expect(fs.readFileSync(path.join(v5Directory, 'local-models.json')).equals(seededLocalModelsRaw)).toBe(true)
+    expect(fs.readFileSync(path.join(v5Directory, 'local-runtimes.json')).equals(seededLocalRuntimesRaw)).toBe(true)
+
+    const loader = new RegistryLoader(
+      {
+        models: path.join(v5Directory, 'models.json'),
+        providers: path.join(v5Directory, 'providers.json'),
+        providerModels: path.join(v5Directory, 'provider-models.json'),
+        ...(v5Manifest.files['local-runtimes.json'] && {
+          localRuntimes: path.join(v5Directory, 'local-runtimes.json')
+        }),
+        ...(v5Manifest.files['local-models.json'] && {
+          localModels: path.join(v5Directory, 'local-models.json')
+        })
+      },
+      {
+        fallbacks: {
+          localModels: { version: 'bundled-old', models: [], officialProfiles: [] },
+          localRuntimes: { version: 'bundled-old', engineRuntimes: [] }
+        }
+      }
+    )
+    try {
+      const localModels = loader.loadLocalModels()
+      expect(localModels?.version).toBe(seededLocalModelsVersion)
+      expect(localModels?.models).toContainEqual(expect.objectContaining({ id: 'qwen4-35b-a3b-ud-iq4_xs' }))
+      expect(loader.loadLocalRuntimes()?.version).toBe(seededLocalRuntimesVersion)
+    } finally {
+      loader.invalidate()
+    }
+
+    const readV5 = await readFrozenCatalog(5)
+    const { overrides } = readV5(
+      'provider-models.json',
+      JSON.parse(fs.readFileSync(path.join(v5Directory, 'provider-models.json'), 'utf8'))
+    )
+    const incompatible = overrides.filter(
+      (offer: {
+        providerId: string
+        apiModelId?: string
+        imageGeneration?: { modes?: Record<string, { vendorTransport?: { endpoint?: string } }> }
+      }) =>
+        offer.providerId === 'tokenhub' &&
+        (offer.apiModelId === 'hy-image-v3.5' ||
+          Object.values(offer.imageGeneration?.modes ?? {}).some(
+            (mode) => mode?.vendorTransport?.endpoint === '/v1/wand/hunyuan-image/generation'
+          ))
+    )
+    expect(incompatible).toEqual([])
+    const tokenhubApiIds = overrides
+      .filter((offer: { providerId: string }) => offer.providerId === 'tokenhub')
+      .map((offer: { apiModelId?: string }) => offer.apiModelId)
+    expect(tokenhubApiIds).toEqual(expect.arrayContaining(['seedream-image-v5.0-pro', 'vidu-image-q2']))
+  })
+
+  it('keeps v5 pinned to its last published local snapshot while v6 tracks new local releases', async () => {
+    const { sourceDirectory, destinationDirectory } = makeDirectories()
+    const repoDataDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    for (const file of [
+      'models.json',
+      'providers.json',
+      'provider-models.json',
+      'local-models.json',
+      'local-runtimes.json'
+    ]) {
+      fs.copyFileSync(path.join(repoDataDirectory, file), path.join(sourceDirectory, file))
+    }
+
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: 5,
+      minAppVersion: '2.2.4',
+      sourceAppVersion: '2.2.12',
+      revision: 175
+    })
+
+    const v5Directory = path.join(destinationDirectory, 'v5')
+    const seededManifest = JSON.parse(fs.readFileSync(path.join(v5Directory, 'manifest.json'), 'utf8'))
+    const seededLocalModelsRaw = fs.readFileSync(path.join(v5Directory, 'local-models.json'))
+    const seededLocalModelsVersion = seededManifest.files['local-models.json']
+    const seededLocalRuntimesVersion = seededManifest.files['local-runtimes.json']
+
+    const mutatedLocalModels = JSON.parse(fs.readFileSync(path.join(sourceDirectory, 'local-models.json'), 'utf8'))
+    delete mutatedLocalModels.version
+    mutatedLocalModels.officialProfiles.push({
+      profileId: 'test-v6-profile',
+      label: { 'en-US': 'Test V6 Profile', 'zh-CN': '测试 V6 配置' },
+      match: {},
+      models: []
+    })
+    const updatedLocalModelsText = stampAndSerialize(mutatedLocalModels)
+    const updatedLocalModelsVersion = JSON.parse(updatedLocalModelsText).version
+    expect(updatedLocalModelsVersion).not.toBe(seededLocalModelsVersion)
+    fs.writeFileSync(path.join(sourceDirectory, 'local-models.json'), updatedLocalModelsText)
+
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: REGISTRY_SCHEMA_VERSION,
+      minAppVersion: REGISTRY_MIN_APP_VERSION,
+      sourceAppVersion: '2.2.13',
+      revision: 176
+    })
+
+    const v6Directory = path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`)
+    const v6Manifest = JSON.parse(fs.readFileSync(path.join(v6Directory, 'manifest.json'), 'utf8'))
+    expect(v6Manifest.files['local-models.json']).toBe(updatedLocalModelsVersion)
+    expect(fs.readFileSync(path.join(v6Directory, 'local-models.json'), 'utf8')).toBe(updatedLocalModelsText)
+
+    const v5Manifest = JSON.parse(fs.readFileSync(path.join(v5Directory, 'manifest.json'), 'utf8'))
+    expect(v5Manifest.files['local-models.json']).toBe(seededLocalModelsVersion)
+    expect(v5Manifest.files['local-runtimes.json']).toBe(seededLocalRuntimesVersion)
+    expect(fs.readFileSync(path.join(v5Directory, 'local-models.json')).equals(seededLocalModelsRaw)).toBe(true)
+
+    for (const version of [2, 3, 4]) {
+      const legacyDirectory = path.join(destinationDirectory, `v${version}`)
+      const legacyManifest = JSON.parse(fs.readFileSync(path.join(legacyDirectory, 'manifest.json'), 'utf8'))
+      expect(legacyManifest.files).not.toHaveProperty(['local-models.json'])
+      expect(legacyManifest.files).not.toHaveProperty(['local-runtimes.json'])
+      expect(fs.existsSync(path.join(legacyDirectory, 'local-models.json'))).toBe(false)
+      expect(fs.existsSync(path.join(legacyDirectory, 'local-runtimes.json'))).toBe(false)
+    }
+  })
+
+  it('omits legacy local catalog references when a published local file is missing or version-mismatched', async () => {
+    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    const localModels = stampAndSerialize({ models: [], officialProfiles: [] })
+    const localModelsVersion = JSON.parse(localModels).version
+    const localRuntimes = stampAndSerialize({ engineRuntimes: [] })
+    const localRuntimesVersion = JSON.parse(localRuntimes).version
+
+    for (const scenario of ['missing', 'version-mismatch'] as const) {
+      const { destinationDirectory } = makeDirectories()
+      const v5Directory = path.join(destinationDirectory, 'v5')
+      fs.mkdirSync(v5Directory)
+      fs.writeFileSync(
+        path.join(v5Directory, 'manifest.json'),
+        JSON.stringify({
+          schemaVersion: 5,
+          minAppVersion: '2.2.4',
+          sourceAppVersion: '2.2.12',
+          revision: 175,
+          files: {
+            'local-models.json': localModelsVersion,
+            'local-runtimes.json': localRuntimesVersion
+          }
+        })
+      )
+      if (scenario === 'missing') {
+        fs.writeFileSync(path.join(v5Directory, 'local-models.json'), localModels)
+      } else {
+        fs.writeFileSync(
+          path.join(v5Directory, 'local-models.json'),
+          JSON.stringify({ version: 'mismatched', models: [], officialProfiles: [] })
+        )
+        fs.writeFileSync(path.join(v5Directory, 'local-runtimes.json'), localRuntimes)
+      }
+
+      await publishRegistryCatalog({
+        ...publishOptions,
+        sourceDirectory,
+        destinationDirectory,
+        currentVersion: REGISTRY_SCHEMA_VERSION,
+        minAppVersion: REGISTRY_MIN_APP_VERSION,
+        sourceAppVersion: '2.2.12',
+        revision: 176
+      })
+
+      const v5Manifest = JSON.parse(fs.readFileSync(path.join(v5Directory, 'manifest.json'), 'utf8'))
+      expect(v5Manifest.files, scenario).not.toHaveProperty(['local-models.json'])
+      expect(v5Manifest.files, scenario).not.toHaveProperty(['local-runtimes.json'])
+    }
   })
 
   it('gives legacy readers the paid canonical offer without losing callable alternatives', async () => {
