@@ -28,6 +28,17 @@ export interface TopicSelectionDeps {
  * inside its renderer perf budget.
  */
 export function useTopicSelection(deps: TopicSelectionDeps) {
+  const {
+    activeTopicIdRef,
+    clearActiveTopic,
+    deleteTopicsByIds,
+    refreshTopics,
+    restoreTopic,
+    setActiveTopic,
+    t,
+    topicsRef
+  } = deps
+
   const bulkArchivingTopicsRef = useRef(false)
   const [isTopicSelectionMode, setIsTopicSelectionMode] = useState(false)
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set())
@@ -60,26 +71,26 @@ export function useTopicSelection(deps: TopicSelectionDeps) {
   const handleArchiveSelectedTopics = useCallback(async () => {
     if (bulkArchivingTopicsRef.current) return
 
-    const topicsToArchive = deps.topicsRef.current.filter((topic) => selectedTopicIds.has(topic.id) && !topic.pinned)
+    const topicsToArchive = topicsRef.current.filter((topic) => selectedTopicIds.has(topic.id) && !topic.pinned)
     if (topicsToArchive.length === 0) return
 
     bulkArchivingTopicsRef.current = true
     setIsBulkArchivingTopics(true)
     const topicIds = topicsToArchive.map((topic) => topic.id)
     const topicIdSet = new Set(topicIds)
-    const activeTopicId = deps.activeTopicIdRef.current
+    const activeTopicId = activeTopicIdRef.current
     const replacement = topicIdSet.has(activeTopicId)
-      ? findLatestActive(deps.topicsRef.current.filter((topic) => !topicIdSet.has(topic.id)))
+      ? findLatestActive(topicsRef.current.filter((topic) => !topicIdSet.has(topic.id)))
       : undefined
 
     try {
-      const result = await deps.deleteTopicsByIds(topicIds)
+      const result = await deleteTopicsByIds(topicIds)
       const deletedIds = [...result.deletedIds]
       if (deletedIds.length === 0) {
-        await deps.refreshTopics().catch((err) => {
+        await refreshTopics().catch((err) => {
           logger.warn('Failed to refresh after stale topic batch archive', { err })
         })
-        toast.info(deps.t('recycle_bin.already_moved'))
+        toast.info(t('recycle_bin.already_moved'))
         return
       }
 
@@ -88,41 +99,41 @@ export function useTopicSelection(deps: TopicSelectionDeps) {
         onUndo: () =>
           restoreRecycleBinItems({
             ids: deletedIds,
-            restore: deps.restoreTopic,
+            restore: restoreTopic,
             getActive: (id) => dataApiService.get(`/topics/${id}`),
-            refresh: deps.refreshTopics
+            refresh: refreshTopics
           })
       })
 
-      await deps.refreshTopics().catch((err) => {
+      await refreshTopics().catch((err) => {
         logger.warn('Failed to refresh topics after batch archive', { err })
       })
 
       const deletedIdSet = new Set(deletedIds)
-      const currentActiveTopicId = deps.activeTopicIdRef.current
+      const currentActiveTopicId = activeTopicIdRef.current
       if (deletedIdSet.has(activeTopicId) && (!currentActiveTopicId || deletedIdSet.has(currentActiveTopicId))) {
-        if (replacement) deps.setActiveTopic(replacement)
-        else deps.clearActiveTopic()
+        if (replacement) setActiveTopic(replacement)
+        else clearActiveTopic()
       }
       handleCancelTopicSelection()
     } catch (err) {
       logger.error('Failed to batch archive topics', { topicIds, err })
-      if (isTrashTargetNotFoundError(err)) toast.info(deps.t('recycle_bin.already_moved'))
-      else if (isTrashTopicBusyError(err)) toast.info(deps.t('recycle_bin.move.blocked_generation'))
-      else toast.error(deps.t('recycle_bin.move_failed'))
+      if (isTrashTargetNotFoundError(err)) toast.info(t('recycle_bin.already_moved'))
+      else if (isTrashTopicBusyError(err)) toast.info(t('recycle_bin.move.blocked_generation'))
+      else toast.error(t('recycle_bin.move_failed'))
     } finally {
       bulkArchivingTopicsRef.current = false
       setIsBulkArchivingTopics(false)
     }
   }, [
-    deps.clearActiveTopic,
-    deps.deleteTopicsByIds,
+    clearActiveTopic,
+    deleteTopicsByIds,
     handleCancelTopicSelection,
-    deps.refreshTopics,
-    deps.restoreTopic,
+    refreshTopics,
+    restoreTopic,
     selectedTopicIds,
-    deps.setActiveTopic,
-    deps.t
+    setActiveTopic,
+    t
   ])
   return {
     isTopicSelectionMode,

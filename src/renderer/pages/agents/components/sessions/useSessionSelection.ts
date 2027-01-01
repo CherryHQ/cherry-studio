@@ -31,6 +31,19 @@ export interface SessionSelectionDeps {
  * component stays inside its renderer perf budget: the cluster owns its own state and callbacks.
  */
 export function useSessionSelection(deps: SessionSelectionDeps) {
+  const {
+    activeSessionIdRef,
+    deleteSessions,
+    readSessionListItems,
+    reload,
+    requestFileNavigation,
+    restoreSession,
+    setActiveSessionId,
+    setTrackedActiveSessionId,
+    t,
+    withOptimisticNames
+  } = deps
+
   const [isSessionSelectionMode, setIsSessionSelectionMode] = useState(false)
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set())
   const [isBulkArchivingSessions, setIsBulkArchivingSessions] = useState(false)
@@ -63,13 +76,13 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
   const handleArchiveSelectedSessions = useCallback(async () => {
     if (bulkArchivingSessionsRef.current) return
 
-    const allSessions = deps.withOptimisticNames(deps.readSessionListItems())
+    const allSessions = withOptimisticNames(readSessionListItems())
     const sessionsToArchive = allSessions.filter((session) => selectedSessionIds.has(session.id) && !session.pinned)
     if (sessionsToArchive.length === 0) return
 
     const sessionIds = sessionsToArchive.map((session) => session.id)
     const sessionIdSet = new Set(sessionIds)
-    const activeSessionIdAtStart = deps.activeSessionIdRef.current
+    const activeSessionIdAtStart = activeSessionIdRef.current
     const wasActive = sessionIdSet.has(activeSessionIdAtStart ?? '')
     const replacement = wasActive
       ? findLatestActive(allSessions.filter((session) => !sessionIdSet.has(session.id)))
@@ -80,17 +93,17 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
       bulkArchivingSessionsRef.current = true
       setIsBulkArchivingSessions(true)
       try {
-        const result = await deps.deleteSessions(sessionIds)
+        const result = await deleteSessions(sessionIds)
         if (!result) {
-          if (replacement && wasActive && deps.activeSessionIdRef.current === replacement.id) {
-            deps.setActiveSessionId(activeSessionIdAtStart)
+          if (replacement && wasActive && activeSessionIdRef.current === replacement.id) {
+            setActiveSessionId(activeSessionIdAtStart)
           }
           return
         }
 
         const deletedIds = [...result.deletedIds]
         if (deletedIds.length === 0) {
-          toast.info(deps.t('recycle_bin.already_moved'))
+          toast.info(t('recycle_bin.already_moved'))
           return
         }
 
@@ -99,31 +112,31 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
           onUndo: () =>
             restoreRecycleBinItems({
               ids: deletedIds,
-              restore: deps.restoreSession,
+              restore: restoreSession,
               getActive: (id) => dataApiService.get(`/agent-sessions/${id}`),
               isNotFound: isAgentSessionNotFoundError,
-              refresh: deps.reload
+              refresh: reload
             })
         })
 
         const deletedIdSet = new Set(deletedIds)
-        const currentActiveSessionId = deps.activeSessionIdRef.current
+        const currentActiveSessionId = activeSessionIdRef.current
         if (wasActive && deletedIdSet.has(activeSessionIdAtStart ?? '') && !replacement) {
-          deps.setTrackedActiveSessionId(null, null)
+          setTrackedActiveSessionId(null, null)
         } else if (
           deletedIdSet.has(activeSessionIdAtStart ?? '') &&
           (!currentActiveSessionId || deletedIdSet.has(currentActiveSessionId))
         ) {
-          deps.setActiveSessionId(replacement?.id ?? null)
+          setActiveSessionId(replacement?.id ?? null)
         }
 
         handleCancelSessionSelection()
       } catch (err) {
         logger.error('Failed to batch archive sessions', { sessionIds, err })
-        if (replacement && wasActive && deps.activeSessionIdRef.current === replacement.id) {
-          deps.setActiveSessionId(activeSessionIdAtStart)
+        if (replacement && wasActive && activeSessionIdRef.current === replacement.id) {
+          setActiveSessionId(activeSessionIdAtStart)
         }
-        toast.error(deps.t('recycle_bin.move_failed'))
+        toast.error(t('recycle_bin.move_failed'))
       } finally {
         bulkArchivingSessionsRef.current = false
         setIsBulkArchivingSessions(false)
@@ -133,7 +146,7 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     if (replacement && wasActive) {
       const transition = () => {
         if (bulkArchivingSessionsRef.current) return
-        deps.setTrackedActiveSessionId(replacement.id, replacement)
+        setTrackedActiveSessionId(replacement.id, replacement)
         void performArchive()
       }
       const activeSession = allSessions.find((session) => session.id === activeSessionIdAtStart)
@@ -141,23 +154,23 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
         activeSession &&
         buildAgentFileWorkspaceKey(activeSession.workspaceId, activeSession.workspace?.path) ===
           buildAgentFileWorkspaceKey(replacement.workspaceId, replacement.workspace?.path)
-      if (!preservesFileWorkspace && deps.requestFileNavigation) deps.requestFileNavigation(transition)
+      if (!preservesFileWorkspace && requestFileNavigation) requestFileNavigation(transition)
       else transition()
     } else {
       await performArchive()
     }
   }, [
-    deps.deleteSessions,
+    deleteSessions,
     handleCancelSessionSelection,
-    deps.readSessionListItems,
-    deps.reload,
-    deps.requestFileNavigation,
-    deps.restoreSession,
+    readSessionListItems,
+    reload,
+    requestFileNavigation,
+    restoreSession,
     selectedSessionIds,
-    deps.setActiveSessionId,
-    deps.setTrackedActiveSessionId,
-    deps.t,
-    deps.withOptimisticNames
+    setActiveSessionId,
+    setTrackedActiveSessionId,
+    t,
+    withOptimisticNames
   ])
   return {
     isSessionSelectionMode,

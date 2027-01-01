@@ -414,7 +414,17 @@ const SessionItem = ({
       }
       selectSession()
     },
-    [active, handleOpenInNewTab, isSelected, isSelectionMode, onOpenInNewTab, onToggleSelection, pinned, selectSession]
+    [
+      active,
+      handleOpenInNewTab,
+      isSelected,
+      isSelectionMode,
+      onOpenInNewTab,
+      onToggleSelection,
+      pinned,
+      selectSession,
+      session.id
+    ]
   )
 
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
@@ -427,7 +437,7 @@ const SessionItem = ({
       if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
       event.preventDefault()
     },
-    [canOpenInNewTab, rowState.renaming]
+    [canOpenInNewTab, isSelectionMode, rowState.renaming]
   )
 
   // Cancel the release to stop Blink's Linux PRIMARY-selection paste.
@@ -436,7 +446,7 @@ const SessionItem = ({
       if (event.button !== 1 || rowState.renaming) return
       event.preventDefault()
     },
-    [canOpenInNewTab, isSelectionMode, rowState.renaming]
+    [rowState.renaming]
   )
 
   const handleAuxClick = useCallback(
