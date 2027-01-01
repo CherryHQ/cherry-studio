@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PluginsCatalogStatus } from '@renderer/components/extensions/ExtensionsContext'
 import { ipcApi } from '@renderer/ipc'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
-import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import { type PluginCatalogItem, pluginInstallSourceInputSchema } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 import { MarketplaceSkillDialog } from '../MarketplaceSkillDialog'
@@ -162,7 +162,7 @@ it('can uninstall local members while the refreshed remote ZIP manifest is unkno
   )
 })
 
-it('previews and confirms or cancels GitHub plugin packages through PluginInstallReviewDialog and shows 0-skill installed state', async () => {
+it.each([true, false])('reviews GitHub packages (explicit ref: %s)', async (preserveGithubRef) => {
   const user = userEvent.setup()
   const githubPlugin: MarketplaceSkill = {
     ...skill,
@@ -174,7 +174,8 @@ it('previews and confirms or cancels GitHub plugin packages through PluginInstal
     subscription: {
       sourceId: 'claude-mkt',
       kind: 'github',
-      url: 'https://github.com/anthropics/claude-plugins/tree/main/plugins/code-review'
+      url: 'https://github.com/anthropics/claude-plugins/tree/main/plugins/code-review',
+      ...(preserveGithubRef ? { preserveGithubRef: true } : {})
     }
   }
   const previewPayload = {
@@ -215,8 +216,11 @@ it('previews and confirms or cancels GitHub plugin packages through PluginInstal
     skills: [],
     mcpServers: previewPayload.mcpServers
   }
-  vi.mocked(ipcApi.request).mockImplementation(async (route) => {
-    if (route === 'plugin.install.preview') return previewPayload
+  vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+    if (route === 'plugin.install.preview') {
+      pluginInstallSourceInputSchema.parse(input)
+      return previewPayload
+    }
     if (route === 'plugin.install.confirm') return confirmedPlugin
     return undefined
   })
@@ -245,7 +249,8 @@ it('previews and confirms or cancels GitHub plugin packages through PluginInstal
   await waitFor(() => {
     expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.preview', {
       kind: 'url',
-      target: githubPlugin.subscription!.url
+      target: githubPlugin.subscription!.url,
+      ...(preserveGithubRef ? { preserveGithubRef: true } : {})
     })
   })
   expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())

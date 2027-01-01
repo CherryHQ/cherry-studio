@@ -132,7 +132,9 @@ export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
 })
 
 export const pluginInstallSourceInputSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('url'), target: z.string().min(1).max(2048) }).strict(),
+  z
+    .object({ kind: z.literal('url'), target: z.string().min(1).max(2048), preserveGithubRef: z.boolean().optional() })
+    .strict(),
   z.object({ kind: z.literal('local_dir'), target: z.string().min(1).max(4096) }).strict(),
   z.object({ kind: z.literal('zip'), target: z.string().min(1).max(4096) }).strict()
 ])
