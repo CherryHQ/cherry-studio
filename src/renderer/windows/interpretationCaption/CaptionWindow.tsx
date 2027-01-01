@@ -3,13 +3,17 @@ import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { AudioMark } from '@renderer/components/interpretation/AudioMark'
 import { refusalReason } from '@renderer/components/interpretation/captionErrors'
 import { CaptionFlow } from '@renderer/components/interpretation/CaptionFlow'
 import { type CaptionSession, useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { hasText } from '@renderer/components/interpretation/captionStage'
 import { captionMetrics, captionStyle } from '@renderer/components/interpretation/captionStyle'
+import { chosenTexts } from '@renderer/components/interpretation/transcript'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
+import { useTranscriptKeeping } from '@renderer/components/interpretation/useTranscriptKeeping'
 import { ipcApi } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { isLinux } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { CaptionSegment, InterpretationSessionState } from '@shared/ai/interpretation'
@@ -51,7 +55,8 @@ const CaptionWindow: FC = () => {
 
 const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> = ({ session, state }) => {
   const { t } = useTranslation()
-  const { sessionId } = state
+  const { sessionId, engine } = state
+  const providerId = engine.kind === 'cloud' ? engine.providerId : undefined
   const ended = state.phase === 'stopped' || state.phase === 'failed'
   const content = useRef<HTMLDivElement>(null)
   const { panel, setPanel, needsRoom } = useCaptionPanel()
@@ -85,11 +90,13 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const [refusal, setRefusal] = useRefusal()
   const hasCaptions = session.segments.some((segment) => hasText(segment, metrics))
   const message = useCaptionMessage(session, hasCaptions, refusal, useLostSource())
+  const keeping = useTranscriptKeeping(sessionId)
+  const hasTranscript = ended && session.segments.some((segment) => chosenTexts(segment).length > 0)
 
-  // The focused button went away with the toolbar.
+  // The focused button went away with the toolbar, or with the question that it answered.
   useEffect(() => {
     if (ended && document.hasFocus() && document.activeElement === document.body) content.current?.focus()
-  }, [ended])
+  }, [ended, keeping.status])
 
   const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
   const refuse = (error: unknown) => setRefusal(refusalReason(error))
@@ -144,11 +151,12 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
           <CaptionEndCard
             session={session}
             problem={refusal ?? (state.phase === 'failed' ? state.reason : undefined)}
+            keeping={hasTranscript ? keeping : undefined}
             transcriptOpen={transcript.open}
             onTranscript={transcript.toggle}
             onRestart={() => {
               setRefusal(undefined)
-              const input = { engineId: state.engine.id, directions: [...state.directions] }
+              const input = { engineId: engine.id, directions: [...state.directions] }
               void ipcApi.request('ai.interpretation.session.start', input).catch(refuse)
             }}
             onOpenPermission={(missing) =>
@@ -160,6 +168,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
                 )
                 .catch(ignore)
             }
+            onOpenProviderSettings={providerId ? () => openRoute('/settings/provider', { id: providerId }) : undefined}
             onClose={() => void ipcApi.request('window.close')}
           />
         ) : (
@@ -173,9 +182,25 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
       {!ended && (
         <div
           {...SEE_THROUGH}
-          className="flex shrink-0 items-center justify-center px-2"
+          className={cn(
+            'flex shrink-0 items-center justify-center px-2',
+            // The mark keeps its width, and the toolbar gives way.
+            engine.kind === 'cloud' &&
+              '@container grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(min-content,1fr)] gap-2'
+          )}
           style={{ height: STRIP_HEIGHT }}>
-          {strip}
+          {engine.kind === 'cloud' ? (
+            <>
+              <div {...SEE_THROUGH} className="col-start-2 flex min-w-0 justify-center">
+                {strip}
+              </div>
+              <div {...SEE_THROUGH} className="flex max-w-[40cqw] justify-end justify-self-end">
+                <AudioMark engine={engine} paused={state.phase === 'paused'} explained={showsToolbar} />
+              </div>
+            </>
+          ) : (
+            strip
+          )}
         </div>
       )}
       {transcript.open && hasPanelRoom && (

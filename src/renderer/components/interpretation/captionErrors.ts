@@ -20,6 +20,9 @@ export const ERROR_KEYS = {
   service_stopped: 'interpretation.error.service_stopped'
 } as const satisfies Record<InterpretationErrorReason, string>
 
+/** What someone can put right in the settings of the provider. */
+export const PROVIDER_REASONS: ReadonlySet<InterpretationErrorReason> = new Set(['key_required'])
+
 /** Why the main process refused a command. */
 export function refusalReason(error: unknown): InterpretationErrorReason {
   const reasons = Object.keys(interpretationErrorCodes) as InterpretationErrorReason[]

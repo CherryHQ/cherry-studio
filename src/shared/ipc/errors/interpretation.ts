@@ -19,3 +19,11 @@ export const interpretationErrorCodes = {
 } as const
 
 export type InterpretationErrorReason = keyof typeof interpretationErrorCodes
+
+/** Why a kept transcript cannot be read. No session fails for these reasons. */
+export const transcriptErrorCodes = {
+  transcript_not_found: 'INTERPRETATION_TRANSCRIPT_NOT_FOUND',
+  transcript_unreadable: 'INTERPRETATION_TRANSCRIPT_UNREADABLE'
+} as const
+
+export type TranscriptErrorReason = keyof typeof transcriptErrorCodes

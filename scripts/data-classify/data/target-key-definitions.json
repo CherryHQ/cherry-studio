@@ -2210,6 +2210,13 @@
       "defaultValue": "sensitive",
       "status": "classified",
       "description": "How easily a sound counts as speech during live interpretation"
+    },
+    {
+      "targetKey": "feature.interpretation.transcript.keep",
+      "type": "PreferenceTypes.InterpretationTranscriptKeeping",
+      "defaultValue": "ask",
+      "status": "classified",
+      "description": "Whether transcripts of interpretation sessions are kept on this computer. Nothing is stored until the user has agreed"
     }
   ]
 }

@@ -1,7 +1,11 @@
 import { application } from '@application'
-import { interpretationIpcError } from '@main/ai/interpretation/InterpretationRuntimeError'
+import { interpretationIpcError, InterpretationRuntimeError } from '@main/ai/interpretation/InterpretationRuntimeError'
 import type { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import type { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
+import type { InterpretationTranscriptService } from '@main/ai/interpretation/transcripts/InterpretationTranscriptService'
+import { TranscriptReadError } from '@main/ai/interpretation/transcripts/TranscriptReadError'
+import { transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
@@ -21,6 +25,18 @@ async function callMicrophone<T>(operation: (service: InterpretationMicrophoneSe
   }
 }
 
+async function callTranscripts<T>(operation: (service: InterpretationTranscriptService) => Promise<T>): Promise<T> {
+  try {
+    return await operation(application.get('InterpretationTranscriptService'))
+  } catch (error) {
+    if (error instanceof TranscriptReadError) {
+      throw new IpcError(transcriptErrorCodes[error.reason], error.reason, { reason: error.reason })
+    }
+    // Anything else comes from the disk, and no engine has failed.
+    throw error instanceof InterpretationRuntimeError ? interpretationIpcError(error) : error
+  }
+}
+
 export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequestSchemas> = {
   'ai.interpretation.engine.list': () => callInterpretation((service) => service.listEngines()),
   'ai.interpretation.engine.list_models': () => callInterpretation((service) => service.listModels()),
@@ -31,8 +47,11 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.session.resume': ({ sessionId }) => callInterpretation((service) => service.resume(sessionId)),
   'ai.interpretation.session.stop': ({ sessionId }) => callInterpretation((service) => service.stop(sessionId)),
   'ai.interpretation.session.get_snapshot': () => callInterpretation((service) => service.getSnapshot()),
-  'ai.interpretation.session.clear_transcript': ({ sessionId }) =>
-    callInterpretation((service) => service.clearTranscript(sessionId)),
+  'ai.interpretation.transcript.list': () => callTranscripts((service) => service.list()),
+  'ai.interpretation.transcript.read': ({ sessionId }) => callTranscripts((service) => service.read(sessionId)),
+  'ai.interpretation.transcript.retry': () => callTranscripts((service) => service.retry()),
+  'ai.interpretation.transcript.delete': ({ sessionId }) => callTranscripts((service) => service.delete(sessionId)),
+  'ai.interpretation.transcript.delete_all': () => callTranscripts((service) => service.deleteAll()),
   'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
   'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
   'ai.interpretation.system_sound.get_state': () => callMicrophone((service) => service.getSystemSoundState()),

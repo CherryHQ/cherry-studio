@@ -104,6 +104,8 @@ export type InterpretationCaptionEdge = 'none' | 'outline' | 'shadow'
 export type InterpretationAudioSource = 'microphone' | 'system' | 'both'
 /** How easily a sound counts as speech, from distant voices to noisy rooms. */
 export type InterpretationMicrophoneSensitivity = 'sensitive' | 'medium' | 'noise-resistant'
+/** `ask` until someone has answered. Only `on` stores anything. */
+export type InterpretationTranscriptKeeping = 'ask' | 'on' | 'off'
 
 export const SELECTION_ACTION_RUNNERS = ['default', 'assistant', 'agent'] as const
 export type SelectionActionRunner = (typeof SELECTION_ACTION_RUNNERS)[number]

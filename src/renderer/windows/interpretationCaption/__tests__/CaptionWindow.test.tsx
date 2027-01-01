@@ -1,3 +1,4 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -64,6 +65,7 @@ describe('CaptionWindow', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en-US')
     captionIpc.reset()
+    MockUseCacheUtils.resetMocks()
     captionIpc.answer('ai.interpretation.caption_window.set_layout', (layout) => ({
       stripSide: 'above',
       stripHeight: (layout as { stripHeight: number }).stripHeight,
@@ -268,6 +270,15 @@ describe('CaptionWindow', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Open system settings' }))
       expect(captionIpc.requestsTo('ai.interpretation.system_sound.open_settings')).toHaveLength(1)
       expect(captionIpc.requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(0)
+    })
+
+    it.each([
+      ['microphone', 'The microphone cut out. 5 s have captions of the computer only.'],
+      ['system', "The computer's sound cut out. 5 s have captions of the microphone only."]
+    ] as const)('says which of two sources was missing: %s', async (missing, text) => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'audio-lost', missing } })
+      expect(status()).toBe(text)
     })
 
     it('offers system settings when microphone permission is denied', async () => {
@@ -533,6 +544,37 @@ describe('CaptionWindow', () => {
       expect(entries().at(-1)).toBe('01:10 LinAnd now?现在呢？')
     })
 
+    it('has the gap that only becomes known after the end', async () => {
+      await open(snapshot('running'))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+      await send({ type: 'gap', gap: { fromMs: 7_000, toMs: 9_000, reason: 'audio-lost' } })
+      await userEvent.click(opener())
+      expect(entries()).toEqual([expect.stringMatching(/^00:07 .*2 s/)])
+    })
+
+    it('lists and copies the gaps of both sources, also when they begin together', async () => {
+      const reported = vi.spyOn(console, 'error')
+      const gap = { fromMs: 2_000, toMs: 5_000, reason: 'audio-lost' } as const
+      const user = userEvent.setup()
+      const write = clipboard()
+      const gaps = [
+        { ...gap, missing: 'microphone' as const },
+        { ...gap, missing: 'system' as const }
+      ]
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })], gaps }))
+      await user.click(opener())
+      const lines = [
+        '00:02 The microphone cut out. 3 s have captions of the computer only.',
+        "00:02 The computer's sound cut out. 3 s have captions of the microphone only."
+      ]
+      expect(entries().slice(1)).toEqual(lines)
+      await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
+      expect(write.mock.calls[0][0].split('\n\n').slice(1)).toEqual(lines)
+      // React complains when two entries have one key.
+      expect(reported).not.toHaveBeenCalled()
+    })
+
     it('says that nothing is finished yet, and has nothing to copy', async () => {
       await open(snapshot('running', { segments: [segment('a', 1, 'Wel')] }))
       await userEvent.click(opener())
@@ -652,6 +694,93 @@ describe('CaptionWindow', () => {
     })
   })
 
+  describe('keeping the transcript', () => {
+    const KEEP = 'feature.interpretation.transcript.keep'
+    const said = { segments: [segment('a', 1, 'Hi.', { final: true })] }
+    const question = () => screen.queryByRole('group', { name: 'Keep transcripts on this computer?' })
+    /** The main process says whether it could store the session. */
+    const store = (problem?: 'disk-full' | 'no-access' | 'unknown', sessionId = SESSION) =>
+      MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', {
+        sessionId,
+        ...(problem && { problem })
+      })
+
+    it.each([
+      { answer: 'Keep', saved: 'on' },
+      { answer: "Don't keep", saved: 'off' }
+    ])('is asked once a session has ended, until someone answers: $answer', async ({ answer, saved }) => {
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+      await open(snapshot('running', said))
+      expect(question()).toBeNull()
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(question()).toHaveTextContent('Otherwise, starting again deletes this text.')
+      expect(storedPreferences.values).not.toHaveProperty(KEEP)
+
+      await userEvent.click(within(question()!).getByRole('button', { name: answer }))
+      expect(storedPreferences.values).toHaveProperty(KEEP, saved)
+      expect(question()).toBeNull()
+      // The button is gone, and the arrow keys still move the window.
+      expect(screen.getByRole('group', { name: 'Live captions' })).toHaveFocus()
+    })
+
+    it('is asked again after the next session while there is no answer', async () => {
+      await open(snapshot('stopped', said))
+      expect(question()).toBeVisible()
+      const sessionId = 'b2a1c6de-0000-4000-8000-000000000002'
+      await send({ type: 'state', state: stateOf('starting', { sessionId }), clock: CLOCK })
+      expect(question()).toBeNull()
+      await send({ type: 'segment', segment: said.segments[0] })
+      await send({ type: 'state', state: stateOf('failed', { sessionId, reason: 'connection_lost' }), clock: CLOCK })
+      expect(question()).toBeVisible()
+    })
+
+    it('is not asked when nothing was said', async () => {
+      await open(snapshot('stopped'))
+      expect(question()).toBeNull()
+      storedPreferences.values = { [KEEP]: 'off' }
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(screen.queryByText(/deletes this text/)).toBeNull()
+    })
+
+    it('is confirmed once this session is stored', async () => {
+      storedPreferences.values = { [KEEP]: 'on' }
+      await open(snapshot('running', said))
+      act(() => store(undefined, 'an earlier session'))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(question()).toBeNull()
+      expect(screen.queryByText('Kept on this computer.')).toBeNull()
+      act(() => store())
+      expect(screen.getByText('Kept on this computer.')).toBeVisible()
+      expect(screen.queryByText(/deletes this text/)).toBeNull()
+    })
+
+    it('warns before the text is lost when transcripts are not kept', async () => {
+      storedPreferences.values = { [KEEP]: 'off' }
+      await open(snapshot('running', said))
+      await send({ type: 'state', state: stateOf('failed', { reason: 'connection_lost' }), clock: CLOCK })
+      expect(screen.getByText('Not kept. Starting again deletes this text.')).toBeVisible()
+      expect(screen.getByRole('alert')).toHaveTextContent('The connection could not be restored.')
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    })
+
+    it.each([
+      { problem: 'disk-full', text: /because the disk is full\. Starting again deletes this text\./ },
+      { problem: 'no-access', text: /may not write to its folder\. Starting again deletes this text\./ },
+      { problem: 'unknown', text: /could not be kept\. Starting again deletes this text\./ }
+    ] as const)('says why it failed and tries again: $problem', async ({ problem, text }) => {
+      storedPreferences.values = { [KEEP]: 'on' }
+      await open(snapshot('running', said))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      act(() => store(problem))
+      expect(screen.getByText(text)).toBeVisible()
+
+      captionIpc.answer('ai.interpretation.transcript.retry', () => store())
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(screen.getByText('Kept on this computer.')).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    })
+  })
+
   describe('toolbar', () => {
     const toolbar = () => screen.queryByRole('toolbar', { name: 'Interpretation controls' })
     const button = (name: string | RegExp) => within(toolbar()!).getByRole('button', { name })
@@ -731,18 +860,76 @@ describe('CaptionWindow', () => {
       expect(names.filter((_, index) => (buttons[index] as HTMLButtonElement).disabled)).toEqual(disabled)
     })
 
-    it.each(['starting', 'running', 'paused', 'reconnecting', 'stopping'] as const)(
-      'says where the audio goes while %s',
+    it.each(['starting', 'running', 'switching', 'paused', 'reconnecting', 'stopping'] as const)(
+      'says that the audio stays here while %s',
       async (phase) => {
-        const { unmount } = await open(snapshot(phase, { state: { reason: 'user' } }))
+        await open(snapshot(phase, { state: { reason: 'user' } }))
         expect(toolbar()).toHaveTextContent('Audio stays on this computer')
-        unmount()
-
-        const engine = { id: 'engine', name: 'Engine', kind: 'cloud', service: 'Example Cloud' }
-        await open(snapshot(phase, { state: { reason: 'user', engine } }))
-        expect(toolbar()).toHaveTextContent('Audio is sent to Example Cloud')
+        expect(screen.getAllByText(/audio/i)).toHaveLength(1)
       }
     )
+
+    describe('with a cloud engine', () => {
+      const CLOUD = { id: 'cloud', name: 'Engine', kind: 'cloud', service: 'Example Cloud', providerId: 'example' }
+      const SENT = 'Audio is sent to Example Cloud'
+      const NOT_SENT = 'No audio is being sent'
+      const visible = { selector: '[aria-hidden]' }
+      const read = { selector: '.sr-only' }
+
+      it.each(['starting', 'running', 'switching', 'reconnecting', 'stopping'] as const)(
+        'names who receives the audio for as long as the session is %s',
+        async (phase) => {
+          await openWithTimers(snapshot(phase, { state: { engine: CLOUD } }))
+          expect(screen.getByText(SENT, read)).toBeInTheDocument()
+          expect(toolbar()).not.toHaveTextContent('Example Cloud')
+
+          await act(() => vi.advanceTimersByTimeAsync(600_000))
+          expect(toolbar()).not.toBeInTheDocument()
+          expect(screen.getByText('Example Cloud', visible)).toBeVisible()
+          expect(screen.getByText(SENT, read)).toBeInTheDocument()
+        }
+      )
+
+      it('says that nothing is sent while paused, and names the service again afterwards', async () => {
+        await open(snapshot('running', { state: { engine: CLOUD } }))
+        await send({ type: 'state', state: stateOf('paused', { reason: 'user', engine: CLOUD }), clock: CLOCK })
+        expect(screen.getByText(NOT_SENT, read)).toBeInTheDocument()
+        expect(screen.queryByText(/Example Cloud/)).not.toBeInTheDocument()
+
+        await send({ type: 'state', state: stateOf('running', { engine: CLOUD }), clock: CLOCK })
+        expect(screen.getByText(SENT, read)).toBeInTheDocument()
+        expect(screen.queryByText(NOT_SENT)).not.toBeInTheDocument()
+      })
+
+      it('calls a demo a demo, because it hears no audio', async () => {
+        await open(snapshot('running', { state: { engine: { ...CLOUD, demo: 'conversation' } } }))
+        expect(screen.getByText('Demo engine in the cloud', read)).toBeInTheDocument()
+        expect(screen.queryByText(/Example Cloud/)).not.toBeInTheDocument()
+      })
+
+      it('says nothing about audio once the session has ended', async () => {
+        await open(snapshot('running', { state: { engine: CLOUD } }))
+        await send({ type: 'state', state: stateOf('stopped', { engine: CLOUD }), clock: CLOCK })
+        expect(screen.queryByText(/Example Cloud|No audio/)).not.toBeInTheDocument()
+      })
+
+      it('leads to the settings of its provider when the key is missing', async () => {
+        await open(snapshot('failed', { state: { reason: 'key_required', engine: CLOUD } }))
+        await userEvent.click(screen.getByRole('button', { name: 'Open provider settings' }))
+        expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
+          { path: '/settings/provider?id=example' }
+        ])
+      })
+
+      it.each([
+        ['another reason', { reason: 'connection_lost', engine: CLOUD }],
+        ['an engine without a provider', { reason: 'key_required', engine: { ...CLOUD, providerId: undefined } }]
+      ])('does not offer these settings for %s', async (_name, state) => {
+        await open(snapshot('failed', { state }))
+        expect(screen.getByRole('button', { name: 'Start again' })).toBeVisible()
+        expect(screen.queryByRole('button', { name: 'Open provider settings' })).not.toBeInTheDocument()
+      })
+    })
 
     it('counts the time while the session runs and stops with it', async () => {
       await openWithTimers(snapshot('running', { clock: { elapsedMs: 58_000, running: true } }))

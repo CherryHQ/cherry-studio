@@ -71,7 +71,9 @@ does not report the pointer to a window that lets clicks through, so nothing pas
 wide as the transcript while that is open.
 
 The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
-`captionNotice.ts` decides what is said about the state. What the settings page shares with it is in
+`captionNotice.ts` decides what is said about the state. `AudioMark` names the service of a cloud engine for as long
+as the session lasts, and the closing card leads to the settings of `engine.providerId` for the reasons in
+`PROVIDER_REASONS`: add a new reason there if these settings can solve it. What the settings page shares with it is in
 [`src/renderer/components/interpretation`](../../../renderer/components/interpretation): `captionSession.ts` follows
 the events, and `captionStage.ts` decides which utterances are on the screen and for how long.
 
@@ -85,11 +87,39 @@ session has ended.
 
 ## Delete what was said
 
-The service keeps the text of the last session in memory only, also after the caption window has been closed. The
-next session replaces it, and switching the plugin off deletes it. `session.clear_transcript` with the `sessionId` of
-`state` deletes it earlier; main-process code calls `clearTranscript(sessionId)`. Both are refused with
-`invalid_request` until that session has ended, so offer them only in phase `stopped` or `failed`. Phase, failure
-reason and clock stay, because they hold no text.
+`InterpretationSessionService` keeps the text of the last session in memory only, also after the caption window has
+been closed. The next session replaces it, and switching the plugin off deletes it. `onTextDropped` names a session
+once its text has left the memory.
+
+To delete what was said, use `InterpretationTranscriptService.delete(sessionId)`, or `ai.interpretation.transcript.delete`
+in a window. It removes the text from the disk, from memory and from every window, and is refused with
+`invalid_request` until that session has ended, so offer it only in phase `stopped` or `failed`. Phase, failure
+reason and clock stay, because they hold no text. `InterpretationSessionService.clearTranscript`
+alone would leave the file on the disk.
+
+## Kept transcripts
+
+`InterpretationTranscriptService` stores what was said once the preference `feature.interpretation.transcript.keep` is
+`on`, and nothing before. The [transcripts Spec](../../../../.agents/notes/proposed/feature/2026-12-31-interpretation-transcripts.md)
+owns the rules. Each session has a folder named by its ID, outside everything that Cherry Studio backs up.
+
+- `list()` gives the heads of all sessions that have ended, latest first, and `read(sessionId)` the whole text with
+  IDs and revisions unchanged. `read` throws a `TranscriptReadError`: `transcript_not_found` or `transcript_unreadable`.
+  Windows use `ai.interpretation.transcript.list` and `read`, and list again after `transcript.changed`.
+- `onDeleted` names sessions whose text is gone for good, neither on the disk nor in memory. Stop what still works with
+  it. A kept session that only leaves the memory is not named.
+- What is made from a transcript lies beside it, in `directoryOf(sessionId)`. Never create that folder: it is missing
+  when the transcript is not kept or was deleted, and then nothing may be stored.
+- The last gap of a session can become known a moment after its end, even when the next session has started. The
+  service stores it at once (`onLateGap`) and sends `transcript.changed` again, so what was read right after the end
+  may lack it.
+- `interpretation.transcript.result` in the shared cache says whether the last session could be stored. After a problem,
+  `transcript.retry` tries again; so does the service, once a minute. `useTranscriptKeeping` turns it, together with
+  the preference, into what the closing card and the transcript page say.
+- The text of a kept transcript never goes into a cache of a window, because it has to be gone once it is deleted.
+  `transcriptExport.ts` writes subtitles and Markdown from the same entries that the windows show.
+- Everything that touches the files goes through one queue. Keep it that way: a late write would bring back what was
+  deleted. An error of the parser quotes the text, so log its name only.
 
 ## Supply audio
 

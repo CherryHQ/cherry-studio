@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { InterpretationRuntimeError } from '@main/ai/interpretation/InterpretationRuntimeError'
+import { TranscriptReadError } from '@main/ai/interpretation/transcripts/TranscriptReadError'
 import { IpcRouter } from '@main/ipc/IpcRouter'
 import { CAPTURE_CHUNK_FRAMES, interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
 
@@ -18,12 +19,17 @@ describe('interpretation routes', () => {
     report: vi.fn(),
     write: vi.fn()
   }
+  const transcriptService = { read: vi.fn(), delete: vi.fn() }
+  const services: Record<string, unknown> = {
+    InterpretationSessionService: sessionService,
+    InterpretationMicrophoneService: micService,
+    InterpretationTranscriptService: transcriptService
+  }
   const router = new IpcRouter(interpretationRequestSchemas, interpretationHandlers)
   const input = { engineId: 'engine', directions: [{ source: 'en', target: 'zh' }] }
 
   beforeEach(() => {
-    vi.mocked(application.get).mockImplementation(((name: string) =>
-      name === 'InterpretationMicrophoneService' ? micService : sessionService) as typeof application.get)
+    vi.mocked(application.get).mockImplementation(((name: string) => services[name]) as typeof application.get)
     micService.getState.mockReset()
     micService.openSettings.mockReset()
     micService.attach.mockReset()
@@ -46,6 +52,30 @@ describe('interpretation routes', () => {
       { senderId: 'window' }
     )
     await expect(failure).rejects.toMatchObject({ code: 'INTERPRETATION_ENGINE_FAILED', message: 'engine_failed' })
+  })
+
+  it.each([
+    ['transcript_not_found', 'INTERPRETATION_TRANSCRIPT_NOT_FOUND'],
+    ['transcript_unreadable', 'INTERPRETATION_TRANSCRIPT_UNREADABLE']
+  ] as const)('tells the caller that a transcript cannot be read (%s)', async (reason, code) => {
+    transcriptService.read.mockRejectedValue(new TranscriptReadError(reason))
+    await expect(
+      router.dispatch('ai.interpretation.transcript.read', { sessionId: randomUUID() }, { senderId: 'window' })
+    ).rejects.toMatchObject({ code, data: { reason } })
+  })
+
+  it('does not blame the engine when a file cannot be deleted', async () => {
+    transcriptService.delete.mockRejectedValue(new Error('EBUSY'))
+    await expect(
+      router.dispatch('ai.interpretation.transcript.delete', { sessionId: randomUUID() }, { senderId: 'window' })
+    ).rejects.not.toMatchObject({ code: 'INTERPRETATION_ENGINE_FAILED' })
+  })
+
+  it('accepts only the ID of a session as the name of a folder', async () => {
+    await expect(
+      router.dispatch('ai.interpretation.transcript.delete', { sessionId: '../..' }, { senderId: 'window' })
+    ).rejects.toBeDefined()
+    expect(transcriptService.delete).not.toHaveBeenCalledWith('../..')
   })
 
   it('dispatches microphone and capture routes to InterpretationMicrophoneService', async () => {

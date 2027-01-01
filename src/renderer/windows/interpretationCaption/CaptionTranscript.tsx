@@ -29,7 +29,8 @@ interface CaptionTranscriptProps {
 export const CaptionTranscript: FC<CaptionTranscriptProps> = ({ session, onClose }) => {
   const { t } = useTranslation()
   const { segments, gaps, state } = session
-  const entries = useMemo(() => transcriptEntries({ segments, gaps, state }), [segments, gaps, state])
+  const ended = state.phase === 'stopped' || state.phase === 'failed'
+  const entries = useMemo(() => transcriptEntries({ segments, gaps, ended }), [segments, gaps, ended])
   const speakers = useMemo(() => listSpeakers(segments), [segments])
   const nameOf = ({ speaker }: CaptionSegment) => {
     const listed = speaker && speakers.get(speaker.id)

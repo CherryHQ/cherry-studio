@@ -12,10 +12,13 @@ export interface InterpretationDirection {
   readonly target: string
 }
 
-/** Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it. */
+/**
+ * Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it, and
+ * `providerId` the provider whose settings hold its address and key.
+ */
 export type InterpretationEngineLocation =
   | { readonly kind: 'local' }
-  | { readonly kind: 'cloud'; readonly service: string }
+  | { readonly kind: 'cloud'; readonly service: string; readonly providerId?: string }
 
 export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly id: string
@@ -103,8 +106,8 @@ export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-
 export type InterpretationSoundSource = 'microphone' | 'system'
 
 /**
- * A stretch of session time that has no captions, or no translation when the reason is `not-translated`. Only the
- * captions of the other source are there if `missing` names one.
+ * A stretch of session time that has no captions, or no translation when the reason is `not-translated`, or only
+ * those of the other source if `missing` names one.
  */
 export interface InterpretationGap {
   readonly fromMs: number
@@ -123,6 +126,8 @@ export interface InterpretationClock {
 
 interface InterpretationSessionIdentity {
   readonly sessionId: string
+  /** Milliseconds since 1970. */
+  readonly startedAt: number
   /** The same for the whole session. */
   readonly engine: InterpretationEngineIdentity
   /** Already the new ones in phase `switching`. */
@@ -259,4 +264,35 @@ export interface InterpretationSnapshot {
   readonly gaps: readonly InterpretationGap[]
   /** Present while running, once voice detection has reported. */
   readonly listening?: InterpretationListeningState
+}
+
+/** What a kept transcript says about its session. The session has ended. */
+export interface InterpretationTranscriptHead {
+  readonly sessionId: string
+  /** Milliseconds since 1970. */
+  readonly startedAt: number
+  /** Session time, without pauses. */
+  readonly durationMs: number
+  readonly engine: InterpretationEngineIdentity
+  /** As last chosen in the session. */
+  readonly directions: readonly InterpretationDirection[]
+  readonly segmentCount: number
+  readonly gapCount: number
+}
+
+/** `unreadable` when the file is damaged or written by a newer version. It can still be deleted. */
+export type InterpretationTranscriptItem =
+  | InterpretationTranscriptHead
+  | { readonly sessionId: string; readonly unreadable: true }
+
+export interface InterpretationTranscript extends InterpretationTranscriptHead {
+  /** Unchanged, in the order they first appeared. Only one that the end cut off is not `final`. */
+  readonly segments: readonly CaptionSegment[]
+  readonly gaps: readonly InterpretationGap[]
+}
+
+/** What became of the last attempt to keep a transcript. Without a `problem`, it is stored. */
+export interface InterpretationTranscriptResult {
+  readonly sessionId: string
+  readonly problem?: 'disk-full' | 'no-access' | 'unknown'
 }
