@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -48,6 +52,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+import { planSessionTransition } from '../threadOwnership'
 
 vi.mock('@main/utils/shellEnv', async (importOriginal) => {
   const actual = await importOriginal<typeof ShellEnv>()
@@ -2313,4 +2318,512 @@ it('records a full handoff divider when a missing Pi Durable edit fork is rebuil
     type: 'data-handoff',
     data: { mode: 'full', fromAgent: { id: 'ag-pi-rebuild' }, toAgent: { id: 'ag-pi-rebuild' } }
   })
+})
+
+it('rolls over near-full resume_with_delta once without detaching sibling contexts, delivers delta with large workspace file:// attachments, and guards inline CLI slash commands (AC4, AC5)', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'rollover-attachments-'))
+  onTestFinished(() => rmSync(tempDir, { recursive: true, force: true }))
+  const fileA = join(tempDir, 'service-a.log')
+  const fileB = join(tempDir, 'service-b.log')
+  writeFileSync(fileA, 'log line entry payload\n'.repeat(2_200))
+  writeFileSync(fileB, 'trace entry payload\n'.repeat(2_500))
+
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::small-64k',
+      providerId: 'test',
+      modelId: 'small-64k',
+      name: 'Small 64K',
+      contextWindow: 64_000,
+      maxOutputTokens: 4_096,
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi-roll',
+        type: 'pi-durable',
+        name: 'Pi Roll',
+        instructions: '',
+        model: 'test::small-64k',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc-roll',
+        type: 'claude-code',
+        name: 'Claude Roll',
+        instructions: '',
+        model: 'test::small-64k',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-roll', name: 'Workspace', path: '/test-ws', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'roll-session', agentId: 'ag-pi-roll', workspaceId: 'ws-roll', name: 'Rollover QA', orderKey: 'a0' })
+    .run()
+
+  let nextNative = 1
+  const reportedUsedByContext = new Map<string, number>()
+  const sentInputs: Array<{
+    runtime: 'pi-durable' | 'claude-code'
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+
+  const registerDriver = (runtime: 'pi-durable' | 'claude-code') => {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      validateSession: () => {},
+      connect: async (connectInput: AgentRuntimeConnectInput) => {
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        let ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(
+                connectInput.sessionId,
+                connectInput.branchHead,
+                undefined,
+                connectInput.excludeContextId
+              )
+            : prepareClaudeBranch(
+                connectInput.sessionId,
+                '',
+                undefined,
+                connectInput.branchHead,
+                true,
+                undefined,
+                connectInput.excludeContextId
+              )
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        return {
+          get contextId() {
+            return ctx.id
+          },
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          getContextUsage: async () => {
+            const used = reportedUsedByContext.get(ctx.id)
+            if (used === undefined) {
+              return { status: 'unknown', error: { operation: 'contextUsage', code: 'unavailable', message: 'n/a' } }
+            }
+            return {
+              status: 'confirmed',
+              value: {
+                model: 'small-64k',
+                revision: `rev-${ctx.id}-${used}`,
+                contextWindow: 64_000,
+                used: { tokens: used, precision: 'estimated' },
+                basis: 'current-context'
+              }
+            }
+          },
+          send: async (sendInput) => {
+            if (!('message' in sendInput)) return
+            const nativeId = ctx.nativeThreadId ?? `${runtime}-${nextNative++}`
+            if (ctx.status !== 'active') {
+              ctx = contexts.activateContext(ctx.id, nativeId, { supersedeSession: false }).activated
+            }
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, sendInput.message.id))
+              .run()
+            sentInputs.push({ runtime, contextId: ctx.id, input: sendInput })
+            void (async () => {
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${sendInput.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${sendInput.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            queue.close()
+          },
+          reconcile: async () => 'current',
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+  registerDriver('pi-durable')
+  registerDriver('claude-code')
+
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: () => {},
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  MockApplicationUtils.setService('CacheService', {
+    getShared: () => undefined,
+    setShared: () => {},
+    deleteShared: () => {}
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('roll-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  async function runTurn(
+    agentId: string,
+    agentType: 'pi-durable' | 'claude-code',
+    text: string,
+    extraParts: Array<{ type: 'file'; url: string; mediaType: string; filename: string }> = []
+  ) {
+    const snap: MessageSnapshot = { id: agentId, name: agentId, emoji: agentType === 'pi-durable' ? '🤖' : '🧠' }
+    const user = messages.saveMessage({
+      sessionId: 'roll-session',
+      message: {
+        role: 'user',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text }, ...extraParts] }
+      }
+    })
+    const reply = messages.saveMessage({
+      sessionId: 'roll-session',
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+    })
+    const turn = service.beginTurn({
+      sessionId: 'roll-session',
+      topicId: 'agent-session:roll-session',
+      agentId,
+      agentType,
+      modelId: 'test::small-64k',
+      assistantMessageId: reply.id,
+      userMessage: user,
+      messageSnapshot: snap
+    })
+    const source = service.openTurnStream({
+      sessionId: 'roll-session',
+      turnId: turn.turnId,
+      signal: turn.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const result = await pipeMessageStream(
+      source,
+      turn.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    expect(result.threw).toBeUndefined()
+    for (const listener of turn.listeners) {
+      await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+    }
+    return { user, reply }
+  }
+
+  // 1. Pi turn 1 activates hPi1 (includes a historical /compact mention and /tmp root path to test defanging later).
+  await runTurn('ag-pi-roll', 'pi-durable', 'Remember we discussed /compact on /usr/bin/node and /tmp earlier')
+  const hPi1 = sentInputs[0].contextId
+
+  // 2. Ordinary same-agent reuse at near-full occupancy (56K / 64K) must NEVER roll over.
+  reportedUsedByContext.set(hPi1, 56_000)
+  const piSharedTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Same agent follow-up while near full')
+  expect(sentInputs[1].contextId).toBe(hPi1)
+  expect(contexts.context(hPi1).status).toBe('active')
+
+  // Fork a sibling Branch 2 off piSharedTurn.reply.id before Branch 1 diverges and rolls over.
+  const siblingUser = messages.saveMessage({
+    sessionId: 'roll-session',
+    parentId: piSharedTurn.reply.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Sibling branch turn' }] } }
+  })
+  // Restore active node back to piSharedTurn.reply.id for Branch 1.
+  dbh.db
+    .update(agentSessionTable)
+    .set({ activeNodeId: piSharedTurn.reply.id })
+    .where(eq(agentSessionTable.id, 'roll-session'))
+    .run()
+
+  // 3. Switch to Claude (brand-new pending full handoff) and send `/compact`: full handoff is NOT silently dropped
+  // or appended as ignored command args; it prepends defanged history (`contextPlacement: 'prepend'`) so `handoffStatus: 'delivered'` stays truthful (AC5).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  const compactFullTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact')
+  expect(sentInputs[2].input.context).toBeDefined()
+  expect(sentInputs[2].input.contextMode).toBe('seed')
+  expect(sentInputs[2].input.contextPlacement).toBe('prepend')
+  const fullCompactContextText = JSON.stringify(sentInputs[2].input.context)
+  expect(fullCompactContextText).toContain('/\u2060compact')
+  expect(fullCompactContextText).toContain('/usr/bin/node')
+  expect(fullCompactContextText).toContain('/tmp')
+  expect(fullCompactContextText).not.toContain('/\u2060tmp')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', compactFullTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-pi-roll' }, toAgent: { id: 'ag-cc-roll' } }
+  })
+
+  // 4. Switch back to Pi (hPi1 is still 56K / 64K -> deltaHeadroom=0 < 1,024 while freshHeadroom > 0):
+  // pre-admission rollover uses one-shot excludeContextId to allocate fresh hPi2 without detaching hPi1 (AC4).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-pi-roll' })
+  const rolledTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Resume on Pi after Claude turn')
+  const hPi2 = sentInputs[3].contextId
+  expect(hPi2).not.toBe(hPi1)
+  // hPi1 remains active with nativeThreadId intact so sibling Branch 2 keeps its native continuation!
+  expect(contexts.context(hPi1).status).toBe('active')
+  expect(contexts.context(hPi1).nativeThreadId).toBeTruthy()
+  expect(planSessionTransition('roll-session', { kind: 'pi-durable' }, siblingUser.id).plan).toMatchObject({
+    kind: 'resume_with_delta',
+    context: { id: hPi1 }
+  })
+  expect(contexts.context(hPi2).status).toBe('active')
+  expect(sentInputs[3].input.contextMode).toBe('seed')
+  expect(sentInputs[3].input.context).toBeDefined()
+  // Pi Durable out-of-band handoff is NOT mutated with U+2060.
+  expect(JSON.stringify(sentInputs[3].input.context)).not.toContain('\u2060')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', rolledTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
+  })
+
+  // 5. Switch back to Claude and send `/review src/app.ts` (unrecognized by builtin catalog):
+  // inline handoff is delivered with explicit `contextPlacement: 'prepend'` and defanged history (AC5).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  await runTurn('ag-cc-roll', 'claude-code', '/review src/app.ts')
+  const reviewContextText = JSON.stringify(sentInputs[4].input.context)
+  expect(reviewContextText).toContain('Resume on Pi after Claude turn')
+  expect(sentInputs[4].input.contextMode).toBe('delta')
+  expect(sentInputs[4].input.contextPlacement).toBe('prepend')
+
+  // 6. Switch back to Pi (hPi2 at moderate 38K / 64K) with two 48KB workspace file:// text attachments:
+  // path-manifest costing keeps headroom high so delta is delivered on hPi2 without dropping or rolling over (AC2).
+  reportedUsedByContext.set(hPi2, 38_000)
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-pi-roll' })
+  const attachmentTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Compare both workspace logs', [
+    { type: 'file', url: pathToFileURL(fileA).href, mediaType: 'text/plain', filename: 'service-a.log' },
+    { type: 'file', url: pathToFileURL(fileB).href, mediaType: 'text/plain', filename: 'service-b.log' }
+  ])
+  expect(sentInputs[5].contextId).toBe(hPi2)
+  expect(sentInputs[5].input.contextMode).toBe('delta')
+  expect(JSON.stringify(sentInputs[5].input.context)).toContain('/review src/app.ts')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', attachmentTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'delta', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
+  })
+
+  // 7. Overhead observations isolate Pi Durable / Claude Code entries by workspace ID, never sharing across workspaces.
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-roll-other', name: 'Other Workspace', path: '/other-ws', type: 'user', orderKey: 'a1' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'roll-session-other',
+      agentId: 'ag-pi-roll',
+      workspaceId: 'ws-roll-other',
+      name: 'Other WS',
+      orderKey: 'a1'
+    })
+    .run()
+  const keyA = service['runtimeOverheadKey']({
+    sessionId: 'roll-session',
+    agentType: 'pi-durable'
+  } as never)
+  const keyB = service['runtimeOverheadKey']({
+    sessionId: 'roll-session-other',
+    agentType: 'pi-durable'
+  } as never)
+  expect(keyA).toBe('pi-durable:ws-roll')
+  expect(keyB).toBe('pi-durable:ws-roll-other')
+  expect(keyA).not.toBe(keyB)
+
+  // 8. Switch back to Claude and run delta `/compact focus`: inline delta is suppressed cleanly (no extra prose in
+  // `/compact` args, no data-handoff), AND `handoffSuppressed` keeps Claude's delta position before Pi's Step 6 turn
+  // so the very next turn (`/model compare logs`, unrecognized slash chat) STILL receives Pi's undelivered delta!
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  const deltaCompactTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact focus')
+  expect(sentInputs[6].input.context).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', deltaCompactTurn.user.id).data.parts ?? [])
+  ).toBeUndefined()
+
+  await runTurn('ag-cc-roll', 'claude-code', '/model compare logs')
+  expect(sentInputs[7].input.context).toBeDefined()
+  expect(sentInputs[7].input.contextMode).toBe('delta')
+  expect(sentInputs[7].input.contextPlacement).toBe('prepend')
+  expect(JSON.stringify(sentInputs[7].input.context)).toContain('Compare both workspace logs')
+
+  // 9. Context-usage budgeting fails closed across native context mutations, failed refreshes, and
+  // mid-read epoch changes; push-only connections stay strictly scoped by (contextId, modelId, epoch)
+  // and never borrow session-wide readings from another retained or secondary-root context.
+  const foreignUsage = {
+    model: 'small-64k',
+    revision: 'rev-foreign',
+    contextWindow: 64_000,
+    used: { tokens: 5_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  const lowUsage = {
+    model: 'small-64k',
+    revision: 'rev-low-1',
+    contextWindow: 64_000,
+    used: { tokens: 4_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  const ownUsage = {
+    model: 'small-64k',
+    revision: 'rev-own',
+    contextWindow: 64_000,
+    used: { tokens: 55_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  MockApplicationUtils.setService('CacheService', {
+    getShared: () => ({
+      sessionId: 'roll-session',
+      modelId: 'test::small-64k',
+      result: { status: 'confirmed', value: foreignUsage }
+    }),
+    setShared: () => {},
+    deleteShared: () => {}
+  })
+  const entriesMap = (service as unknown as { entries: Map<string, unknown> }).entries
+  const previousEntry = entriesMap.get('roll-session')
+  try {
+    // 9a. Pull-capable connection (Pi Durable / Claude Code):
+    // confirmed low reading -> ordinary context mutation / unknown refresh -> pre-admission read fails closed.
+    let pullResult:
+      | { status: 'confirmed'; value: typeof lowUsage }
+      | { status: 'unknown'; error: { operation: 'contextUsage'; code: string; message: string } } = {
+      status: 'confirmed',
+      value: lowUsage
+    }
+    const pullConn = {
+      contextId: 'ctx-pull-isolated',
+      getContextUsage: async () => pullResult
+    } as never
+    const pullEntry = {
+      sessionId: 'roll-session',
+      agentType: 'pi-durable',
+      modelId: 'test::small-64k',
+      contextUsageModel: 'test::small-64k',
+      contextUsageEpoch: 1,
+      runtimeState: { connection: { kind: 'connected', connection: pullConn } }
+    } as never
+    entriesMap.set('roll-session', pullEntry)
+
+    // Live confirmed low reading succeeds on unchanged epoch, and persistContextUsage also sees it.
+    service['persistContextUsage'](pullEntry, { status: 'confirmed', value: lowUsage })
+    await expect(service['readConfirmedContextUsage'](pullEntry, pullConn, 'test::small-64k')).resolves.toEqual(
+      lowUsage
+    )
+
+    // Ordinary native mutation emits context-changed / subsequent refresh returns unknown -> must NOT reuse lowUsage!
+    service['persistContextUsage'](pullEntry, {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'context-changed', message: 'context head advanced' }
+    })
+    pullResult = {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'native-error', message: 'refresh failed' }
+    }
+    await expect(service['readConfirmedContextUsage'](pullEntry, pullConn, 'test::small-64k')).resolves.toBeUndefined()
+
+    // Even if a live confirmed read resolves, a mid-read contextUsageEpoch bump rejects the stale reading.
+    const inFlightRead = Promise.withResolvers<{ status: 'confirmed'; value: typeof ownUsage }>()
+    const racingConn = {
+      contextId: 'ctx-pull-isolated',
+      getContextUsage: () => inFlightRead.promise
+    } as never
+    ;(
+      pullEntry as unknown as { runtimeState: { connection: { kind: 'connected'; connection: unknown } } }
+    ).runtimeState = { connection: { kind: 'connected', connection: racingConn } }
+    const pendingRead = service['readConfirmedContextUsage'](pullEntry, racingConn, 'test::small-64k')
+    ;(pullEntry as unknown as { contextUsageEpoch: number }).contextUsageEpoch = 2
+    inFlightRead.resolve({ status: 'confirmed', value: ownUsage })
+    await expect(pendingRead).resolves.toBeUndefined()
+
+    // 9b. Push-only connection (ACP / Codex / Cursor without getContextUsage):
+    // never borrows session-wide CacheService, scopes by (contextId, modelId, epoch), clears on non-confirmed events.
+    const pushConn = { contextId: 'ctx-push-isolated' } as never
+    const pushEntryBase = {
+      sessionId: 'roll-session',
+      agentType: 'codex',
+      modelId: 'test::small-64k',
+      contextUsageModel: 'test::small-64k',
+      contextUsageEpoch: 1,
+      runtimeState: { connection: { kind: 'connected', connection: pushConn } }
+    }
+    const pushEntry = pushEntryBase as never
+    entriesMap.set('roll-session', pushEntry)
+
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toBeUndefined()
+    service['persistContextUsage'](pushEntry, { status: 'confirmed', value: ownUsage })
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toEqual(
+      ownUsage
+    )
+
+    // Different contextId or bumped contextUsageEpoch never borrows `ctx-push-isolated`'s cached reading.
+    const otherPushConn = { contextId: 'ctx-other-branch' } as never
+    await expect(
+      service['readConfirmedContextUsage'](pushEntry, otherPushConn, 'test::small-64k')
+    ).resolves.toBeUndefined()
+    const bumpedPushEntry = { ...pushEntryBase, contextUsageEpoch: 2 } as never
+    await expect(
+      service['readConfirmedContextUsage'](bumpedPushEntry, pushConn, 'test::small-64k')
+    ).resolves.toBeUndefined()
+
+    // A non-confirmed event on `ctx-push-isolated` clears its cached reading immediately.
+    service['persistContextUsage'](pushEntry, {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'context-changed', message: 'mutated' }
+    })
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toBeUndefined()
+  } finally {
+    if (previousEntry !== undefined) entriesMap.set('roll-session', previousEntry)
+    else entriesMap.delete('roll-session')
+  }
 })

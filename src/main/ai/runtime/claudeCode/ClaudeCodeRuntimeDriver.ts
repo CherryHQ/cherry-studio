@@ -103,17 +103,20 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.assistantFileToolsEnabled = Boolean(request.settings.assistantFileToolsEnabled)
     this.sandboxed = request.options.sandbox !== undefined
     const configDir = resolveClaudeConfigDirectory(request.options.env)
-    const claudeResume = resolveClaudeResumeToken(this.input.sessionId, configDir, this.input.branchHead)
-    const nativeCandidate =
-      claudeResume ??
-      (ownership?.branchContext ? undefined : (storedResume ?? request.options.resume ?? this.input.nativeSessionId))
+    const claudeResume = this.input.excludeContextId
+      ? undefined
+      : resolveClaudeResumeToken(this.input.sessionId, configDir, this.input.branchHead)
+    const nativeCandidate = this.input.excludeContextId
+      ? undefined
+      : (claudeResume ??
+        (ownership?.branchContext ? undefined : (storedResume ?? request.options.resume ?? this.input.nativeSessionId)))
     this.context = this.prepareContext(request.options.env, nativeCandidate, this.input.branchHead, true)
     if (!this.context.nativeThreadId || !isUuid(this.context.nativeThreadId))
       return unavailableNativeContext(this.context, 'Invalid Claude session identity')
 
     const traceEnv = await this.prepareTraceEnv()
     const coldProcessDiagnostics = createClaudeCodeProcessDiagnostics()
-    const effectiveResume = claudeResume ?? storedResume ?? undefined
+    const effectiveResume = this.input.excludeContextId ? undefined : (claudeResume ?? storedResume ?? undefined)
     const options: Options = {
       ...request.options,
       ...claudeBranchQueryIdentity(this.context, effectiveResume),

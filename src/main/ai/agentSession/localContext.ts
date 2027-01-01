@@ -46,6 +46,8 @@ export type LocalLaunchTarget = {
       handoffCutoffMessageId?: string | null
       supersedesPriorSessionContexts?: boolean
       replaces?: AgentSessionContextRow
+      /** One-shot rollover exclusion: allocate a fresh context without detaching this context. */
+      excludeContextId?: string
     }
   | { kind: 'resume'; context: AgentSessionContextRow }
 )
@@ -74,7 +76,7 @@ export function resolveLocalLaunch(
   sessionId: string,
   agentId: string,
   head?: string,
-  options?: { headless?: boolean }
+  options?: { headless?: boolean; excludeContextId?: string }
 ) {
   const binding = agentProviderService.getProjection(agentId)
   if (!binding?.enabled) return
@@ -114,16 +116,26 @@ export function resolveLocalLaunch(
       )
     : undefined
   const plan = transition?.plan
+  const excluded =
+    options?.excludeContextId !== undefined &&
+    (plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta') &&
+    plan.context.id === options.excludeContextId
   const target: LocalLaunchTarget =
-    plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta'
+    !excluded && (plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta')
       ? { ...identity, kind: 'resume', context: contexts.context(plan.context.id) }
       : {
           ...identity,
           kind: 'new',
-          ...(plan?.kind === 'create_fresh' && {
-            handoffCutoffMessageId: plan.handoffCutoffMessageId,
-            supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
-          })
+          ...(excluded
+            ? {
+                handoffCutoffMessageId: transition?.hasVisibleHistory ? transition.preTurnBranchHead : null,
+                supersedesPriorSessionContexts: false,
+                excludeContextId: options.excludeContextId
+              }
+            : plan?.kind === 'create_fresh' && {
+                handoffCutoffMessageId: plan.handoffCutoffMessageId,
+                supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
+              })
         }
   return {
     target,
@@ -294,7 +306,10 @@ export function localContext(
         sessionId,
         { kind: 'local', localProviderId: target.providerId },
         anchorMessageId,
-        { canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
+        {
+          excludeContextId: target.kind === 'new' ? target.excludeContextId : undefined,
+          canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId
+        }
       )
       if (allocation.kind === 'reuse') {
         return allocation.context
