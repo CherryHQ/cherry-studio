@@ -53,6 +53,13 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.capture.write': (input, { senderId }) =>
     callMicrophone((service) => service.write(senderId, input)),
   'ai.interpretation.spoken.get_state': async () => application.get('SpokenTranslationService').getState(),
+  'ai.interpretation.spoken.sample': async (input) => {
+    try {
+      return await application.get('SpokenTranslationService').sample(input)
+    } catch (error) {
+      throw interpretationIpcError(error)
+    }
+  },
   'ai.interpretation.spoken.report': async (input, { senderId }) =>
     application.get('SpokenTranslationService').report(senderId, input)
 }
