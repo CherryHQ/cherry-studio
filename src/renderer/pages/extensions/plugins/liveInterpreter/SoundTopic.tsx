@@ -1,7 +1,7 @@
 import { AudioLines, Square, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, SegmentedControl, Switch } from '@cherrystudio/ui'
+import { Button, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { cn } from '@renderer/utils/style'
@@ -12,7 +12,7 @@ import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
 import { RadioDot } from './RadioDot'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
-import { Setting, SettingPanel } from './Setting'
+import { Segments, Setting, SettingPanel } from './Setting'
 import { SHOWN_LEVELS, type SoundLevel, useMicrophones, useMicrophoneState, useSoundLevels } from './useMicrophone'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
@@ -100,8 +100,7 @@ export function SoundTopic() {
           label={sensitivityLabel}
           hint={t('interpretation.settings.sensitivity_hint')}
           onReset={sensitivity === 'sensitive' ? undefined : () => save(saveSensitivity('sensitive'))}>
-          <SegmentedControl<InterpretationMicrophoneSensitivity>
-            size="sm"
+          <Segments<InterpretationMicrophoneSensitivity>
             aria-label={sensitivityLabel}
             value={sensitivity}
             options={SENSITIVITIES.map((value) => ({ value, label: t(SENSITIVITY_LABELS[value]) }))}
@@ -157,7 +156,7 @@ function Device({ name, checked, level, onChoose }: DeviceProps) {
         onChange={() => onChoose?.()}
       />
       <RadioDot />
-      <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
+      <span className="min-w-0 flex-1 py-1.5 text-sm wrap-anywhere">{name}</span>
       {checked && level !== undefined && <LevelMeter level={level} />}
     </label>
   )

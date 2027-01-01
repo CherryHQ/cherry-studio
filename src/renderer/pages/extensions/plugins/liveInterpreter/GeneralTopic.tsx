@@ -31,7 +31,7 @@ function Shortcut({ command, label }: Props) {
   const [{ binding, enabled }] = usePreference(`shortcut.${command}`)
   return (
     <Setting label={label}>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
         {binding.length > 0 && (
           <span
             role="img"
