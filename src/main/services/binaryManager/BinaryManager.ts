@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -121,6 +120,11 @@ const MISE_NPM_SHELL_OUT_TOOLS = new Set(
 const MISE_REQUIRED_PEERS = new Map(
   CODE_CLI_TOOL_PRESETS.flatMap((preset) =>
     preset.requiredPeer ? [[preset.miseTool, preset.requiredPeer] as const] : []
+  )
+)
+const MISE_INSTALL_TIMEOUT_OVERRIDES = new Map(
+  CODE_CLI_TOOL_PRESETS.flatMap((preset) =>
+    preset.installTimeoutMs ? [[preset.miseTool, preset.installTimeoutMs] as const] : []
   )
 )
 
@@ -253,9 +257,11 @@ type FixedToolDefinition = {
   pipDependencies?: readonly string[]
   /** Version prefix the latest-version query is scoped to (`<tool>@<prefix>`). */
   latestVersionPrefix?: string
+  /** Install timeout override in ms for large dependency trees (#19313). */
+  installTimeoutMs?: number
 }
 type InstallableToolDefinition = CustomToolDefinition &
-  Pick<FixedToolDefinition, 'npmAllowBuilds' | 'pipDependencies' | 'latestVersionPrefix'>
+  Pick<FixedToolDefinition, 'npmAllowBuilds' | 'pipDependencies' | 'latestVersionPrefix' | 'installTimeoutMs'>
 type MiseInstallEntry = { version?: string; active?: boolean; install_path?: string; installed?: boolean }
 
 // One build's env and the facts derived from it, so no caller can pair them
@@ -346,7 +352,8 @@ const FIXED_CATALOG: ReadonlyMap<string, FixedToolDefinition> = new Map<string, 
       name: preset.executable,
       tool: preset.miseTool,
       ...(preset.npmAllowBuilds?.length ? { npmAllowBuilds: preset.npmAllowBuilds } : {}),
-      ...(preset.latestVersionPrefix ? { latestVersionPrefix: preset.latestVersionPrefix } : {})
+      ...(preset.latestVersionPrefix ? { latestVersionPrefix: preset.latestVersionPrefix } : {}),
+      ...(preset.installTimeoutMs ? { installTimeoutMs: preset.installTimeoutMs } : {})
     }
   ])
 ])
@@ -382,6 +389,7 @@ export class BinaryManager extends BaseService {
   private readonly activeMutations = new Map<
     string,
     | { action: 'installByName'; targetVersion?: string; promise: Promise<void> }
+    | { action: 'repairBrokenManagedDsh'; targetVersion?: string; promise: Promise<void> }
     | { action: 'addCustom'; definition: CustomToolDefinition; promise: Promise<void> }
     | { action: 'remove'; definitionOnly: boolean; promise: Promise<BinaryRemoveResult> }
   >()
@@ -776,7 +784,7 @@ export class BinaryManager extends BaseService {
         if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
           return { application: { status: 'broken', ...(version ? { version } : {}) } }
         }
-        if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
+        if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical, activeEntry.install_path)) {
           return { application: { status: 'broken', ...(version ? { version } : {}) } }
         }
         return {
@@ -1371,6 +1379,13 @@ export class BinaryManager extends BaseService {
       if (opts.shellOutNpm) {
         env['MISE_NPM_SHELL_OUT'] = '1'
         env['MISE_NPM_PACKAGE_MANAGER'] = 'npm'
+        // DSH's only transitive peer (dsh-scope) is silently skipped when npm
+        // resolves with legacy peer semantics. The isolated HOME already blocks
+        // user .npmrc, but an explicit opt-out makes the install deterministic
+        // even if mise forwards extra npm config in the future (#19313).
+        env['NPM_CONFIG_LEGACY_PEER_DEPS'] = 'false'
+        env['NPM_CONFIG_FUND'] = 'false'
+        env['NPM_CONFIG_AUDIT'] = 'false'
       }
       if (opts.prependPath) {
         const pathSeparator = isWin ? ';' : path.delimiter
@@ -1520,7 +1535,7 @@ export class BinaryManager extends BaseService {
     if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
       return t('binary.verification.unverified_installation')
     }
-    if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
+    if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical, activeEntry.install_path)) {
       return t('binary.verification.missing_runtime_dependency')
     }
     return undefined
@@ -1530,29 +1545,259 @@ export class BinaryManager extends BaseService {
    * Whether a recipe declaring a required peer still has it, resolved the way the
    * tool's own runtime would. A recipe declaring none passes untouched, so this
    * costs nothing for the tools that install completely.
+   *
+   * Filesystem-based on purpose: `createRequire(...).resolve` caches misses in
+   * the current process (observed on Node 24.22.2), so a Retry that reinstalls
+   * the same version into the same directory would still read the pre-repair
+   * miss and report failure until restart. Walking `node_modules` with
+   * `fs.existsSync` observes package-tree changes within the same app session.
+   *
+   * The launcher path alone is not a reliable base on Windows: the default npm
+   * global layout puts the launcher at the install prefix while the host can live
+   * under the top package's own `node_modules`. The walk starts from the
+   * launcher and from the top package's own entry so a nested host still
+   * resolves and a missing peer still fails closed (#19313).
+   *
+   * A manifest alone is not proof: truncation can leave
+   * `@deepseek-ai/dsh-scope/package.json` while omitting its exported
+   * `lib/index.js`, which still throws `MODULE_NOT_FOUND` when
+   * `dsh-agent-loop` imports it. The peer directory must also expose a runtime
+   * entry, checked with the same filesystem-only probe so a same-process
+   * reinstall is observed immediately.
    */
-  private hasRequiredRuntimeDependencies(tool: string, entryPath: string): boolean {
+  private hasRequiredRuntimeDependencies(tool: string, entryPath: string, installPath?: string): boolean {
     const required = MISE_REQUIRED_PEERS.get(tool)
     if (!required) return true
-    let hostEntry: string
-    try {
-      hostEntry = createRequire(entryPath).resolve(required.host)
-    } catch {
+    const topPackage = tool
+      .split(':')
+      .slice(1)
+      .join(':')
+      .replace(/\[[^\]]*\]/g, '')
+    if (!topPackage || !topPackage.includes('/')) {
+      // Non-scoped or unparseable spec: no package-entry fallback to try.
+      return true
+    }
+    const hostDir =
+      this.resolvePackageDirViaFilesystem(entryPath, required.host) ??
+      this.resolvePackageDirFromTop(entryPath, installPath, topPackage, required.host)
+    if (!hostDir) {
       // An absent host means the recipe restructured its packages, which is not
       // evidence that THIS install lost the peer — never fail a tool closed on it.
       return true
     }
-    try {
-      createRequire(hostEntry).resolve(required.peer)
-      return true
-    } catch (error) {
+    const peerDir =
+      this.resolvePackageDirViaFilesystem(path.join(hostDir, 'package.json'), required.peer) ??
+      this.resolvePackageDirFromTop(entryPath, installPath, topPackage, required.peer, hostDir)
+    if (!peerDir) {
       logger.warn('Managed tool dependency tree is incomplete', {
         tool,
         ...required,
-        error: this.errorMessage(error)
+        hostDir
       })
       return false
     }
+    if (!this.hasPeerRuntimeEntry(peerDir)) {
+      logger.warn('Managed tool dependency tree is incomplete: peer entry missing', {
+        tool,
+        ...required,
+        hostDir,
+        peerDir
+      })
+      return false
+    }
+    return true
+  }
+
+  /**
+   * Whether a resolved peer directory still exposes the runtime entry its host
+   * imports. Filesystem-only (`readFileSync` + `existsSync`, never
+   * `createRequire`) so a same-process reinstall that restores the entry is
+   * observed without restarting the app (#19313).
+   */
+  private hasPeerRuntimeEntry(peerDir: string): boolean {
+    let manifest: { main?: unknown; exports?: unknown }
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.join(peerDir, 'package.json'), 'utf-8')) as {
+        main?: unknown
+        exports?: unknown
+      }
+    } catch {
+      return false
+    }
+    const candidates: string[] = []
+    if (manifest && typeof manifest === 'object') {
+      if (typeof manifest.main === 'string' && manifest.main) candidates.push(manifest.main)
+      const exp = manifest.exports
+      if (typeof exp === 'string') candidates.push(exp)
+      else if (exp && typeof exp === 'object' && !Array.isArray(exp)) {
+        const dot = (exp as Record<string, unknown>)['.']
+        if (typeof dot === 'string') candidates.push(dot)
+        else if (dot && typeof dot === 'object' && !Array.isArray(dot)) {
+          for (const key of ['import', 'require', 'default']) {
+            const value = (dot as Record<string, unknown>)[key]
+            if (typeof value === 'string' && value) candidates.push(value)
+          }
+        }
+      }
+    }
+    // Conventional entries cover dsh-scope's `lib/index.js` plus generic
+    // layouts when the manifest omits an explicit entry.
+    candidates.push(
+      'lib/index.js',
+      'dist/index.js',
+      'index.js',
+      'lib/index.cjs',
+      'dist/index.cjs',
+      'lib/index.mjs',
+      'dist/index.mjs'
+    )
+    for (const entry of candidates) {
+      try {
+        const normalized = entry.replace(/^\.\//, '')
+        if (!normalized || normalized.includes('\0')) continue
+        if (fs.existsSync(path.join(peerDir, normalized))) return true
+      } catch {
+        continue
+      }
+    }
+    return false
+  }
+
+  /**
+   * Node-style `node_modules` walk without Node's resolution cache. Starts at
+   * `startFile`'s directory and checks `<dir>/node_modules/<packageName>/package.json`
+   * at each ancestor so a same-process reinstall is observed immediately.
+   */
+  private resolvePackageDirViaFilesystem(startFile: string, packageName: string): string | null {
+    let dir: string
+    try {
+      dir = path.dirname(startFile)
+    } catch {
+      return null
+    }
+    for (let depth = 0; depth < 12; depth++) {
+      const candidate = path.join(dir, 'node_modules', packageName)
+      try {
+        if (fs.existsSync(path.join(candidate, 'package.json'))) return candidate
+      } catch {
+        // Unreadable level: keep walking up rather than failing closed.
+      }
+      const parent = path.dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+    return null
+  }
+
+  /**
+   * Locate a package that may live under the top-level npm package rather than
+   * alongside the launcher (Windows npm prefix: launcher at the prefix, host
+   * nested under `<prefix>/node_modules/<top>/node_modules`). Checks the top
+   * package dir itself plus a walk from it so nested, sibling-hoisted, and
+   * prefix-hoisted layouts all resolve.
+   */
+  private resolvePackageDirFromTop(
+    entryPath: string,
+    installPath: string | undefined,
+    topPackage: string,
+    packageName: string,
+    excludeDir?: string
+  ): string | null {
+    const candidateBases: string[] = []
+    if (typeof installPath === 'string' && installPath) candidateBases.push(installPath)
+    try {
+      const launcherDir = path.dirname(entryPath)
+      candidateBases.push(launcherDir, path.dirname(launcherDir))
+    } catch {
+      // entryPath without a dirname: fall back to installPath candidates only.
+    }
+    // The walk from the launcher already covers hoisted layouts; this pass
+    // covers the nested-under-top layout the launcher walk cannot descend into.
+    for (const base of candidateBases) {
+      for (const topDir of [
+        path.join(base, 'node_modules', topPackage),
+        path.join(base, 'lib', 'node_modules', topPackage)
+      ]) {
+        let isTop = false
+        try {
+          isTop = fs.existsSync(path.join(topDir, 'package.json'))
+        } catch {
+          continue
+        }
+        if (!isTop) continue
+        // Nested directly under the top package first (exact Windows layout).
+        const nested = path.join(topDir, 'node_modules', packageName)
+        try {
+          if (fs.existsSync(path.join(nested, 'package.json')) && nested !== excludeDir) return nested
+        } catch {
+          // Fall through to the walk below.
+        }
+        const walked = this.resolvePackageDirViaFilesystem(path.join(topDir, 'package.json'), packageName)
+        if (walked && walked !== excludeDir) return walked
+      }
+    }
+    // Last resort: the top package itself may be resolvable from the launcher
+    // walk (e.g. `<prefix>/node_modules/<top>`), then the nested check above
+    // applies on the next call. Directly walking for the target from the top
+    // entry keeps that path single-hop.
+    const topDir =
+      this.resolvePackageDirViaFilesystem(entryPath, topPackage) ??
+      (typeof installPath === 'string' && installPath
+        ? this.resolvePackageDirViaFilesystem(path.join(installPath, 'package.json'), topPackage)
+        : null)
+    if (topDir && topDir !== excludeDir) {
+      const nested = path.join(topDir, 'node_modules', packageName)
+      try {
+        if (fs.existsSync(path.join(nested, 'package.json'))) return nested
+      } catch {
+        // Fall through to null below.
+      }
+    }
+    return null
+  }
+
+  /**
+   * Whether the required peer is verified missing (not just a missing shim).
+   * Returns true when the peer loss is verified from the active install —
+   * either via a runnable target, or, when truncation also took the shim,
+   * directly from the entry's `install_path`. A missing shim with a present
+   * peer (or an unverifiable tree: no `install_path`, no resolvable host)
+   * returns false so callers keep the generic runnable failure and avoid
+   * destructive repair of an intact tree. Without the install-path probe a
+   * shim+peer loss would slip past the clean-reinstall gate: plain
+   * `mise use` no-ops on the still-active version and `reshim` recreates
+   * the shim over the same peer-less tree, so every Retry would fail the
+   * post-install gate the same way (#19313).
+   */
+  private async isPeerMissing(definition: InstallableToolDefinition): Promise<boolean> {
+    if (!MISE_REQUIRED_PEERS.has(definition.tool)) return false
+    try {
+      const { stdout } = await this.runMise(['ls', '--json', definition.tool])
+      const entries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
+      const activeEntry = entries.find((entry) => entry.active)
+      if (!activeEntry) return false
+      const runnable = await this.resolveRunnableShim(definition.name, definition.tool)
+      if (!runnable) {
+        if (typeof activeEntry.install_path !== 'string' || !activeEntry.install_path) return false
+        return !this.hasRequiredRuntimeDependencies(definition.tool, activeEntry.install_path, activeEntry.install_path)
+      }
+      if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) return false
+      return !this.hasRequiredRuntimeDependencies(definition.tool, runnable.canonical, activeEntry.install_path)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Public peer verification for launchers (e.g. DeepSeek Harness) that only
+   * hold a snapshot. Snapshots collapse a missing shim and a verified peer
+   * loss to the same `broken` + `none` shape, so launch must not name the peer
+   * from the snapshot alone — it asks here whether the peer is actually gone.
+   */
+  public async isToolPeerMissing(name: string): Promise<boolean> {
+    const definition = this.resolveDefinition(name)
+    if (!definition) return false
+    return this.isPeerMissing(definition)
   }
 
   private async resolveMiseBinaryForTool(
@@ -1617,7 +1862,12 @@ export class BinaryManager extends BaseService {
     return runtimeBin
   }
 
-  private async installPipxTool(args: string[], pythonPath: string, includePrerelease: boolean): Promise<void> {
+  private async installPipxTool(
+    args: string[],
+    pythonPath: string,
+    includePrerelease: boolean,
+    timeoutMs: number = MISE_INSTALL_TIMEOUT_MS
+  ): Promise<void> {
     // mise's pipx backend shells out to uv, which honours UV_PYTHON — so mise
     // never needs a Python of its own, and none is passed to `mise use`.
     const pythonEnv = {
@@ -1630,7 +1880,7 @@ export class BinaryManager extends BaseService {
     // the user chose is used as-is, since retrying elsewhere would silently pull
     // packages from somewhere they did not ask for.
     const snapshot = await this.getIsolatedEnv()
-    const opts = { timeoutMs: MISE_INSTALL_TIMEOUT_MS, includePrerelease, snapshot }
+    const opts = { timeoutMs, includePrerelease, snapshot }
     if (!snapshot.usesDefaultChinaPipIndex) {
       await this.runMise(args, { ...opts, env: pythonEnv })
       return
@@ -1702,7 +1952,8 @@ export class BinaryManager extends BaseService {
   private async installWithMise(
     definition: InstallableToolDefinition,
     targetVersion: string | undefined,
-    definitions: CustomToolDefinition[]
+    definitions: CustomToolDefinition[],
+    opts?: { forceCleanReinstall?: boolean; cleanVersion?: string }
   ): Promise<string> {
     const requested = targetVersion ?? definition.requestedVersion ?? 'latest'
     const backend = definition.tool.split(':')[0]
@@ -1749,8 +2000,44 @@ export class BinaryManager extends BaseService {
     const includePrerelease = MISE_PRERELEASE_TOOLS.has(definition.tool)
     const shellOutNpm = MISE_NPM_SHELL_OUT_TOOLS.has(definition.tool)
     const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : []
+    // DSH's 455-package graph needs ~12 min for resolution alone; the shared
+    // 15 min budget truncates downloads on Windows + AV and drops the
+    // transitive dsh-scope peer (#19313).
+    const installTimeoutMs =
+      definition.installTimeoutMs ?? MISE_INSTALL_TIMEOUT_OVERRIDES.get(definition.tool) ?? MISE_INSTALL_TIMEOUT_MS
 
+    // Provision the npm runtime before any destructive repair: if Node lookup
+    // fails, Retry must keep the existing tree so the base path still applies.
+    // A missing shim alone must not wipe an otherwise intact install.
     const runtimeBin = shellOutNpm && runtime ? await this.prepareNpmRuntime(runtime) : undefined
+
+    // A truncated tree still reports an active version, so a plain `mise use`
+    // can no-op on the same version and leave the missing peer behind. Wipe
+    // the affected install first so the retry below performs a full reinstall
+    // (#19313). Scoped to the broken version when known; `--all` is only the
+    // fallback when the active version cannot be proven.
+    // `--no-prune` keeps `unuse` to the config file: without it pinned mise
+    // `2026.7.14` with `MISE_YES=1` also uninstalls every cached version, so a
+    // failed download would delete an unreferenced version the scoped uninstall
+    // below would have preserved.
+    if (opts?.forceCleanReinstall) {
+      try {
+        await this.runMise(['unuse', '-g', '--no-prune', definition.tool], { timeoutMs: installTimeoutMs })
+      } catch (error) {
+        logger.warn('Failed to unuse incomplete tool before reinstall', {
+          name: definition.name,
+          error: this.errorMessage(error)
+        })
+      }
+      if (opts.cleanVersion) {
+        await this.runMise(['uninstall', `${definition.tool}@${opts.cleanVersion}`], {
+          timeoutMs: installTimeoutMs
+        })
+      } else {
+        await this.runMise(['uninstall', '--all', definition.tool], { timeoutMs: installTimeoutMs })
+      }
+      await this.runMise(['reshim'])
+    }
     // Cherry provisions Python itself, so the pipx runtime stays out of `mise
     // use` — naming it there is what makes mise fetch its own Python.
     const pythonPath =
@@ -1766,14 +2053,14 @@ export class BinaryManager extends BaseService {
     ]
 
     if (pythonPath) {
-      await this.installPipxTool(useArgs, pythonPath, includePrerelease)
+      await this.installPipxTool(useArgs, pythonPath, includePrerelease, installTimeoutMs)
       await this.releaseMisePythonSelection()
       if (definition.pipDependencies?.length) {
         await this.enforcePipDependencies(definition, definition.pipDependencies)
       }
     } else {
       await this.runMise(useArgs, {
-        timeoutMs: MISE_INSTALL_TIMEOUT_MS,
+        timeoutMs: installTimeoutMs,
         includePrerelease,
         shellOutNpm,
         prependPath: runtimeBin
@@ -2151,7 +2438,8 @@ export class BinaryManager extends BaseService {
   private async applyDefinition(
     definition: InstallableToolDefinition,
     targetVersion: string | undefined,
-    definitions: CustomToolDefinition[]
+    definitions: CustomToolDefinition[],
+    opts?: { forceCleanReinstall?: boolean; cleanVersion?: string }
   ): Promise<void> {
     const isRuntime = isRuntimeDependency(definition.tool)
     // Adoption stays deliberately looser than the post-install gate: it only asks
@@ -2171,7 +2459,7 @@ export class BinaryManager extends BaseService {
 
     // installWithMise resolves the installed version as verification that mise
     // actually applied the request; the value itself is not consumed.
-    await this.installWithMise(definition, targetVersion, definitions)
+    await this.installWithMise(definition, targetVersion, definitions, opts)
     const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
     if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
 
@@ -2207,6 +2495,9 @@ export class BinaryManager extends BaseService {
    */
   installByName(request: BinaryInstallByNameRequest): Promise<void> {
     const { name, targetVersion } = request
+    // Code CLIs install through the Code page's system installer, never through
+    // this managed route — including DSH, whose only managed entry is the
+    // broken-tree repair below (#19313).
     if (CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]) {
       return Promise.reject(new Error('Code Mate CLIs must use the system installer'))
     }
@@ -2216,10 +2507,44 @@ export class BinaryManager extends BaseService {
     if (!this.resolveDefinition(name)) {
       return Promise.reject(new Error(`Unknown tool: ${name}`))
     }
+    return this.startNameInstall(name, targetVersion, 'installByName', false)
+  }
+
+  /**
+   * Repair a truncated managed DSH install (missing dsh-scope) through the
+   * managed path with its 30-minute budget and peer-gated clean reinstall.
+   * This is BinaryManager's own repair operation, not a system-install route:
+   * the live application fact re-checked under the mutation mutex must be
+   * `broken`, so first-time installs and healthy/external copies fail closed
+   * here and stay with the Code page's system installer (#19313).
+   * `LocalAgentInstallService` delegates only to this method — never to
+   * `installByName()` — and only after its own broken-snapshot preflight.
+   */
+  repairBrokenManagedDsh(targetVersion?: string): Promise<void> {
+    if (targetVersion && !TOOL_KEY_RE.test(targetVersion)) {
+      return Promise.reject(new Error(`Invalid tool version: ${targetVersion}`))
+    }
+    if (!this.resolveDefinition('dsh')) {
+      return Promise.reject(new Error('Unknown tool: dsh'))
+    }
+    return this.startNameInstall('dsh', targetVersion, 'repairBrokenManagedDsh', true)
+  }
+
+  private startNameInstall(
+    name: string,
+    targetVersion: string | undefined,
+    action: 'installByName' | 'repairBrokenManagedDsh',
+    requireBroken: boolean
+  ): Promise<void> {
     const active = this.activeMutations.get(name)
     if (active) {
       // Dedupe compares name (map key), action, and one-shot target.
-      if (active.action === 'installByName' && active.targetVersion === targetVersion) return active.promise
+      if (
+        active.action === action &&
+        (active.action === 'installByName' || active.action === 'repairBrokenManagedDsh') &&
+        active.targetVersion === targetVersion
+      )
+        return active.promise
       return Promise.reject(
         new Error(
           active.action === 'remove' ? `Tool ${name} is already removing` : `Tool ${name} is already installing`
@@ -2240,8 +2565,12 @@ export class BinaryManager extends BaseService {
     // Publish before queuing on the global mutex so every renderer can render the
     // operation while another tool holds mise's process-wide lock.
     this.setOperation(name, { status: 'installing' })
-    const promise = this.installByNameImpl(name, targetVersion)
-    this.activeMutations.set(name, { action: 'installByName', targetVersion, promise })
+    const promise = this.installByNameImpl(name, targetVersion, requireBroken)
+    if (action === 'installByName') {
+      this.activeMutations.set(name, { action, targetVersion, promise })
+    } else {
+      this.activeMutations.set(name, { action, targetVersion, promise })
+    }
     void promise
       .finally(() => {
         if (this.activeMutations.get(name)?.promise === promise) this.activeMutations.delete(name)
@@ -2250,7 +2579,11 @@ export class BinaryManager extends BaseService {
     return promise
   }
 
-  private async installByNameImpl(name: string, targetVersion: string | undefined): Promise<void> {
+  private async installByNameImpl(
+    name: string,
+    targetVersion: string | undefined,
+    requireBroken: boolean
+  ): Promise<void> {
     const outcome = await this.mutationMutex.runExclusive(
       async (): Promise<{ kind: 'done' } | { kind: 'reject' | 'failed'; error: string }> => {
         try {
@@ -2271,6 +2604,11 @@ export class BinaryManager extends BaseService {
             const reason = snapshot.application?.status === 'unknown' ? snapshot.application.reason : 'query_failed'
             return { kind: 'failed', error: `Cannot determine ${name} state: ${reason}` }
           }
+          // Managed repair is broken-only: re-checked here under the mutex so a
+          // stale caller preflight cannot authorize repairing (or shadowing) a
+          // healthy, absent, or external copy (#19313).
+          if (requireBroken && status !== 'broken')
+            return { kind: 'failed', error: `Tool ${name} is not broken; managed repair unavailable` }
           if (status === 'applied' && !targetVersion) return { kind: 'done' }
           // External copies must satisfy explicit targets without creating a managed shadow.
           if (status === 'absent' && (source === 'bundled' || source === 'system')) {
@@ -2296,8 +2634,27 @@ export class BinaryManager extends BaseService {
 
           // Name-only installs never persist the resolved version into Preference.
           const definitions = await this.appliedRuntimeDefinitions(this.getCustomDefinitions())
+          // A broken required-peer install (e.g. DSH missing dsh-scope) still
+          // reports an active version, so a plain `mise use` would no-op.
+          // Force a clean reinstall so Retry actually repairs the tree (#19313).
+          // Only a verified peer loss wipes: a missing shim alone keeps its tree
+          // so a later Node failure does not delete versions the base path kept.
+          let forceCleanReinstall = false
+          let cleanVersion: string | undefined
+          if (status === 'broken' && MISE_REQUIRED_PEERS.has(definition.tool)) {
+            if (await this.isPeerMissing(definition)) {
+              forceCleanReinstall = true
+              cleanVersion = snapshot.application?.status === 'broken' ? snapshot.application.version : undefined
+            } else {
+              logger.info('Skipping clean reinstall; required peer is present (likely a shim failure)', {
+                name: definition.name
+              })
+            }
+          }
           // Invalidate before and after invoking mise so concurrent snapshots never outlive a mutation.
-          await this.withMiseMutation(() => this.applyDefinition(definition, targetVersion, definitions))
+          await this.withMiseMutation(() =>
+            this.applyDefinition(definition, targetVersion, definitions, { forceCleanReinstall, cleanVersion })
+          )
           return { kind: 'done' }
         } catch (err) {
           return { kind: 'failed', error: err instanceof Error ? err.message : String(err) }
