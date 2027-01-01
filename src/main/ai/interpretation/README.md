@@ -23,7 +23,8 @@ plugin's page if the start is refused, because nobody sees an error without a wi
 
 1. Subscribe to `ai.interpretation.session_event`, then request `ai.interpretation.session.get_snapshot`.
 2. Drop every event whose `sequence` is not above the snapshot's.
-3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript.
+3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript, and `cleared`
+   empties the one of a session that has ended.
 
 `start` resolves in phase `starting`. Later outcomes, including a failure, arrive only as `state` events.
 Draw from the events, not from a command's response: the `running` event can arrive before the response.
@@ -78,7 +79,14 @@ that opens a panel also needs a `CaptionPanel` value, so that the window grows b
 
 `CaptionTranscript.tsx` lists the finished utterances and the gaps of the session; `transcript.ts` puts them in
 order and turns them into plain text. Unlike a menu it stays open while people work in other windows, and after the
-session has ended. Nothing is stored: the next session replaces it.
+session has ended.
+
+## Delete what was said
+
+The service keeps the text of the last session in memory only, also after the caption window has been closed. The
+next session replaces it. `session.clear_transcript` with the `sessionId` of `state` deletes it earlier; main-process
+code calls `clearTranscript(sessionId)`. Both are refused with `invalid_request` until that session has ended, so
+offer them only in phase `stopped` or `failed`. Phase, failure reason and clock stay, because they hold no text.
 
 ## Supply audio
 

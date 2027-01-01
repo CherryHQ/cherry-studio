@@ -6,6 +6,7 @@ import { loggerService } from '@logger'
 import { refusalReason } from '@renderer/components/interpretation/captionErrors'
 import { CaptionFlow } from '@renderer/components/interpretation/CaptionFlow'
 import { type CaptionSession, useCaptionSession } from '@renderer/components/interpretation/captionSession'
+import { hasText } from '@renderer/components/interpretation/captionStage'
 import { captionMetrics, captionStyle } from '@renderer/components/interpretation/captionStyle'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { ipcApi } from '@renderer/ipc'
@@ -81,7 +82,8 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const metrics = useMemo(() => captionMetrics(look, placement?.maxCaptionHeight), [look, placement?.maxCaptionHeight])
   const move = useWindowMove()
   const [refusal, setRefusal] = useRefusal()
-  const message = useCaptionMessage(session, refusal)
+  const hasCaptions = session.segments.some((segment) => hasText(segment, metrics))
+  const message = useCaptionMessage(session, hasCaptions, refusal)
 
   // The focused button went away with the toolbar.
   useEffect(() => {

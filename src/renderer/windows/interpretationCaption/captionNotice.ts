@@ -18,7 +18,8 @@ export type CaptionNotice =
 
 /** `now` may lag behind the session: nothing that needs time to pass has then passed. */
 export function captionNotice(
-  { state, segments, listening, quietSince, lastGap }: CaptionSession,
+  { state, listening, quietSince, lastGap }: CaptionSession,
+  hasCaptions: boolean,
   now: number
 ): { readonly notice?: CaptionNotice; readonly changesAt?: number } {
   switch (state.phase) {
@@ -37,7 +38,7 @@ export function captionNotice(
       if (quietAt !== undefined && now >= quietAt && listening && listening !== 'speech') {
         return { notice: { type: 'quiet', heard: listening } }
       }
-      return { ...(!segments.length && { notice: { type: 'listening' } }), changesAt: quietAt }
+      return { ...(!hasCaptions && { notice: { type: 'listening' } }), changesAt: quietAt }
     }
     default:
       return {}

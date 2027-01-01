@@ -12,7 +12,8 @@ const DIRECTIONS: Record<string, readonly [x: number, y: number]> = {
   ArrowDown: [0, 1]
 }
 
-const drag = (step: 'start' | 'move' | 'end') => void ipcApi.request('ai.interpretation.caption_window.drag', step)
+const drag = (step: 'start' | 'move' | 'end' | 'cancel') =>
+  void ipcApi.request('ai.interpretation.caption_window.drag', step)
 
 /**
  * Moves the window with the pointer and the arrow keys. A system drag region would swallow the pointer events
@@ -24,9 +25,9 @@ export function useWindowMove() {
   const release = () => {
     const { current } = press
     press.current = undefined
-    if (!current?.dragging) return
+    if (!current) return
     if (current.frame !== undefined) cancelAnimationFrame(current.frame)
-    drag('end')
+    drag(current.dragging ? 'end' : 'cancel')
   }
 
   return {
@@ -34,6 +35,8 @@ export function useWindowMove() {
       if (event.button !== 0 || (event.target as Element).closest('button')) return
       event.currentTarget.setPointerCapture(event.pointerId)
       press.current = { x: event.screenX, y: event.screenY, dragging: false }
+      // Already now, so that the way to the threshold is not lost.
+      drag('start')
     },
     onPointerMove: (event: PointerEvent<HTMLElement>) => {
       const { current } = press
@@ -41,7 +44,6 @@ export function useWindowMove() {
       if (!current.dragging) {
         if (Math.hypot(event.screenX - current.x, event.screenY - current.y) < DRAG_THRESHOLD) return
         current.dragging = true
-        drag('start')
       }
       // At most one move per frame: the main process reads the latest position anyway.
       current.frame ??= requestAnimationFrame(() => {

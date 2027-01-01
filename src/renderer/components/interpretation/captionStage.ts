@@ -60,7 +60,8 @@ export interface CaptionStage {
 }
 
 const textOf = ({ settled, tentative }: CaptionText) => settled + tentative
-const hasText = (segment: CaptionSegment, { lineHeight }: StageLayout) =>
+/** Whether there is anything to show on the sides that are not hidden. */
+export const hasText = (segment: CaptionSegment, { lineHeight }: Pick<StageLayout, 'lineHeight'>) =>
   SIDES.some((side) => lineHeight[side] > 0 && textOf(segment[side]).trim() !== '')
 const heightOf = ({ lines }: StageGroup, { lineHeight }: StageLayout) =>
   SIDES.reduce((height, side) => height + lines[side] * lineHeight[side], 0)

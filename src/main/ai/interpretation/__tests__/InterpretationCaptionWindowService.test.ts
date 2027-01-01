@@ -11,7 +11,7 @@ import type { CaptionPlace } from '@shared/ai/interpretation'
 
 import { InterpretationCaptionWindowService } from '../InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '../InterpretationSessionService'
-import { EN_ZH, installRuntime, ManualEngine, switchPlugin } from './interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin } from './interpretationHarness'
 
 const LAPTOP = { x: 0, y: 0, width: 1440, height: 900 }
 const PROJECTOR = { x: 1440, y: 0, width: 1920, height: 1080 }
@@ -160,6 +160,18 @@ describe('InterpretationCaptionWindowService', () => {
       expect(manager.window).toBeUndefined()
     })
 
+    it('keeps the text after the window is closed, until the next session starts', async () => {
+      await running()
+      const said = segment('a', 1, ['Hello'], { translation: ['你好'], final: true })
+      engine.emit({ type: 'segment', segment: said })
+      manager.close()
+      await vi.waitFor(() => expect(state().phase).toBe('stopped'))
+      expect(sessions.getSnapshot().segments).toEqual([said])
+
+      await running()
+      expect(sessions.getSnapshot().segments).toEqual([])
+    })
+
     it('stops a paused session when the window is closed', async () => {
       await running()
       const { sessionId } = state() as { sessionId: string }
@@ -260,6 +272,17 @@ describe('InterpretationCaptionWindowService', () => {
       const next = await running()
       stripAndBox(100)
       expect(next.bounds).toEqual(dropped)
+    })
+
+    it('stays where it is after a press that was no drag', async () => {
+      const window = await running()
+      stripAndBox(100)
+      const before = window.bounds
+      captions.drag(WINDOW, 'start')
+      cursor = { x: cursor.x + 3, y: cursor.y }
+      captions.drag(WINDOW, 'cancel')
+      captions.drag(WINDOW, 'move')
+      expect(window.bounds).toEqual(before)
     })
 
     it('stays under the pointer when the page asks for more room during a drag', async () => {
