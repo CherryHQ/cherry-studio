@@ -22877,6 +22877,39 @@
       "ownedBy": "tencent"
     },
     {
+      "capabilities": ["image-generation"],
+      "id": "hy-image-v3-5",
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "maxInputImages": 5,
+            "supports": {
+              "customSize": {
+                "maxSide": 2048,
+                "minSide": 256,
+                "pairedEnumKey": "size",
+                "type": "size"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "auto",
+                "options": ["auto", "1024x1024", "1280x768", "768x1280", "1024x768", "768x1024", "custom"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "metadata": {},
+      "name": "Hunyuan Image 3.5",
+      "outputModalities": ["image"],
+      "ownedBy": "tencent"
+    },
+    {
       "capabilities": ["image-recognition", "image-generation"],
       "id": "hy-image-v3-5-preview",
       "inputModalities": ["text", "image"],
@@ -27178,5 +27211,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "17b85a8b45b583e6"
+  "version": "728db49b2336fa69"
 }

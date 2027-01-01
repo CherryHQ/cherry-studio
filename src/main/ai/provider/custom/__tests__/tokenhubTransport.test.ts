@@ -8,7 +8,8 @@ import { createTokenhubTransport, TokenhubApiError, TokenhubTaskFailedError } fr
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 
 const HUNYUAN = { id: 'hy-image-v3', endpoint: '/v1/wand/hunyuan-image/v3-generation', isSync: true }
-const SEEDREAM = { id: 'seedream-image-v5.0-lite', endpoint: '/v1/wand/si-image/generation', isSync: true }
+const HUNYUAN_V35 = { id: 'hy-image-v3.5', endpoint: '/v1/wand/hunyuan-image/generation', isSync: true }
+const SEEDREAM = { id: 'seedream-image-v5.0-pro', endpoint: '/v1/wand/si-image/generation', isSync: true }
 const VIDU = { id: 'vidu-image-q2', endpoint: '/v1/wand/vidu-image/generation' }
 
 const baseInput = {
@@ -71,6 +72,136 @@ describe('TokenhubTransport', () => {
     expect(result).toEqual({ imageUrls: ['https://img/hy.png'] })
   })
 
+  it('posts hy-image-v3.5 text2image as messages JSON and parses choices[].delta.image.url', async () => {
+    const transport = createTokenhubTransport({ apiKey: 'token', baseURL: 'https://tokenhub.tencentmaas.com' })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({
+        object: 'image.chat.completion.chunk',
+        status: 'succeeded',
+        error: null,
+        choices: [
+          { delta: { type: 'image', image: { url: 'https://img/hy35-1.png' } } },
+          { delta: { type: 'image', image: { url: 'https://img/hy35-2.png' } } }
+        ]
+      })
+    )
+
+    const result = await transport.submit({
+      ...baseInput,
+      modelId: 'hy-image-v3.5',
+      modelDescriptor: HUNYUAN_V35,
+      prompt: 'a mountain lake',
+      size: '1280x768',
+      seed: 99
+    })
+
+    const { url, init, body } = lastRequest(fetchMock)
+    expect(url).toBe('https://tokenhub.tencentmaas.com/v1/wand/hunyuan-image/generation')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer token')
+    expect(body).toEqual({
+      model: 'hy-image-v3.5',
+      task_type: 'text2image',
+      messages: [{ role: 'user', content: 'a mountain lake' }],
+      size: '1280x768',
+      seed: 99
+    })
+    expect(body).not.toHaveProperty('prompt')
+    expect(body).not.toHaveProperty('images')
+    expect(body).not.toHaveProperty('revise')
+    expect(result).toEqual({ imageUrls: ['https://img/hy35-1.png', 'https://img/hy35-2.png'] })
+  })
+
+  it('posts hy-image-v3.5 image2image with multimodal messages content for url and base64 files', async () => {
+    const transport = createTokenhubTransport({ apiKey: 'token', baseURL: 'https://tokenhub.tencentmaas.com' })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({
+        object: 'image.chat.completion.chunk',
+        status: 'succeeded',
+        error: null,
+        choices: [{ delta: { type: 'image', image: { url: 'https://img/hy35-edit.png' } } }]
+      })
+    )
+
+    const result = await transport.submit({
+      ...baseInput,
+      modelId: 'hy-image-v3.5',
+      modelDescriptor: HUNYUAN_V35,
+      prompt: 'oil painting',
+      files: [
+        { type: 'url', url: 'https://ref/a.jpg' },
+        { type: 'file', data: 'QUJD', mediaType: 'image/png' }
+      ]
+    })
+
+    const { url, body } = lastRequest(fetchMock)
+    expect(url).toBe('https://tokenhub.tencentmaas.com/v1/wand/hunyuan-image/generation')
+    expect(body).toEqual({
+      model: 'hy-image-v3.5',
+      task_type: 'image2image',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'image_url', image_url: { url: 'https://ref/a.jpg' } },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } },
+            { type: 'text', text: 'oil painting' }
+          ]
+        }
+      ]
+    })
+    expect(result).toEqual({ imageUrls: ['https://img/hy35-edit.png'] })
+  })
+
+  it('surfaces HTTP 200 failed responses as REMOTE_ERROR and returns URLs for partial responses with images', async () => {
+    const transport = createTokenhubTransport({ apiKey: 'token', baseURL: 'https://tokenhub.tencentmaas.com' })
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({
+          status: 'failed',
+          error: { message: 'safety blocked' },
+          choices: []
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          status: 'partial',
+          error: { message: 'filtered' },
+          choices: [{ delta: { image: { url: 'https://img/partial-1.png' } } }]
+        })
+      )
+
+    const failed = await transport
+      .submit({
+        ...baseInput,
+        modelId: 'hy-image-v3.5',
+        modelDescriptor: HUNYUAN_V35,
+        prompt: 'blocked'
+      })
+      .catch((error) => error)
+    expect(failed).toBeInstanceOf(PaintingGenerateError)
+    expect(failed).toMatchObject({ code: 'REMOTE_ERROR', message: 'safety blocked' })
+
+    const partial = await transport.submit({
+      ...baseInput,
+      modelId: 'hy-image-v3.5',
+      modelDescriptor: HUNYUAN_V35,
+      prompt: 'partial'
+    })
+    expect(partial).toEqual({ imageUrls: ['https://img/partial-1.png'] })
+  })
+
+  it('throws when modelDescriptor is missing for hy-image-v3.5', async () => {
+    const transport = createTokenhubTransport({ apiKey: 'token', baseURL: 'https://tokenhub.tencentmaas.com' })
+
+    await expect(
+      transport.submit({
+        ...baseInput,
+        modelId: 'hy-image-v3.5',
+        prompt: 'x'
+      })
+    ).rejects.toThrow('Missing modelDescriptor for TokenHub image model: hy-image-v3.5')
+  })
+
   it('maps seedream imageResolution to size and only sends max_images under sequential auto', async () => {
     const transport = createTokenhubTransport({ apiKey: 'token' })
     const fetchMock = vi
@@ -79,7 +210,7 @@ describe('TokenhubTransport', () => {
 
     await transport.submit({
       ...baseInput,
-      modelId: 'seedream-image-v5.0-lite',
+      modelId: 'seedream-image-v5.0-pro',
       modelDescriptor: SEEDREAM,
       prompt: 'a cat',
       providerParams: {
@@ -91,7 +222,7 @@ describe('TokenhubTransport', () => {
       }
     })
     expect(lastRequest(fetchMock).body).toEqual({
-      model: 'seedream-image-v5.0-lite',
+      model: 'seedream-image-v5.0-pro',
       prompt: 'a cat',
       response_format: 'url',
       size: '4K',
@@ -102,7 +233,7 @@ describe('TokenhubTransport', () => {
 
     await transport.submit({
       ...baseInput,
-      modelId: 'seedream-image-v5.0-lite',
+      modelId: 'seedream-image-v5.0-pro',
       modelDescriptor: SEEDREAM,
       prompt: 'a cat',
       providerParams: { sequentialImageGeneration: 'auto', maxImages: 5 }
