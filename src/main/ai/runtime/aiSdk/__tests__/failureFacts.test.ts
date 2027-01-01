@@ -68,6 +68,33 @@ describe('AI SDK failure classification', () => {
     expect(shouldReportFailure(classifyAiSdkFailure(original))).toBe(true)
   })
 
+  it.each(['net::ERR_INSUFFICIENT_RESOURCES', 'net::ERR_OUT_OF_MEMORY'])(
+    'classifies Chromium resource exhaustion %s as non-retryable insufficient_resources transport failure (#31695)',
+    async (message) => {
+      const original = new Error(message)
+      expect(recoverableModelTransportFailure(original)).toBeUndefined()
+
+      vi.mocked(net.fetch).mockRejectedValueOnce(original)
+      const wrapped = await customFetch('https://provider.invalid').catch((error: unknown) => error)
+      expect(wrapped).toMatchObject({
+        name: 'ProviderTransportError',
+        reason: 'insufficient_resources',
+        cause: original
+      })
+      expect(recoverableModelTransportFailure(wrapped)).toBeUndefined()
+
+      const failure = classifyAiSdkFailure(wrapped)
+      expect(failure).toMatchObject({
+        runtime: 'ai-sdk',
+        source: 'environment',
+        kind: 'expected',
+        reason: 'insufficient_resources',
+        outcome: 'failed'
+      })
+      expect(shouldReportFailure(failure)).toBe(false)
+    }
+  )
+
   it('keeps connection refusal local through the real provider SDK', async () => {
     vi.mocked(net.fetch).mockRejectedValueOnce(new Error('net::ERR_CONNECTION_REFUSED'))
     const provider = createOpenAICompatible({ name: 'local', baseURL: 'http://127.0.0.1:12345/v1', fetch: customFetch })

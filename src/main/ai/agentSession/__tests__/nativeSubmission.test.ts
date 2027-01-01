@@ -26,7 +26,9 @@ describe('nativeOutcomeTerminal', () => {
   it.each([
     ['net::ERR_SSL_BAD_RECORD_MAC_ALERT', 'proxy'],
     ['net::ERR_CONNECTION_RESET', 'stream'],
-    ['net::ERR_NAME_NOT_RESOLVED', 'network']
+    ['net::ERR_NAME_NOT_RESOLVED', 'network'],
+    ['net::ERR_INSUFFICIENT_RESOURCES', 'insufficient_resources'],
+    ['net::ERR_OUT_OF_MEMORY', 'insufficient_resources']
   ] as const)('preserves transport provenance for %s', (message, reason) => {
     const terminal = nativeOutcomeTerminal({
       outcome: 'failed',
@@ -44,6 +46,80 @@ describe('nativeOutcomeTerminal', () => {
     })
     expect(shouldReportFailure(failure)).toBe(false)
   })
+
+  it.each([
+    [
+      'OpenAI 500 without cause',
+      '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}',
+      'net::ERR_INSUFFICIENT_RESOURCES'
+    ],
+    [
+      'OpenAI 500 with cause',
+      '500: {"error":{"cause":{"name":"Error","message":"net::ERR_INSUFFICIENT_RESOURCES"},"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}',
+      'net::ERR_INSUFFICIENT_RESOURCES'
+    ],
+    [
+      'Anthropic 500',
+      '500: {"type":"error","error":{"type":"api_error","message":"net::ERR_INSUFFICIENT_RESOURCES"}}',
+      'net::ERR_INSUFFICIENT_RESOURCES'
+    ],
+    [
+      'Gemini 500',
+      '500: {"error":{"code":500,"message":"net::ERR_INSUFFICIENT_RESOURCES","status":"INTERNAL"}}',
+      'net::ERR_INSUFFICIENT_RESOURCES'
+    ]
+  ])('unwraps gateway 500 Chromium resource envelope (%s) (#31695)', (_label, message, expectedCode) => {
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model_error', message }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error).toMatchObject({
+      name: 'ProviderTransportError',
+      reason: 'insufficient_resources',
+      message: expectedCode
+    })
+    expect((terminal.error.cause as Error)?.cause).toMatchObject({ message })
+
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({
+      runtime: 'ai-sdk',
+      source: 'environment',
+      kind: 'expected',
+      reason: 'insufficient_resources',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(failure)).toBe(false)
+
+    const serialized = serializeError(terminal.error)
+    expect(serialized.message).toBe(expectedCode)
+    expect(serialized.statusCode).toBeUndefined()
+    const executionFailure = toExecutionFailure(serialized)
+    expect(executionFailure.failure.source.layer).toBe('runtime')
+    expect(executionFailure.failure.context?.statusCode).toBeUndefined()
+  })
+
+  it.each([
+    ['504 timeout', '504: Upstream request timed out', 504],
+    [
+      '500 with non-bare message mentioning resource code',
+      '500: {"error":{"message":"Upstream crashed with net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}',
+      500
+    ]
+  ])(
+    'keeps real server error (%s) as APICallError provider/expected/server (#31695)',
+    (_label, message, statusCode) => {
+      const terminal = nativeOutcomeTerminal({
+        outcome: 'failed',
+        error: { operation: 'input', code: 'model_error', message }
+      })
+      if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+      expect(terminal.error.name).toBe('AI_APICallError')
+      const failure = classifyAiSdkFailure(terminal.error)
+      expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'server', outcome: 'failed' })
+      expect(serializeError(terminal.error)).toMatchObject({ statusCode, providerErrorCategory: 'server' })
+    }
+  )
 
   it.each(['model_error', 'model-error'])('diagnoses the native Chinese model rejection for %s (#31126)', (code) => {
     const detail = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'

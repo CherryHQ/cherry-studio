@@ -200,6 +200,18 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     return `## Context\nThe request payload is too large for an intermediate proxy or provider. Suggest starting a new topic, removing large attachments, or summarize conversation history before retrying. DO NOT suggest changing the API key or billing.\n`
   }
 
+  if (
+    classifyErrorCategory({
+      text: [String(errorInfo.message || ''), String(errorInfo.responseBody || ''), String(errorInfo.data || '')]
+        .filter(Boolean)
+        .join('\n'),
+      status: status || undefined,
+      finishReason
+    }) === 'insufficient_resources'
+  ) {
+    return `## Context\nThe local Electron/Chromium network stack ran out of system or network resources while sending this request. This is a local resource exhaustion issue, NOT an API key, billing, or remote provider 5xx server failure. Suggest closing unused apps or tabs, reducing concurrent requests, waiting briefly, and retrying. DO NOT suggest changing the API key, checking billing, or modifying proxy settings.\n`
+  }
+
   // Network / proxy. Mirrors the Chromium `net::ERR_*` transport tokens the shared
   // classifier recognizes, so classified failures keep the transport context hint
   // instead of falling back to the generic AI diagnosis context.

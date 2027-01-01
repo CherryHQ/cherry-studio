@@ -93,7 +93,7 @@ Ordinary chat classifies AI SDK failures at the Agent boundary, before stream
 management or IPC projects them. Typed provider authentication, quota, rate
 limit, model availability, context limits and network/server failures stay
 local, including exhausted retry wrappers. The provider fetch boundary wraps
-recognized Chromium network, connection-loss and proxy/TLS errors with their
+recognized Chromium network, connection-loss, proxy/TLS and resource-exhaustion errors with their
 transport category; the original error remains its cause. Ordinary application
 errors with similar text do not acquire that classification. Unclassified HTTP 400 failures,
 response/schema parsing failures and native programming errors remain eligible.

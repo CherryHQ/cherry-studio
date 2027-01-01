@@ -3212,4 +3212,44 @@ required service tier.`
       expect(container).not.toHaveTextContent(toolInput)
     }
   )
+
+  it.each([
+    { language: 'en-US' as const, label: 'bare message', errorMessage: 'net::ERR_INSUFFICIENT_RESOURCES' },
+    {
+      language: 'en-US' as const,
+      label: 'gateway 500 envelope',
+      errorMessage:
+        '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+    },
+    { language: 'zh-CN' as const, label: 'bare message', errorMessage: 'net::ERR_INSUFFICIENT_RESOURCES' },
+    {
+      language: 'zh-CN' as const,
+      label: 'gateway 500 envelope',
+      errorMessage:
+        '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+    }
+  ])(
+    'renders insufficient_resources diagnosis without unknown/server fallback or settings link ($language, $label) (#31695)',
+    ({ language, errorMessage }) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys = new Set(mocks.translations.keys())
+      const expectedHeading = (catalog as Record<string, string>)['error.diagnosis.insufficient_resources']
+
+      render(
+        <ErrorBlock
+          partId="resource-error-part"
+          error={{ name: 'Error', message: errorMessage, stack: null }}
+          message={{ ...message, status: 'error' }}
+        />
+      )
+
+      expect(expectedHeading).toBeTruthy()
+      expect(screen.getByText(expectedHeading, { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.unknown'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.server'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    }
+  )
 })

@@ -153,4 +153,25 @@ describe('isDiagnosticReportEligible', () => {
 
     expect(isDiagnosticReportEligible(error)).toBe(false)
   })
+
+  it.each([
+    ['bare net::ERR_INSUFFICIENT_RESOURCES', makeError({ message: 'net::ERR_INSUFFICIENT_RESOURCES' })],
+    [
+      'gateway 500 envelope without statusCode',
+      makeError({
+        message:
+          '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+      })
+    ],
+    [
+      'gateway 500 envelope with statusCode 500',
+      makeError({
+        statusCode: 500,
+        message:
+          '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+      })
+    ]
+  ])('keeps %s eligible for diagnostic reporting (#31695)', (_label, error) => {
+    expect(isDiagnosticReportEligible(error)).toBe(true)
+  })
 })

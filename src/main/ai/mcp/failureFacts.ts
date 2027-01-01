@@ -68,7 +68,7 @@ export function normalizeMcpTransportError(error: unknown): unknown {
   const chromiumTransport =
     error.name === 'Error' &&
     /^net::ERR_[A-Z0-9_]+$/.test(error.message) &&
-    ['network', 'stream', 'proxy'].includes(classifyErrorCategory({ text: error.message }))
+    ['network', 'stream', 'proxy', 'insufficient_resources'].includes(classifyErrorCategory({ text: error.message }))
   return nodeTransport || chromiumTransport ? new McpTransportError(error) : error
 }
 

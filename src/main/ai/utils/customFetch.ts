@@ -6,7 +6,7 @@ import { classifyErrorCategory } from '@shared/utils/errorCategory'
 /** A transport failure identified at Electron's provider network boundary. */
 export class ProviderTransportError extends Error {
   constructor(
-    public readonly reason: 'network' | 'stream' | 'proxy',
+    public readonly reason: 'network' | 'stream' | 'proxy' | 'insufficient_resources',
     cause: Error
   ) {
     super(cause.message, { cause })
@@ -17,7 +17,7 @@ export class ProviderTransportError extends Error {
 export function toProviderTransportError(error: Error): ProviderTransportError | undefined {
   if (error.name !== 'Error' || !/^net::ERR_[A-Z0-9_]+$/.test(error.message)) return undefined
   const reason = classifyErrorCategory({ text: error.message })
-  return reason === 'network' || reason === 'stream' || reason === 'proxy'
+  return reason === 'network' || reason === 'stream' || reason === 'proxy' || reason === 'insufficient_resources'
     ? new ProviderTransportError(reason, error)
     : undefined
 }

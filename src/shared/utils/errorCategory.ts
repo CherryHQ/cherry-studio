@@ -21,6 +21,7 @@ export const ERROR_CATEGORIES = [
   'network',
   'proxy',
   'stream',
+  'insufficient_resources',
   'content',
   'server',
   'deprecated',
@@ -88,6 +89,37 @@ export function extractProviderServerStatus(text: string): number | undefined {
       text
     )
   return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]) : undefined
+}
+
+const CHROMIUM_RESOURCE_ERROR_CODE_RE = /^net::ERR_(?:INSUFFICIENT_RESOURCES|OUT_OF_MEMORY)$/
+const GATEWAY_500_ENVELOPE_RE = /^\s*500:\s*(\{[\s\S]*\})\s*$/
+
+export function isChromiumResourceErrorCode(text: string): boolean {
+  return CHROMIUM_RESOURCE_ERROR_CODE_RE.test(text)
+}
+
+export function extractGateway500ChromiumResourceError(text: string): string | undefined {
+  const match = GATEWAY_500_ENVELOPE_RE.exec(text)
+  if (!match) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(match[1])
+  } catch {
+    return undefined
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const envelope = parsed as Record<string, unknown>
+  const errorObj = envelope.error
+  if (!errorObj || typeof errorObj !== 'object' || Array.isArray(errorObj)) return undefined
+  const error = errorObj as Record<string, unknown>
+  if (typeof error.message !== 'string') return undefined
+  const code = error.message.trim()
+  if (!isChromiumResourceErrorCode(code)) return undefined
+
+  const isOpenAi500 = error.type === 'server_error' && error.code === 'internal_error'
+  const isAnthropic500 = envelope.type === 'error' && error.type === 'api_error'
+  const isGemini500 = error.code === 500 && error.status === 'INTERNAL'
+  return isOpenAi500 || isAnthropic500 || isGemini500 ? code : undefined
 }
 
 // Groq's entitlement response links to billing; the host confines this exception
@@ -683,6 +715,10 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
       return 'content'
   }
 
+  if ((status === undefined || status === 500) && text && extractGateway500ChromiumResourceError(text)) {
+    return 'insufficient_resources'
+  }
+
   const effectiveStatus = status ?? (text ? extractProviderServerStatus(text) : undefined)
   // A structured HTTP status (or leading 5xx response prefix) outranks message-only category signals.
   if (effectiveStatus !== undefined && effectiveStatus >= 500 && effectiveStatus < 600) {
@@ -917,6 +953,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('certificate has expired')
   ) {
     return 'proxy'
+  }
+
+  // Chromium network-stack resource exhaustion (distinct from connectivity/proxy issues).
+  if (msg.includes('err_insufficient_resources') || msg.includes('net::err_out_of_memory')) {
+    return 'insufficient_resources'
   }
 
   // Network errors. Chromium `net::ERR_*` codes use underscores, matching the

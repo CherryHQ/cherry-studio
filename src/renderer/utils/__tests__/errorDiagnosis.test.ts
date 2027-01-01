@@ -391,4 +391,29 @@ required service tier.`,
       expect.objectContaining({ uniqueModelId: defaultModel.id, requestOptions: { maxRetries: 0 } })
     )
   })
+
+  it.each([
+    ['bare net::ERR_INSUFFICIENT_RESOURCES', 'net::ERR_INSUFFICIENT_RESOURCES'],
+    [
+      'gateway 500 envelope',
+      '500: {"error":{"message":"net::ERR_INSUFFICIENT_RESOURCES","type":"server_error","code":"internal_error"}}'
+    ]
+  ])('gives local resource-exhaustion context hint for %s (#31695)', async (_label, message) => {
+    respondWith(
+      JSON.stringify({
+        summary: 'Insufficient resources',
+        category: 'insufficient_resources',
+        explanation: 'Local resource exhaustion',
+        steps: []
+      })
+    )
+    await diagnoseError(makeError({ message }), 'en')
+    const args = requestInput()
+    const context = args.system?.split('## Context\n')[1]?.split('\n')[0]
+    expect(context).toContain('system or network resources')
+    expect(context).toContain('NOT an API key, billing, or remote provider 5xx server failure')
+    expect(context).not.toMatch(/https?:\/\//i)
+    expect(context).not.toMatch(/restart/i)
+    expect(context).toContain('DO NOT suggest changing the API key, checking billing, or modifying proxy settings')
+  })
 })
