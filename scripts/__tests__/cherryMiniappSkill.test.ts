@@ -194,6 +194,20 @@ export const pad = '${'x'.repeat(1024 * 1024)}';
     ).rejects.toMatchObject({ code: 1 })
   })
 
+  it('refuses to package a reserved __cherry path anywhere in the tree', async () => {
+    // The host owns the '__cherry' namespace. A package that carries it must never be written,
+    // at the root the installer checks or at any depth it does not.
+    for (const rel of ['__cherry/theme.css', path.join('sub', '__cherry', 'theme.css')]) {
+      const dir = await copyTemplate()
+      const target = path.join(dir, rel)
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      await fs.writeFile(target, 'body {}')
+      await expect(packageApp(dir, path.join(await makeTempDir(), 'reserved.miniapp'))).rejects.toThrow(
+        /reserved '__cherry'/
+      )
+    }
+  })
+
   it('refuses to package an invalid app', async () => {
     const dir = await copyTemplate()
     await fs.rm(path.join(dir, 'manifest.json'))

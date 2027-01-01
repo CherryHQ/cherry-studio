@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
@@ -34,6 +36,8 @@ import type { MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 import { marketplaceSkillNamespace } from '@shared/utils/cherrySkillMarketplace'
 
 import type * as SkillRemoteSourceModule from '../skillRemoteSource'
+
+const execFileAsync = promisify(execFile)
 
 vi.mock('@main/utils/shellEnv', async (importOriginal) => ({
   ...(await importOriginal<typeof ShellEnvModule>()),
@@ -520,21 +524,34 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       const installed = application.getPath('feature.plugins.packages', first.sourcePluginId!)
       expect(await fs.promises.readFile(path.join(installed, 'SKILL.md'), 'utf8')).toBe(original)
     })
-    it('installs the same local directory twice without duplicating the skill row', async () => {
-      const dir = path.join(tempRoot, 'local-dedup')
-      await fs.promises.mkdir(dir, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(dir, 'SKILL.md'),
-        '---\nname: local-dedup\ndescription: Double install fixture\n---\n# Skill\n'
+    it('installs the shipped cherry-miniapp skill twice without duplicating it, and its installed scripts run', async () => {
+      // The real shipped skill, not a SKILL.md-only fixture: a synthetic directory would still pass
+      // if installation dropped the skill's scripts or template. Installing it twice must keep one
+      // catalog row with a stable identity, and the installed copies must validate and package the
+      // installed template.
+      const shipped = path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        '../../../../../../.agents/skills/cherry-miniapp'
       )
 
-      const first = await manager.installSkillFromDirectory({ directoryPath: dir })
-      const second = await manager.installSkillFromDirectory({ directoryPath: dir })
+      const first = await manager.installSkillFromDirectory({ directoryPath: shipped })
+      const second = await manager.installSkillFromDirectory({ directoryPath: shipped })
 
       expect(second.id).toBe(first.id)
+      expect(second.sourcePluginId).toBe(first.sourcePluginId)
       expect(dbh.db.select().from(agentGlobalSkillTable).all()).toEqual([
-        expect.objectContaining({ id: first.id, name: 'local-dedup' })
+        expect.objectContaining({ id: first.id, name: 'cherry-miniapp' })
       ])
+
+      const installed = application.getPath('feature.plugins.packages', first.sourcePluginId!)
+      const template = path.join(installed, 'assets/template')
+      const validated = await execFileAsync(process.execPath, [path.join(installed, 'scripts/validate.mjs'), template])
+      expect(JSON.parse(validated.stdout)).toMatchObject({ ok: true })
+
+      const out = path.join(tempRoot, 'installed.miniapp')
+      const packed = await execFileAsync(process.execPath, [path.join(installed, 'scripts/package.mjs'), template, out])
+      expect(JSON.parse(packed.stdout)).toMatchObject({ ok: true })
+      expect((await fs.promises.stat(out)).size).toBeGreaterThan(0)
     })
 
     it('updates the existing PluginsPackages entry in place when re-importing the same local skill across paths, renames, or entrypoints', async () => {
