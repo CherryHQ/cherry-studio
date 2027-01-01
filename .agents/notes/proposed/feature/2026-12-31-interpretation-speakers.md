@@ -90,7 +90,7 @@ The recognisers share one process, which works on one thing at a time. The speak
 The installer of the app does not contain the model. Each computer downloads it, pinned and checked, from Hugging Face or ModelScope, where the same converted copy is published. So the app itself distributes no copy today. It still keeps what the licence asks for:
 
 - The model card is installed beside the model. It names NVIDIA as the origin, and the licence.
-- A notice file beside the code holds the full agreement and the origin of the model. It also credits sherpa-onnx (Apache-2.0), which the glue code follows.
+- A notice file holds the full agreement and the origin of the model, and every installer of the app contains it. It also credits sherpa-onnx (Apache-2.0), which the glue code follows.
 - The settings show the name of the licence.
 
 Whoever puts the model on a server of ours or into an installer later has to include the agreement and the model card there.
