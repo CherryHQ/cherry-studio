@@ -23,6 +23,32 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('fits a badge without shortening the shared document or turning its content into another focus stop', async () => {
+  const user = userEvent.setup()
+  const text = 'worktree/long-feature-branch-for-the-review'
+  const input = {
+    elements: [
+      { id: 'row', type: 'Stack', props: { direction: 'horizontal' }, children: ['icon', 'name'] },
+      { id: 'icon', type: 'Icon', props: { name: 'code' } },
+      { id: 'name', type: 'Text', props: { text } }
+    ]
+  }
+  const badge = render(
+    <button type="button" aria-label={text}>
+      <GenUiRenderer input={input} layout="badge" interactive={false} />
+    </button>
+  )
+  const flow = render(<GenUiRenderer input={input} interactive={false} />)
+  const control = within(badge.container).getByRole('button', { name: text })
+  expect(within(control).getByTitle(text).textContent).toBe(text)
+  expect(control.querySelector('p,div,[tabindex]')).toBeNull()
+  expect(within(flow.container).getByText(text).title).toBe('')
+  await user.tab()
+  expect(document.activeElement).toBe(control)
+  await user.tab()
+  expect(document.activeElement).toBe(document.body)
+})
+
 it('renders an entire multi-line row as one button with a full name and one send per activation', async () => {
   const user = userEvent.setup()
   const send = vi.fn()
@@ -127,4 +153,22 @@ it('restores focus by trigger ID when a new frame moves the menu to a different 
   )
   expect(previous.isConnected).toBe(false)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Actions' })))
+})
+
+it('gives an icon-only actions menu a spoken name and invokes only the selected entry', async () => {
+  const user = userEvent.setup()
+  const send = vi.fn()
+  render(
+    <GenUiRenderer
+      input={{ elements: [{ ...menu, props: { label: 'More actions', compact: true } }, save, close] }}
+      interactive
+      onSend={send}
+    />
+  )
+  const trigger = screen.getByRole('button', { name: 'More actions' })
+  expect(trigger.textContent).toBe('')
+  await user.click(trigger)
+  expect(send).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('menuitem', { name: 'Close' }))
+  expect(send).toHaveBeenCalledExactlyOnceWith('Close report')
 })

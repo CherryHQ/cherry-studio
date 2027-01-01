@@ -123,7 +123,6 @@ export function usePaintingComposerInputFiles({
     const entries = inputFilesRef.current
     if (entries.length === 0) {
       entryCacheRef.current = new Map()
-      setFiles([])
       setSeededPaintingId(paintingId)
       return
     }

@@ -52,6 +52,7 @@ import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/a
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { isLinux } from '@main/core/platform'
 import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
+import { normalizeAutoCompactTriggerPct } from '@shared/ai/agentAutoCompact'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -354,14 +355,20 @@ export async function buildClaudeCodeSessionSettings(
   ) {
     env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(declaredContextWindow)
   }
-  const percent = resolveCompactPercent(
-    declaredContextWindow,
-    requestedOutputTokens,
-    autoCompactWindow,
-    options?.compactionPercent
-  )
-  if (percent !== undefined && env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
-    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(percent)
+  // The saved agent setting is a direct CLI threshold. Leave the task's window-aware calculation
+  // unchanged when the setting is blank. Explicit agent env vars still take precedence.
+  if (agentConfig?.env_vars?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
+    if (agentConfig?.auto_compact_pct !== undefined) {
+      env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(normalizeAutoCompactTriggerPct(agentConfig.auto_compact_pct))
+    } else if (env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
+      const percent = resolveCompactPercent(
+        declaredContextWindow,
+        requestedOutputTokens,
+        autoCompactWindow,
+        options?.compactionPercent
+      )
+      if (percent !== undefined) env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(percent)
+    }
   }
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.

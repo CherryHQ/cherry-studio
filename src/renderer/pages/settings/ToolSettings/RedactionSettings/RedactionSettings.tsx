@@ -121,7 +121,7 @@ function AuditOverview({
   days,
   onDaysChange,
   enabled
-}: Pick<OverviewHeroCardProps, 'days' | 'onDaysChange' | 'enabled'>) {
+}: Pick<OverviewHeroCardProps, 'days' | 'onDaysChange'> & { enabled: boolean }) {
   const { data, error, refetch } = useQuery('/redaction/overview', {
     query: { days },
     swrOptions: { keepPreviousData: false, dedupingInterval: 0 }
@@ -135,7 +135,6 @@ function AuditOverview({
         overview={overview}
         days={days}
         onDaysChange={onDaysChange}
-        enabled={enabled}
         retryOnError={error ? () => void refetch() : undefined}
       />
       <AuditConsoleSection days={days} overview={overview} enabled={enabled} />

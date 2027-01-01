@@ -181,16 +181,59 @@ it('shows a conversation in the owning window and clears it when the page change
   expect(view.queryByText('Review #42')).toBeNull()
 })
 
-it('discards the suspended guest’s preview before accepting proposals from the new guest', async () => {
+it('keeps the guest across tab switches but never carries a pending approval across them', async () => {
   const { view, page, propose } = await openPage()
+  const guest = view.getByLabelText('Review')
   propose('quote')
   expect(view.getByText('Excerpt first')).toBeVisible()
   view.rerender(page('s', true, true))
+  expect(request).not.toHaveBeenCalledWith('plugin.page.close', expect.anything())
+  expect(request).toHaveBeenCalledWith('plugin.page.decide', { id: '1', token: 'first', accept: false })
+  propose('command', 'hidden')
+  expect(request).toHaveBeenCalledWith('plugin.page.decide', { id: '1', token: 'hidden', accept: false })
   view.rerender(page())
-  await view.findByLabelText('Review')
-  expect(view.queryByText('Excerpt first')).toBeNull()
+  expect(view.getByLabelText('Review')).toBe(guest)
+  expect(view.queryByText(/Excerpt/)).toBeNull()
   propose('quote', 'second')
   expect(view.getByText('Excerpt second')).toBeVisible()
+  view.rerender(page('s', true, true))
+  view.unmount()
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.page.close')).toEqual([
+    ['plugin.page.close', { id: '1' }]
+  ])
+})
+
+it('honors a host revocation while the tab is hidden and opens a new guest only on retry', async () => {
+  const { view, page, events, click } = await openPage()
+  view.rerender(page('s', true, true))
+  act(() => events.get('plugin.page.closed')?.({ id: '1' }))
+  view.rerender(page())
+  expect(view.getByRole('alert')).toBeVisible()
+  expect(view.queryByLabelText('Review')).toBeNull()
+  await click('Retry')
+  expect(await view.findByLabelText('Review')).toBeVisible()
+})
+
+it('settles a delayed quote without inserting it into a resumed tab', async () => {
+  const { view, page, save, first, propose, click } = await openPage()
+  propose('quote')
+  await click('Quote')
+  view.rerender(page('s', true, true))
+  view.rerender(page())
+  await act(async () => first.resolve({ kind: 'quote', sessionId: 's', selectedText: 'Excerpt first' }))
+  expect(save).not.toHaveBeenCalled()
+  expect(request).toHaveBeenCalledWith('plugin.page.complete', { id: '1', token: 'first', status: 'cancelled' })
+})
+
+it('drops a quote when the host revokes the page in the same turn as its approval', async () => {
+  const { save, events, first, propose, click } = await openPage()
+  propose('quote')
+  await click('Quote')
+  await act(async () => {
+    events.get('plugin.page.closed')!({ id: '1' })
+    first.resolve({ kind: 'quote', sessionId: 's', selectedText: 'Excerpt first' })
+  })
+  expect(save).not.toHaveBeenCalled()
 })
 
 it.each([true, false])(

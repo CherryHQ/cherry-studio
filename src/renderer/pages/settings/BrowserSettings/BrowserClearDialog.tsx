@@ -97,7 +97,7 @@ function BrowserClearContent({
             }>
             <div className="space-y-1">
               <Label htmlFor={`browser-clear-${kind}`}>{t(label)}</Label>
-              <p id={`browser-clear-${kind}-help`} className="text-muted-foreground text-sm leading-relaxed">
+              <p id={`browser-clear-${kind}-help`} className="text-sm leading-relaxed text-muted-foreground">
                 {t(help)}
               </p>
             </div>
@@ -105,7 +105,7 @@ function BrowserClearContent({
         ))}
       </div>
       {error && (
-        <p role="alert" className="text-error text-sm">
+        <p role="alert" className="text-sm text-error">
           {t('settings.browser.clearError')}
         </p>
       )}

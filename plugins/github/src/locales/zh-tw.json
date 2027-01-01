@@ -401,6 +401,7 @@
   "pr.state.closed": "已關閉",
   "pr.state.draft": "草稿",
   "pr.state.merged": "已合併",
+  "pr.state.queued": "排隊中",
   "pr.tabs.artifacts": "產物",
   "pr.tabs.checks": "檢查",
   "pr.tabs.overview": "概覽",

@@ -28,13 +28,14 @@ export interface ISeeder {
   readonly version: string     // Version string for change detection (property or getter)
   readonly description: string // Human-readable description for logging
   readonly executionPolicy?: SeedExecutionPolicy // Default: 'run-on-change' (see Execution Policies)
-  run(db: DbType): void          // Synchronous better-sqlite3 operation
+  // Synchronous better-sqlite3 operation; appliedVersion is the journaled version, absent if it never ran
+  run(db: DbType, appliedVersion?: string): void
 }
 ```
 
 **`SeedRunner`** (`src/main/data/db/seeding/SeedRunner.ts`)
 
-Reads journal entries from `app_state` (key = `seed:<name>`), compares version strings, skips if they match, calls `seeder.run(db)` if they differ, then writes the journal entry after the seeder returns. Skips `bootstrap-only` seeders once the bootstrap window is closed (see [Execution Policies](#execution-policies)), and writes the window marker after the first fully-successful pass. The runner does not wrap seeders in a transaction; each seeder owns any transaction it needs.
+Reads journal entries from `app_state` (key = `seed:<name>`), compares version strings, skips if they match, calls `seeder.run(db, appliedVersion)` with the recorded version if they differ, then writes the journal entry after the seeder returns. Skips `bootstrap-only` seeders once the bootstrap window is closed (see [Execution Policies](#execution-policies)), and writes the window marker after the first fully-successful pass. The runner does not wrap seeders in a transaction; each seeder owns any transaction it needs.
 
 **`seeding/seederRegistry.ts`** (`src/main/data/db/seeding/seederRegistry.ts`)
 
@@ -53,7 +54,7 @@ App startup
            -> Compare seeder.version with journal version
            -> If match: skip (already applied)
            -> If different or missing:
-                -> Run seeder.run(db)
+                -> Run seeder.run(db, journal version)
                 -> Upsert journal entry (seed:<name>) with new version
       -> If marker absent: write it (the pass completed -> window closes)
 ```
@@ -188,9 +189,10 @@ No changes to `DbService` are needed.
   and do not `await` Drizzle calls; better-sqlite3 queries and transactions run
   inline.
 - **Transaction boundaries**: Each seeder owns its own transaction. `SeedRunner`
-  writes the journal only after `seeder.run(db)` returns; if a seed throws, the
+  writes the journal only after `seeder.run()` returns; if a seed throws, the
   journal is not written.
 - **Phase**: Seeds run at `Phase.BeforeReady` during app initialization, before any services that depend on the seeded data are active.
 - **Journal storage**: Journal entries are stored in the `app_state` table with key prefix `seed:` and a JSON value containing `version`. The table's built-in `updatedAt` column serves as the applied-at timestamp. The `seed:` prefix follows the `app_state` key-naming convention — see [App State Overview](./app-state-overview.md).
 - **Journal vs marker**: the journal records actual `run()` executions only; a `bootstrap-only` seeder skipped outside the window gets no journal entry. The `seedRunner:bootstrapCompleted` marker is the sole authority on whether the bootstrap window is closed.
+- **Journal as delivery evidence**: a purge removes a deleted row, so a row check alone would re-insert it on the next version bump. `CherryAssistantSeeder` therefore checks the `appliedVersion` it gets from `SeedRunner` and never inserts once version 2 or later is recorded. Version 1 could decide not to insert, so it does not count. A seeder does not read the journal itself, because `SeedRunner` owns it. `CherrySupportSeeder` keeps version 3 and only maintains existing rows without inserting new ones.
 - **No manual DbService changes**: Adding a seeder only requires creating the class and registering it in the `seeders` array.

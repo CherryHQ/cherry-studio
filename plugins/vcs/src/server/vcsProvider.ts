@@ -7,7 +7,9 @@ import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type {
   VcsTargetBranch,
+  VcsTargetBranchHintInput,
   VcsTargetBranchOptions,
+  VcsTargetBranchSource,
   VcsBranch,
   VcsCommit,
   VcsConflictFile,
@@ -24,7 +26,7 @@ import { listGitRefs } from './refs'
 import { currentBranch, type GitRepo, readRepo } from './repo'
 import { captureTreeSnapshot } from './snapshot'
 import { type PorcelainEntry, readPorcelainStatus } from './status'
-import { readBranchFetchSource } from './worktreeProvisioner'
+import { readBranchBaseRef, readBranchFetchSource } from './worktreeProvisioner'
 import { createWorktree, listWorktrees, removeWorktree } from './worktrees'
 
 const DEFAULT_COMMIT_LIMIT = 50
@@ -34,10 +36,17 @@ const WRITE_TIMEOUT_MS = 60_000
 const WORKTREE_ENTITY_TYPE = 'session' as const
 const WORKTREE_ENTITY_NAMESPACE = 'worktree'
 
+export interface TargetBranchHintChangeEvent {
+  readonly workspacePath: string
+  readonly sessionId: string
+  readonly target: VcsTargetBranch | null
+}
+
 export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
   readonly storage?: PluginStorageHandle
+  readonly onTargetBranchHintChanged?: (event: TargetBranchHintChangeEvent) => void
 }
 
 export interface GitVcsProvider extends VcsProvider {
@@ -47,6 +56,12 @@ export interface GitVcsProvider extends VcsProvider {
     targetBranch: string,
     opts?: CallOptions
   ): Promise<VcsTargetBranch>
+  setSessionTargetBranchHint(
+    cwd: string,
+    sessionId: string,
+    hint: VcsTargetBranchHintInput | null,
+    opts?: CallOptions
+  ): Promise<VcsTargetBranch | null>
 }
 
 /** `CallOptions.signal` is the cross-process signal shape; main-process callers pass a real `AbortSignal`. */
@@ -162,6 +177,45 @@ async function readGitConfigValue(git: Git, cwd: string, key: string, signal?: A
     .catch(() => null)
 }
 
+async function resolveCommitOid(git: Git, root: string, ref: string, signal?: AbortSignal): Promise<string | null> {
+  return git
+    .run(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: root, signal })
+    .then((out) => out.trim() || null)
+    .catch(() => null)
+}
+
+function refMatchesLocalBranch(ref: string, branch: string | null): boolean {
+  return Boolean(branch && (ref === branch || ref === `refs/heads/${branch}`))
+}
+
+async function preferRemoteOrLocalDefault(
+  git: Git,
+  root: string,
+  branch: string | null,
+  remoteRef: string,
+  localBranchName: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const localRef = `refs/heads/${localBranchName}`
+  const [remoteOid, localOid] = await Promise.all([
+    resolveCommitOid(git, root, remoteRef, signal),
+    resolveCommitOid(git, root, localRef, signal)
+  ])
+  if (!remoteOid && !localOid) return null
+  if (remoteOid && !localOid) return remoteRef
+  if (!remoteOid && localOid) return localRef
+
+  // Skip remote default on feature branches when local default has unpushed commits ahead of origin.
+  if (branch !== localBranchName && localOid !== remoteOid) {
+    const localStrictlyAhead = await git.succeeds(['merge-base', '--is-ancestor', remoteOid!, localOid!], {
+      cwd: root,
+      signal
+    })
+    if (localStrictlyAhead) return localRef
+  }
+  return remoteRef
+}
+
 async function resolveDefaultBranchName(
   git: Git,
   root: string,
@@ -176,17 +230,26 @@ async function resolveDefaultBranchName(
   if (originHead.startsWith(originPrefix)) {
     const candidate = originHead.slice(originPrefix.length)
     if (candidate) {
-      if (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`], { cwd: root, signal })) {
-        return candidate
-      }
-      return originHead
+      const preferred = await preferRemoteOrLocalDefault(git, root, branch, originHead, candidate, signal)
+      if (preferred) return preferred
     }
   }
 
   for (const candidate of ['main', 'master']) {
-    if (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`], { cwd: root, signal })) {
-      return candidate
-    }
+    const preferred = await preferRemoteOrLocalDefault(
+      git,
+      root,
+      branch,
+      `refs/remotes/origin/${candidate}`,
+      candidate,
+      signal
+    )
+    if (preferred) return preferred
+  }
+
+  if (branch) {
+    const localRef = `refs/heads/${branch}`
+    if (await resolveCommitOid(git, root, localRef, signal)) return localRef
   }
   return branch
 }
@@ -247,9 +310,10 @@ async function readPushConfig(
 
   if (branchRemote && mergeBranch && mergeBranch !== branch && pushMode !== 'upstream' && pushMode !== 'tracking') {
     const defaultBranch = await resolveDefaultBranchName(git, root, branch, signal)
+    const defaultBranchName = defaultBranch ? parseTargetBranchRef(defaultBranch).branchName : null
     if (
       mergeBranch === defaultBranch ||
-      `refs/remotes/origin/${mergeBranch}` === defaultBranch ||
+      mergeBranch === defaultBranchName ||
       mergeBranch === 'main' ||
       mergeBranch === 'master'
     ) {
@@ -279,7 +343,12 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
     })
   }
 
-  const classifyTargetRef = async (root: string, targetRef: string, signal?: AbortSignal): Promise<VcsTargetBranch> => {
+  const classifyTargetRef = async (
+    root: string,
+    targetRef: string,
+    signal?: AbortSignal,
+    source?: VcsTargetBranchSource
+  ): Promise<VcsTargetBranch> => {
     const [fullRefName, remotesOutput] = await Promise.all([
       git
         .run(['rev-parse', '--symbolic-full-name', targetRef], { cwd: root, signal })
@@ -295,7 +364,89 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         )
         .catch(() => [] as string[])
     ])
-    return parseTargetBranchRef(targetRef, fullRefName, remotesOutput)
+    const parsed = parseTargetBranchRef(targetRef, fullRefName, remotesOutput)
+    return source ? { ...parsed, source } : parsed
+  }
+
+  const readStoredTargetState = async (
+    sessionId: string,
+    repoKey: string
+  ): Promise<{
+    readonly manualTarget: string | null
+    readonly inferredTarget: { readonly branch: string; readonly ref: string } | null
+  }> => {
+    if (!opts.storage) return { manualTarget: null, inferredTarget: null }
+    const stored = await opts.storage.entity
+      .get<Record<string, unknown>>(WORKTREE_ENTITY_TYPE, sessionId, WORKTREE_ENTITY_NAMESPACE, repoKey)
+      .catch(() => undefined)
+    const value = stored?.value
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return { manualTarget: null, inferredTarget: null }
+    }
+    const manualTarget =
+      typeof value.targetBranch === 'string' && isSafeTargetBranchRef(value.targetBranch) ? value.targetBranch : null
+    const rawInferred = value.inferredTargetBranch
+    const inferredTarget =
+      rawInferred &&
+      typeof rawInferred === 'object' &&
+      !Array.isArray(rawInferred) &&
+      typeof (rawInferred as { branch?: unknown }).branch === 'string' &&
+      typeof (rawInferred as { ref?: unknown }).ref === 'string' &&
+      isSafeTargetBranchRef((rawInferred as { ref: string }).ref)
+        ? {
+            branch: (rawInferred as { branch: string }).branch,
+            ref: (rawInferred as { ref: string }).ref
+          }
+        : null
+    return { manualTarget, inferredTarget }
+  }
+
+  const resolveEffectiveTarget = async (
+    repo: GitRepo,
+    sessionId: string | undefined,
+    signal?: AbortSignal
+  ): Promise<VcsTargetBranch | null> => {
+    const root = repo.root
+    const [stored, branch] = await Promise.all([
+      opts.storage && sessionId
+        ? computeRepoKey(repo.commonDir).then((repoKey) => readStoredTargetState(sessionId, repoKey))
+        : Promise.resolve({ manualTarget: null, inferredTarget: null }),
+      currentBranch(git, root, signal)
+    ])
+
+    // P1: explicit session selection by the user.
+    if (stored.manualTarget && (await resolveCommitOid(git, root, stored.manualTarget, signal))) {
+      return classifyTargetRef(root, stored.manualTarget, signal, 'manual')
+    }
+
+    // P2: branch-bound external hint (e.g. an open PR's base branch).
+    if (
+      stored.inferredTarget &&
+      branch &&
+      stored.inferredTarget.branch === branch &&
+      !refMatchesLocalBranch(stored.inferredTarget.ref, branch) &&
+      (await resolveCommitOid(git, root, stored.inferredTarget.ref, signal))
+    ) {
+      return classifyTargetRef(root, stored.inferredTarget.ref, signal, 'inferred')
+    }
+
+    // P3: branch-scoped worktree creation base (excluding PR refs, SHAs, and self-refs).
+    if (branch) {
+      const worktreeBase = await readBranchBaseRef(git, root, branch, signal).catch(() => null)
+      if (
+        worktreeBase &&
+        isSafeTargetBranchRef(worktreeBase) &&
+        !refMatchesLocalBranch(worktreeBase, branch) &&
+        (await resolveCommitOid(git, root, worktreeBase, signal))
+      ) {
+        return classifyTargetRef(root, worktreeBase, signal, 'worktree')
+      }
+    }
+
+    // P4 & P5: repository default remote branch, falling back to local default branch.
+    const defaultRef = await resolveDefaultBranchName(git, root, branch, signal)
+    if (!defaultRef) return null
+    return classifyTargetRef(root, defaultRef, signal, 'default')
   }
 
   const revisionCache = createDiffRevisionCache(1500)
@@ -345,10 +496,14 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const signal = toSignal(callOpts)
       const repo = await requireRepo(cwd, callOpts)
       const { root } = repo
-      const [branch, entries, tracking] = await Promise.all([
+      const [branch, entries, tracking, headOid] = await Promise.all([
         currentBranch(git, root, signal),
         readPorcelainStatus(git, root, signal),
-        readTracking(git, root, signal)
+        readTracking(git, root, signal),
+        git
+          .run(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal })
+          .then((out) => out.trim())
+          .catch(() => undefined)
       ])
       const [pushConfig, fetchSource] = await Promise.all([
         readPushConfig(git, root, branch, signal),
@@ -357,10 +512,11 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
       const head: VcsHead = branch
         ? { kind: 'branch', name: branch }
-        : { kind: 'detached', sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+        : { kind: 'detached', sha: headOid ?? (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
 
       const status: VcsStatus = {
         head,
+        headOid,
         fetchSource,
         upstream: tracking.upstream,
         ahead: tracking.ahead,
@@ -393,32 +549,8 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
     async resolveTargetBranch(cwd, callOpts?: VcsTargetBranchOptions) {
       const signal = toSignal(callOpts)
       const repo = await requireRepo(cwd, callOpts)
-      const root = repo.root
-      const sessionId = callOpts?.sessionId?.trim()
-
-      if (opts.storage && sessionId) {
-        const repoKey = await computeRepoKey(repo.commonDir)
-        const stored = await opts.storage.entity
-          .get<Record<string, unknown>>(WORKTREE_ENTITY_TYPE, sessionId, WORKTREE_ENTITY_NAMESPACE, repoKey)
-          .catch(() => undefined)
-        const storedValue = stored?.value
-        const storedTarget =
-          storedValue && typeof storedValue === 'object' && !Array.isArray(storedValue)
-            ? storedValue.targetBranch
-            : undefined
-        if (
-          typeof storedTarget === 'string' &&
-          isSafeTargetBranchRef(storedTarget) &&
-          (await git.succeeds(['rev-parse', '--verify', '--quiet', `${storedTarget}^{commit}`], { cwd: root, signal }))
-        ) {
-          return classifyTargetRef(root, storedTarget, signal)
-        }
-      }
-
-      const branch = await currentBranch(git, root, signal)
-      const defaultRef = await resolveDefaultBranchName(git, root, branch, signal)
-      if (!defaultRef) return null
-      return classifyTargetRef(root, defaultRef, signal)
+      const sessionId = callOpts?.sessionId?.trim() || undefined
+      return resolveEffectiveTarget(repo, sessionId, signal)
     },
 
     async setSessionTargetBranch(cwd, sessionId, targetBranch, callOpts) {
@@ -439,10 +571,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const repo = await requireRepo(cwd, callOpts)
       const repoKey = await computeRepoKey(repo.commonDir)
       return serializeTargetWrite(`${normalizedSessionId}\0${repoKey}`, async () => {
-        const exists = await git.succeeds(['rev-parse', '--verify', '--quiet', `${normalizedBranch}^{commit}`], {
-          cwd: repo.root,
-          signal
-        })
+        const exists = await resolveCommitOid(git, repo.root, normalizedBranch, signal)
         if (!exists) {
           throw new PluginError(
             PluginErrorCode.INVALID_ARGUMENT,
@@ -451,7 +580,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
           )
         }
 
-        const classified = await classifyTargetRef(repo.root, normalizedBranch, signal)
+        const classified = await classifyTargetRef(repo.root, normalizedBranch, signal, 'manual')
         if (opts.storage) {
           const existing = await opts.storage.entity.get<Record<string, unknown>>(
             WORKTREE_ENTITY_TYPE,
@@ -470,6 +599,86 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         }
         return classified
       }).finally(() => invalidateCaches())
+    },
+
+    async setSessionTargetBranchHint(cwd, sessionId, hint, callOpts) {
+      const signal = toSignal(callOpts)
+      const normalizedSessionId = sessionId.trim()
+      if (!normalizedSessionId || !opts.storage) return null
+
+      const repo = await requireRepo(cwd, callOpts)
+      const repoKey = await computeRepoKey(repo.commonDir)
+      return serializeTargetWrite(`${normalizedSessionId}\0${repoKey}`, async () => {
+        const previous = await resolveEffectiveTarget(repo, normalizedSessionId, signal)
+        let nextInferred: { readonly branch: string; readonly ref: string } | undefined
+        if (hint) {
+          const normalizedBranch = hint.branch.trim()
+          if (normalizedBranch) {
+            for (const rawCandidate of hint.candidates) {
+              const candidate = rawCandidate.trim()
+              if (
+                !isSafeTargetBranchRef(candidate) ||
+                refMatchesLocalBranch(candidate, normalizedBranch) ||
+                !(await resolveCommitOid(git, repo.root, candidate, signal))
+              ) {
+                continue
+              }
+              nextInferred = { branch: normalizedBranch, ref: candidate }
+              break
+            }
+          }
+        }
+
+        const existing = await opts
+          .storage!.entity.get<Record<string, unknown>>(
+            WORKTREE_ENTITY_TYPE,
+            normalizedSessionId,
+            WORKTREE_ENTITY_NAMESPACE,
+            repoKey
+          )
+          .catch(() => undefined)
+        const prev =
+          existing?.value && typeof existing.value === 'object' && !Array.isArray(existing.value) ? existing.value : {}
+        const rawPrevInferred = prev.inferredTargetBranch as { branch?: unknown; ref?: unknown } | undefined
+        const prevInferredBranch = typeof rawPrevInferred?.branch === 'string' ? rawPrevInferred.branch : undefined
+        const prevInferredRef = typeof rawPrevInferred?.ref === 'string' ? rawPrevInferred.ref : undefined
+
+        const storageChanged = prevInferredBranch !== nextInferred?.branch || prevInferredRef !== nextInferred?.ref
+        if (storageChanged) {
+          if (nextInferred) {
+            await opts.storage!.entity.set(
+              WORKTREE_ENTITY_TYPE,
+              normalizedSessionId,
+              WORKTREE_ENTITY_NAMESPACE,
+              repoKey,
+              {
+                ...prev,
+                inferredTargetBranch: nextInferred
+              }
+            )
+          } else if ('inferredTargetBranch' in prev) {
+            const { inferredTargetBranch: _removed, ...rest } = prev
+            await opts.storage!.entity.set(
+              WORKTREE_ENTITY_TYPE,
+              normalizedSessionId,
+              WORKTREE_ENTITY_NAMESPACE,
+              repoKey,
+              rest
+            )
+          }
+        }
+
+        const next = await resolveEffectiveTarget(repo, normalizedSessionId, signal)
+        if (previous?.ref !== next?.ref) {
+          invalidateCaches()
+          opts.onTargetBranchHintChanged?.({
+            workspacePath: cwd,
+            sessionId: normalizedSessionId,
+            target: next
+          })
+        }
+        return next
+      })
     },
 
     async checkoutBranch(cwd, input, callOpts) {
@@ -736,21 +945,29 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         }
       }
 
+      // The whole selection must fit one commit, even when its path list exceeds the OS argument limit.
+      const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul']
+      if (requestedPaths.some((name) => name.includes('\0'))) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid commit path', { outcome: 'response-received' })
+      }
+      const untracked = untrackedToTrack.join('\0') + '\0'
       if (untrackedToTrack.length > 0) {
-        await git.run(['--literal-pathspecs', 'add', '-N', '--', ...untrackedToTrack], { cwd: root, signal })
+        await git.run(['--literal-pathspecs', 'add', '-N', ...pathspec], { cwd: root, signal, input: untracked })
       }
 
       try {
-        await git.run(['--literal-pathspecs', ...args, '--only', '--', ...commitPaths], {
+        await git.run(['--literal-pathspecs', ...args, '--only', ...pathspec], {
           cwd: root,
           signal,
+          input: [...commitPaths].join('\0') + '\0',
           timeoutMs: WRITE_TIMEOUT_MS
         })
       } catch (err) {
         if (untrackedToTrack.length > 0) {
           await git
-            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', '--', ...untrackedToTrack], {
-              cwd: root
+            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', ...pathspec], {
+              cwd: root,
+              input: untracked
             })
             .catch(() => {})
         }

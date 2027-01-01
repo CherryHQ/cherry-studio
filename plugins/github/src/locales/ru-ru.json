@@ -401,6 +401,7 @@
   "pr.state.closed": "Закрыт",
   "pr.state.draft": "ЧЕРНОВИК",
   "pr.state.merged": "Слит",
+  "pr.state.queued": "В очереди",
   "pr.tabs.artifacts": "Артефакты",
   "pr.tabs.checks": "Проверки",
   "pr.tabs.overview": "Обзор",
