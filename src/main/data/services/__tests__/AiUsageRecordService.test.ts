@@ -1544,7 +1544,7 @@ describe('AiUsageRecordService', () => {
     // turns, the two session-scoped counts (completed turns and their tool steps), and the per-turn
     // cache coverage probe.
     expect(plans).toHaveLength(6)
-    const [providerPlan, latestTtftPlan, localPlan, , , coveragePlan] = plans
+    const [providerPlan, latestTtftPlan, localPlan, turnPlan, toolStepPlan, coveragePlan] = plans
 
     // Both provider queries must drive from agent_session_message (session_id=?) before probing ai_usage_record.
     for (const plan of [providerPlan, latestTtftPlan]) {
@@ -1563,6 +1563,13 @@ describe('AiUsageRecordService', () => {
       )
     ).toBe(true)
     expect(localPlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+
+    // Both counts are session-scoped too: a plan that walked every session's messages or parts would
+    // make the bar's cost scale with the whole database rather than with the open session.
+    for (const plan of [turnPlan, toolStepPlan]) {
+      expect(plan.some((detail) => detail.includes('session_id=?'))).toBe(true)
+      expect(plan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+    }
 
     // The coverage probe walks only this session's messages and reaches usage records by message.
     expect(coveragePlan.some((detail) => detail.includes('agent_session_message_session_id_uniq (session_id=?)'))).toBe(
