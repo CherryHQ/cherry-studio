@@ -6,11 +6,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
+import type * as SessionMetrics from '../../sessionMetrics'
 import { AgentSessionMetricsBar } from '../AgentSessionMetricsBar'
 
 const buildMetrics = vi.hoisted(() => vi.fn())
 vi.mock('../../sessionMetrics', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../sessionMetrics')>()
+  const actual = await importOriginal<typeof SessionMetrics>()
   return {
     ...actual,
     buildAgentSessionMetrics: (...args: Parameters<typeof actual.buildAgentSessionMetrics>) => {
