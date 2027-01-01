@@ -250,12 +250,25 @@ function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
 function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[], previous: ApiKeyEntry[] = []) {
   const prior = new Map(previous.map((entry) => [entry.id, entry.key]))
   const previousById = new Map(previous.map((entry) => [entry.id, entry]))
+  // Resolve each retained stored credential once, before any vault write: setSecretTx overwrites the
+  // same vault path, so reading it afterwards would return the replacement, and resolving it in each
+  // phase would decrypt the same secret several times per save. Entries this write removes are never
+  // resolved at all.
+  const keptIds = new Set(entries.map((entry) => entry.id))
+  const previousPlaintext = new Map<string, string>()
+  for (const entry of previous) {
+    if (!keptIds.has(entry.id)) continue
+    previousPlaintext.set(
+      entry.id,
+      application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), entry.key)
+    )
+  }
   const normalized = normalizeApiKeyEntries(
     entries.map((entry) => {
       return {
         ...entry,
         key: (() => {
-          const current = prior.get(entry.id)
+          const current = previousPlaintext.get(entry.id)
           const input = entry.key.trim()
           if (
             current &&
@@ -267,29 +280,19 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
                   application.get('VaultService').getMaskedHintTx(tx, providerApiKey(providerId, entry.id))
                 ))
           ) {
-            return application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), current)
+            return current
           }
           return input
         })()
       }
     })
   )
-  // Snapshot the previous plaintext before any vault write: setSecretTx overwrites the same vault
-  // path, so reading stored.key afterwards would return the replacement and make a changed
-  // credential look unchanged.
-  const previousPlaintext = new Map<string, string>()
-  for (const entry of previous) {
-    previousPlaintext.set(
-      entry.id,
-      application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), entry.key)
-    )
-  }
   const result = normalized.map((entry) => {
     const path = providerApiKey(providerId, entry.id)
     const old = prior.get(entry.id)
     prior.delete(entry.id)
     const key =
-      old && isVaultRef(old) && entry.key === application.get('VaultService').getSecretTx(tx, path, old)
+      old && isVaultRef(old) && entry.key === previousPlaintext.get(entry.id)
         ? old
         : application.get('VaultService').setSecretTx(tx, path, entry.key, old)
     // The revision names the credential, so only the stored row decides it: a caller echoes the
@@ -297,8 +300,7 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
     // identity, letting evidence for the old credential read as current. Compare the resolved
     // values, which is what "same credential" means once vault references are in play.
     const stored = previousById.get(entry.id)
-    const storedPlaintext = previousPlaintext.get(entry.id)
-    const keepsCredential = Boolean(stored) && storedPlaintext === entry.key
+    const keepsCredential = Boolean(stored) && previousPlaintext.get(entry.id) === entry.key
     const revision = keepsCredential ? stored?.revision : uuidv4()
     return { ...entry, key: key!, ...(revision ? { revision } : {}) }
   })
