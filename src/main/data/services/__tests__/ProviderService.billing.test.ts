@@ -15,7 +15,7 @@ const billing: ProviderBilling = {
 }
 
 describe('provider billing persistence', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   it('preserves unrelated settings and disabled rules; reset removes only billing', () => {
     const created = providerService.create(

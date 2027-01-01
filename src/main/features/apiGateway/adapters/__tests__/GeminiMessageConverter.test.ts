@@ -75,6 +75,42 @@ describe('GeminiMessageConverter.toUIMessages', () => {
     ])
   })
 
+  it('preserves ProtoJSON media and tool results without renaming application fields', () => {
+    const call = { id: 'c1', name: 'read', args: { file_uri: 'report' } }
+    const result = {
+      id: 'c1',
+      name: 'read',
+      response: { file_data: 'ok' },
+      parts: [{ file_data: { mime_type: 'application/pdf', file_uri: 'gs://bucket/report.pdf' } }]
+    }
+    const messages = converter.toUIMessages({
+      system_instruction: { parts: [{ text: 'Compare colors.' }] },
+      contents: [
+        { role: 'user', parts: [{ text: 'Compare' }, { inline_data: { mime_type: 'image/png', data: 'AAAA' } }] },
+        { role: 'model', parts: [{ function_call: call, thought_signature: 'sig' }] },
+        { role: 'user', parts: [{ function_response: result }] }
+      ]
+    })
+
+    expect(messages).toHaveLength(4)
+    expect(messages[0]).toMatchObject({ role: 'system', parts: [{ text: 'Compare colors.' }] })
+    expect(messages[1].parts[1]).toMatchObject({
+      type: 'file',
+      mediaType: 'image/png',
+      url: 'data:image/png;base64,AAAA'
+    })
+    expect(messages[2].parts[0]).toMatchObject({
+      toolCallId: 'c1',
+      input: { file_uri: 'report' },
+      output: expect.stringContaining('{"file_data":"ok"}'),
+      callProviderMetadata: { google: { thoughtSignature: 'sig' } }
+    })
+    expect(messages[3].parts).toMatchObject([
+      { text: expect.stringContaining('call_id="c1"') },
+      { type: 'file', mediaType: 'application/pdf', url: 'gs://bucket/report.pdf' }
+    ])
+  })
+
   it('maps a thought part to a reasoning part', () => {
     const msgs = converter.toUIMessages(
       request({ contents: [{ role: 'model', parts: [{ text: 'hmm', thought: true }] }] })

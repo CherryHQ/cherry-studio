@@ -15,7 +15,7 @@ export default function NotificationAnnouncement({
   return (
     <span
       id={`notification-${id}`}
-      className="block max-h-[2lh] overflow-hidden whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground [mask-image:linear-gradient(to_bottom,black_75%,transparent)]">
+      className="block max-h-[2lh] overflow-hidden [mask-image:linear-gradient(to_bottom,black_75%,transparent)] text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground">
       {preview}
     </span>
   )

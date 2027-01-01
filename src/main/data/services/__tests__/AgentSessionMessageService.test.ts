@@ -4720,6 +4720,51 @@ describe('AgentSessionMessageService', () => {
     ])
   })
 
+  it('finds code in a quoted fenced example by component name', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: '> ```jsx\n> <MCV_QuotedCheckout />\n> ```' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'MCV_QuotedCheckout' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: expect.stringContaining('<MCV_QuotedCheckout />') }
+    ])
+  })
+
+  it('finds code in a fenced example with a longer closing fence', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: '```jsx\n<MCV_LongFenceCheckout />\n````' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'MCV_LongFenceCheckout' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: expect.stringContaining('<MCV_LongFenceCheckout />') }
+    ])
+  })
+
+  it('retains raw-only matches for bare JSX tag via search_regexp path', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'Render <MCV_RawCheckout /> here.' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'MCV_RawCheckout' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID }
+    ])
+  })
+
   it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
     const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
     agentSessionMessageService.saveMessage({
@@ -4948,7 +4993,7 @@ describe('AgentSessionMessageService', () => {
       id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce',
       sessionId: 'session-ranked-shapes',
       role: 'assistant',
-      data: { parts: [{ type: 'text', text: 'TEST_ECHO_42 今天天气很好' }] },
+      data: { parts: [{ type: 'text', text: 'TEST_ECHO_42 今天天气很好 IP 地址' }] },
       status: 'success',
       createdAt: 100,
       updatedAt: 100
@@ -4958,6 +5003,9 @@ describe('AgentSessionMessageService', () => {
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
     ])
     expect(agentSessionMessageService.searchRanked({ q: '天气' }).map((item) => item.messageId)).toEqual([
+      '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
+    ])
+    expect(agentSessionMessageService.searchRanked({ q: 'IP地址' }).map((item) => item.messageId)).toEqual([
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
     ])
     expect(agentSessionMessageService.searchRanked({ q: '全部不存在xyzzy' })).toEqual([])

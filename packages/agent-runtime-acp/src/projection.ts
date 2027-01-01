@@ -457,8 +457,15 @@ export class Projection {
       } else {
         this.metadata.set(update.sessionUpdate, update)
       }
-      if (update.sessionUpdate === 'usage_update')
+      if (
+        update.sessionUpdate === 'usage_update' &&
+        (update.size > 0 ||
+          !this.usage ||
+          this.usage.modelRevision !== this.controls.modelRevision ||
+          this.usage.value.size <= 0)
+      ) {
         this.usage = { value: update, modelRevision: this.controls.modelRevision }
+      }
       if (update.sessionUpdate === 'usage_update' || update.sessionUpdate === 'config_option_update')
         event = { ...this.feed.snapshot, contextUsage: this.contextUsage() }
     }

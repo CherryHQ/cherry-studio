@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-12-30-official-plugin-changesets.md
+2026-12-30-official-plugin-changesets.md: 9d14af3c4647fe1438dc9296d6c7f3665631753c
+2026-12-30-official-plugin-changesets.zh.md: d42999d40eb553456678b80b508077366669058f

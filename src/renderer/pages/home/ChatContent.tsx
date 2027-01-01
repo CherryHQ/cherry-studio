@@ -37,7 +37,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
-import type { CherryUIMessage, Message as SharedMessage } from '@shared/data/types/message'
+import type { AssistantTurnOptions, CherryUIMessage, Message as SharedMessage } from '@shared/data/types/message'
 import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
@@ -257,6 +257,12 @@ const ChatContentInner: FC<InnerProps> = ({
 }) => {
   const { t } = useTranslation()
   const [supportsImageInput, setSupportsImageInput] = useState(false)
+  const [composerTurnOptionsState, setComposerTurnOptionsState] = useState<{
+    scopeKey: string
+    turnOptions?: AssistantTurnOptions
+  } | null>(null)
+  const composerTurnOptions =
+    composerTurnOptionsState?.scopeKey === topic.id ? composerTurnOptionsState.turnOptions : undefined
   const { reserveBranch } = useTopicBranchActions(topic.id)
   const assistant = assistantContext?.assistant
   const locateLoadRequestRef = useRef<string | undefined>(undefined)
@@ -274,6 +280,7 @@ const ChatContentInner: FC<InnerProps> = ({
     messagesCacheWrite,
     assistant,
     composerModelId,
+    composerTurnOptions,
     onBranchLiveStateChange
   })
   const locateRuntimeMessage = runtime.locateMessage
@@ -281,6 +288,21 @@ const ChatContentInner: FC<InnerProps> = ({
   const handleConversationControlsChange = useCallback<ChatConversationControlsChangeHandler>(
     (snapshot) => {
       setSupportsImageInput(snapshot?.supportsImageInput ?? false)
+      setComposerTurnOptionsState((prev) => {
+        if (!snapshot) return prev === null ? prev : null
+        const nextTurnOptions = snapshot.turnOptions
+        if (
+          prev &&
+          prev.scopeKey === snapshot.scopeKey &&
+          Boolean(prev.turnOptions) === Boolean(nextTurnOptions) &&
+          prev.turnOptions?.reasoningEffort === nextTurnOptions?.reasoningEffort &&
+          prev.turnOptions?.serviceTier === nextTurnOptions?.serviceTier &&
+          prev.turnOptions?.fastMode === nextTurnOptions?.fastMode
+        ) {
+          return prev
+        }
+        return { scopeKey: snapshot.scopeKey, turnOptions: nextTurnOptions }
+      })
       composerModelIdsRef.current = snapshot?.submittedMentionedModels.map((model) => model.id) ?? []
       onConversationControlsChange?.(snapshot)
     },
@@ -563,7 +585,7 @@ const ChatContentInner: FC<InnerProps> = ({
     ]
   )
   const composer = (
-    <ChatComposerStateProvider value={composerState}>
+    <ChatComposerStateProvider topicId={topic.id} value={composerState}>
       {runtime.shouldRenderHomeComposer ? (
         <ChatComposerSlot
           placement="home"

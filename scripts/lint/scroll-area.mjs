@@ -2,6 +2,16 @@ import path from 'node:path'
 
 import { nativeScrollBaseline } from './native-scroll-baseline.mjs'
 
+/**
+ * Baseline entries pin a class list, not a token order: a file that keeps the same classes in a
+ * different order still matches its entry, so a formatter pass cannot break the baseline.
+ */
+function normalizeClasses(value) {
+  const text = value.trim()
+  const unquoted = text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1) : text
+  return unquoted.split(/\s+/).filter(Boolean).sort().join(' ')
+}
+
 const classHelpers = new Set(['cn', 'clsx', 'cx', 'classNames', 'twMerge', 'twJoin'])
 
 function definition(context, node) {
@@ -288,9 +298,9 @@ const noNativeScroll = {
   create(context) {
     // Match individual existing literals, so additional scrollers in the same file still fail.
     const filename = path.relative(context.cwd, context.filename).split(path.sep).join('/')
-    const remaining = [...(nativeScrollBaseline[filename] ?? [])]
+    const remaining = [...(nativeScrollBaseline[filename] ?? [])].map(normalizeClasses)
     function report(node, value) {
-      const existing = remaining.indexOf(context.sourceCode.getText(node))
+      const existing = remaining.indexOf(normalizeClasses(context.sourceCode.getText(node)))
       if (existing !== -1) {
         remaining.splice(existing, 1)
         return

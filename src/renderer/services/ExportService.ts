@@ -45,6 +45,7 @@ import {
   getToolCitationExport
 } from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
@@ -422,9 +423,12 @@ const convertMessageToMarkdown = async (
     attributeModel,
     footnotePrefix
   )
+  // Without blank lines the first source joins the answer's last block, and the `---` after a
+  // message turns the last source into a heading.
+  const citationSection = citation && `\n${citation}\n`
   return exportReasoning
-    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-    : [titleSection, '', contentSection, citation].join('\n')
+    ? [titleSection, '', reasoningSection, contentSection, citationSection].join('\n')
+    : [titleSection, '', contentSection, citationSection].join('\n')
 }
 
 export const messageToMarkdown = async (
@@ -1280,15 +1284,19 @@ const executeNotionExport = async (title: string, buildBlocks: () => Promise<any
   setExportingState(true)
   try {
     const allBlocks = await buildBlocks()
-    const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
+    const { notionDatabaseID, notionPageNameKey } = await preferenceService.getMultiple({
       notionDatabaseID: 'data.integration.notion.database_id',
-      notionPageNameKey: 'data.integration.notion.page_name_key',
-      notionApiKey: 'data.integration.notion.api_key'
+      notionPageNameKey: 'data.integration.notion.page_name_key'
     })
-    if (!notionApiKey || !notionDatabaseID) {
+    if (!(await preferenceService.get('data.integration.notion.api_key')) || !notionDatabaseID) {
       toast.error(i18n.t('message.error.notion.no_api_key'))
       return false
     }
+    const notionApiKey = await revealCredential(preferenceAddress('data.integration.notion.api_key')).catch(() => {
+      toast.error(i18n.t('settings.vault.operationFailed'))
+      return undefined
+    })
+    if (!notionApiKey) return false
 
     if (allBlocks.length === 0) {
       toast.error(i18n.t('message.error.notion.export'))
@@ -1403,8 +1411,7 @@ export const exportTopicToNotion = async (topic: Topic): Promise<boolean> => {
 }
 
 export const exportMarkdownToYuque = async (title: string, content: string): Promise<any | null> => {
-  const { yuqueToken, yuqueRepoId } = await preferenceService.getMultiple({
-    yuqueToken: 'data.integration.yuque.token',
+  const { yuqueRepoId } = await preferenceService.getMultiple({
     yuqueRepoId: 'data.integration.yuque.repo_id'
   })
 
@@ -1413,10 +1420,15 @@ export const exportMarkdownToYuque = async (title: string, content: string): Pro
     return
   }
 
-  if (!yuqueToken || !yuqueRepoId) {
+  if (!(await preferenceService.get('data.integration.yuque.token')) || !yuqueRepoId) {
     toast.error(i18n.t('message.error.yuque.no_config'))
     return
   }
+  const yuqueToken = await revealCredential(preferenceAddress('data.integration.yuque.token')).catch(() => {
+    toast.error(i18n.t('settings.vault.operationFailed'))
+    return undefined
+  })
+  if (!yuqueToken) return
 
   setExportingState(true)
 
@@ -1576,23 +1588,26 @@ export const exportMarkdownToJoplin = async (
   title: string,
   contentOrMessages: string | ExportableMessage | ExportableMessage[]
 ): Promise<any | null> => {
-  const { joplinUrl, joplinToken, joplinExportReasoning, excludeCitationsInExport } =
-    await preferenceService.getMultiple({
-      joplinUrl: 'data.integration.joplin.url',
-      joplinToken: 'data.integration.joplin.token',
-      joplinExportReasoning: 'data.integration.joplin.export_reasoning',
-      excludeCitationsInExport: 'data.export.markdown.exclude_citations'
-    })
+  const { joplinUrl, joplinExportReasoning, excludeCitationsInExport } = await preferenceService.getMultiple({
+    joplinUrl: 'data.integration.joplin.url',
+    joplinExportReasoning: 'data.integration.joplin.export_reasoning',
+    excludeCitationsInExport: 'data.export.markdown.exclude_citations'
+  })
 
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
     return
   }
 
-  if (!joplinUrl || !joplinToken) {
+  if (!joplinUrl || !(await preferenceService.get('data.integration.joplin.token'))) {
     toast.error(i18n.t('message.error.joplin.no_config'))
     return
   }
+  const joplinToken = await revealCredential(preferenceAddress('data.integration.joplin.token')).catch(() => {
+    toast.error(i18n.t('settings.vault.operationFailed'))
+    return undefined
+  })
+  if (!joplinToken) return
 
   setExportingState(true)
 
@@ -1647,9 +1662,8 @@ export const exportMarkdownToJoplin = async (
  * @param content 笔记内容
  */
 export const exportMarkdownToSiyuan = async (title: string, content: string): Promise<boolean> => {
-  const { siyuanApiUrl, siyuanToken, siyuanBoxId, siyuanRootPath } = await preferenceService.getMultiple({
+  const { siyuanApiUrl, siyuanBoxId, siyuanRootPath } = await preferenceService.getMultiple({
     siyuanApiUrl: 'data.integration.siyuan.api_url',
-    siyuanToken: 'data.integration.siyuan.token',
     siyuanBoxId: 'data.integration.siyuan.box_id',
     siyuanRootPath: 'data.integration.siyuan.root_path'
   })
@@ -1659,10 +1673,15 @@ export const exportMarkdownToSiyuan = async (title: string, content: string): Pr
     return false
   }
 
-  if (!siyuanApiUrl || !siyuanToken || !siyuanBoxId) {
+  if (!siyuanApiUrl || !(await preferenceService.get('data.integration.siyuan.token')) || !siyuanBoxId) {
     toast.error(i18n.t('message.error.siyuan.no_config'))
     return false
   }
+  const siyuanToken = await revealCredential(preferenceAddress('data.integration.siyuan.token')).catch(() => {
+    toast.error(i18n.t('settings.vault.operationFailed'))
+    return undefined
+  })
+  if (!siyuanToken) return false
 
   setExportingState(true)
 

@@ -8,9 +8,11 @@ import {
   SidebarShortcutRegistry,
   SidebarShortcutRegistryProvider
 } from '@renderer/components/app/sidebarShortcuts'
+import { AppErrorRuntime } from '@renderer/components/AppErrorRuntime'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { ConversationNotificationRuntime } from '@renderer/components/ConversationNotificationRuntime'
+import { DataApiSwrProvider } from '@renderer/components/DataApiSwrProvider'
 import { DictationShortcutHost } from '@renderer/components/DictationShortcutHost'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
@@ -161,6 +163,7 @@ export function MainWindowContent(): React.ReactElement {
           )}
           <MainWindowRuntime />
           <ConversationNotificationRuntime />
+          <AppErrorRuntime mode="main" />
           <PopupHost />
           <ToastHost />
           <WorkspaceCreationTaskDock />
@@ -183,19 +186,21 @@ function MainApp(): React.ReactElement {
     // The boundary must stay the ANCESTOR of every provider so a provider throwing
     // during render (e.g. reading preferences) falls back instead of white-screening.
     <ErrorBoundary fallbackComponent={MainWindowFatalFallback}>
-      <ThemeProvider>
-        <CodeStyleProvider>
-          <FileEditSessionProvider>
-            <CommandContextKeyProvider>
-              <CherryPluginUiHostProvider>
-                <CommandProvider>
-                  <MainWindowContent />
-                </CommandProvider>
-              </CherryPluginUiHostProvider>
-            </CommandContextKeyProvider>
-          </FileEditSessionProvider>
-        </CodeStyleProvider>
-      </ThemeProvider>
+      <DataApiSwrProvider>
+        <ThemeProvider>
+          <CodeStyleProvider>
+            <FileEditSessionProvider>
+              <CommandContextKeyProvider>
+                <CherryPluginUiHostProvider>
+                  <CommandProvider>
+                    <MainWindowContent />
+                  </CommandProvider>
+                </CherryPluginUiHostProvider>
+              </CommandContextKeyProvider>
+            </FileEditSessionProvider>
+          </CodeStyleProvider>
+        </ThemeProvider>
+      </DataApiSwrProvider>
     </ErrorBoundary>
   )
 }

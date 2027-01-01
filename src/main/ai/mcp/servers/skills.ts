@@ -6,11 +6,13 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { bindHostedMount } from '@main/ai/mcp/hostedMount'
 import { skillRelativePath, skillRoot, verifyMcpSkillFile } from '@main/ai/skills/mcpSkillContent'
 import { skillService } from '@main/ai/skills/SkillService'
 import { bindSkillRead } from '@main/ai/toolApproval/mcpApproval'
 import { t } from '@main/i18n'
 import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 import { buildGithubSkillResult, searchSkillMarketplaces } from '@shared/utils/skillMarketplace'
 
 const logger = loggerService.withContext('McpServer:Skills')
@@ -156,14 +158,22 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
       throw new Error('MCP server is not selected for this agent')
     return server
   }
+  const selectedMount = (serverId: string) => {
+    const server = selectedServer(serverId)
+    if (!isHostedMcpServer(server)) return
+    const mount = bindHostedMount(server, sessionId, agentId)
+    if (!mount) throw new Error('Hosted MCP requires the owning Agent session')
+    return mount
+  }
   const readSkill = async (
     { server_id: serverId, skill_uri: skillUri, resource_uri: uri }: z.infer<typeof fileInput>,
     signal: AbortSignal
   ) => {
     signal.throwIfAborted()
+    const mount = selectedMount(serverId)
     const checkSource = bindSkillRead(() => selectedServer(serverId), skillUri)
     const runtime = application.get('McpRuntimeService')
-    const entry = await runtime.getSkill(serverId, skillUri, signal)
+    const entry = await runtime.getSkill(serverId, skillUri, signal, mount)
     if (entry.resources === 'dynamic') throw new Error(t('mcp.skills.dynamic'))
     skillRelativePath(skillRoot(entry.uri), uri)
     if (!entry.resources.some((file) => file.uri === uri)) throw new Error('File is not in the skill manifest')
@@ -174,6 +184,7 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
       uri,
       signal,
       cacheMode: 'refresh',
+      mount,
       beforeRead: checkSource,
       interactionContext: { sessionId }
     })
@@ -217,7 +228,10 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
       const catalogs = await Promise.all(
         serverIds.map(async (serverId) => {
           try {
-            const skills = await application.get('McpCatalogService').listSkills(serverId, ctx.mcpReq.signal)
+            const mount = selectedMount(serverId)
+            const skills = await application
+              .get('McpCatalogService')
+              .listSkills(serverId, ctx.mcpReq.signal, false, mount)
             selectedServer(serverId)
             return { serverId, skills }
           } catch (error) {

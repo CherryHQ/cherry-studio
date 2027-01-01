@@ -8,6 +8,8 @@ import type { ConversationAppId } from '@renderer/types/conversation'
 import { getSidebarApp } from '@renderer/utils/sidebar'
 
 export interface ConversationNavigation {
+  /** Navigate in the current window, reusing its active tab in sidebar mode. */
+  navigateToConversation: (key: string, title?: string, options?: { forceNew?: boolean }) => string | undefined
   /**
    * Open the conversation in a new tab by default. Pass forceNew: false to reuse its exact route. Detached windows return
    * `undefined` instead of creating a hidden internal tab.
@@ -30,11 +32,13 @@ function openConversationTabImpl(
   appId: ConversationAppId,
   key: string,
   title?: string,
-  forceNew = true
+  forceNew = true,
+  preferCurrent = false
 ): string | undefined {
   const app = getSidebarApp(appId)
   if (!tabs || !app?.conversationRoute) return
-  return tabs.openTab(app.conversationRoute.urlForKey(key), { forceNew, title })
+  const url = app.conversationRoute.urlForKey(key)
+  return (preferCurrent ? tabs.replaceActiveRoute(url, { title }) : undefined) ?? tabs.openTab(url, { forceNew, title })
 }
 
 function openConversationWindowImpl(appId: ConversationAppId, key: string, title?: string): void {
@@ -65,10 +69,12 @@ export function useConversationNavigation(appId: ConversationAppId): Conversatio
 
   return useMemo<ConversationNavigation>(
     () => ({
+      navigateToConversation: (key, title, options) =>
+        isDetachedWindowFrame ? undefined : openConversationTabImpl(tabs, appId, key, title, options?.forceNew, true),
       openConversationTab: (key, title, options) =>
         isDetachedWindowFrame ? undefined : openConversationTabImpl(tabs, appId, key, title, options?.forceNew),
       openConversation: (key, title) => {
-        if (tabs && !isDetachedWindowFrame) return openConversationTabImpl(tabs, appId, key, title)
+        if (tabs && !isDetachedWindowFrame) return openConversationTabImpl(tabs, appId, key, title, true, true)
         openConversationWindowImpl(appId, key, title)
         return undefined
       },

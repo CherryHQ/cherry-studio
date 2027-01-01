@@ -54,7 +54,8 @@ import {
   getBaseUrl,
   getExtraHeaders,
   getProviderAppHeaders,
-  headersWithoutCredentials
+  headersWithoutCredentials,
+  resolveProviderHeaders
 } from '../utils/provider'
 import { refreshCodexClientVersion } from './codexClientVersion'
 import { buildCodexFetch } from './config'
@@ -387,7 +388,7 @@ const geminiFetcher: ModelFetcher = {
     const headers = mergeHeaders(
       getProviderAppHeaders(provider),
       { 'x-goog-api-key': apiKey },
-      provider.settings?.extraHeaders
+      resolveProviderHeaders(provider)
     )
     const models: z.infer<typeof GeminiModelsResponseSchema>['models'] = []
     const seenTokens = new Set<string>()
@@ -519,7 +520,7 @@ const vertexFetcher: ModelFetcher = {
 const copilotFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.copilot),
   fetch: async (provider, signal) => {
-    const copilotHeaders = mergeHeaders(COPILOT_DEFAULT_HEADERS, provider.settings.extraHeaders)
+    const copilotHeaders = mergeHeaders(COPILOT_DEFAULT_HEADERS, resolveProviderHeaders(provider))
     // getToken exchanges the stored GitHub OAuth token for a Copilot session token.
     // It must NOT carry the provider's `Authorization: Bearer <apiKey>` (added by
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
@@ -820,6 +821,7 @@ const openRouterFetcher: ModelFetcher = {
       imageModelsResponse,
       rerankModelsResponse
     )
+    const embeddingModelIds = new Set(embedModelsResponse.data.map((model) => model.id.trim()))
     const imageModelsById = new Map(imageModelsResponse.data.map((model) => [model.id, model]))
     const rerankModelIds = new Set(rerankModelsResponse.data.map((model) => model.id.trim()))
     const { supported, excluded } = partitionOpenAIModels(provider, [
@@ -847,6 +849,9 @@ const openRouterFetcher: ModelFetcher = {
               }
             : {})
         })
+        if (embeddingModelIds.has(m.id.trim())) {
+          model.capabilities = [...(model.capabilities ?? []), MODEL_CAPABILITY.EMBEDDING]
+        }
         if (rerankModelIds.has(m.id.trim())) {
           model.capabilities = Array.from(new Set([...(model.capabilities ?? []), MODEL_CAPABILITY.RERANK]))
         }
@@ -904,7 +909,7 @@ const ppioFetcher: ModelFetcher = {
     ])
     warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
     const modelsById = new Map<string, Partial<Model>>()
-    const mergeModel = (model: OpenAIModelResponseItem, capability?: (typeof MODEL_CAPABILITY.RERANK)[]) => {
+    const mergeModel = (model: OpenAIModelResponseItem, capability?: Model['capabilities']) => {
       const id = model.id?.trim()
       if (!id) return
 
@@ -920,7 +925,7 @@ const ppioFetcher: ModelFetcher = {
     }
 
     for (const model of chat.data) mergeModel(model)
-    for (const model of embed.data) mergeModel(model)
+    for (const model of embed.data) mergeModel(model, [MODEL_CAPABILITY.EMBEDDING])
     for (const model of reranker.data) mergeModel(model, [MODEL_CAPABILITY.RERANK])
 
     return listing(Array.from(modelsById.values()))
@@ -998,7 +1003,7 @@ const anthropicFetcher: ModelFetcher = {
       headers: mergeHeaders(
         getProviderAppHeaders(provider),
         { 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION },
-        provider.settings?.extraHeaders
+        resolveProviderHeaders(provider)
       ),
       responseSchema: AnthropicModelsResponseSchema,
       abortSignal: signal

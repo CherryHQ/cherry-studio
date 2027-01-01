@@ -14,7 +14,7 @@
  * entirely by pointer events plus `caretRangeFromPoint` and `setBaseAndExtent`.
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 import type { OcrTextLine } from '@shared/ipc/schemas/screenshot'
 
@@ -55,7 +55,7 @@ function OcrLineSpan({
   const targetWidth = line.box.width / scaleFactor
   const lineHeight = line.box.height / scaleFactor
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const span = spanRef.current
     if (!span || targetWidth <= 0) return
     // Read before any transform: transforms do not affect layout, so this is the

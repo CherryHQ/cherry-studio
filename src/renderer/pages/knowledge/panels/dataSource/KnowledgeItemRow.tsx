@@ -1,6 +1,6 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip, ScrollArea, Tooltip } from '@cherrystudio/ui'
@@ -98,7 +98,7 @@ const KnowledgeItemStatusBadge = ({
   const [keyboardFocused, setKeyboardFocused] = useState(false)
   const [tooltipOpen, setTooltipOpen] = useState(false)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!labelElement) return undefined
 
     const update = () => setOverflowing(isStatusLabelOverflowing(labelElement))
@@ -116,7 +116,7 @@ const KnowledgeItemStatusBadge = ({
     }
   }, [labelElement])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (labelElement) setOverflowing(isStatusLabelOverflowing(labelElement))
   }, [labelElement, statusText])
 
@@ -164,7 +164,7 @@ const KnowledgeItemStatusBadge = ({
       <NormalTooltip
         content={
           <ScrollArea
-            className="max-h-(--radix-tooltip-content-available-height) [--scrollbar-thumb:var(--scrollbar-thumb-dark)] [--scrollbar-thumb-hover:var(--scrollbar-thumb-dark-hover)] dark:[--scrollbar-thumb:var(--scrollbar-thumb-light)] dark:[--scrollbar-thumb-hover:var(--scrollbar-thumb-light-hover)]"
+            className="max-h-(--radix-tooltip-content-available-height) [--scrollbar-thumb-hover:var(--scrollbar-thumb-dark-hover)] [--scrollbar-thumb:var(--scrollbar-thumb-dark)] dark:[--scrollbar-thumb-hover:var(--scrollbar-thumb-light-hover)] dark:[--scrollbar-thumb:var(--scrollbar-thumb-light)]"
             type="auto"
             viewportProps={{ className: 'overscroll-contain' }}
             contentProps={{ className: 'rounded-md px-3 py-1.5' }}
@@ -226,7 +226,7 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
   const [keyboardFocused, setKeyboardFocused] = useState(false)
   const [tooltipOpen, setTooltipOpen] = useState(false)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const label = textRef.current
     if (!element || !label) return undefined
 

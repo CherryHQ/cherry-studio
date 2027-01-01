@@ -19,6 +19,7 @@ import {
   isFilesystemRootPath,
   isSafeManagedRoot,
   parseStatus,
+  readBranchBaseRef,
   readBranchFetchSource,
   type WorktreeState
 } from '../worktreeProvisioner'
@@ -128,6 +129,55 @@ describe('worktree provisioner', () => {
     expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
     sh(empty, 'init', '-b', 'main')
     expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
+  })
+
+  it('stays applicable when the cached Git executable disappears and a fallback is available', async () => {
+    const oldInstall = path.join(tmp, 'old install')
+    const gitInstall = path.dirname(path.dirname(gitPath))
+    const oldGit = path.join(oldInstall, path.relative(gitInstall, gitPath))
+    // Git for Windows launchers may resolve dependencies in sibling directories.
+    await symlink(gitInstall, oldInstall, process.platform === 'win32' ? 'junction' : 'dir')
+    const findExecutable = vi.fn(async () => (existsSync(oldGit) ? oldGit : gitPath))
+    const runner = createGit({ shellEnv: async () => cleanShellEnv, findExecutable })
+    const provider = createWorktreeProvisioner({ git: runner, worktreesRoot: root, logger })
+
+    await expect(provider.isApplicable({ parentPath: repo }, call())).resolves.toBe(true)
+    expect(findExecutable).toHaveBeenCalledTimes(1)
+    await rename(oldInstall, path.join(tmp, 'moved install'))
+    await expect(git.run(['rev-parse', '--is-inside-work-tree'], { cwd: repo })).resolves.toBe('true\n')
+
+    await expect(provider.isApplicable({ parentPath: repo }, call())).resolves.toBe(true)
+    expect(findExecutable).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the detected Git for a missing cwd or a nonzero Git exit', async () => {
+    const findExecutable = vi.fn(async () => gitPath)
+    const runner = createGit({ shellEnv: async () => cleanShellEnv, findExecutable })
+    const args = ['rev-parse', '--verify', 'HEAD']
+    await expect(runner.succeeds(args, { cwd: repo })).resolves.toBe(true)
+
+    const missingCwd = path.join(tmp, 'missing')
+    await expect(runner.run(args, { cwd: missingCwd })).rejects.toMatchObject({
+      cause: expect.objectContaining({ code: 'ENOENT' })
+    })
+    const nonRepo = path.join(tmp, 'non-repo')
+    await mkdir(nonRepo)
+    await expect(runner.succeeds(args, { cwd: nonRepo })).resolves.toBe(false)
+    await expect(runner.succeeds(args, { cwd: repo })).resolves.toBe(true)
+    expect(findExecutable).toHaveBeenCalledTimes(1)
+  })
+
+  it('honors a missing explicit Git override without rediscovering a fallback', async () => {
+    const findExecutable = vi.fn(async () => gitPath)
+    const missingGit = path.join(tmp, path.basename(gitPath))
+    const runner = createGit({ shellEnv: async () => cleanShellEnv, findExecutable }, process.platform, {
+      getExecutableOverride: async () => missingGit
+    })
+
+    await expect(runner.run(['rev-parse', '--show-toplevel'], { cwd: repo })).rejects.toMatchObject({
+      cause: expect.objectContaining({ code: 'ENOENT', path: missingGit })
+    })
+    expect(findExecutable).not.toHaveBeenCalled()
   })
 
   it('waits for a fork directory reservation before creating the branch or worktree', async () => {
@@ -1956,5 +2006,80 @@ describe('createWorktreeProvisioner with settings', () => {
     await expect(
       p.provision({ parentPath: repo, options: { branch: 'release' }, onProgress: () => {} }, call())
     ).rejects.toThrow(/Branch release conflicts with an existing Git ref/)
+  })
+
+  it('records branch-scoped cherryBaseRef for remote and local branch worktrees, excludes PR refs and SHAs, and cleans up on rollback', async () => {
+    const bare = path.join(tmp, 'base-origin.git')
+    await mkdir(bare)
+    sh(bare, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    sh(repo, 'checkout', '-b', 'release/1.0')
+    await writeFile(path.join(repo, 'rel.txt'), 'rel')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'release 1.0')
+    sh(repo, 'push', '-u', 'origin', 'release/1.0')
+    const relSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'push', 'origin', 'HEAD:refs/pull/55/head')
+    sh(repo, 'checkout', 'main')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    // Remote branch fetch -> records refs/remotes/origin/release/1.0.
+    const remoteWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'feat/from-remote', fetchRemote: 'origin', fetchRef: 'refs/heads/release/1.0' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(remoteWt.state.recordedBaseRef).toBe('refs/remotes/origin/release/1.0')
+    expect(await readBranchBaseRef(git, repo, remoteWt.state.branch)).toBe('refs/remotes/origin/release/1.0')
+
+    // Local branch base -> records refs/heads/release/1.0.
+    const localWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'feat/from-local', baseRef: 'release/1.0' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(localWt.state.recordedBaseRef).toBe('refs/heads/release/1.0')
+    expect(await readBranchBaseRef(git, repo, localWt.state.branch)).toBe('refs/heads/release/1.0')
+
+    // PR review ref (`refs/pull/55/head`) -> excluded from cherryBaseRef.
+    const prWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/55-review', fetchRemote: 'origin', fetchRef: 'refs/pull/55/head' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(prWt.state.recordedBaseRef).toBeUndefined()
+    expect(await readBranchBaseRef(git, repo, prWt.state.branch)).toBeNull()
+
+    // Bare commit SHA -> excluded from cherryBaseRef.
+    const shaWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'feat/from-sha', baseRef: relSha },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(shaWt.state.recordedBaseRef).toBeUndefined()
+    expect(await readBranchBaseRef(git, repo, shaWt.state.branch)).toBeNull()
+
+    // Rollback clears cherryBaseRef along with branch creation state.
+    await p.rollback({ path: remoteWt.path, state: remoteWt.state }, call())
+    expect(await readBranchBaseRef(git, repo, remoteWt.state.branch)).toBeNull()
   })
 })

@@ -7,7 +7,16 @@ import type {
   VirtualizerOptions
 } from '@tanstack/react-virtual'
 import { defaultRangeExtractor, elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import React, { memo, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 import { ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -319,7 +328,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
   const horizontal = restOptions.horizontal
   const scrollMargin = usesExternalScroll ? contentScrollMargin : (restOptions.scrollMargin ?? contentScrollMargin)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const content = contentRef.current
     const scrollElement = usesExternalScroll ? externalScrollElement : internalScrollerRef.current
     if (!measuresContentOffset) {
@@ -630,7 +639,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
                   className={
                     paintOnlyWhenStuck
                       ? cn(
-                          'bg-(--sticky-item-background) supports-[container-type:scroll-state]:bg-transparent before:pointer-events-none before:absolute before:-z-10',
+                          'bg-(--sticky-item-background) before:pointer-events-none before:absolute before:-z-10 supports-[container-type:scroll-state]:bg-transparent',
                           horizontal
                             ? 'before:inset-y-0 before:right-0 before:-left-px [@container_scroll-state(stuck:left)]:before:bg-(--sticky-item-background)'
                             : 'before:inset-x-0 before:-top-px before:bottom-0 [@container_scroll-state(stuck:top)]:before:bg-(--sticky-item-background)'

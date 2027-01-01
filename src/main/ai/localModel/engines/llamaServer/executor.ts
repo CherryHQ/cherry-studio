@@ -21,6 +21,12 @@ import {
 import { generationOutput, samplingOverrides, thinking, toolResultText, toolDefinition, messageText } from '../sdk'
 import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
+import {
+  createToolCallAccumulator,
+  formatLfmPythonicToolCalls,
+  normalizeToolCallName,
+  shouldInlineLfmToolCalls
+} from './toolCallNormalization'
 
 interface ResidentServer extends LlmLoadPlan {
   pid?: number
@@ -33,6 +39,7 @@ interface ResidentServer extends LlmLoadPlan {
   ffmpegDir?: string
   context: number
   effectiveContextSize?: number
+  inlinePythonicToolCalls?: boolean
   url: string
   key: string
   connection: Agent
@@ -214,6 +221,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     void connection.destroy()
   })
   let effectiveContextSize: number | undefined
+  let inlinePythonicToolCalls = false
   try {
     const propsRes = await connection.request({
       origin: url,
@@ -223,9 +231,14 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
       headers: { Authorization: `Bearer ${key}` }
     })
     if (propsRes.statusCode === 200) {
-      const props = (await propsRes.body.json()) as { default_generation_settings?: { n_ctx?: number } }
+      const props = (await propsRes.body.json()) as {
+        default_generation_settings?: { n_ctx?: number }
+        chat_template?: unknown
+        chat_template_caps?: { supports_tool_calls?: unknown; supports_tools?: unknown }
+      }
       const nCtx = props.default_generation_settings?.n_ctx
       if (typeof nCtx === 'number' && Number.isInteger(nCtx) && nCtx > 0) effectiveContextSize = nCtx
+      inlinePythonicToolCalls = shouldInlineLfmToolCalls(props)
     } else {
       await propsRes.body.dump()
     }
@@ -254,6 +267,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     ffmpegDir,
     context: input.runtime.maxContextSize,
     effectiveContextSize,
+    inlinePythonicToolCalls,
     url,
     key,
     connection,
@@ -262,7 +276,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
   return resident
 }
 
-function chatMessages(history: LanguageModelV3Prompt, replay: boolean) {
+function chatMessages(history: LanguageModelV3Prompt, replay: boolean, inlinePythonicToolCalls = false) {
   const lastUser = replay ? history.findLastIndex((message) => message.role === 'user') : -1
   const messages: Record<string, unknown>[] = []
   for (const [index, message] of history.entries()) {
@@ -271,24 +285,33 @@ function chatMessages(history: LanguageModelV3Prompt, replay: boolean) {
         if (part.type === 'tool-result')
           messages.push({ role: 'tool', tool_call_id: part.toolCallId, content: toolResultText(part.output) })
     } else if (message.role === 'assistant') {
-      const calls = message.content
-        .filter((part) => part.type === 'tool-call')
-        .map((call) => ({
+      const toolCallParts = message.content.filter((part) => part.type === 'tool-call')
+      // Only the current tool loop needs Qwen's reasoning to continue. Keep older turns out of the prompt.
+      const reasoning =
+        toolCallParts.length && lastUser >= 0 && index > lastUser
+          ? message.content.flatMap((part) => (part.type === 'reasoning' ? [part.text] : [])).join('\n')
+          : undefined
+      if (inlinePythonicToolCalls && toolCallParts.length > 0) {
+        const text = messageText(message)
+        const pythonic = formatLfmPythonicToolCalls(toolCallParts)
+        messages.push({
+          role: 'assistant',
+          content: text ? `${text}\n${pythonic}` : pythonic,
+          ...(reasoning && { reasoning_content: reasoning })
+        })
+      } else {
+        const calls = toolCallParts.map((call) => ({
           id: call.toolCallId,
           type: 'function',
           function: { name: call.toolName, arguments: JSON.stringify(call.input ?? {}) }
         }))
-      // Only the current tool loop needs Qwen's reasoning to continue. Keep older turns out of the prompt.
-      const reasoning =
-        calls.length && lastUser >= 0 && index > lastUser
-          ? message.content.flatMap((part) => (part.type === 'reasoning' ? [part.text] : [])).join('\n')
-          : undefined
-      messages.push({
-        role: 'assistant',
-        content: messageText(message),
-        ...(calls.length && { tool_calls: calls }),
-        ...(reasoning && { reasoning_content: reasoning })
-      })
+        messages.push({
+          role: 'assistant',
+          content: messageText(message),
+          ...(calls.length && { tool_calls: calls }),
+          ...(reasoning && { reasoning_content: reasoning })
+        })
+      }
     } else if (message.role === 'user' && message.content.some((part) => part.type === 'file')) {
       const content = message.content.map((part) => {
         if (part.type === 'text') return { type: 'text', text: part.text }
@@ -311,7 +334,7 @@ interface ChatChunk {
     delta: {
       content?: string
       reasoning_content?: string
-      tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }>
+      tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>
     }
   }>
   usage?: { prompt_tokens: number; completion_tokens: number }
@@ -351,7 +374,11 @@ async function complete(
 ): Promise<LanguageModelV3GenerateResult> {
   const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
   const prompt = {
-    messages: chatMessages(input.prompt, enableThinking && !!input.tools?.length),
+    messages: chatMessages(
+      input.prompt,
+      enableThinking && !!input.tools?.length,
+      Boolean(server.inlinePythonicToolCalls)
+    ),
     tools: input.tools?.map((tool) => ({ type: 'function', function: toolDefinition(tool) })),
     chat_template_kwargs: { enable_thinking: enableThinking }
   }
@@ -403,11 +430,14 @@ async function complete(
     top_p: sampling.topP,
     top_k: sampling.topK,
     presence_penalty: sampling.presencePenalty,
-    max_tokens: input.maxOutputTokens
+    max_tokens: input.maxOutputTokens,
+    // Cap thinking tokens to 0 when disabled so models ignoring enable_thinking (e.g. gpt-oss Harmony) skip analysis.
+    ...(!enableThinking && { reasoning_budget_tokens: 0 })
   })
   let hasReasoning = false
+  let hasSuppressedReasoning = false
   let hasAnswer = false
-  const calls = new Map<number, { id?: string; name: string; args: string }>()
+  const calls = createToolCallAccumulator()
   let finishReason: LanguageModelV3FinishReason['unified'] = 'other'
   let inputTokens = 0,
     outputTokens = 0
@@ -432,18 +462,23 @@ async function complete(
           )
         }
       }
+      if (!enableThinking && hasSuppressedReasoning && !hasAnswer && !calls.size) {
+        throw new Error(
+          finishReason === 'length'
+            ? 'Local model exhausted the output token limit in hidden reasoning before producing a response.'
+            : 'Local model produced hidden reasoning without a visible response while thinking is disabled.'
+        )
+      }
       return output.finish(
         finishReason,
         inputTokens,
         outputTokens + previousTokens,
-        [...calls.entries()]
-          .sort(([a], [b]) => a - b)
-          .map(([, call]) => ({
-            type: 'tool-call' as const,
-            toolCallId: call.id ?? generateId(),
-            toolName: call.name,
-            input: call.args.trim() || '{}'
-          }))
+        calls.finalize().map((call) => ({
+          type: 'tool-call' as const,
+          toolCallId: call.id ?? generateId(),
+          toolName: normalizeToolCallName(call.name, input.tools),
+          input: call.args.trim() || '{}'
+        }))
       )
     }
     const chunk: ChatChunk = JSON.parse(data)
@@ -461,21 +496,19 @@ async function complete(
     const choice = chunk.choices?.[0]
     if (!choice?.delta) continue
     const { content, reasoning_content, tool_calls } = choice.delta
-    if (reasoning_content && enableThinking) {
-      hasReasoning = true
-      output.delta('reasoning', reasoning_content)
+    if (reasoning_content) {
+      if (enableThinking) {
+        hasReasoning = true
+        output.delta('reasoning', reasoning_content)
+      } else {
+        hasSuppressedReasoning ||= reasoning_content.trim().length > 0
+      }
     }
     if (content) {
       hasAnswer ||= content.trim().length > 0
       output.delta('text', content)
     }
-    for (const part of tool_calls ?? []) {
-      const call = calls.get(part.index) ?? { name: '', args: '' }
-      if (part.id) call.id = part.id
-      call.name += part.function?.name ?? ''
-      call.args += part.function?.arguments ?? ''
-      calls.set(part.index, call)
-    }
+    for (const part of tool_calls ?? []) calls.push(part)
     if (choice.finish_reason === 'tool_calls') finishReason = 'tool-calls'
     else if (choice.finish_reason === 'stop' || choice.finish_reason === 'length') finishReason = choice.finish_reason
   }

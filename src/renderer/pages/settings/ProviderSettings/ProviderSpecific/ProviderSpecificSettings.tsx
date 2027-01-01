@@ -23,7 +23,7 @@ export default function ProviderSpecificSettings({ providerId, placement }: Prov
       {PROVIDER_SPECIFIC_SETTINGS_REGISTRY[placement]
         .filter((entry) => entry.when({ provider, meta }))
         .map((entry) => (
-          <Suspense key={entry.key} fallback={null}>
+          <Suspense key={entry.key + ':' + provider.id} fallback={null}>
             {entry.render(provider.id)}
           </Suspense>
         ))}

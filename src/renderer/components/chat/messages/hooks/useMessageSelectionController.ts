@@ -1,20 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
-import type {
-  MessageListActions,
-  MessageListItem,
-  MessageListSelectAllPagination,
-  MessageListSelectionState,
-  SelectAllState
+import {
+  defaultMessageRenderConfig,
+  type MessageListActions,
+  type MessageListItem,
+  type MessageListSelectAllPagination,
+  type MessageListSelectionState,
+  type MessageListState,
+  type SelectAllState
 } from '@renderer/components/chat/messages/types'
+import { groupMessageListItems } from '@renderer/components/chat/messages/utils/messageGroupKey'
+import {
+  getEffectiveMultiModelMessageStyle,
+  getGroupLayoutMessageId,
+  getPreferredGroupMessage,
+  isAssistantMultiModelGroup
+} from '@renderer/components/chat/messages/utils/messageGroupLayout'
 import {
   createSelectedMessageExportViews,
   getSelectedMessagesPlainText,
   getSelectedMessagesRichClipboardContent
 } from '@renderer/components/chat/messages/utils/messageSelection'
+import { getCachedMessageUiState, subscribeCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { ExportMessages, MessageExportTarget } from '@renderer/types/messageExport'
@@ -27,9 +37,10 @@ interface UseMessageSelectionControllerParams {
   topicId: string
   exportMessages?: ExportMessages
   messages: MessageListItem[]
+  multiModelMessageStyle?: MessageListState['renderConfig']['multiModelMessageStyle']
   partsByMessageId: MessagePartRows
   deleteMessage?: MessageListActions['deleteMessage']
-  canDeleteMessage?: MessageListActions['canDeleteMessage']
+  canDeleteMessage?: (message: MessageListItem) => boolean
   saveTextFile?: MessageListActions['saveTextFile']
   copyRichContent?: MessageListActions['copyRichContent']
   /**
@@ -53,10 +64,54 @@ interface MessageSelectionController {
   >
 }
 
+function createSelectableIdStore(
+  messages: MessageListItem[],
+  style: MessageListState['renderConfig']['multiModelMessageStyle']
+) {
+  const groups = Object.values(groupMessageListItems(messages))
+  const modelGroups = groups.filter(isAssistantMultiModelGroup)
+  // The group layout and the browsed reply can both change without new message rows.
+  const subscribe = (notify: () => void) => {
+    const subscriptions = modelGroups.flatMap((group) => [
+      subscribeCachedMessageUiState(getGroupLayoutMessageId(group[0]), notify),
+      ...group.map((message) => subscribeCachedMessageUiState(message.id, notify))
+    ])
+    return () => subscriptions.forEach((unsubscribe) => unsubscribe())
+  }
+
+  const visibleReplies = new Map<MessageListItem[], MessageListItem | undefined>()
+  let snapshot: string[] | undefined
+  const getSnapshot = () => {
+    for (const group of modelGroups) {
+      const folded = getEffectiveMultiModelMessageStyle(group, getCachedMessageUiState, style) === 'fold'
+      const visible = folded ? getPreferredGroupMessage(group, getCachedMessageUiState) : undefined
+      if (visibleReplies.get(group) !== visible) {
+        visibleReplies.set(group, visible)
+        snapshot = undefined
+      }
+    }
+    if (snapshot) return snapshot
+    const ids: string[] = []
+    for (const group of groups) {
+      const visible = visibleReplies.get(group)
+      for (const message of group) {
+        if (visible && message !== visible) continue
+        if (message.isContextBoundary || message.presentation === 'marker' || message.presentation === 'interrupted')
+          continue
+        ids.push(message.id)
+      }
+    }
+    snapshot = ids
+    return ids
+  }
+  return { subscribe, getSnapshot }
+}
+
 export function useMessageSelectionController({
   topicId,
   exportMessages,
   messages,
+  multiModelMessageStyle = defaultMessageRenderConfig.multiModelMessageStyle,
   partsByMessageId,
   deleteMessage,
   canDeleteMessage,
@@ -147,21 +202,11 @@ export function useMessageSelectionController({
     [setSelectedMessageIds]
   )
 
-  const selectableIds = useMemo(
-    () =>
-      messages
-        .filter(
-          (message) =>
-            // Mirrors MessageFrame's isContextBoundary early return — no checkbox is rendered there.
-            !message.isContextBoundary &&
-            message.presentation !== 'marker' &&
-            message.presentation !== 'interrupted' &&
-            // Hidden fold-layout siblings of multi-model groups; remove if multi-select ever unhides them (PRD D6).
-            !(message.role === 'assistant' && message.siblingsGroupId != null && message.isActiveBranch === false)
-        )
-        .map((message) => message.id),
-    [messages]
+  const selectable = useMemo(
+    () => createSelectableIdStore(isMultiSelectMode ? messages : [], multiModelMessageStyle),
+    [isMultiSelectMode, messages, multiModelMessageStyle]
   )
+  const selectableIds = useSyncExternalStore(selectable.subscribe, selectable.getSnapshot)
   // Keep the toggle action identity stable while streaming rewrites the messages array.
   const latestSelectableIdsRef = useRef(selectableIds)
   latestSelectableIdsRef.current = selectableIds

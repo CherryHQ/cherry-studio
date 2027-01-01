@@ -35,10 +35,16 @@ function spawnClaude({ command, args, cwd, env, signal, detached }: Parameters<S
 
 type ProbeHost = [] | [spawn: SpawnClaude, join: () => Promise<void> | undefined]
 
+export interface LocalClaudeLaunchOptions {
+  readonly isolateProjectConfig?: boolean
+  readonly plugins?: Options['plugins']
+}
+
 export function localClaudeOptions(
   launch: LocalClaudeLaunch,
   abortController: AbortController,
-  spawn: SpawnClaude = spawnClaude
+  spawn: SpawnClaude = spawnClaude,
+  options?: LocalClaudeLaunchOptions
 ) {
   const { cwd, installation, args } = launch
   const env = { ...launch.env }
@@ -49,8 +55,12 @@ export function localClaudeOptions(
     abortController,
     pathToClaudeCodeExecutable: installation.path,
     env,
-    spawnClaudeCodeProcess: (options) =>
-      spawn({ ...options, args: [...options.args, ...args], detached: process.platform !== 'win32' })
+    ...(options?.isolateProjectConfig !== undefined && {
+      settingSources: options.isolateProjectConfig ? [] : (['user', 'project', 'local'] as Options['settingSources'])
+    }),
+    ...(options?.plugins?.length ? { plugins: options.plugins } : {}),
+    spawnClaudeCodeProcess: (spawnOptions) =>
+      spawn({ ...spawnOptions, args: [...spawnOptions.args, ...args], detached: process.platform !== 'win32' })
   } satisfies Options
 }
 

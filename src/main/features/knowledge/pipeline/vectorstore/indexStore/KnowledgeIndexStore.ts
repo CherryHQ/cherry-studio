@@ -1,11 +1,5 @@
 import { loggerService } from '@logger'
-import {
-  extractFtsTokens,
-  extractShortTerms,
-  needsLikeFallback,
-  toFtsLikePattern,
-  toFtsMatchQuery
-} from '@main/utils/trigramFtsQuery'
+import { extractShortTerms, needsLikeFallback, toFtsLikePattern, toFtsMatchQuery } from '@main/utils/trigramFtsQuery'
 
 import { computeSearchTextId, computeUnitId, hashContentText, hashEmbeddingText } from './hashing'
 import { hasAnyMaterial as indexHasAnyMaterial } from './indexMeta'
@@ -597,7 +591,7 @@ export class KnowledgeIndexStore {
     // word) can never MATCH, so scan with LIKE instead. A query with at least one
     // indexable term takes the ranked MATCH path below.
     if (needsLikeFallback(queryText)) {
-      const tokens = extractFtsTokens(queryText)
+      const tokens = extractShortTerms(queryText)
       logger.debug('BM25 LIKE fallback search', { tokens })
       return this.bm25LikeSearch(tokens, topK)
     }

@@ -20,7 +20,7 @@ export function ProfilePaneSection({
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-2">
       <div className="flex h-5 items-center justify-between px-1">
-        <span className="text-muted-foreground text-xs">{title}</span>
+        <span className="text-xs text-muted-foreground">{title}</span>
         {action}
       </div>
       {framed ? <div className="rounded-xl border border-border-subtle px-3 py-1">{children}</div> : children}
@@ -43,7 +43,7 @@ export function ProfilePaneSectionAction({
       variant="ghost"
       size="sm"
       onClick={onClick}
-      className="h-5 min-h-0 gap-0.5 px-1 font-normal text-muted-foreground text-xs shadow-none hover:bg-transparent hover:text-foreground">
+      className="h-5 min-h-0 gap-0.5 px-1 text-xs font-normal text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground">
       {children}
       {withChevron ? <ChevronRight className="size-3" /> : null}
     </Button>
@@ -53,7 +53,7 @@ export function ProfilePaneSectionAction({
 export function ProfileSettingsRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-h-11 items-center justify-between gap-4 py-1.5">
-      <div className="min-w-0 truncate text-foreground text-sm">{label}</div>
+      <div className="min-w-0 truncate text-sm text-foreground">{label}</div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
   )
@@ -72,7 +72,7 @@ export function ProfilePaneHeader({
   return (
     <div className="flex flex-col items-center gap-1.5 text-center">
       {avatar}
-      <h2 className="mt-2 font-semibold text-foreground text-lg leading-tight">{name}</h2>
+      <h2 className="mt-2 text-lg leading-tight font-semibold text-foreground">{name}</h2>
       {description ? <p className="line-clamp-2 px-2 text-[13px] text-muted-foreground">{description}</p> : null}
     </div>
   )
@@ -124,8 +124,8 @@ export function ProfileStartersSection({
               className="flex items-center gap-2.5 rounded-xl border border-border-subtle px-3 py-2 text-left transition-colors hover:bg-accent/40 focus-visible:border-ring">
               <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">{card.icon}</span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-foreground text-sm">{card.title}</span>
-                {card.hint ? <span className="truncate text-muted-foreground text-xs">{card.hint}</span> : null}
+                <span className="truncate text-sm text-foreground">{card.title}</span>
+                {card.hint ? <span className="truncate text-xs text-muted-foreground">{card.hint}</span> : null}
               </span>
               <ChevronRight className="size-3.5 shrink-0 text-foreground-tertiary" />
             </button>

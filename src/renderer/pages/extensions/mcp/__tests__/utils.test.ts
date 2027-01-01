@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import type { McpServerLogEntry } from '@cherrystudio/protocol/domain/mcp'
 import { isSameMcpServerCandidate } from '@renderer/utils/mcpDiscovery'
 import { isExportableMcpServer } from '@renderer/utils/mcpTransfer'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpServerLogEntry } from '@shared/types/mcp'
 
 import { ensureServerTrusted, formatMcpLogs, toCreateMcpServerDto, toUpdateMcpServerDto } from '../utils'
 

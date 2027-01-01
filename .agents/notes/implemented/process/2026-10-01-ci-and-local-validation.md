@@ -115,7 +115,7 @@ Update AGENTS.md and developer guidance with the new entry points in the same im
 | Global dependencies, configurations, or test infrastructure | All affected projects, conservatively broad |
 | Unknown code/resource paths | Visible conservative fallback and a request to extend the classification |
 
-Local selection must include branch changes, staged and unstaged edits, untracked files, deletions, and renames. PR selection uses the full PR delta; push selection uses the pushed range. A docs-only final commit must not hide earlier code changes in that range. Missing comparison history or classification errors must not produce an empty successful plan.
+Local selection must include branch changes, staged and unstaged edits, untracked files, deletions, and renames. PR selection uses the full PR delta. Main pushes follow the [cumulative static validation policy](2026-11-10-ci-runner-consolidation.md). A docs-only final commit must not hide earlier code changes in the validated range. Missing comparison history or classification errors must not produce an empty successful plan.
 
 Do not exclude all Markdown: runtime prompts and fixture documents are meaningful inputs. Docs checks are inexpensive and should also cover deletions or moves that can invalidate links and frontmatter `sources`.
 

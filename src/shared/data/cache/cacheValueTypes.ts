@@ -1,5 +1,6 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import type {
   LocalAgentConfigOption,
   LocalAgentModelCatalog,
@@ -9,7 +10,6 @@ import type {
 import type { DoctorState } from '@shared/types/doctor'
 import type { DoctorAgentState } from '@shared/types/doctorAgent'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
-import type { McpTool } from '@shared/types/mcp'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 import type { AgentSessionApiRetryState } from '../../ai/agentSessionApiRetry'
@@ -22,6 +22,7 @@ import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agen
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
 import type { UniqueModelId } from '../types/model'
+import type { PaintingMode } from '../types/painting'
 import type { ComposerMessageTokenKind } from '../types/uiParts'
 import type { WebSearchStatus } from '../types/webSearch'
 
@@ -47,11 +48,16 @@ export type CacheMarketplaceSkillCatalog = MarketplaceSkill[] | null
 export type CacheMcpTool = McpTool
 
 export type McpRuntimeStatus = {
-  state: 'disabled' | 'connecting' | 'connected' | 'error'
+  /** A ready hosted server connects on first discovery. */
+  state: 'disabled' | 'ready' | 'connecting' | 'connected' | 'error'
   lastCheckedAt: number
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
   authorizing?: boolean
+  /** Active authorization URL exposed for manual copy/paste fallback while `authorizing`. */
+  authorizationUrl?: string
+  /** Set when automatic browser launch failed during OAuth sign-in. */
+  browserOpenFailed?: boolean
   /** Set when `error` requires explicit user OAuth sign-in. */
   authRequired?: boolean
 }
@@ -224,6 +230,22 @@ export type CachePaintingGenerationState = {
   taskId: string | null
   error: string | null
   progress: number | null
+}
+
+/** A painting that was never generated, with its unsent reference images. */
+export interface CachePaintingDraft {
+  id: string
+  mode: PaintingMode
+  prompt: string
+  params?: Record<string, unknown>
+  requestTimeoutMs?: number
+  maskDataUrl?: string
+  /** Set together: the pair the composer showed. Without one the draft follows the current defaults. */
+  providerId?: string
+  model?: string
+  attachments: CacheComposerAttachment[]
+  /** Its generation got a record, so it is no longer unsent and is not restored. */
+  sent?: true
 }
 
 export type CacheAgentSessionCost = AgentSessionCostSnapshot | null

@@ -16,8 +16,6 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -37,11 +35,14 @@ import {
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import type { PluginRightPanelLauncherMeta } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import {
   type AgentBrowserResource,
   agentBrowserRuntimeService as browserRuntime
 } from '@renderer/services/AgentBrowserRuntimeService'
+import type { AgentRightPanelTabStore } from '@renderer/utils/agentPluginSlots'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   AGENT_WORKBENCH_TAB_GROUPS_EMPTY_KEY,
   agentWorkbenchMaximizedKey,
@@ -112,6 +113,7 @@ export type WorkbenchActiveHint = 'launcher' | 'terminal-dock' | null
 export interface WorkbenchPluginCapabilityMeta extends Readonly<RightPanelInstance> {
   readonly pluginId: string
   readonly titleKey?: string
+  readonly tab?: AgentRightPanelTabStore
 }
 
 function PluginIconErrorFallback() {
@@ -202,6 +204,7 @@ export type WorkbenchOpenTab =
       readonly id: string
       readonly pluginId: string
       readonly label: string
+      readonly tab?: AgentRightPanelTabStore
       readonly canMaximize: boolean
     }
 
@@ -678,24 +681,6 @@ export function AgentWorkbenchProvider({
     setLauncherFocusSeq((current) => ({ ...current, [group]: current[group] + 1 }))
   }, [])
 
-  // Clear recovered lost-session file browser & saved open state cleanly before restoration runs.
-  useLayoutEffect(() => {
-    if (!sessionId || pendingClearRecoveredFilesRef.current !== sessionId) return
-    pendingClearRecoveredFilesRef.current = null
-    terminal?.setTabs((current) => (current.fileBrowserOpen ? { ...current, fileBrowserOpen: false } : current))
-    persistDockState(createInitialWorkbenchDockState(null))
-  })
-
-  // Ensure restored 'files' tab from saved placement opens the file browser cleanly when workspace has no open file tabs.
-  useEffect(() => {
-    const placement = hydratedPlacementRef.current
-    if (!sessionId || !terminal || !placement) return
-    const savedKeys = [...(placement.rightKeys ?? []), ...(placement.bottomKeys ?? [])]
-    if (savedKeys.includes('files') && fileTabs.length === 0 && !terminal.tabs.fileBrowserOpen) {
-      terminal.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
-    }
-  }, [fileTabs.length, sessionId, terminal])
-
   const persistMaximizedState = useCallback(
     (nextState: WorkbenchDockState) => {
       if (!sessionId || !isValidAgentWorkbenchSessionKeySegment(sessionId)) return
@@ -731,6 +716,24 @@ export function AgentWorkbenchProvider({
     },
     [persistMaximizedState, sessionId]
   )
+
+  // Clear recovered lost-session file browser & saved open state cleanly before restoration runs.
+  useLayoutEffect(() => {
+    if (!sessionId || pendingClearRecoveredFilesRef.current !== sessionId) return
+    pendingClearRecoveredFilesRef.current = null
+    terminal?.setTabs((current) => (current.fileBrowserOpen ? { ...current, fileBrowserOpen: false } : current))
+    persistDockState(createInitialWorkbenchDockState(null))
+  }, [persistDockState, sessionId, terminal])
+
+  // Ensure restored 'files' tab from saved placement opens the file browser cleanly when workspace has no open file tabs.
+  useEffect(() => {
+    const placement = hydratedPlacementRef.current
+    if (!sessionId || !terminal || !placement) return
+    const savedKeys = [...(placement.rightKeys ?? []), ...(placement.bottomKeys ?? [])]
+    if (savedKeys.includes('files') && fileTabs.length === 0 && !terminal.tabs.fileBrowserOpen) {
+      terminal.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
+    }
+  }, [fileTabs.length, sessionId, terminal])
 
   const [mainRegionSize, setMainRegionSize] = useState<MainRegionSize | null>(null)
   const [customizeOpen, setCustomizeOpen] = useState(false)
@@ -975,6 +978,7 @@ export function AgentWorkbenchProvider({
         whenHidden: cap.whenHidden,
         pluginId: cap.pluginId,
         label,
+        tab: cap.tab,
         canMaximize: cap.canMaximize ?? true
       })
     }

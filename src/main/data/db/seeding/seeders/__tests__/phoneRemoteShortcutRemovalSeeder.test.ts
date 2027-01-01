@@ -7,7 +7,7 @@ import { PhoneRemoteShortcutRemovalSeeder } from '@data/db/seeding/seeders/phone
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 
-describe('phone remote shortcut removal', () => {
+describe('Mobile shortcut removal', () => {
   const dbh = setupTestDatabase()
   const scope = and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, 'ui.sidebar_shortcut'))
   const shortcut = (id: string) => {

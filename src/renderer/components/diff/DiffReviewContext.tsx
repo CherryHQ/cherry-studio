@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, use } from 'react'
 
-import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
 
 import type { DiffLineComment } from './StyledDiffView'
 

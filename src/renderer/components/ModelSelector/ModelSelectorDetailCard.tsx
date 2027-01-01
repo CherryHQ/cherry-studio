@@ -123,7 +123,7 @@ function DetailRow({ label, value, wrap = false }: { label: ReactNode; value?: R
   return (
     <div className="grid grid-cols-[6.75rem_minmax(0,1fr)] gap-3 text-xs leading-5">
       <dt className="truncate text-muted-foreground">{label}</dt>
-      <dd className={cn('min-w-0 text-foreground', wrap ? 'whitespace-normal break-words' : 'truncate')}>{value}</dd>
+      <dd className={cn('min-w-0 text-foreground', wrap ? 'break-words whitespace-normal' : 'truncate')}>{value}</dd>
     </div>
   )
 }
@@ -173,8 +173,8 @@ export function ModelSelectorDetailCardContent({
   const metadataBody = (
     <>
       <div className="min-w-0 space-y-1">
-        <div className="break-words text-sm font-medium text-foreground">{name}</div>
-        {hasDescription ? <div className="text-muted-foreground text-xs">{description}</div> : null}
+        <div className="text-sm font-medium break-words text-foreground">{name}</div>
+        {hasDescription ? <div className="text-xs text-muted-foreground">{description}</div> : null}
       </div>
 
       <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
@@ -204,10 +204,10 @@ export function ModelSelectorDetailCardContent({
           </dl>
           {webSearchState === 'external' ? (
             <div className="space-y-1">
-              <p className="text-muted-foreground text-xs">{t('models.detail.web_search_external_hint')}</p>
+              <p className="text-xs text-muted-foreground">{t('models.detail.web_search_external_hint')}</p>
               <button
                 type="button"
-                className="text-primary text-xs hover:underline"
+                className="text-xs text-primary hover:underline"
                 onClick={(event) => {
                   event.stopPropagation()
                   onNavigateToWebSearchSettings?.()
