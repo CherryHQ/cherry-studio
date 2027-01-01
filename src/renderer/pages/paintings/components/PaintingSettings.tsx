@@ -75,6 +75,14 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
     const params = normalizeSeedreamSize(paintingParams)
     if (params !== paintingParams) onConfigChange({ params })
   }, [isTarget, paintingParams, onConfigChange])
+  // Transparency needs PNG or WebP: the wire drops JPEG for that pair, so the form must not keep
+  // showing an encoding the provider never receives.
+  const transparentFormatMismatch =
+    paintingParams.background === 'transparent' && paintingParams.outputFormat === 'jpeg'
+  useEffect(() => {
+    if (!transparentFormatMismatch) return
+    onConfigChange({ params: { ...paintingParams, outputFormat: 'png' } })
+  }, [transparentFormatMismatch, paintingParams, onConfigChange])
   const updateParams = (updates: Record<string, unknown>) => {
     const params = {
       ...paintingParams,
@@ -143,6 +151,14 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
         )
         .map((item) => {
           let field = item
+          if (
+            item.key === 'outputFormat' &&
+            paintingParams.background === 'transparent' &&
+            (item.type === 'select' || item.type === 'sizeChips') &&
+            item.options.some((option) => option.value === 'png')
+          ) {
+            field = { ...item, options: item.options.filter((option) => option.value !== 'jpeg') }
+          }
           if (
             upscale8kDisabled &&
             item.key === 'imageResolution' &&

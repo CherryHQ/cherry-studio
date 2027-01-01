@@ -174,6 +174,21 @@ describe('PaintingSettings output format note', () => {
   })
 })
 
+it('corrects a transparent + JPEG selection to PNG instead of sending a pair the wire drops', () => {
+  vi.mocked(useImageGenerationSupport).mockReturnValue({
+    modes: {
+      generate: {
+        supports: {
+          outputFormat: { type: 'enum', options: ['jpeg', 'png'] },
+          background: { type: 'enum', options: ['auto', 'transparent'] }
+        }
+      }
+    }
+  })
+  const { onConfigChange } = renderSettings({ params: { background: 'transparent', outputFormat: 'jpeg' } })
+  expect(onConfigChange).toHaveBeenCalledWith({ params: { background: 'transparent', outputFormat: 'png' } })
+})
+
 it.each(['image-01', 'image-01-live'])(
   'does not describe MiniMax %s response delivery as an image encoding',
   (modelId) => {
