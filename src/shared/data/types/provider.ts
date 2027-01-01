@@ -227,7 +227,9 @@ export const EndpointConfigSchema = z.object({
   /** AI SDK adapter family that handles this endpoint. Carried over from the catalog */
   adapterFamily: z.string().optional(),
   /** Dialect deviations of this host's implementation of the endpoint */
-  dialect: EndpointDialectSchema.optional()
+  dialect: EndpointDialectSchema.optional(),
+  /** Durable revision of the user-owned endpoint configuration, when one is stored */
+  revision: z.string().optional()
 })
 
 export type EndpointConfig = z.infer<typeof EndpointConfigSchema>
