@@ -1187,8 +1187,7 @@ it('rebinds server PR artifact observations after release so explicit Refresh in
           {
             kind: 'reports',
             host: input.host,
-            owner: input.owner,
-            repo: input.repo,
+            repository: `${input.owner}/${input.repo}`.toLowerCase(),
             number: input.number,
             revision: input.headRefOid,
             params: input.credential
