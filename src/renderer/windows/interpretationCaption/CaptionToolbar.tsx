@@ -1,7 +1,6 @@
 import {
   ALargeSmall,
   Captions,
-  Cloud,
   Languages,
   Laptop,
   type LucideIcon,
@@ -95,7 +94,7 @@ export const CaptionToolbar: FC<CaptionToolbarProps> = (props) => {
       onPointerEnter={props.onReach}
       onFocus={props.onReach}
       className="flex h-10 min-w-0 animate-in items-center gap-0.5 rounded-xl border border-border bg-popover pr-1 pl-3 text-xs text-foreground shadow-md duration-150 fade-in-0 motion-reduce:animate-none">
-      <div className="mr-1 min-w-0 leading-4">
+      <div className="mr-1 min-w-11 leading-4">
         {message && (
           <div className="flex items-center gap-1.5">
             <CaptionMessageIcon icon={message.icon} />
@@ -117,7 +116,7 @@ export const CaptionToolbar: FC<CaptionToolbarProps> = (props) => {
           disabled={!listening && !paused}
           onClick={paused ? props.onResume : props.onPause}>
           {paused ? <Play /> : <Pause />}
-          {paused && pauseLabel}
+          {paused && <span className="@max-lg:hidden">{pauseLabel}</span>}
         </Button>
       </Hint>
       <Hint label={t('interpretation.caption.action.stop')} {...hint}>
@@ -221,8 +220,8 @@ const ToolButton: FC<Omit<ComponentProps<typeof Button>, 'children'> & { icon: L
 )
 
 /**
- * Always visible with the toolbar: people have to know whether their audio leaves this computer. A demo hears no
- * audio, so it says that it is one.
+ * Always visible with the toolbar: people have to know whether their audio leaves this computer. A cloud engine has
+ * the mark beside the toolbar for that. A demo hears no audio, so it says that it is one.
  */
 const AudioDestination: FC<ComponentProps<'div'> & { session: CaptionSession; engine: ActiveState['engine'] }> = ({
   session,
@@ -230,18 +229,17 @@ const AudioDestination: FC<ComponentProps<'div'> & { session: CaptionSession; en
   ...props
 }) => {
   const { t } = useTranslation()
-  const Icon = engine.kind === 'cloud' ? Cloud : Laptop
   return (
     <div {...props} className="flex items-center gap-1.5 text-muted-foreground">
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="truncate">
-        {engine.demo
-          ? engineName(engine, t)
-          : engine.kind === 'cloud'
-            ? t('interpretation.caption.audio.cloud', { service: engine.service })
-            : t('interpretation.caption.audio.local')}
-      </span>
-      <span aria-hidden="true">·</span>
+      {engine.kind === 'local' && (
+        <>
+          <Laptop aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="truncate">
+            {engine.demo ? engineName(engine, t) : t('interpretation.caption.audio.local')}
+          </span>
+          <span aria-hidden="true">·</span>
+        </>
+      )}
       <span className="tabular-nums">{formatDuration(useElapsedMs(session))}</span>
     </div>
   )
