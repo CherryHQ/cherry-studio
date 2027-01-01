@@ -493,7 +493,7 @@ export class TerminalTools {
                 return (command: string | readonly string[], options: ShellExecOptions | undefined, ctx: Context) =>
                   this.durableExec(command, options, ctx, call).then((result) => {
                     if (!result.ok) return result
-                    if ('status' in result.value) return this.awaitPromoted(call, result.value, ctx)
+                    if ('status' in result.value) return this.awaitPromoted(call, result.value, ctx, options?.timeout)
                     return { ok: true as const, value: result.value }
                   })
               const value = Reflect.get(target, key)
@@ -634,7 +634,8 @@ export class TerminalTools {
   private async awaitPromoted(
     call: Call,
     running: { executionId: string; outputCursor: number; spillPath?: string },
-    context: Context
+    context: Context,
+    timeoutSeconds?: number
   ): Promise<Result<ShellExecResult, ExecutionError>> {
     const { ok, err, ExecutionError } = await import('@earendil-works/pi-durable/env')
     const lease = await this.lease(call.thread)
@@ -646,6 +647,10 @@ export class TerminalTools {
     if (settled.status === 'control_transferred')
       throw new Error('Shell control transferred; execution remains available in Terminal')
     if (settled.status === 'timeout_unconfirmed') throw new Error('Shell timed out; cleanup unconfirmed')
+    // A deadline that cleaned up successfully reaches here as an ordinary exit. Classify it the way the
+    // foreground path does, so a promoted command that timed out is not reported as a normal failure.
+    if (settled.resource.stopReason === 'deadline')
+      return err(new ExecutionError('timeout', `timeout:${timeoutSeconds}`))
     const process = settled.resource.process
     if (process.kind !== 'exited') throw new Error('Shell execution outcome is unknown')
     const exitCode = process.signal ? 128 + process.signal : process.exitCode
