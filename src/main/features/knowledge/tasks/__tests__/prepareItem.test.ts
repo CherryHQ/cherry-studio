@@ -116,6 +116,42 @@ describe('prepareItem', () => {
     expect(knowledgeItemUpdateDirectoryRelativePathMock).toHaveBeenCalledWith(root.id, 'dir-root-prefix')
   })
 
+  // Diagnostics (PR #31408 f7): a pinned prefix that had to be re-picked (only possible when
+  // another item occupies the old name) changes material identities and can orphan citations —
+  // the one case where the rename must leave a trail, never a silent shift.
+  it('warns with the old and new prefixes when a pinned prefix gets re-picked', () => {
+    const root = createDirectoryItem('dir-root')
+    root.data = { source: '/abs/docs', relativePath: 'docs_1' as PosixRelativeFilePath }
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('docs')
+
+    pinDirectoryPathPrefix(baseId, root)
+
+    expect(loggerWarnMock).toHaveBeenCalledWith('Directory expansion re-picked an occupied prefix', {
+      baseId,
+      itemId: root.id,
+      previousPrefix: 'docs_1',
+      pathPrefix: 'docs'
+    })
+  })
+
+  it('stays silent when the chosen prefix equals the pinned one (the normal keep path)', () => {
+    const root = createDirectoryItem('dir-root')
+    root.data = { source: '/abs/docs', relativePath: 'docs_1' as PosixRelativeFilePath }
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('docs_1')
+
+    pinDirectoryPathPrefix(baseId, root)
+
+    expect(loggerWarnMock).not.toHaveBeenCalled()
+  })
+
+  it('stays silent for a never-pinned container taking its first prefix', () => {
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('docs')
+
+    pinDirectoryPathPrefix(baseId, createDirectoryItem('dir-new'))
+
+    expect(loggerWarnMock).not.toHaveBeenCalled()
+  })
+
   it('excludes the container itself from the reserved names so a reindex keeps its own prefix', () => {
     // On reindex the directory already owns its `relativePath` prefix (`docs`). If it
     // counted itself as reserved, expansion would dedupe it to `docs_1` every run.

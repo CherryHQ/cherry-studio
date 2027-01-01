@@ -6,6 +6,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import type * as PathStorage from '../../../pathStorage'
 
@@ -56,13 +57,13 @@ function createSignal() {
   return new AbortController().signal
 }
 
-function createDirectoryOwner(source: string): KnowledgeItem {
+function createDirectoryOwner(source: string, pinned?: string): KnowledgeItem {
   return {
     id: 'dir-owner-1',
     baseId: 'kb-1',
     groupId: null,
     type: 'directory',
-    data: { source },
+    data: { source, ...(pinned ? { relativePath: pinned as PosixRelativeFilePath } : {}) },
     status: 'processing',
     error: null,
     createdAt: '2026-04-08T00:00:00.000Z',
@@ -81,6 +82,32 @@ describe('chooseDirectoryPathPrefix', () => {
     expect(chooseDirectoryPathPrefix(createDirectoryOwner('/some/path/project'), new Set(['project']))).toBe(
       'project_1'
     )
+  })
+
+  // Regression (PR #31408 f7, I1): the prefix is the material identity every synthesis
+  // `sources` citation keys off. Re-selecting it from the folder basename on each expand
+  // shifted suffixed names down (`docs_1` → `docs`) after a same-titled sibling's deletion,
+  // silently redirecting citations. A container that already owns a prefix keeps it while
+  // no other item occupies that name — even when the plain basename has freed up.
+  it('keeps the container\u2019s already-pinned prefix when the basename slot has freed up', () => {
+    const owner = createDirectoryOwner('/parents/second/docs', 'docs_1')
+    // Reserved top-level names after the first `docs` container was deleted: only the
+    // sibling's `docs_2` remains — `docs` is free, and the old basename-first rule took it.
+    expect(chooseDirectoryPathPrefix(owner, new Set(['docs_2']))).toBe('docs_1')
+  })
+
+  it('re-picks a fresh prefix when another item occupies the pinned name', () => {
+    const owner = createDirectoryOwner('/parents/second/docs', 'docs_1')
+    // Corrupt/unexpected state: something else already owns `docs_1`. Fall back to the
+    // ordinary basename-first dedupe instead of clashing.
+    expect(chooseDirectoryPathPrefix(owner, new Set(['docs_1']))).toBe('docs')
+  })
+
+  it('ignores a stored multi-segment value for the reuse fast path (it cannot be a container prefix)', () => {
+    const owner = createDirectoryOwner('/parents/second/docs', 'stale/docs_1')
+    // Container prefixes are single top-level segments; a divergent stored value must not
+    // be reused verbatim (shell cleanup deletes `raw/<relativePath>` recursively).
+    expect(chooseDirectoryPathPrefix(owner, new Set())).toBe('docs')
   })
 
   it('dedupes after the whole basename, not before a fake extension', () => {

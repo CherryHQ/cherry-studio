@@ -15,12 +15,26 @@ const EMPTY_DIRECTORY_ERROR = 'Directory contains no indexable files'
  * mid-copy, the pinned `relativePath` lets the next attempt's `deletePreviousLeafExpansion` reclaim
  * the whole shell (orphan bytes are always a subset of `raw/<pathPrefix>`). The UI also shows the
  * on-disk name (e.g. `docs_2`) and delete removes the shell by it.
+ *
+ * A container that already owns a prefix keeps it (see `chooseDirectoryPathPrefix`): the prefix is
+ * the material identity synthesis citations resolve by, and shifting it after a same-titled
+ * sibling's deletion silently redirects those citations. A rename can therefore only happen when
+ * another item already occupies the pinned name — a corrupt state — so it leaves a warning trail.
  */
 export function pinDirectoryPathPrefix(baseId: string, item: KnowledgeItemOf<'directory'>): string {
   // Exclude this container itself: on reindex it already owns its `relativePath`
   // prefix, and counting it as reserved would self-collide it to `_1` every time.
   const reservedTopLevelNames = collectReservedTopLevelNames(baseId, item.id)
+  const previousPrefix = item.data.relativePath
   const pathPrefix = chooseDirectoryPathPrefix(item, reservedTopLevelNames)
+  if (previousPrefix && previousPrefix !== pathPrefix) {
+    logger.warn('Directory expansion re-picked an occupied prefix', {
+      baseId,
+      itemId: item.id,
+      previousPrefix,
+      pathPrefix
+    })
+  }
   knowledgeItemService.updateDirectoryRelativePath(item.id, pathPrefix)
   return pathPrefix
 }

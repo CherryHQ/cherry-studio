@@ -358,4 +358,126 @@ describe('reindex vector reuse on a real index store', () => {
     await drainJobs()
     expect(knowledgeItemService.getById(ITEM_ID).status).toBe('completed')
   })
+
+  // Regression (PR #31408 f7, I1 directory face): a container's pinned `raw/` prefix is the
+  // material identity that synthesis `sources` citations resolve by. Re-selecting it from the
+  // folder basename at every expand shifted suffixed names down after a same-titled sibling was
+  // deleted (bot repro: `docs_1/a.md` → `docs/a.md`, `docs_2/a.md` → `docs_1/a.md`), so a
+  // citation silently resolved to another folder's content or vanished. The prefix a container
+  // already owns must survive restore and reindex whenever no other item took that name.
+  describe('directory prefix identity across restore and reindex', () => {
+    const RESTORED_ID = '22222222-2222-4222-8222-222222222222'
+
+    function makeSameTitledFolder(parentName: string, topic: string): string {
+      const dir = path.join(env.dataRoot, parentName, 'docs')
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'note.md'), paragraph(topic))
+      return dir
+    }
+
+    function deleteFolderRows(baseId: string, folderId: string): void {
+      for (const descendant of knowledgeItemService.getSubtreeItems(baseId, [folderId])) {
+        knowledgeItemService.delete(descendant.id)
+      }
+      knowledgeItemService.delete(folderId)
+    }
+
+    async function importSameTitledFolders(topics: string[]) {
+      const sources = topics.map((topic, index) => makeSameTitledFolder(`parent-${index}`, topic))
+      await ingestion.addItems(
+        BASE_ID,
+        sources.map((source) => ({ type: 'directory' as const, data: { source } }))
+      )
+      await drainJobs()
+      return knowledgeItemService.getRootItemsByBaseId(BASE_ID)
+    }
+
+    it('keeps a suffixed prefix when a reindex finds the base name free', async () => {
+      const [folderA, folderB] = await importSameTitledFolders(['harbour', 'glacier'])
+      expect([folderA, folderB].map((folder) => folder.data.relativePath)).toEqual(['docs', 'docs_1'])
+      const citedMaterial = store.getMaterialByRelativePath('docs_1/note.md')
+      expect(citedMaterial).not.toBeNull()
+
+      // The approved citation is `/docs_1/note.md` (glacier). Free the plain `docs` name, then
+      // reindex the citing folder — the old basename-first rule pulled it up to `docs/note.md`,
+      // leaving `/docs_1/note.md` pointing at another document or nothing.
+      fs.rmSync(path.dirname(folderA.data.source), { recursive: true, force: true })
+      deleteFolderRows(BASE_ID, folderA.id)
+      // A real delete also purges the shell bytes; without this the leftover `raw/docs/`
+      // would be the harness's residue, not evidence about where B lands.
+      fs.rmSync(rawPath('docs'), { recursive: true, force: true })
+      await ingestion.reindexItems(BASE_ID, [folderB.id])
+      await drainJobs()
+
+      expect(knowledgeItemService.getById(folderB.id).data.relativePath).toBe('docs_1')
+      expect(fs.readFileSync(rawPath(path.join('docs_1', 'note.md')), 'utf8')).toContain('glacier')
+      expect(fs.existsSync(rawPath(path.join('docs', 'note.md')))).toBe(false)
+      expect(store.getMaterialByRelativePath('docs_1/note.md')).not.toBeNull()
+    })
+
+    it('restores same-titled folders onto their pinned prefixes so citations resolve to the approved content', async () => {
+      const [folderA, folderB, folderC] = await importSameTitledFolders(['harbour', 'glacier', 'orchard'])
+      expect([folderA, folderB, folderC].map((folder) => folder.data.relativePath)).toEqual([
+        'docs',
+        'docs_1',
+        'docs_2'
+      ])
+      const citations = [
+        { resource: '/docs_1/note.md', marker: 'glacier' },
+        { resource: '/docs_2/note.md', marker: 'orchard' }
+      ]
+
+      // Delete the first folder, then restore the base into a fresh one. Restore creates each
+      // container through the real add surface carrying source + pinned relativePath — exactly
+      // what `toRestoreRuntimeInput` passes (its carry-through is pinned in KnowledgeService.test.ts).
+      deleteFolderRows(BASE_ID, folderA.id)
+      const [baseRow] = dbh.db.select().from(knowledgeBaseTable).all()
+      dbh.db
+        .insert(knowledgeBaseTable)
+        .values({
+          id: RESTORED_ID,
+          name: 'Restored KB',
+          orderKey: 'a1',
+          status: 'completed',
+          embeddingModelId: baseRow.embeddingModelId,
+          dimensions: baseRow.dimensions,
+          chunkSize: baseRow.chunkSize,
+          chunkOverlap: baseRow.chunkOverlap
+        })
+        .run()
+      const restoredStore = createKnowledgeIndexStoreAtPath(path.join(env.dataRoot, 'index-restored.sqlite'), {
+        baseId: RESTORED_ID
+      })
+      env.store = restoredStore
+      try {
+        await ingestion.addItems(
+          RESTORED_ID,
+          [folderB, folderC].map((folder) => {
+            const live = knowledgeItemService.getById(folder.id)
+            return {
+              type: 'directory' as const,
+              data: { source: live.data.source, relativePath: live.data.relativePath }
+            }
+          })
+        )
+        await drainJobs()
+
+        const restoredFolders = knowledgeItemService.getRootItemsByBaseId(RESTORED_ID)
+        expect(restoredFolders.map((folder) => folder.data.relativePath)).toEqual(['docs_1', 'docs_2'])
+        // Citation-to-content identity: every approved path resolves in the restored base to the
+        // very content it was approved against — no redirection, no dangling path.
+        for (const { resource, marker } of citations) {
+          const relativePath = resource.slice(1)
+          expect(restoredStore.getMaterialByRelativePath(relativePath)).not.toBeNull()
+          expect(fs.readFileSync(path.join(env.dataRoot, RESTORED_ID, 'raw', relativePath), 'utf8')).toContain(marker)
+        }
+        // The shifted-spelling state the old code produced must not exist: nothing lands at `docs`.
+        expect(fs.existsSync(path.join(env.dataRoot, RESTORED_ID, 'raw', 'docs', 'note.md'))).toBe(false)
+        expect(restoredStore.getMaterialByRelativePath('docs/note.md')).toBeNull()
+      } finally {
+        restoredStore.close()
+        env.store = store
+      }
+    })
+  })
 })

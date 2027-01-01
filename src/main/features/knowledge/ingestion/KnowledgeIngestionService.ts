@@ -878,7 +878,23 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
 
     if (input.type === 'note') {
       if (!input.data.snapshotName) {
-        return { createInput: input, copies: [], snapshotWrites: [] }
+        // No pinned name: capture lazily on first index. Build the persisted data explicitly
+        // (PR #31408 f7, I2) so runtime-only carrier fields can never reach the row even if a
+        // caller bypasses the schema coupling — the strict persisted note schema would refuse
+        // such a row only on read-back, leaving an unparseable processing item behind.
+        return {
+          createInput: {
+            groupId: input.groupId,
+            type: 'note',
+            data: {
+              source: input.data.source,
+              content: input.data.content,
+              ...(input.data.synthesis ? { synthesis: input.data.synthesis } : {})
+            }
+          },
+          copies: [],
+          snapshotWrites: []
+        }
       }
       // Restore: pin the note to its original snapshot name (collision-deduped) so material-path
       // citations resolve to the same document. If the source base still holds the bytes, copy them

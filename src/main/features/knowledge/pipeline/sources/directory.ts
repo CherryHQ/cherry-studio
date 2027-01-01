@@ -158,10 +158,30 @@ async function expandDirectoryNode(
  * reserveImportedFileRelativePath). Pure — no I/O — so the caller can pin it onto the
  * container's `relativePath` BEFORE any byte is copied, making a mid-expansion crash
  * recoverable (the retry reclaims `raw/<pathPrefix>` from the pinned row).
+ *
+ * Identity reuse (PR #31408 f7, I1): the pinned prefix is the material identity that
+ * synthesis-page citations resolve by (`/docs_1/a.md`). A container that already owns a
+ * single-segment prefix keeps it whenever no other item occupies that name — re-selecting
+ * from the folder basename would silently shift suffixed names down (`docs_1` → `docs`)
+ * once a same-titled sibling is deleted, redirecting preserved citations to another
+ * document. Fresh selection stays for never-pinned containers and for the corrupt case
+ * where another item already owns the pinned name (the caller warns on that rename).
  */
 export function chooseDirectoryPathPrefix(owner: KnowledgeItem, reservedTopLevelNames: Set<string>): string {
   if (owner.type !== 'directory') {
     throw new Error(`Knowledge item '${owner.id}' must be type 'directory', received '${owner.type}'`)
+  }
+
+  // Reuse rule: only a plain top-level segment can BE a container prefix (shell cleanup
+  // deletes `raw/<relativePath>` as one unit), and it may not clash with another owner.
+  const pinnedPrefix = owner.data.relativePath
+  if (
+    typeof pinnedPrefix === 'string' &&
+    pinnedPrefix.length > 0 &&
+    !pinnedPrefix.includes('/') &&
+    !reservedTopLevelNames.has(pinnedPrefix)
+  ) {
+    return pinnedPrefix
   }
 
   // The original folder to scan lives in `source` (shared by every item type). `path`

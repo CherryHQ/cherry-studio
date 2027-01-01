@@ -820,11 +820,25 @@ const RuntimeNoteItemDataSchema = KnowledgeItemSharedSchema.extend({
   // rebuilds the snapshot markdown from `content`/`synthesis` and pins it to this original name.
   // Pinning the name (rather than lazily re-capturing) is what keeps material-path citations stable
   // when same-titled notes both lose their bytes — a re-capture would re-allocate `_<n>` by schedule
-  // order and let two notes swap identities. Never set together with `snapshotPath`.
+  // order and let two notes swap identities. When the snapshot bytes are readable, restore sets this
+  // name together with `snapshotPath`; alone it means “rebuild from content”.
   snapshotName: KnowledgeRelativePathSchema.optional().describe(
     'Original snapshot path name to rebuild and pin when the snapshot bytes are unreadable.'
   )
 })
+  // Coupling (PR #31408 f7, I2): `snapshotPath` is only meaningful together with the pinned name it
+  // is copied under — the ingestion plan keys its whole restore branch off `snapshotName`, so a lone
+  // `snapshotPath` would pass through untouched and land a carrier key on the persisted row, which
+  // the strict note schema then refuses to parse. Reject it at the add boundary instead.
+  .superRefine((data, ctx) => {
+    if (data.snapshotPath !== undefined && data.snapshotName === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['snapshotName'],
+        message: 'snapshotPath requires snapshotName: the copied snapshot must pin its original name'
+      })
+    }
+  })
 
 const RuntimeNoteItemMemberSchema = CreateKnowledgeItemBaseSchema.extend({
   type: z.literal('note'),
