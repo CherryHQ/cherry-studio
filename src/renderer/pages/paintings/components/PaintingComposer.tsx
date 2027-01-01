@@ -19,6 +19,7 @@ import {
   useComposerToolLauncherVersion,
   useComposerToolState
 } from '@renderer/components/composer/ComposerToolRuntime'
+import { DictationFailureNotice } from '@renderer/components/composer/DictationFailureNotice'
 import type { ComposerDraftToken } from '@renderer/components/composer/tokens'
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import {
@@ -412,6 +413,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   // pass. This composer reports intent and hands over the resolver; it deliberately
   // keeps no send state of its own.
   const handleSendDraft = useCallback(() => onGenerate(materializeInputs), [materializeInputs, onGenerate])
+  const voiceTargetId = `composer:painting:${painting.id}`
 
   return (
     <ComposerToolDerivedStateProvider couldAddImageFile={couldAddImageFile} extensions={PAINTING_IMAGE_EXTS}>
@@ -422,7 +424,10 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         onActionsChange={(actions) => {
           surfaceActions.current = actions
         }}
-        voiceTarget={{ targetId: `composer:painting:${painting.id}`, sourceEntityId: painting.id }}
+        voiceTarget={{ targetId: voiceTargetId, sourceEntityId: painting.id }}
+        queueContent={
+          <DictationFailureNotice targetId={voiceTargetId} focusInput={() => surfaceActions.current?.focus()} />
+        }
         text={text}
         onTextChange={handleTextChange}
         tokens={tokens}

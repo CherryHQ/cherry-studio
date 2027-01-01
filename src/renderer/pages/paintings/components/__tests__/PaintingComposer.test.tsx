@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
+import { QuickPanelProvider } from '@renderer/components/QuickPanel'
+import { dictationService } from '@renderer/services/voice'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileEntry } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
@@ -109,7 +111,9 @@ vi.mock('@renderer/components/composer/variants/shared/composerTokens', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
-  usePreference: (key: string) => [key === 'chat.message.font_size' ? 14 : false]
+  usePreference: (key: string) => [
+    key === 'chat.message.font_size' ? 14 : key === 'feature.voice.recognition.model_id' ? null : false
+  ]
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
@@ -265,6 +269,18 @@ describe('PaintingComposer', () => {
     mockMaterializeInputs.mockResolvedValue({ entries: [], complete: true })
     mockIsEditImageModel.mockReset()
     mockIsEditImageModel.mockReturnValue(false)
+  })
+
+  it('offers to discard a kept recording above the composer', () => {
+    const snapshot = vi
+      .spyOn(dictationService, 'getSnapshot')
+      .mockReturnValue({ phase: 'recorded', elapsedMs: 1_000, recoveryAvailable: false })
+    onTestFinished(() => snapshot.mockRestore())
+    renderComposer()
+
+    render(<QuickPanelProvider>{captured.surfaceProps?.queueContent}</QuickPanelProvider>)
+
+    expect(screen.getByRole('button', { name: 'settings.voice.action.discard' })).toBeEnabled()
   })
 
   it('keeps the prompt as plain text', () => {

@@ -28,7 +28,8 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
   useComposerToolLauncherVersion: () => 1
 }))
 
-vi.mock('@renderer/components/composer/tools/toolbarManifests', () => ({
+vi.mock('@renderer/components/composer/tools/toolbarManifests', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   getComposerToolbarManifestsForScope: () => mocks.manifests
 }))
 

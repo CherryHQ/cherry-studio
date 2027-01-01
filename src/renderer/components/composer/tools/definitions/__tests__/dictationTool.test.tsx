@@ -6,10 +6,12 @@ import { useMemo } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ComposerToolRuntimeProvider, useComposerToolDispatch } from '@renderer/components/composer/ComposerToolRuntime'
+import { DictationFailureNotice } from '@renderer/components/composer/DictationFailureNotice'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { getComposerToolbarManifestsForScope } from '@renderer/components/composer/tools/toolbarManifests'
 import { type ComposerToolScope, TopicType } from '@renderer/components/composer/tools/types'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
+import { ComposerDictationStatus } from '@renderer/components/composer/variants/shared/ComposerDictationStatus'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { TabIdContext } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
@@ -96,6 +98,7 @@ function renderRuntime(scope: ComposerToolScope = TopicType.Chat) {
             } as any
           }
         />
+        <ComposerDictationStatus />
         <ComposerDictationButton />
       </>
     )
@@ -341,6 +344,11 @@ describe('dictationTool', () => {
       mocks.listener?.()
     })
     renderRuntime()
+    render(
+      <QuickPanelProvider>
+        <DictationFailureNotice targetId="composer:test" focusInput={vi.fn()} />
+      </QuickPanelProvider>
+    )
 
     const discard = await screen.findByRole('button', { name: 'Discard' })
     expect(screen.queryByRole('button', { name: 'Start dictation' })).not.toBeInTheDocument()
