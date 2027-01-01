@@ -2,7 +2,7 @@ import { RotateCcw } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, InfoTooltip, Slider } from '@cherrystudio/ui'
+import { Button, InfoTooltip, SegmentedControl, type SegmentedControlProps, Slider } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
 import { ClickableIconTooltip } from '../ClickableIconTooltip'
@@ -48,7 +48,7 @@ export function Setting({ label, hint, onReset, children }: Props) {
   const control = useRef<HTMLDivElement>(null)
   return (
     // Where both do not fit on one line, the control goes below its name.
-    <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
+    <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 @max-md/settings:py-1">
       <span className="flex max-w-full items-center gap-1.5 text-sm">
         {label}
         {hint && <ClickableIconTooltip icon={InfoTooltip} content={hint} />}
@@ -75,6 +75,17 @@ export function Setting({ label, hint, onReset, children }: Props) {
         </div>
       </div>
     </div>
+  )
+}
+
+/** A few choices side by side. Where even a line of their own is too short, they scroll. */
+export function Segments<TValue extends string>(props: Omit<SegmentedControlProps<TValue>, 'className' | 'size'>) {
+  return (
+    <SegmentedControl<TValue>
+      size="sm"
+      className="max-w-full overflow-x-auto [&_[role=radio]]:px-2 [&::-webkit-scrollbar]:hidden"
+      {...props}
+    />
   )
 }
 

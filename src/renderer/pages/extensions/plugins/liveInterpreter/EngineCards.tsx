@@ -80,7 +80,7 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
   const Icon = engine.kind === 'cloud' ? Cloud : Laptop
   const problem = engineProblem(engine)
   return (
-    <label className="group relative cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
+    <label className="group relative min-w-0 cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
       <input
         type="radio"
         name="interpreter-engine"
@@ -96,15 +96,17 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
           <span className="min-w-0 truncate">{engineName(engine, t)}</span>
           <RadioDot className="ml-auto" />
         </span>
-        <Fact icon={Lock} name={t('interpretation.settings.privacy')}>
-          <EnginePrivacy engine={engine} />
-        </Fact>
-        <Fact icon={Wifi} name={t('interpretation.settings.network')}>
-          {t(engine.offline ? 'interpretation.settings.works_offline' : 'interpretation.settings.needs_connection')}
-        </Fact>
-        <Fact icon={Languages} name={t('interpretation.settings.languages')}>
-          {listLanguages(engineLanguages(engine))}
-        </Fact>
+        <span className="grid grid-cols-[1rem_minmax(4.5rem,max-content)_minmax(0,1fr)] gap-x-2">
+          <Fact icon={Lock} name={t('interpretation.settings.privacy')}>
+            <EnginePrivacy engine={engine} />
+          </Fact>
+          <Fact icon={Wifi} name={t('interpretation.settings.network')}>
+            {t(engine.offline ? 'interpretation.settings.works_offline' : 'interpretation.settings.needs_connection')}
+          </Fact>
+          <Fact icon={Languages} name={t('interpretation.settings.languages')}>
+            {listLanguages(engineLanguages(engine))}
+          </Fact>
+        </span>
         {problem && (
           <span className="mt-1 flex items-center gap-2 text-xs leading-6">
             {problem === 'model_installing' ? (
@@ -136,9 +138,9 @@ interface FactProps {
 
 function Fact({ icon: Icon, name, children }: FactProps) {
   return (
-    <span className="grid grid-cols-[1rem_4.5rem_minmax(0,1fr)] items-start gap-2 text-xs leading-6">
+    <span className="col-span-full grid grid-cols-subgrid items-start text-xs leading-6">
       <Icon aria-hidden className="mt-1.5 size-3.5 text-muted-foreground" strokeWidth={1.75} />
-      <span className="truncate text-muted-foreground">{name}</span>
+      <span className="text-muted-foreground">{name}</span>
       <span>{children}</span>
     </span>
   )

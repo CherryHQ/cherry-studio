@@ -54,7 +54,7 @@ export function LanguagePairPicker({ engine, pair, disabled, onChange }: Props) 
   )
 
   return (
-    <div className="flex items-center gap-1.5 @max-md/settings:flex-col">
+    <div className="flex items-center gap-1.5 @max-xs/settings:flex-col">
       {card('first')}
       <Button
         variant="ghost"
@@ -64,7 +64,7 @@ export function LanguagePairPicker({ engine, pair, disabled, onChange }: Props) 
         aria-label={t('interpretation.settings.swap')}
         title={t('interpretation.settings.swap')}
         onClick={() => onChange(withLanguage(engine, swapped, 'first', swapped.first))}>
-        <ArrowLeftRight className="size-4 @max-md/settings:rotate-90" />
+        <ArrowLeftRight className="size-4 @max-xs/settings:rotate-90" />
       </Button>
       {card('second')}
     </div>
@@ -85,7 +85,7 @@ function LanguageCard({ label, language, choices, disabled, onChoose }: CardProp
     <Select value={language} disabled={disabled} onValueChange={onChoose}>
       <SelectTrigger
         aria-label={`${label}: ${nameOf(language)}`}
-        className="h-16 min-w-0 flex-1 rounded-lg bg-background px-3 text-left @max-md/settings:w-full @max-md/settings:flex-none">
+        className="h-16 min-w-0 flex-1 rounded-lg bg-background px-3 text-left @max-xs/settings:w-full @max-xs/settings:flex-none">
         <LanguageNames language={language} />
       </SelectTrigger>
       <SelectContent>

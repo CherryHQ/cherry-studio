@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SegmentedControl } from '@cherrystudio/ui'
 import { PRESET_LABELS } from '@renderer/components/interpretation/captionLabels'
 import {
   type CaptionLook,
@@ -24,7 +23,7 @@ import { captionBoxWidth, minCaptionWidthPercent } from '@shared/utils/interpret
 import { boxAtSpot, CAPTION_SPOTS, type CaptionSpot, linesOf, spotOf, widenBox } from './captionPlaces'
 import { CaptionScreen, type Draft, type Scene } from './CaptionScreen'
 import { ColorChoice, type OfferedColor } from './ColorChoice'
-import { Setting, SettingPanel, SettingSlider } from './Setting'
+import { Segments, Setting, SettingPanel, SettingSlider } from './Setting'
 import { useCaptionPlace } from './useCaptionPlace'
 import { useInterpreterSetup } from './useInterpreterSetup'
 
@@ -111,8 +110,7 @@ export function CaptionsTopic() {
             <p aria-live="polite" className="text-xs text-muted-foreground">
               {placeName}
             </p>
-            <SegmentedControl
-              size="sm"
+            <Segments
               aria-label={t('interpretation.settings.scene')}
               value={scene}
               options={[
@@ -125,7 +123,7 @@ export function CaptionsTopic() {
         </div>
         <Presets {...controls} />
       </section>
-      <div className="grid gap-3 @2xl/settings:grid-cols-2">
+      <div className="grid gap-3 @3xl/settings:grid-cols-2">
         <SettingPanel title={t('interpretation.settings.text')}>
           <TextSettings {...controls} />
         </SettingPanel>
@@ -211,8 +209,7 @@ function TextSettings(controls: CaptionLookControls) {
       <Setting
         label={content}
         onReset={look.content === usual.content ? undefined : () => save({ content: usual.content })}>
-        <SegmentedControl<CaptionLook['content']>
-          size="sm"
+        <Segments<CaptionLook['content']>
           aria-label={content}
           value={look.content}
           options={CONTENTS.map((value) => ({
@@ -228,8 +225,7 @@ function TextSettings(controls: CaptionLookControls) {
         label={lines}
         hint={t('interpretation.settings.lines_hint')}
         onReset={look.lines === usual.lines ? undefined : () => save({ lines: usual.lines })}>
-        <SegmentedControl
-          size="sm"
+        <Segments
           aria-label={lines}
           value={String(look.lines)}
           options={['1', '2', '3', '4'].map((value) => ({ value, label: value }))}
@@ -243,8 +239,7 @@ function TextSettings(controls: CaptionLookControls) {
         label={edge}
         hint={t('interpretation.settings.edge_hint')}
         onReset={look.edge === usual.edge ? undefined : () => save({ edge: usual.edge })}>
-        <SegmentedControl<CaptionLook['edge']>
-          size="sm"
+        <Segments<CaptionLook['edge']>
           aria-label={edge}
           value={look.edge}
           options={EDGES.map((value) => ({
@@ -284,8 +279,7 @@ function FontSetting({ look, save }: CaptionLookControls) {
   return (
     <>
       <Setting label={label} onReset={look.font === usual ? undefined : () => save({ font: usual })}>
-        <SegmentedControl<CaptionLook['font']>
-          size="sm"
+        <Segments<CaptionLook['font']>
           aria-label={label}
           value={look.font}
           options={FONTS.map((value) => ({

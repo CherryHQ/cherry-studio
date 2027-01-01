@@ -64,7 +64,7 @@ function Transcript({ session, live }: { readonly session: CaptionSession; reado
           )}
         </div>
         {entries.length > 0 && (
-          <div className="ml-auto flex shrink-0 gap-2">
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
             <CopyTranscript entries={entries} speakers={speakers} />
             {!live &&
               state.phase !== 'idle' && (

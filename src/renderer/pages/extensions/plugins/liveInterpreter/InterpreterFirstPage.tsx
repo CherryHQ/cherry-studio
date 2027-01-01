@@ -3,7 +3,7 @@ import { ChevronRight, Cloud, Laptop, Play, Square } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, SegmentedControl } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
@@ -19,6 +19,7 @@ import { CaptionPreview } from './CaptionPreview'
 import { canInterpret } from './interpreterSetup'
 import { LanguagePairPicker } from './LanguagePairPicker'
 import { hasProblem, ProblemNotice } from './ProblemNotice'
+import { Segments } from './Setting'
 import {
   type InterpreterSession,
   type InterpreterSetup,
@@ -64,8 +65,7 @@ export function LanguagesPanel({ setup: { engine }, session: { pair, active, cha
         <h2 id={titleId} className="text-sm font-medium">
           {t('interpretation.settings.languages')}
         </h2>
-        <SegmentedControl
-          size="sm"
+        <Segments
           aria-label={t('interpretation.settings.direction')}
           disabled={disabled}
           value={pair.twoWay ? 'both' : 'one'}
@@ -152,7 +152,7 @@ function StartBar({ setup, session }: PanelProps) {
           </p>
         )
       )}
-      <div className="ml-auto flex items-center gap-3">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         <ToggleShortcut />
         {active ? (
           <Button
