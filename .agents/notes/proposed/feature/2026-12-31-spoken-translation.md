@@ -1,0 +1,164 @@
+# Agent Note: Spoken translation for live interpretation
+
+Status: proposed
+
+English | [中文](2026-12-31-spoken-translation.zh.md)
+
+## Problem
+
+Live interpretation shows its translations only as captions. Someone who looks at a speaker, a slide or the person across the table cannot read at the same time, and two people who share one computer both have to look at the screen.
+
+Reading the translations aloud solves that and brings two dangers. The voice can fall behind people who keep talking. And it can hear itself: what it says comes back through the microphone, or through the sound of the computer, and is interpreted again.
+
+## Current behavior and evidence
+
+- The [session decision](2026-12-30-live-interpretation-session.md) gives every sentence one segment with an ID, its session time and the mark `final`. A later final revision may still correct it.
+- It also makes read-aloud, dictation and interpretation exclude each other. `VoiceSessionService` therefore refuses `ai.speech.generate` during a session.
+- The layer below that service, `startSpeech` in `src/main/ai/voice/execution.ts`, turns text into sound with the voices of macOS and Windows, Kokoro and Qwen3-TTS. All four run on this computer. There is no cloud voice yet.
+- The local engine shows speech that is already in the wanted language as its own translation. Read aloud, it would repeat the speaker.
+- The [microphone decision](2026-12-30-interpretation-microphone.md) keeps the browser's echo cancellation off, because recognition was measured without it. The caption window captures the microphone, and the main process places each chunk in session time.
+- Capturing the sound of the computer as a second source is being built separately. Chromium can leave an application's own sound out of it (`restrictOwnAudio`). That is known only from its source and has not been tried in Cherry Studio.
+
+## Bounded context and domain model
+
+- **Reading** — one finished translation that is spoken once. It belongs to one segment.
+- **Waiting sentence** — a finished translation that has not been read yet. Its age counts from the moment it was finished.
+- **Span of a reading** — the session time in which it may be heard. It begins just before the sound and ends half a second after it.
+- **Source** — where the session's sound comes from: the microphone or the computer.
+- **Own voice** — a reading that a source hears.
+- **Headphones** — an output device that a person has marked as such.
+
+For example, someone finishes a sentence at 10:00 of session time. Its translation is final at 10:02. Through loudspeakers, the voice waits until nobody has spoken for a second, and begins at 10:04. The reading lasts three seconds, so its span is 10:04 to 10:07.5. The engine gets silence for that time. The next sentence finished at 10:03 and is four seconds old at 10:07, so it is read a quarter faster.
+
+## Ownership and boundaries
+
+| Concern | Owner | Boundary |
+| --- | --- | --- |
+| What is read, when, how fast, in which voice, and the span of each reading | `SpokenTranslationService` in the main process | Follows the session; never changes its engine, directions or captions |
+| Turning text into sound | The existing voice adapters, through `startSpeech` | The same adapters that read messages aloud; no second system |
+| Playing the sound, its volume and its output device | The caption window, which is open during every session | Plays what it is given and reports the end; decides nothing |
+| Whether a source can hear the voice | One rule in the main process | Each source says what it is; none decides for itself |
+| Replacing sound with silence | Whoever captures the source, before the sound reaches the engine | Engines need no rule of their own |
+| Voices, speed, volume, device, headphones | Preference | The plugin's Sound page edits them; a running session follows |
+
+## Invariants
+
+- Nothing is read until someone turns reading on.
+- Only finished translations are read, and each segment at most once. A later correction changes the caption and is not read.
+- Speech that was not translated is not read.
+- Two readings never overlap, and a reading is not cut short to catch up.
+- Pausing, stopping, a failure, a change of language, turning off reading or the plugin, and closing the window end the reading at once and empty the queue. Nothing of it is read later.
+- No source that can hear a reading passes it on. Where that is not known, the source counts as one that can.
+- The engine gets continuous sound in the meantime, as silence.
+- Silence never outlasts its reading, also when the window does not answer.
+- The sound is played inside Cherry Studio, never by another program.
+- A missing voice or output device is an error. No other one takes its place, and Cherry Studio never changes between a local and a cloud voice by itself.
+- Translations are not written to logs, and their sound is not kept.
+
+## The rule for the own voice
+
+| Source | Can hear a reading | While it is read |
+| --- | --- | --- |
+| Microphone, output not marked as headphones, or unknown | Yes | Silence |
+| Microphone, output marked as headphones | No | It keeps listening |
+| Computer, its capture is proven to leave out Cherry Studio | No | It keeps listening |
+| Computer, otherwise | Yes, also with headphones | Silence |
+
+A source that is silent loses what people say in that time. So if any source in use can hear a reading, the voice also waits until nobody has spoken for a second. It then behaves like an interpreter who speaks in the pauses. Someone who begins to speak during a reading is not heard until it ends, and the Sound page says so while loudspeakers are used.
+
+That silence is not reported as a gap. A gap says that something went wrong, and one for every sentence would bury the real ones.
+
+The mark belongs to the device, not to the session. When headphones are unplugged, the system moves to its loudspeakers, which are not marked. The reading that was going on stops, and the rule applies to the new device.
+
+## Falling behind
+
+| Age of the oldest waiting sentence | What happens |
+| --- | --- |
+| 0 to 4 seconds | The voice speeds up evenly from the chosen speed to 1.25 times that speed |
+| 4 to 8 seconds | 1.25 times the chosen speed, and at most twice the normal speed |
+| More than 8 seconds | Only the newest sentence is read; the older ones stay in the captions |
+
+Waiting sentences are ordered by when they began. When two people overlap, the first sentence can be finished last. It is still read, after the one that is being read.
+
+The same rule holds while the voice waits for a pause. During a long speech without pauses, nothing is read through loudspeakers until the pause comes, and then the newest sentence.
+
+## Lifecycle, failure, and recovery
+
+| Event | Result | Recovery |
+| --- | --- | --- |
+| A translation is finished | It waits, is turned into sound, and is read when the one before it has ended | None needed |
+| The voice for a language is missing, or fails | That sentence is left out and the Sound page names the problem; captions go on | Choose another voice; the next sentence tries again |
+| The chosen output device is missing | Nothing is read, and the Sound page says so | Connect it or choose another |
+| The output changes during a reading | The reading stops; the next sentence uses the new device and its mark | None needed |
+| The window does not report the end | Three seconds after the sound should have ended, the reading counts as failed and its silence ends. Nothing more is read until the window connects again or a setting of the output changes | Start again, or change the output |
+| The window closes or its page reloads | The reading ends | The page connects again after a reload |
+| The connection of the engine is lost | What was already translated is still read | None needed |
+| A sample is asked for while a source listens | Refused, because the sample would be interpreted | Pause or stop first |
+| A sample is asked for during dictation | Refused as busy | Finish the dictation |
+
+## Falsifiable assumptions and revisit conditions
+
+- **Half a second covers the echo of a room and the delay of an output.** Revisit if a trial with wireless loudspeakers still recognises the end of a reading.
+- **A second without speech is a pause.** Revisit if the voice often begins while someone only takes a breath, or often waits too long.
+- **1.25 times and 8 seconds suit a conversation.** They come from the product design and have not been measured.
+- **A sentence can be turned into sound quickly enough as a whole.** Revisit if a local model often needs more than a second before it speaks. Its sound could then be played while it is made.
+- **A change of the output device is announced.** Some computers use one device for a built-in loudspeaker and its headphone socket and announce nothing. Revisit if people mark such a device as headphones and then unplug them.
+- **The sound of the computer can leave out Cherry Studio.** Until that has been tried on a system, its source counts as one that can hear.
+
+## Alternatives considered
+
+- **Only warn about loudspeakers.** One person without headphones would start a loop that fills the transcript.
+- **Refuse loudspeakers.** Safe, but two people at one computer could not use it, and they need it most.
+- **Remove the echo with the browser's echo cancellation.** Listening could go on while the voice speaks. It changes the sound that recognition gets, and has to be measured with a real microphone first. It is the next step for loudspeakers.
+- **Recognise the own voice by its text.** A recogniser rarely writes back exactly what was read, and a person who repeats the sentence would be dropped.
+- **Guess headphones from the name of a device.** Names are free text in many languages. A wrong guess starts a loop.
+- **Use `ai.speech.generate`, which reads messages aloud.** It is refused while a session holds the audio, and its own session ends with one result and belongs to one window.
+- **Play in the main window or in a hidden one.** The main window can be closed during a session, and a hidden one costs another process. The caption window is always there.
+- **Play through the system's own speech command.** Chromium could not leave another program's sound out of the capture, and volume, device and stopping would differ on each system.
+- **Read while the translation is still changing.** The voice would start about a second earlier, but it cannot take back a word.
+- **Skip single old sentences instead of jumping to the newest.** It loses less at first, but the voice stays eight seconds behind for as long as people talk.
+
+## Proposal
+
+1. Add `SpokenTranslationService`. It follows the state and the finished segments of `InterpretationSessionService`, keeps the queue, and asks the voice adapters for the sound of one sentence at a time.
+2. Publish one state for the main process and every window: the latest reading with its session, segment, start and, once it has ended, its end, all in session time, and the current problem. A capture or an engine can use it to ignore that time.
+3. Apply the rule for the own voice where the microphone's chunks are placed in session time, before gain and speech detection. Let a second source join by naming itself and saying whether its capture leaves out Cherry Studio.
+4. Play in the caption window with Web Audio, which sets the volume during a sentence and accepts an output device. The page reports the device that is really in use, also when it follows the system.
+5. Add a panel to the plugin's Sound page: on or off, a voice for each language of the session, a sample of it, speed, volume, output device, and whether that device is a pair of headphones. A language can also be left unread, for example the one that the person wearing the headphones speaks.
+
+| Preference | Default | Meaning |
+| --- | --- | --- |
+| `feature.interpretation.spoken.enabled` | `false` | Whether translations are read aloud |
+| `feature.interpretation.spoken.voices` | `{}` | For each language a model and its voice, or `null` to leave it unread. Without an entry it is the system's voice for that language |
+| `feature.interpretation.spoken.speed` | `1` | Speed before catching up, from 0.5 to 2 |
+| `feature.interpretation.spoken.volume` | `80` | Volume in percent |
+| `feature.interpretation.spoken.device_id` | `null` | Output device; `null` follows the system |
+| `feature.interpretation.spoken.headphones` | `[]` | Output devices that are headphones |
+
+**Voices in the cloud.** Every voice that is offered today runs on this computer. When Cherry Studio gets cloud voices, the list of voices has to name the service that receives the text next to each of them, before anyone chooses it. The default stays local.
+
+**Engines that return speech.** A cloud engine may deliver the spoken translation itself. Its sound takes the place of step 1's sound for the same segment and then goes the same way: the same queue, player, span, rule and stop. Such an engine must say so in `speech` of its information, and its voice would be offered as a cloud voice of its service. None of this is built here.
+
+The button in the caption toolbar, a mark on the caption that is being read, and lowering the sound of other applications stay out of this change.
+
+## Compatibility and migration
+
+Six preferences are added with defaults. No stored data changes. Sessions without reading behave as before, and so do dictation and reading messages aloud.
+
+## Acceptance criteria
+
+- AC1 — Finished translations are read one after another in the order in which they began, each segment once. Corrections, empty translations, untranslated speech and languages that are left unread are not read. (verification: unit)
+- AC2 — The voice speeds up with the age of the oldest waiting sentence to at most 1.25 times the chosen speed, goes on with the newest sentence after 8 seconds, and never cuts a sentence short to catch up. (verification: unit)
+- AC3 — Pausing, stopping, a failure, a change of language, turning off reading or the plugin, and closing the window silence the voice at once, and nothing that waited is read later. (verification: unit, renderer)
+- AC4 — With loudspeakers or an unknown output, nothing that the microphone hears during a span reaches the engine, and what it heard before or after does. With marked headphones the microphone keeps listening. (verification: unit)
+- AC5 — The sound of the computer is silenced during a span, also with headphones, unless its capture leaves out Cherry Studio. (verification: unit)
+- AC6 — While a source can hear the voice, a reading begins only in a pause, and silence ends even if the window never answers. (verification: unit)
+- AC7 — The main process and every window can see which segment is being read, and its start and end in session time. (verification: unit)
+- AC8 — A change of the output during a reading stops it and applies the mark of the new device. A missing voice or device is shown and never replaced. (verification: unit, renderer)
+- AC9 — The Sound page changes the switch, the voice of each language, speed, volume, output device and the headphones mark, and a running session follows. Explanations sit behind info icons; states and errors are visible. (verification: renderer)
+- AC10 — A sample plays with the chosen voice, speed, volume and device, and is refused while a source listens or a dictation runs. (verification: unit, renderer)
+- AC11 — In the running application, a session with recorded speech reads its translations in order, does not interpret itself, and follows every setting. (verification: Electron)
+
+## Risks
+
+Through loudspeakers, people who talk over the voice are not heard, and the page can only say so. A device that is wrongly marked as headphones can start a loop, which the order of readings cannot stop. The voice, recognition and translation share one processor, so a slow computer reads later or skips more. A capture of the computer's sound that wrongly claims to leave out Cherry Studio would be interpreted again.

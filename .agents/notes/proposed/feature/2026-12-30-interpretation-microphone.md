@@ -47,6 +47,7 @@ For example, a session runs on the system default. At 10:00 of session time some
 - A session uses the microphone that was selected. When it is unavailable the session pauses; it never moves to another one by itself. A session that follows the system default moves with it.
 - Lost audio is always reported as a gap, and session frames never go backwards.
 - The engine receives continuous audio, silence included.
+- One kind of sound is replaced by silence and is not a gap: a [translation that is read aloud](2026-12-31-spoken-translation.md), while the microphone can hear it.
 - Every engine gets the microphone unless it declares that it does not use one, so a real engine cannot lose its sound by an omission.
 - Audio that waits is limited. Beyond the limit audio is dropped and reported, and the session goes on.
 - Capture sets no limit on session length.
