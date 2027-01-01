@@ -157,6 +157,7 @@ import { useSessionExpansion } from './useSessionExpansion'
 import { useSessionGroupStructure } from './useSessionGroupStructure'
 import { useSessionItemMenuActions } from './useSessionItemMenuActions'
 import { useSessionRename } from './useSessionRename'
+import { useSessionSelection } from './useSessionSelection'
 import { useWorkdirGroupHandlers } from './useWorkdirGroupHandlers'
 import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroupActions'
 
@@ -297,10 +298,6 @@ const Sessions = ({
   const [optimisticMove, setOptimisticMove] = useState<SessionOptimisticMove | null>(null)
   const [optimisticAgentOrderIds, setOptimisticAgentOrderIds] = useState<string[] | null>(null)
   const [optimisticWorkspaceOrderIds, setOptimisticWorkspaceOrderIds] = useState<string[] | null>(null)
-  const [isSessionSelectionMode, setIsSessionSelectionMode] = useState(false)
-  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set())
-  const [isBulkArchivingSessions, setIsBulkArchivingSessions] = useState(false)
-  const bulkArchivingSessionsRef = useRef(false)
   const [optimisticSessionGroupOrderIds, setOptimisticSessionGroupOrderIds] = useState<string[] | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
@@ -815,129 +812,27 @@ const Sessions = ({
     ]
   )
 
-  const handleToggleSessionSelection = useCallback((sessionId: string, selected: boolean) => {
-    setSelectedSessionIds((current) => {
-      const next = new Set(current)
-      if (selected) next.add(sessionId)
-      else next.delete(sessionId)
-      return next
-    })
-  }, [])
-
-  const handleSelectAllFilteredSessions = useCallback((filteredItems: readonly SessionListItem[]) => {
-    setSelectedSessionIds((current) => {
-      const next = new Set(current)
-      for (const session of filteredItems) {
-        if (!session.pinned) next.add(session.id)
-      }
-      return next
-    })
-  }, [])
-
-  const handleCancelSessionSelection = useCallback(() => {
-    setSelectedSessionIds(new Set())
-    setIsSessionSelectionMode(false)
-  }, [])
-
-  const handleArchiveSelectedSessions = useCallback(async () => {
-    if (bulkArchivingSessionsRef.current) return
-
-    const allSessions = withOptimisticNames(readSessionListItems())
-    const sessionsToArchive = allSessions.filter((session) => selectedSessionIds.has(session.id) && !session.pinned)
-    if (sessionsToArchive.length === 0) return
-
-    const sessionIds = sessionsToArchive.map((session) => session.id)
-    const sessionIdSet = new Set(sessionIds)
-    const activeSessionIdAtStart = activeSessionIdRef.current
-    const wasActive = sessionIdSet.has(activeSessionIdAtStart ?? '')
-    const replacement = wasActive
-      ? findLatestActive(allSessions.filter((session) => !sessionIdSet.has(session.id)))
-      : null
-
-    const performArchive = async () => {
-      if (bulkArchivingSessionsRef.current) return
-      bulkArchivingSessionsRef.current = true
-      setIsBulkArchivingSessions(true)
-      try {
-        const result = await deleteSessions(sessionIds)
-        if (!result) {
-          if (replacement && wasActive && activeSessionIdRef.current === replacement.id) {
-            setActiveSessionId(activeSessionIdAtStart)
-          }
-          return
-        }
-
-        const deletedIds = [...result.deletedIds]
-        if (deletedIds.length === 0) {
-          toast.info(t('recycle_bin.already_moved'))
-          return
-        }
-
-        showRecycleBinBatchUndo({
-          itemCount: deletedIds.length,
-          onUndo: () =>
-            restoreRecycleBinItems({
-              ids: deletedIds,
-              restore: restoreSession,
-              getActive: (id) => dataApiService.get(`/agent-sessions/${id}`),
-              isNotFound: isAgentSessionNotFoundError,
-              refresh: reload
-            })
-        })
-
-        const deletedIdSet = new Set(deletedIds)
-        const currentActiveSessionId = activeSessionIdRef.current
-        if (wasActive && deletedIdSet.has(activeSessionIdAtStart ?? '') && !replacement) {
-          setTrackedActiveSessionId(null, null)
-        } else if (
-          deletedIdSet.has(activeSessionIdAtStart ?? '') &&
-          (!currentActiveSessionId || deletedIdSet.has(currentActiveSessionId))
-        ) {
-          setActiveSessionId(replacement?.id ?? null)
-        }
-
-        handleCancelSessionSelection()
-      } catch (err) {
-        logger.error('Failed to batch archive sessions', { sessionIds, err })
-        if (replacement && wasActive && activeSessionIdRef.current === replacement.id) {
-          setActiveSessionId(activeSessionIdAtStart)
-        }
-        toast.error(t('recycle_bin.move_failed'))
-      } finally {
-        bulkArchivingSessionsRef.current = false
-        setIsBulkArchivingSessions(false)
-      }
-    }
-
-    if (replacement && wasActive) {
-      const transition = () => {
-        if (bulkArchivingSessionsRef.current) return
-        setTrackedActiveSessionId(replacement.id, replacement)
-        void performArchive()
-      }
-      const activeSession = allSessions.find((session) => session.id === activeSessionIdAtStart)
-      const preservesFileWorkspace =
-        activeSession &&
-        buildAgentFileWorkspaceKey(activeSession.workspaceId, activeSession.workspace?.path) ===
-          buildAgentFileWorkspaceKey(replacement.workspaceId, replacement.workspace?.path)
-      if (!preservesFileWorkspace && requestFileNavigation) requestFileNavigation(transition)
-      else transition()
-    } else {
-      await performArchive()
-    }
-  }, [
-    deleteSessions,
+  const {
+    isSessionSelectionMode,
+    setIsSessionSelectionMode,
+    selectedSessionIds,
+    isBulkArchivingSessions,
+    handleToggleSessionSelection,
+    handleSelectAllFilteredSessions,
     handleCancelSessionSelection,
+    handleArchiveSelectedSessions
+  } = useSessionSelection({
+    activeSessionIdRef,
+    deleteSessions,
     readSessionListItems,
     reload,
     requestFileNavigation,
     restoreSession,
-    selectedSessionIds,
     setActiveSessionId,
     setTrackedActiveSessionId,
     t,
     withOptimisticNames
-  ])
+  })
   const runPermanentDelete = useCallback(
     async (id: string, tasksToDelete: readonly ScheduledTaskEntity[] = []) => {
       const latest = sessionItemsRef.current.find((session) => session.id === id)
