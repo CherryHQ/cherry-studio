@@ -136,6 +136,7 @@ windows receive, captions included.
 | --- | --- |
 | `ReadingQueue.ts` | Orders the sentences that wait, speeds up, and skips to the newest |
 | `spokenVoices.ts` | Finds the chosen voice or that of the system, and never replaces a missing one |
+| `ownVoiceRule.ts` | Decides what keeps a session from interpreting its own voice, and remembers when the microphone has to be silent |
 | `SpokenTranslationService.ts` | Follows the session, makes the sound of one sentence at a time, and gives it to the window |
 
 - It follows the session through `onSessionEvent` and never changes it. An engine needs to do nothing for it, except
@@ -144,6 +145,11 @@ windows receive, captions included.
   and with `ended` or `failed` after each reading. `spoken.requested` carries a WAV file, or null for silence at once.
 - `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
   the captions, and `toMs` is absent while it may still be heard.
+- The microphone is silent while it can hear a reading. `connectOwnVoice` of `InterpretationMicrophoneService` puts
+  silence into the chunks by their session time, before gain and speech detection, so a chunk that comes late is
+  treated correctly. Nothing else may decide whether a source can hear the voice.
+- A second source joins through `getSources`. Say `ownSoundLeftOut: true` only if its capture is known to leave out
+  Cherry Studio. Otherwise nothing is read in that session.
 - An engine that returns speech itself would supply its sound where `synthesize` does now. Everything after that stays.
 
 ## Add an engine

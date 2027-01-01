@@ -30,6 +30,7 @@ import type { InputFor } from '@shared/ipc/types'
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
 import { AutomaticGain } from './AutomaticGain'
 import { CaptureTimeline } from './CaptureTimeline'
+import type { ListeningSource, OwnVoice } from './ownVoice'
 import { computeRms, listeningState, type SpeechDetector } from './speechDetector'
 
 const logger = loggerService.withContext('InterpretationMicrophoneService')
@@ -39,6 +40,7 @@ const STALL_TIMEOUT_MS = 3_000
 const LATE_TIMER_MS = 500
 const RETRY_WINDOW_MS = 3_000
 const RETRY_INTERVAL_MS = 500
+const FRAMES_PER_MS = 16
 const UNRESPONSIVE_TIMEOUT_MS = 15_000
 const LISTENING_PHASES: readonly InterpretationPhase[] = ['running', 'reconnecting', 'switching']
 const DEVICE_PREFERENCE_KEY = 'feature.interpretation.microphone.device_id'
@@ -71,6 +73,7 @@ export class InterpretationMicrophoneService extends BaseService {
   private readonly timeline = new CaptureTimeline()
   private readonly gain = new AutomaticGain()
   private detector?: SpeechDetector
+  private ownVoice?: OwnVoice
   private sessionState: InterpretationSessionState = { phase: 'idle' }
   private permission: MicrophonePermission = 'unknown'
   private captureStatus: InterpretationMicrophoneState['capture'] = 'off'
@@ -147,6 +150,19 @@ export class InterpretationMicrophoneService extends BaseService {
     })
   }
 
+  /** What the session hears, as long as its engine uses any of it. */
+  getSources(sessionId: string): ListeningSource[] {
+    return sessionId === this.microphoneSessionId ? [{ kind: 'microphone' }] : []
+  }
+
+  /** Lets whoever reads translations aloud keep them out of the microphone. */
+  connectOwnVoice(ownVoice: OwnVoice): Disposable {
+    this.ownVoice = ownVoice
+    return toDisposable(() => {
+      if (this.ownVoice === ownVoice) this.ownVoice = undefined
+    })
+  }
+
   attach(senderId: string | null): InterpretationCaptureRequest | null {
     const window = this.captionWindow(senderId)
     if (!senderId || !window) return null
@@ -207,26 +223,35 @@ export class InterpretationMicrophoneService extends BaseService {
     this.retryDeadline = undefined
     this.armStallTimer(capture.sessionId)
 
-    const level = computeRms(input.samples)
-    application.get('IpcApiService').broadcast('ai.interpretation.microphone.level', Math.min(1, level * 4))
-
     const sessions = application.get('InterpretationSessionService')
     const elapsed = this.elapsedOf(capture.sessionId)
     const placed = this.timeline.placeChunk(input.startFrame, input.samples.length, elapsed)
     if (placed.gap) sessions.reportGap(capture.sessionId, placed.gap)
 
-    const samples = this.autoGainEnabled ? this.gain.process(input.samples) : input.samples
+    const captured = { startFrame: placed.startFrame, samples: input.samples }
+    const heard = this.ownVoice?.silence(captured) ?? captured
+    const level = computeRms(heard.samples)
+    application.get('IpcApiService').broadcast('ai.interpretation.microphone.level', Math.min(1, level * 4))
+
+    // Gain would learn from a silence that is not in the room.
+    const samples = this.autoGainEnabled && level > 0 ? this.gain.process(heard.samples) : heard.samples
     const chunk = { startFrame: placed.startFrame, samples }
     sessions.writeAudio(capture.sessionId, chunk)
-    this.detectSpeech(capture.sessionId, chunk, level)
+    this.detectSpeech(capture.sessionId, chunk, level, heard !== captured)
+    if (heard === captured) {
+      const untilMs = (placed.startFrame + samples.length) / FRAMES_PER_MS
+      this.ownVoice?.heard(untilMs, this.detector?.reading.speaking ?? false)
+    }
     return this.activeCapture?.captureId === input.captureId
   }
 
-  private detectSpeech(sessionId: string, chunk: SpeechPcmChunk, level: number): void {
+  private detectSpeech(sessionId: string, chunk: SpeechPcmChunk, level: number, silenced: boolean): void {
     if (!this.detector) return
     const sessions = application.get('InterpretationSessionService')
     try {
       this.detector.push(chunk)
+      // Otherwise the window would say that the microphone gives no signal.
+      if (silenced) return
       sessions.reportListening(sessionId, listeningState(this.detector.reading.speaking, level))
     } catch (error) {
       // Captions do not need it, and an error here would end the capture again and again.

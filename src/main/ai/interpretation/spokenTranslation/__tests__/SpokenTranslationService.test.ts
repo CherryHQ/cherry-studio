@@ -10,6 +10,7 @@ import { APPLE_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID } from '@shared/ai/localVoice'
 
 import { EN_ZH, installRuntime, ManualEngine, switchPlugin, ZH_EN } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
+import { InterpretationMicrophoneService } from '../../microphone/InterpretationMicrophoneService'
 import { SpokenTranslationService } from '../SpokenTranslationService'
 import { CAPTION_WINDOW, FakeVoices, installWindows } from './spokenHarness'
 
@@ -20,6 +21,7 @@ const setPreference = MockMainPreferenceServiceUtils.simulateExternalPreferenceC
 
 describe('SpokenTranslationService', () => {
   let sessions: InterpretationSessionService
+  let microphone: InterpretationMicrophoneService
   let spoken: SpokenTranslationService
   let engine: ManualEngine
   let voices: FakeVoices
@@ -37,22 +39,31 @@ describe('SpokenTranslationService', () => {
     windows = installWindows()
     installRuntime({
       InterpretationSessionService: () => sessions,
-      VoiceSessionService: () => ({ reserveAudio: async () => ({ dispose: () => {} }) }),
+      InterpretationMicrophoneService: () => microphone,
+      VoiceSessionService: () => ({
+        reserveAudio: async () => ({ dispose: () => {} }),
+        grantReservedMicrophone: () => ({ dispose: () => {} })
+      }),
       ...windows.services
     })
     sessions = new InterpretationSessionService()
     await sessions._doInit()
+    microphone = new InterpretationMicrophoneService()
+    await microphone._doInit()
     spoken = new SpokenTranslationService()
     await spoken._doInit()
     engine = new ManualEngine('engine')
     sessions.registerEngine(engine)
     setPreference('feature.interpretation.spoken.enabled', true)
-    spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'speakers' })
+    // Nothing has to wait for a pause then. The microphone has tests of its own.
+    setPreference('feature.interpretation.spoken.headphones', ['headset', 'earbuds'])
+    spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'headset' })
     sessionId = await start()
   })
 
   afterEach(async () => {
     await spoken._doStop()
+    await microphone._doStop()
     await sessions._doStop()
     vi.useRealTimers()
     vi.restoreAllMocks()
@@ -176,7 +187,7 @@ describe('SpokenTranslationService', () => {
       await say('one')
       await say('two', { startMs: 1_000 })
       await say('three', { startMs: 2_000 })
-      await pass(15_000)
+      await pass(12_000)
       await finishReading()
       await finishReading()
       expect(made()).toEqual(['one', 'two', 'three'])
@@ -259,7 +270,7 @@ describe('SpokenTranslationService', () => {
     it('stops the sentence that is being read when the device changes, and reads the next one there', async () => {
       await say('one')
       await say('two', { startMs: 1_000 })
-      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'headset' })
+      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'earbuds' })
       await pass(0)
       expect(windows.sent.map((request) => request !== null)).toEqual([true, false, true])
       expect(made()).toEqual(['one', 'two'])
@@ -269,7 +280,7 @@ describe('SpokenTranslationService', () => {
       spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: null })
       expect(spoken.getState().problem).toEqual({ reason: 'output-unavailable' })
       await say('missed')
-      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'speakers' })
+      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'headset' })
       expect(spoken.getState().problem).toBeUndefined()
       await say('heard')
       expect(made()).toEqual(['heard'])
@@ -285,7 +296,7 @@ describe('SpokenTranslationService', () => {
       await say('two', { startMs: 1_000 })
       expect(made()).toEqual(['one'])
 
-      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'speakers' })
+      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'headset' })
       await say('three', { startMs: 2_000 })
       expect(made()).toEqual(['one', 'three'])
     })
@@ -331,6 +342,17 @@ describe('SpokenTranslationService', () => {
         [APPLE_TTS_MODEL_ID, 'system-en', 'en-US'],
         [KOKORO_TTS_MODEL_ID, 'kokoro-zh', 'en-US']
       ])
+    })
+
+    it('takes a voice that is chosen while the sentence is being prepared', async () => {
+      voices.preparationMs = 1_000
+      await say('one', { to: 'zh' })
+      setPreference('feature.interpretation.spoken.voices', {
+        zh: { modelId: KOKORO_TTS_MODEL_ID, voice: 'kokoro-zh' }
+      })
+      await pass(1_000)
+      expect(used().at(-1)).toEqual([KOKORO_TTS_MODEL_ID, 'kokoro-zh', 'zh-CN'])
+      expect(windows.sent.filter(Boolean)).toHaveLength(1)
     })
 
     it('names the language of a missing voice and takes no other one', async () => {
