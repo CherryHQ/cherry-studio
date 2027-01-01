@@ -1,3 +1,4 @@
+import { IMAGE_PARAM_CATALOG_KEYS } from '@cherrystudio/provider-registry'
 import { prefetch } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
@@ -96,6 +97,15 @@ export async function computeModelFieldReset(input: {
   const patch: Record<string, unknown> = {}
   for (const key of oldKeys) {
     if (!newKeys.has(key)) patch[key] = undefined
+  }
+  // A model with no registry block cannot say which fields it owned, so its values would otherwise
+  // survive into a destination that never accepted them: GPT Image's background and outputFormat
+  // reaching DALL-E after a switch through a user-added model. Clear the draft's image params that the
+  // destination does not declare, and leave the ones it does (DALL-E's quality and style).
+  if (oldModelId && !oldSupport) {
+    for (const key of IMAGE_PARAM_CATALOG_KEYS) {
+      if (!newKeys.has(key) && currentValues[key] !== undefined) patch[key] = undefined
+    }
   }
 
   return reconcileFieldValues(newItems, currentValues, patch)
