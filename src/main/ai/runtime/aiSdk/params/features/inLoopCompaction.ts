@@ -279,7 +279,8 @@ export const inLoopCompactionFeature: RequestFeature = {
             undefined,
             scope.assistant,
             scope.model,
-            scope.endpointType
+            scope.endpointType,
+            { provider: scope.provider, contextOwner: scope.request.contextOwner }
           )
     )
     const trigger = Math.floor((inputRoom * scope.contextSettings.compress.thresholdPercent) / 100)

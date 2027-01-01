@@ -46,19 +46,23 @@ export async function getTopicMessages(
   id: string,
   options: { maxMessages?: number; includeSiblings?: boolean } = {}
 ): Promise<MessageExportView[]> {
+  let cursor: string | undefined
   try {
     const pages: MessageExportView[][] = []
     let assistantId = ''
-    let cursor: string | undefined
+    let nodeId: string | undefined
     let collected = 0
 
     do {
       const response = (await dataApiService.get(`/topics/${id}/messages`, {
-        query: { limit: MESSAGES_PAGE_SIZE, includeSiblings: options.includeSiblings ?? true, cursor }
+        query: { limit: MESSAGES_PAGE_SIZE, includeSiblings: options.includeSiblings ?? true, cursor, nodeId }
       })) as BranchMessagesResponse
 
-      // Topic-level fields are stable across pages; first response wins.
-      if (!cursor) assistantId = response.assistantId ?? ''
+      // Keep later cursors on the branch selected when this read began.
+      if (!cursor) {
+        assistantId = response.assistantId ?? ''
+        nodeId = response.activeNodeId ?? undefined
+      }
 
       const pageMessages: MessageExportView[] = []
       for (const item of response.items) {
@@ -81,7 +85,7 @@ export async function getTopicMessages(
 
     return withPriorCitationParts(pages.reverse().flat())
   } catch (error: unknown) {
-    if (error instanceof Object && 'code' in error && error.code === ErrorCode.NOT_FOUND) {
+    if (!cursor && error instanceof Object && 'code' in error && error.code === ErrorCode.NOT_FOUND) {
       logger.debug(`Topic ${id} not found in Data API, returning empty`)
       return []
     }

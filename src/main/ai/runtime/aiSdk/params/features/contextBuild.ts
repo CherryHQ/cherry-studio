@@ -112,7 +112,8 @@ export function buildContextOptions(scope: RequestScope): ContextMiddlewareOptio
           undefined,
           scope.assistant,
           scope.model,
-          scope.endpointType
+          scope.endpointType,
+          { provider: scope.provider, contextOwner: scope.request.contextOwner }
         )
       ),
       headChars: HEAD_CHARS,

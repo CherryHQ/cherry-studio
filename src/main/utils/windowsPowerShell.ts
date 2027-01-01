@@ -231,3 +231,27 @@ export function getManagedPowerShellDirs(): string[] {
   const dir = getManagedPowerShellDir()
   return dir ? [dir] : []
 }
+
+const WINDOWS_POWERSHELL_EXECUTABLE_PATTERN = /^powershell(?:\.exe)?$/i
+
+/** Return true when `command` targets Windows PowerShell 5.1 (`powershell` / `powershell.exe`), excluding `pwsh`. */
+export function isWindowsPowerShellExecutable(command: string): boolean {
+  return WINDOWS_POWERSHELL_EXECUTABLE_PATTERN.test(path.win32.basename(command.trim()))
+}
+
+/**
+ * Strip inherited `PSModulePath` variants before launching Windows PowerShell 5.1 so an
+ * inherited PowerShell 7 module path cannot shadow `Microsoft.PowerShell.Utility` / `Get-FileHash`.
+ */
+export function sanitizeWindowsPowerShellEnv<T extends NodeJS.ProcessEnv>(command: string, env: T): T {
+  if (!isWindowsPowerShellExecutable(command)) return env
+
+  const psModulePathKeys = Object.keys(env).filter((key) => key.toLowerCase() === 'psmodulepath')
+  if (psModulePathKeys.length === 0) return env
+
+  const sanitized: NodeJS.ProcessEnv = { ...env }
+  for (const key of psModulePathKeys) {
+    delete sanitized[key]
+  }
+  return sanitized as T
+}

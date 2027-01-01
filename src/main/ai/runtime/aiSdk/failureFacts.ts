@@ -12,6 +12,7 @@ import {
 import { providerFailureFacts } from '@main/ai/errorReporting'
 import { ProviderTransportError } from '@main/ai/utils/customFetch'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { extractHttpStatus } from '@shared/utils/errorCategory'
@@ -94,7 +95,9 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   if (APICallError.isInstance(error)) {
     return { ...facts, source: 'provider', ...providerFailureFacts(error) }
   }
-  if (LoadAPIKeyError.isInstance(error)) return { ...facts, source: 'environment', kind: 'expected', reason: 'auth' }
+  if (LoadAPIKeyError.isInstance(error) || error instanceof OAuthAuthenticationRequiredError) {
+    return { ...facts, source: 'environment', kind: 'expected', reason: 'auth' }
+  }
   if (
     error instanceof ToolLoopTerminalError ||
     InvalidToolInputError.isInstance(error) ||

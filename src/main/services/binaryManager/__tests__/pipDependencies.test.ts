@@ -79,6 +79,45 @@ describe('managed pipx dependencies', () => {
     }
   )
 
+  it('passes --no-build when noBuild is enabled', async () => {
+    await installToolDependencies({
+      installPath: INSTALL_PATH,
+      dependencies: ['bitstring<5'],
+      env: { PIP_INDEX_URL: 'https://pypi.example/simple' },
+      noBuild: true
+    })
+
+    expect(mockExecFileAsync).toHaveBeenCalledWith(
+      UV_BIN,
+      ['pip', 'install', '--no-build', '--python', ENVIRONMENT, 'bitstring<5'],
+      {
+        cwd: '/mock/app.temp',
+        env: {
+          PIP_INDEX_URL: 'https://pypi.example/simple',
+          UV_PYTHON_DOWNLOADS: 'never',
+          UV_HTTP_TIMEOUT: '30',
+          UV_HTTP_RETRIES: '2'
+        },
+        timeout: 120_000
+      }
+    )
+  })
+
+  it('omits --no-build when noBuild is false', async () => {
+    await installToolDependencies({
+      installPath: INSTALL_PATH,
+      dependencies: ['bitstring<5'],
+      env: {},
+      noBuild: false
+    })
+
+    expect(mockExecFileAsync).toHaveBeenCalledWith(
+      UV_BIN,
+      ['pip', 'install', '--python', ENVIRONMENT, 'bitstring<5'],
+      expect.any(Object)
+    )
+  })
+
   it('sanitizes uv stderr while naming the environment that could not be updated', async () => {
     mockExecFileAsync.mockRejectedValue(
       Object.assign(new Error('Command failed'), {

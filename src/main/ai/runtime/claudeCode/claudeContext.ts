@@ -34,7 +34,8 @@ export function prepareClaudeBranch(
   nativeId?: string,
   messageId?: string,
   opening = false,
-  db?: DbOrTx
+  db?: DbOrTx,
+  excludeContextId?: string
 ) {
   agentSessionService.assertIndependentSession(sessionId)
   const reserve = (tx: DbOrTx) => {
@@ -45,7 +46,10 @@ export function prepareClaudeBranch(
       sessionId,
       { kind: 'claude-code', claudeConfigDir: normalizedConfigDir },
       messageId ?? getAgentSessionHead(tx, sessionId) ?? root,
-      { canReuse: (row) => opening || !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
+      {
+        excludeContextId,
+        canReuse: (row) => opening || !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId
+      }
     )
     if (allocation.kind === 'reuse') {
       return allocation.context
