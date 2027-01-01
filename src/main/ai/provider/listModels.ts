@@ -284,7 +284,7 @@ async function fetchOllamaModelDetails(
   provider: Provider,
   model: string,
   signal?: AbortSignal
-): Promise<{ contextWindow?: number; vision?: boolean }> {
+): Promise<{ contextWindow?: number; capabilities?: string[] }> {
   try {
     const { value } = await postJsonToApi({
       url: `${baseUrl}/api/show`,
@@ -300,7 +300,7 @@ async function fetchOllamaModelDetails(
     })
     return {
       contextWindow: readOllamaContextLength(value.model_info),
-      vision: value.capabilities?.includes('vision')
+      capabilities: value.capabilities
     }
   } catch (error) {
     // A model that cannot be inspected still belongs in the list; it falls back to the default window.
@@ -325,12 +325,14 @@ const ollamaFetcher: ModelFetcher = {
     const details = await Promise.all(models.map((m) => fetchOllamaModelDetails(baseUrl, provider, m.name, signal)))
     return listing(
       models.map((m, index) => {
-        const { contextWindow, vision } = details[index]
+        const { contextWindow, capabilities: shown } = details[index]
+        // Custom and aliased models may only report their flags on /api/show, so honour either source.
+        const has = (flag: string) => !!(m.capabilities?.includes(flag) || shown?.includes(flag))
         const capabilities: Model['capabilities'] = []
-        if (m.capabilities?.includes('thinking')) capabilities.push(MODEL_CAPABILITY.REASONING)
-        if (m.capabilities?.includes('tools')) capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
-        if (m.capabilities?.includes('embedding')) capabilities.push(MODEL_CAPABILITY.EMBEDDING)
-        if (vision || m.capabilities?.includes('vision')) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+        if (has('thinking')) capabilities.push(MODEL_CAPABILITY.REASONING)
+        if (has('tools')) capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
+        if (has('embedding')) capabilities.push(MODEL_CAPABILITY.EMBEDDING)
+        if (has('vision')) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
         return toModel(m.name, provider, {
           ownedBy: 'ollama',
           capabilities,
