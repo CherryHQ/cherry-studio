@@ -7771,7 +7771,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Impossibile caricare gli elaboratori disponibili",
   "settings.tool.file_processing.errors.save_failed": "Salvataggio non riuscito",
   "settings.tool.file_processing.features.document_to_markdown.title": "Parsing dei documenti",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Usato per i documenti delle basi di conoscenza e per i PDF in cui una pagina non ha uno strato di testo; gli agenti inviano l'intero file a questo processore. Ogni base di conoscenza può scegliere il proprio processore di documenti, che sostituisce questa impostazione.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Usato per i documenti delle basi di conoscenza e per i PDF in cui una pagina non ha uno strato di testo; gli agenti inviano l'intero file a questo processore. Una base di conoscenza usa solo il processore scelto per lei, quindi non elabora nulla finché non ne viene scelto uno.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Processore e opzioni predefiniti per estrarre testo dalle immagini. Il riconoscimento del testo nella sovrapposizione degli screenshot usa un OCR separato.",
   "settings.tool.file_processing.fields.api_base_url": "URL di base dell'API",

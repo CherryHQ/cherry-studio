@@ -7770,7 +7770,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "載入可用處理器失敗",
   "settings.tool.file_processing.errors.save_failed": "儲存失敗",
   "settings.tool.file_processing.features.document_to_markdown.title": "文件解析",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "用於知識庫文件，以及含有無文字層頁面的 PDF；代理會將整個檔案傳送給此處理器。每個知識庫可以選擇自己的文件處理器，並覆寫此設定。",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "用於知識庫文件，以及含有無文字層頁面的 PDF；代理會將整個檔案傳送給此處理器。知識庫僅使用為該庫選擇的處理器，因此在選擇之前不會處理任何內容。",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "用於影像文字擷取的預設處理器和選項。螢幕擷取浮層的文字辨識使用獨立的 OCR。",
   "settings.tool.file_processing.fields.api_base_url": "API 位址",

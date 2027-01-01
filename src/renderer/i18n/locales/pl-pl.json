@@ -7884,7 +7884,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Nie udało się załadować dostępnych procesorów",
   "settings.tool.file_processing.errors.save_failed": "Zapisywanie nie powiodło się",
   "settings.tool.file_processing.features.document_to_markdown.title": "Parsowanie dokumentów",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Używane dla dokumentów w bazach wiedzy oraz plików PDF, w których któraś strona nie ma warstwy tekstowej; agenci wysyłają cały plik do tego procesora. Każda baza wiedzy może wybrać własny procesor dokumentów, który zastępuje to ustawienie.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Używane dla dokumentów w bazach wiedzy oraz plików PDF, w których któraś strona nie ma warstwy tekstowej; agenci wysyłają cały plik do tego procesora. Baza wiedzy używa tylko procesora wybranego dla niej, więc nie przetwarza nic, dopóki taki nie zostanie wybrany.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Domyślny procesor i opcje wyodrębniania tekstu z obrazów. Nakładka zrzutu ekranu używa własnego OCR do rozpoznawania tekstu.",
   "settings.tool.file_processing.fields.api_base_url": "Podstawowy adres URL API",

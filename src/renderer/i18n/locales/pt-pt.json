@@ -7771,7 +7771,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Falha ao carregar processadores disponíveis",
   "settings.tool.file_processing.errors.save_failed": "Falha ao guardar",
   "settings.tool.file_processing.features.document_to_markdown.title": "Análise de documentos",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Usado para documentos de bases de conhecimento e PDFs em que alguma página não tem camada de texto; os agentes enviam o ficheiro completo para este processador. Cada base de conhecimento pode escolher o seu próprio processador de documentos, que substitui esta definição.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Usado para documentos de bases de conhecimento e PDFs em que alguma página não tem camada de texto; os agentes enviam o ficheiro completo para este processador. Uma base de conhecimento usa apenas o processador escolhido para ela, pelo que não processa nada até um ser escolhido.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Processador e opções predefinidos para extrair texto de imagens. A sobreposição de capturas de ecrã utiliza o seu próprio OCR.",
   "settings.tool.file_processing.fields.api_base_url": "URL Base da API",

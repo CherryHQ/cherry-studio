@@ -7770,7 +7770,7 @@
   "settings.tool.file_processing.errors.load_processors_failed": "Không thể tải các bộ xử lý khả dụng",
   "settings.tool.file_processing.errors.save_failed": "Lưu thất bại",
   "settings.tool.file_processing.features.document_to_markdown.title": "Phân tích tài liệu",
-  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Dùng cho tài liệu trong cơ sở tri thức và PDF có trang không có lớp văn bản; tác nhân gửi toàn bộ tệp đến bộ xử lý này. Mỗi cơ sở tri thức có thể chọn bộ xử lý tài liệu riêng, thay thế cho cài đặt này.",
+  "settings.tool.file_processing.features.document_to_markdown.tooltip": "Dùng cho tài liệu trong cơ sở tri thức và PDF có trang không có lớp văn bản; tác nhân gửi toàn bộ tệp đến bộ xử lý này. Cơ sở tri thức chỉ dùng bộ xử lý được chọn cho nó, nên sẽ không xử lý gì cho đến khi có lựa chọn.",
   "settings.tool.file_processing.features.image_to_text.title": "OCR",
   "settings.tool.file_processing.features.image_to_text.tooltip": "Bộ xử lý và tùy chọn mặc định để trích xuất văn bản từ ảnh. Nhận dạng văn bản trong lớp phủ chụp màn hình sử dụng OCR riêng.",
   "settings.tool.file_processing.fields.api_base_url": "URL Cơ Sở API",
