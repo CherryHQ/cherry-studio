@@ -41,6 +41,7 @@ import { jobService } from '@data/services/JobService'
 import {
   agentTaskService,
   readTaskSessionReuse,
+  reconcileTaskAdmissions,
   taskPauseReason,
   writeCircuitBreakerPaused,
   writeTaskSessionReuse
@@ -288,6 +289,28 @@ describe('AgentTaskService (read side)', () => {
       expect(result.tasks.find((task) => task.id === unfinished.id)?.runSummary).toEqual({ status: 'queued' })
     })
 
+    it('distinguishes the compact skipped outcome from a succeeded agent run', () => {
+      const task = makeSnapshot()
+      vi.mocked(jobScheduleService.listAll).mockReturnValue([task])
+      vi.mocked(jobService.getRunStatesByScheduleIds).mockReturnValue(
+        new Map([
+          [
+            task.id,
+            {
+              kind: 'terminal',
+              status: 'completed',
+              finishedAt: Date.parse('2026-05-20T00:00:05.000Z'),
+              outputKind: 'skipped'
+            }
+          ]
+        ])
+      )
+      expect(agentTaskService.listAllTasks().tasks[0].runSummary).toEqual({
+        status: 'skipped',
+        finishedAt: '2026-05-20T00:00:05.000Z'
+      })
+    })
+
     it('projects the newest terminal run and leaves tasks without jobs empty', () => {
       const withJobs = makeSnapshot({ id: 'terminal-task', name: 'terminal-task' })
       const withoutJobs = makeSnapshot({ id: 'empty-task', name: 'empty-task' })
@@ -371,5 +394,27 @@ describe('AgentTaskService (read side)', () => {
     ]
   ])('derives the pause reason of %s', (_label, overrides, expected) => {
     expect(taskPauseReason(makeSnapshot(overrides))).toBe(expected)
+  })
+})
+
+describe('reconcileTaskAdmissions', () => {
+  it('removes recovered terminal/pruned memberships without changing watermark or replayable IDs', () => {
+    const metadata = {
+      lastExecutedRunStartedAt: 1000,
+      lastExecutedRunJobId: 'terminal',
+      lastAdmittedRunJobIds: ['terminal', 'pruned', 'running', 'pending'],
+      unrelated: true
+    }
+    const before = { ...metadata, lastAdmittedRunJobIds: [...metadata.lastAdmittedRunJobIds] }
+    expect(reconcileTaskAdmissions(metadata, new Set(['running', 'pending']))).toEqual({
+      ...metadata,
+      lastAdmittedRunJobIds: ['running', 'pending']
+    })
+    expect(reconcileTaskAdmissions(metadata, new Set())).toEqual({
+      lastExecutedRunStartedAt: 1000,
+      lastExecutedRunJobId: 'terminal',
+      unrelated: true
+    })
+    expect(metadata).toEqual(before)
   })
 })

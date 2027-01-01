@@ -6,8 +6,9 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
 import { loggerService } from '@logger'
+import { resolveAgentGuardPath } from '@main/ai/agents/taskGuard'
 import { schedulesMcp } from '@main/services/plugins/builtin/schedules/plugin'
-import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
+import { TaskGuardSchema, type ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { JOB_ERROR_CODES, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 
@@ -17,7 +18,7 @@ const logger = loggerService.withContext('McpServer:Schedules')
 
 type ScheduleContext = Pick<
   AutonomyToolsContext,
-  'agentId' | 'sessionId' | 'contextId' | 'workspaceSource' | 'trustedNotifyChannels'
+  'agentId' | 'sessionId' | 'contextId' | 'workspaceSource' | 'workspacePath' | 'trustedNotifyChannels'
 > & {
   channelAccess: (channelId: string) => 'allowed' | 'not-owned' | 'not-granted'
 }
@@ -98,6 +99,9 @@ const CronInputSchema = z.strictObject({
     .describe(
       'Bind another of your conversations instead of this one, on add or update: a sessionId that session_list returns with your agentId. Implies reuse_session true.'
     ),
+  guard: TaskGuardSchema.optional().describe(
+    'Precondition checked at each fire; when it fails the run is skipped with no agent turn. {"type":"always"} (default), {"type":"file_changed","path":"..."} (path inside the session workspace) runs only if the file exists and changed since the last run, {"type":"command","command":"..."} runs only if the command exits 0. Omit on update to keep the current guard.'
+  ),
   id: z.string().min(1).optional().describe('Job ID (required for update, remove, pause, resume and runs)'),
   status: z
     .array(AgentTaskRunStatusSchema)
@@ -133,6 +137,7 @@ function saveJob(ctx: ScheduleContext, args: CronInput, action: 'add' | 'update'
     timeout_minutes: timeoutMinutes,
     reuse_session: reuseSessionArg,
     session_id: targetSessionId,
+    guard,
     id
   } = args
   if (targetSessionId && reuseSessionArg === false) throw new Error("'session_id' needs reuse_session true")
@@ -173,6 +178,14 @@ function saveJob(ctx: ScheduleContext, args: CronInput, action: 'add' | 'update'
     }
   }
 
+  // An agent-proposed file guard is later stat'ed with app privileges, so it needs file authority
+  // (inside the session workspace) before it can be saved, mirroring `notify`'s file_path rule.
+  const safeGuard =
+    guard?.type === 'file_changed'
+      ? // The root rides with the guard so fire time can re-confine it (symlinks resolve then, not only now).
+        { ...guard, path: resolveAgentGuardPath(ctx.workspacePath, guard.path), workspaceRoot: ctx.workspacePath }
+      : guard
+
   const service = application.get('AgentJobsService')
   // Asking for results binds the named conversation, else this one; the service rejects another Agent's
   // conversation and a background session.
@@ -183,6 +196,7 @@ function saveJob(ctx: ScheduleContext, args: CronInput, action: 'add' | 'update'
     trigger,
     timeoutMinutes,
     channelIds,
+    guard: safeGuard,
     ...(reuseSession !== undefined ? { reuseSession } : {}),
     ...(reuseSessionId ? { reuseSessionId } : {})
   }
@@ -203,9 +217,18 @@ function saveJob(ctx: ScheduleContext, args: CronInput, action: 'add' | 'update'
   logger.info(`Cron job ${outcome} via tool`, { agentId: ctx.agentId, taskId: task.id })
   // When this session cannot be bound, say plainly where the task reports.
   // The note follows a blank line so the chat card still parses the task JSON.
-  const note = !targetSessionId && reuseSession && task.reuseSessionId !== ctx.sessionId ? unboundNote(task) : ''
+  const bindingNote = !targetSessionId && reuseSession && task.reuseSessionId !== ctx.sessionId ? unboundNote(task) : ''
+  // A command guard reaches main-process `exec`, so it stays inert until the user approves that exact
+  // command in Settings. This tool can persist the guard but can never approve it, and a silent
+  // "created" would read as a working schedule while every fire skips.
+  const guardNote =
+    task.guard.type === 'command'
+      ? task.guardApproval === null
+        ? `\n\nNote: the command guard is pending user approval. Every fire skips until the user approves this exact command in Settings > Scheduled Tasks: ${JSON.stringify(task.guard.command)}. Changing the command later needs approval again.`
+        : '\n\nThe command guard is approved by the user and active.'
+      : ''
   return {
-    content: [{ type: 'text', text: `Job ${outcome}:\n${JSON.stringify(task, null, 2)}${note}` }]
+    content: [{ type: 'text', text: `Job ${outcome}:\n${JSON.stringify(task, null, 2)}${bindingNote}${guardNote}` }]
   }
 }
 

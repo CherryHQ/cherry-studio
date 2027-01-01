@@ -1,6 +1,7 @@
 import { Cron } from 'croner'
 import type { TFunction } from 'i18next'
 
+import type { TaskGuard } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { IntervalTriggerSchema, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
@@ -20,6 +21,7 @@ export type TaskDraftSnapshot = {
   channelIds: string[]
   workspaceId: string | null
   reuseSession: boolean
+  guard: TaskGuard
   reuseSessionId: string | null
 }
 
@@ -180,6 +182,7 @@ export function taskToDraftSnapshot(task: ScheduledTaskEntity): TaskDraftSnapsho
     channelIds: task.channelIds ?? [],
     workspaceId: task.workspace.type === AGENT_WORKSPACE_TYPE.USER ? task.workspace.workspaceId : null,
     reuseSession: task.reuseSession,
+    guard: task.guard,
     reuseSessionId: task.reuseSessionId
   }
 }

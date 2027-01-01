@@ -109,6 +109,8 @@ const boundTask: ScheduledTaskEntity = {
   reuseSession: true,
   reuseSessionId: conversation.id,
   channelIds: [],
+  guard: { type: 'always' },
+  guardApproval: null,
   enabled: true,
   status: 'active',
   createdAt: '2026-12-01T00:00:00.000Z',

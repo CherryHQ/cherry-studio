@@ -24,18 +24,27 @@ import type { AgentTaskRunContext } from '@data/db/schemas/agentTaskRun'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
-import { normalizeTaskSessionReuseRevision, readTaskSessionReuse } from '@data/services/AgentTaskService'
+import {
+  normalizeTaskSessionReuseRevision,
+  readAdmittedRunJobIds,
+  readLastExecutedRunJobId,
+  readLastExecutedRunStartedAt,
+  readTaskGuardApproval,
+  readTaskSessionReuse
+} from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { isRetiredHeartbeatPrompt } from '@main/ai/agents/heartbeatConversion'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
+import { evaluateTaskGuard } from '@main/ai/agents/taskGuard'
 import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { openTaskRunSession } from '@main/ai/agents/taskRunSession'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { TaskGuard } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import {
   type AGENT_TASK_RUN_COALESCED_REASON,
@@ -51,12 +60,18 @@ export type AgentTaskInput = {
   prompt: string
   timeoutMinutes: number
   workspace?: AgentSessionWorkspaceSource
+  /** Fire-time precondition; absent on rows written before guards existed. */
+  guard?: TaskGuard
   /** Reuse-config epoch captured when this job was enqueued. */
   reuseRevision: number
 }
 
 /** Why a fire did not run, recorded in the run audit. */
-export type AgentTaskSkipReason = 'owner-disabled' | 'retired-heartbeat' | typeof AGENT_TASK_RUN_COALESCED_REASON
+export type AgentTaskSkipReason =
+  | 'owner-disabled'
+  | 'retired-heartbeat'
+  | 'guard-skipped'
+  | typeof AGENT_TASK_RUN_COALESCED_REASON
 
 export type AgentTaskOutput =
   | {
@@ -94,6 +109,31 @@ function makeRunSignal(
   return { signal, dispose: () => clearTimeout(timer), timedOut: () => timeoutController.signal.aborted }
 }
 
+/**
+ * Start time of the newest earlier run of this schedule that actually reached
+ * the agent. Job history is disposable (hourly GC prunes terminal rows by TTL
+ * and count), so the durable watermark lives in schedule metadata; the history
+ * scan remains as a fallback for schedules that predate it.
+ */
+function findLastExecutedRunStart(scheduleId: string, currentJobId: string): number | null {
+  for (const job of jobService.list({ scheduleId })) {
+    if (job.id === currentJobId || !job.startedAt) continue
+    // Positive execution evidence only: a completed run whose result is not a
+    // skip marker actually reached the agent. `startedAt` alone is not proof —
+    // a first attempt whose session creation fails before admission would
+    // otherwise become the baseline and skip the unprocessed file after repair.
+    if (job.status !== 'completed') continue
+    const output = job.output as { kind?: string; skipped?: boolean; result?: string } | null
+    if (output?.kind === 'skipped' || output?.skipped === true) continue
+    // Legacy rows predate `output.skipped`: their busy/guard skips survive only
+    // as a `Skipped (…)` result marker, which is likewise not execution evidence.
+    if (typeof output?.result === 'string' && output.result.startsWith('Skipped (')) continue
+    const startedMs = Date.parse(job.startedAt)
+    if (Number.isFinite(startedMs)) return startedMs
+  }
+  return null
+}
+
 export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<AgentTaskOutput> {
   const { agentId, prompt, timeoutMinutes } = ctx.input
 
@@ -123,6 +163,79 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     instruction: prompt,
     trigger: agentTaskRunService.getById(ctx.jobId)?.trigger
   })
+
+  if (ctx.input.guard && ctx.input.guard.type !== 'always') {
+    // Shell authorization gate: a command guard reaches main-process `exec`, so
+    // it runs only after the user approved that exact command string. Agent
+    // paths (MCP cron) can persist the guard but can never write the approval
+    // record — without this check an agent with Bash disabled could still
+    // execute host commands by scheduling a guard. Fail closed: the fire skips
+    // (visibly, in the run log) until approval lands.
+    if (ctx.input.guard.type === 'command') {
+      const approval = readTaskGuardApproval(scheduleSnapshot?.metadata)
+      if (approval?.command !== ctx.input.guard.command) {
+        logger.debug('Task skipped: command guard pending user approval', { agentId, scheduleId })
+        // A one-time task is completed by this skip only when its scheduled time has passed: an
+        // early manual fire sets lastRun without consuming the schedule, so claiming it will never
+        // run again would send the user into a duplicate schedule.
+        const isOneTime = scheduleSnapshot?.trigger.kind === 'once'
+        const live = isOneTime && scheduleId ? jobScheduleService.getById(scheduleId) : null
+        const spentOnce =
+          !!live && live.trigger.kind === 'once' && live.lastRun !== null && Date.parse(live.lastRun) >= live.trigger.at
+        return {
+          kind: 'skipped',
+          result: isOneTime
+            ? spentOnce
+              ? "Skipped (guard: command pending user approval). This one-time task won't run again. Create a new one-time task for a future time, then approve its exact command from the new task's menu before it fires."
+              : 'Skipped (guard: command pending user approval). This one-time task is still scheduled: approve its exact command from the task menu before its scheduled time.'
+            : 'Skipped (guard: command pending user approval). After approving the exact command from the scheduled task menu, run the task manually or wait for the next scheduled fire.',
+          reasonCode: 'guard-skipped'
+        }
+      }
+    }
+    // Crash recovery replays the same job under `recovery: 'retry'`. Admission
+    // was already persisted for that job (watermark + jobId are written when a
+    // run reaches the agent), so the replay must not re-face the guard against
+    // its own watermark — an unchanged file would otherwise convert recovery
+    // into a completed skip and drop the unfinished work. New scheduled fires
+    // (different jobId) still evaluate the guard normally.
+    // Membership covers overlapping admissions: with B admitted while A was
+    // unfinished, the single slot names B, but A's replay is still a replay.
+    // The slot equality remains for schedules admitted before the set existed.
+    const isRecoveryReplay =
+      scheduleId !== null &&
+      (readAdmittedRunJobIds(scheduleSnapshot?.metadata).includes(ctx.jobId) ||
+        readLastExecutedRunJobId(scheduleSnapshot?.metadata) === ctx.jobId)
+    if (!isRecoveryReplay) {
+      const metadataBaseline = scheduleId ? readLastExecutedRunStartedAt(scheduleSnapshot?.metadata) : null
+      const recoveredBaseline =
+        scheduleId && metadataBaseline === null ? findLastExecutedRunStart(scheduleId, ctx.jobId) : null
+      const lastRunStartedAt = metadataBaseline ?? recoveredBaseline
+      const outcome = await evaluateTaskGuard(ctx.input.guard, { lastRunStartedAt, signal: ctx.signal })
+      // Cancellation that lands while the lookup is pending wins over either result: a pass must not
+      // reach session creation and a failure must not settle as a completed skip.
+      ctx.signal.throwIfAborted()
+      if (!outcome.proceed) {
+        // A history-derived baseline disappears with the row when job GC
+        // prunes it; persist it so the unchanged file stays skipped instead of
+        // starting an agent turn after pruning.
+        if (scheduleId && recoveredBaseline !== null) {
+          try {
+            application
+              .get('AgentJobsService')
+              .persistRecoveredTaskBaseline({ scheduleId, baselineMs: recoveredBaseline })
+          } catch (error) {
+            logger.warn('Failed to persist the recovered guard baseline', {
+              scheduleId,
+              error: (error as Error).message
+            })
+          }
+        }
+        logger.debug('Task skipped by guard', { agentId, scheduleId, reason: outcome.reason })
+        return { kind: 'skipped', result: `Skipped (guard: ${outcome.reason})`, reasonCode: 'guard-skipped' }
+      }
+    }
+  }
 
   const expectedReuseRevision = normalizeTaskSessionReuseRevision(ctx.input.reuseRevision)
   const currentReuse = readTaskSessionReuse(scheduleSnapshot?.metadata)
@@ -256,6 +369,48 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
         throw reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted'))
       }
       throw new Error(`Task run session ${session.id} could not start (${started.reason})`)
+    }
+
+    // The run reached the agent: advance the durable guard watermark and record the admitted job.
+    // A replay of this same job must not re-face the guard against its own watermark, and a fire
+    // whose admission never landed WILL be replayed, so the write has to succeed before we treat
+    // the run as underway.
+    if (scheduleId) {
+      const startedMs = jobSnapshot?.startedAt ? Date.parse(jobSnapshot.startedAt) : Number.NaN
+      try {
+        application.get('AgentJobsService').recordTaskExecutionStart({
+          scheduleId,
+          startedAtMs: Number.isFinite(startedMs) ? startedMs : Date.now(),
+          jobId: ctx.jobId
+        })
+      } catch (admissionError) {
+        if (!(ctx.input.guard && ctx.input.guard.type !== 'always')) {
+          // An unguarded (`always`) task never faces the guard on replay, so a missed watermark
+          // cannot cause a duplicate run. Keep the live run going.
+          logger.warn('Failed to record the task admission; continuing an unguarded run', {
+            scheduleId,
+            error: admissionError instanceof Error ? admissionError.message : String(admissionError)
+          })
+        } else {
+          // The stream is live but the bookkeeping failed and this job is about to fail: stop the
+          // orphaned stream and await its durable teardown before settling, or the recovery replay
+          // could overlap it. Listeners come off first; `complete()` must not settle a run whose
+          // admission never landed.
+          completionActive = false
+          const manager = application.get('AiStreamManager')
+          manager.removeListener(topicId, sentinel.id)
+          try {
+            await manager.abortAndDrain(topicId, 'task-admission-failed')
+          } catch (drainError) {
+            logger.warn('Failed to drain the task run after an admission bookkeeping failure', {
+              scheduleId,
+              topicId,
+              error: drainError instanceof Error ? drainError.message : String(drainError)
+            })
+          }
+          throw admissionError
+        }
+      }
     }
 
     // Do not arm topic-level cancellation before admission. While this call waits for the

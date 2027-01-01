@@ -29,6 +29,8 @@ function task(id: string, status: ScheduledTaskEntity['status'], reuseSessionId:
     trigger: { kind: 'cron', expr: '0 9 * * *' },
     timeoutMinutes: 10,
     workspace: { type: 'system' },
+    guard: { type: 'always' },
+    guardApproval: null,
     reuseSession: true,
     reuseSessionId,
     nextRun: '2026-12-17T09:00:00Z',

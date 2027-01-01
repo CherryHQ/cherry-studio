@@ -4,12 +4,14 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
+  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  ScrollArea
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
@@ -18,6 +20,7 @@ import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useSc
 import {
   type useAllTasks,
   useDeleteTask,
+  useApproveTaskGuard,
   useRunTask,
   useSetTaskEnabled,
   useUpdateTask
@@ -63,10 +66,16 @@ function TaskRow({
   const { runTask } = useRunTask()
   const { updateTask } = useUpdateTask()
   const { deleteTask } = useDeleteTask()
+  const { approveTaskGuard } = useApproveTaskGuard()
+  const guardCommand = task.guard.type === 'command' ? task.guard.command : null
   const [busy, setBusy] = useState(false)
   // Keep dialogs mounted after first use so they can finish their exit animations.
   const [editOpen, setEditOpen] = useState<boolean>()
   const [deleteOpen, setDeleteOpen] = useState<boolean>()
+  // Snapshot the command when the dialog opens: the task prop refreshes live,
+  // and approving whatever happens to be rendered at click time could approve a
+  // command the user never read.
+  const [guardApproveCommand, setGuardApproveCommand] = useState<string | null>(null)
   const paused = task.status === 'paused'
   const summary = format.triggerSummary(task.trigger)
   const perform = async (command: () => Promise<unknown>) => {
@@ -109,6 +118,9 @@ function TaskRow({
           <OverflowTitle title={summary}>
             <span className="truncate text-xs font-normal text-muted-foreground">{summary}</span>
           </OverflowTitle>
+          {guardCommand !== null && task.guardApproval === null && (
+            <span className="truncate text-xs text-muted-foreground">{t('agent.tasks.guard.pendingApproval')}</span>
+          )}
           {task.status === 'missed' && (
             <OverflowTitle title={t('scheduledTasks.missedTime')}>
               <span className="truncate text-xs text-muted-foreground">{t('scheduledTasks.missedTime')}</span>
@@ -133,6 +145,11 @@ function TaskRow({
             </ResourceList.HeaderActionButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {guardCommand !== null && task.guardApproval === null && (
+              <DropdownMenuItem disabled={busy} onSelect={() => setGuardApproveCommand(guardCommand)}>
+                {t('agent.tasks.guard.approve')}
+              </DropdownMenuItem>
+            )}
             {task.status !== 'completed' && (
               <>
                 <DropdownMenuGroup>
@@ -175,6 +192,26 @@ function TaskRow({
             onUpdate={async (patch) => !!(await updateTask(task.agentId, task.id, patch))}
           />
         </Suspense>
+      )}
+      {guardApproveCommand !== null && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setGuardApproveCommand(null)
+          }}
+          title={t('agent.tasks.guard.approveConfirmTitle')}
+          description={t('agent.tasks.guard.approveConfirmBody')}
+          content={
+            <ScrollArea className="max-h-40 rounded-md bg-muted" contentProps={{ className: 'p-2' }}>
+              <code className="block text-xs break-all whitespace-pre-wrap">{guardApproveCommand}</code>
+            </ScrollArea>
+          }
+          confirmText={t('agent.tasks.guard.approve')}
+          cancelText={t('agent.tasks.cancel')}
+          confirmLoading={busy}
+          cancelDisabled={busy}
+          onConfirm={() => perform(() => approveTaskGuard(task.agentId, task.id, guardApproveCommand))}
+        />
       )}
       {deleteOpen !== undefined && (
         <TaskDeleteConfirmDialog

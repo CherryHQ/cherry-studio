@@ -24,6 +24,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
+  ItemDescription,
   RadioGroup,
   RadioGroupItem,
   RowFlex,
@@ -33,7 +34,8 @@ import {
   SelectGroup,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
+  Textarea
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
@@ -45,7 +47,7 @@ import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
-import type { AgentType } from '@shared/data/api/schemas/agents'
+import type { AgentType, TaskGuard } from '@shared/data/api/schemas/agents'
 import { getSessionWorkingDirectory, type AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
@@ -494,6 +496,108 @@ const TaskRunModeField: FC<{
   )
 }
 
+const GUARD_TYPES: TaskGuard['type'][] = ['always', 'file_changed', 'command']
+
+const guardToFormValue = (guard: TaskGuard) =>
+  guard.type === 'file_changed' ? guard.path : guard.type === 'command' ? guard.command : ''
+
+/**
+ * A path or command typed for one guard type must never be reinterpreted as another type (a file path
+ * becoming an auto-approved command). Switching type clears the value; returning to the saved
+ * guard's own type restores that saved value.
+ */
+export const guardValueForTypeChange = (initialGuard: TaskGuard | undefined, nextType: TaskGuard['type']) =>
+  initialGuard && initialGuard.type === nextType ? guardToFormValue(initialGuard) : ''
+
+const formToGuard = (type: TaskGuard['type'], value: string): TaskGuard => {
+  const trimmed = value.trim()
+  if (type === 'file_changed') return { type, path: trimmed }
+  if (type === 'command') return { type, command: trimmed }
+  return { type: 'always' }
+}
+
+/**
+ * The guard to send in an update, or `undefined` when the visible guard fields still match the opening
+ * values. Compared by what the form shows (type and path/command), not the stored object: that carries
+ * server-owned fields (a file guard's `workspaceRoot`) the form cannot rebuild, and a stale editor must
+ * not send them back over a newer stored guard.
+ */
+export const guardUpdateFromForm = (
+  initialGuard: TaskGuard | null,
+  type: TaskGuard['type'],
+  value: string
+): TaskGuard | undefined => {
+  const guard = formToGuard(type, value)
+  // A task stored before guards existed has no record; the default ('always') is what it runs as.
+  const openingGuard: TaskGuard = initialGuard ?? { type: 'always' }
+  const unchanged =
+    guard.type === openingGuard.type && guardToFormValue(guard) === guardToFormValue(openingGuard).trim()
+  return unchanged ? undefined : guard
+}
+
+const TaskGuardField: FC<{
+  type: TaskGuard['type']
+  value: string
+  invalid?: boolean
+  disabled?: boolean
+  onTypeChange: (type: TaskGuard['type']) => void
+  onValueChange: (value: string) => void
+}> = ({ type, value, invalid, disabled, onTypeChange, onValueChange }) => {
+  const { t } = useTranslation()
+
+  return (
+    <Field data-invalid={invalid || undefined}>
+      <FieldLabel htmlFor="task-form-guard">{t('agent.tasks.guard.label')}</FieldLabel>
+      <ItemDescription>{t('agent.tasks.guard.description')}</ItemDescription>
+      <Select value={type} disabled={disabled} onValueChange={(next) => onTypeChange(next as TaskGuard['type'])}>
+        <SelectTrigger id="task-form-guard">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {GUARD_TYPES.map((guardType) => (
+              <SelectItem key={guardType} value={guardType}>
+                {t(
+                  {
+                    always: 'agent.tasks.guard.type.always',
+                    file_changed: 'agent.tasks.guard.type.file_changed',
+                    command: 'agent.tasks.guard.type.command'
+                  }[guardType]
+                )}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {type === 'file_changed' && (
+        <Input
+          value={value}
+          disabled={disabled}
+          aria-label={t('agent.tasks.guard.label')}
+          aria-invalid={invalid || undefined}
+          placeholder={t('agent.tasks.guard.placeholder.file_changed')}
+          onChange={(event) => onValueChange(event.target.value)}
+        />
+      )}
+      {type === 'command' && (
+        // Multiline: a single-line input strips CR/LF, which would join separate lines of an accepted command.
+        <Textarea.Input
+          className="min-h-16 resize-y font-mono text-sm"
+          rows={3}
+          value={value}
+          disabled={disabled}
+          aria-label={t('agent.tasks.guard.label')}
+          // Textarea.Input derives aria-invalid from hasError and overrides a passed aria-invalid.
+          hasError={invalid}
+          placeholder={t('agent.tasks.guard.placeholder.command')}
+          onValueChange={onValueChange}
+        />
+      )}
+      <FieldError>{invalid ? t('agent.tasks.guard.validation') : undefined}</FieldError>
+    </Field>
+  )
+}
+
 export type TaskFormDialogProps = {
   agentNotice?: ReactNode
   agentSelector?: ComponentType<AgentSelectorSingleIdProps>
@@ -532,6 +636,8 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const [channelIds, setChannelIds] = useState<string[]>([])
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [reuseSession, setReuseSession] = useState(false)
+  const [guardType, setGuardType] = useState<TaskGuard['type']>('always')
+  const [guardValue, setGuardValue] = useState('')
   const [reuseSessionId, setReuseSessionId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
@@ -559,6 +665,9 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
       setChannelIds(draft?.channelIds ?? [])
       setWorkspaceId(draft?.workspaceId ?? null)
       setReuseSession(draft?.reuseSession ?? false)
+      const draftGuard: TaskGuard | null = draft?.guard ?? null
+      setGuardType(draftGuard?.type ?? 'always')
+      setGuardValue(draftGuard ? guardToFormValue(draftGuard) : '')
       setReuseSessionId(draft?.reuseSessionId ?? null)
       setSaving(false)
       setSubmitted(false)
@@ -611,9 +720,11 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     else onOpenChange(false)
   }
 
+  const guardInvalid = guardType !== 'always' && !guardValue.trim()
+
   const handleSave = useCallback(async () => {
     setSubmitted(true)
-    if (!agentId || !name.trim() || !prompt.trim() || !resolvedTrigger) return
+    if (!agentId || !name.trim() || !prompt.trim() || !resolvedTrigger || guardInvalid) return
 
     setSaving(true)
     try {
@@ -623,6 +734,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           ? ({ type: AGENT_WORKSPACE_TYPE.SYSTEM } as const)
           : ({ type: AGENT_WORKSPACE_TYPE.USER, workspaceId } as const)
       const timeoutMinutes = Number.isInteger(timeout) && timeout > 0 ? timeout : null
+      const guard = formToGuard(guardType, guardValue)
 
       let saved: boolean
       if (props.task) {
@@ -637,6 +749,8 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
         if (workspaceId !== baseline.workspaceId) updates.workspace = workspace
         if (reuseSession !== baseline.reuseSession) updates.reuseSession = reuseSession
         if (reuseSession && reuseSessionId !== baseline.reuseSessionId) updates.reuseSessionId = reuseSessionId
+        const guardUpdate = guardUpdateFromForm(baseline.guard ?? null, guardType, guardValue)
+        if (guardUpdate) updates.guard = guardUpdate
         if (!stringArraysEqual(channelIds, baseline.channelIds)) updates.channelIds = channelIds
         if (!scheduleInputsEqual(schedule, baseline.schedule)) {
           const nextTrigger = preserveCompatibleTriggerMetadata(props.task.trigger, resolvedTrigger)
@@ -652,6 +766,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           workspace,
           timeoutMinutes,
           reuseSession,
+          guard,
           ...(reuseSession && reuseSessionId ? { reuseSessionId } : {}),
           channelIds: channelIds.length > 0 ? channelIds : undefined
         })
@@ -663,6 +778,9 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   }, [
     agentId,
     channelIds,
+    guardInvalid,
+    guardType,
+    guardValue,
     initialDraft,
     name,
     onOpenChange,
@@ -800,6 +918,20 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
               disabled={saving}
               invalid={submitted && !resolvedTrigger}
               onChange={setSchedule}
+            />
+
+            <TaskGuardField
+              type={guardType}
+              value={guardValue}
+              invalid={submitted && guardInvalid}
+              disabled={saving}
+              onTypeChange={(nextType) => {
+                // A path or command carried across a type change was never typed as that kind of
+                // guard: drop it, and only restore the original value when returning to its own type.
+                setGuardType(nextType)
+                setGuardValue(guardValueForTypeChange(initialDraft?.guard, nextType))
+              }}
+              onValueChange={setGuardValue}
             />
 
             <TaskRunModeField

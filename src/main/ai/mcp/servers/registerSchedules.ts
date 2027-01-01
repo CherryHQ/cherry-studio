@@ -10,6 +10,7 @@ export function registerSchedules(server: McpServer, ctx: AutonomyToolsContext) 
     sessionId: ctx.sessionId,
     contextId: ctx.contextId,
     workspaceSource: ctx.workspaceSource,
+    workspacePath: ctx.workspacePath,
     trustedNotifyChannels: ctx.trustedNotifyChannels,
     channelAccess: (id) => getNotifyChannelAccess(ctx, id)
   })

@@ -171,6 +171,8 @@ describe('SessionItem', () => {
         trigger: { kind: 'cron', expr: '0 9 * * *' },
         timeoutMinutes: 10,
         workspace: { type: 'system' },
+        guard: { type: 'always' },
+        guardApproval: null,
         reuseSession: true,
         reuseSessionId: session.id,
         enabled: false,

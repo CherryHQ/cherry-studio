@@ -44,6 +44,7 @@ import {
   AgentSkillIdSetSchema,
   CreateLocalAgentBindingSchema,
   ScheduledTaskEntitySchema,
+  TaskGuardSchema,
   TimeoutMinutesAtomSchema,
   UpdateAgentSchema,
   UpdateLocalAgentBindingSchema
@@ -147,7 +148,13 @@ const agentTaskFormSchema = z.strictObject({
   trigger: TimeTriggerSchema,
   workspace: AgentSessionWorkspaceSourceSchema,
   timeoutMinutes: TimeoutMinutesAtomSchema,
-  /** Start every run from a fork of one bound conversation instead of empty context. Defaults to off. */
+  /** Fire-time precondition; omitted means `always` (on update, omitted keeps the current guard). */
+  guard: TaskGuardSchema.optional(),
+  /**
+   * Start every run from a fork of one bound conversation instead of empty context, continuing
+   * one sticky session across fires. Defaults to off. To start a clean conversation, disable and
+   * save, then enable and save in a separate update.
+   */
   reuseSession: z.boolean().optional(),
   /**
    * The Agent's conversation to bind when `reuseSession` is on. Omitted, the first run creates one; on
@@ -1066,6 +1073,13 @@ export const aiRequestSchemas = {
     // No caller reads the trigger result, so the route is void (see ipc-migration-guide.md).
     input: agentTaskRefSchema,
     output: z.void()
+  }),
+  'ai.agent.task.approve_guard': defineRoute({
+    input: agentTaskRefSchema.extend({
+      /** Exact command string the user saw and approved; a stale dialog approves nothing. */
+      expectedCommand: z.string().min(1)
+    }),
+    output: ScheduledTaskEntitySchema
   }),
   'ai.temporary_topic.create': defineRoute({ input: CreateTopicSchema, output: TopicSchema }),
   'ai.temporary_topic.delete': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() }),

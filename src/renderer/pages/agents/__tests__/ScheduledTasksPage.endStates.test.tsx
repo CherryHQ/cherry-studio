@@ -42,6 +42,9 @@ beforeAll(async () => {
 })
 afterEach(() => vi.restoreAllMocks())
 
+const skippedOneTimeResult =
+  "Skipped (guard: command pending user approval). This one-time task won't run again. Create a new one-time task for a future time, then approve its exact command from the new task's menu before it fires."
+
 const statuses = ['active', 'paused', 'completed', 'missed'] as const
 function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTaskDetail {
   return {
@@ -50,6 +53,8 @@ function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTask
     name: `${status} task ${index}`,
     prompt: 'Report',
     trigger: { kind: 'once', at: 1 },
+    guard: { type: 'always' },
+    guardApproval: null,
     timeoutMinutes: 5,
     workspace: { type: 'system' },
     reuseSession: false,
@@ -121,7 +126,14 @@ async function openPage({
   ]
   vi.spyOn(dataApiService, 'get').mockImplementation(async (path, options) => {
     const query = options?.query as
-      | { status?: string | string[]; page?: number; limit?: number; ids?: string[]; taskId?: string }
+      | {
+          status?: string | string[]
+          page?: number
+          limit?: number
+          ids?: string[]
+          taskId?: string
+          includeRunId?: string
+        }
       | undefined
     if (path === '/agent-tasks') {
       const items = tasks.filter((item) =>
@@ -140,13 +152,23 @@ async function openPage({
     if (path === '/agents')
       return { items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}` })) ?? [] } as never
     if (path === '/agent-task-runs') {
-      const items = withHistory ? runs.filter((item) => !query?.taskId || item.scheduleId === query.taskId) : []
+      // The server returns a named run even when it sits outside the page window.
+      const selected =
+        query?.includeRunId === 'one-time-skipped'
+          ? [run('one-time-skipped', { status: 'skipped', reasonCode: 'guard-skipped', result: skippedOneTimeResult })]
+          : []
+      const items = withHistory ? runs.filter((item) => !query?.taskId || item.scheduleId === query.taskId) : selected
       return { items, total: items.length, page: 1 } as never
     }
     if (path === '/agent-task-runs/attention')
       return {
         unread: unread.map((taskId) => ({ taskId, count: 1 })),
         running: running.map((taskId) => ({ taskId }))
+      } as never
+    if (path.startsWith('/agent-sessions/'))
+      return {
+        id: path.split('/').at(-1),
+        name: path.endsWith('older-session') ? 'Older report' : 'Recent report'
       } as never
     throw new Error(`Unexpected read: ${path}`)
   })
@@ -320,4 +342,15 @@ it('keeps the open session title in sync across name-only edits and reopening', 
   await user.click(screen.getByRole('button', { name: 'Back' }))
   await user.click(await screen.findByRole('button', { name: en['scheduledTasks.detail.openConversation'] }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Report B' })).toBeVisible()
+})
+
+it('shows one-time guard recovery instructions in the skipped run result without a conversation', async () => {
+  const { router } = await openPage({ withHistory: false })
+  await act(async () =>
+    router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0', runId: 'one-time-skipped' } })
+  )
+  expect(await screen.findByText(skippedOneTimeResult)).toBeVisible()
+  expect(screen.getByText('Skipped')).toBeVisible()
+  // The run never opened a conversation, so the detail has none to link to.
+  expect(screen.queryByRole('status', { name: 'Conversation' })).not.toBeInTheDocument()
 })
