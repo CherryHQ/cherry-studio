@@ -691,7 +691,11 @@ describe('KnowledgeService integration', () => {
       expect(rows.find((row) => row.id === pdfId)?.data).toMatchObject({ relativePath: String.raw`\report.pdf` })
       expect(
         rows.some(
-          (row) => row.type === 'note' && 'content' in row.data && row.data.content === 'Doc A\nreplacement body'
+          (row) =>
+            row.type === 'note' &&
+            row.data !== null &&
+            'content' in row.data &&
+            row.data.content === 'Doc A\nreplacement body'
         )
       ).toBe(true)
     })
