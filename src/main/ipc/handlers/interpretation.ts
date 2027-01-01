@@ -58,8 +58,6 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.session.resume': ({ sessionId }) => callInterpretation((service) => service.resume(sessionId)),
   'ai.interpretation.session.stop': ({ sessionId }) => callInterpretation((service) => service.stop(sessionId)),
   'ai.interpretation.session.get_snapshot': () => callInterpretation((service) => service.getSnapshot()),
-  'ai.interpretation.session.clear_transcript': ({ sessionId }) =>
-    callInterpretation((service) => service.clearTranscript(sessionId)),
   'ai.interpretation.transcript.list': () => callTranscripts((service) => service.list()),
   'ai.interpretation.transcript.read': ({ sessionId }) => callTranscripts((service) => service.read(sessionId)),
   'ai.interpretation.transcript.retry': () => callTranscripts((service) => service.retry()),

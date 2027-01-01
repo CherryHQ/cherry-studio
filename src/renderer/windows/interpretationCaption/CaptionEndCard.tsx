@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { ERROR_KEYS, PROVIDER_REASONS } from '@renderer/components/interpretation/captionErrors'
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
+import { KEEPING_TEXTS, type TranscriptKeeping } from '@renderer/components/interpretation/useTranscriptKeeping'
 import type { InterpretationSnapshot } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
@@ -12,6 +13,8 @@ interface CaptionEndCardProps {
   readonly session: InterpretationSnapshot
   /** Why the session failed, or why another one could not start. */
   readonly problem?: InterpretationErrorReason
+  /** Absent when nothing was said. */
+  readonly keeping?: TranscriptKeeping
   readonly transcriptOpen: boolean
   readonly onTranscript: () => void
   readonly onRestart: () => void
@@ -25,6 +28,7 @@ interface CaptionEndCardProps {
 export const CaptionEndCard: FC<CaptionEndCardProps> = ({
   session,
   problem,
+  keeping,
   transcriptOpen,
   onTranscript,
   onRestart,
@@ -39,6 +43,9 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
   const sentences = session.segments.length
   const needsPermission = problem === 'microphone_permission' && onOpenMicrophoneSettings !== undefined
   const needsProvider = problem !== undefined && PROVIDER_REASONS.has(problem) && onOpenProviderSettings !== undefined
+  const status = keeping?.status
+  const asks = status === 'ask'
+  const canRetry = status !== undefined && !asks && status !== 'kept' && status !== 'not-kept'
 
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-popover p-3 text-foreground">
@@ -57,12 +64,18 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
                 ? t('interpretation.caption.end.summary', { duration, sentences })
                 : duration}
           </p>
+          {status && !asks && <p className="text-xs text-muted-foreground">{t(KEEPING_TEXTS[status])}</p>}
         </div>
       </div>
       <div className="ml-auto flex flex-wrap justify-end gap-3">
         {(sentences > 0 || session.gaps.length > 0) && (
           <Button size="sm" variant="outline" aria-expanded={transcriptOpen} onClick={onTranscript}>
             {t('interpretation.caption.transcript.title')}
+          </Button>
+        )}
+        {canRetry && (
+          <Button size="sm" variant="outline" loading={keeping?.retrying} onClick={() => void keeping?.retry()}>
+            {t('common.retry')}
           </Button>
         )}
         {needsPermission && (
@@ -75,13 +88,36 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
             {t('interpretation.caption.action.open_provider_settings')}
           </Button>
         )}
-        <Button size="sm" variant={needsPermission || needsProvider ? 'outline' : 'default'} onClick={onRestart}>
+        {/* Until the question has an answer, starting again loses the text, so the card does not suggest it. */}
+        <Button
+          size="sm"
+          variant={needsPermission || needsProvider || asks ? 'outline' : 'default'}
+          onClick={onRestart}>
           {t('interpretation.caption.action.restart')}
         </Button>
         <Button size="sm" variant="outline" onClick={onClose}>
           {t('common.close')}
         </Button>
       </div>
+      {asks && (
+        <div
+          role="group"
+          aria-label={t('interpretation.transcript.keep_question')}
+          className="flex w-full flex-wrap items-center gap-3 border-t border-border-subtle pt-3">
+          <div className="min-w-52 flex-1">
+            <p className="text-sm font-medium">{t('interpretation.transcript.keep_question')}</p>
+            <p className="text-xs text-muted-foreground">{t('interpretation.transcript.keep_explanation')}</p>
+          </div>
+          <div className="ml-auto flex gap-3">
+            <Button size="sm" variant="outline" onClick={() => keeping?.choose(false)}>
+              {t('interpretation.transcript.dont_keep')}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => keeping?.choose(true)}>
+              {t('interpretation.transcript.keep')}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
