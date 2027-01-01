@@ -41,7 +41,11 @@ export function transcriptEntries({ segments, gaps, ended }: TranscriptSource): 
       ...segments
         .filter((segment) => (segment.final || ended) && chosenTexts(segment).length > 0)
         .map((segment) => ({ key: segment.id, atMs: segment.startMs, segment })),
-      ...gaps.filter(isToldGap).map((gap) => ({ key: `gap-${gap.fromMs}-${gap.reason}`, atMs: gap.fromMs, gap }))
+      ...gaps.filter(isToldGap).map((gap) => ({
+        key: `gap-${gap.fromMs}-${gap.reason}-${gap.missing ?? ''}`,
+        atMs: gap.fromMs,
+        gap
+      }))
     ],
     ['atMs']
   )
