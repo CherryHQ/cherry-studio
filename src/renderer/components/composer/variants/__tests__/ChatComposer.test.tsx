@@ -9957,35 +9957,30 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.sendDisabled).toBe(false)
     reopened.unmount()
   })
-  it('persists model and reasoning effort atomically from the composer model selector', async () => {
-    const user = userEvent.setup()
+  it('persists model and reasoning effort atomically from the composer model selector', () => {
     mocks.model = {
       ...model,
-      capabilities: ['reasoning'],
+      capabilities: [MODEL_CAPABILITY.REASONING],
       reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'high'] }],
-        selectableEfforts: ['low', 'high']
+        controls: [{ kind: 'effort' as const, values: ['low' as const, 'high' as const] }],
+        selectableEfforts: ['low' as const, 'high' as const]
       }
     }
-    const modelBWithReasoning: Model = {
-      ...modelB,
-      capabilities: ['reasoning'],
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'high'] }],
-        selectableEfforts: ['low', 'high']
-      }
-    }
-    mocks.updateAssistantSettings.mockResolvedValue(undefined)
+    // A pending PATCH keeps the local override alive, which is the state a model switch races.
+    mocks.updateAssistantSettings.mockReturnValue(new Promise(() => undefined))
+    mocks.previewModelSwitch.mockReturnValue({ reasoning_effort: 'high' })
+
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
 
-    await user.click(screen.getByText('select model 1 with low reasoning'))
+    act(() => mocks.speedControlProps?.onReasoningEffortChange('low'))
+
+    // The effort edit is persisted against the model that owns it, not against the assistant.
     expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'low' }, model.id)
     expect(mocks.setModel).not.toHaveBeenCalled()
 
-    const latestModelSelector = mocks.modelSelectorProps.at(-1)
-    act(() => {
-      latestModelSelector?.reasoning?.onSelect(modelBWithReasoning, 'high')
-    })
-    expect(mocks.setModel).toHaveBeenCalledWith(modelBWithReasoning, { reasoning_effort: 'high' })
+    fireEvent.click(screen.getByText('select model 2'))
+
+    // The switch carries the target model's restored effort in the same call.
+    expect(mocks.setModel).toHaveBeenCalledWith(modelB, { reasoning_effort: 'high' })
   })
 })
