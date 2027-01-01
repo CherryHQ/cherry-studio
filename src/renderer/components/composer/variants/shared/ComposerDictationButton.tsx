@@ -43,12 +43,10 @@ function DictationTranscript({
 
 function DictationDiscardButton({
   discardLauncher,
-  inputAdapter,
-  compact
+  inputAdapter
 }: {
   discardLauncher: NonNullable<ReturnType<typeof useComposerDictation>['discardLauncher']>
   inputAdapter?: QuickPanelInputAdapter
-  compact?: boolean
 }) {
   const quickPanel = useQuickPanel()
   return (
@@ -57,10 +55,10 @@ function DictationDiscardButton({
         type="button"
         variant="ghost"
         size="icon-sm"
-        className={cn(COMPOSER_SEND_ACCESSORY_BUTTON_CLASS, compact && 'size-7 focus-visible:outline-offset-[-2px]')}
+        className={cn(COMPOSER_SEND_ACCESSORY_BUTTON_CLASS, '-mx-0.5 size-5')}
         aria-label={typeof discardLauncher.label === 'string' ? discardLauncher.label : undefined}
         onClick={() => discardLauncher.action?.({ quickPanel, source: 'root-panel', inputAdapter })}>
-        <X className="size-4" />
+        <X className="size-3.5" />
       </Button>
     </Tooltip>
   )
@@ -81,39 +79,6 @@ export function ComposerDictationPreview() {
         <DictationTranscript transcript={snapshot.transcript} />
       ) : (
         <span className="truncate text-muted-foreground">{launcher.description}</span>
-      )}
-    </div>
-  )
-}
-
-export function ComposerDictationAccessory({
-  children,
-  inputAdapter,
-  showRecoveryActions
-}: {
-  children: ReactNode
-  inputAdapter?: QuickPanelInputAdapter
-  showRecoveryActions: boolean
-}) {
-  const { launcher, capturing, discardLauncher } = useComposerDictation()
-  const discard = showRecoveryActions ? discardLauncher : undefined
-  const showFeedback = !launcher.hidden && (capturing || Boolean(discard))
-
-  return (
-    <div className="relative flex min-w-0 items-center">
-      {/* Retain the picker’s measured footprint so voice feedback never reflows the draft. */}
-      <div inert={showFeedback} className={cn('flex min-w-0 items-center', showFeedback && 'invisible')}>
-        {children}
-      </div>
-      {showFeedback && (
-        <div className="absolute inset-0 flex min-w-0 items-center justify-end gap-1.5 overflow-hidden">
-          {capturing && launcher.suffix && (
-            <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-              {launcher.suffix}
-            </span>
-          )}
-          {discard && <DictationDiscardButton discardLauncher={discard} inputAdapter={inputAdapter} compact />}
-        </div>
       )}
     </div>
   )
@@ -152,11 +117,18 @@ export function ComposerDictationButton({
 
   if (launcher.hidden || (!capturing && idleAction != null)) return idleAction ?? null
 
+  // Minimal mode shows the transcript in the editor or the tooltip instead.
+  const transcript = minimalHome ? undefined : snapshot.transcript
+  const caption = snapshot.transcriptInTarget ? undefined : transcript
+  const elapsed = capturing ? launcher.suffix : undefined
+  const hasFeedback = Boolean(caption || elapsed || discardLauncher)
+
   const action = (
     <Tooltip
       isOpen={minimalHome ? tooltipOpen : undefined}
       onOpenChange={minimalHome ? (open) => setTooltipOpen(open && tooltipIntent.current) : undefined}
       className={minimalHome && capturing ? 'data-[state=closed]:hidden' : undefined}
+      sideOffset={hasFeedback ? 28 : undefined}
       content={
         minimalHome && phase === 'recording' ? (
           label
@@ -176,8 +148,12 @@ export function ComposerDictationButton({
         size="icon-sm"
         className={
           primaryAction
-            ? 'rounded-full focus-visible:inset-ring-1 focus-visible:inset-ring-ring'
-            : cn(COMPOSER_SEND_ACCESSORY_BUTTON_CLASS, minimalHome && 'size-7 text-foreground!', '[&>svg]:!size-4.5')
+            ? 'rounded-full align-top focus-visible:inset-ring-1 focus-visible:inset-ring-ring'
+            : cn(
+                COMPOSER_SEND_ACCESSORY_BUTTON_CLASS,
+                minimalHome && 'size-7 align-top text-foreground!',
+                '[&>svg]:!size-4.5'
+              )
         }
         aria-label={typeof label === 'string' ? label : undefined}
         data-active={launcher.active || undefined}
@@ -195,32 +171,21 @@ export function ComposerDictationButton({
     </Tooltip>
   )
 
-  if (minimalHome) return action
-
-  const hasCapsuleMeta = Boolean(
-    (snapshot.transcript && !snapshot.transcriptInTarget) || (capturing && launcher.suffix)
-  )
-
   return (
-    <div
-      className={
-        capturing && hasCapsuleMeta
-          ? 'flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-popover py-0.5 pr-0.5 pl-3'
-          : 'flex shrink-0 items-center gap-1.5'
-      }>
-      {snapshot.transcript && (
-        // The composer shows the transcript at the caret; keep this one for assistive technology only.
-        <DictationTranscript
-          transcript={snapshot.transcript}
-          className={snapshot.transcriptInTarget ? 'sr-only' : 'max-w-64 text-sm'}
-          live
-        />
-      )}
-      {capturing && launcher.suffix && (
-        <span className="text-xs text-muted-foreground tabular-nums">{launcher.suffix}</span>
+    <div className="flex shrink-0 justify-end">
+      {/* The composer shows the transcript at the caret; keep this one for assistive technology only. */}
+      {transcript && !caption && <DictationTranscript transcript={transcript} className="sr-only" live />}
+      {hasFeedback && (
+        // Out of the flow, above the button: feedback that took room here pushed the model selector aside.
+        <div
+          data-slot="dictation-feedback"
+          className="absolute z-1 flex min-w-7.5 -translate-y-full items-center justify-center gap-1.5 self-start rounded-full border border-border bg-popover px-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+          {caption && <DictationTranscript transcript={caption} className="max-w-64 text-foreground" live />}
+          {elapsed && <span>{elapsed}</span>}
+          {discardLauncher && <DictationDiscardButton discardLauncher={discardLauncher} inputAdapter={inputAdapter} />}
+        </div>
       )}
       {action}
-      {discardLauncher && <DictationDiscardButton discardLauncher={discardLauncher} inputAdapter={inputAdapter} />}
     </div>
   )
 }

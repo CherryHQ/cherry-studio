@@ -3130,6 +3130,30 @@ describe('AgentComposer', () => {
     expect(modelLabel).toHaveTextContent('Custom Model')
   })
 
+  it('leaves the model selector visible and usable while recording in minimal mode', async () => {
+    const snapshot = vi
+      .spyOn(dictationService, 'getSnapshot')
+      .mockReturnValue({ phase: 'recording', elapsedMs: 3_000, recoveryAvailable: false })
+    onTestFinished(() => snapshot.mockRestore())
+
+    render(
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+        <TabIdContext value="agent-tab">
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+
+    const model = await within(screen.getByTestId('composer-send-accessory')).findByTitle(/^Claude Sonnet 4\.5/)
+    expect(model.closest('[inert], .invisible')).toBeNull()
+  })
+
   it.each([
     { enabled: true, label: 'chat.add.topic.title' },
     { enabled: false, label: 'agent.session.new' }

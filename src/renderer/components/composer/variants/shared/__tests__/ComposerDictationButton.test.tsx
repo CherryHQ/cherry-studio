@@ -4,7 +4,7 @@ import type * as ReactI18next from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
-import { dictationService } from '@renderer/services/voice'
+import { dictationService, type DictationSnapshot } from '@renderer/services/voice'
 
 import { ComposerDictationButton, ComposerDictationPreview } from '../ComposerDictationButton'
 
@@ -82,4 +82,44 @@ it('does not cover the minimal-mode editor once the editor shows the transcript'
   view.rerender(<ComposerDictationPreview />)
   expect(status()).toHaveTextContent('你好世界')
   expect(status()).toHaveClass('sr-only')
+})
+
+it('takes the same room in the toolbar from idle to the end of a recording, so the model selector stays put', () => {
+  const idle = { phase: 'idle', elapsedMs: 0, recoveryAvailable: false } as const
+  const transcript = { revision: 1, text: '你好世界', provisionalStart: 2, final: false }
+  const getSnapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue(idle)
+  const composer = () => (
+    <QuickPanelProvider>
+      <ComposerDictationButton />
+    </QuickPanelProvider>
+  )
+  const view = render(composer())
+  const row = view.container.firstElementChild!
+  // jsdom has no layout: whatever is not positioned absolutely adds to the width of the row.
+  const room = () => ({
+    className: row.className,
+    items: [...row.children].filter((child) => !child.matches('.absolute, .sr-only')).length
+  })
+  const idleRoom = room()
+  expect(idleRoom.items).toBe(1)
+
+  const states: [DictationSnapshot, string?][] = [
+    [{ ...idle, phase: 'starting' }],
+    [{ ...idle, phase: 'starting', preparing: true }],
+    [{ ...idle, phase: 'recording' }],
+    [{ ...idle, phase: 'recording', elapsedMs: 9_000 }, 'settings.voice.dictation.elapsed'],
+    [{ ...idle, phase: 'recording', elapsedMs: 9_000, transcript, transcriptInTarget: true }, '你好世界'],
+    [{ ...idle, phase: 'recording', elapsedMs: 9_000, transcript }, '你好世界'],
+    [{ ...idle, phase: 'transcribing', elapsedMs: 9_000 }, 'settings.voice.dictation.elapsed'],
+    [{ ...idle, phase: 'recorded', elapsedMs: 9_000 }],
+    [{ ...idle, phase: 'recovery', recoveryAvailable: true }],
+    [{ ...idle, phase: 'failed', error: 'transcription_failed', retryAvailable: true }],
+    [idle]
+  ]
+  for (const [snapshot, feedback] of states) {
+    getSnapshot.mockReturnValue(snapshot)
+    view.rerender(composer())
+    expect(room(), snapshot.phase).toEqual(idleRoom)
+    if (feedback) expect(row).toHaveTextContent(feedback)
+  }
 })
