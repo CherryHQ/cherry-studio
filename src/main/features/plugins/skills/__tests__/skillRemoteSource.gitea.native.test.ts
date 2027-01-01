@@ -32,6 +32,7 @@ vi.mock('@main/utils/processRunner', async (original) => {
 })
 
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 
 import { PluginManagerService } from '../../PluginManagerService'
@@ -72,6 +73,8 @@ describe.skipIf(process.platform !== 'linux')(
     }
 
     beforeEach(async () => {
+      // Each case builds its own registry and manager; BaseService refuses a second instance otherwise.
+      BaseService.resetInstances()
       root = await fs.mkdtemp(path.join(tmpdir(), 'gitea-http-integration-'))
       source = path.join(root, 'source')
       bare = path.join(root, 'repos/owner/repo.git')
