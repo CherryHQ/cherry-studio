@@ -36,6 +36,7 @@ const capture = z.strictObject({ captureId: z.uuid() })
 const check = z.strictObject({ checkId: z.uuid() })
 /** 100 milliseconds of mono 16 kHz audio. */
 export const CAPTURE_CHUNK_FRAMES = 1600
+const dragStep = z.enum(['start', 'move', 'end', 'cancel'])
 const screenPixels = z.number().int().min(-100_000).max(100_000)
 const screenRect = z.strictObject({
   x: screenPixels,
@@ -146,11 +147,21 @@ export const interpretationRequestSchemas = {
    * every press, and `cancel` ends one that was no drag.
    */
   'ai.interpretation.caption_window.drag': defineRoute({
-    input: z.enum(['start', 'move', 'end', 'cancel']),
+    input: dragStep,
+    output: z.void()
+  }),
+  /** Widens the captions with the pointer, in the same steps. The width is saved at the `end`. */
+  'ai.interpretation.caption_window.drag_side': defineRoute({
+    input: z.strictObject({ side: z.enum(['left', 'right']), step: dragStep }),
     output: z.void()
   }),
   'ai.interpretation.caption_window.move_by': defineRoute({
     input: z.strictObject({ x: z.number().int().min(-100).max(100), y: z.number().int().min(-100).max(100) }),
+    output: z.void()
+  }),
+  /** Moves the right side by a share of the display, in percent. The captions stay centred if they are. */
+  'ai.interpretation.caption_window.widen_by': defineRoute({
+    input: z.number().int().min(-100).max(100),
     output: z.void()
   }),
   /**

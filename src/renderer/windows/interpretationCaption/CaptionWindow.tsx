@@ -22,6 +22,7 @@ import { pairOf } from '@shared/utils/interpretationSetup'
 
 import { CaptionEndCard } from './CaptionEndCard'
 import { CaptionNoticeBar, useCaptionMessage } from './CaptionNoticeBar'
+import { CaptionSides } from './CaptionSides'
 import { type CaptionPanel, CaptionToolbar } from './CaptionToolbar'
 import { CaptionTranscript } from './CaptionTranscript'
 import { useLostSource } from './microphone/useLostSource'
@@ -71,8 +72,9 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const passesClicks = !isLinux
   // With a menu open, a click beside it closes the menu.
   useClickThrough(passesClicks && panel === undefined)
+  const width = ended || (transcript.open && !passesClicks) ? CARD_WIDTH : undefined
   const placement = useCaptionPlacement(content, {
-    width: ended || (transcript.open && !passesClicks) ? CARD_WIDTH : undefined,
+    width,
     stripHeight: ended
       ? transcript.open
         ? TRANSCRIPT_ROOM
@@ -145,7 +147,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
         tabIndex={0}
         aria-label={t('interpretation.caption.window')}
         aria-description={t('interpretation.caption.move_hint')}
-        className="w-full shrink-0 cursor-grab rounded-xl active:cursor-grabbing"
+        className="relative w-full shrink-0 cursor-grab rounded-xl active:cursor-grabbing"
         {...move}>
         {ended ? (
           <CaptionEndCard
@@ -178,6 +180,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
             <CaptionFlow segments={session.segments} style={style} metrics={metrics} />
           </div>
         )}
+        {placement && width === undefined && <CaptionSides visible={showsToolbar} width={placement.widthPercent} />}
       </div>
       {!ended && (
         <div

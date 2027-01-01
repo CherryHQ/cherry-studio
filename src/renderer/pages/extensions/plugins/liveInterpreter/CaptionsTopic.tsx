@@ -18,9 +18,9 @@ import {
 } from '@renderer/components/interpretation/useCaptionLook'
 import { useMissingCaptionFonts } from '@renderer/components/interpretation/useMissingCaptionFonts'
 import type { InterpretationCaptionPreset } from '@shared/data/preference/preferenceTypes'
-import { captionBoxWidth, minCaptionWidthPercent } from '@shared/utils/interpretationCaption'
+import { captionBoxWidth, minCaptionWidthPercent, widenCaptionBox } from '@shared/utils/interpretationCaption'
 
-import { boxAtSpot, CAPTION_SPOTS, type CaptionSpot, linesOf, spotOf, widenBox } from './captionPlaces'
+import { boxAtSpot, CAPTION_SPOTS, type CaptionSpot, linesOf, spotOf } from './captionPlaces'
 import { CaptionScreen, type Draft, type Scene } from './CaptionScreen'
 import { ColorChoice, type OfferedColor } from './ColorChoice'
 import { Segments, Setting, SettingPanel, SettingSlider } from './Setting'
@@ -91,7 +91,12 @@ export function CaptionsTopic() {
   const placeName = t(spot ? SPOT_LABELS[spot] : 'interpretation.settings.spot.custom')
   // Captions near an edge stay near it, and all others keep their middle.
   const widened = (percent: number | null) =>
-    widenBox(savedBox, captionBoxWidth(workArea, percent), workArea, linesOf(savedBox, workArea).column ?? 'center')
+    widenCaptionBox(
+      savedBox,
+      captionBoxWidth(workArea, percent),
+      workArea,
+      linesOf(savedBox, workArea).column ?? 'center'
+    )
 
   return (
     <div className="space-y-3">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { boxAtSpot, CAPTION_SPOTS, linesOf, moveBox, spotOf, widenBox } from '../captionPlaces'
+import { boxAtSpot, CAPTION_SPOTS, linesOf, moveBox, spotOf } from '../captionPlaces'
 
 /** The second display, so positions do not start at zero. */
 const SCREEN = { x: 1440, y: 100, width: 1920, height: 1080 }
@@ -30,23 +30,5 @@ describe('places of the captions', () => {
 
   it('calls captions as wide as the display centred', () => {
     expect(linesOf({ ...BOX, x: 1440, width: 1920 }, SCREEN)).toEqual({ column: 'center' })
-  })
-
-  it.each([
-    ['left', 1700],
-    ['center', 1600],
-    ['right', 1500]
-  ] as const)('keeps the %s of the captions in place when they get wider', (held, x) => {
-    expect(widenBox(BOX, 1000, SCREEN, held)).toEqual({ ...BOX, width: 1000, x })
-  })
-
-  it('keeps centred captions centred through any number of small steps', () => {
-    let box = boxAtSpot('bottom_center', BOX, SCREEN)
-    for (let width = 801; width <= 1001; width += 25) box = widenBox(box, width, SCREEN, 'center')
-    expect(spotOf(box, SCREEN)).toBe('bottom_center')
-  })
-
-  it('moves wider captions back onto the display', () => {
-    expect(widenBox({ ...BOX, x: 2500 }, 1800, SCREEN, 'left')).toMatchObject({ x: 1560, width: 1800 })
   })
 })

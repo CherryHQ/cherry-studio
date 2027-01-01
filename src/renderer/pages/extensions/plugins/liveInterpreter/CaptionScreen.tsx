@@ -5,9 +5,9 @@ import type { CaptionLook } from '@renderer/components/interpretation/captionSty
 import { cn } from '@renderer/utils/style'
 import type { CaptionPlace, ScreenRect } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
-import { captionBoxWidth, minCaptionWidthPercent } from '@shared/utils/interpretationCaption'
+import { type CaptionBoxSide, pullCaptionBoxSide } from '@shared/utils/interpretationCaption'
 
-import { linesOf, moveBox, widenBox } from './captionPlaces'
+import { linesOf, moveBox } from './captionPlaces'
 import { CaptionBox } from './CaptionPreview'
 import type { PlaceChange } from './useCaptionPlace'
 
@@ -23,7 +23,7 @@ const ARROWS: Readonly<Record<string, readonly [x: number, y: number]>> = {
 }
 
 export type Scene = 'light' | 'dark'
-type Grip = 'move' | 'left' | 'right'
+type Grip = 'move' | CaptionBoxSide
 type Drag = { readonly grip: Grip; readonly x: number; readonly y: number }
 
 interface Props {
@@ -60,13 +60,7 @@ export function CaptionScreen({ look, pair, scene, place, box, onPreview, onPlac
         width: place.width
       }
     }
-    // Centred captions stay centred, so both sides move.
-    const centred = linesOf(from, workArea).column === 'center'
-    const wider = (grip === 'left' ? -byX : byX) * (centred ? 2 : 1)
-    const percent = Math.round(((from.width + wider) / workArea.width) * 100)
-    const width = Math.min(100, Math.max(minCaptionWidthPercent(workArea), percent))
-    const held = centred ? 'center' : grip === 'left' ? 'right' : 'left'
-    return { box: widenBox(from, captionBoxWidth(workArea, width), workArea, held), width }
+    return pullCaptionBoxSide(from, grip, byX, workArea)
   }
   const finish = () => {
     const change = drag.current?.last

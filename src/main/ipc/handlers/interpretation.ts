@@ -73,8 +73,12 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
     application.get('InterpretationCaptionWindowService').setLayout(senderId, layout),
   'ai.interpretation.caption_window.drag': async (step, { senderId }) =>
     application.get('InterpretationCaptionWindowService').drag(senderId, step),
+  'ai.interpretation.caption_window.drag_side': (input, { senderId }) =>
+    application.get('InterpretationCaptionWindowService').dragSide(senderId, input),
   'ai.interpretation.caption_window.move_by': async (offset, { senderId }) =>
     application.get('InterpretationCaptionWindowService').moveBy(senderId, offset),
+  'ai.interpretation.caption_window.widen_by': (percent, { senderId }) =>
+    application.get('InterpretationCaptionWindowService').widenBy(senderId, percent),
   'ai.interpretation.caption_window.pass_clicks': async (pass, { senderId }) =>
     application.get('InterpretationCaptionWindowService').passClicks(senderId, pass),
   'ai.interpretation.capture.attach': (_input, { senderId }) => callMicrophone((service) => service.attach(senderId)),

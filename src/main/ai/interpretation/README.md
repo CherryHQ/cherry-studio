@@ -66,6 +66,9 @@ opening something in it. `captionWindowBounds.ts` holds the arithmetic of that r
 
 `caption_window.get_place` and `set_place` serve the settings page, with or without an open window. The reset in the
 style panel uses `set_place` as well. Every move, also one made on the screen, sends `caption_window.place_changed`.
+`CaptionSides.tsx` changes the width on the screen (`caption_window.drag_side` and `widen_by`). It saves to the same
+preference as the settings page and follows the same rule, `pullCaptionBoxSide`: centred captions stay centred, and
+otherwise the other side stays where it is.
 
 That room is mostly empty, so clicks go to the application behind wherever nothing is visible
 (`caption_window.pass_clicks`). `useClickThrough.ts` decides that from the element under the pointer. Give an
