@@ -123,11 +123,13 @@ export type NavigationEventSchemas = {
   // events report what happened; requests give orders.
   'navigation.open_route_requested': { to: string }
   // Directed to each live full-chrome TabsProvider for an event-time snapshot.
+  // `browserOwner` asks about the Topic browser runtime instead of tabs: `route` counts only
+  // windows whose tabs still route to the Topic; `retained` also counts a turn-retained entry.
   'navigation.conversation_ownership_requested': {
     requestId: string
     target: ConversationNavigationTarget
     activeOnly?: boolean
-    browserOwner?: boolean
+    browserOwner?: 'route' | 'retained'
     turnStarting?: boolean
   }
   // Directed to exactly one selected owner/destination. The renderer confirms the

@@ -5,6 +5,7 @@ import { cacheService } from '@data/CacheService'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 import { useConversationNavigationOwner } from '../useConversationNavigationOwner'
@@ -45,13 +46,40 @@ describe('useConversationNavigationOwner', () => {
       emit('navigation.conversation_ownership_requested', {
         requestId: 'browser-check',
         target: { conversationType: 'assistant', conversationId: 'topic-1' },
-        browserOwner: true
+        browserOwner: 'retained'
       })
       expect(mocks.request).toHaveBeenLastCalledWith('navigation.report_conversation_ownership', {
         requestId: 'browser-check',
         ownsTarget: true
       })
     } finally {
+      topicBrowserRuntimeService.close('topic-1')
+    }
+  })
+
+  it('does not report a turn-retained browser entry as a topic route owner', () => {
+    const finishTurnStart = streamDispatchService.beginTurnStart('topic-1')
+    const ask = (browserOwner: 'route' | 'retained') => {
+      emit('navigation.conversation_ownership_requested', {
+        requestId: browserOwner,
+        target: { conversationType: 'assistant', conversationId: 'topic-1' },
+        browserOwner
+      })
+      return (mocks.request.mock.calls.at(-1) as unknown[] | undefined)?.[1]
+    }
+    try {
+      renderHook(() =>
+        useConversationNavigationOwner({ tabs: [], activeTabId: '', openTab: vi.fn(), setActiveTab: vi.fn() })
+      )
+      topicBrowserRuntimeService.syncOwners(new Map([['tab-a', 'topic-1']]))
+      expect(ask('route')).toEqual({ requestId: 'route', ownsTarget: true })
+
+      // The tab switched away while the turn is starting; the entry stays only for that turn.
+      topicBrowserRuntimeService.syncOwners(new Map())
+      expect(ask('route')).toEqual({ requestId: 'route', ownsTarget: false })
+      expect(ask('retained')).toEqual({ requestId: 'retained', ownsTarget: true })
+    } finally {
+      finishTurnStart(false)
       topicBrowserRuntimeService.close('topic-1')
     }
   })

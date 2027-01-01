@@ -1350,7 +1350,10 @@ The host derives Topic ownership from the tab's conversation URL outside Activit
 or retargeting that URL or closing the last owning tab releases idle pages. A pending,
 streaming or approval-paused turn can still use existing pages and open new ones. Once the
 turn ends, the host releases those pages unless a tab owns the Topic again. Hiding a page
-preserves ownership. Ownership transfers are reconciled atomically.
+preserves ownership. Ownership transfers are reconciled atomically. A Topic's first page goes to
+a window whose tabs still route to the Topic, with focus deciding only among those windows. A
+window that retains the Topic only for an active turn receives it when no such window remains.
+Later pages follow the window that already holds the Topic's registered guests.
 Browser navigation, history, import UI and cursor rendering are shared with Agent browsers.
 
 `settings.enableBrowser` is an assistant-level opt-out, defaulting to enabled when absent.

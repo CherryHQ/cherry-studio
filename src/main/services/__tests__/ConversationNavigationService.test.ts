@@ -106,11 +106,70 @@ describe('ConversationNavigationService', () => {
     expect(mocks.send).toHaveBeenCalledWith('main-1', 'navigation.conversation_ownership_requested', {
       requestId,
       target: { conversationType: 'assistant', conversationId: 'topic-1' },
-      browserOwner: true
+      browserOwner: 'route'
     })
     service.reportOwnership(requestId, 'main-1', true)
     service.reportOwnership(requestId, 'sub-1', true)
     await expect(owner).resolves.toBe('sub-1')
+  })
+
+  it('gives the first page to a window still routing the topic over a focused window that only retains it', async () => {
+    mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
+      type === WindowType.Main
+        ? [windowInfo('main-1', WindowType.Main, { isFocused: true })]
+        : [windowInfo('sub-1', WindowType.SubWindow)]
+    )
+    const owner = service.findBrowserOwner('topic-1', new AbortController().signal)
+    const requestId = ownershipRequestId()
+    expect(mocks.send).toHaveBeenCalledWith('sub-1', 'navigation.conversation_ownership_requested', {
+      requestId,
+      target: { conversationType: 'assistant', conversationId: 'topic-1' },
+      browserOwner: 'route'
+    })
+    service.reportOwnership(requestId, 'main-1', false)
+    service.reportOwnership(requestId, 'sub-1', true)
+    await expect(owner).resolves.toBe('sub-1')
+    expect(mocks.send).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'navigation.conversation_ownership_requested',
+      expect.objectContaining({ browserOwner: 'retained' })
+    )
+  })
+
+  it('falls back to a turn-retained browser owner only after every window reports no topic route', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const owner = service.findBrowserOwner('topic-1', controller.signal)
+    try {
+      // A window that has not answered may still route the topic, so retry the route probe.
+      const unanswered = ownershipRequestId()
+      service.reportOwnership(unanswered, 'main-1', false)
+      await vi.advanceTimersByTimeAsync(250)
+      const routeRequest = ownershipRequestId()
+      expect(routeRequest).not.toBe(unanswered)
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'navigation.conversation_ownership_requested',
+        expect.objectContaining({ browserOwner: 'retained' })
+      )
+
+      service.reportOwnership(routeRequest, 'main-1', false)
+      service.reportOwnership(routeRequest, 'sub-1', false)
+      await vi.advanceTimersByTimeAsync(0)
+      const retainedRequest = ownershipRequestId()
+      expect(mocks.send).toHaveBeenCalledWith('main-1', 'navigation.conversation_ownership_requested', {
+        requestId: retainedRequest,
+        target: { conversationType: 'assistant', conversationId: 'topic-1' },
+        browserOwner: 'retained'
+      })
+      service.reportOwnership(retainedRequest, 'main-1', true)
+      service.reportOwnership(retainedRequest, 'sub-1', false)
+      await expect(owner).resolves.toBe('main-1')
+    } finally {
+      controller.abort()
+      await owner.catch(() => undefined)
+      vi.useRealTimers()
+    }
   })
 
   it('discovers a minimized detached browser owner without querying the hidden standby', async () => {

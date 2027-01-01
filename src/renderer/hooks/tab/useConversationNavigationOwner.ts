@@ -60,7 +60,12 @@ export function useConversationNavigationOwner({
         return
       }
       if (browserOwner) {
-        reportOwnership(requestId, topicBrowserRuntimeService.hasOwner(target.conversationId))
+        reportOwnership(
+          requestId,
+          browserOwner === 'route'
+            ? topicBrowserRuntimeService.hasTabOwner(target.conversationId)
+            : topicBrowserRuntimeService.hasOwner(target.conversationId)
+        )
         return
       }
       const candidates = activeOnly ? tabs.filter((tab) => tab.id === activeTabId) : tabs

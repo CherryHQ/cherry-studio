@@ -137,15 +137,23 @@ export class ConversationNavigationService extends BaseService {
     return busy(sessionTopic) || (!!selected && selected !== sessionTopic && busy(selected))
   }
 
+  /**
+   * Chooses the window that creates a Topic's first browser page. A window still routing the Topic
+   * wins over one that only retains it for an active turn, because the retaining window releases its
+   * pages when the turn ends. Focus decides only within each group; a retained owner is used only
+   * when no window routes the Topic any more.
+   */
   public async findBrowserOwner(topicId: string, signal: AbortSignal): Promise<WindowId | undefined> {
     const target: ConversationNavigationTarget = { conversationType: 'assistant', conversationId: topicId }
     while (!this.isStopping) {
-      signal.throwIfAborted()
-      const snapshot = await this.queryOwners(getFullChromeWindowInfos(true), target, false, 'browserOwner')
-      signal.throwIfAborted()
-      if (!snapshot || this.isStopping) return undefined
-      const liveWindows = getFullChromeWindowInfos(true)
-      if (liveWindows.every((window) => snapshot.respondingWindowIds.includes(window.id))) {
+      for (const probe of ['browserRoute', 'browserOwner'] as const) {
+        signal.throwIfAborted()
+        const snapshot = await this.queryOwners(getFullChromeWindowInfos(true), target, false, probe)
+        signal.throwIfAborted()
+        if (!snapshot || this.isStopping) return undefined
+        const liveWindows = getFullChromeWindowInfos(true)
+        // An unanswered window may still route the Topic; never fall back to a retained owner past it.
+        if (!liveWindows.every((window) => snapshot.respondingWindowIds.includes(window.id))) break
         const owner = liveWindows
           .filter((window) => snapshot.ownerWindowIds.includes(window.id))
           .sort(compareWindowPriority)[0]
@@ -301,7 +309,7 @@ export class ConversationNavigationService extends BaseService {
     windows: WindowInfo[],
     target: ConversationNavigationTarget,
     activeOnly = false,
-    probe?: 'browserOwner' | 'turnStarting'
+    probe?: 'browserRoute' | 'browserOwner' | 'turnStarting'
   ): Promise<({ requestId: string } & OwnershipSnapshot) | null> {
     const requestId = `conversation-navigation:${this.nextRequestId++}`
     if (windows.length === 0) {
@@ -324,7 +332,8 @@ export class ConversationNavigationService extends BaseService {
           requestId,
           target,
           ...(activeOnly ? { activeOnly: true } : {}),
-          ...(probe === 'browserOwner' ? { browserOwner: true } : {}),
+          ...(probe === 'browserRoute' ? { browserOwner: 'route' as const } : {}),
+          ...(probe === 'browserOwner' ? { browserOwner: 'retained' as const } : {}),
           ...(probe === 'turnStarting' ? { turnStarting: true } : {})
         })
       }

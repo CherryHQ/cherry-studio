@@ -65,6 +65,8 @@ export class AgentBrowserRuntimeService {
   getIds = () => this.ids
   hasSession = (sessionId: string) => this.sessions.has(sessionId)
   hasOwner = (sessionId: string) => this.owners.has(sessionId)
+  /** True only while a tab still owns the session, not while an active turn merely retains it. */
+  hasTabOwner = (sessionId: string) => (this.owners.get(sessionId)?.size ?? 0) > 0
   getPages = (sessionId: string) => this.sessions.get(sessionId)?.pages ?? emptyPages
   get = (sessionId: string, pageId = this.sessions.get(sessionId)?.activePageId) =>
     this.getPages(sessionId).find((page) => page.pageId === pageId)
