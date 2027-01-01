@@ -17,7 +17,6 @@ import {
 } from '@main/core/lifecycle'
 import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import {
-  type CaptionSegment,
   LIVE_INTERPRETER_PLUGIN_ID,
   type InterpretationClock,
   type InterpretationDirection,
@@ -151,12 +150,12 @@ export class InterpretationSessionService extends BaseService {
   /** For the main process: a gap became known only after its session had ended, or even been replaced. */
   readonly onLateGap: Event<LateGap> = this._onLateGap.event
   private lastEnd?: { readonly sessionId: string; readonly at: number }
+  private readonly _onSessionEvent = new Emitter<InterpretationSessionEvent>()
+  /** For the main process: everything that windows receive in `ai.interpretation.session_event`. */
+  readonly onSessionEvent: Event<InterpretationSessionEvent> = this._onSessionEvent.event
   private readonly _onAudio = new Emitter<SpeechPcmChunk>()
   /** The sound that the engine of the active session receives, for others who listen to it. They must not block. */
   readonly onAudio: Event<SpeechPcmChunk> = this._onAudio.event
-  private readonly _onCaption = new Emitter<CaptionSegment>()
-  /** Every caption of the active session that was published, and every newer revision of it. */
-  readonly onCaption: Event<CaptionSegment> = this._onCaption.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -186,8 +185,8 @@ export class InterpretationSessionService extends BaseService {
     this._onStateChanged.dispose()
     this._onTextDropped.dispose()
     this._onLateGap.dispose()
+    this._onSessionEvent.dispose()
     this._onAudio.dispose()
-    this._onCaption.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -362,9 +361,10 @@ export class InterpretationSessionService extends BaseService {
 
   /**
    * Says who speaks in a caption, for whoever listens besides the engine. It may come after the caption was shown
-   * and after the session ended, and later revisions keep it. Ignored once that caption is gone.
+   * and after the session ended, and later revisions keep it. Without a speaker it takes back what was said before.
+   * Ignored once that caption is gone.
    */
-  labelSpeaker(sessionId: string, segmentId: string, speakerId: string): void {
+  labelSpeaker(sessionId: string, segmentId: string, speakerId: string | undefined): void {
     if (!this.isLatest(sessionId)) return
     const change = this.transcript.label(segmentId, speakerId)
     if (change) this.publish(sessionId, { type: 'speaker', ...change })
@@ -554,7 +554,6 @@ export class InterpretationSessionService extends BaseService {
         const published = this.transcript.apply(segment)
         if (published) {
           this.publish(session.id, { type: 'segment', segment: published })
-          this._onCaption.fire(published)
         } else {
           logger.debug('Ignored a caption revision', { sessionId: session.id, revision: segment.revision })
         }
@@ -678,6 +677,7 @@ export class InterpretationSessionService extends BaseService {
   private publish(sessionId: string, body: EventBody): void {
     const event: InterpretationSessionEvent = { ...body, sequence: ++this.sequence, sessionId }
     application.get('IpcApiService').broadcast('ai.interpretation.session_event', event)
+    this._onSessionEvent.fire(event)
   }
 
   private async reserveAudio(): Promise<Disposable> {

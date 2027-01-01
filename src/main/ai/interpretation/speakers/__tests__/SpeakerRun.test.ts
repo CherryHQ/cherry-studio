@@ -9,7 +9,7 @@ import { ANNA, BEN, FakeVoiceStream, speak } from './voiceStreamFake'
 describe('finding the speaker of each caption', () => {
   let stream: FakeVoiceStream
   let run: SpeakerRun
-  let labels: Record<string, string>
+  let labels: Record<string, string | undefined>
   let turns: number[]
 
   const begin = (ready: Promise<void> = Promise.resolve()) => {
@@ -60,6 +60,18 @@ describe('finding the speaker of each caption', () => {
     await hear(...speak(1_900, [BEN, 4_000], [0, 1_000]))
     caption('a', 0, 5_500)
     expect(labels).toEqual({ a: 'voice-2' })
+  })
+
+  it('takes an early label back when the complete caption leaves it open who spoke', async () => {
+    caption('a', 0)
+    await hear(...speak(0, [ANNA, 1_800]))
+    expect(labels).toEqual({ a: 'voice-1' })
+
+    // Until the caption is complete, one of them may still turn out to say most of it.
+    await hear(...speak(1_800, [BEN, 1_800], [0, 1_000]))
+    expect(labels).toEqual({ a: 'voice-1' })
+    caption('a', 0, 3_350)
+    expect(labels).toEqual({ a: undefined })
   })
 
   it('leaves a caption alone when two people share it or nobody is heard', async () => {
@@ -132,6 +144,18 @@ describe('finding the speaker of each caption', () => {
     await hear(...speak(500, [ANNA, 2_000]))
     await run.finish()
     expect(labels).toEqual({})
+  })
+
+  it('keeps checked labels after a failure, and takes back the ones that it could not check any more', async () => {
+    caption('checked', 0, 1_000)
+    caption('early', 1_500)
+    await hear(...speak(0, [ANNA, 3_600]))
+    expect(labels).toEqual({ checked: 'voice-1', early: 'voice-1' })
+
+    stream.fail(new Error('device lost'))
+    await vi.waitFor(() => expect(labels).toEqual({ checked: 'voice-1', early: undefined }))
+    caption('early', 1_500, 9_000)
+    expect(labels).toEqual({ checked: 'voice-1', early: undefined })
   })
 
   it('labels the last captions of a session and then ends the model', async () => {

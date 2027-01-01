@@ -149,6 +149,9 @@ describe('CaptionWindow', () => {
 
     await send({ type: 'speaker', speaker: { id: 'v1', number: 1, name: 'Anna', match: 'manual' }, segmentIds: ['b'] })
     expect(groups()).toEqual(['Speaker 2Question?问题？', 'AnnaAnswer.回答。'])
+
+    await send({ type: 'speaker', segmentIds: ['a'] })
+    expect(groups()).toEqual(['Question?问题？', 'AnnaAnswer.回答。'])
   })
 
   it('marks words that may still change', async () => {
