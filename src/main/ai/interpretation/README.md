@@ -157,6 +157,8 @@ windows receive, captions included.
   treated correctly. Nothing else may decide whether a source can hear the voice.
 - A second source joins through `getSources`. Say `ownSoundLeftOut: true` only if its capture is known to leave out
   Cherry Studio. Otherwise nothing is read in that session.
+- Beside system sound, a reading waits for a pause only until the oldest sentence is four seconds old. Speech is
+  detected in the mix, and a call may never pause.
 - An engine that returns speech itself would supply its sound where `synthesize` does now. Everything after that stays.
 
 ## Add an engine
