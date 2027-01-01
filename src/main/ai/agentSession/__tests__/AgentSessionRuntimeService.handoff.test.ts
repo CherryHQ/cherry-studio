@@ -2789,14 +2789,15 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     // 9b. Push-only connection (ACP / Codex / Cursor without getContextUsage):
     // never borrows session-wide CacheService, scopes by (contextId, modelId, epoch), clears on non-confirmed events.
     const pushConn = { contextId: 'ctx-push-isolated' } as never
-    const pushEntry = {
+    const pushEntryBase = {
       sessionId: 'roll-session',
       agentType: 'codex',
       modelId: 'test::small-64k',
       contextUsageModel: 'test::small-64k',
       contextUsageEpoch: 1,
       runtimeState: { connection: { kind: 'connected', connection: pushConn } }
-    } as never
+    }
+    const pushEntry = pushEntryBase as never
     entriesMap.set('roll-session', pushEntry)
 
     await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toBeUndefined()
@@ -2810,7 +2811,7 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     await expect(
       service['readConfirmedContextUsage'](pushEntry, otherPushConn, 'test::small-64k')
     ).resolves.toBeUndefined()
-    const bumpedPushEntry = { ...pushEntry, contextUsageEpoch: 2 } as never
+    const bumpedPushEntry = { ...pushEntryBase, contextUsageEpoch: 2 } as never
     await expect(
       service['readConfirmedContextUsage'](bumpedPushEntry, pushConn, 'test::small-64k')
     ).resolves.toBeUndefined()
