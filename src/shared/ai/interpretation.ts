@@ -198,6 +198,20 @@ export interface SpokenTranslationState {
   readonly problem?: SpokenTranslationProblem
 }
 
+export interface SpokenVoiceOption {
+  readonly modelId: string
+  readonly voice: string
+  readonly name: string
+  readonly locale: string
+}
+
+/** What a computer can read one language with. */
+export interface SpokenVoiceList {
+  /** The voice that reads it without a choice. Absent if there is none. */
+  readonly standard?: SpokenVoiceOption
+  readonly voices: readonly SpokenVoiceOption[]
+}
+
 /** A complete WAV file, or why the language cannot be read. */
 export type SpokenSample = { readonly audio: Uint8Array } | { readonly problem: SpokenTranslationProblem }
 
