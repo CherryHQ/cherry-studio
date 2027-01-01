@@ -117,12 +117,37 @@ required service tier.`,
       }
     })
 
-    it('does not tell AI diagnosis that a Groq token rate limit exhausted the balance', async () => {
-      const message =
+    it.each([
+      [
+        'with provider error code',
         '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+      ],
+      [
+        'without provider error code',
+        'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 15123. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.'
+      ]
+    ] as const)(
+      'gives payload guidance instead of retry or quota advice for an oversized Groq TPM rejection (%s)',
+      async (_, message) => {
+        respondWith(JSON.stringify({ summary: 'Request too large', category: 'payload', explanation: '', steps: [] }))
+
+        await diagnoseError(makeError({ message }), 'en', { providerId: 'groq' })
+
+        const input = requestInput()
+        const context = input.system?.split('## Context\n')[1]?.split('\n')[0]
+        expect(context).toContain('payload is too large')
+        expect(context).not.toContain('waiting briefly before retrying')
+        expect(context).not.toContain('quota or account balance is exhausted')
+        expect(JSON.parse(input.prompt as string).message).toBe(message)
+      }
+    )
+
+    it('does not tell AI diagnosis that a temporary Groq token rate limit exhausted the balance', async () => {
+      const message =
+        '429: {"error":{"message":"Rate limit reached on tokens per minute (TPM): Limit 8000, Used 7500, Requested 1000. Please try again in 3.75s. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
       respondWith(JSON.stringify({ summary: 'Token rate limit', category: 'rate_limit', explanation: '', steps: [] }))
 
-      await diagnoseError(makeError({ message }), 'en', { providerId: 'groq' })
+      await diagnoseError(makeError({ message, statusCode: 429 }), 'en', { providerId: 'groq' })
 
       const input = requestInput()
       const context = input.system?.split('## Context\n')[1]?.split('\n')[0]

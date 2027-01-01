@@ -14,6 +14,7 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
+  isRequestExceedingTokenRateLimit,
   parseInsufficientCreditMaxTokens
 } from '@shared/utils/errorCategory'
 
@@ -153,7 +154,13 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     return `## Context\n${provider} could not decode the inline image in this request: its data is not valid base64, often because it holds non-ASCII characters. This is a request error, so suggest checking the attachment and re-attaching or re-encoding the image. Do not suggest waiting out throttling, slowing requests, or switching models for higher limits.\n`
   }
 
-  if (status === 429 || msg.includes('rate_limit') || msg.includes('rate limit') || msg.includes('too many requests')) {
+  const payloadTooLargeHint = `## Context\nThe request payload is too large for an intermediate proxy or provider. Suggest starting a new topic, removing large attachments, or summarize conversation history before retrying. DO NOT suggest changing the API key or billing.\n`
+  const oversizedTokenRateLimit = isRequestExceedingTokenRateLimit(msg)
+
+  if (
+    !oversizedTokenRateLimit &&
+    (status === 429 || msg.includes('rate_limit') || msg.includes('rate limit') || msg.includes('too many requests'))
+  ) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\nThe user is hitting a rate limit on ${provider} due to too many requests in a short window. This is NOT a billing or quota issue - the user has not run out of credit. Suggest waiting briefly before retrying, slowing down request frequency, or switching to a model with a higher rate limit. DO NOT mention billing, recharging, top-up, or running out of quota.\n`
   }
@@ -162,6 +169,10 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   if (status === 404 || msg.includes('model_not_found') || msg.includes('model not found')) {
     const model = errorInfo.modelId || context?.modelId || 'unknown'
     return `## Context\nModel "${model}" was not found. The model may be deprecated, the ID may be wrong, or the user's API plan may not include this model.\n`
+  }
+
+  if (oversizedTokenRateLimit) {
+    return payloadTooLargeHint
   }
 
   if (
@@ -197,7 +208,7 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     msg.includes('request entity too large') ||
     msg.includes('failed to buffer the request body: length limit exceeded')
   ) {
-    return `## Context\nThe request payload is too large for an intermediate proxy or provider. Suggest starting a new topic, removing large attachments, or summarize conversation history before retrying. DO NOT suggest changing the API key or billing.\n`
+    return payloadTooLargeHint
   }
 
   // Network / proxy. Mirrors the Chromium `net::ERR_*` transport tokens the shared
