@@ -4,13 +4,13 @@ Status: implemented
 
 [English](2026-12-06-generative-ui.md) | 中文
 
-部分被 [协议包收成一个核心模块，`render_ui` 的提供规则收到一处](../../proposed/architecture/2026-12-14-gen-ui-protocol-core-module.md) 取代：协议包现在通过四个入口把界面读成一份已经做好所有平台无关决定的文档，json-render 把这份文档映射成组件，Button 也只等它的消息引用到的必填字段。本 note 的其余内容仍然成立。
+部分被 [协议包收成一个核心模块，`render_ui` 的提供规则收到一处](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md) 取代：协议包现在通过四个入口把界面读成一份已经做好所有平台无关决定的文档，json-render 把这份文档映射成组件，Button 也只等它的消息引用到的必填字段。本 note 的其余内容仍然成立。
 
 ## Problem
 
 模型用 Markdown 回复。Markdown 能很好地展示文字、列表和表格，但需要一眼看清的数字（比如占比、趋势和进度）以及由几部分组成的状态总览，用它写出来都不好读。要用户在几个选项里挑一个，用户还得自己打字回一轮。Cherry Studio 在 `@cherrystudio/ui` 里有一套设计系统，但模型没法在回复里用它。
 
-相邻的两个功能都不覆盖这件事。HTML 代码块预览运行的是模型自己写的标记，不在设计系统之内。[MCP Apps](../../proposed/feature/2026-11-24-desktop-mcp-apps.md) 承载的是第三方 MCP 服务器自带的界面。两者都不能让模型拼装 Cherry Studio 自己的组件。
+相邻的两个功能都不覆盖这件事。HTML 代码块预览运行的是模型自己写的标记，不在设计系统之内。[MCP Apps](../../implemented/feature/2026-11-24-desktop-mcp-apps.md) 承载的是第三方 MCP 服务器自带的界面。两者都不能让模型拼装 Cherry Studio 自己的组件。
 
 Cherry Studio 移动端通过远程访问显示智能体会话的工具调用，并带有完整输入。所以回复里存下的内容在移动端也必须能渲染，包括比生成它的桌面端更旧或更新的 app 版本。
 
@@ -86,7 +86,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 - **开关：** 设置里「内置工具」分组下单独一页「界面组件」，上面有一个全局开关，同时管助手话题和智能体会话里的 `render_ui`，默认开启。关掉后，助手话题从下一次请求起、智能体会话从下一轮起，不再提供这个工具和它的提示词段落。对话里已有的界面照常渲染，也照常可以交互。智能体会话里，智能体编辑弹窗的内置工具列表还提供一个存在 `disabledTools` 中的 per-Agent `render_ui` 开关；关掉后只对那个智能体撤下工具和提示词段落，全局开关保持不变（[内置插件工具目录](../architecture/2026-12-24-agent-builtin-plugin-tool-catalog.md)）。
 - **助手话题：** `render_ui` 是内置工具。开关打开时，每次请求都提供，从不延迟加载，自动批准。
-- **智能体会话：** 进程内的 `cherry-tools` MCP 服务器注册 `render_ui`，并带上 MCP 的 `_meta['anthropic/alwaysLoad']` 键。Claude Agent SDK 原生读取这个键。Pi Durable 只读取 `cherry-tools` 工具上的这个键。这些工具不进工具搜索，一开始就提供，让模型能看到。这修改了 [Pi Durable MCP 工具搜索发现](../bug-fix/2026-11-13-pi-durable-mcp-tool-search-discovery.md) 中的延迟加载规则，那篇 note 记录了这个例外。第三方服务器不能借这个键常驻 Pi 的提示词，它们的工具仍然延迟加载。Claude Agent SDK 对所有服务器都认这个键，与本次改动无关。[#26591](https://github.com/CherryHQ/cherry-studio/issues/26591) 跟进其他应该一开始就提供的 `cherry-tools` 工具。在 Pi Durable 里，`render_ui` 只能由模型直接调用，codemode 脚本调用不了：消息直接根据这次工具调用绘制界面，从脚本调用时屏幕上什么也不会出现。内置的 Doctor 智能体不提供 `render_ui`，因为它运行时没有消息列表。
+- **智能体会话：** 进程内的 `cherry-tools` MCP 服务器注册 `render_ui`，并带上 MCP 的 `_meta['anthropic/alwaysLoad']` 键。Claude Agent SDK 原生读取这个键。Pi Durable 只读取 `cherry-tools` 工具上的这个键。这些工具不进工具搜索，一开始就提供，让模型能看到。这修改了 [Pi Durable MCP 工具搜索发现](../../archived/bug-fix/2026-11-13-pi-durable-mcp-tool-search-discovery.md) 中的延迟加载规则，那篇 note 记录了这个例外。第三方服务器不能借这个键常驻 Pi 的提示词，它们的工具仍然延迟加载。Claude Agent SDK 对所有服务器都认这个键，与本次改动无关。[#26591](https://github.com/CherryHQ/cherry-studio/issues/26591) 跟进其他应该一开始就提供的 `cherry-tools` 工具。在 Pi Durable 里，`render_ui` 只能由模型直接调用，codemode 脚本调用不了：消息直接根据这次工具调用绘制界面，从脚本调用时屏幕上什么也不会出现。内置的 Doctor 智能体不提供 `render_ui`，因为它运行时没有消息列表。
 - **渠道：** 接了微信、Telegram 等渠道的会话不提供 `render_ui`，因为通过渠道看消息的人只能收到文字。没接渠道的会话照常提供，包括定时任务。接入或解除渠道都会重建会话的 MCP 连接，所以工具集跟随渠道状态。
 - **子代理：** Claude Code 的子代理和 Pi Durable 的子任务都是给父 agent 干活，父 agent 只读它们最后的文字，看不到画出来的界面，所以两者都不能用 `render_ui`。不继承父级上下文的 Pi Durable 子任务只拿到工作区上下文和工作目录，工具里也没有 `render_ui`。Claude Code 的子代理，以及 fork 出来或 Agent 设为继承上下文的 Pi Durable 子任务，保留父级的工具和提示词（包括 Inline UI 段落），对它们在调用时拒绝，并在理由里让模型改用文字回答。Claude Code 靠钩子输入里的 `agent_id` 认出子代理的调用；Pi Durable 靠调用所在线程不是会话的根线程认出子任务的调用。`agent_delegate` 委派出去的会话是人能打开的普通会话，照常提供。
 - **划词动作窗口：** 划词工具栏的动作会打开一个只显示一条回复、不能再发消息的窗口，所以它的请求不提供 `render_ui`。快捷助手和划词智能体窗口可以继续发消息，所以照常提供，Button 也通过它们发出；快捷助手里 Button 发出的消息使用窗口当前设置的模型。

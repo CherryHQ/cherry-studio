@@ -7,6 +7,7 @@ import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
+import { isReadImageResultPart } from '../tools/agent/readToolImages'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { readCachedCherryMeta } from '../tools/model/cherryMetaCache'
@@ -143,12 +144,13 @@ export function isAskUserQuestionPart(part: CherryMessagePart): boolean {
   return isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
-function isInlineResultToolPart(part: CherryMessagePart): boolean {
+export function isInlineResultToolPart(part: CherryMessagePart): boolean {
   return (
     isChannelAuthQrPart(part) ||
     agentInlineResultPresentationRegistry.isResultPart(part) ||
     isGeneratedImageResultPart(part) ||
-    isGenUiResultPart(part)
+    isGenUiResultPart(part) ||
+    isReadImageResultPart(part)
   )
 }
 

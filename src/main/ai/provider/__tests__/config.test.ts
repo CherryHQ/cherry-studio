@@ -34,11 +34,12 @@ import type { AuthConfig } from '@shared/data/types/provider'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { splitParamValues } from '../../utils/imageOptions'
+import { runWithResponsesStoreObserver } from '../../utils/responsesSseNormalizer'
 import { resolveImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
+import { resolveWireModelId } from '../endpoint'
 import { resolveSdkConfig } from '../sdkConfig'
 
 // Key-backed builders resolve their serving API key lazily; Vertex/Bedrock read
@@ -58,7 +59,7 @@ const { buildCherryCloudProviderConfigMock, generateSignatureMock, getCopilotTok
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     resolveApiKey: resolveApiKeyMock,
-    getAuthConfig: getAuthConfigMock,
+    getAuthConfigForRuntime: getAuthConfigMock,
     getByProviderId: getByProviderIdMock
   }
 }))
@@ -81,6 +82,7 @@ vi.mock('@main/services/CopilotService', () => ({
 // Import the SUT after the mock is declared.
 const { providerToAiSdkConfig, resolveProviderAiSdkConfig } = await import('../config')
 const { ModelUnavailableError } = await import('../cherryCloud')
+const { resolveEffectiveEndpoint } = await import('../endpoint')
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -429,6 +431,119 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
       expect(config.providerSettings).toMatchObject({ headers: { [name]: 'custom' } })
       expect(config.conversationHeader).toBeUndefined()
+    })
+
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'openai-compatible', 'openai-compatible'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', 'openai'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'open-responses', 'open-responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic', 'anthropic']
+    ] as const)(
+      'attaches the session header for a custom provider on %s using adapter %s',
+      async (endpoint, adapterFamily, expected) => {
+        const provider = makeProvider({
+          id: 'custom-provider',
+          defaultChatEndpoint: endpoint,
+          endpointConfigs: { [endpoint]: { baseUrl, adapterFamily } }
+        })
+        const config = await providerToAiSdkConfig(
+          provider,
+          makeModel({ providerId: provider.id, endpointTypes: [endpoint] })
+        )
+        expect(config.providerId).toBe(expected)
+        expect(config.conversationHeader).toBe('CommandCode-Session-Id')
+      }
+    )
+
+    it.each([
+      'https://api.commandcode.ai/provider',
+      'https://api.commandcode.ai/provider/v1/',
+      'https://api.commandcode.ai/provider/v1/chat/completions#',
+      'https://api.commandcode.ai/provider#'
+    ])('attaches the session header for custom provider URL variant %s', async (url) => {
+      const provider = makeProvider({
+        id: 'custom-provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: url, adapterFamily: 'openai-compatible' }
+        }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBe('CommandCode-Session-Id')
+    })
+
+    it.each(['CommandCode-Session-Id', 'commandcode-session-id'])(
+      'respects an explicit %s on a custom provider targeting Command Code',
+      async (name) => {
+        const provider = makeProvider({
+          id: 'custom-provider',
+          settings: { extraHeaders: { [name]: 'custom' } },
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' } }
+        })
+        const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+        expect(config.providerSettings).toMatchObject({ headers: { [name]: 'custom' } })
+        expect(config.conversationHeader).toBeUndefined()
+      }
+    )
+
+    it.each(['', '   '])(
+      'still declares the session header when a custom provider has blank explicit header %j',
+      async (value) => {
+        const provider = makeProvider({
+          id: 'custom-provider',
+          settings: { extraHeaders: { 'CommandCode-Session-Id': value } },
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' } }
+        })
+        const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+        expect(config.conversationHeader).toBe('CommandCode-Session-Id')
+      }
+    )
+
+    it.each([
+      'https://api.commandcode.ai.example.test/provider/v1',
+      'http://api.commandcode.ai/provider/v1',
+      'https://api.commandcode.ai:8443/provider/v1',
+      'https://api.commandcode.ai/other/v1',
+      'https://api.commandcode.ai/provider-fake/v1',
+      'https://api.openai.com/v1'
+    ])('does not attach the session header for non-matching custom provider URL %s', async (url) => {
+      const provider = makeProvider({
+        id: 'custom-provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: url, adapterFamily: 'openai-compatible' }
+        }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBeUndefined()
+    })
+
+    it('preserves an existing conversationHeader declared by another builder', async () => {
+      const provider = makeProvider({
+        id: 'custom-opencode',
+        presetProviderId: 'opencode',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' } }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBe('x-opencode-session')
+    })
+
+    it('still attaches the session header for the built-in commandcode preset on a proxy URL', async () => {
+      const provider = makeProvider({
+        id: 'commandcode',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://proxy.example.test/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBe('CommandCode-Session-Id')
     })
   })
 
@@ -894,6 +1009,14 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(config.providerId).toBe('azure-anthropic')
       // The anthropic branch normalizes the host WITHOUT the '/openai' suffix.
       expect(settings.baseURL).not.toMatch(/\/openai$/)
+
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+      const response = config.providerSettings.fetch!('https://myres.openai.azure.com/anthropic/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(32 * 1024 * 1024) }] })
+      })
+      await expect(response).rejects.toMatchObject({ statusCode: 413 })
+      expect(net.fetch).not.toHaveBeenCalled()
     })
 
     it('uses the provider default endpoint to route an Azure provider to azure-anthropic', async () => {
@@ -1049,6 +1172,53 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 
+  it.each([
+    ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'claude-opus-5-5@default', true],
+    ['aihubmix', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'claude-sonnet-4', true],
+    ['dmxapi', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'anthropic/claude-sonnet-4', true],
+    ['aihubmix', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gpt-4o', false],
+    ['dmxapi', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gemini-2.5-pro', false]
+  ] as const)(
+    'applies the Messages limit by runtime route for %s on %s with %s',
+    async (adapterFamily, endpoint, apiModelId, messages) => {
+      const provider = makeProvider({
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily, baseUrl: 'https://example.test' } }
+      })
+      const vertex = adapterFamily === 'google-vertex'
+      if (vertex) getAuthConfigMock.mockReturnValue({ type: 'iam-gcp', project: 'test', location: 'global' })
+      const model = makeModel({ apiModelId, endpointTypes: vertex ? [] : [endpoint] })
+      const config = await providerToAiSdkConfig(provider, model)
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+      const response = config.providerSettings.fetch!('https://example.test', {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(32 * 1024 * 1024) }] })
+      })
+      if (messages) await expect(response).rejects.toMatchObject({ statusCode: 413 })
+      else await expect(response).resolves.toMatchObject({ status: 200 })
+      expect(net.fetch).toHaveBeenCalledTimes(messages ? 0 : 1)
+    }
+  )
+
+  it('allows exactly 32 MiB of Messages JSON and rejects one extra UTF-8 byte', async () => {
+    const provider = makeProvider({
+      id: 'anthropic',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com', adapterFamily: 'anthropic' }
+      }
+    })
+    const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+    const send = (body: string) =>
+      config.providerSettings.fetch!('https://api.anthropic.com/v1/messages', { method: 'POST', body })
+    vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+    const body = JSON.stringify({ messages: [{ role: 'user', content: '' }] })
+    const padding = 'a'.repeat(32 * 1024 * 1024 - body.length - 1)
+    expect((await send(body.replace('""', `"${padding}a"`))).status).toBe(200)
+    await expect(send(body.replace('""', `"${padding}é"`))).rejects.toMatchObject({ statusCode: 413 })
+    expect(net.fetch).toHaveBeenCalledTimes(1)
+  })
+
   describe('CherryIn routing (default chat endpoint upgrades to cherryin-chat variant)', () => {
     it('routes the default cherryin chat endpoint to buildCherryinConfig, not the generic builder (REGRESSION)', async () => {
       // The resolver upgrades the default OpenAI chat endpoint to the `cherryin-chat` variant,
@@ -1111,6 +1281,28 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(config.providerId).toBe('cherryin')
       expect(config.providerSettings).toMatchObject({ endpointType: 'openai-response' })
+    })
+
+    it('rejects three 9 MiB PDFs before the first CherryIN Messages upload', async () => {
+      const provider = makeProvider({
+        id: 'cherryin',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' }
+        }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+      const config = await providerToAiSdkConfig(provider, model)
+      const chat = createCherryIn(config.providerSettings as CherryInProviderSettings).languageModel(
+        'anthropic/claude-opus-5.5'
+      )
+      const data = new Uint8Array(9 * 1024 * 1024)
+      const pdf = { type: 'file' as const, mediaType: 'application/pdf', data }
+      vi.mocked(net.fetch).mockResolvedValue(new Response('Payload too large', { status: 413 }))
+
+      await expect(chat.doGenerate({ prompt: [{ role: 'user', content: [pdf, pdf, pdf] }] })).rejects.toMatchObject({
+        statusCode: 413
+      })
+      expect(vi.mocked(net.fetch).mock.calls.length).toBe(0)
     })
 
     it('generates Nano Banana 2.1 images at 2K via CherryIN generateContent', async () => {
@@ -2015,6 +2207,122 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(radeonSettings).not.toHaveProperty('request_source')
     })
 
+    it('rejects Radeon Cloud serialized request bodies above 5 MiB locally before dispatch while allowing under-cap and non-Radeon requests (#28715)', async () => {
+      vi.mocked(net.fetch).mockClear()
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+
+      const radeonProvider = makeProvider({
+        id: 'radeon-cloud',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://developer.amd.com.cn/radeon/api/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const openAIProvider = makeProvider({
+        id: 'openai',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://api.openai.com/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+
+      const radeonConfig = await providerToAiSdkConfig(radeonProvider, model)
+      const openAIConfig = await providerToAiSdkConfig(openAIProvider, model)
+      const radeonFetch = radeonConfig.providerSettings.fetch!
+      const openAIFetch = openAIConfig.providerSettings.fetch!
+
+      const { APICallError } = await import('ai')
+      const oversizedBody = JSON.stringify({ payload: 'x'.repeat(5 * 1024 * 1024) })
+      const expectLocal413 = async (call: () => Promise<Response>, expectedMiB = '5.01 MiB') => {
+        const err = await call().catch((error: unknown) => error)
+        expect(APICallError.isInstance(err)).toBe(true)
+        expect(err).toMatchObject({
+          statusCode: 413,
+          isRetryable: false,
+          message: expect.stringContaining(`Request body (${expectedMiB}) exceeds the 5 MiB limit`)
+        })
+      }
+
+      // 5 MiB + 1 KiB ceiling-rounds to 5.01 MiB rather than reporting "5.00 MiB exceeds 5 MiB".
+      const slightlyOversized = 'x'.repeat(5 * 1024 * 1024 + 1024)
+      await expectLocal413(() =>
+        radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+          method: 'POST',
+          body: slightlyOversized
+        })
+      )
+      await expectLocal413(() =>
+        radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+          method: 'POST',
+          body: new Uint8Array(5 * 1024 * 1024 + 1)
+        })
+      )
+      await expectLocal413(() =>
+        radeonFetch(
+          new Request('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+            method: 'POST',
+            body: new Uint8Array(5 * 1024 * 1024 + 1)
+          })
+        )
+      )
+      expect(net.fetch).not.toHaveBeenCalled()
+
+      // Under-cap Radeon request dispatches normally.
+      const underCapBody = JSON.stringify({ payload: 'x'.repeat(2 * 1024 * 1024) })
+      await radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+        method: 'POST',
+        body: underCapBody
+      })
+      expect(net.fetch).toHaveBeenCalledTimes(1)
+
+      // Non-Radeon providers are not capped at 5 MiB.
+      await openAIFetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        body: oversizedBody
+      })
+      expect(net.fetch).toHaveBeenCalledTimes(2)
+    })
+
+    it('guards a custom provider pointing at the Radeon upstream with the same local 5 MiB body limit', async () => {
+      vi.mocked(net.fetch).mockClear()
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+
+      const customProviderAt = (baseUrl: string) =>
+        makeProvider({
+          id: '3f2b8c1e-6a4d-4e0b-9c57-0d1e2f3a4b5c',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+          }
+        })
+      const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+      const radeonFetch = (
+        await providerToAiSdkConfig(customProviderAt('https://developer.amd.com.cn/radeon/api/v1'), model)
+      ).providerSettings.fetch!
+      const otherFetch = (await providerToAiSdkConfig(customProviderAt('https://api.example.com/v1'), model))
+        .providerSettings.fetch!
+
+      const { APICallError } = await import('ai')
+      const oversizedBody = 'x'.repeat(5 * 1024 * 1024 + 1024)
+      const err = await radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+        method: 'POST',
+        body: oversizedBody
+      }).catch((error: unknown) => error)
+      expect(APICallError.isInstance(err)).toBe(true)
+      expect(err).toMatchObject({ statusCode: 413, isRetryable: false })
+      expect(net.fetch).not.toHaveBeenCalled()
+
+      await otherFetch('https://api.example.com/v1/chat/completions', { method: 'POST', body: oversizedBody })
+      expect(net.fetch).toHaveBeenCalledTimes(1)
+    })
+
     it('routes DashScope openai-compatible endpoints through DashScope config and preserves stream usage support', async () => {
       const provider = makeProvider({
         id: 'dashscope',
@@ -2642,6 +2950,41 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
     })
 
+    it('wraps AiHubMix Responses models with the SSE store observer even without an explicit openai-responses endpointConfig (#30037)', async () => {
+      const provider = makeProvider({
+        id: 'aihubmix',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://aihubmix.com/v1',
+            adapterFamily: 'aihubmix'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'aihubmix::gpt-4o-mini',
+        providerId: 'aihubmix',
+        apiModelId: 'gpt-4o-mini'
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe('aihubmix')
+      const sseBody =
+        'data: {"type":"response.created","response":{"id":"resp_1","store":false}}\n\n' +
+        'data: {"type":"response.output_text.delta","delta":"{\\"store\\":true}"}\n\n' +
+        'data: [DONE]\n\n'
+      vi.mocked(net.fetch).mockResolvedValueOnce(
+        new Response(sseBody, { headers: { 'content-type': 'text/event-stream' } })
+      )
+
+      const observer = { responseStore: undefined as boolean | undefined }
+      const response = await runWithResponsesStoreObserver(observer, () =>
+        config.providerSettings.fetch!('https://aihubmix.com/v1/responses')
+      )
+      await response.text()
+      expect(observer.responseStore).toBe(false)
+    })
+
     it('keeps DMXAPI native IMAGE models (gpt-image / dall-e / imagen) on openai-compatible (unchanged path)', async () => {
       const provider = makeProvider({
         id: 'dmxapi',
@@ -3117,6 +3460,289 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(config.providerId).toBe('newapi')
       expect((config.providerSettings as Record<string, unknown>).baseURL).toBe(expected)
+    })
+
+    it.each([
+      ['generate', 'separate'],
+      ['edit', 'separate'],
+      ['generate', 'blank'],
+      ['edit', 'blank'],
+      ['generate', 'single'],
+      ['edit', 'single']
+    ] as const)('sends New API %s to its own destination with %s image URLs', async (mode, hosts) => {
+      const endpointType = mode === 'edit' ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT : ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+      const provider = makeProvider({
+        id: 'relay',
+        presetProviderId: 'new-api',
+        defaultChatEndpoint:
+          hosts === 'single' ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS : ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://primary.example/v1', adapterFamily: 'newapi' },
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+            baseUrl: hosts === 'single' ? undefined : 'https://gemini.example/v1beta',
+            adapterFamily: 'newapi'
+          },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: {
+            baseUrl: hosts === 'separate' ? 'https://edit.example/v1' : '',
+            adapterFamily: 'newapi'
+          },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: {
+            baseUrl: hosts === 'separate' ? 'https://generation.example/v1' : '',
+            adapterFamily: 'newapi'
+          }
+        }
+      })
+      const model = makeModel({
+        apiModelId: 'gpt-image-1',
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+          ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+        ]
+      })
+      const resolvedEndpoint = resolveEffectiveEndpoint(
+        provider,
+        model,
+        undefined,
+        mode === 'edit' ? 'image-edit' : 'image'
+      )
+      const { config } = await resolveProviderAiSdkConfig(provider, model, { resolvedEndpoint })
+      vi.mocked(net.fetch).mockResolvedValue(
+        new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      )
+      await createNewApi(config.providerSettings as NewApiProviderSettings)
+        .imageModel('gpt-image-1')
+        .doGenerate({
+          prompt: 'a red circle',
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: undefined,
+          files:
+            mode === 'edit'
+              ? [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+              : undefined,
+          mask: undefined,
+          providerOptions: {}
+        })
+      expect(resolvedEndpoint.endpointType).toBe(endpointType)
+      const host = hosts === 'separate' ? (mode === 'edit' ? 'edit' : 'generation') : 'primary'
+      expect(String(vi.mocked(net.fetch).mock.calls[0][0])).toBe(
+        `https://${host}.example/v1/images/${mode === 'edit' ? 'edits' : 'generations'}`
+      )
+    })
+
+    it('routes image generation through the configured New API chat endpoint when image-generation is undeclared (#21443)', async () => {
+      const provider = makeProvider({
+        id: 'relay',
+        presetProviderId: 'new-api',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/v1',
+            adapterFamily: 'newapi'
+          }
+        }
+      })
+      const model = makeModel({
+        apiModelId: 'gpt-image-1',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+      })
+      const resolvedEndpoint = resolveEffectiveEndpoint(provider, model, undefined, 'image')
+
+      const { config } = await resolveProviderAiSdkConfig(provider, model, { resolvedEndpoint })
+
+      expect(resolvedEndpoint.endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+      expect(config.providerId).toBe('newapi')
+      expect((config.providerSettings as Record<string, unknown>).baseURL).toBe('https://relay.example.com/v1')
+    })
+
+    it('routes image generation through the New API chat endpoint when image-generation is configured without newapi (#21443)', async () => {
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+      const provider = makeProvider({
+        id: 'relay',
+        presetProviderId: 'new-api',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com',
+            adapterFamily: 'newapi'
+          },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: {
+            baseUrl: 'https://relay.example.com'
+          }
+        }
+      })
+      const model = makeModel({
+        apiModelId: 'gpt-image-1',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+      })
+      const resolvedEndpoint = resolveEffectiveEndpoint(provider, model, undefined, 'image')
+
+      const { config } = await resolveProviderAiSdkConfig(provider, model, { resolvedEndpoint })
+      const settings = config.providerSettings as { baseURL: string; fetch: typeof fetch }
+
+      expect(resolvedEndpoint.endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+      expect(config.providerId).toBe('newapi')
+      expect(settings.baseURL).toBe('https://relay.example.com/v1')
+      await settings.fetch(`${settings.baseURL}/images/generations`, { method: 'POST' })
+      expect(net.fetch).toHaveBeenCalledWith(
+        'https://relay.example.com/v1/images/generations',
+        expect.objectContaining({ method: 'POST' })
+      )
+    })
+  })
+
+  describe('Trailing-# full endpoint URLs (#30331)', () => {
+    it.each([
+      {
+        label: 'DeepSeek full chat/completions endpoint with /v1',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/v1/chat/completions#',
+        expectedBaseURL: 'https://api.deepseek.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'DeepSeek full chat/completions endpoint without /v1',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/chat/completions#',
+        expectedBaseURL: 'https://api.deepseek.com',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'DeepSeek full chat/completions endpoint with trailing slash and space',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/v1/chat/completions/# ',
+        expectedBaseURL: 'https://api.deepseek.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'OpenAI Responses full endpoint',
+        providerId: 'openai',
+        adapterFamily: 'openai' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        baseUrl: 'https://api.openai.com/v1/responses#',
+        expectedBaseURL: 'https://api.openai.com/v1',
+        expectedEndpoint: 'responses'
+      },
+      {
+        label: 'Anthropic Messages full endpoint',
+        providerId: 'anthropic',
+        adapterFamily: 'anthropic' as const,
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        baseUrl: 'https://api.anthropic.com/v1/messages#',
+        expectedBaseURL: 'https://api.anthropic.com/v1',
+        expectedEndpoint: 'messages'
+      },
+      {
+        label: 'NewAPI full chat/completions endpoint',
+        providerId: 'my-newapi',
+        adapterFamily: 'newapi' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.newapi.com/v1/chat/completions#',
+        expectedBaseURL: 'https://api.newapi.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'AiHubMix full chat/completions endpoint',
+        providerId: 'aihubmix',
+        adapterFamily: 'aihubmix' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://aihubmix.com/v1/chat/completions#',
+        expectedBaseURL: 'https://aihubmix.com/v1',
+        expectedEndpoint: 'chat/completions'
+      }
+    ])(
+      'strips duplicated endpoint suffix for $label',
+      async ({ providerId, adapterFamily, endpointType, baseUrl, expectedBaseURL, expectedEndpoint }) => {
+        const provider = makeProvider({
+          id: providerId,
+          presetProviderId: providerId === 'my-newapi' ? undefined : providerId,
+          defaultChatEndpoint: endpointType,
+          endpointConfigs: {
+            [endpointType]: { baseUrl, adapterFamily }
+          }
+        })
+        const model = makeModel({ providerId, endpointTypes: [endpointType] })
+
+        const config = await providerToAiSdkConfig(provider, model)
+        const settings = config.providerSettings as Record<string, unknown>
+
+        expect(settings.baseURL).toBe(expectedBaseURL)
+        expect(config.endpoint).toBe(expectedEndpoint)
+        if (providerId === 'aihubmix') {
+          expect((settings.endpointBaseURLs as Record<string, string>)[endpointType]).toBe(expectedBaseURL)
+        }
+      }
+    )
+
+    it('keeps /tenant/messages# intact for OpenAI chat, strips full Gemini model path, and routes CherryIN anthropicBaseURL (#30331)', async () => {
+      const chatRelay = makeProvider({
+        id: 'custom-relay',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example/tenant/messages#',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const chatConfig = await providerToAiSdkConfig(
+        chatRelay,
+        makeModel({ providerId: 'custom-relay', endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+      )
+      expect((chatConfig.providerSettings as Record<string, unknown>).baseURL).toBe(
+        'https://relay.example/tenant/messages'
+      )
+      expect(chatConfig.endpoint).toBe('')
+
+      const geminiRelay = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+            baseUrl: 'https://relay.example/v1beta/models/gemini-2.5-flash:generateContent#',
+            adapterFamily: 'google'
+          }
+        }
+      })
+      const geminiConfig = await providerToAiSdkConfig(
+        geminiRelay,
+        makeModel({
+          providerId: 'custom-gemini',
+          apiModelId: 'gemini-2.5-flash',
+          endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+        })
+      )
+      expect((geminiConfig.providerSettings as Record<string, unknown>).baseURL).toBe('https://relay.example/v1beta')
+      expect(geminiConfig.endpoint).toBe('generateContent')
+
+      const cherryin = makeProvider({
+        id: 'cherryin',
+        presetProviderId: 'cherryin',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+            baseUrl: 'https://relay.example/v1/messages#',
+            adapterFamily: 'cherryin'
+          }
+        }
+      })
+      const cherryinConfig = await providerToAiSdkConfig(
+        cherryin,
+        makeModel({ providerId: 'cherryin', endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+      )
+      expect((cherryinConfig.providerSettings as Record<string, unknown>).anthropicBaseURL).toBe(
+        'https://relay.example/v1'
+      )
     })
   })
 })

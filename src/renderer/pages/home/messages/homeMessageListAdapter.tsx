@@ -34,6 +34,7 @@ import {
 } from '@renderer/components/chat/messages/utils/messageImageRuntimeActions'
 import { getMessageListItemModel, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
+import { useOptionalRightPanelActions } from '@renderer/components/chat/panes/Shell'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { useChatWrite } from '@renderer/hooks/chat/ChatWriteContext'
@@ -41,6 +42,7 @@ import { useCommandHandler } from '@renderer/hooks/command'
 import { SiblingsContext } from '@renderer/hooks/SiblingsContext'
 import { useLanguages } from '@renderer/hooks/translate'
 import { ipcApi } from '@renderer/ipc'
+import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
@@ -57,6 +59,7 @@ import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId, type Model as SharedModel, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
+import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 
 import {
@@ -125,6 +128,8 @@ export function useHomeMessageListProviderValue({
     refresh: ['/topics']
   })
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
+  const [openChatLinksInRightPanel] = usePreference('app.browser.open_chat_links_in_right_panel')
+  const panelActions = useOptionalRightPanelActions()
   const { t } = useTranslation()
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
   const [translationLanguagesRequested, setTranslationLanguagesRequested] = useState(false)
@@ -547,16 +552,8 @@ export function useHomeMessageListProviderValue({
         return null
       }
 
-      const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-      const loadingPart = {
-        type: 'data-translation' as const,
-        data: {
-          content: '',
-          targetLanguage,
-          ...(sourceLanguage && { sourceLanguage })
-        }
-      }
-      await write.editMessage(messageId, [...baseParts, loadingPart])
+      const languages = { targetLanguage, ...(sourceLanguage && { sourceLanguage }) }
+      await write.editMessage(messageId, { translation: { content: '', ...languages } })
       if (!isCurrentTranslation()) return null
 
       let pendingUpdate = Promise.resolve()
@@ -565,19 +562,10 @@ export function useHomeMessageListProviderValue({
       const onResponse = (accumulatedText: string) => {
         if (!isCurrentTranslation()) return
 
-        const translationPart = {
-          type: 'data-translation' as const,
-          data: {
-            content: accumulatedText,
-            targetLanguage,
-            ...(sourceLanguage && { sourceLanguage })
-          }
-        }
-
         pendingUpdate = pendingUpdate
           .then(async () => {
             if (!isCurrentTranslation()) return
-            await write.editMessage(messageId, [...baseParts, translationPart])
+            await write.editMessage(messageId, { translation: { content: accumulatedText, ...languages } })
             persistedText = accumulatedText.trim().length > 0
           })
           .catch((error) => {
@@ -633,14 +621,11 @@ export function useHomeMessageListProviderValue({
           !(wasAborted && translationUpdater?.hasPersistedText())
         ) {
           const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
-          if (currentParts) {
-            const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-            if (translationUpdater || baseParts.length !== currentParts.length) {
-              try {
-                await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
-              } catch (cleanupError) {
-                logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
-              }
+          if (translationUpdater || currentParts?.some((part) => part.type === 'data-translation')) {
+            try {
+              await requireChatWrite('removeMessageTranslation').editMessage(messageId, { translation: null })
+            } catch (cleanupError) {
+              logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
             }
           }
         }
@@ -664,10 +649,8 @@ export function useHomeMessageListProviderValue({
   const removeMessageTranslation = useCallback<NonNullable<MessageListActions['removeMessageTranslation']>>(
     async (messageId) => {
       const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
-      if (!currentParts) return
-      const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-      if (baseParts.length === currentParts.length) return
-      await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
+      if (!currentParts?.some((part) => part.type === 'data-translation')) return
+      await requireChatWrite('removeMessageTranslation').editMessage(messageId, { translation: null })
     },
     [requireChatWrite]
   )
@@ -888,6 +871,35 @@ export function useHomeMessageListProviderValue({
       ...exportActions,
       ...errorActions,
       ...pickMessageLeafActions(leafCapabilities),
+      openExternalUrl: (url, options) => {
+        const safeUrl = resolveSafeExternalUrl(url)
+        let parsedUrl: URL | null = null
+        if (safeUrl?.protocol === 'http:' || safeUrl?.protocol === 'https:') {
+          try {
+            parsedUrl = new URL(safeUrl.url)
+          } catch {
+            parsedUrl = null
+          }
+        }
+        if (
+          openChatLinksInRightPanel &&
+          !options?.preserveDefaultRouting &&
+          normalInteractionsEnabled &&
+          topicId &&
+          panelActions?.isPresentationEnabled?.() &&
+          panelActions.canOpen('browser') &&
+          parsedUrl &&
+          !parsedUrl.username &&
+          !parsedUrl.password &&
+          !/^http:\/\/file\//i.test(url)
+        ) {
+          const pageId = topicBrowserRuntimeService.openPage(topicId, parsedUrl.href)
+          if (pageId && panelActions.tryOpen('browser', { userInitiated: true, dock: true })) {
+            return
+          }
+        }
+        return leafCapabilities.openExternalUrl?.(url)
+      },
       navigateToRoute,
       ...pickMessageHeaderActions({ ...headerCapabilities, toggleAuthorProfile }),
       removeMessageErrorPart,
@@ -937,6 +949,9 @@ export function useHomeMessageListProviderValue({
       headerCapabilities,
       toggleAuthorProfile,
       leafCapabilities,
+      openChatLinksInRightPanel,
+      panelActions,
+      topicId,
       navigateToRoute,
       loadOlder,
       locateMessage,

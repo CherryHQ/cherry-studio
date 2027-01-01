@@ -81,13 +81,23 @@ export function isIncompleteMaxOutputTokensError(error: unknown): error is { mes
   )
 }
 
+// Pi's OpenAI Responses adapter prefixes the status as "<provider> API error (500): ".
+// Providers registered by Pi Durable are either a routed cherry-gateway id or a configured provider id.
+const PROVIDER_IDENTITY = String.raw`(?:cherry-gateway\/[0-9a-f]{64}|cherry-gateway\/[A-Za-z0-9._-]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9][A-Za-z0-9._:-]*)`
+const LEADING_PROVIDER_SERVER_STATUS = new RegExp(
+  String.raw`^\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|${PROVIDER_IDENTITY}\s+API error \((5\d{2})\):|(?:Request rejected|API error) \((5\d{2})\):?)`,
+  'i'
+)
+
 /** Recover only a leading HTTP 5xx status prefix, never a status mentioned inside prose. */
 export function extractProviderServerStatus(text: string): number | undefined {
-  const match =
-    /^\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|(?:Request rejected|API error) \((5\d{2})\))/i.exec(
-      text
-    )
-  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]) : undefined
+  const match = LEADING_PROVIDER_SERVER_STATUS.exec(text)
+  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6]) : undefined
+}
+
+/** Remove a leading 5xx status prefix so the remaining provider payload can be inspected. */
+export function stripProviderServerStatusPrefix(text: string): string {
+  return text.replace(LEADING_PROVIDER_SERVER_STATUS, '').trimStart()
 }
 
 // Groq's entitlement response links to billing; the host confines this exception
@@ -100,7 +110,13 @@ export function isGroqServiceTierPermissionErrorMessage(message: string): boolea
   )
 }
 
+// A rate-limit response can name quota while stating that frequency is the actual cause (#23906).
+// That statement outranks the Chinese phrases only; canonical English exhaustion still beats 429.
+const RATE_LIMIT_STATEMENT = /rate[_ -]?limit|too many requests|频率过高|频率限制|过于频繁/i
+
 function isQuotaExhaustionMessage(message: string): boolean {
+  const chineseExhaustion =
+    message.includes('余额不足') || message.includes('额度不足') || message.includes('预扣费额度失败')
   return (
     message.includes('quota') ||
     message.includes('insufficient_balance') ||
@@ -113,7 +129,7 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足')
+    (chineseExhaustion && !RATE_LIMIT_STATEMENT.test(message))
   )
 }
 
@@ -140,11 +156,37 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
 
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
-  return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
+  // Upgrade links in rate-limit responses do not establish an exhausted balance.
+  const billingText = RATE_LIMIT_STATEMENT.test(msg) ? msg.replace(/https?:\/\/[^\s"'<>]+/g, '') : msg
+  return isQuotaExhaustionMessage(msg) || billingText.includes('billing') || billingText.includes('payment')
+}
+
+// A provider that rejects the image data itself can still headline the error "too many requests".
+// Only a real 429 may carry rate-limit wording; anything else here is a request error. Shared so the
+// category and the diagnosis hints cannot drift apart again (#25923).
+const INVALID_INLINE_IMAGE = /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/
+
+export function isInvalidInlineImageMessage(message: string, status?: number): boolean {
+  return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
+}
+
+const TOOL_SCHEMA_REJECTION_PATTERNS = [
+  /\binvalid schema for function\b/i,
+  /\bunsupported tool schema keyword\b/i,
+  /\btools\[\d+\]\.function\.parameters\S*\s+contains unsupported field propertynames\b/i,
+  /\bschema must have type ['"]object['"] and not have\b/i
+] as const
+
+export function isToolSchemaRejectionMessage(message: string): boolean {
+  return TOOL_SCHEMA_REJECTION_PATTERNS.some((pattern) => pattern.test(message))
 }
 
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
+
+  if (isToolSchemaRejectionMessage(msg)) {
+    return false
+  }
 
   // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
   // request-validation failures, not connection failures (#26754).
@@ -563,10 +605,10 @@ function isDashScopeModerationEvidence(
   evidence: ContentClassificationEvidence,
   suppressUnparsedStandaloneCode: boolean
 ): boolean {
-  if (/\binput text data may contain inappropriate content\b/.test(evidence.prose)) {
+  if (/\binput (?:text )?data may contain inappropriate content\b/.test(evidence.prose)) {
     return true
   }
-  if (evidence.structuredCodes.includes('data_inspection_failed')) {
+  if (evidence.structuredCodes.some((code) => code === 'data_inspection_failed' || code === 'datainspectionfailed')) {
     return true
   }
   // Only structured validation codes suppress standalone embedded data_inspection_failed text.
@@ -589,12 +631,65 @@ export interface ErrorCategoryInput {
   finishReason?: string
 }
 
+// A retry or stream wrapper can precede the diagnostic. The remaining text is raw tool input.
+export function getToolArgumentParseDiagnostic(text: string): string | undefined {
+  return /invalid input for tool [a-z0-9_.-]+(?::[a-z0-9_.-]+)*: json parsing failed(?=:)/iu.exec(text)?.[0]
+}
+
+const TOOL_INPUT_HEADER_MARKER = 'invalid input for tool'
+const TOOL_INPUT_HEADER_PREFIX_LIMIT = 512
+
+// Linear bounded scan so large multiline errors never trigger regex backtracking.
+function hasToolInputParseHeader(msg: string): boolean {
+  const head = msg.slice(0, TOOL_INPUT_HEADER_PREFIX_LIMIT)
+  const idx = head.indexOf(TOOL_INPUT_HEADER_MARKER)
+  if (idx === -1) return false
+  let cursor = idx - 1
+  while (cursor >= 0 && (head[cursor] === ' ' || head[cursor] === '\t')) cursor -= 1
+  if (
+    cursor >= 0 &&
+    head[cursor] !== ':' &&
+    head[cursor] !== '(' &&
+    head[cursor] !== '（' &&
+    head[cursor] !== '"' &&
+    head[cursor] !== '\n' &&
+    head[cursor] !== '\r'
+  )
+    return false
+  const afterMarker = head.slice(idx + TOOL_INPUT_HEADER_MARKER.length)
+  if (!afterMarker.startsWith(' ') && !afterMarker.startsWith(':')) return false
+  const lineEnd = afterMarker.search(/[\r\n]/)
+  const headerLine = lineEnd === -1 ? afterMarker : afterMarker.slice(0, lineEnd)
+  const searchStart = headerLine.startsWith(':') ? 0 : 1
+  for (let colon = headerLine.indexOf(':', searchStart); colon !== -1; colon = headerLine.indexOf(':', colon + 1)) {
+    if (searchStart > 0 && colon === 1) continue
+    const reason = headerLine.slice(colon + 1).trimStart()
+    for (const phrase of ['json parsing failed', 'type validation failed']) {
+      if (!reason.startsWith(phrase)) continue
+      const next = reason[phrase.length]
+      if (next === undefined || !/[a-z0-9_]/.test(next)) return true
+    }
+  }
+  return false
+}
+
+function isUnloadedModelMessage(text: string): boolean {
+  if (!text.includes('is not loaded')) return false
+
+  // Pi Durable can relay a status-prefixed JSON error with the model quotes escaped.
+  let message: unknown = tryParseJsonEnvelope(text)?.parsed ?? text
+  if (message && typeof message === 'object' && 'error' in message) message = message.error
+  if (message && typeof message === 'object' && 'message' in message) message = message.message
+  return typeof message === 'string' && /\bmodel (?:"[^"\r\n]+"|'[^'\r\n]+') is not loaded\b/.test(message)
+}
+
 export function classifyErrorCategory({ text, codes, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
     case 'content_filter':
     case 'safety':
     case 'recitation':
+    case 'refusal':
       return 'content'
   }
 
@@ -607,14 +702,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   const rawText = (text ?? '').toLowerCase()
   const rawCodes = (codes ?? '').toLowerCase()
   const msg = rawCodes ? (rawText ? `${rawText}\n${rawCodes}` : rawCodes) : rawText
+  const noHttpErrorStatus = status === undefined || (status >= 200 && status < 300)
 
-  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors
-  // (e.g. a truncated AskUserQuestion payload containing "connection reset"). Match the diagnostic
-  // anywhere: diagnostics may wrap it with a localized stream banner ("响应传输中断… (Invalid input…)")
-  // or an AI SDK RetryError prefix ("Failed after N attempts. Last error: Invalid input…").
-  // Keeping this before transport branches distinguishes truncated tool output from a network
-  // interruption (#25401).
-  if (status === undefined && /invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg)) {
+  // AI SDK tool-input errors embed the raw model payload, whose text can match unrelated
+  // keywords ("safety", "timeout", "unauthorized"); classify the header before prose rules.
+  if (noHttpErrorStatus && hasToolInputParseHeader(msg)) {
     return 'parse'
   }
 
@@ -670,11 +762,27 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'auth'
   }
 
+  if (
+    status === undefined &&
+    !msg.includes('model_not_found') &&
+    /\bupstream (?:model )?provider is temporarily unavailable\b/.test(msg)
+  ) {
+    return 'server'
+  }
+
+  // OpenAI Responses API returns HTTP 404 when a replayed item_reference id is missing or unstored.
+  // Treat it as a request rejection rather than falsely reporting the model as unavailable (#30037).
+  if ((status === undefined || status === 404) && /\bitem with id ['"][^'"]+['"] not found\b/.test(msg)) {
+    return 'bad_request'
+  }
+
   // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
     msg.includes('model_not_found') ||
+    msg.includes('模型不存在') ||
     /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    (status === undefined && isUnloadedModelMessage(rawText)) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
@@ -692,7 +800,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Invalid inline image payloads are request errors; only a real 429 may carry rate-limit wording.
-  if (status !== 429 && /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/.test(msg)) {
+  if (isInvalidInlineImageMessage(msg, status)) {
     return 'bad_request'
   }
 
@@ -701,7 +809,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'rate_limit'
   }
 
-  // oMLX and local runtimes (node-llama-cpp / llama.cpp) can fail when available VRAM or RAM is exhausted.
+  /**
+   * @quirk omlx-prefill-memory-safety-wording: oMLX memory-margin errors look like content blocks
+   * @why Upstream oMLX wording includes "safety", tripping content-policy classifiers if unmatched
+   * @revisit oMLX returns a distinct HTTP status or stops using "safety" in capacity diagnostics
+   */
   if (
     (status === undefined || status === 400) &&
     (msg.includes('omlx prefill memory guard rejected this prompt:') ||
@@ -756,6 +868,8 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     contentMsg.includes('"safety"') ||
     contentMsg.includes('recitation') ||
     contentMsg.includes('blocked by safety') ||
+    /\bblocked by (?:an? |the )?(?:upstream )?moderation (?:rules?|policy)\b/.test(contentMsg) ||
+    /(?:审核|審核)(?:规则|規則|策略)(?:拦截|攔截|阻止)/.test(contentMsg) ||
     contentMsg.includes('inappropriate input/output rejected for security reasons') ||
     /\bcontent exists risk\b/.test(contentMsg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(contentMsg)
@@ -870,12 +984,15 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'network'
   }
 
-  // Server errors (5xx / overloaded)
+  // Server errors (5xx / overloaded / busy)
   if (
     msg.includes('overloaded') ||
     msg.includes('overload') ||
     msg.includes('service unavailable') ||
-    msg.includes('internal server error')
+    msg.includes('internal server error') ||
+    msg.includes('server is busy') ||
+    msg.includes('server_busy') ||
+    msg.includes('服务器繁忙')
   ) {
     return 'server'
   }
@@ -908,9 +1025,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('failed to process successful response') ||
     msg.includes('api returned an empty or malformed response') ||
     msg.includes('invalid response') ||
+    msg.includes('invalid json response') ||
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
+    (noHttpErrorStatus && msg.includes('json parsing failed')) ||
     // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
     (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||

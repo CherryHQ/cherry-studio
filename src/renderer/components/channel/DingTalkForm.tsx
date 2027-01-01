@@ -2,6 +2,8 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Input, Label } from '@cherrystudio/ui'
+import { VaultSecretInput } from '@renderer/components/vault/VaultSecretInput'
+import { channelField } from '@shared/utils/vault'
 
 import { ChannelPermissionMode } from './ChannelPermissionMode'
 import { ChannelQrRegistration } from './ChannelQrRegistration'
@@ -23,40 +25,49 @@ export function DingTalkForm(props: ChannelFormProps) {
     <div className="flex flex-col gap-3">
       {!draft && <ChannelQrRegistration channel={channel} />}
       <p className="text-xs text-muted-foreground">{t('agent.channels.dingtalk.setupHint')}</p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {fields.map((field) => {
           const value = field.list
             ? ((channel.config[field.key] as string[]) ?? []).join(', ')
             : ((channel.config[field.key] as string) ?? '')
           return (
             <div key={field.key}>
-              <Label htmlFor={`${id}-${field.key}`} className="mb-1 block font-normal text-xs">
+              <Label htmlFor={`${id}-${field.key}`} className="mb-1 block text-xs font-normal">
                 {field.label}
               </Label>
-              <Input
-                key={value}
-                id={`${id}-${field.key}`}
-                type={field.secret ? 'password' : 'text'}
-                autoComplete="off"
-                defaultValue={value}
-                className="h-8 text-sm"
-                onBlur={(event) => {
-                  if (event.target.value === value) return
-                  const next = field.list
-                    ? [
-                        ...new Set(
-                          event.target.value
-                            .split(',')
-                            .map((part) => part.trim())
-                            .filter(Boolean)
-                        )
-                      ]
-                    : field.secret
-                      ? event.target.value
+              {field.secret ? (
+                <VaultSecretInput
+                  id={`${id}-${field.key}`}
+                  key={value}
+                  label={field.label}
+                  saved={value}
+                  address={draft ? undefined : channelField(channel.id, field.key)}
+                  onCommit={(secret) => onConfigChange({ configPatch: { [field.key]: secret } })}
+                />
+              ) : (
+                <Input
+                  key={value}
+                  id={`${id}-${field.key}`}
+                  type="text"
+                  autoComplete="off"
+                  defaultValue={value}
+                  className="h-8 text-sm"
+                  onBlur={(event) => {
+                    if (event.target.value === value) return
+                    const next = field.list
+                      ? [
+                          ...new Set(
+                            event.target.value
+                              .split(',')
+                              .map((part) => part.trim())
+                              .filter(Boolean)
+                          )
+                        ]
                       : event.target.value.trim()
-                  onConfigChange({ configPatch: { [field.key]: next } })
-                }}
-              />
+                    onConfigChange({ configPatch: { [field.key]: next } })
+                  }}
+                />
+              )}
             </div>
           )
         })}

@@ -37,7 +37,7 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import {
   type AssistantMessageEditUnavailableReason,
   getAssistantMessageEditUnavailableReason,
@@ -45,7 +45,6 @@ import {
   hasTextParts,
   hasTranslationParts
 } from '@renderer/utils/message/partsHelpers'
-import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -85,6 +84,7 @@ export interface MessageMenuBarActionContext {
   isGrouped?: boolean
   isLastMessage: boolean
   isProcessing: boolean
+  isRegenerating: boolean
   isTranslating: boolean
   hasTranslationBlocks: boolean
   isUserMessage: boolean
@@ -160,6 +160,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isGrouped: context.isGrouped,
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
+    isRegenerating: context.isRegenerating,
     isEditable: context.isEditable,
     editUnavailableReason: context.editUnavailableReason,
     hasTranslationBlocks: context.hasTranslationBlocks,
@@ -189,7 +190,10 @@ function toolbarAvailability(
     const visible = isVisible(context)
     return {
       visible,
-      enabled: visible && !(context.isProcessing && STREAMING_DISABLED_BUTTON_IDS.has(id))
+      enabled:
+        visible &&
+        !(id === 'assistant-regenerate' && context.isRegenerating) &&
+        !(context.isProcessing && STREAMING_DISABLED_BUTTON_IDS.has(id))
     }
   }
 }
@@ -281,16 +285,9 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
   }
 }
 
-function selectCopyParts(parts: CherryMessagePart[]): CherryMessagePart[] {
-  const projected = parts.map(projectGenUiPartForCopy)
-  if (!projected.some(isCommentaryTextPart)) return projected
-  const answerParts = projected.filter((part) => !isCommentaryTextPart(part))
-  return getComposerTextFromParts(answerParts).trim() ? answerParts : projected
-}
-
 const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
   'message.copy': async ({ actions, messageParts, setCopied, t }) => {
-    const copyParts = selectCopyParts(messageParts)
+    const copyParts = getAnswerPartsForCopy(messageParts.map(projectGenUiPartForCopy))
     const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(copyParts) : null
     if (richContent) {
       // Match the plain copy path's text/plain normalization; the private fragment
@@ -447,6 +444,13 @@ const items: ActionDescriptor<MessageMenuState>[] = [
     label: ({ t, editLabel }) => editLabel ?? t('common.edit'),
     icon: <EditIcon size={15} />,
     availability: toolbarAvailability('user-edit', (context) => context.isUserMessage && context.canEdit)
+  }),
+  toolbarItem({
+    id: 'user-fork-session',
+    commandId: 'message.forkSession',
+    label: ({ forkLabel }) => forkLabel ?? '',
+    icon: <Split size={15} />,
+    availability: ({ forkAvailability, isUserMessage }) => (isUserMessage ? forkAvailability : false)
   }),
   toolbarItem({
     id: 'copy',
@@ -698,11 +702,14 @@ const allowedCommand = indexMenuItems(items)
 
 export function resolveMessageInvocation(context: MessageMenuBarActionContext, id: string, args: unknown) {
   if (typeof args !== 'string' || allowedCommand(args, messageMenuState(context)) !== id) return
-  const { menuConfig, t } = context
+  const { actions, menuConfig, message, t } = context
+  const deleteDescription =
+    id === 'message.delete' ? actions.getDeleteMessageConfirmationDescription?.(message) : undefined
   const confirm =
-    id === 'message.delete' && menuConfig.confirmDeleteMessage
+    id === 'message.delete' && (menuConfig.confirmDeleteMessage || deleteDescription !== undefined)
       ? {
           title: t('message.message.delete.content'),
+          description: deleteDescription,
           confirmText: t('common.delete'),
           cancelText: t('common.cancel'),
           destructive: true

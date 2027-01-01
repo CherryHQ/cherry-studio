@@ -40,7 +40,9 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
     )
   }
   if (icon?.startsWith(TAB_ICON_CLI_PREFIX)) {
-    return <LocalAgentIcon cliId={icon.slice(TAB_ICON_CLI_PREFIX.length)} size={size} className={className} />
+    return (
+      <LocalAgentIcon cliId={icon.slice(TAB_ICON_CLI_PREFIX.length) || undefined} size={size} className={className} />
+    )
   }
   if (icon) {
     // Per-entity emoji (chat assistant / agent avatar), stored as `emoji:<glyph>`.
@@ -48,7 +50,7 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
       return (
         <span
           aria-hidden="true"
-          className={cn('shrink-0 select-none leading-none', className)}
+          className={cn('shrink-0 leading-none select-none', className)}
           style={{ fontSize: size }}>
           {icon.slice(TAB_ICON_EMOJI_PREFIX.length)}
         </span>
@@ -68,7 +70,7 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
           src={icon}
           alt=""
           draggable={false}
-          className={cn('shrink-0 select-none rounded-full object-cover', className)}
+          className={cn('shrink-0 rounded-full object-cover select-none', className)}
           style={{ width: size, height: size }}
         />
       )

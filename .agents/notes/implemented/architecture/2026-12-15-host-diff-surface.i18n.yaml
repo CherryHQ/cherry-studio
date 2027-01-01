@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-15-host-diff-surface.md
+2026-12-15-host-diff-surface.md: 53fa22c12b18d2e8219d548cbf550ccf7e652b72
+2026-12-15-host-diff-surface.zh.md: 930e7f97e8f68ac110086a4752508469baebfa5b

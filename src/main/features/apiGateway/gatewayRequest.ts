@@ -25,6 +25,7 @@ type InputParams = InputParamsMap[InputFormat]
 
 /** Trusted object-call state; HTTP routes never populate this field. */
 export interface AgentGatewayContext {
+  agentContextId?: string
   cacheSessionId?: string
   agentSessionId: string
   replayRouteId?: string
@@ -195,10 +196,9 @@ export async function resolveGatewayRequest(
     continuation?.source.endpointType ??
       (isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined)
   )
-  const model =
-    endpoint.endpointType && endpoint.endpointType !== resolvedAddress.model.endpointTypes?.[0]
-      ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType] }
-      : resolvedAddress.model
+  const model = endpoint.endpointType
+    ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType] }
+    : resolvedAddress.model
   const resolvedModel = { provider, model, replayRouteId: continuation?.routeId ?? config.agentContext?.replayRouteId }
   return {
     ...incoming,

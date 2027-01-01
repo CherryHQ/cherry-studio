@@ -97,11 +97,6 @@ vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: { getSubscribedChannels: mocks.getSubscribedChannels }
 }))
 
-vi.mock('@main/ai/runtime/agentSessionWorkspace', () => ({
-  isAgentSessionWorkspaceError: (error: unknown) =>
-    error instanceof Error && error.name === 'AgentSessionWorkspaceError'
-}))
-
 vi.mock('@data/services/JobService', () => ({
   jobService: {
     findActiveByIdempotencyKey: () => undefined,
@@ -117,6 +112,7 @@ vi.mock('@data/services/AgentSessionService', () => ({
     listActiveIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByWorkspace: () => [],
+    listAgentIdsBySessionIds: () => new Map(),
     listSystemWorkspaceSessions: mocks.listSystemWorkspaceSessions,
     restore: mocks.restore,
     notifyPurged: vi.fn(),
@@ -129,7 +125,13 @@ vi.mock('@data/services/AgentSessionService', () => ({
 }))
 
 vi.mock('@data/services/AgentService', () => ({
-  agentService: { deleteAgentStateTx: mocks.deleteAgent, notifyDeleted: vi.fn(), getLifecycleState: () => 'trashed' }
+  agentService: {
+    assertDeletable: vi.fn(),
+    deleteAgentStateTx: mocks.deleteAgent,
+    notifyDeleted: vi.fn(),
+    getLifecycleState: () => 'trashed',
+    listCascadeAgentIdsForDeletion: (id: string) => [id]
+  }
 }))
 
 vi.mock('@main/ai/agents/agentOrphanSweep', () => ({
@@ -166,6 +168,8 @@ const runtime = {
   recoverSessionForks: vi.fn().mockResolvedValue(undefined),
   listActiveWork: () => [],
   drainInFlight: async () => ({ stragglerIds: [] }),
+  getSessionBusyState: (sessionId: string) =>
+    mocks.runtimeBusy(sessionId) ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
   closeSession: mocks.closeSession,
@@ -243,6 +247,7 @@ vi.mock('@application', () => ({
 }))
 
 const { AgentSessionDeliveryService } = await import('../AgentSessionDeliveryService')
+const { AgentSessionWorkspaceError } = await import('@main/ai/runtime/agentSessionWorkspace')
 const { AgentLifecycleService } = await import('../../agents/AgentLifecycleService')
 let deliveryOwner: InstanceType<typeof AgentSessionDeliveryService>
 
@@ -856,10 +861,7 @@ describe('AgentSessionDeliveryService', () => {
   it('retries an accepted delivery after its workspace becomes available without another event', async () => {
     vi.useFakeTimers()
     try {
-      const workspaceError = Object.assign(new Error('workspace volume is unavailable'), {
-        name: 'AgentSessionWorkspaceError',
-        retryable: true
-      })
+      const workspaceError = new AgentSessionWorkspaceError('workspace volume is unavailable', true)
       mocks.listAccepted.mockImplementation((sessionId?: string) =>
         sessionId === undefined || sessionId === 'target' ? [accepted] : []
       )

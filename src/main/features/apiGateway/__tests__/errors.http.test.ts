@@ -19,6 +19,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { isDev } from '@main/core/platform'
 import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { withIdleTimeout } from '@main/utils/withIdleTimeout'
+import { PROXY_403_ERROR_MESSAGE, PROXY_403_LARGE_REQUEST_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 
@@ -1392,6 +1393,96 @@ describe('upstream proxy 413', () => {
       status: 413,
       payload: { type: 'error', error: { type: 'request_too_large', message: fallback.message } }
     })
+  })
+})
+
+describe('upstream gateway 403', () => {
+  const html = '<html><head><title>403 Forbidden</title></head><body><h1>403 Forbidden</h1><hr>Gateway/v2</body></html>'
+  const largeBody = { messages: [{ role: 'user', content: 'a'.repeat(1024 * 1024) }] }
+
+  function apiError(overrides: Partial<ConstructorParameters<typeof APICallError>[0]> = {}) {
+    return new APICallError({
+      message: 'Forbidden',
+      url: 'https://private.invalid',
+      requestBodyValues: {},
+      statusCode: 403,
+      ...overrides
+    })
+  }
+
+  async function request(error: SerializedError, format: OutputFormat = 'anthropic') {
+    active = {
+      test: { id: 'gateway-403', origin: 'provider', input: () => error, status: 403, message: error.message ?? '' },
+      format,
+      mode: 'before-commit'
+    }
+    releaseError = undefined
+    const path = dialects.find((dialect) => dialect.format === format)!.path
+    const response = await fetch(baseUrl + path, { signal: AbortSignal.timeout(5000) })
+    return { status: response.status, payload: await response.json() }
+  }
+
+  it.each([
+    ['HTML', { responseBody: html, responseHeaders: { 'content-type': 'text/html' } }, PROXY_403_ERROR_MESSAGE],
+    [
+      'HTML mislabeled as JSON',
+      { responseBody: html, responseHeaders: { 'content-type': 'application/json' } },
+      PROXY_403_ERROR_MESSAGE
+    ],
+    [
+      'blank body with non-JSON content type',
+      { responseBody: ' ', responseHeaders: { 'Content-Type': 'text/html; charset=utf-8' } },
+      PROXY_403_ERROR_MESSAGE
+    ],
+    [
+      'HTML after a large request',
+      { responseBody: html, requestBodyValues: largeBody },
+      PROXY_403_LARGE_REQUEST_ERROR_MESSAGE
+    ]
+  ] as const)('reports %s as a gateway rejection, not an authentication failure', async (_label, options, message) => {
+    const upstream = apiError(options)
+    for (const error of [internalGatewayError(upstream, serializeError(upstream)), serializeError(upstream)]) {
+      const { status, payload } = await request(error)
+      expect(status).toBe(403)
+      expect(payload).toMatchObject({ type: 'error', error: { type: 'permission_error', message } })
+      expect(JSON.stringify(payload)).not.toContain('<h1>')
+      const frame = buildStreamErrorFrame('anthropic', error)
+      expect(JSON.parse(frame.split('data: ')[1])).toMatchObject({ error: { type: 'permission_error', message } })
+    }
+  })
+
+  it.each(['openai', 'gemini'] as const)('replaces the HTML page for %s without changing its type', async (format) => {
+    const upstream = apiError({ responseBody: html })
+    const { status, payload } = await request(internalGatewayError(upstream, serializeError(upstream)), format)
+    expect(status).toBe(403)
+    expect(payload.error).toMatchObject({
+      message: PROXY_403_ERROR_MESSAGE,
+      ...(format === 'openai' ? { type: 'forbidden_error', code: 'forbidden' } : { status: 'PERMISSION_DENIED' })
+    })
+  })
+
+  it('keeps the text of a plain-text rejection without calling it an authentication failure', async () => {
+    const upstream = apiError({
+      responseBody: 'RBAC: access denied',
+      responseHeaders: { 'content-type': 'text/plain' }
+    })
+    const { status, payload } = await request(internalGatewayError(upstream, serializeError(upstream)))
+    expect(status).toBe(403)
+    expect(payload.error).toMatchObject({ type: 'permission_error', message: 'RBAC: access denied' })
+  })
+
+  it.each([
+    ['without a type', '{"error":{"message":"Key has no access"}}', 'authentication_error'],
+    ['with its own type', '{"error":{"type":"permission_denied","message":"Key has no access"}}', 'permission_denied']
+  ])('preserves a provider JSON 403 %s even after a large request', async (_label, responseBody, type) => {
+    const upstream = apiError({
+      responseBody,
+      requestBodyValues: largeBody,
+      responseHeaders: { 'content-type': 'text/html' }
+    })
+    const { status, payload } = await request(internalGatewayError(upstream, serializeError(upstream)))
+    expect(status).toBe(403)
+    expect(payload.error).toMatchObject({ type, message: 'Key has no access' })
   })
 })
 

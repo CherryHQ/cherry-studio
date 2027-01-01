@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 import { create } from 'tar'
 
-import { npmPackage, readOfficialArchive } from '../package/official/archive'
+import { npmPackage, readOfficialArchive } from '@cherrystudio/agent-plugin-format/archive'
 
 // Build independent tar fixtures so malformed input can reach the host without passing the release CLI.
 export function npmFixture(files: ReadonlyMap<string, Uint8Array>, metadata?: unknown, extra: string[] = []) {

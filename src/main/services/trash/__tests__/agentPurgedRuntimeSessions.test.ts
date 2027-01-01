@@ -29,6 +29,7 @@ vi.mock('@application', async () => {
       pauseRuntimeTurn: vi.fn()
     },
     AgentSessionRuntimeService: {
+      getSessionBusyState: () => ({ busy: false }),
       isSessionBusy: () => false,
       isSessionBusyForArchive: () => false,
       listClaimedResumeTokens: () => new Set(claimedTokens),

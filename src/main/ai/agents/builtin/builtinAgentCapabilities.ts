@@ -16,6 +16,7 @@ import {
   DEFAULT_ASSISTANT_TOOL_NAMES,
   DOCTOR_TOOL_NAMES,
   HOST_FILE_TOOL_NAMES,
+  REDACTION_TOOL_NAMES,
   WORKSPACE_HOST_TOOL_NAMES
 } from '@main/ai/toolApproval/assistantToolNames'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
@@ -32,10 +33,12 @@ import {
   webPlugin,
   workspacePlugin
 } from '@main/services/plugins/builtinAgentPlugins'
+import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
 
@@ -74,8 +77,11 @@ export interface AgentCapabilities {
     toolsInChannelSessions?: readonly AssistantToolName[]
     /** Runtimes that mount them. */
     runtimes: readonly AgentType[]
-    /** `false` leaves the workspace file tools unmounted for an Agent that never touches files. */
-    files?: false
+    /**
+     * Omit to mount the workspace file tools with any host tool. 'local-only' leaves them unmounted
+     * in channel-linked sessions; `false` always does, for an Agent that never touches files.
+     */
+    files?: false | 'local-only'
     /** Mount the Doctor probe/write tools; only the doctor Agent is allowed to reach them. */
     doctor?: true
   }
@@ -94,7 +100,8 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
     environment: 'open',
     allKnowledgeBases: true,
     createResources: false,
-    hostTools: { runtimes: AGENT_TYPES }
+    // A channel gets the app tools alone: no host file tool, and nothing that creates or updates Agents.
+    hostTools: { toolsInChannelSessions: APP_HOST_TOOL_NAMES, runtimes: AGENT_TYPES, files: 'local-only' }
   },
   [BUILTIN_AGENT_ROLE.SUPPORT]: {
     environment: 'sealed',
@@ -138,12 +145,12 @@ export function resolveAgentCapabilities(
 export function resolveHostTools(
   agent: Pick<AgentEntity, 'type' | 'configuration'>,
   { channelLinked }: { channelLinked: boolean }
-): { readonly tools?: readonly AssistantToolName[] } | undefined {
+): { readonly tools?: readonly AssistantToolName[]; readonly files: boolean } | undefined {
   const hostTools = resolveAgentCapabilities(agent).hostTools
   if (!hostTools?.runtimes.includes(agent.type)) return undefined
-  if (!channelLinked) return { tools: hostTools.tools }
+  if (!channelLinked) return { tools: hostTools.tools, files: hostTools.files !== false }
   if (!hostTools.toolsInChannelSessions?.length) return undefined
-  return { tools: hostTools.toolsInChannelSessions }
+  return { tools: hostTools.toolsInChannelSessions, files: hostTools.files === undefined }
 }
 
 export function resolveAgentMcpToolExposure(
@@ -161,9 +168,10 @@ export function resolveAgentMcpToolExposure(
   const selfConfigEnabled = !isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
   // People reading through a channel receive only text, so a drawn UI would never reach them.
   const genUiEnabled = options.genUiEnabled === true && !options.channelLinked && capabilities.genUi !== false
-  const hostFiles = host !== undefined && capabilities.hostTools?.files !== false
+  const hostFiles = host?.files === true
   const doctor = host !== undefined && capabilities.hostTools?.doctor === true
   const openEnvironment = capabilities.environment === 'open'
+  const redaction = openEnvironment && !options.channelLinked
   const hostAppTools = hostTools
     ? APP_HOST_TOOL_NAMES.filter((tool) => hostTools.some((candidate) => candidate === tool))
     : []
@@ -176,6 +184,7 @@ export function resolveAgentMcpToolExposure(
     hostWorkspaceTools,
     hostFiles,
     doctor,
+    redaction,
     openEnvironment,
     resourceCreateEnabled,
     selfConfigEnabled,
@@ -185,6 +194,7 @@ export function resolveAgentMcpToolExposure(
       if (access?.enabled === false) return false
       switch (server) {
         case CHERRY_MCP_SERVER.APP:
+          if (REDACTION_TOOL_NAMES.some((tool) => tool === name)) return redaction && access !== undefined
           if (doctor && DOCTOR_TOOL_SET.has(name)) return true
           return hostAppTools.some((tool) => tool === name)
         case CHERRY_MCP_SERVER.WORKSPACE:
@@ -224,19 +234,32 @@ export function hostToolsEnabled(
 
 /** Shared surface policy for automation tools and their bundled skills. */
 export function resolveAutomationAccess(
-  agent: Pick<AgentEntity, 'configuration' | 'disabledTools'>,
+  agent: Pick<AgentEntity, 'configuration' | 'disabledTools'> & Partial<Pick<AgentEntity, 'type' | 'localRuntime'>>,
   options: { channelLinked: boolean; browserEnabled?: boolean; computerUseEnabled?: boolean }
 ): { browser: boolean; computer: boolean } {
   const local = !options.channelLinked && resolveAgentCapabilities(agent).environment === 'open'
+  const isLocalRuntime = agent.type === 'local'
+  const localBrowserAllowed =
+    !isLocalRuntime ||
+    (resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsBrowserMcp &&
+      resolveLocalAgentBrowserControl(agent.localRuntime ?? {}) !== 'disabled')
   return {
-    browser: local && options.browserEnabled === true && !agent.disabledTools?.includes(BROWSER_TOOL_GROUP),
-    computer: local && options.computerUseEnabled === true && !agent.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
+    browser:
+      local &&
+      localBrowserAllowed &&
+      options.browserEnabled === true &&
+      !agent.disabledTools?.includes(BROWSER_TOOL_GROUP),
+    computer:
+      local &&
+      !isLocalRuntime &&
+      options.computerUseEnabled === true &&
+      !agent.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
   }
 }
 
 /** Resolve Cherry-owned domain MCP servers for tool mounting and approval policy. */
 export function resolveMountedMcpServers(
-  agent: Pick<AgentEntity, 'type' | 'configuration' | 'disabledTools'>,
+  agent: Pick<AgentEntity, 'type' | 'configuration' | 'disabledTools' | 'localRuntime'>,
   {
     channelLinked,
     browserEnabled = false,
@@ -263,6 +286,7 @@ export function resolveMountedMcpServers(
     mounted.add(CHERRY_MCP_SERVER.GEN_UI)
   }
   if (capabilities.environment === 'open') {
+    if (!channelLinked && REDACTION_TOOL_NAMES.some(isAppToolEnabled)) mounted.add(CHERRY_MCP_SERVER.APP)
     const automation = resolveAutomationAccess(agent, { channelLinked, browserEnabled, computerUseEnabled })
     if (automation.browser || automation.computer) mounted.add(CHERRY_MCP_SERVER.AUTOMATION)
   }

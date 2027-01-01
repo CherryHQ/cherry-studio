@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ItemMedia, itemVariants } from '@cherrystudio/ui'
 import { useOverviewDisclosure } from '@renderer/components/chat/agent/useOverviewDisclosure'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
@@ -35,12 +35,12 @@ export function OverviewSection({
       <Accordion type="single" collapsible value={open ? 'body' : ''} onValueChange={(value) => onOpenChange(!!value)}>
         <AccordionItem value="body" className="border-0 first:border-t-0">
           <div className="relative flex items-center [&>h3]:min-w-0 [&>h3]:flex-1">
-            <AccordionTrigger className="min-h-7 min-w-0 cursor-pointer gap-2 py-1 text-[13px] leading-5 font-normal text-foreground [&>svg]:me-px [&>svg]:size-3.5 [&>svg]:-rotate-90 [&[data-state=open]>svg]:rotate-0">
-              {icon && (
-                <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-3.5 [&_svg]:stroke-[1.5]">
-                  {icon}
-                </span>
-              )}
+            <AccordionTrigger
+              className={cn(
+                itemVariants({ size: 'compact' }),
+                'min-w-0 cursor-pointer rounded-none px-0 font-normal text-foreground [&>svg]:me-px [&>svg]:size-3.5 [&>svg]:-rotate-90 [&[data-state=open]>svg]:rotate-0'
+              )}>
+              {icon && <ItemMedia variant="icon-compact">{icon}</ItemMedia>}
               <OverflowTitle title={title}>
                 <span className="min-w-0 flex-1 truncate">{title}</span>
               </OverflowTitle>

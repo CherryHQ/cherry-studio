@@ -232,6 +232,17 @@ describe('files host file tools', () => {
     expect(result.content[0].text).toContain('Refusing to move protected path to trash')
   })
 
+  it('keeps surrogate pairs whole when truncating long failure text', async () => {
+    mocks.saveAttachmentToWorkspace.mockRejectedValue(new Error(`${'a'.repeat(499)}😀tail`))
+    const server = await createServer()
+
+    const result = await callTool(server, 'save_attachment', { filename: 'missing.png', output_path: 'out.png' })
+
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toBe('a'.repeat(499))
+    expect(() => encodeURIComponent(result.content[0].text)).not.toThrow()
+  })
+
   it('returns the attachment lookup reason with available handles', async () => {
     mocks.saveAttachmentToWorkspace.mockRejectedValue(
       new Error('No attached file named "missing.png". Available: file_abc (report.txt)')

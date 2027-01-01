@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-chat-anchor-real-bottom.md
+2026-12-02-chat-anchor-real-bottom.md: 5a1b6f67498a01f18d1ef8727f07fa8245dac14a
+2026-12-02-chat-anchor-real-bottom.zh.md: 0f45e1fca6f637dac7ec6e330ef94bc36e0f41c3

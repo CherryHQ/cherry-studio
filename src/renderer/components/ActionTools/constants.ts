@@ -27,6 +27,11 @@ export const TOOL_SPECS: Record<string, ActionToolSpec> = {
     type: 'core',
     order: 13
   },
+  'run-in-terminal': {
+    id: 'run-in-terminal',
+    type: 'core',
+    order: 14
+  },
   expand: {
     id: 'expand',
     type: 'core',

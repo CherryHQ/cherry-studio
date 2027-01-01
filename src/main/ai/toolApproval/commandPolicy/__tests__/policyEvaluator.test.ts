@@ -7,7 +7,7 @@ import { evaluateCommandPolicy, resolveInvocationCommands } from '../policyEvalu
 import { commandPolicySchema } from '../policySchema'
 
 const evaluate = (command: string, builtinRole?: string, dialect: CommandDialect = 'bash') =>
-  evaluateCommandPolicy({ command, builtinRole, dialect })
+  evaluateCommandPolicy({ command, builtinRole, dialect, cwd: import.meta.dirname })
 
 describe('structured command policy', () => {
   it.each([

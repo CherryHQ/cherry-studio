@@ -6,6 +6,8 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -32,10 +34,18 @@ const state = vi.hoisted(() => ({
   target: '',
   existing: '',
   managed: {} as Record<string, string>,
+  managedVersions: {} as Record<string, string>,
+  managedInstallCalls: [] as Array<{ name: string; targetVersion?: string }>,
+  managedInstallError: undefined as Error | undefined,
   systemPaths: {} as Record<string, string>,
   bundledClaude: undefined as { path: string; version: string } | undefined,
   exit: '0',
   busy: false,
+  busySessions: {} as Record<
+    string,
+    Partial<Record<'foreground' | 'runtime' | 'archive' | 'idle' | 'teardown', boolean>>
+  >,
+  runningHosts: {} as Record<string, boolean>,
   openSessions: [] as string[],
   liveSessions: {} as Record<string, LocalAgentRuntime>,
   removeBlocked: false,
@@ -53,6 +63,16 @@ vi.mock('@application', async () => {
         fs.unlinkSync(state.existing)
         state.existing = ''
         return { status: 'removed' }
+      },
+      installManagedNpmCli: async (name: string, targetVersion?: string) => {
+        state.managedInstallCalls.push({ name, targetVersion })
+        if (state.managedInstallError) throw state.managedInstallError
+        const managedPath = path.join(state.root, 'feature.binary.data', 'shims', name)
+        fs.mkdirSync(path.dirname(managedPath), { recursive: true })
+        fs.writeFileSync(managedPath, '#!/usr/bin/env node\nconsole.log("0.4.0-rc.2")\n')
+        fs.chmodSync(managedPath, 0o755)
+        state.managed[name] = managedPath
+        if (targetVersion) state.managedVersions[name] = targetVersion
       },
       getToolSnapshots: async (names: string[]) =>
         Object.fromEntries(
@@ -74,16 +94,39 @@ vi.mock('@application', async () => {
                       : fs.existsSync(path.join(state.root, name))
                         ? { source: 'system', path: path.join(state.root, name) }
                         : state.managed[name] || (name === state.name && state.existing)
-                          ? { source: 'mise', path: state.managed[name] || state.existing }
+                          ? {
+                              source: 'mise',
+                              path: state.managed[name] || state.existing,
+                              ...(state.managedVersions[name] ? { version: state.managedVersions[name] } : {})
+                            }
                           : { source: 'none' }
             }
           ])
         )
     },
     AgentSessionRuntimeService: {
+      listTrackedSessionIds: () => [
+        ...new Set([...state.openSessions, ...Object.keys(state.liveSessions), ...Object.keys(state.busySessions)])
+      ],
       getConnectedLocalRuntime: (sessionId: string) => state.liveSessions[sessionId],
+      getSessionBusyState: (
+        sessionId: string,
+        options?: { scope?: 'foreground' | 'runtime' | 'archive' | 'idle' | 'teardown' }
+      ) => {
+        const scope = options?.scope ?? 'idle'
+        const entry = state.busySessions[sessionId]
+        const scoped = scope === 'teardown' ? (entry?.teardown ?? (entry?.idle || entry?.archive)) : entry?.[scope]
+        if (scoped !== undefined) return { busy: scoped }
+        return { busy: state.busy && state.openSessions.includes(sessionId) }
+      },
       closeIdleSessions: async (sessionIds: readonly string[]) => {
-        if (state.busy) return false
+        if (
+          sessionIds.some(
+            (sessionId) =>
+              state.busySessions[sessionId]?.runtime === true || (state.busy && state.openSessions.includes(sessionId))
+          )
+        )
+          return false
         state.openSessions = state.openSessions.filter((id) => !sessionIds.includes(id))
         return true
       }
@@ -93,10 +136,26 @@ vi.mock('@application', async () => {
         getInstalledExecutable: () => state.bundledClaude?.path,
         getStatus: () => (state.bundledClaude ? { version: state.bundledClaude.version } : undefined)
       },
-      LocalAgentWebUiService: { stop: async () => {} },
-      CodeBuddyWebUiService: { stop: async () => {} },
-      HermesDashboardService: { stop: async () => {} },
-      DeepSeekHarnessService: { stop: async () => {} }
+      LocalAgentWebUiService: {
+        isRunning: (id: string) => state.runningHosts[id] === true,
+        stop: async () => {}
+      },
+      OpenClawService: {
+        isRunning: () => state.runningHosts.openclaw === true,
+        stopGateway: async () => ({ success: true })
+      },
+      CodeBuddyWebUiService: {
+        isRunning: () => state.runningHosts['codebuddy-code'] === true,
+        stop: async () => {}
+      },
+      HermesDashboardService: {
+        isRunning: () => state.runningHosts.hermes === true,
+        stop: async () => {}
+      },
+      DeepSeekHarnessService: {
+        isRunning: () => state.runningHosts['deepseek-harness'] === true,
+        stop: async () => {}
+      }
     },
     IpcApiService: { broadcast: () => {} }
   })
@@ -132,6 +191,8 @@ describe('local agent system installation', () => {
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainPreferenceServiceUtils.resetMocks()
+    MockMainCacheServiceUtils.resetMocks()
     state.runtimeAvailable = true
     state.name = 'kilo'
     state.root = await mkdtemp(path.join(os.tmpdir(), 'agent system install '))
@@ -141,10 +202,15 @@ describe('local agent system installation', () => {
     state.target = state.root
     state.existing = ''
     state.managed = {}
+    state.managedVersions = {}
+    state.managedInstallCalls = []
+    state.managedInstallError = undefined
     state.systemPaths = {}
     state.bundledClaude = undefined
     state.exit = '0'
     state.busy = false
+    state.busySessions = {}
+    state.runningHosts = {}
     state.openSessions = []
     state.liveSessions = {}
     state.removeBlocked = false
@@ -173,6 +239,8 @@ else if (process.argv[2] === 'root' || process.argv[2] === 'prefix') { process.s
 else {
 fs.appendFileSync(root + '/sources', (process.env.NPM_CONFIG_REGISTRY || process.env.UV_DEFAULT_INDEX || 'original') + '\\n');
 fs.appendFileSync(root + '/proxy-env', JSON.stringify({ HTTP_PROXY: process.env.HTTP_PROXY, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY, CHERRY_STUDIO_NODE_PROXY_RULES: process.env.CHERRY_STUDIO_NODE_PROXY_RULES }) + '\\n');
+const psModulePath = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() === 'psmodulepath'));
+fs.appendFileSync(root + '/script-env', JSON.stringify({ psModulePath, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY }) + '\\n');
 if (process.env.FAIL_MIRROR && (process.env.NPM_CONFIG_REGISTRY || process.env.UV_DEFAULT_INDEX)) process.exit(1);
 fs.appendFileSync(root + '/calls', JSON.stringify(process.argv.slice(2)) + '\\n');
 if (process.argv[2] === 'uninstall') { const pkg = process.argv[4]; if (process.env.KEEP_PACKAGE !== pkg) { const meta = JSON.parse(fs.readFileSync(process.env.INSTALL_TARGET + '/' + pkg + '/package.json')); for (const name of Object.keys(meta.bin)) fs.unlinkSync(root + '/' + name); if (process.env.KEEP_PACKAGE_FILES !== pkg) fs.rmSync(process.env.INSTALL_TARGET + '/' + pkg, {recursive:true}); } }
@@ -441,6 +509,82 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
   })
 
+  it('strips polluted inherited PSModulePath variants when launching Windows PowerShell for Hermes', async () => {
+    state.name = 'hermes'
+    state.env = {
+      PSModulePath: 'C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+      PSMODULEPATH: 'C:\\Tools\\pwsh\\Modules',
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: 'localhost'
+    }
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const result = await new LocalAgentInstallService().installCli({ name: 'hermes' })
+      expect(result).toEqual({ ok: true, reused: false, path: path.join(state.root, 'hermes') })
+    } finally {
+      platformSpy.mockRestore()
+    }
+    const calls = await readFile(path.join(state.root, 'calls'), 'utf8')
+    expect(calls).toContain('-Command')
+    expect(calls).toContain('https://hermes-agent.nousresearch.com/install.ps1')
+    const scriptEnv = (await readFile(path.join(state.root, 'script-env'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(scriptEnv.at(-1)).toEqual({
+      psModulePath: {},
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: 'localhost'
+    })
+  })
+
+  it('clears a normal Windows PowerShell PSModulePath while preserving proxy env for Hermes', async () => {
+    state.name = 'hermes'
+    state.env = {
+      PSModulePath:
+        'C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    }
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const result = await new LocalAgentInstallService().installCli({ name: 'hermes' })
+      expect(result).toEqual({ ok: true, reused: false, path: path.join(state.root, 'hermes') })
+    } finally {
+      platformSpy.mockRestore()
+    }
+    const scriptEnv = (await readFile(path.join(state.root, 'script-env'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(scriptEnv.at(-1)).toEqual({
+      psModulePath: {},
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    })
+  })
+
+  it('preserves PSModulePath for non-Windows bash script installers', async () => {
+    state.name = 'hermes'
+    state.env = {
+      PSModulePath: '/custom/ps/modules',
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    }
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    try {
+      const result = await new LocalAgentInstallService().installCli({ name: 'hermes' })
+      expect(result).toEqual({ ok: true, reused: false, path: path.join(state.root, 'hermes') })
+    } finally {
+      platformSpy.mockRestore()
+    }
+    const scriptEnv = (await readFile(path.join(state.root, 'script-env'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(scriptEnv.at(-1)).toEqual({
+      psModulePath: { PSModulePath: '/custom/ps/modules' },
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    })
+  })
+
   it.each(['env', 'file'])('preserves uv %s configuration', async (source) => {
     state.china = true
     state.name = 'vibe-acp'
@@ -531,13 +675,101 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await new LocalAgentInstallService().install('deepseek-harness')).toMatchObject({ ok: true, reused: false })
   })
 
-  it.each([
-    ['incompatible_runtime', 'npm error code EBADENGINE\nnpm error engine Unsupported engine'],
-    ['failed', 'npm error code EACCES\nnpm error path /opt/E404/lib/node_modules/@deepseek-ai']
-  ])('reports %s while preserving npm diagnostics', async (reason, detail) => {
+  it('reports failed while preserving npm diagnostics', async () => {
+    const detail = 'npm error code EACCES\nnpm error path /opt/E404/lib/node_modules/@deepseek-ai'
     state.exit = '1'
     state.env = { INSTALL_STDERR: detail }
-    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({ ok: false, reason, detail })
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail
+    })
+  })
+
+  it('falls back to Cherry-managed Node 24 installation when system npm rejects dsh with EBADENGINE', async () => {
+    state.name = 'dsh'
+    state.exit = '1'
+    state.env = {
+      INSTALL_STDERR:
+        'npm error code EBADENGINE\nnpm error notsup Required: {"node":"^24.22.3 || >=26.13.1"}\nnpm error notsup Actual:   {"npm":"10.9.9","node":"v22.24.0"}'
+    }
+
+    const result = await new LocalAgentInstallService().install('deepseek-harness')
+
+    expect(result).toEqual({
+      ok: true,
+      reused: false,
+      path: state.managed.dsh
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
+    expect(state.managedInstallCalls).toEqual([{ name: 'dsh', targetVersion: undefined }])
+  })
+
+  it('falls back to Cherry-managed Node 24 installation when system npm is missing for dsh', async () => {
+    state.name = 'dsh'
+    state.manager = ''
+
+    const result = await new LocalAgentInstallService().install('deepseek-harness')
+
+    expect(result).toEqual({
+      ok: true,
+      reused: false,
+      path: state.managed.dsh
+    })
+    expect(state.managedInstallCalls).toEqual([{ name: 'dsh', targetVersion: undefined }])
+  })
+
+  it('preserves incompatible_runtime and EBADENGINE diagnostics when systemOnly is true or managed fallback fails', async () => {
+    state.name = 'dsh'
+    state.exit = '1'
+    const ebadengine = 'npm error code EBADENGINE\nnpm error engine Unsupported engine'
+    state.env = { INSTALL_STDERR: ebadengine }
+    const service = new LocalAgentInstallService()
+
+    expect(await service.install('deepseek-harness', undefined, true)).toEqual({
+      ok: false,
+      reason: 'incompatible_runtime',
+      detail: ebadengine
+    })
+    expect(state.managedInstallCalls).toEqual([])
+
+    state.managedInstallError = new Error(ebadengine)
+    expect(await service.install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'incompatible_runtime',
+      detail: ebadengine
+    })
+
+    state.managedInstallError = new Error('Binary backend not available')
+    const combined = await service.install('deepseek-harness')
+    expect(combined.ok).toBe(false)
+    if (combined.ok) throw new Error('Expected failure')
+    expect(combined.reason).toBe('incompatible_runtime')
+    expect(combined.detail).toContain('Binary backend not available')
+    expect(combined.detail).toContain('EBADENGINE')
+  })
+
+  it('checks and upgrades a mise-installed dsh in place through BinaryManager', async () => {
+    state.name = 'dsh'
+    state.managed.dsh = await writeRunnableStub(
+      path.join(state.root, 'feature.binary.data', 'shims', 'dsh'),
+      '#!/usr/bin/env node\nconsole.log("0.4.0-rc.1")\n'
+    )
+    state.managedVersions.dsh = '0.4.0-rc.1'
+    vi.mocked(fetch).mockResolvedValue(Response.json({ version: '0.4.0-rc.2' }))
+
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('deepseek-harness', true)).toEqual({
+      current: '0.4.0-rc.1',
+      latest: '0.4.0-rc.2',
+      canUpgrade: true
+    })
+    expect(await service.install('deepseek-harness', '0.4.0-rc.2')).toEqual({
+      ok: true,
+      reused: false,
+      path: state.managed.dsh
+    })
+    expect(state.managedInstallCalls).toEqual([{ name: 'dsh', targetVersion: '0.4.0-rc.2' }])
   })
 
   it('reads a system package version without launching the agent and finds a newer release', async () => {
@@ -1194,6 +1426,19 @@ else process.exit(1);
     expect(formatInstallErrorDetail('npm WARN cleanup only\nplain failure')).toContain('npm WARN cleanup only')
   })
 
+  it('does not start a truncated install error detail on a lone low surrogate', async () => {
+    const suffix = 'y'.repeat(1999)
+    const stderr = `npm error EACCES 🍎${suffix}`
+    expect(formatInstallErrorDetail(stderr)).toBe(suffix)
+    state.exit = '1'
+    state.env = { INSTALL_STDERR: stderr }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: suffix
+    })
+  })
+
   it('replaces mixed-case empty shell proxy keys when app proxy provides both casings', () => {
     const merged = mergeInstallProxyEnv(
       { PATH: '/usr/bin', Http_Proxy: '' },
@@ -1570,4 +1815,641 @@ fs.appendFileSync(${JSON.stringify(bunCalls)}, JSON.stringify(process.argv.slice
       expect(await service.install('claude', '2.1.355')).toEqual({ ok: false, reason: 'unsupported' })
     }
   )
+  async function setupUpgradeableKilo(
+    currentVersion = '7.7.0',
+    latestVersion = '7.8.1',
+    { advanceVersion = true }: { advanceVersion?: boolean } = {}
+  ) {
+    const directory = path.join(state.root, '@kilocode', 'cli')
+    const packageJson = path.join(directory, 'package.json')
+    const cliFile = path.join(directory, 'cli.js')
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      packageJson,
+      JSON.stringify({ name: '@kilocode/cli', version: currentVersion, bin: { kilo: 'cli.js' } })
+    )
+    await writeFile(cliFile, '#!/usr/bin/env node\nconsole.log(require("./package.json").version)\n')
+    await chmod(cliFile, 0o755)
+    await rm(path.join(state.root, 'kilo'), { force: true })
+    await symlink(cliFile, path.join(state.root, 'kilo'))
+    state.manager = path.join(state.root, 'npm')
+    await writeFile(
+      state.manager,
+      `#!/usr/bin/env node
+const fs = require('fs');
+const path = require('path');
+const args = process.argv.slice(2);
+const root = process.env.INSTALL_ROOT;
+if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1] === 'dir')) {
+  process.stdout.write(process.env.INSTALL_TARGET);
+} else if (args[0] === 'config') {
+  process.stdout.write(process.env.INSTALL_REGISTRY);
+} else {
+  fs.appendFileSync(path.join(root, 'calls'), JSON.stringify(args) + '\\n');
+  if (process.env.INSTALL_EXIT !== '0') {
+    process.stderr.write(process.env.INSTALL_STDERR || 'installation failed');
+    process.exit(Number(process.env.INSTALL_EXIT));
+  }
+  if (${JSON.stringify(advanceVersion)} && args[0] === 'install') {
+    const spec = args[args.length - 1];
+    const at = spec.lastIndexOf('@');
+    if (at > 0) {
+      const meta = JSON.parse(fs.readFileSync(${JSON.stringify(packageJson)}, 'utf8'));
+      meta.version = spec.slice(at + 1);
+      fs.writeFileSync(${JSON.stringify(packageJson)}, JSON.stringify(meta));
+    }
+  }
+}
+`
+    )
+    await chmod(state.manager, 0o755)
+    vi.mocked(fetch).mockImplementation(
+      async (url) =>
+        ({
+          ok: true,
+          json: async () =>
+            String(url).includes('registry.npmjs.org')
+              ? { version: latestVersion }
+              : {
+                  agents: [{ id: 'kilo', distribution: { npx: { package: `@kilocode/cli@${latestVersion}` } } }]
+                }
+        }) as Response
+    )
+    return { packageJson }
+  }
+
+  function installMockScheduler() {
+    const schedules = new Map<
+      string,
+      { trigger: unknown; callback: () => Promise<void> | void; dispose: ReturnType<typeof vi.fn> }
+    >()
+    const unregister = vi.fn((id: string) => {
+      schedules.delete(id)
+    })
+    const registerSchedule = vi.fn((id: string, trigger: unknown, callback: () => Promise<void> | void) => {
+      const dispose = vi.fn(() => unregister(id))
+      schedules.set(id, { trigger, callback, dispose })
+      return { dispose }
+    })
+    MockApplicationUtils.setService('SchedulerService', { registerSchedule, unregister })
+    return {
+      schedules,
+      registerSchedule,
+      unregister,
+      async runScheduledAutoUpdate() {
+        const entry = schedules.get('local-agent-install:auto-update')
+        expect(entry).toBeDefined()
+        schedules.delete('local-agent-install:auto-update')
+        await entry!.callback()
+      }
+    }
+  }
+
+  async function flushAutoUpgradeDecision(service: LocalAgentInstallService, presetId = 'kilo') {
+    // Runs the same inspectInstalledVersion async chain so any unblocked maybeAutoUpgrade reaches installTarget synchronously.
+    await service.getVersion(presetId, false)
+    await service.getVersion(presetId, false)
+  }
+
+  it('keeps getVersion read-only by default and auto-updates enabled CLIs only when autoUpgrade is requested', async () => {
+    await setupUpgradeableKilo()
+    const preferences = application.get('PreferenceService')
+    const cache = application.get('CacheService')
+    const setSharedSpy = vi.spyOn(cache, 'setShared')
+    await preferences.set('feature.code_cli.auto_update', true)
+
+    // Disabled agent should NOT trigger auto-update even with autoUpgrade: true
+    agentService.createAgentWithId('disabled-kilo', {
+      name: 'Kilo Disabled',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'kilo', enabled: false, args: [], env: {} }
+    })
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('kilo', true, { autoUpgrade: true })).toEqual({
+      current: '7.7.0',
+      latest: '7.8.1',
+      canUpgrade: true
+    })
+    await flushAutoUpgradeDecision(service)
+    expect(setSharedSpy).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    await service._doStop()
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+
+    // Enabled agent with executableOverride should NOT trigger auto-update
+    BaseService.resetInstances()
+    agentService.updateAgent('disabled-kilo', {
+      localRuntime: { presetId: 'kilo', enabled: true, executableOverride: '/custom/kilo', args: [], env: {} }
+    })
+    const serviceOverride = new LocalAgentInstallService()
+    expect(await serviceOverride.getVersion('kilo', true, { autoUpgrade: true })).toEqual({
+      current: '7.7.0',
+      latest: '7.8.1',
+      canUpgrade: true
+    })
+    await flushAutoUpgradeDecision(serviceOverride)
+    expect(setSharedSpy).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    await serviceOverride._doStop()
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+
+    // Enabled agent with auto_update preference disabled should NOT trigger auto-update
+    BaseService.resetInstances()
+    agentService.updateAgent('disabled-kilo', {
+      localRuntime: { presetId: 'kilo', enabled: true, executableOverride: undefined, args: [], env: {} }
+    })
+    await preferences.set('feature.code_cli.auto_update', false)
+    const serviceOptOut = new LocalAgentInstallService()
+    expect(await serviceOptOut.getVersion('kilo', true, { autoUpgrade: true })).toEqual({
+      current: '7.7.0',
+      latest: '7.8.1',
+      canUpgrade: true
+    })
+    await flushAutoUpgradeDecision(serviceOptOut)
+    expect(setSharedSpy).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    await serviceOptOut._doStop()
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+
+    // Enabled agent with auto_update enabled STILL stays read-only when autoUpgrade is omitted
+    BaseService.resetInstances()
+    await preferences.set('feature.code_cli.auto_update', true)
+    const serviceReadOnly = new LocalAgentInstallService()
+    expect(await serviceReadOnly.getVersion('kilo', true)).toEqual({
+      current: '7.7.0',
+      latest: '7.8.1',
+      canUpgrade: true
+    })
+    await flushAutoUpgradeDecision(serviceReadOnly)
+    expect(setSharedSpy).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    await serviceReadOnly._doStop()
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+
+    // Enabled agent with auto_update enabled AND autoUpgrade: true upgrades and publishes installing cache
+    BaseService.resetInstances()
+    setSharedSpy.mockClear()
+    const serviceEnabled = new LocalAgentInstallService()
+    expect(await serviceEnabled.getVersion('kilo', true, { autoUpgrade: true })).toEqual({
+      current: '7.7.0',
+      latest: '7.8.1',
+      canUpgrade: true
+    })
+    await vi.waitFor(() => {
+      expect(setSharedSpy).toHaveBeenCalledWith('feature.local_agent.installing', {
+        kilo: { targetVersion: '7.8.1' }
+      })
+      expect(setSharedSpy).toHaveBeenLastCalledWith('feature.local_agent.installing', {})
+    })
+    await serviceEnabled._doStop()
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
+  })
+
+  it('normalizes CodeCli IDs to canonical LocalAgentPreset IDs in feature.local_agent.installing and skips post-stop cache writes', async () => {
+    state.name = 'claude'
+    const cache = application.get('CacheService')
+    const setSharedSpy = vi.spyOn(cache, 'setShared')
+    const service = new LocalAgentInstallService()
+
+    const result = await service.installCli({ name: 'claude', targetVersion: '2.1.355' })
+    expect(result.ok).toBe(true)
+    expect(setSharedSpy).toHaveBeenCalledWith('feature.local_agent.installing', {
+      claude: { targetVersion: '2.1.355' }
+    })
+    expect(setSharedSpy).not.toHaveBeenCalledWith(
+      'feature.local_agent.installing',
+      expect.objectContaining({ 'claude-code': expect.anything() })
+    )
+
+    // Late operation cleanup during shutdown must not write to CacheService after abort
+    setSharedSpy.mockClear()
+    let releaseRefresh!: () => void
+    const refreshGate = new Promise<Record<string, string>>((resolve) => {
+      releaseRefresh = () => resolve({})
+    })
+    const shellEnv = await import('@main/utils/shellEnv')
+    const refreshSpy = vi.spyOn(shellEnv, 'refreshShellEnv').mockImplementationOnce(() => refreshGate)
+    const pendingInstall = service.installCli({ name: 'claude', targetVersion: '2.1.356' })
+    expect(setSharedSpy).toHaveBeenCalledExactlyOnceWith('feature.local_agent.installing', {
+      claude: { targetVersion: '2.1.356' }
+    })
+    setSharedSpy.mockClear()
+
+    const stopping = service._doStop()
+    releaseRefresh()
+    await stopping
+    await pendingInstall
+    expect(setSharedSpy).not.toHaveBeenCalled()
+    refreshSpy.mockRestore()
+  })
+
+  it('triggers background auto-upgrade from onLocalAgentEnabled only for eligible enabled agents', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    const cache = application.get('CacheService')
+    const setSharedSpy = vi.spyOn(cache, 'setShared')
+    await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    agentService.createAgentWithId('enable-hook-kilo', {
+      name: 'Kilo',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'kilo', enabled: false, args: [], env: {} }
+    })
+
+    const service = new LocalAgentInstallService()
+    service.onLocalAgentEnabled('kilo')
+    await service.getVersion('kilo', true)
+    await flushAutoUpgradeDecision(service)
+    expect(setSharedSpy).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+
+    agentService.updateAgent('enable-hook-kilo', {
+      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
+    service.onLocalAgentEnabled('kilo')
+    await vi.waitFor(async () => {
+      expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+      expect(cache.getShared('feature.local_agent.installing')).toEqual({})
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
+    await service._doStop()
+  })
+
+  it('defers auto-update for running managed hosts and idle/archive busy sessions without scanning historical untracked sessions', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    // Historical untracked session in SQLite + one tracked session
+    const historicalSession = createLocalSession('active-kilo', 'kilo')
+    const trackedSession = agentSessionService.create({
+      agentId: 'active-kilo',
+      name: 'Tracked Kilo',
+      workspace: { type: 'system' }
+    }).id
+    const listIdsSpy = vi.spyOn(agentSessionService, 'listIdsByAgent')
+    const cache = application.get('CacheService')
+    vi.mocked(cache.setShared).mockClear()
+    const scheduler = installMockScheduler()
+
+    const service = new LocalAgentInstallService()
+    await service._doInit()
+    await service._doAllReady()
+
+    // 1. Active managed WebUI host defers auto-update even with zero tracked sessions
+    state.runningHosts.kilo = true
+    await scheduler.runScheduledAutoUpdate()
+    expect(cache.setShared).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+    expect(listIdsSpy).not.toHaveBeenCalled()
+
+    // 2. Session busy only under scope: 'idle' (e.g. connecting / pending approval / queued follow-ups) defers auto-update
+    state.runningHosts.kilo = false
+    state.openSessions = [trackedSession]
+    state.busySessions[trackedSession] = { idle: true, archive: false, runtime: false }
+    await scheduler.runScheduledAutoUpdate()
+    expect(cache.setShared).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+
+    // 3. Session busy only under scope: 'archive' (secondary branch turn) defers auto-update
+    state.busySessions[trackedSession] = { idle: false, archive: true, runtime: false }
+    await scheduler.runScheduledAutoUpdate()
+    expect(cache.setShared).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+    expect(historicalSession).not.toBe(trackedSession)
+    expect(listIdsSpy).not.toHaveBeenCalled()
+
+    // 4. Once host and tracked session are idle, the next check upgrades without having marked 7.8.1 as failed
+    state.busySessions = {}
+    await scheduler.runScheduledAutoUpdate()
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
+
+    listIdsSpy.mockRestore()
+    await service._doStop()
+  })
+
+  it('contains background auto-upgrade failures instead of leaking unhandled rejections', async () => {
+    await setupUpgradeableKilo()
+    await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    const service = new LocalAgentInstallService()
+    const listAgents = vi.spyOn(agentService, 'listAgents').mockImplementation(() => {
+      throw new Error('agent lookup failed')
+    })
+    try {
+      service.onLocalAgentEnabled('kilo')
+      await vi.waitFor(() => expect(service['backgroundTasks'].size).toBe(0))
+    } finally {
+      listAgents.mockRestore()
+    }
+    await service._doStop()
+  })
+
+  it('waits for active launch leases before installing and blocks new launches while waiting', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    const service = new LocalAgentInstallService()
+    const lease = service.acquirePresetLaunchLease('kilo')
+    let settled = false
+    const installing = service.install('kilo', '7.8.1')
+    void installing.then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+    expect(() => service.acquirePresetLaunchLease('kilo')).toThrow('Local agent is being updated')
+
+    lease.dispose()
+    await expect(installing).resolves.toMatchObject({ ok: true })
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+  })
+
+  it('waits for active launch leases before uninstalling and blocks new launches while waiting', async () => {
+    const service = new LocalAgentInstallService()
+    state.existing = path.join(state.root, 'managed-kilo')
+    await writeFile(state.existing, 'managed')
+    const lease = service.acquirePresetLaunchLease('kilo')
+    let settled = false
+    const uninstalling = service.uninstall('kilo', state.existing)
+    void uninstalling.then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(fs.existsSync(state.existing)).toBe(true)
+    expect(() => service.acquirePresetLaunchLease('kilo')).toThrow('Local agent is being uninstalled')
+
+    lease.dispose()
+    await expect(uninstalling).resolves.toEqual({ ok: true })
+    expect(fs.existsSync(state.existing)).toBe(false)
+  })
+
+  it('prevents an infinite auto-upgrade loop when an upgrade exits 0 without advancing the installed version', async () => {
+    await setupUpgradeableKilo('7.7.0', '7.8.1', { advanceVersion: false })
+    await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    agentService.createAgentWithId('lagging-kilo', {
+      name: 'Kilo Lagging',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
+    const scheduler = installMockScheduler()
+    const service = new LocalAgentInstallService()
+    await service._doInit()
+    await service._doAllReady()
+
+    // First pass runs the installer (exits 0), sees version stayed at 7.7.0, and marks 7.8.1 failed for this cycle
+    await scheduler.runScheduledAutoUpdate()
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
+
+    // Subsequent version checks (such as renderer reactions to binary.availability_changed) must not re-trigger
+    const setSharedSpy = vi.spyOn(application.get('CacheService'), 'setShared')
+    setSharedSpy.mockClear()
+    expect(await service.getVersion('kilo', true, { autoUpgrade: true })).toEqual({
+      current: '7.7.0',
+      latest: '7.8.1',
+      canUpgrade: true
+    })
+    await flushAutoUpgradeDecision(service)
+    expect(setSharedSpy).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    expect(await installCalls()).toHaveLength(1)
+
+    await service._doStop()
+  })
+
+  it('preserves failure deduplication when an unrelated session becomes busy during a genuine install failure, while deferring mid-install busy races', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    const sessionId = createLocalSession('failing-kilo', 'kilo')
+    const scheduler = installMockScheduler()
+    const service = new LocalAgentInstallService()
+    await service._doInit()
+    await service._doAllReady()
+
+    // Make the installer fail genuinely AND flip a session to busy before maybeAutoUpgrade inspects the failure result
+    state.exit = '1'
+    const cache = application.get('CacheService')
+    const setSharedMock = vi.mocked(cache.setShared)
+    const broadcastSpy = vi.spyOn(application.get('IpcApiService'), 'broadcast')
+    const origSetShared = setSharedMock.getMockImplementation()!
+    let flippedBusyOnFailure = false
+    setSharedMock.mockImplementation((key, value, ttl) => {
+      if (
+        !flippedBusyOnFailure &&
+        key === 'feature.local_agent.installing' &&
+        Object.keys(value as Record<string, unknown>).length === 0
+      ) {
+        flippedBusyOnFailure = true
+        state.openSessions = [sessionId]
+        state.busySessions[sessionId] = { idle: true }
+      }
+      return origSetShared(key, value, ttl)
+    })
+
+    await scheduler.runScheduledAutoUpdate()
+    setSharedMock.mockImplementation(origSetShared)
+    expect(flippedBusyOnFailure).toBe(true)
+    // Reset session to idle before the next version lookup
+    state.openSessions = [sessionId]
+    state.busySessions = {}
+    expect(await installCalls()).toHaveLength(1)
+
+    // Because busyInstallResults did NOT record this failure, 7.8.1 stays deduplicated even after sessions are idle
+    setSharedMock.mockClear()
+    await service.getVersion('kilo', true, { autoUpgrade: true })
+    await flushAutoUpgradeDecision(service)
+    expect(setSharedMock).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
+    expect(await installCalls()).toHaveLength(1)
+
+    // Next scheduled pass clears failure markers; if a host starts right after installTarget begins (before closeIdleAgentSessions), it defers via busyInstallResults
+    state.exit = '0'
+    let startedHostMidInstall = false
+    setSharedMock.mockImplementation((key, value, ttl) => {
+      if (
+        !startedHostMidInstall &&
+        key === 'feature.local_agent.installing' &&
+        'kilo' in (value as Record<string, unknown>)
+      ) {
+        startedHostMidInstall = true
+        state.runningHosts.kilo = true
+      }
+      return origSetShared(key, value, ttl)
+    })
+    await scheduler.runScheduledAutoUpdate()
+    setSharedMock.mockImplementation(origSetShared)
+    expect(startedHostMidInstall).toBe(true)
+    expect(await installCalls()).toHaveLength(1)
+
+    // Because mid-install deferral recorded busyInstallResults, once host stops, getVersion autoUpgrade succeeds immediately
+    state.runningHosts.kilo = false
+    await service.getVersion('kilo', true, { autoUpgrade: true })
+    await vi.waitFor(async () => {
+      expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+      expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
+    })
+    expect(await installCalls()).toHaveLength(2)
+
+    await service._doStop()
+  })
+
+  it('defers PreferenceService subscription until onAllReady, survives restart, and runs a trailing pass when toggled mid-scan', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    agentService.createAgentWithId('scheduled-kilo', {
+      name: 'Kilo',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
+    const scheduler = installMockScheduler()
+    const preferences = application.get('PreferenceService')
+    const subscribeSpy = vi.spyOn(preferences, 'subscribeChange')
+    await preferences.set('feature.code_cli.auto_update', true)
+
+    const service = new LocalAgentInstallService()
+    await service._doInit()
+    // Phase.Background onInit must not touch BeforeReady PreferenceService before onAllReady
+    expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(scheduler.registerSchedule).not.toHaveBeenCalled()
+
+    await service._doAllReady()
+    expect(subscribeSpy).toHaveBeenCalledWith('feature.code_cli.auto_update', expect.any(Function))
+    expect(scheduler.registerSchedule).toHaveBeenCalledTimes(1)
+    expect(scheduler.schedules.has('local-agent-install:auto-update')).toBe(true)
+
+    // Hold the first scheduled scan inside fetch (returning a transient 503 on pass 1) while toggling auto_update off and back on
+    let releaseFirstFetch!: () => void
+    let firstFetchEntered!: () => void
+    const entered = new Promise<void>((resolve) => {
+      firstFetchEntered = resolve
+    })
+    const gate = new Promise<void>((resolve) => {
+      releaseFirstFetch = resolve
+    })
+    let pausedOnce = false
+    const defaultFetch = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (!pausedOnce) {
+        pausedOnce = true
+        firstFetchEntered()
+        await gate
+        return { ok: false, status: 503 } as Response
+      }
+      return defaultFetch(input, init)
+    })
+
+    const inFlightPass = scheduler.runScheduledAutoUpdate()
+    await entered
+    await preferences.set('feature.code_cli.auto_update', false)
+    expect(scheduler.schedules.has('local-agent-install:auto-update')).toBe(false)
+    await preferences.set('feature.code_cli.auto_update', true)
+    releaseFirstFetch()
+    await inFlightPass
+
+    // Only the trailing rerun pass (after pass 1's 503) could upgrade kilo to 7.8.1
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
+
+    // Disabling disposes the registered schedule Disposable handle
+    const activeSchedule = scheduler.schedules.get('local-agent-install:auto-update')!
+    await preferences.set('feature.code_cli.auto_update', false)
+    expect(activeSchedule.dispose).toHaveBeenCalledTimes(1)
+    expect(scheduler.schedules.has('local-agent-install:auto-update')).toBe(false)
+
+    // Re-enable and verify service restart (_doStop -> _doInit without a second _doAllReady) re-binds schedule & listener
+    await preferences.set('feature.code_cli.auto_update', true)
+    await service._doStop()
+    expect(scheduler.schedules.has('local-agent-install:auto-update')).toBe(false)
+
+    scheduler.registerSchedule.mockClear()
+    await service._doInit()
+    expect(scheduler.registerSchedule).toHaveBeenCalledTimes(1)
+    expect(scheduler.schedules.has('local-agent-install:auto-update')).toBe(true)
+
+    await service._doStop()
+    expect(scheduler.schedules.has('local-agent-install:auto-update')).toBe(false)
+  })
+
+  it('keeps scanning on subsequent scheduled checks after an empty scan', async () => {
+    await setupUpgradeableKilo()
+    const scheduler = installMockScheduler()
+    const preferences = application.get('PreferenceService')
+    await preferences.set('feature.code_cli.auto_update', true)
+
+    const service = new LocalAgentInstallService()
+    await service._doInit()
+    await service._doAllReady()
+
+    // First scan runs with no enabled local agents and returns before any await.
+    await scheduler.runScheduledAutoUpdate()
+    await expect(installCalls()).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // After an eligible agent exists, the next scheduled scan must still run.
+    agentService.createAgentWithId('late-kilo', {
+      name: 'Kilo',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
+    await scheduler.runScheduledAutoUpdate()
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
+
+    await service._doStop()
+  })
+
+  it('skips a delayed scheduled auto-upgrade without downgrading or reinstalling when a newer version was already installed', async () => {
+    const { packageJson } = await setupUpgradeableKilo('7.7.0', '7.8.1')
+    await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    agentService.createAgentWithId('race-kilo', {
+      name: 'Kilo Race',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
+    const scheduler = installMockScheduler()
+
+    let releaseLookup!: () => void
+    const lookupReleased = new Promise<void>((resolve) => {
+      releaseLookup = resolve
+    })
+    let lookupStarted!: () => void
+    const firstLookupStarted = new Promise<void>((resolve) => {
+      lookupStarted = resolve
+    })
+    let held = false
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (!held) {
+        held = true
+        lookupStarted()
+        await lookupReleased
+        return {
+          ok: true,
+          json: async () =>
+            String(url).includes('registry.npmjs.org')
+              ? { version: '7.8.1' }
+              : { agents: [{ id: 'kilo', distribution: { npx: { package: '@kilocode/cli@7.8.1' } } }] }
+        } as Response
+      }
+      return {
+        ok: true,
+        json: async () =>
+          String(url).includes('registry.npmjs.org')
+            ? { version: '7.9.0' }
+            : { agents: [{ id: 'kilo', distribution: { npx: { package: '@kilocode/cli@7.9.0' } } }] }
+      } as Response
+    })
+
+    const service = new LocalAgentInstallService()
+    await service._doInit()
+    await service._doAllReady()
+    const scheduledPass = scheduler.runScheduledAutoUpdate()
+    // Hold the scheduled pass inside its 7.8.1 lookup while the installed CLI is still 7.7.0.
+    await firstLookupStarted
+
+    // Meanwhile a newer 7.9.0 release is installed.
+    expect(await service.install('kilo', '7.9.0')).toMatchObject({ ok: true, reused: false })
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.9.0')
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.9.0']])
+
+    // Resume the delayed 7.8.1 pass: it must re-check the installed version (7.9.0) and never downgrade to 7.8.1.
+    releaseLookup()
+    await scheduledPass
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.9.0')
+    expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.9.0']])
+
+    await service._doStop()
+  })
 })

@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
+import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import { BuiltinAssistantMissingError } from '@main/ai/agents/requireBuiltinAssistant'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
@@ -14,6 +16,8 @@ import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
 const {
   appGetMock,
+  agentService,
+  BuiltinAgentAlreadyActiveError,
   agentSessionMessageService,
   agentSessionService,
   fileEntryService,
@@ -21,11 +25,13 @@ const {
   createAgent,
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
-  createBuiltinSupportSession,
+  createFeedbackSession,
   localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
+  agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
+  BuiltinAgentAlreadyActiveError: class extends Error {},
   agentSessionMessageService: {
     getSessionMessage: vi.fn(),
     getSessionToolOutput: vi.fn(),
@@ -37,7 +43,7 @@ const {
   createAgent: vi.fn(),
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
-  createBuiltinSupportSession: vi.fn(),
+  createFeedbackSession: vi.fn(),
   localAgentAuthService: {
     invalidateAgentSubscriptionUsage: vi.fn(),
     onLocalAgentEnabled: vi.fn(),
@@ -46,6 +52,7 @@ const {
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
+vi.mock('@data/services/AgentService', () => ({ agentService, BuiltinAgentAlreadyActiveError }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
@@ -54,7 +61,7 @@ vi.mock('@main/services/file', () => ({ openRequestPath }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession }))
-vi.mock('@main/ai/agents/createBuiltinSupportSession', () => ({ createBuiltinSupportSession }))
+vi.mock('@main/ai/agents/createFeedbackSession', () => ({ createFeedbackSession }))
 vi.mock('@main/ai/agents/AgentLifecycleService', () => ({
   AgentSessionArchiveBusyError: class AgentSessionArchiveBusyError extends Error {
     constructor(readonly sessionIds: string[]) {
@@ -99,7 +106,11 @@ const toolPart = (toolCallId: string, output: unknown) => ({
 const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 
 const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
-const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
+const agentSessionRuntimeService = {
+  listSessionCommands: vi.fn(),
+  forkSession: vi.fn(),
+  getTransitionPreview: vi.fn()
+}
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
   deleteActiveSessionsPermanently: vi.fn(),
@@ -126,12 +137,13 @@ const agentJobsService = {
 const fakeWebContents = { id: 1, once: vi.fn(), isDestroyed: () => false, send: vi.fn() }
 const windowManager = { getWindow: vi.fn() }
 const ipcApiService = { send: vi.fn() }
+const localAgentInstallService = { onLocalAgentEnabled: vi.fn(), getVersion: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
-  createBuiltinSupportSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
+  createFeedbackSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
   // The ownership gate's happy path: entries with the tool-output store's fixed attributes.
   fileEntryService.findById.mockReturnValue({
     origin: 'internal',
@@ -161,6 +173,8 @@ beforeEach(() => {
         return fileManager
       case 'LocalAgentAuthService':
         return localAgentAuthService
+      case 'LocalAgentInstallService':
+        return localAgentInstallService
       case 'IpcApiService':
         return ipcApiService
       default:
@@ -199,6 +213,20 @@ describe('aiHandlers', () => {
       targetEnvironment,
       'operation'
     )
+  })
+
+  it('forwards transition preview requests with sessionId and optional branchHeadId', async () => {
+    const preview = {
+      kind: 'delta' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A', type: 'pi-durable' },
+      toAgent: { id: 'agent-b', name: 'Agent B', type: 'pi-durable' },
+      deltaMessageCount: 3
+    }
+    agentSessionRuntimeService.getTransitionPreview.mockResolvedValue(preview)
+    await expect(
+      aiHandlers['ai.agent.session.get_transition_preview']({ sessionId: 'session-1', branchHeadId: 'msg-2' }, ctx)
+    ).resolves.toEqual(preview)
+    expect(agentSessionRuntimeService.getTransitionPreview).toHaveBeenCalledWith('session-1', 'msg-2')
   })
 
   it.each([
@@ -348,6 +376,32 @@ describe('aiHandlers', () => {
     await expect(
       aiHandlers['ai.agent.assistant_session.create']({ workspace: { type: 'user', workspaceId: 'gone' } }, ctx)
     ).rejects.toMatchObject({ code: aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND })
+  })
+
+  it.each([
+    ['ai.agent.feedback_session.create', undefined, createFeedbackSession],
+    ['ai.agent.assistant_session.create', {}, createBuiltinAssistantSession],
+    ['ai.agent.skill_session.create', { skillId: 'skill-1' }, createBuiltinSkillSession]
+  ] as const)('reports a missing Cherry Assistant from %s as a branchable error', async (route, input, command) => {
+    command.mockImplementationOnce(() => {
+      throw new BuiltinAssistantMissingError()
+    })
+
+    const error = await (aiHandlers[route] as (input: unknown, context: typeof ctx) => Promise<unknown>)(
+      input,
+      ctx
+    ).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(IpcError)
+    expect(error).toMatchObject({ code: aiErrorCodes.AI_AGENT_ASSISTANT_MISSING })
+  })
+
+  it('reports a refused restore of a built-in Agent as a branchable error', async () => {
+    agentLifecycleService.restoreAgent.mockRejectedValueOnce(new BuiltinAgentAlreadyActiveError('already active'))
+
+    await expect(aiHandlers['ai.agent.restore']({ agentId: 'archived' }, ctx)).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_BUILTIN_ALREADY_ACTIVE
+    })
   })
 
   it('delegates Skill-session creation with the selected Skill and returns its id', async () => {
@@ -810,6 +864,14 @@ describe('aiHandlers — streaming', () => {
 
     expect(fileManager.read).toHaveBeenCalledWith('entry-1', { encoding: 'text' })
     expect(result).toEqual({ status: 'ready', purpose: 'full', output: 'the full persisted text' })
+
+    fileManager.read.mockRejectedValueOnce(new Error('missing blob'))
+    await expect(
+      aiHandlers['ai.tool.get_result'](
+        { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full', allowExcerpt: false },
+        { senderId: null }
+      )
+    ).rejects.toThrow('missing blob')
   })
 
   it('reads a bounded legacy blob range without hydrating the full output', async () => {
@@ -953,10 +1015,15 @@ describe('aiHandlers — agent sessions & tasks', () => {
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
     expect(createAgent).toHaveBeenCalledWith(request)
 
-    const localAgent = { id: 'agent-local', type: 'local' as const, localRuntime: { enabled: true } }
+    const localAgent = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
     createAgent.mockResolvedValue(localAgent)
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(localAgent)
     expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledWith('kilo')
   })
 
   // Relative paths reported by a session's tools are resolved against that session's workspace,
@@ -1001,6 +1068,120 @@ describe('aiHandlers — agent sessions & tasks', () => {
 
     expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload, undefined)
     expect(windowManager.getWindow).not.toHaveBeenCalled()
+  })
+})
+
+describe('aiHandlers — local agent enable-time notifications', () => {
+  it('notifies the installer when update_settings enables a local agent', async () => {
+    agentService.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+    const updated = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    agentService.updateAgent.mockReturnValue(updated)
+
+    await expect(
+      aiHandlers['ai.local_agents.update_settings'](
+        { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+        ctx
+      )
+    ).resolves.toBe(updated)
+
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+  })
+
+  it('does not notify the installer when update_settings keeps an already enabled local agent enabled', async () => {
+    agentService.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    })
+    agentService.updateAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    })
+
+    await aiHandlers['ai.local_agents.update_settings'](
+      { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+      ctx
+    )
+
+    expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('notifies the installer when creating an enabled local agent and skips disabled ones', async () => {
+    const request = {
+      type: 'local' as const,
+      name: 'Kilo',
+      model: null,
+      localRuntime: { enabled: true, presetId: 'kilo' as const }
+    }
+    const created = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    createAgent.mockResolvedValue(created)
+
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(created)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+
+    localAgentInstallService.onLocalAgentEnabled.mockClear()
+    createAgent.mockResolvedValue({
+      id: 'agent-disabled',
+      type: 'local' as const,
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toMatchObject({ id: 'agent-disabled' })
+    expect(localAgentAuthService.onLocalAgentDisabled).toHaveBeenCalledWith('agent-disabled')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('notifies the installer when restoring an enabled local agent and skips disabled ones', async () => {
+    const restored = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    agentLifecycleService.restoreAgent.mockResolvedValue(restored)
+
+    await expect(aiHandlers['ai.agent.restore']({ agentId: 'agent-local' }, ctx)).resolves.toBe(restored)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+
+    localAgentInstallService.onLocalAgentEnabled.mockClear()
+    agentLifecycleService.restoreAgent.mockResolvedValue({
+      id: 'agent-disabled',
+      type: 'local' as const,
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+
+    await aiHandlers['ai.agent.restore']({ agentId: 'agent-disabled' }, ctx)
+    expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-disabled')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('forwards the opt-in autoUpgrade flag on ai.local_agents.version while keeping default lookups read-only', async () => {
+    const version = { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+    localAgentInstallService.getVersion.mockResolvedValue(version)
+
+    await expect(aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true }, ctx)).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenCalledWith('kilo', true, { autoUpgrade: undefined })
+
+    await expect(
+      aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true, autoUpgrade: true }, ctx)
+    ).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenLastCalledWith('kilo', true, { autoUpgrade: true })
   })
 })
 
@@ -1080,18 +1261,30 @@ describe('aiHandlers — agent task commands', () => {
     expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND)
   })
 
-  it('update translates JOB_SCHEDULE_TRIGGER_INVALID into AI_AGENT_TASK_TRIGGER_INVALID', async () => {
-    agentJobsService.updateTask.mockImplementation(() => {
+  it('update translates JOB_SCHEDULE_TRIGGER_INVALID and AgentTaskDomainError(TRIGGER_INVALID) into AI_AGENT_TASK_TRIGGER_INVALID', async () => {
+    agentJobsService.updateTask.mockImplementationOnce(() => {
       throw Object.assign(new Error('bad tz'), { code: 'JOB_SCHEDULE_TRIGGER_INVALID' })
     })
 
-    const error = await aiHandlers['ai.agent.task.update'](
+    const legacyError = await aiHandlers['ai.agent.task.update'](
       { agentId: 'agent-1', taskId: 'task-1', patch: {} },
       ctx
     ).catch((e) => e)
 
-    expect(error).toBeInstanceOf(IpcError)
-    expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_TRIGGER_INVALID)
+    expect(legacyError).toBeInstanceOf(IpcError)
+    expect(legacyError.code).toBe(aiErrorCodes.AI_AGENT_TASK_TRIGGER_INVALID)
+
+    agentJobsService.updateTask.mockImplementationOnce(() => {
+      throw new AgentTaskDomainError('TRIGGER_INVALID', 'Invalid trigger: bad cron')
+    })
+
+    const domainError = await aiHandlers['ai.agent.task.update'](
+      { agentId: 'agent-1', taskId: 'task-1', patch: {} },
+      ctx
+    ).catch((e) => e)
+
+    expect(domainError).toBeInstanceOf(IpcError)
+    expect(domainError.code).toBe(aiErrorCodes.AI_AGENT_TASK_TRIGGER_INVALID)
   })
 
   it('pause / resume delegate and map null to AI_AGENT_TASK_NOT_FOUND', async () => {

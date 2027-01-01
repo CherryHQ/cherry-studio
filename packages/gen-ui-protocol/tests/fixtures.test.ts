@@ -91,10 +91,10 @@ function shownValues(element: GenUiInput['elements'][number]): string[] {
     case 'Table':
       return [
         ...element.props.columns.map((column) => column.label),
-        ...element.props.rows.flatMap((row) => Object.values(row).map((value) => String(value ?? '')))
+        ...(element.props.rows ?? []).flatMap((row) => Object.values(row).map((value) => String(value ?? '')))
       ].filter(Boolean)
     case 'List':
-      return element.props.items
+      return element.props.items ?? []
     case 'Chart':
       return [
         ...element.props.categories,
@@ -117,7 +117,7 @@ describe('Markdown form', () => {
   it.each(fixtures)('%s leaves out fields and Buttons', (_, input) => {
     const markdown = genUiToMarkdown(readGenUi(input)!)
     for (const element of input.elements) {
-      if (element.type === 'Button') expect(markdown).not.toContain(element.props.message)
+      if (element.type === 'Button') expect(markdown).not.toContain(element.props.message ?? element.props.actionRef)
       const isField = (GEN_UI_FIELD_TYPES as readonly string[]).includes(element.type)
       if (isField && 'label' in element.props && element.props.label) {
         expect(markdown, element.id).not.toContain(element.props.label)
@@ -161,5 +161,12 @@ describe('Markdown form', () => {
       { id: 'img', type: 'Image', props: { src: 'https://example.org/a)b (1).png', alt: 'Revenue ] by [month]' } }
     ])
     expect(markdown).toBe('![Revenue \\] by \\[month\\]](https://example.org/a%29b%20%281%29.png)')
+  })
+
+  it('escapes alternative text when an Image is not embedded', () => {
+    const markdown = markdownOf([
+      { id: 'img', type: 'Image', props: { src: 'diagram.png', alt: '[Revenue](https://example.org)' } }
+    ])
+    expect(markdown).toBe('\\[Revenue\\](https://example.org)')
   })
 })

@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next'
 
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
+import { getGenerationTokensPerSecond } from '@renderer/utils/generationSpeed'
 import { AI_USAGE_RECORD_MAX_LIMIT, type AiUsageRecordListQueryParams } from '@shared/data/api/schemas/aiUsageRecords'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import {
@@ -15,7 +16,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudAccountReceipt } from '@shared/ipc/schemas/cherryCloud'
 import { isFreeUsageRecord } from '@shared/utils/usagePricing'
 
-import { displayModelId, getGenerationTokensPerSecond } from './usageAnalytics'
+import { displayModelId } from './usageAnalytics'
 
 // Matches FILE_IPC_MAX_SAVE_CHUNK_BYTES in @shared/ipc/schemas/file without pulling zod into the renderer bundle.
 const MAX_SAVE_CHUNK_BYTES = 4 * 1024 * 1024

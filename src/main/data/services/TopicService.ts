@@ -23,6 +23,8 @@ import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type {
   CreateTopicDto,
+  CreateTopicGroupDto,
+  CreateTopicGroupResult,
   DeleteTopicsResult,
   DuplicateTopicDto,
   LatestTopicQuery,
@@ -37,7 +39,7 @@ import type { Topic } from '@shared/data/types/topic'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
-import { groupService } from './GroupService'
+import { groupChangeEffects, groupService } from './GroupService'
 import { pinService } from './PinService'
 import { pluginStorageService } from './PluginStorageService'
 import { tagService } from './TagService'
@@ -146,14 +148,12 @@ export class TopicService {
   private readonly changed = new Emitter<readonly string[]>()
   readonly onChanged = this.changed.event
 
-  notifyReadModelChange(
-    topicIds: readonly string[],
+  /** The broadcast effects a topic mutation produces, so a composite write can publish them once. */
+  private topicChangeEffects(
+    entityIds: readonly string[],
     kind: 'membership' | 'projection',
     options: { deleted?: boolean; artifactAssistantIds?: readonly (string | null)[] } = {}
-  ): void {
-    if (topicIds.length === 0) return
-    const entityIds = [...new Set(topicIds)]
-    this.changed.fire(entityIds)
+  ): DataApiDataChangeEffect[] {
     // A terminal single delete scopes its by-id effect to that exact id; batches keep
     // one broadcast-wide entry per the shared data-change contract (batch = one entry,
     // and one entry can carry only one routeParams).
@@ -164,13 +164,24 @@ export class TopicService {
     const artifactEffects = [...new Set(options.artifactAssistantIds)].flatMap((id): DataApiDataChangeEffect[] =>
       id ? [{ endpoint: '/assistants/:id/artifacts', kind: 'membership', routeParams: { id } }] : []
     )
-    notifyDataApiDataChange([
+    return [
       { endpoint: '/topics', kind, entityIds },
       { endpoint: '/topics', kind: 'order', dimension: 'lastActivityAt', entityIds },
       ...byIdEffects,
       { endpoint: '/topics/latest' },
       ...artifactEffects
-    ])
+    ]
+  }
+
+  notifyReadModelChange(
+    topicIds: readonly string[],
+    kind: 'membership' | 'projection',
+    options: { deleted?: boolean; artifactAssistantIds?: readonly (string | null)[] } = {}
+  ): void {
+    if (topicIds.length === 0) return
+    const entityIds = [...new Set(topicIds)]
+    this.changed.fire(entityIds)
+    notifyDataApiDataChange(this.topicChangeEffects(entityIds, kind, options))
   }
 
   notifyPurged(topicIds: readonly string[]): void {
@@ -452,6 +463,58 @@ export class TopicService {
     logger.info('Updated topic', { id, changes: Object.keys(dto) })
 
     return rowToTopic(row)
+  }
+
+  /**
+   * Create a topic group and move the topic into it in one transaction, then publish once after commit.
+   * The caller supplies `groupId`, so a replay after a lost reply finds the committed group and
+   * (re)applies the assignment instead of creating a second group.
+   */
+  createGroupAndAssign(id: string, dto: CreateTopicGroupDto): CreateTopicGroupResult {
+    const dbService = application.get('DbService')
+    let created = false
+    let renamed = false
+
+    const result = dbService.withWriteTx((tx) => {
+      const [existing] = tx
+        .select({ id: topicTable.id })
+        .from(topicTable)
+        .where(and(eq(topicTable.id, id), isNull(topicTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!existing) throw DataApiErrorFactory.notFound('Topic', id)
+
+      let group = groupService.findByIdTx(tx, dto.groupId)
+      if (group) {
+        if (group.entityType !== 'topic') {
+          throw DataApiErrorFactory.validation({ groupId: [`Group id already in use: ${dto.groupId}`] })
+        }
+        // The id is a per-draft UUID, so an existing topic group is this draft's earlier commit. A replay
+        // with an edited name (the first reply was lost) renames it instead of leaving the dialog stuck.
+        if (group.name !== dto.name) {
+          group = groupService.renameTx(tx, group.id, dto.name)
+          renamed = true
+        }
+      } else {
+        group = groupService.insertWithIdTx(tx, { id: dto.groupId, entityType: 'topic', name: dto.name })
+        created = true
+      }
+      if (!group) throw DataApiErrorFactory.notFound('Group', dto.groupId)
+
+      const [row] = tx.update(topicTable).set({ groupId: group.id }).where(eq(topicTable.id, id)).returning().all()
+      if (!row) throw DataApiErrorFactory.notFound('Topic', id)
+      return { group, topic: rowToTopic(row) }
+    })
+
+    // The group and the topic row changed in one transaction, so they are published in one broadcast:
+    // two notifications would make the renderer process the same write twice, and the group's by-id
+    // effect belongs with its collection effect.
+    const groupEffects =
+      created || renamed ? groupChangeEffects(created ? 'membership' : 'projection', [result.group.id]) : []
+    this.changed.fire([id])
+    notifyDataApiDataChange([...groupEffects, ...this.topicChangeEffects([id], 'projection')])
+    logger.info('Created topic group and assigned topic', { id, groupId: result.group.id, replay: !created })
+    return result
   }
 
   /** Atomically update a topic's assistant, custom group, and/or global order. */

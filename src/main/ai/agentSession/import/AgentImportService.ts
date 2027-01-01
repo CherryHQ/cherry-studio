@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 
-import { eq } from 'drizzle-orm'
+import { and, eq, notExists, sql } from 'drizzle-orm'
 import { v5 as uuid } from 'uuid'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { appStateTable } from '@data/db/schemas/appState'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
@@ -177,6 +178,37 @@ export class AgentImportService extends BaseService {
           sessionIds: []
         }
     application.get('DbService').withWriteTx((tx) => {
+      if (previous && !operation.createAgent && agentService.agentExists(operation.agentId)) {
+        // Only explicit archive selection can reopen a published import. Trashed sessions still own their receipts.
+        const sessionId = sql<string>`json_extract(${appStateTable.value}, '$.sessionId')`
+        const purged = tx
+          .delete(appStateTable)
+          .where(
+            and(
+              sql`${appStateTable.key} GLOB ${`agent-import:conversation:${id}:*`}`,
+              sql`json_extract(${appStateTable.value}, '$.published') = 1`,
+              notExists(
+                tx
+                  .select({ id: agentSessionTable.id })
+                  .from(agentSessionTable)
+                  .where(eq(agentSessionTable.id, sessionId))
+              )
+            )
+          )
+          .returning({ sessionId })
+          .all()
+        if (purged.length) {
+          const missing = new Set(purged.map((row) => row.sessionId))
+          operation.sessionIds = operation.sessionIds.filter((id) => !missing.has(id))
+          operation.revision++
+          operation.status = 'ready'
+          operation.imported = 0
+          operation.failed = 0
+          operation.skipped = operation.sessionIds.length
+          operation.remaining = operation.conversations - operation.skipped
+          delete operation.error
+        }
+      }
       writeState(tx, `agent-import:operation:${id}`, operation)
       writeState(tx, `agent-import:latest:${importer.id}`, id)
     })

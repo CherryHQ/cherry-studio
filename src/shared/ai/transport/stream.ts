@@ -13,12 +13,15 @@ import type { AbsoluteFilePath, FileType } from '../../types/file'
 import type { ExecutionId } from '../executionIdentity'
 
 export const aiStreamAdmissionReasons = {
+  AGENT_MODEL_DISABLED: 'AGENT_MODEL_DISABLED',
+  AGENT_PROVIDER_DISABLED: 'AGENT_PROVIDER_DISABLED',
   SINGLE_MODEL_REQUIRED: 'SINGLE_MODEL_REQUIRED',
   TARGET_NOT_IN_LIVE_GROUP: 'TARGET_NOT_IN_LIVE_GROUP',
   MODEL_ALREADY_IN_LIVE_GROUP: 'MODEL_ALREADY_IN_LIVE_GROUP',
   EXECUTION_NOT_READY: 'EXECUTION_NOT_READY',
   EXECUTION_CHANGED: 'EXECUTION_CHANGED',
-  TOPIC_BUSY: 'TOPIC_BUSY'
+  TOPIC_BUSY: 'TOPIC_BUSY',
+  PROVIDER_DISABLED: 'PROVIDER_DISABLED'
 } as const
 
 export type AiStreamAdmissionReason = (typeof aiStreamAdmissionReasons)[keyof typeof aiStreamAdmissionReasons]
@@ -114,6 +117,8 @@ export interface ComposerQueuedAttachment {
   size: number
   type: FileType
   composerFileKind?: 'pasted-text'
+  /** Pre-published internal file part (e.g. from remote upload intake); reused verbatim at dispatch. */
+  prePublishedPart?: Extract<CherryMessagePart, { type: 'file' }>
 }
 
 export interface ComposerQueuedMessagePayload {
@@ -304,7 +309,7 @@ export interface AiStreamAbortRequest {
 export type AiToolResultReadOptions =
   | { purpose: 'preview' }
   | { purpose: 'text-range'; cursor?: number }
-  | { purpose: 'full' }
+  | { purpose: 'full'; allowExcerpt?: boolean }
 
 export type AiToolResultRequest = {
   topicId: string

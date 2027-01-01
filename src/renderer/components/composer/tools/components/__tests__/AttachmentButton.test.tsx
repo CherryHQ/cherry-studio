@@ -136,6 +136,38 @@ describe('AttachmentToolRuntime', () => {
     ])
   })
 
+  it('opens the picker again after a file selection fails', async () => {
+    const launcher = createLauncherApi()
+    const setFiles = vi.fn()
+    vi.mocked(window.api.file.select).mockRejectedValueOnce(new Error('Selected file is no longer available'))
+
+    render(
+      <AttachmentToolRuntime
+        launcher={launcher}
+        couldAddImageFile
+        extensions={['.txt']}
+        files={[]}
+        setFiles={setFiles}
+      />
+    )
+
+    const clickAttachment = async () => {
+      const [attachmentLauncher] = vi.mocked(launcher.registerLaunchers).mock.lastCall![0]
+      await act(async () => {
+        attachmentLauncher.action?.({ source: 'popover', quickPanel: {} as never })
+      })
+    }
+
+    await clickAttachment()
+    expect(toast.error).toHaveBeenCalledWith(i18n.t('chat.input.file_error'))
+    expect(setFiles).not.toHaveBeenCalled()
+
+    await clickAttachment()
+    expect(window.api.file.select).toHaveBeenCalledTimes(2)
+    expect(setFiles).toHaveBeenCalledTimes(1)
+    expect(setFiles.mock.calls[0][0]([])).toEqual([expect.objectContaining({ path: selectedFile.path })])
+  })
+
   it('restores composer focus after the file picker closes', async () => {
     const launcher = createLauncherApi()
     const inputAdapter = {

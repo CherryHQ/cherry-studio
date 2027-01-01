@@ -12,13 +12,14 @@ const mocks = vi.hoisted(() => ({
   logger: { error: vi.fn(), warn: vi.fn() },
   createUrl: vi.fn(),
   revokeUrl: vi.fn(),
+  dialogPortalContainer: undefined as HTMLElement | null | undefined,
   hostOptions: undefined as { bottomInset?: 'viewport' | 'content' } | undefined
 }))
 
 vi.unmock('@cherrystudio/ui')
 vi.mock('../../../previewContext', () => ({
   usePreviewLogger: () => mocks.logger,
-  usePreviewHost: () => ({ options: mocks.hostOptions })
+  usePreviewHost: () => ({ dialogPortalContainer: mocks.dialogPortalContainer, options: mocks.hostOptions })
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -36,6 +37,7 @@ function FilePreview({ filePath, refreshKey = 0 }: { filePath: string; refreshKe
 }
 
 beforeEach(() => {
+  mocks.dialogPortalContainer = undefined
   mocks.hostOptions = undefined
   mocks.read.mockResolvedValue(new Uint8Array(128))
   mocks.createUrl.mockReturnValue('blob:preview-test')
@@ -295,4 +297,42 @@ describe('image file preview plugin', () => {
       expect(scrollContent).toHaveClass('pb-[var(--file-preview-bottom-inset,0px)]')
     }
   )
+
+  it('opens the image preview dialog from the toolbar and keeps Escape from closing host overlays', async () => {
+    const user = userEvent.setup()
+    const onHostEscape = vi.fn()
+    const portalTarget = document.createElement('div')
+    document.body.appendChild(portalTarget)
+    mocks.dialogPortalContainer = portalTarget
+
+    try {
+      render(
+        <div
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') onHostEscape()
+          }}>
+          <FilePreview filePath="/tmp/photos/fullsize.png" />
+        </div>
+      )
+
+      const toolbar = screen.getByRole('toolbar', { name: 'preview.label' })
+      const dialogButton = within(toolbar).getByRole('button', { name: 'preview.dialog' })
+      expect(dialogButton).toBeDisabled()
+
+      const image = await screen.findByAltText('fullsize.png')
+      fireEvent.load(image)
+      expect(dialogButton).toBeEnabled()
+
+      await user.click(dialogButton)
+      const dialog = await screen.findByTestId('image-preview-dialog')
+      expect(portalTarget).toContainElement(dialog)
+      expect(within(dialog).getByAltText('fullsize.png')).toHaveAttribute('src', 'blob:preview-test')
+
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('image-preview-dialog')).not.toBeInTheDocument())
+      expect(onHostEscape).not.toHaveBeenCalled()
+    } finally {
+      portalTarget.remove()
+    }
+  })
 })

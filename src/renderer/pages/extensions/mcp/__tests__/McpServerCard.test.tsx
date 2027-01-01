@@ -42,6 +42,22 @@ describe('McpServerCard', () => {
     await i18next.changeLanguage('en-us')
   })
 
+  it('keeps the child switch disabled until its parent plugin is enabled', () => {
+    const server: McpServer = {
+      id: 'managed',
+      name: 'Managed',
+      type: 'stdio',
+      isActive: false,
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools',
+      sourcePluginEnabled: false
+    }
+    const view = render(<McpServerCard server={server} onEdit={vi.fn()} />)
+    expect(screen.getByRole('switch', { name: 'Managed' })).toBeDisabled()
+    view.rerender(<McpServerCard server={{ ...server, sourcePluginEnabled: true }} onEdit={vi.fn()} />)
+    expect(screen.getByRole('switch', { name: 'Managed' })).toBeEnabled()
+  })
+
   it('opens the provider website without navigating to the server editor', async () => {
     const user = userEvent.setup()
     const onEdit = vi.fn()

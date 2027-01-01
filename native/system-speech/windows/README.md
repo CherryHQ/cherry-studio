@@ -18,7 +18,10 @@ neither builds nor includes this helper.
 
 The helper accepts one JSON request on stdin and returns one JSON envelope on
 stdout. Text and paths are never command-line arguments. It emits no diagnostics
-to stderr. The native client hides the process window and waits for process exit
+to stderr. When an in-process third-party SAPI engine prints leading diagnostic
+lines to stdout before the final JSON envelope, the native client falls back to
+parsing the last non-empty stdout line while still rejecting malformed or trailing
+output. The native client hides the process window and waits for process exit
 after cancellation or timeout before Main reclaims temporary files. The default
 request deadline is 120 seconds. Helper failure envelopes contain stable codes,
 not COM errors or request contents.

@@ -52,15 +52,14 @@ const packages = [
   '@napi-rs/canvas-darwin-arm64',
   '@napi-rs/canvas-win32-x64-msvc',
   '@napi-rs/canvas-win32-arm64-msvc',
-  '@node-datachannel/android-arm64',
-  '@node-datachannel/darwin-arm64',
-  '@node-datachannel/darwin-x64',
-  '@node-datachannel/linux-arm64-gnu',
-  '@node-datachannel/linux-arm64-musl',
-  '@node-datachannel/linux-x64-gnu',
-  '@node-datachannel/linux-x64-musl',
-  '@node-datachannel/win32-arm64-msvc',
-  '@node-datachannel/win32-x64-msvc',
+  '@webrtc-node/webrtc-darwin-arm64',
+  '@webrtc-node/webrtc-darwin-x64',
+  '@webrtc-node/webrtc-linux-arm64-glibc',
+  '@webrtc-node/webrtc-linux-arm64-musl',
+  '@webrtc-node/webrtc-linux-x64-glibc',
+  '@webrtc-node/webrtc-linux-x64-musl',
+  '@webrtc-node/webrtc-win32-arm64',
+  '@webrtc-node/webrtc-win32-x64',
   '@node-rs/xxhash-darwin-arm64',
   '@node-rs/xxhash-darwin-x64',
   '@node-rs/xxhash-linux-arm64-gnu',
@@ -245,6 +244,18 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
+function prepareInferenceMetricsHelper(
+  context,
+  buildNativeHelper = require('../../native/inference-metrics/scripts/build-native.cjs').buildNativeHelper
+) {
+  const platform = platformToArch[context.packager.platform.name]
+  const arch = Arch[context.arch]
+  if (platform === 'darwin') {
+    buildNativeHelper(arch, platform)
+  }
+}
+exports.prepareInferenceMetricsHelper = prepareInferenceMetricsHelper
+
 function stripMacMiseSymbols(projectDir, arch) {
   const binaryPath = path.join(projectDir, 'resources', 'binaries', `darwin-${arch}`, 'mise')
   const temporaryDir = fs.mkdtempSync(path.join(projectDir, '.mise-'))
@@ -341,6 +352,7 @@ exports.default = async function (context) {
   const platform = platformToArch[platformName]
 
   prepareSystemSpeechHelper(context)
+  prepareInferenceMetricsHelper(context)
 
   await prepareNativeModulesForElectron(context)
   buildSelectionPanel({ platform, arch })

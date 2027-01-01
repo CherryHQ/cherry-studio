@@ -63,8 +63,7 @@ export const SHARED_ARTIFACTS = {
   'llama-server': artifact('llama-server', 'feature.llama_server.binary'),
   'mlx-node': artifact('mlx-node', 'feature.mlx.binary'),
   'onnxruntime-node': artifact('onnxruntime-node', 'feature.onnxruntime.binary'),
-  'sherpa-onnx': artifact('sherpa-onnx', 'feature.sherpa_onnx.binary'),
-  'node-llama-cpp': artifact('node-llama-cpp', 'feature.llama_cpp.binary')
+  'sherpa-onnx': artifact('sherpa-onnx', 'feature.sherpa_onnx.binary')
 } satisfies { [Id in SharedArtifactId]: SharedArtifact & { id: Id } }
 
 export function getSharedArtifact(id: SharedArtifactId): SharedArtifact {

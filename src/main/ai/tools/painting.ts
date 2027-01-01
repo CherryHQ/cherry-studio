@@ -15,6 +15,7 @@
  * propagates as the cancellation it is rather than a retryable error.
  */
 
+import { APICallError, RetryError } from 'ai'
 import * as z from 'zod'
 
 import { application } from '@application'
@@ -33,12 +34,17 @@ import {
   type UniqueModelId
 } from '@shared/data/types/model'
 
-import { type GenerateImageToolInput, editInputImageLimit, limitGenerateImageInputIds } from './generateImageTool'
+import {
+  type GenerateImageToolInput,
+  editInputImageLimit,
+  limitGenerateImageInputIds,
+  validateGenerateImageAnimationInput
+} from './generateImageTool'
 
 const logger = loggerService.withContext('Painting')
 
 export const GENERATE_IMAGE_TITLE = 'Generate image'
-export const GENERATE_IMAGE_DESCRIPTION = `Generate or edit an image with the user's painting model. Pass image_ids only for edits; needs a configured model.`
+export const GENERATE_IMAGE_DESCRIPTION = `Generate or edit an image with the user's painting model. Pass image_ids only for edits; needs a configured model. Describe the actual output using the returned metadata and warnings; do not infer animation or frame timing from the request.`
 
 /**
  * A failed generation must be distinguishable from "ran fine, produced files":
@@ -51,6 +57,13 @@ export type PaintingResult = GenerateImageOutput | PaintingError
 
 /** Transient failure (provider/network hiccup) — a retry can succeed. */
 export const PAINTING_ERROR_NOTE = 'Image generation failed (provider error); retry or inform the user.'
+
+/**
+ * Permanent provider rejection (e.g. HTTP 422 invalid request): repeating the same request fails
+ * identically, so the note must steer away from a retry loop.
+ */
+export const PAINTING_NON_RETRYABLE_ERROR_NOTE =
+  'Image generation failed (non-retryable provider error); do not retry — inform the user.'
 
 /**
  * The provider answered but returned no usable image. It may already have been billed, so the model
@@ -85,7 +98,7 @@ export function isPaintingError(output: PaintingResult): output is PaintingError
   return !Array.isArray(output)
 }
 
-/** Shared model-output projection: an error renders its note; success renders a one-line summary. */
+/** Both runtimes report artifact facts and unmet requirements through the same model-facing text. */
 export function paintingModelOutput(output: PaintingResult): { type: 'text'; value: string } {
   if (isPaintingError(output)) {
     return { type: 'text', value: output.error }
@@ -93,8 +106,60 @@ export function paintingModelOutput(output: PaintingResult): { type: 'text'; val
   if (output.length === 0) {
     return { type: 'text', value: 'Image generation returned no images.' }
   }
-  const list = output.map((file) => `${file.name} (${file.id})`).join(', ')
-  return { type: 'text', value: `Generated ${output.length} image(s): ${list}` }
+  const list = output.map((file) => {
+    const metadata = file.metadata
+    const details = metadata
+      ? `${metadata.format}, ${metadata.frameCount} frame(s)${metadata.frameDurationsMs ? `, frame durations (ms): ${metadata.frameDurationsMs.join(', ')}` : ''}`
+      : 'format, animation and frame timing unverified; do not claim animation or frame timing'
+    return `${file.name} (${file.id}): ${details}${file.warning ? `. Warning: ${file.warning}` : ''}`
+  })
+  return { type: 'text', value: `Generated ${output.length} image(s):\n${list.join('\n')}` }
+}
+
+async function inspectGeneratedImage(
+  file: { id: string; name: string },
+  input: GenerateImageToolInput,
+  signal?: AbortSignal
+): Promise<GenerateImageOutput[number]> {
+  try {
+    signal?.throwIfAborted()
+    const { content } = await application.get('FileManager').read(file.id, { encoding: 'base64' })
+    signal?.throwIfAborted()
+    const sharp = (await import('sharp')).default
+    signal?.throwIfAborted()
+    const detected = await sharp(Buffer.from(content, 'base64'), { animated: true }).metadata()
+    signal?.throwIfAborted()
+    const metadata = {
+      format: detected.format,
+      frameCount: detected.pages ?? 1,
+      ...(detected.delay && { frameDurationsMs: detected.delay })
+    }
+    const mismatch =
+      input.outputFormat === 'gif' &&
+      (metadata.format !== 'gif' ||
+        metadata.frameCount < 2 ||
+        (input.frameCount != null && input.frameCount !== metadata.frameCount) ||
+        (input.frameDurationMs != null &&
+          (!detected.delay?.length || detected.delay.some((delay) => delay !== input.frameDurationMs))))
+    return {
+      id: file.id,
+      name: file.name,
+      metadata,
+      ...(mismatch && {
+        warning:
+          'The requested GIF animation settings were not met. Report the actual metadata; do not automatically retry this paid request.'
+      })
+    }
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
+    logger.warn('Failed to inspect generated image metadata', { id: file.id, error })
+    return {
+      id: file.id,
+      name: file.name,
+      warning:
+        'Image metadata could not be verified. Do not claim animation or frame timing; do not automatically retry this paid request.'
+    }
+  }
 }
 
 export function resolveConfiguredPaintingModel(): ConfiguredPaintingModel | null {
@@ -149,6 +214,18 @@ function extractParamValues(
   return Object.fromEntries([...regularEntries, ...pairedSizeEntries])
 }
 
+const MAX_ERROR_CHAIN_DEPTH = 10
+
+/** The SDK retry wrapper keeps the final attempt in `lastError`, not `cause`. */
+function isNonRetryableProviderError(error: unknown): boolean {
+  let current: unknown = error
+  for (let depth = 0; depth < MAX_ERROR_CHAIN_DEPTH && current instanceof Error; depth++) {
+    if (APICallError.isInstance(current)) return current.isRetryable === false
+    current = RetryError.isInstance(current) ? current.lastError : current.cause
+  }
+  return false
+}
+
 async function resolveInputImages(
   imageIds: readonly string[],
   support: ConfiguredPaintingModel['support']
@@ -169,6 +246,9 @@ export async function generateImageFromPrompt(
   configuredModel: ConfiguredPaintingModel | null = resolveConfiguredPaintingModel()
 ): Promise<PaintingResult> {
   if (!configuredModel) return { error: PAINTING_MODEL_NOT_CONFIGURED_NOTE }
+
+  const inputError = validateGenerateImageAnimationInput(input)
+  if (inputError) return { error: inputError }
 
   const { uniqueModelId, support } = configuredModel
   const mode = resolveMode(input)
@@ -203,12 +283,17 @@ export async function generateImageFromPrompt(
       cleanupPolicy: 'manual',
       requestOptions: signal ? { signal } : undefined
     })
-    return files.map((file) => ({ id: file.id, name: file.name }))
+    signal?.throwIfAborted()
+    const output: GenerateImageOutput = []
+    for (const file of files) output.push(await inspectGeneratedImage(file, input, signal))
+    return output
   } catch (error) {
     // A cancellation isn't a provider failure — rethrow so it propagates instead of looking like a
     // retryable error that keeps the tool loop running after the request was already aborted.
     if (signal?.aborted || isAbortError(error)) throw error
     logger.error('AiService.generateImage failed', error as Error, { uniqueModelId })
-    return { error: isImageResponseContractError(error) ? PAINTING_UNUSABLE_RESPONSE_NOTE : PAINTING_ERROR_NOTE }
+    if (isImageResponseContractError(error)) return { error: PAINTING_UNUSABLE_RESPONSE_NOTE }
+    if (isNonRetryableProviderError(error)) return { error: PAINTING_NON_RETRYABLE_ERROR_NOTE }
+    return { error: PAINTING_ERROR_NOTE }
   }
 }

@@ -1,13 +1,13 @@
 import { lazy, type ReactElement, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { SelectorContentProps, SelectorMountStrategy } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import {
   ResourceCreateWizard,
   type ResourceCreateWizardValues
 } from '@renderer/components/resourceCatalog/dialogs/create'
-import type { SelectorShellMountStrategy, SelectorShellProps } from '@renderer/components/SelectorShell'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
@@ -16,6 +16,7 @@ import { toast } from '@renderer/services/toast'
 import type { AgentDetail, ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { getAgentAvatarFromConfiguration, getAgentDescriptionForDisplay } from '@renderer/utils/agent'
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { AGENTS_MAX_LIMIT, AgentTypeSchema } from '@shared/data/api/schemas/agents'
 
 import { ResourceSelectorShell, type ResourceSelectorShellItem } from './ResourceSelectorShell'
@@ -36,10 +37,10 @@ type SharedProps = {
   onOpenChange?: (open: boolean) => void
   onDialogCloseAutoFocus?: () => void
   autoSelectOnCreate?: boolean
-  side?: SelectorShellProps['side']
-  align?: SelectorShellProps['align']
-  sideOffset?: SelectorShellProps['sideOffset']
-  mountStrategy?: SelectorShellMountStrategy
+  side?: SelectorContentProps['side']
+  align?: SelectorContentProps['align']
+  sideOffset?: SelectorContentProps['sideOffset']
+  mountStrategy?: SelectorMountStrategy
 }
 
 export type AgentSelectorSingleIdProps = SharedProps & {
@@ -111,7 +112,10 @@ export function AgentSelector(props: AgentSelectorProps) {
           id: agent.id,
           name: agent.name,
           description: getAgentDescriptionForDisplay(agent, t),
-          icon: agent.localRuntime ? <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} /> : undefined,
+          icon:
+            isBaseLocalAgent(agent) && agent.localRuntime ? (
+              <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} />
+            ) : undefined,
           emoji: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
           avatarSrc: agent.avatarSrc
         })),

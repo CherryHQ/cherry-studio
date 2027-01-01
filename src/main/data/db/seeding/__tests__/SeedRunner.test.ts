@@ -48,7 +48,7 @@ describe('SeedRunner', () => {
     runner.runAll([seeder])
 
     expect(seeder.run).toHaveBeenCalledTimes(1)
-    expect(seeder.run).toHaveBeenCalledWith(dbh.db)
+    expect(seeder.run).toHaveBeenCalledWith(dbh.db, undefined)
 
     const [journal] = await dbh.db.select().from(appStateTable).where(eq(appStateTable.key, 'seed:test-seed'))
     expect(journal?.value).toMatchObject({ version: '1.0' })
@@ -68,7 +68,7 @@ describe('SeedRunner', () => {
     expect(seeder.run).not.toHaveBeenCalled()
   })
 
-  it('should re-run seed and update journal when version changed', async () => {
+  it('should re-run seed with the version applied before and update journal when version changed', async () => {
     await dbh.db.insert(appStateTable).values({
       key: 'seed:test-seed',
       value: { version: '0.9' }
@@ -79,6 +79,7 @@ describe('SeedRunner', () => {
     runner.runAll([seeder])
 
     expect(seeder.run).toHaveBeenCalledTimes(1)
+    expect(seeder.run).toHaveBeenCalledWith(dbh.db, '0.9')
     const [journal] = await dbh.db.select().from(appStateTable).where(eq(appStateTable.key, 'seed:test-seed'))
     expect(journal?.value).toMatchObject({ version: '1.0' })
   })
@@ -206,7 +207,7 @@ describe('SeedRunner', () => {
       expect(readSidebar()).toEqual(['agents', 'assistants', 'translate', 'paintings', 'marketplace'].map(appShortcut))
     })
 
-    it('removes only Phone Remote from an upgraded sidebar, once', () => {
+    it('removes only the Mobile shortcut from an upgraded sidebar, once', () => {
       const kept = ['notes', 'scheduled_tasks', 'knowledge', 'marketplace', 'agents'].map(appShortcut)
       dbh.db
         .insert(appStateTable)

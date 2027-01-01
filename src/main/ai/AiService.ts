@@ -47,9 +47,14 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { topicService } from '@main/data/services/TopicService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
-import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
+import {
+  downloadImageAsBase64,
+  downloadPublicImageAsBase64,
+  GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS
+} from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
@@ -64,14 +69,24 @@ import {
   sanitizeSeedreamImageParams,
   validateSeedreamImageParams
 } from '@shared/ai/seedreamImageContract'
-import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  type AiToolApprovalRespondRequest,
+  type AiToolApprovalRespondResponse
+} from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
-import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import {
+  ENDPOINT_TYPE,
+  type EndpointType,
+  type Model,
+  type UniqueModelId,
+  parseUniqueModelId
+} from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
@@ -93,6 +108,7 @@ import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import {
   compactOutboundMedia,
+  declaredUpstreamBodyLimit,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   upstreamBodyLimit
@@ -104,7 +120,7 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
+import { resolveEffectiveEndpoint, resolveModalityEndpoint, resolveWireModelId } from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -119,8 +135,10 @@ import {
 import type {
   AgentLoopHooks,
   NativeFileSupport,
+  PromptProgressSink,
   RecoverableModelTransportFailure,
-  RequestFeature
+  RequestFeature,
+  RequiredNativeFileSupport
 } from './runtime/aiSdk'
 import {
   Agent,
@@ -137,7 +155,7 @@ import {
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
 import type { AiStreamSource } from './streamManager'
-import { type MessageRuntimeTimingSink } from './streamManager'
+import { AiStreamAdmissionError, type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
 import type { RequestContext } from './tools/adapters/aiSdk/context'
@@ -183,26 +201,40 @@ const PROBE_INPUT_IMAGE_BASE64 = PROBE_INPUT_IMAGE_DATA_URL.slice('data:image/pn
 
 /** Edit-only probes pick the first mode the model declares, in painting-tab preference order. */
 const EDIT_ONLY_PROBE_FALLBACK_MODES: readonly ImageGenerationMode[] = ['edit', 'remix', 'upscale', 'merge']
-type MutableNativeFileSupport = { -readonly [K in keyof NativeFileSupport]: NativeFileSupport[K] }
+type MutableNativeFileSupport = { -readonly [K in keyof RequiredNativeFileSupport]: RequiredNativeFileSupport[K] }
+
+function audioDataUrlBytes(mediaType: string, data: unknown): number {
+  if (typeof data === 'string' && /^data:/i.test(data)) return data.length
+  if (typeof data !== 'string' && !(data instanceof Uint8Array) && !(data instanceof ArrayBuffer)) return 0
+  const encodedBytes = typeof data === 'string' ? data.length : 4 * Math.ceil(data.byteLength / 3)
+  return `data:${mediaType};base64,`.length + encodedBytes
+}
 
 /** Native attachment shapes preserved for the primary and therefore replayed unchanged to a fallback. */
 export function resolveRequiredNativeFileSupport(
   messages: ReadonlyArray<unknown> | undefined,
   primarySupport: NativeFileSupport
-): NativeFileSupport {
+): RequiredNativeFileSupport {
   if (!messages) return NO_NATIVE_FILE_REQUIREMENTS
   const required: MutableNativeFileSupport = { ...NO_NATIVE_FILE_REQUIREMENTS }
   for (const message of messages) {
-    const m = message as { parts?: unknown[]; content?: unknown }
+    const m = message as { role?: string; parts?: unknown[]; content?: unknown }
     const parts = Array.isArray(m.parts) ? m.parts : Array.isArray(m.content) ? m.content : []
     for (const part of parts) {
-      const p = part as { type?: string; mediaType?: string }
+      const p = part as { type?: string; mediaType?: string; url?: string; data?: unknown }
       if (p.type === 'image' && primarySupport.image) required.image = true
       if (p.type !== 'file' || typeof p.mediaType !== 'string') continue
       if (p.mediaType.startsWith('image/') && primarySupport.image) required.image = true
       else if (p.mediaType.startsWith('video/') && primarySupport.video) required.video = true
-      else if (p.mediaType.startsWith('audio/') && primarySupport.audio) required.audio = true
-      else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
+      else if (p.mediaType.startsWith('audio/') && primarySupport.audio) {
+        required.audio = true
+        required.audioInputs ??= []
+        required.audioInputs.push({
+          mediaType: p.mediaType,
+          encodedBytes: audioDataUrlBytes(p.mediaType, p.data ?? p.url),
+          role: m.role === 'assistant' ? 'assistant' : 'user'
+        })
+      } else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
     }
   }
   return required
@@ -229,6 +261,64 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
         icon: assistant.emoji
       }
     : undefined
+}
+
+interface PromptProgressSlot {
+  sink: PromptProgressSink
+  attach: (agent: Agent) => void
+  detach: () => void
+}
+
+// Keep at module scope so V8 does not retain streamSdkText's lexical context via a cached fetch sink.
+function createPromptProgressSlot(): PromptProgressSlot {
+  let target: WeakRef<Agent> | undefined
+  return {
+    sink: (data) => target?.deref()?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data }),
+    attach: (agent) => {
+      target = new WeakRef(agent)
+    },
+    detach: () => {
+      target = undefined
+    }
+  }
+}
+
+function createPromptProgressCleanupHook(detach: () => void): Partial<AgentLoopHooks> {
+  return {
+    onFinish: detach,
+    onAbort: detach,
+    onError: () => {
+      detach()
+      return 'abort'
+    }
+  }
+}
+
+function withStreamCleanup<T>(stream: ReadableStream<T>, onCleanup: () => void): ReadableStream<T> {
+  const reader = stream.getReader()
+  return new ReadableStream<T>(
+    {
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read()
+          if (done) {
+            onCleanup()
+            controller.close()
+          } else {
+            controller.enqueue(value)
+          }
+        } catch (error) {
+          onCleanup()
+          controller.error(error)
+        }
+      },
+      async cancel(reason) {
+        onCleanup()
+        await reader.cancel(reason)
+      }
+    },
+    { highWaterMark: 0 }
+  )
 }
 
 function createCallerRetryWrap(
@@ -429,6 +519,7 @@ export type AsInProcess<T extends AiRequest> = Omit<T, 'requestOptions'> & {
 /** Chat requests additionally carry the turn's correlation and the stream manager's sinks. */
 export type AsInProcessChat<T extends AiChatRequest> = AsInProcess<T> & {
   usageContext?: InProcessUsageContext
+  verifiedAgentSessionId?: string
   runtimeTimingSink?: MessageRuntimeTimingSink
   /**
    * Emits compaction lifecycle events as `data-compaction-anchor` chunks.
@@ -829,6 +920,18 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
 
+    // Refuse before committing the approval decision when the continuation's provider is disabled:
+    // otherwise `applyToolApprovalDecisions` settles the row in DB while `prepareContinueDispatch`
+    // rejects with `PROVIDER_DISABLED`, permanently stranding the approval after re-enabling.
+    if (this.isToolApprovalProviderDisabled(payload.topicId, payload.anchorId)) {
+      logger.warn('Tool-approval response refused: continuation provider is disabled', {
+        approvalId: payload.approvalId,
+        topicId: payload.topicId,
+        anchorId: payload.anchorId
+      })
+      return { ok: false, reason: 'rejected' }
+    }
+
     // Main is the single authority for the approval mutation: the
     // renderer no longer PATCHes (it sourced parts from a DB projection
     // that didn't carry the overlay-only `approval-requested` part and
@@ -891,6 +994,13 @@ export class AiService extends BaseService {
         approvalDecisions: [decision]
       })
     } catch (error) {
+      if (
+        appliedApprovalIds.length > 0 &&
+        error instanceof AiStreamAdmissionError &&
+        error.reason === aiStreamAdmissionReasons.PROVIDER_DISABLED
+      ) {
+        messageService.revertToolApprovalDecisions(payload.anchorId, appliedApprovalIds)
+      }
       // dispatch runs prepareDispatch+send under the per-topic dispatch lock. If a concurrent submit
       // started a live turn after the hasLiveStream pre-check above, send() refuses to inject-drop the
       // prepared continuation (throws) rather than swallowing it with a success shape. Resolve through
@@ -903,6 +1013,42 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
     return { ok: true }
+  }
+
+  private isToolApprovalProviderDisabled(topicId: string, anchorId: string): boolean {
+    let continueModelId: UniqueModelId | null | undefined
+    try {
+      const anchor = messageService.getById(anchorId)
+      if (anchor.topicId !== topicId) return false
+      continueModelId = anchor.modelId as UniqueModelId | null | undefined
+    } catch {
+      return false
+    }
+
+    if (!continueModelId) {
+      try {
+        const topic = topicService.getById(topicId)
+        if (topic.assistantId) {
+          continueModelId = assistantDataService.getById(topic.assistantId).modelId
+        } else {
+          continueModelId = application.getExisting('PreferenceService')?.get('chat.default_model_id') as
+            | UniqueModelId
+            | null
+            | undefined
+        }
+      } catch {
+        return false
+      }
+    }
+
+    if (!continueModelId) return false
+    try {
+      const { providerId } = parseUniqueModelId(continueModelId)
+      const provider = providerService.getByProviderId(providerId)
+      return !provider.isEnabled
+    } catch {
+      return false
+    }
   }
 
   // ── Streaming chat (agent.stream) ──
@@ -960,6 +1106,11 @@ export class AiService extends BaseService {
   ): Promise<AiStreamSource> {
     const route = await this.routeTurn(request, { messages: request.messages })
     if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
+    const agentRef: { current?: Agent } = {}
+    const supportsPromptProgressUi =
+      Boolean(request.messageId) && !request.utilityTask && request.contextOwner !== 'caller'
+    const promptProgressSlot = supportsPromptProgressUi ? createPromptProgressSlot() : undefined
+    const promptProgressSink = promptProgressSlot?.sink
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
@@ -976,7 +1127,13 @@ export class AiService extends BaseService {
       hookParts,
       nativeFileSupport,
       fileAttachments
-    } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(
+      request,
+      signal,
+      extraFeatures,
+      () => repairUsagePlugins.current ?? [],
+      promptProgressSink
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -1025,12 +1182,15 @@ export class AiService extends BaseService {
     })
 
     let effectiveMessages = preparedMessages
-    let chatMediaBudget: { bodyLimit: number; budget: ReturnType<typeof outboundMediaBudgetFor> } | undefined
+    let chatMediaBudget:
+      | { bodyLimit: number; hardBodyLimit?: number; budget: ReturnType<typeof outboundMediaBudgetFor> }
+      | undefined
     if (request.contextOwner !== 'caller') {
+      const hardBodyLimit = declaredUpstreamBodyLimit(provider)
       const bodyLimit = upstreamBodyLimit(provider)
       const budget = outboundMediaBudgetFor(bodyLimit, model)
-      chatMediaBudget = { bodyLimit, budget }
-      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit })
+      chatMediaBudget = { bodyLimit, ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}), budget }
+      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit, hardBodyLimit })
       if (compacted.reencodedCount > 0) {
         logger.info('Compacted oversized outbound images for Chat request', {
           reencodedCount: compacted.reencodedCount,
@@ -1044,7 +1204,8 @@ export class AiService extends BaseService {
           ? new Map(fileAttachments.map((attachment) => [attachment.fileEntryId, attachment.handle]))
           : new Map<string, string>()
       const budgeted = pruneOutboundMedia(compacted.messages, budget, {
-        readFileHandles
+        readFileHandles,
+        bodyLimit: hardBodyLimit
       })
       if (budgeted.omittedCount > 0) {
         logger.info('Omitted historical outbound media over Chat request budget', {
@@ -1061,7 +1222,6 @@ export class AiService extends BaseService {
     if (request.resolvedModel?.replayRouteId && request.resolvedModel.replayRouteId !== primaryReplayRouteId) {
       throw new ToolContinuationRouteError()
     }
-    const agentRef: { current?: Agent } = {}
     const primaryErrorContext = { providerId: provider.id, modelId: model.apiModelId ?? model.id }
     let activeErrorContext = primaryErrorContext
     let activeRepairToolCall = options.repairToolCall
@@ -1098,7 +1258,7 @@ export class AiService extends BaseService {
                       signal,
                       primaryUniqueModelId: model.id,
                       primaryHasTools: !!tools && Object.keys(tools).length > 0,
-                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(effectiveMessages, nativeFileSupport),
                       extraFeatures,
                       retryPolicy,
                       createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
@@ -1137,6 +1297,7 @@ export class AiService extends BaseService {
         assistant,
         signal,
         extraFeatures,
+        promptProgressSink,
         primaryCredentialReceipt: credentialReceipt,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(
@@ -1176,8 +1337,9 @@ export class AiService extends BaseService {
           signal,
           primaryUniqueModelId: model.id,
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
-          requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+          requiredNativeFileSupport: resolveRequiredNativeFileSupport(effectiveMessages, nativeFileSupport),
           extraFeatures,
+          promptProgressSink,
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
@@ -1232,6 +1394,7 @@ export class AiService extends BaseService {
       options: wrapModel ? { ...options, maxRetries: sdkMaxRetries, repairToolCall } : options,
       hookParts: [
         this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'),
+        ...(promptProgressSlot ? [createPromptProgressCleanupHook(promptProgressSlot.detach)] : []),
         ...(reportTransportFailure
           ? [
               {
@@ -1260,8 +1423,10 @@ export class AiService extends BaseService {
       ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent
+    promptProgressSlot?.attach(agent)
 
-    const stream = agent.stream(effectiveMessages, signal)
+    const rawStream = agent.stream(effectiveMessages, signal)
+    const stream = promptProgressSlot ? withStreamCleanup(rawStream, promptProgressSlot.detach) : rawStream
     return { kind: 'chunks', stream: route ? withAnsweredModelMetadata(stream, route) : stream }
   }
 
@@ -1385,7 +1550,7 @@ export class AiService extends BaseService {
     let sdkMaxRetries = wrapModel ? 0 : options.maxRetries
     if (request.contextOwner !== 'caller' && request.requestOptions?.maxRetries !== 0) {
       const apiKeyFallbacks = buildApiKeyFallbackModels({
-        request,
+        request: parameterRequest,
         provider,
         model,
         assistant,
@@ -1416,7 +1581,7 @@ export class AiService extends BaseService {
         hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),
         diagnosticContext: { assistantId: request.assistantId },
         fallbacks: buildFallbackModels({
-          request,
+          request: parameterRequest,
           assistant,
           signal,
           primaryUniqueModelId: model.id,
@@ -1459,6 +1624,18 @@ export class AiService extends BaseService {
     // SDK as-is, so without these the structured tool-result media the converter produces would
     // be JSON/base64-encoded or rejected on OpenAI/Ollama, diverging from `stream`.
     const mediaCapabilities = resolveMediaCapabilities(model)
+    let textMediaBudget:
+      | { bodyLimit: number; hardBodyLimit?: number; budget: ReturnType<typeof outboundMediaBudgetFor> }
+      | undefined
+    if (request.contextOwner !== 'caller') {
+      const hardBodyLimit = declaredUpstreamBodyLimit(provider)
+      const bodyLimit = upstreamBodyLimit(provider)
+      textMediaBudget = {
+        bodyLimit,
+        ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}),
+        budget: outboundMediaBudgetFor(bodyLimit, model)
+      }
+    }
     const agent = new Agent({
       contextOwner: request.contextOwner,
       providerId: sdkConfig.providerId,
@@ -1474,7 +1651,8 @@ export class AiService extends BaseService {
       toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
         mediaCapabilities,
         resolveModelTokenDialect(provider, model)
-      )
+      ),
+      ...(textMediaBudget ? { mediaBudget: textMediaBudget } : {})
     })
 
     // prompt and messages are mutually exclusive in AI SDK; preserve that.
@@ -1632,7 +1810,11 @@ export class AiService extends BaseService {
       )
     }
 
-    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
+    // The OpenAI-compatible SDK selects /images/edits when the prompt contains reference images.
+    const imageEndpoint = request.inputImages?.length
+      ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+      : ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request, imageEndpoint)
     const imageDownloadSettings =
       sdkConfig.providerId === 'openai-compatible'
         ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
@@ -1685,7 +1867,7 @@ export class AiService extends BaseService {
     const callPrompt = isNanoBanana3Upscale
       ? typeof promptParam === 'string'
         ? ''
-        : { ...promptParam, text: '' }
+        : { ...promptParam, text: wireProviderId === 'google-vertex' ? undefined : '' }
       : promptParam
     if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
       sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
@@ -1718,6 +1900,11 @@ export class AiService extends BaseService {
         : {}),
       ...(Object.keys(callProviderOptions).length > 0 ? { providerOptions: callProviderOptions } : {}),
       ...(signal ? { abortSignal: signal } : {}),
+      /**
+       * @quirk gemini-relay-file-data-image-url: Download HTTP(S) fileData.fileUri image parts emitted by patched @ai-sdk/google
+       * @why Gemini-compatible relays return image URLs in fileData.fileUri instead of inlineData, which unpatched @ai-sdk/google drops as empty
+       * @revisit When upstream @ai-sdk/google natively extracts fileData.fileUri image parts
+       */
       experimental_download: async (downloads) => {
         return Promise.all(
           downloads.map(async ({ url }) => {
@@ -1730,6 +1917,7 @@ export class AiService extends BaseService {
                       baseURL: imageDownloadSettings.baseURL,
                       apiKey: imageDownloadSettings.apiKey,
                       signal,
+                      retryOnNotFoundDelaysMs: GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS,
                       onHttpError: (host, status) => {
                         imageDownloadErrorDetails = `${host}, HTTP ${status}`
                       }
@@ -1948,7 +2136,7 @@ export class AiService extends BaseService {
 
     const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(
       request,
-      'embedding'
+      ENDPOINT_TYPE.OPENAI_EMBEDDINGS
     )
     const usageContext = createCaptureContext({
       provider,
@@ -1982,7 +2170,10 @@ export class AiService extends BaseService {
     logger.info('rerank started', { assistantId: request.assistantId, count: request.documents.length })
     const signal = request.requestOptions?.signal
 
-    const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(request)
+    const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(
+      request,
+      ENDPOINT_TYPE.JINA_RERANK
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -2113,11 +2304,18 @@ export class AiService extends BaseService {
 
   /** Dispatches rerank first, then prefers text for chat-primary models over embedding. */
   async checkModel(
-    request: AsInProcess<AiRequest> & { timeout?: number },
+    request: AsInProcess<AiRequest> & { timeout?: number; keyId?: string },
     options?: { chatOnly: boolean }
   ): Promise<{ latency: number }> {
     request.requestOptions?.signal?.throwIfAborted()
     const { provider, model } = this.getProviderAndModel(request)
+    if (request.keyId) {
+      const entry = providerService
+        .getApiKeysForRuntime(provider.id, { enabled: true })
+        .find((item) => item.id === request.keyId)
+      if (!entry) throw new Error('Selected API key is unavailable')
+      request = { ...request, apiKeyOverride: entry.key }
+    }
     const start = performance.now()
     const timeout = request.timeout ?? 15000
 
@@ -2183,10 +2381,12 @@ export class AiService extends BaseService {
           // with the caller's key, no job row, no result download.
           const vendorTransport = imageSupport?.modes?.[probeMode]?.vendorTransport
           probe = (async () => {
+            const resolvedEndpoint = resolveEffectiveEndpoint(provider, model, undefined, 'image')
             const { config } = await resolveProviderAiSdkConfig(provider, model, {
-              apiKeyOverride: request.apiKeyOverride
+              apiKeyOverride: request.apiKeyOverride,
+              resolvedEndpoint
             })
-            const wireModelId = resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
+            const wireModelId = resolveWireModelId(model, resolvedEndpoint.endpointType)
             const transport = resolveImageTransport(config.providerId, wireModelId, config.providerSettings)
             if (!transport) {
               throw new Error(`Image health check: no transport for '${config.providerId}' (model '${wireModelId}')`)
@@ -2227,7 +2427,11 @@ export class AiService extends BaseService {
           })
         }
       } else {
-        // Unregistered Chat Completions servers may reject an explicit reasoning-off value.
+        /**
+         * @quirk custom-chat-probe-omit-reasoning-effort: Omit reasoningEffort on unregistered Chat Completions health probes
+         * @why Some custom OpenAI-compatible servers reject explicit reasoning_effort='none' even though default-effort generation succeeds
+         * @revisit If OpenAI-compatible servers universally accept or ignore reasoning_effort='none'
+         */
         const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
         const useServerReasoningDefault =
           (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
@@ -2259,13 +2463,12 @@ export class AiService extends BaseService {
   // ── Shared agent parameter resolution ──
 
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
-  private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {
+  private async resolveTransportFor(request: AsInProcess<AiRequest>, endpointType?: EndpointType) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    const resolveEndpoint = modality === 'embedding' ? resolveEmbeddingEndpoint : resolveEffectiveEndpoint
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
       model,
-      resolveEndpoint(provider, model),
+      resolveModalityEndpoint(provider, model, endpointType),
       request.apiKeyOverride
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })
@@ -2321,7 +2524,8 @@ export class AiService extends BaseService {
       Pick<AiGenerateRequest, 'system'>,
     signal: AbortSignal | undefined,
     extraFeatures: readonly RequestFeature[] = [],
-    getRepairUsagePlugins?: () => AiPlugin[]
+    getRepairUsagePlugins?: () => AiPlugin[],
+    promptProgressSink?: PromptProgressSink
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     if (model.supportsChat === false) {
@@ -2337,6 +2541,7 @@ export class AiService extends BaseService {
       assistant,
       extraFeatures,
       getRepairUsagePlugins,
+      promptProgressSink,
       compactionSink: request.compactionSink
     })
     return { ...built, provider, model, assistant }

@@ -16,7 +16,6 @@ function runtimeProvider(overrides: Partial<PaintingProviderRuntime> = {}): Pain
     name: 'Zhipu',
     apiHost: 'https://example.com',
     isEnabled: true,
-    getApiKey: vi.fn(async () => 'token'),
     ...overrides
   }
 }
@@ -43,16 +42,11 @@ describe('checkProviderEnabled', () => {
     expect(openSettingsTab).not.toHaveBeenCalled()
   })
 
-  it('is keyless-permissive: returns an empty key for an enabled provider with none, without prompting', async () => {
-    const provider = runtimeProvider({ getApiKey: vi.fn(async () => '') })
-
-    await expect(checkProviderEnabled(provider)).resolves.toBe('')
+  it('checks enabled status without requesting credentials', async () => {
+    const getApiKey = vi.fn()
+    const provider = { ...runtimeProvider(), getApiKey }
+    await expect(checkProviderEnabled(provider)).resolves.toBeUndefined()
+    expect(getApiKey).not.toHaveBeenCalled()
     expect(popup.warning).not.toHaveBeenCalled()
-  })
-
-  it('returns the API key for an enabled provider that has one', async () => {
-    const provider = runtimeProvider({ getApiKey: vi.fn(async () => 'sk-real') })
-
-    await expect(checkProviderEnabled(provider)).resolves.toBe('sk-real')
   })
 })

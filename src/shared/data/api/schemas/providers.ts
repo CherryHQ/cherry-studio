@@ -135,6 +135,8 @@ const ProviderMutableFieldsSchema = CreateProviderSchema.pick({
 })
 
 export const UpdateProviderSchema = ProviderMutableFieldsSchema.partial().extend({
+  /** Replace the IAM configuration without retaining the previous credentials. */
+  clearAuthCredentials: z.boolean().optional(),
   /** RFC 7396 merge patch; null removes a stored setting. */
   providerSettings: ProviderSettingsMergePatchSchema.optional(),
   /**
@@ -190,13 +192,13 @@ export type AddProviderApiKeyDto = z.infer<typeof AddProviderApiKeySchema>
 
 /** PUT /providers/:providerId/api-keys body */
 export const ReplaceProviderApiKeysSchema = z.strictObject({
-  keys: z.array(ApiKeyEntrySchema)
+  keys: z.array(ApiKeyEntrySchema.extend({ key: z.string().trim() }))
 })
 export type ReplaceProviderApiKeysDto = z.infer<typeof ReplaceProviderApiKeysSchema>
 
 /** PATCH /providers/:providerId/api-keys/:keyId body */
 export const UpdateApiKeySchema = z.strictObject({
-  key: z.string().trim().min(1).optional(),
+  key: z.string().trim().optional(),
   label: z.string().optional(),
   isEnabled: z.boolean().optional()
 })
@@ -253,10 +255,7 @@ export type ProviderSchemas = {
   }
 
   /**
-   * Get API key values for a provider settings editor.
-   * Pass `?enabled=true` to get only enabled keys (e.g. for runtime / rotation
-   * consumers); omit it to get all keys (for the management UI that needs to
-   * preserve disabled entries).
+   * Get masked key metadata. Set enabled=true to exclude disabled keys.
    * @example GET /providers/openai-main/api-keys
    * @example GET /providers/openai-main/api-keys?enabled=true
    * @example POST /providers/openai-main/api-keys { "key": "sk-xxx", "label": "From URL import" }
@@ -265,7 +264,7 @@ export type ProviderSchemas = {
     GET: {
       params: { providerId: string }
       query: ListProviderApiKeysQuery
-      response: { keys: ApiKeyEntry[] }
+      response: { keys: MaskedApiKey[] }
     }
     /**
      * Add an API key to a provider.
@@ -289,16 +288,13 @@ export type ProviderSchemas = {
   }
 
   /**
-   * Get full auth config for a provider (includes sensitive credentials).
-   * SECURITY NOTE: Runtime Provider intentionally strips authConfig (only exposes authType).
-   * This endpoint is for settings pages only — never call in chat hot path.
-   * Acceptable in Electron (same-process IPC, no network exposure).
+   * Get settings metadata without credentials or OAuth tokens.
    * @example GET /providers/vertexai/auth-config
    */
   '/providers/:providerId/auth-config': {
     GET: {
       params: { providerId: string }
-      response: AuthConfig | null
+      response: AuthConfigMetadata | null
     }
   }
 
@@ -341,3 +337,11 @@ export type ProviderSchemas = {
     }
   }
 } & OrderEndpoints<'/providers'>
+
+export type MaskedApiKey = Omit<ApiKeyEntry, 'key'> & { maskedKey: string; hasKey: true }
+export type AuthConfigMetadata = {
+  [K in AuthConfig['type']]: Omit<
+    Extract<AuthConfig, { type: K }>,
+    'accessToken' | 'refreshToken' | 'accessKeyId' | 'secretAccessKey' | 'credentials'
+  > & { hasSecret: boolean }
+}[AuthConfig['type']]

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { buildScanReport, diagnose } from '../engine'
-import type { LogRecord, ScanRule } from '../types'
+import { SCAN_LEVELS, type LogRecord, type ScanRule } from '../types'
 
 function rule(overrides: Partial<ScanRule> & Pick<ScanRule, 'id'>): ScanRule {
   return {
@@ -56,11 +56,15 @@ describe('diagnose', () => {
 
   it('matches warn and error by default but honors an explicit levels gate', () => {
     expect(diagnose([record({ level: 'warn' })], { rules: [rule({ id: 'chat-any-level' })] })).toHaveLength(1)
+    expect(diagnose([record({ level: 'debug' })], { rules: [rule({ id: 'chat-any-level' })] })).toHaveLength(0)
 
     const errorOnly = [rule({ id: 'chat-error-only', levels: ['error'] })]
     // both directions: a gate that rejected every level would still pass the negative case alone
     expect(diagnose([record({ level: 'error' })], { rules: errorOnly })).toHaveLength(1)
     expect(diagnose([record({ level: 'warn' })], { rules: errorOnly })).toHaveLength(0)
+
+    const allLevels = [rule({ id: 'chat-all-levels', levels: SCAN_LEVELS })]
+    expect(diagnose([record({ level: 'debug' })], { rules: allLevels })).toHaveLength(1)
   })
 
   it('lets one record feed several rules', () => {
@@ -74,6 +78,18 @@ describe('diagnose', () => {
     const findings = diagnose(records, { rules })
 
     expect(findings.map((finding) => finding.ruleId).sort()).toEqual(['chat-a', 'chat-b', 'chat-frequent'])
+  })
+
+  it('keeps surrogate pairs intact when truncating evidence excerpts', () => {
+    const rules = [rule({ id: 'chat-surrogate', anchors: [/boom/] })]
+    const message = `${'m'.repeat(199)}😀 boom`
+    const stack = `${'s'.repeat(119)}🧪 boom\n    at handler (app.ts:1:1)`
+
+    const findings = diagnose([record({ message, stack })], { rules })
+    const excerpt = findings[0].evidence[0].excerpt
+
+    expect(excerpt.isWellFormed()).toBe(true)
+    expect(excerpt).toBe(`${'m'.repeat(199)} | ${'s'.repeat(119)}`)
   })
 
   it('returns an empty list for empty input', () => {

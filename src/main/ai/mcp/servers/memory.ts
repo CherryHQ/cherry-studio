@@ -81,7 +81,7 @@ class KnowledgeGraphManager {
   private async loadGraph(target: AbsoluteFilePath): Promise<KnowledgeGraph> {
     let data: string
     try {
-      data = await fs.readFile(target, 'utf-8')
+      data = new TextDecoder().decode(await fs.readFile(target))
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { entities: [], relations: [] }
       throw error
