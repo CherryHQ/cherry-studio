@@ -31,7 +31,15 @@ describe('unsaidValues', () => {
     ['Am Freitag', 'de-DE', '礼拜五'],
     ['下周五', 'zh-CN', 'by next Friday'],
     ['the day after tomorrow', 'en-US', '后天'],
-    ['明年', 'zh-CN', 'next year']
+    ['明年', 'zh-CN', 'next year'],
+    ['3/14', 'en-US', '三月十四号'],
+    ['2027-03-14', 'zh-CN', 'March 14, 2027'],
+    ['3 月 14 日', 'zh-CN', 'on 3/14'],
+    ['3월 14일', 'ko-KR', '三月十四号'],
+    ['10:00', 'en-US', '周三十点'],
+    ['3 times a week', 'en-US', '每周三次'],
+    ['每周三次', 'zh-CN', 'three times a week'],
+    ['30 hours a week', 'en-US', '一周三十个小时']
   ])('finds "%s" (%s) in "%s"', (statement, language, said) => {
     expect(unsaidValues(statement, language, [said])).toEqual([])
   })
@@ -47,7 +55,13 @@ describe('unsaidValues', () => {
     ['Am Montag', 'de-DE', '周五', ['Montag']],
     ['next Friday', 'en-US', '周五', ['next Friday']],
     ['tomorrow', 'en-US', '后天', ['tomorrow']],
-    ['明年', 'zh-CN', 'this year', ['明年']]
+    ['明年', 'zh-CN', 'this year', ['明年']],
+    ['5 stands', 'en-US', '周五之前订三个', ['5']],
+    ['2 封信', 'zh-CN', '下周二之前寄出去', ['2']],
+    ['June 6', 'en-US', '六月二号', ['6']],
+    ['6 rooms', 'en-US', 'on June 2', ['6']],
+    ['6 月 14 日', 'zh-CN', '三月十四号，星期六', ['6 月']],
+    ['45:00', 'en-US', '九点', ['45', '00']]
   ])('does not find "%s" (%s) in "%s"', (statement, language, said, unsaid) => {
     expect(unsaidValues(statement, language, [said])).toEqual(unsaid)
   })

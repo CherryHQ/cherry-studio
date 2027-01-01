@@ -8,7 +8,9 @@ interface NumberReading {
   readonly text: string
   readonly values: readonly number[]
   /** A word such as "three" or 三, which is often no statement about a number. */
-  readonly word: boolean
+  readonly word?: boolean
+  /** "March" says nothing about three things. In 3/14 either number can be the month. */
+  readonly month?: boolean | 'maybe'
 }
 
 const exact = (value: number) => Number(value.toPrecision(12))
@@ -50,13 +52,19 @@ const MONTH = new RegExp(
   'g'
 )
 
-const TIME = /(?<!\d)(\d{1,2}):(\d{2})(?!\d)/g
+const TIME = /(?<!\d)([01]?\d|2[0-4]):([0-5]\d)(?!\d)/g
 const DIGITS_WITH_SCALE = /(\d+(?:\.\d+)?)[\s-]*(hundred|thousand|million|billion|bn|k|m)\b/gi
 const DIGITS = /\d+(?:[.,]\d+)*/g
 /** Digits may be mixed in, as in 3万5千. */
 const HAN_NUMBER = /(?:\d+(?:\.\d+)?|[零一二三四五六七八九十百千万亿])+/g
-/** Here the small ones count as well: 三月, 五号. */
-const HAN_DATE = /([一二三四五六七八九十]{1,3})(?=[月号日](?!曜))/g
+const HAN_MONTH = /(?:[一二三四五六七八九十]{1,3}|(?<!\d)\d{1,2})\s*月/g
+/** Here the small ones count as well: 五号. */
+const HAN_DAY = /([一二三四五六七八九十]{1,3})(?=[号日](?!曜))/g
+/** Either number of 3/14, and the last two of 2027-03-14. */
+const DIGITS_IN_DATE = /(?<=\d[-/])\d{1,2}(?!\d)|(?<!\d)\d{1,2}(?=[-/]\d)/g
+/** 周五 is no number five. But 每周三次 is three times a week, and no Wednesday. */
+const HAN_WEEKDAY =
+  /(?:周|週|星期|礼拜|禮拜)([一二三四五六日天])(?!(?:十[一二三四五六七八九]?)?(?:[次个個遍趟顿頓]|天(?![气氣])|小[时時]|[场場](?![地馆館])|[节節](?![目日])))/g
 /** They hold a number character and say nothing about a number. */
 const PHRASES = /百分之|十分(?!钟|鐘|之)|十足|万一|统一|唯一|一[些样起定直下点般切共旦]/g
 
@@ -64,6 +72,7 @@ const normalize = (text: string) =>
   text
     .normalize('NFKC')
     .replace(/[〇两兩萬億點號]/g, (character) => SAME_CHARACTER[character])
+    .replace(HAN_WEEKDAY, ' | ')
     .replace(/(?<=\d)\s+(?=[百千万亿])/g, '')
 
 /** Takes what matches out of the text, so that no later pattern reads it again. */
@@ -156,10 +165,10 @@ function englishValues(text: string): number[] {
 
 function readNumbers(text: string): NumberReading[] {
   const readings: NumberReading[] = []
-  const add = (found: string, values: readonly number[], word = false) =>
-    readings.push({ text: found.trim(), values, word })
+  const add = (found: string, values: readonly number[], kind?: Pick<NumberReading, 'word' | 'month'>) =>
+    readings.push({ text: found.trim(), values, ...kind })
   let rest = normalize(text).replace(PHRASES, ' ')
-  rest = take(rest, MONTH, ([found, name]) => add(found, [ENGLISH_MONTHS.indexOf(name) + 1]))
+  rest = take(rest, MONTH, ([found, name]) => add(found, [ENGLISH_MONTHS.indexOf(name) + 1], { month: true }))
   rest = take(rest, TIME, ([found, hour, minute]) => {
     add(found, [Number(hour), (Number(hour) + 12) % 24])
     if (Number(minute)) add(found, [Number(minute)])
@@ -170,19 +179,21 @@ function readNumbers(text: string): NumberReading[] {
     // "5 m" is more often a length.
     add(found, scale ? [scaled, Number(digits)] : [scaled])
   })
-  rest = take(rest, HAN_DATE, ([found, number]) => add(found, hanValues(number)))
+  rest = take(rest, DIGITS_IN_DATE, ([found]) => add(found, [Number(found)], { month: 'maybe' }))
+  rest = take(rest, HAN_MONTH, ([found]) => add(found, hanValues(found.replace(/\s*月/, '')), { month: true }))
+  rest = take(rest, HAN_DAY, ([found, number]) => add(found, hanValues(number)))
   rest = rest.replace(HAN_NUMBER, (number) => {
     if (/^\d+(?:\.\d+)?$/.test(number)) return number
     // 百货 and 千万 alone are no numbers.
-    if (!/^[百千万亿]/.test(number)) add(number, hanValues(number), true)
+    if (!/^[百千万亿]/.test(number)) add(number, hanValues(number), { word: true })
     return ' | '
   })
-  rest = take(rest, ENGLISH_NUMBER, ([words]) => add(words, englishValues(words), true))
+  rest = take(rest, ENGLISH_NUMBER, ([words]) => add(words, englishValues(words), { word: true }))
   take(rest, DIGITS, ([digits]) => {
     const values = digitValues(digits)
     if (values.length) add(digits, values)
     // A date or a version, such as 2027.1.8, is several numbers.
-    else digits.split(/[.,]/).forEach((part) => add(digits, [Number(part)]))
+    else digits.split(/[.,]/).forEach((part) => add(digits, [Number(part)], { month: 'maybe' }))
   })
   return readings
 }
@@ -219,7 +230,6 @@ function impliedNumbers(text: string): number[] {
 }
 
 const ENGLISH_WEEKDAYS = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ')
-const HAN_WEEKDAY = /(?:周|週|星期|礼拜|禮拜)([一二三四五六日天])/g
 const JAPANESE_WEEKDAY = /([日月火水木金土])曜日?/g
 /** Longer expressions come first: "the day after tomorrow" is not tomorrow. */
 const RELATIVE_DATES: readonly (readonly [string, RegExp])[] = [
@@ -274,14 +284,20 @@ function readDates(text: string, language?: string): Map<string, string> {
  * belong to phrases like "one of them".
  */
 export function unsaidValues(statement: string, language: string, said: readonly string[]): string[] {
-  const numbers = new Set(
-    said.flatMap((text) => [...readNumbers(text).flatMap(({ values }) => values), ...impliedNumbers(text)])
-  )
+  const spoken = said.flatMap(readNumbers)
+  const months = new Set(spoken.filter(({ month }) => month).flatMap(({ values }) => values))
+  const numbers = new Set([
+    ...spoken.filter(({ month }) => month !== true).flatMap(({ values }) => values),
+    ...said.flatMap(impliedNumbers)
+  ])
+  // Other languages have words for months that are not known here, such as 3월.
+  const isSaid = (value: number, month: NumberReading['month']) =>
+    numbers.has(value) || ((month || !canReadValues(language)) && months.has(value))
   const dates = new Set(said.flatMap((text) => [...readDates(text).keys()]))
   const unsaid = [
     ...readNumbers(statement)
       .filter(({ values, word }) => !(word && values.every((value) => value < 10)))
-      .filter(({ values }) => !values.some((value) => numbers.has(value)))
+      .filter(({ values, month }) => !values.some((value) => isSaid(value, month)))
       .map(({ text }) => text),
     ...[...readDates(statement, language)].filter(([date]) => !dates.has(date)).map(([, words]) => words)
   ]
