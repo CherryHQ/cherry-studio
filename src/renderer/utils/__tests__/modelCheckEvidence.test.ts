@@ -111,10 +111,12 @@ describe('mergeEvidence', () => {
   })
 
   it('bounds the stored history, dropping the oldest first', () => {
+    // Every history entry needs its own tuple: an identity equal to the merged record's would be
+    // replaced instead of evicted, which is what the case below is not about.
     const existing = Array.from({ length: 3 }, (_, index) =>
       record({
         checkedAt: index + 1,
-        identity: composeConfigurationIdentity({ ...baseInput, endpointRevision: `ep-${index}` })
+        identity: composeConfigurationIdentity({ ...baseInput, endpointRevision: `ep-history-${index}` })
       })
     ).map((entry) => ({ ...entry, tuple: evidenceTupleKey(entry.identity) }))
 
