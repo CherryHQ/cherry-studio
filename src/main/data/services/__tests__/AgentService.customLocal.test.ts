@@ -1,9 +1,10 @@
 import '@data/services/AgentGlobalSkillService'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -17,6 +18,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
+import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { isBaseLocalAgent, isCustomLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
 
@@ -312,7 +314,7 @@ describe('custom local agents on migrated SQLite', () => {
     }
   })
 
-  it('cascades purgeExpiredTx for non-recreatable custom ACP bases so no zombie profiles remain (D3)', async () => {
+  it('retains an active custom ACP profile while its base is expired, then purges both once expired (D3)', async () => {
     const customAcpBase = await createAgent({
       type: 'local',
       name: 'My Custom ACP',
@@ -334,6 +336,15 @@ describe('custom local agents on migrated SQLite', () => {
     })
 
     agentService.deleteAgent(customAcpBase.id)
+    const retained = application
+      .get('DbService')
+      .withWriteTx((tx) => agentService.purgeExpiredTx(tx, Date.now() + 60_000, 50))
+
+    expect(retained.purgedIds).toEqual([])
+    expect(agentService.getLifecycleState(customAcpBase.id)).toBe('trashed')
+    expect(agentService.getAgent(customProfile.id)).not.toBeNull()
+
+    agentService.deleteAgent(customProfile.id)
     const impact = application
       .get('DbService')
       .withWriteTx((tx) => agentService.purgeExpiredTx(tx, Date.now() + 60_000, 50))
@@ -348,6 +359,68 @@ describe('custom local agents on migrated SQLite', () => {
         .all()
         .map((r) => r.id)
     ).not.toContain(customProfile.id)
+  })
+
+  it('retains an unarchived custom ACP profile and its memory when scheduled retention purges the archived base', async () => {
+    const customAcpBase = await createAgent({
+      type: 'local',
+      name: 'My Custom ACP',
+      model: null,
+      localRuntime: {
+        enabled: true,
+        executableOverride: 'my-acp-cli',
+        args: ['--acp'],
+        env: {}
+      }
+    })
+    const customProfile = await createAgent({
+      type: 'local',
+      name: 'Custom ACP Profile',
+      model: null,
+      instructions: 'Keep my instructions.',
+      localRuntime: { providerId: customAcpBase.localRuntime!.providerId, enabled: true },
+      configuration: { local_profile: true }
+    })
+    const memoryFile = path.join(directory, customProfile.id, 'memory', 'FACT.md')
+    await mkdir(path.dirname(memoryFile), { recursive: true })
+    await writeFile(memoryFile, 'independent profile memory')
+
+    agentService.deleteAgent(customAcpBase.id)
+    expect(agentService.getAgent(customProfile.id)?.deletedAt ?? null).toBeNull()
+
+    MockApplicationUtils.setService('AiStreamManager', { pauseRuntimeTurn: vi.fn() })
+    MockApplicationUtils.setService('ChannelManager', { reconcileAgent: vi.fn() })
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getSessionBusyState: () => ({ busy: false }),
+      cancelSessionForks: async () => {},
+      closeSession: async () => {},
+      closeSessionForArchive: async () => {},
+      recoverSessionForks: async () => {}
+    })
+    try {
+      const lifecycle = new AgentLifecycleService()
+      const result = await lifecycle.purgeExpiredAgents(Date.now() + 60_000, 50, {
+        cascadeCustomAcpOrphans: true
+      })
+
+      expect(result.purgedIds).toEqual([])
+      expect(agentService.getAgent(customProfile.id)).not.toBeNull()
+      expect(agentService.getLifecycleState(customAcpBase.id)).toBe('trashed')
+      expect(await readFile(memoryFile, 'utf8')).toBe('independent profile memory')
+
+      // Once the profile is archived and expired too, the next retention run removes both.
+      agentService.deleteAgent(customProfile.id)
+      const cleanup = await lifecycle.purgeExpiredAgents(Date.now() + 60_000, 50, {
+        cascadeCustomAcpOrphans: true
+      })
+      expect(cleanup.purgedIds).toEqual(expect.arrayContaining([customAcpBase.id, customProfile.id]))
+      expect(agentService.getLifecycleState(customProfile.id)).toBe('missing')
+      expect(agentService.getLifecycleState(customAcpBase.id)).toBe('missing')
+    } finally {
+      MockApplicationUtils.clearService('AiStreamManager')
+      MockApplicationUtils.clearService('ChannelManager')
+      MockApplicationUtils.clearService('AgentSessionRuntimeService')
+    }
   })
 
   function scheduleFor(agentId: string, name = 'Review') {
@@ -554,6 +627,7 @@ describe('custom local agents on migrated SQLite', () => {
     expect(agentService.listExpiredTrashIds(Number.MAX_SAFE_INTEGER, 50, { skipProtectedBases: true })).not.toContain(
       base.id
     )
+    expect(agentService.listExpiredTrashIds(Number.MAX_SAFE_INTEGER, 50)).not.toContain(base.id)
     expect(
       agentService.listCascadeAgentIdsForDeletion(base.id, { permanent: true, cascadeCustomAcpOrphans: false })
     ).toEqual([base.id])

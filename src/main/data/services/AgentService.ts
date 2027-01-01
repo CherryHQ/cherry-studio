@@ -1708,20 +1708,31 @@ export class AgentService {
       })
       .from(agentsTable)
       .where(and(isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
+      .orderBy(
+        sql`CASE WHEN coalesce(json_extract(${agentsTable.configuration}, '$.local_profile'), 0) = 1 THEN 0 ELSE 1 END`,
+        asc(agentsTable.deletedAt),
+        asc(agentsTable.id)
+      )
       .limit(limit)
       .all()
-    const expiredIds = rows.map((row) => row.id)
-    if (expiredIds.length === 0) return { purgedIds: [], affectedSessionIds: [], affectedChannelIds: [] }
 
-    // D3: When purging a non-recreatable custom ACP Base, cascade-delete orphaned sibling profiles.
-    const orphanProfileIds: string[] = []
+    // D3: An expired non-recreatable custom ACP Base waits until every sibling profile is
+    // itself expired and eligible, so retention never deletes unarchived profiles or leaves
+    // unrecoverable zombie profiles behind.
+    const purgedIds: string[] = []
+    const eligibleSet = new Set<string>()
     for (const row of rows) {
-      if (row.type !== 'local' || row.configuration?.local_profile === true) continue
-      const binding = agentProviderService.getProjectionTx(tx, row.id)
-      if (!binding || agentProviderService.isPresetProviderTx(tx, binding.providerId)) continue
-      orphanProfileIds.push(...agentProviderService.listSiblingAgentIdsByProviderTx(tx, binding.providerId, row.id))
+      if (row.type === 'local' && row.configuration?.local_profile !== true) {
+        const binding = agentProviderService.getProjectionTx(tx, row.id)
+        if (binding && !agentProviderService.isPresetProviderTx(tx, binding.providerId)) {
+          const siblings = agentProviderService.listSiblingAgentIdsByProviderTx(tx, binding.providerId, row.id)
+          if (siblings.some((siblingId) => !eligibleSet.has(siblingId))) continue
+        }
+      }
+      purgedIds.push(row.id)
+      eligibleSet.add(row.id)
     }
-    const purgedIds = [...new Set([...expiredIds, ...orphanProfileIds])]
+    if (purgedIds.length === 0) return { purgedIds: [], affectedSessionIds: [], affectedChannelIds: [] }
 
     const affectedSessionIds = tx
       .select({ id: agentSessionTable.id })
@@ -1816,14 +1827,19 @@ export class AgentService {
     const eligible: string[] = []
     const eligibleSet = new Set<string>()
     for (const row of rows) {
-      if (options?.skipProtectedBases && row.type === 'local' && row.configuration?.local_profile !== true) {
+      if (row.type === 'local' && row.configuration?.local_profile !== true) {
         const binding = agentProviderService.getProjectionTx(db, row.id)
         if (binding) {
           const isPreset = agentProviderService.isPresetProviderTx(db, binding.providerId)
-          const blocking = isPreset
-            ? agentProviderService.listActiveCustomProfileIdsByProviderTx(db, binding.providerId, row.id)
-            : agentProviderService.listSiblingAgentIdsByProviderTx(db, binding.providerId, row.id)
-          if (blocking.some((dependentId) => !eligibleSet.has(dependentId))) continue
+          // Non-recreatable custom ACP bases wait for every sibling profile to be expired and
+          // eligible, including scheduled retention runs. Preset bases keep their existing
+          // Empty Archive protection because they can be recreated and re-linked.
+          if (!isPreset || options?.skipProtectedBases) {
+            const blocking = isPreset
+              ? agentProviderService.listActiveCustomProfileIdsByProviderTx(db, binding.providerId, row.id)
+              : agentProviderService.listSiblingAgentIdsByProviderTx(db, binding.providerId, row.id)
+            if (blocking.some((dependentId) => !eligibleSet.has(dependentId))) continue
+          }
         }
       }
       eligible.push(row.id)

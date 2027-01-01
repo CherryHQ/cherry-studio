@@ -557,6 +557,12 @@ export class AgentLifecycleService extends BaseService {
           if (!current) {
             return (async () => {
               if (!agentService.isExpiredTrash(id, cutoffMs)) return
+              if (cascadeCustomAcpOrphans) {
+                const dependentIds = agentService
+                  .listCascadeAgentIdsForDeletion(id, { permanent: true, cascadeCustomAcpOrphans: true })
+                  .filter((dependentId) => dependentId !== id)
+                if (dependentIds.some((dependentId) => !agentService.isExpiredTrash(dependentId, cutoffMs))) return
+              }
               try {
                 const result = await this.deleteAgentInternal(id, false, true, 'trashed', {
                   cascadeCustomAcpOrphans
