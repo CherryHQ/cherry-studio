@@ -131,6 +131,39 @@ describe('changing direction and keeping time', () => {
     expect(engine.run.pause).toHaveBeenCalledOnce()
   })
 
+  it('sends nothing more to a replaced run whose pause ends late', async () => {
+    canSwitchInPlace()
+    const id = await running()
+    const replaced = engine.run
+    const pausing = Promise.withResolvers<void>()
+    replaced.pause.mockReturnValueOnce(pausing.promise)
+    service.pause(id)
+    engine.run = new ManualEngine('engine').run
+    await service.setDirections(id, [ZH_EN])
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(engine.requests.map(({ signal }) => signal.aborted)).toEqual([true, false])
+
+    pausing.resolve()
+    await settle()
+    expect(replaced.setDirections).not.toHaveBeenCalled()
+    expect(snapshot().state).toMatchObject({ phase: 'paused', directions: [ZH_EN] })
+    expect(engine.run.pause).toHaveBeenCalledOnce()
+  })
+
+  it('sends nothing more to a stopped run whose pause ends late', async () => {
+    const id = await running()
+    const pausing = Promise.withResolvers<void>()
+    engine.run.pause.mockReturnValueOnce(pausing.promise)
+    service.pause(id)
+    void service.stop(id)
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(phase()).toBe('stopped')
+
+    pausing.resolve()
+    await settle()
+    expect(engine.run.stop).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['reports a failure', () => engine.emit({ type: 'failed', reason: 'connection_lost' }, 0)],
     ['rejects what it was still doing', (reject: () => void) => reject()]
