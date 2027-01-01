@@ -239,6 +239,8 @@ else if (process.argv[2] === 'root' || process.argv[2] === 'prefix') { process.s
 else {
 fs.appendFileSync(root + '/sources', (process.env.NPM_CONFIG_REGISTRY || process.env.UV_DEFAULT_INDEX || 'original') + '\\n');
 fs.appendFileSync(root + '/proxy-env', JSON.stringify({ HTTP_PROXY: process.env.HTTP_PROXY, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY, CHERRY_STUDIO_NODE_PROXY_RULES: process.env.CHERRY_STUDIO_NODE_PROXY_RULES }) + '\\n');
+const psModulePath = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() === 'psmodulepath'));
+fs.appendFileSync(root + '/script-env', JSON.stringify({ psModulePath, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY }) + '\\n');
 if (process.env.FAIL_MIRROR && (process.env.NPM_CONFIG_REGISTRY || process.env.UV_DEFAULT_INDEX)) process.exit(1);
 fs.appendFileSync(root + '/calls', JSON.stringify(process.argv.slice(2)) + '\\n');
 if (process.argv[2] === 'uninstall') { const pkg = process.argv[4]; if (process.env.KEEP_PACKAGE !== pkg) { const meta = JSON.parse(fs.readFileSync(process.env.INSTALL_TARGET + '/' + pkg + '/package.json')); for (const name of Object.keys(meta.bin)) fs.unlinkSync(root + '/' + name); if (process.env.KEEP_PACKAGE_FILES !== pkg) fs.rmSync(process.env.INSTALL_TARGET + '/' + pkg, {recursive:true}); } }
@@ -505,6 +507,82 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
       reason: 'unsupported'
     })
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+  })
+
+  it('strips polluted inherited PSModulePath variants when launching Windows PowerShell for Hermes', async () => {
+    state.name = 'hermes'
+    state.env = {
+      PSModulePath: 'C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+      PSMODULEPATH: 'C:\\Tools\\pwsh\\Modules',
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: 'localhost'
+    }
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const result = await new LocalAgentInstallService().installCli({ name: 'hermes' })
+      expect(result).toEqual({ ok: true, reused: false, path: path.join(state.root, 'hermes') })
+    } finally {
+      platformSpy.mockRestore()
+    }
+    const calls = await readFile(path.join(state.root, 'calls'), 'utf8')
+    expect(calls).toContain('-Command')
+    expect(calls).toContain('https://hermes-agent.nousresearch.com/install.ps1')
+    const scriptEnv = (await readFile(path.join(state.root, 'script-env'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(scriptEnv.at(-1)).toEqual({
+      psModulePath: {},
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: 'localhost'
+    })
+  })
+
+  it('clears a normal Windows PowerShell PSModulePath while preserving proxy env for Hermes', async () => {
+    state.name = 'hermes'
+    state.env = {
+      PSModulePath:
+        'C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    }
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const result = await new LocalAgentInstallService().installCli({ name: 'hermes' })
+      expect(result).toEqual({ ok: true, reused: false, path: path.join(state.root, 'hermes') })
+    } finally {
+      platformSpy.mockRestore()
+    }
+    const scriptEnv = (await readFile(path.join(state.root, 'script-env'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(scriptEnv.at(-1)).toEqual({
+      psModulePath: {},
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    })
+  })
+
+  it('preserves PSModulePath for non-Windows bash script installers', async () => {
+    state.name = 'hermes'
+    state.env = {
+      PSModulePath: '/custom/ps/modules',
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    }
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    try {
+      const result = await new LocalAgentInstallService().installCli({ name: 'hermes' })
+      expect(result).toEqual({ ok: true, reused: false, path: path.join(state.root, 'hermes') })
+    } finally {
+      platformSpy.mockRestore()
+    }
+    const scriptEnv = (await readFile(path.join(state.root, 'script-env'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(scriptEnv.at(-1)).toEqual({
+      psModulePath: { PSModulePath: '/custom/ps/modules' },
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    })
   })
 
   it.each(['env', 'file'])('preserves uv %s configuration', async (source) => {
