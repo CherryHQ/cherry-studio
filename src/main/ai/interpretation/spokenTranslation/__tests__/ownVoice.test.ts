@@ -227,6 +227,60 @@ describe('the own voice', () => {
     expect(spoken.getState().reading).toMatchObject({ segmentId: 'newest' })
   })
 
+  it('says that it waits once nobody has paused for about four seconds, until it reads', async () => {
+    await start()
+    await listen(1_000, { speech: true })
+    await say('old')
+    await listen(3_500, { speech: true })
+    expect(spoken.getState().waitingForPause).toBeUndefined()
+    await listen(1_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+    await listen(5_000, { speech: true })
+    await say('newest', 9_000)
+    // Someone goes on while the newest sentence takes the place of the old one.
+    voices.preparationMs = 500
+    await listen(1_000)
+    await listen(1_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+    await listen(2_000)
+    expect(spoken.getState()).toEqual({ reading: expect.objectContaining({ segmentId: 'newest' }) })
+    expect(windows.states.filter(({ waitingForPause }) => waitingForPause)).toHaveLength(1)
+    await finishReading()
+    await listen(5_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBeUndefined()
+    await say('next', 20_000)
+    await listen(5_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+  })
+
+  it('does not say that it waits while it reads to people who talk', async () => {
+    voices.durationMs = 8_000
+    await start()
+    await listen(1_000, { speech: true })
+    await say('one')
+    await listen(1_000)
+    expect(playing()).toBeTruthy()
+    await listen(6_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBeUndefined()
+  })
+
+  it.each([
+    ['reading is turned off', () => setPreference('feature.interpretation.spoken.enabled', false)],
+    [
+      'the output is marked as headphones',
+      () => setPreference('feature.interpretation.spoken.headphones', ['speakers'])
+    ],
+    ['the session is paused', () => sessions.pause(sessionId)]
+  ])('no longer says that it waits when %s', async (_case, change) => {
+    await start()
+    await say('one')
+    await listen(5_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+    change()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(spoken.getState().waitingForPause).toBeUndefined()
+  })
+
   it('listens for a second between two sentences, so that someone gets a word in', async () => {
     await start()
     await listen(2_000)
@@ -354,6 +408,7 @@ describe('the own voice', () => {
       }
       await keepCalling(4_000)
       expect(read()).toEqual(['1', '2', '3', '4', '5'])
+      expect(windows.states.filter(({ waitingForPause }) => waitingForPause)).toEqual([])
     })
 
     it('goes on with the newest sentence of such a call when the oldest waits for more than eight seconds', async () => {

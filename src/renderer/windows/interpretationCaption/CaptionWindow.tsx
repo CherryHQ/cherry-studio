@@ -103,6 +103,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
   const refuse = (error: unknown) => setRefusal(refusalReason(error))
 
+  const panelSide = placement?.stripSide === 'below' ? 'bottom' : 'top'
   const strip = showsToolbar ? (
     <CaptionToolbar
       session={session}
@@ -111,7 +112,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
       look={controls}
       openPanel={hasPanelRoom ? panel : undefined}
       onPanelChange={setPanel}
-      panelSide={placement?.stripSide === 'below' ? 'bottom' : 'top'}
+      panelSide={panelSide}
       onReach={() => setReached(true)}
       transcriptOpen={transcript.open}
       onTranscript={transcript.toggle}
@@ -197,8 +198,16 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
               <div {...SEE_THROUGH} className="col-start-2 flex min-w-0 justify-center">
                 {strip}
               </div>
-              <div {...SEE_THROUGH} className="flex max-w-[40cqw] justify-end justify-self-end">
-                <AudioMark engine={engine} paused={state.phase === 'paused'} explained={showsToolbar} />
+              <div
+                {...SEE_THROUGH}
+                className="flex max-w-[35cqw] justify-end justify-self-end @2xl:max-w-[40cqw]"
+                onPointerEnter={() => setReached(true)}>
+                <AudioMark
+                  engine={engine}
+                  paused={state.phase === 'paused'}
+                  explained={showsToolbar}
+                  tooltipSide={panelSide}
+                />
               </div>
             </>
           ) : (

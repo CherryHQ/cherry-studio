@@ -285,6 +285,11 @@ export interface SpokenTranslationState {
   /** The latest one of the current session or of the one that ended last. */
   readonly reading?: SpokenReading
   readonly problem?: SpokenTranslationProblem
+  /**
+   * Set once a sentence has waited for some seconds because people speak without a pause. Reading it now would silence
+   * the microphone. Never set with headphones, and no problem.
+   */
+  readonly waitingForPause?: true
 }
 
 export interface SpokenVoiceOption {

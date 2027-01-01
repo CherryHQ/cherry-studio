@@ -1046,6 +1046,13 @@ describe('CaptionWindow', () => {
         expect(screen.queryByText(NOT_SENT)).not.toBeInTheDocument()
       })
 
+      it('explains the crossed-out cloud, which has no room for words in a narrow window', async () => {
+        const { user } = await openWithTimers(snapshot('paused', { state: { reason: 'user', engine: CLOUD } }))
+        await user.hover(screen.getByText(NOT_SENT, read))
+        await act(() => vi.advanceTimersByTimeAsync(1_000))
+        expect(screen.getByRole('tooltip')).toHaveTextContent(NOT_SENT)
+      })
+
       it('calls a demo a demo, because it hears no audio', async () => {
         await open(snapshot('running', { state: { engine: { ...CLOUD, demo: 'conversation' } } }))
         expect(screen.getByText('Demo engine in the cloud', read)).toBeInTheDocument()
@@ -1119,14 +1126,15 @@ describe('CaptionWindow', () => {
     })
 
     it.each([
-      [false, undefined, 'The voice is off'],
-      [false, 'output-unavailable', 'The voice is off'],
-      [true, undefined, 'The voice is on'],
-      [true, 'output-unavailable', 'The chosen output is not connected'],
-      [true, 'hears-own-sound', 'Nothing is read aloud']
-    ] as const)('says whether the voice is heard (on: %s, problem: %s)', async (enabled, reason, text) => {
+      [false, {}, 'The voice is off'],
+      [false, { problem: { reason: 'output-unavailable' } }, 'The voice is off'],
+      [true, {}, 'The voice is on'],
+      [true, { waitingForPause: true }, 'The voice is waiting for a pause'],
+      [true, { problem: { reason: 'output-unavailable' } }, 'The chosen output is not connected'],
+      [true, { problem: { reason: 'hears-own-sound' } }, 'Nothing is read aloud']
+    ] as const)('says whether the voice is heard (on: %s, state: %j)', async (enabled, state, text) => {
       storedPreferences.values = { 'feature.interpretation.spoken.enabled': enabled }
-      captionIpc.answer('ai.interpretation.spoken.get_state', () => (reason ? { problem: { reason } } : {}))
+      captionIpc.answer('ai.interpretation.spoken.get_state', () => state)
       const { user } = await openWithTimers(snapshot('running'))
       await user.hover(button('Read translations aloud'))
       await act(() => vi.advanceTimersByTimeAsync(600))
