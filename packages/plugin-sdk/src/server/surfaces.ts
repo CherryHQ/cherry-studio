@@ -61,7 +61,7 @@ export type SurfacePageAction =
   | { readonly kind: 'quote'; readonly preview: string }
   | {
       readonly kind: 'command'
-      readonly preview: string
+      readonly preview?: string
       run(signal: AbortSignal): Promise<void | { data: unknown; window?: PageWindowAction }>
     }
 

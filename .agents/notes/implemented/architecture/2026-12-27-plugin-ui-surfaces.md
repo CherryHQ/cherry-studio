@@ -111,9 +111,9 @@ flowchart TD
   Gate -->|command| Operation[Bound Server operation]
   Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
-  Page -->|proposed action| Confirm[Host preview and confirmation]
-  Confirm -->|approved excerpt| Draft[Host draft]
-  Confirm -->|approved creation| Create[Revalidate and create once]
+  Page -->|gesture-gated action| PageGate[Host gesture and model revalidation]
+  PageGate -->|validated excerpt| Draft[Host draft]
+  PageGate -->|validated command| Create[Revalidate and run once]
   Draft -->|user sends| Agent[Agent session]
 ```
 
@@ -121,7 +121,7 @@ flowchart TD
 
 **Pages.** [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) gives each open page exclusive use of an in-memory partition and a fresh origin. Electron retains each partition for the life of the process. To bound allocation by peak demand, the host waits for the previous guest to close and clears the partition before reuse. Guests have no preload or direct external network access. Each guest reads its model from its own origin and controls styling and selection. Inbox, Issues, diff and creation use WebViews. The host renders settings, header commands and the conversation. Launchpad pages send search text to the provider before it limits results. Refresh and retry read the model again without navigating.
 
-**Review and approval.** [PageActions](../../../../src/main/services/plugins/PageActions.ts) binds each proposal to the displayed model. The page counts the source attribution toward the preview limit supplied by the host. The host checks the full preview. Each confirmation authorizes a single creation command or a single versioned excerpt. Creation requires a synchronized upstream in the approved repository on the same branch. The command uses the exact approved base name and rejects an existing matching PR. Only complete source lines can be quoted, with the original path on the selected side. The host appends the excerpt only while online and only to the original composer. Suspending the page discards its pending preview. Only the latest decision can update the displayed result. Sending the draft is a separate user action.
+**Gesture-gated page actions.** [PageActions](../../../../src/main/services/plugins/PageActions.ts) binds each action to the displayed model and executes it without a secondary host confirmation bar once [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) consumes a fresh single-use user gesture (left mouse-up, `Enter` key-down, or `Space` key-up) from that guest. The Server still validates the account, route, target, and inputs before execution, and the host revalidates identity and permissions before forwarding window actions. Validated `https:` external links open directly in main via `MainWindowService.openWebsite(url, true)`. Creation requires a synchronized upstream in the repository on the same branch, uses the exact target base name, and rejects an existing matching PR. Only complete source lines within the host preview limit can be quoted, with the original path on the selected side; the host appends the excerpt directly to the original live composer only while online, and sending the draft remains a separate user action. Destructive in-page actions (such as PR merge, close, revert, or branch deletion) keep their own in-page confirmation controls, and host-owned dialogs (directory picker, permanent session deletion) continue to run outside the guest. Suspending or closing the page cancels any in-flight host action.
 
 **Workspace.** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) keeps one opaque handle per repository choice in a window and login. A failed task can restore its selection when a later page loads. A different host or login invalidates the handle, even for an identical label. The provider uses the verified host for both preflight and clone. Progress and cancellation belong to a window and operation ID. Closing a page leaves accepted work with its owner.
 
