@@ -530,8 +530,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
     surface: 'menu',
     danger: true,
     shortcut: ({ permanentDeleteShortcut }) => permanentDeleteShortcut ?? '',
-    availability: ({ isBusy, isDeleting, canDeletePermanently, pinned }) => ({
-      visible: Boolean(canDeletePermanently) && !pinned,
+    availability: ({ isBusy, isDeleting, canDeletePermanently }) => ({
+      visible: Boolean(canDeletePermanently),
       enabled: !isBusy && !isDeleting
     })
   }

@@ -129,15 +129,24 @@ describe('session item actions', () => {
     })
     expect(resolveSessionCommand(ready, id)?.command).toBe(id)
     for (const blocked of [
-      { ...ready, pinned: true },
       { ...ready, isBusy: true },
       { ...ready, isDeleting: true }
     ]) {
       const item = resolveSessionMenuActions(blocked).find((action) => action.id === id)
-      if (blocked.pinned) expect(item).toBeUndefined()
-      else expect(item?.availability.enabled).toBe(false)
+      expect(item).toBeDefined()
+      expect(item?.availability.enabled).toBe(false)
       expect(resolveSessionCommand(blocked, id)).toBeUndefined()
     }
+  })
+
+  it('offers permanent deletion for a pinned session', () => {
+    // Pinning must not hide or block permanent deletion.
+    const context = createSessionActionFixture({ canDeletePermanently: true, pinned: true })
+    const action = resolveSessionMenuActions(context).find((candidate) => candidate.id === 'session.delete-permanently')
+
+    expect(action).toBeDefined()
+    expect(action?.availability.enabled).toBe(true)
+    expect(resolveSessionCommand(context, action!.id)?.command).toBe('session.delete-permanently')
   })
   it('rejects removed and current groups after projecting the move submenu', () => {
     const context = createSessionActionFixture({

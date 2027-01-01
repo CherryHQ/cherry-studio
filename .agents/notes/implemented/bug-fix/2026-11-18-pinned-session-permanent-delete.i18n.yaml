@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-18-pinned-session-permanent-delete.md
+2026-11-18-pinned-session-permanent-delete.md: e827192b2a38c89bf392c6fb0f958f2218a251e0
+2026-11-18-pinned-session-permanent-delete.zh.md: 8d64f0ec31e6d1c7c348195db5a99df6ede7f61d
