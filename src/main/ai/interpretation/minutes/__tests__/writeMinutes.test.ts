@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { MINUTES_SECTIONS, type MinutesErrorReason, type MinutesOptions } from '@shared/ai/interpretationMinutes'
+import {
+  MINUTES_REQUEST_MAX_LENGTH,
+  MINUTES_SECTIONS,
+  type MinutesErrorReason,
+  type MinutesOptions
+} from '@shared/ai/interpretationMinutes'
 
 import { MinutesError, type ModelAnswer, writeMinutes, type WriteMinutesRequest } from '../writeMinutes'
 import { museumMeeting, type SampleLanguage, type SampleMeeting, workshopMeeting } from './sampleMeetings'
@@ -100,6 +105,18 @@ describe('complete minutes of the samples', () => {
     expect(writing.map(({ part }) => part)).toEqual(result.parts.map((_, index) => index + 1))
     expect(onProgress.mock.lastCall?.[0].step).toBe(result.parts.length > 1 ? 'merging' : 'writing')
   })
+})
+
+it.each([4_000, 2_400])('never asks for more than %i tokens, whatever the instructions are', async (limit) => {
+  const sample = museumMeeting('zh')
+  const model = standInModel(sample)
+  const request = '会'.repeat(MINUTES_REQUEST_MAX_LENGTH)
+  const result = await write(sample, model, { options: { template: 'custom', language: 'zh-CN', request }, limit })
+  expect(result.parts.length).toBeGreaterThan(5)
+  expectComplete(sample, result, 'zh')
+  const sizes = model.requests.map(({ system, prompt }) => countTokens(system) + countTokens(prompt))
+  // The sentence that closes a request is not counted.
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(limit + 100)
 })
 
 describe('sections and language', () => {

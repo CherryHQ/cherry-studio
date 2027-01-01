@@ -43,7 +43,7 @@ export interface WriteMinutesRequest {
   readonly options: MinutesOptions
   /** Rejects with a `MinutesError`. */
   readonly generate: (request: MinutesRequest, signal: AbortSignal) => Promise<ModelAnswer>
-  /** In tokens, for the sentences or points of one request. Instructions and answer need room beside it. */
+  /** In tokens, for the instructions and the text of one request. The answer needs room beside it. */
   readonly limit: number
   readonly countTokens: (text: string) => number
   readonly signal: AbortSignal
@@ -73,6 +73,8 @@ const ENDS_RUN: ReadonlySet<MinutesErrorReason> = new Set([
 ])
 
 const FALLBACK_LANGUAGE = 'en-US'
+/** In tokens. A model that takes less than this beside the instructions cannot write minutes. */
+const SHORTEST_PART = 500
 
 interface PartContext {
   readonly meeting: Meeting
@@ -218,6 +220,7 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
   const language = options.language ?? meeting.mainLanguage ?? FALLBACK_LANGUAGE
   const sections = sectionsOf(options)
   const instructions = minutesInstructions(options, language)
+  const room = Math.max(SHORTEST_PART, limit - countTokens(instructions))
   const sizes = sentences.map((sentence) => countTokens(sentenceLine(sentence)))
   const ask: PartContext['ask'] = async (asked) => {
     if (signal.aborted) throw new MinutesError('cancelled')
@@ -229,7 +232,7 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
     }
   }
 
-  const parts: MeetingPart[] = [...(request.parts ?? planParts(sentences, sizes, limit))]
+  const parts: MeetingPart[] = [...(request.parts ?? planParts(sentences, sizes, room))]
   let stopped: MinutesErrorReason | undefined
   for (let index = 0; index < parts.length; index++) {
     const part = parts[index]
@@ -267,7 +270,7 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
         language,
         range: { context: 0, end: sentences.length },
         sections,
-        limit,
+        limit: room,
         sizeOf: countTokens,
         // Half an answer could replace the summaries of all parts with half a summary.
         ask: (asked) => ask(asked).then(({ text, cutOff }) => (cutOff ? undefined : text), ignoreFailure)
