@@ -74,7 +74,7 @@ const useWebSearchToolController = ({
 }: Props) => {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { assistant, model: assistantModel, updateAssistant } = useAssistant(assistantId)
+  const { assistant, model: assistantModel, updateAssistantSettings } = useAssistant(assistantId)
   const model = submittedModel ?? assistantModel
   const { provider: modelProvider } = useProviderById(model?.providerId)
   const {
@@ -140,7 +140,9 @@ const useWebSearchToolController = ({
         return
       }
       if (enableWebSearch) {
-        void updateAssistant({ settings: { enableWebSearch: false } })
+        // The remembered choice belongs to the model these controls act on, which in multi-select is
+        // the composer's selected model rather than the assistant's bound one.
+        void updateAssistantSettings({ enableWebSearch: false }, model.id)
         return
       }
 
@@ -173,9 +175,9 @@ const useWebSearchToolController = ({
         return
       }
 
-      void updateAssistant({ settings: { enableWebSearch: true } })
+      void updateAssistantSettings({ enableWebSearch: true }, model.id)
     },
-    [assistant, disabledReason, enableWebSearch, navigate, t, updateAssistant, model, searchUnavailableReason]
+    [assistant, disabledReason, enableWebSearch, navigate, t, updateAssistantSettings, model, searchUnavailableReason]
   )
 
   const ariaLabel = enableWebSearch ? t('common.close') : t('chat.input.web_search.label')
