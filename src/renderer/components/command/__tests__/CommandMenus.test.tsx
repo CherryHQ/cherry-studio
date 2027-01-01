@@ -994,6 +994,7 @@ describe('CommandContextMenu', () => {
     expect(requestFrameSpy).toHaveBeenCalledOnce()
     expect(onSelect).not.toHaveBeenCalled()
 
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
     fireEvent.click(screen.getByRole('button', { name: /Web Search/ }))
     unmount()
 
@@ -1574,5 +1575,124 @@ describe('CommandContextMenu', () => {
     expect(onPopupOpenChange).not.toHaveBeenCalled()
     expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'closed')
     expect(popupTrigger).toBeInTheDocument()
+  })
+
+  it('ignores retained closing popup and context items including submenu and checkbox entries', async () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    loggerErrorMock.mockClear()
+    const onCommand = vi.fn()
+    const onSubCommand = vi.fn()
+    const onToggle = vi.fn()
+
+    function DynamicMenuHarness() {
+      const [popupOpen, setPopupOpen] = useState(false)
+      const [contextOpen, setContextOpen] = useState(false)
+      const makeItems = (open: boolean): MenuAction[] =>
+        open
+          ? [
+              { type: 'command', id: 'dyn:open', label: 'Open Item', run: onCommand },
+              { type: 'command', id: 'dyn:toggle', label: 'Pin Item', checked: false, run: onToggle },
+              {
+                type: 'submenu',
+                id: 'dyn:more',
+                label: 'More',
+                children: [{ type: 'command', id: 'dyn:sub', label: 'Sub Action', run: onSubCommand }]
+              }
+            ]
+          : []
+
+      return (
+        <CommandContextKeyProvider>
+          <CommandProvider>
+            <CommandPopupMenu
+              location="resource.context"
+              contributions={makeItems(popupOpen)}
+              onOpenChange={setPopupOpen}
+              deferActionsUntilClosed>
+              <button type="button">dyn-popup-trigger</button>
+            </CommandPopupMenu>
+            <CommandContextMenu
+              location="resource.context"
+              contributions={makeItems(contextOpen)}
+              onOpenChange={setContextOpen}>
+              <button type="button">dyn-context-trigger</button>
+            </CommandContextMenu>
+          </CommandProvider>
+        </CommandContextKeyProvider>
+      )
+    }
+
+    render(<DynamicMenuHarness />)
+
+    // Dismissed popup keeps closingItems mounted while contributions become empty.
+    fireEvent.click(screen.getByRole('button', { name: 'dyn-popup-trigger' }))
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'open')
+    fireEvent.click(screen.getAllByTestId('cancel-open-menu')[0])
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'closed')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Item' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Item' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sub Action' }))
+    await Promise.resolve()
+
+    expect(onCommand).not.toHaveBeenCalled()
+    expect(onToggle).not.toHaveBeenCalled()
+    expect(onSubCommand).not.toHaveBeenCalled()
+    expect(loggerErrorMock).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('dropdown-menu-close-complete'))
+
+    // Dismissed context menu keeps closingItems mounted while contributions become empty.
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'dyn-context-trigger' }))
+    expect(screen.getByTestId('context-menu-root')).toHaveAttribute('data-state', 'open')
+    fireEvent.click(screen.getAllByTestId('cancel-open-menu')[1])
+    expect(screen.getByTestId('context-menu-root')).toHaveAttribute('data-state', 'closed')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Item' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Item' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sub Action' }))
+    await Promise.resolve()
+
+    expect(onCommand).not.toHaveBeenCalled()
+    expect(onToggle).not.toHaveBeenCalled()
+    expect(onSubCommand).not.toHaveBeenCalled()
+    expect(loggerErrorMock).not.toHaveBeenCalled()
+  })
+
+  it('prevents synchronous double-selection on the same popup item before React rerenders', async () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    loggerErrorMock.mockClear()
+    const onRun = vi.fn()
+    const deferredActions: FrameRequestCallback[] = []
+    const requestFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      deferredActions.push(callback)
+      return deferredActions.length
+    })
+
+    try {
+      render(
+        <CommandContextKeyProvider>
+          <CommandProvider>
+            <CommandPopupMenu
+              location="resource.context"
+              contributions={[{ type: 'command', id: 'dyn:once', label: 'Run Once', run: onRun }]}>
+              <button type="button">once-popup-trigger</button>
+            </CommandPopupMenu>
+          </CommandProvider>
+        </CommandContextKeyProvider>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'once-popup-trigger' }))
+      const item = screen.getByRole('button', { name: 'Run Once' })
+      fireEvent.click(item)
+      fireEvent.click(item)
+      await Promise.resolve()
+
+      for (const cb of deferredActions) cb(0)
+      expect(onRun).toHaveBeenCalledTimes(1)
+      expect(loggerErrorMock).not.toHaveBeenCalled()
+    } finally {
+      requestFrameSpy.mockRestore()
+    }
   })
 })
