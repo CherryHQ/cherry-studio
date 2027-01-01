@@ -194,6 +194,24 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://api.quicksilverpro.io/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`gpt-6.2-sol` 等模型 ID。列表中还包含图像和语音模型，用于聊天时请添加文本模型。全部模型与价格可查看 [https://quicksilverpro.io/zh/pricing/](https://quicksilverpro.io/zh/pricing/)。
 
+## 使用 Pengby Router 作为自定义 AI 服务商
+
+[Pengby Router](https://github.com/pengby-ai/pengby-router) 是一个由您自行运行的开源（MIT）模型路由器，通过一个兼容 OpenAI 的接口统一访问您已有密钥的服务商，例如 OpenAI、Anthropic、Gemini 和 DeepSeek。
+
+1. **安装并启动 Pengby Router：** 按照[快速开始](https://github.com/pengby-ai/pengby-router#quick-start)（英文）安装，然后设置至少一个服务商的 API 密钥并启动：
+
+    ```sh
+    export OPENAI_API_KEY='...' # 和/或 ANTHROPIC_API_KEY、GEMINI_API_KEY、DEEPSEEK_API_KEY
+    pengby-router
+    ```
+
+    默认监听 `http://127.0.0.1:8080`，可通过参数 `--port` 修改端口。服务商密钥只保存在路由器一侧，无需填入 Cherry Studio。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Pengby Router`
+   * **API 密钥：** 路由器默认不校验密钥，填写任意内容即可，例如 `unused`。如果启动时使用了 `--require-key`，请填入 `PENGBY_ROUTER_KEY` 的值。
+   * **端点设置 → OpenAI：** `http://127.0.0.1:8080/v1`
+3. **添加模型：** 在随后打开的“选择模型”窗口中勾选需要的模型；之后可点击“同步模型”，通过 `GET /v1/models` 更新列表。也可以按 `provider/model` 的格式手动添加模型 ID，例如 `openai/gpt-5-nano`，或使用路由器配置中的别名。详见[设置文档](https://pengby.com/docs/providers/router)（英文）。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
