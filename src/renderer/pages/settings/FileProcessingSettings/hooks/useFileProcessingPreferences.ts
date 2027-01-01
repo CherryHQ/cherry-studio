@@ -1,8 +1,13 @@
 import { useCallback, useMemo } from 'react'
 
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { ipcApi } from '@renderer/ipc'
-import type { FileProcessorFeature, FileProcessorId } from '@shared/data/preference/preferenceTypes'
+import type {
+  FileProcessorFeature,
+  FileProcessorId,
+  FileProcessorOptionEdit
+} from '@shared/data/preference/preferenceTypes'
 import { type FileProcessorMerged, PRESETS_FILE_PROCESSORS } from '@shared/data/presets/fileProcessing'
 
 const FILE_PROCESSING_KEYS = {
@@ -44,13 +49,22 @@ export function useFileProcessingPreferences() {
   )
 
   // Single-field edits are applied in the main process against its current value, so a save
-  // never writes back a stale whole-map snapshot (for example after a reset).
-  const setApiKeys = useCallback(async (processorId: FileProcessorId, apiKeys: string[]) => {
-    await ipcApi.request('file_processing.edit_processor_option', {
-      processorId,
-      edit: { type: 'apiKeys', apiKeys }
-    })
+  // never writes back a stale whole-map snapshot (for example after a reset). The reply carries the
+  // masked map main committed, and applying it before the setter resolves keeps a caller that reads
+  // the cache straight afterwards (the API-key list does) from rebuilding its next edit on the
+  // value that was cached before this one landed.
+  const applyEdit = useCallback(async (processorId: FileProcessorId, edit: FileProcessorOptionEdit) => {
+    await preferenceService.applyCommittedPreferenceWrite('feature.file_processing.overrides', () =>
+      ipcApi.request('file_processing.edit_processor_option', { processorId, edit })
+    )
   }, [])
+
+  const setApiKeys = useCallback(
+    async (processorId: FileProcessorId, apiKeys: string[]) => {
+      await applyEdit(processorId, { type: 'apiKeys', apiKeys })
+    },
+    [applyEdit]
+  )
 
   const setCapabilityField = useCallback(
     async (
@@ -59,22 +73,16 @@ export function useFileProcessingPreferences() {
       field: 'apiHost' | 'modelId' | 'formulaLevel' | 'mergeCrossPageForms',
       value: string | number | boolean
     ) => {
-      await ipcApi.request('file_processing.edit_processor_option', {
-        processorId,
-        edit: { type: 'capability', feature, field, value }
-      })
+      await applyEdit(processorId, { type: 'capability', feature, field, value })
     },
-    []
+    [applyEdit]
   )
 
   const setLanguageOptions = useCallback(
     async (processorId: Extract<FileProcessorId, 'system' | 'tesseract'>, langs: string[]) => {
-      await ipcApi.request('file_processing.edit_processor_option', {
-        processorId,
-        edit: { type: 'langs', langs }
-      })
+      await applyEdit(processorId, { type: 'langs', langs })
     },
-    []
+    [applyEdit]
   )
 
   return {

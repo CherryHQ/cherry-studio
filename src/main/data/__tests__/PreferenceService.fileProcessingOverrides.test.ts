@@ -85,7 +85,9 @@ describe('file processor override edits', () => {
           field: 'modelId',
           value: 'custom-mistral-model'
         })
-      ).resolves.toBeUndefined()
+      ).resolves.toMatchObject({
+        mistral: { capabilities: { image_to_text: { modelId: 'custom-mistral-model' } } }
+      })
     } finally {
       await locked._doStop()
       MockApplicationUtils.setService('VaultService', original)
@@ -95,6 +97,30 @@ describe('file processor override edits', () => {
       apiKeys: ['saved-key'],
       capabilities: { image_to_text: { apiHost: 'http://preset.example/v1', modelId: 'custom-mistral-model' } }
     })
+  })
+
+  it('returns the masked override map it committed', async () => {
+    const committed = await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'apiKeys',
+      apiKeys: ['first-key', 'second-key']
+    })
+
+    // The reply carries the stored value, masked, so a caller can apply it to its own cache
+    // instead of waiting for the preference broadcast.
+    expect(committed.mistral?.apiKeys).toHaveLength(2)
+    expect(committed.mistral?.apiKeys).not.toContain('first-key')
+    expect(committed.mistral?.capabilities?.image_to_text?.apiHost).toBe('http://preset.example/v1')
+  })
+
+  it('returns the current map when the edit changes nothing', async () => {
+    const committed = await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'apiHost',
+      value: 'http://preset.example/v1'
+    })
+
+    expect(committed.mistral?.capabilities?.image_to_text?.apiHost).toBe('http://preset.example/v1')
   })
 
   it('does not write when the edit changes nothing', async () => {

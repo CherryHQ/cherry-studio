@@ -221,6 +221,24 @@ export class PreferenceService {
   }
 
   /**
+   * Run a domain write that commits a preference in main and returns its masked projection, then
+   * apply that projection to the cache.
+   *
+   * The write's reply and the preference broadcast travel on different channels, so the reply can
+   * arrive first. Applying it here means a caller that reads the cache right after the setter
+   * resolves sees the value main stored. A broadcast that lands while the write is in flight is
+   * newer than the reply, so it keeps its own value.
+   */
+  public async applyCommittedPreferenceWrite<K extends UnifiedPreferenceKeyType>(
+    key: K,
+    write: () => Promise<UnifiedPreferenceType[K]>
+  ): Promise<void> {
+    const version = this.pushVersions.get(key)
+    const committed = await write()
+    if (this.pushVersions.get(key) === version) this.applyStoredValue(key, committed)
+  }
+
+  /**
    * Pessimistic update: Wait for database confirmation before updating UI
    * Updates database first, then UI on success
    * @param key The preference key to update

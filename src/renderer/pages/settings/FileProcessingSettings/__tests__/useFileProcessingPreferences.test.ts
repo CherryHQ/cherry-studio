@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { preferenceService } from '@data/PreferenceService'
 import type { FileProcessorOverrides } from '@shared/data/preference/preferenceTypes'
 
 import { useFileProcessingPreferences } from '../hooks/useFileProcessingPreferences'
@@ -46,6 +47,18 @@ describe('useFileProcessingPreferences', () => {
       edit: { type: 'apiKeys', apiKeys: ['mistral-key'] }
     })
     expect(setOverridesMock).not.toHaveBeenCalled()
+  })
+
+  it('applies the committed map from the reply before the setter resolves', async () => {
+    const committed: FileProcessorOverrides = { mistral: { apiKeys: ['first-key'] } }
+    ipcRequestMock.mockResolvedValue(committed)
+    const { result } = renderHook(() => useFileProcessingPreferences())
+
+    await result.current.setApiKeys('mistral', ['first-key'])
+
+    // A caller that reads the cache straight after the setter (the API-key list does) must see the
+    // value main stored, even when the preference broadcast has not arrived yet.
+    expect(preferenceService.getCachedValue('feature.file_processing.overrides')).toEqual(committed)
   })
 
   it('routes capability edits through the main process', async () => {

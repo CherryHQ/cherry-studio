@@ -64,6 +64,31 @@ const fileProcessorOptionEditSchema = z.discriminatedUnion('type', [
     .strict()
 ])
 
+const processorCapabilityOverrideSchema = z.object({
+  apiHost: z.string().optional(),
+  modelId: z.string().optional(),
+  formulaLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+  mergeCrossPageForms: z.boolean().optional()
+})
+
+const processorOverrideSchema = z.object({
+  apiKeys: z.array(z.string()).optional(),
+  capabilities: z
+    .object({
+      document_to_markdown: processorCapabilityOverrideSchema.optional(),
+      image_to_text: processorCapabilityOverrideSchema.optional()
+    })
+    .optional(),
+  options: z.object({ langs: z.array(z.string()).optional() }).optional()
+})
+
+/**
+ * The masked override map main committed. The edit reply carries it so the caller can apply the
+ * stored value to its own cache instead of relying on the separate preference broadcast arriving
+ * first — the two travel on different channels, so their order is not guaranteed.
+ */
+export const fileProcessorOverridesSchema = z.partialRecord(z.enum(FILE_PROCESSOR_IDS), processorOverrideSchema)
+
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const fileProcessingRequestSchemas = {
   'file_processing.start_task': defineRoute({ input: startTaskInputSchema, output: FileProcessingTaskSchema }),
@@ -86,7 +111,7 @@ export const fileProcessingRequestSchemas = {
    */
   'file_processing.edit_processor_option': defineRoute({
     input: z.object({ processorId: z.enum(FILE_PROCESSOR_IDS), edit: fileProcessorOptionEditSchema }).strict(),
-    output: z.void()
+    output: fileProcessorOverridesSchema
   }),
   'file_processing.open_mineru.check_connectivity': defineRoute({
     input: z.void(),

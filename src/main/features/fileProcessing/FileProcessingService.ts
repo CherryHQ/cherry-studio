@@ -2,7 +2,11 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { TerminalJobStatus } from '@shared/data/api/schemas/jobs'
-import type { FileProcessorId, FileProcessorOptionEdit } from '@shared/data/preference/preferenceTypes'
+import type {
+  FileProcessorId,
+  FileProcessorOptionEdit,
+  FileProcessorOverrides
+} from '@shared/data/preference/preferenceTypes'
 import { FILE_PROCESSOR_PRESET_MAP } from '@shared/data/presets/fileProcessing'
 import type { FileHandle } from '@shared/data/types/file'
 import { ListAvailableFileProcessorsResultSchema } from '@shared/data/types/fileProcessing'
@@ -182,8 +186,8 @@ export class FileProcessingService extends BaseService {
   }: {
     processorId: FileProcessorId
     edit: FileProcessorOptionEdit
-  }): Promise<void> {
-    await application
+  }): Promise<FileProcessorOverrides> {
+    return application
       .get('PreferenceService')
       .applyFileProcessorOptionEdit(processorId, resolveProcessorOptionEdit(processorId, edit))
   }

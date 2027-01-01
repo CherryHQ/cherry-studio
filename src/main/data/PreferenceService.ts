@@ -28,6 +28,7 @@ import type {
   FileProcessorId,
   FileProcessorOptionEdit,
   FileProcessorOverride,
+  FileProcessorOverrides,
   PreferenceDefaultScopeType,
   PreferenceKeyType,
   UnifiedPreferenceKeyType,
@@ -622,10 +623,18 @@ export class PreferenceService extends BaseService {
    * Apply one field edit to a processor override against the current main-process value, so a
    * save never writes back a stale whole-map snapshot captured by a renderer.
    */
+  /**
+   * Apply one field edit to a processor override.
+   *
+   * Returns the masked override map as committed, so a caller that made the edit through its own
+   * route can synchronize its cache from the reply rather than waiting for the preference
+   * broadcast: the two travel on different channels, and a second edit built from a stale cache
+   * would drop the first one.
+   */
   public async applyFileProcessorOptionEdit(
     processorId: FileProcessorId,
     edit: FileProcessorOptionEdit
-  ): Promise<void> {
+  ): Promise<FileProcessorOverrides> {
     const key = 'feature.file_processing.overrides' as const
     FileProcessorIdSchema.parse(processorId)
     // The base value is read in its renderer projection: credentials stay masked, so untouched
@@ -659,8 +668,9 @@ export class PreferenceService extends BaseService {
     else merged[processorId] = next
     // An edit that changes nothing must not reach the store: a sensitive preference would be
     // re-written (and its credentials re-encrypted) for a value the user never touched.
-    if (isEqual(current, merged)) return
+    if (isEqual(current, merged)) return current
     await this.set(key, merged)
+    return this.project(key)
   }
 
   /**
