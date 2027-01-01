@@ -2686,6 +2686,7 @@
   "knowledge.data_source.preview.failed": "Nu s-a reușit previzualizarea sursei",
   "knowledge.data_source.preview.unavailable": "Această sursă de date nu are nicio sursă pentru previzualizare.",
   "knowledge.data_source.reindex_failed": "Nu s-a putut reindexa sursa de date",
+  "knowledge.data_source.rename.child_name_warning": "Reindexarea folderului părinte elimină acest nume; fișierul revine cu numele propriu.",
   "knowledge.data_source.rename.error.empty": "Numele fișierului nu poate fi gol",
   "knowledge.data_source.rename.error.extension_changed": "Păstrați extensia originală a fișierului",
   "knowledge.data_source.rename.error.invalid": "Numele fișierului conține caractere nepermise sau un nume rezervat",

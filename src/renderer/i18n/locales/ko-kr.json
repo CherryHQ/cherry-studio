@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "원본을 미리 보지 못했습니다",
   "knowledge.data_source.preview.unavailable": "이 데이터 소스에는 미리 볼 원본이 없습니다",
   "knowledge.data_source.reindex_failed": "데이터 소스를 다시 색인하지 못했습니다",
+  "knowledge.data_source.rename.child_name_warning": "상위 폴더를 다시 인덱싱하면 이 이름은 사라지고 파일은 원래 이름으로 돌아옵니다.",
   "knowledge.data_source.rename.error.empty": "파일 이름은 비워둘 수 없습니다",
   "knowledge.data_source.rename.error.extension_changed": "원래 파일 확장자를 유지하세요",
   "knowledge.data_source.rename.error.invalid": "파일 이름에 허용되지 않는 문자나 예약된 이름이 포함되어 있습니다",

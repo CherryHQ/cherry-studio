@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "预览原文失败",
   "knowledge.data_source.preview.unavailable": "当前数据源没有可预览的原文",
   "knowledge.data_source.reindex_failed": "数据源重新索引失败",
+  "knowledge.data_source.rename.child_name_warning": "重新索引上级文件夹会丢弃此名称，文件会以自己的文件名重新出现。",
   "knowledge.data_source.rename.error.empty": "文件名不能为空",
   "knowledge.data_source.rename.error.extension_changed": "请保留原文件扩展名",
   "knowledge.data_source.rename.error.invalid": "文件名包含不允许的字符或保留名称",

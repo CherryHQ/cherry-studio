@@ -2686,6 +2686,7 @@
   "knowledge.data_source.preview.failed": "Původní text se nepodařilo zobrazit",
   "knowledge.data_source.preview.unavailable": "Tento zdroj dat nemá původní text k zobrazení",
   "knowledge.data_source.reindex_failed": "Zdroj dat se nepodařilo znovu indexovat",
+  "knowledge.data_source.rename.child_name_warning": "Opětovná indexace nadřazené složky toto jméno zahodí; soubor se vrátí pod svým vlastním názvem.",
   "knowledge.data_source.rename.error.empty": "Název souboru nesmí být prázdný",
   "knowledge.data_source.rename.error.extension_changed": "Zachovejte původní příponu souboru",
   "knowledge.data_source.rename.error.invalid": "Název souboru obsahuje nepovolené znaky nebo rezervovaný název",

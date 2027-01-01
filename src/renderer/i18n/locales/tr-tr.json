@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Kaynak önizlenemedi",
   "knowledge.data_source.preview.unavailable": "Bu veri kaynağının önizlenecek bir kaynağı yok",
   "knowledge.data_source.reindex_failed": "Veri kaynağı yeniden dizine eklenemedi",
+  "knowledge.data_source.rename.child_name_warning": "Üst klasör yeniden dizinlendiğinde bu ad kaybolur; dosya kendi adıyla geri gelir.",
   "knowledge.data_source.rename.error.empty": "Dosya adı boş olamaz",
   "knowledge.data_source.rename.error.extension_changed": "Özgün dosya uzantısını koruyun",
   "knowledge.data_source.rename.error.invalid": "Dosya adı izin verilmeyen karakterler veya ayrılmış bir ad içeriyor",

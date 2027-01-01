@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Không thể xem trước nguồn",
   "knowledge.data_source.preview.unavailable": "Nguồn dữ liệu này không có nguồn để xem trước",
   "knowledge.data_source.reindex_failed": "Không thể lập chỉ mục lại nguồn dữ liệu",
+  "knowledge.data_source.rename.child_name_warning": "Lập chỉ mục lại thư mục cha sẽ mất tên này; tệp quay lại với tên gốc của nó.",
   "knowledge.data_source.rename.error.empty": "Tên tệp không được để trống",
   "knowledge.data_source.rename.error.extension_changed": "Hãy giữ nguyên phần mở rộng của tệp",
   "knowledge.data_source.rename.error.invalid": "Tên tệp chứa ký tự không được phép hoặc là tên dành riêng",

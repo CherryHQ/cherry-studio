@@ -16,9 +16,17 @@ interface RenameKnowledgeItemDialogProps {
   initialName: string
   onSubmit: (name: string) => Promise<void>
   onOpenChange: (open: boolean) => void
+  /** Shown when the name will not survive a reindex of the folder the file came from. */
+  warning?: string
 }
 
-const RenameKnowledgeItemDialog = ({ open, initialName, onSubmit, onOpenChange }: RenameKnowledgeItemDialogProps) => {
+const RenameKnowledgeItemDialog = ({
+  open,
+  initialName,
+  onSubmit,
+  onOpenChange,
+  warning
+}: RenameKnowledgeItemDialogProps) => {
   const { t } = useTranslation()
 
   // Field-level validation: a rejected name belongs beside the input, not in the operation-failure
@@ -48,6 +56,7 @@ const RenameKnowledgeItemDialog = ({ open, initialName, onSubmit, onOpenChange }
       namePlaceholder={t('knowledge.data_source.rename.placeholder')}
       nameRequiredMessage={t('knowledge.data_source.rename.error.empty')}
       validateName={validateName}
+      warning={warning}
       onSubmit={handleSubmit}
       onOpenChange={onOpenChange}
     />

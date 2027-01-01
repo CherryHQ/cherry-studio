@@ -2724,6 +2724,7 @@
   "knowledge.data_source.preview.failed": "Nie udało się wyświetlić podglądu źródła",
   "knowledge.data_source.preview.unavailable": "To źródło danych nie ma źródła do podglądu",
   "knowledge.data_source.reindex_failed": "Nie udało się ponownie zaindeksować źródła danych",
+  "knowledge.data_source.rename.child_name_warning": "Ponowne indeksowanie folderu nadrzędnego usuwa tę nazwę; plik wraca pod własną nazwą.",
   "knowledge.data_source.rename.error.empty": "Nazwa pliku nie może być pusta",
   "knowledge.data_source.rename.error.extension_changed": "Zachowaj oryginalne rozszerzenie pliku",
   "knowledge.data_source.rename.error.invalid": "Nazwa pliku zawiera niedozwolone znaki lub zastrzeżoną nazwę",

@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Αποτυχία προεπισκόπησης πηγής",
   "knowledge.data_source.preview.unavailable": "Αυτή η πηγή δεδομένων δεν έχει πηγή για προεπισκόπηση",
   "knowledge.data_source.reindex_failed": "Αποτυχία επανευρετηρίασης της πηγής δεδομένων",
+  "knowledge.data_source.rename.child_name_warning": "Η επανευρετηρίαση του γονικού φακέλου χάνει αυτό το όνομα· το αρχείο επιστρέφει με το δικό του όνομα.",
   "knowledge.data_source.rename.error.empty": "Το όνομα αρχείου δεν μπορεί να είναι κενό",
   "knowledge.data_source.rename.error.extension_changed": "Διατηρήστε την αρχική επέκταση αρχείου",
   "knowledge.data_source.rename.error.invalid": "Το όνομα αρχείου περιέχει μη επιτρεπτούς χαρακτήρες ή δεσμευμένο όνομα",

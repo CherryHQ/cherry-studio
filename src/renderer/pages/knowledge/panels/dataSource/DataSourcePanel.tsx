@@ -438,6 +438,9 @@ const DataSourcePanelContent = ({
         <RenameKnowledgeItemDialog
           open={Boolean(pendingRenameItem)}
           initialName={pendingRenameItem ? getItemTitle(pendingRenameItem) : ''}
+          // A file expanded from a folder is re-created from that folder on reindex, so a name set
+          // here does not survive it. Root items keep their name and get no warning.
+          warning={pendingRenameItem?.groupId ? t('knowledge.data_source.rename.child_name_warning') : undefined}
           onSubmit={async (name) => {
             if (pendingRenameItem) {
               await onRename(pendingRenameItem, name)

@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "預覽原文失敗",
   "knowledge.data_source.preview.unavailable": "目前資料來源沒有可預覽的原文",
   "knowledge.data_source.reindex_failed": "資料來源重新索引失敗",
+  "knowledge.data_source.rename.child_name_warning": "重新索引上層資料夾會丟棄此名稱，檔案會以自己的檔名重新出現。",
   "knowledge.data_source.rename.error.empty": "檔案名稱不能為空",
   "knowledge.data_source.rename.error.extension_changed": "請保留原檔案副檔名",
   "knowledge.data_source.rename.error.invalid": "檔案名稱包含不允許的字元或保留名稱",

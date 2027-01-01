@@ -2724,6 +2724,7 @@
   "knowledge.data_source.preview.failed": "Не удалось предварительно просмотреть источник",
   "knowledge.data_source.preview.unavailable": "У этого источника данных нет источника для предварительного просмотра",
   "knowledge.data_source.reindex_failed": "Не удалось переиндексировать источник данных",
+  "knowledge.data_source.rename.child_name_warning": "При переиндексации родительской папки это имя теряется, и файл возвращается под своим именем.",
   "knowledge.data_source.rename.error.empty": "Имя файла не может быть пустым",
   "knowledge.data_source.rename.error.extension_changed": "Сохраните исходное расширение файла",
   "knowledge.data_source.rename.error.invalid": "Имя файла содержит недопустимые символы или зарезервированное имя",

@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "พรีวิวแหล่งที่มาไม่สำเร็จ",
   "knowledge.data_source.preview.unavailable": "แหล่งข้อมูลนี้ไม่มีแหล่งให้พรีวิว",
   "knowledge.data_source.reindex_failed": "ทำดัชนีแหล่งข้อมูลใหม่ไม่สำเร็จ",
+  "knowledge.data_source.rename.child_name_warning": "การสร้างดัชนีโฟลเดอร์แม่ใหม่จะทำให้ชื่อนี้หายไป ไฟล์จะกลับมาพร้อมชื่อของตัวเอง",
   "knowledge.data_source.rename.error.empty": "ชื่อไฟล์ต้องไม่ว่างเปล่า",
   "knowledge.data_source.rename.error.extension_changed": "โปรดคงนามสกุลไฟล์เดิมไว้",
   "knowledge.data_source.rename.error.invalid": "ชื่อไฟล์มีอักขระที่ไม่อนุญาตหรือเป็นชื่อที่สงวนไว้",

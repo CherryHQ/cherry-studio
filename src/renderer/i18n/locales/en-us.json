@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Failed to preview source",
   "knowledge.data_source.preview.unavailable": "This data source has no source to preview",
   "knowledge.data_source.reindex_failed": "Failed to reindex data source",
+  "knowledge.data_source.rename.child_name_warning": "Reindexing the parent folder drops this name; the file comes back under its own name.",
   "knowledge.data_source.rename.error.empty": "File name cannot be empty",
   "knowledge.data_source.rename.error.extension_changed": "Keep the original file extension",
   "knowledge.data_source.rename.error.invalid": "File name contains characters or a reserved name that is not allowed",

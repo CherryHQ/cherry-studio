@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Falha ao pré-visualizar a fonte",
   "knowledge.data_source.preview.unavailable": "Esta fonte de dados não tem nenhuma fonte para pré-visualizar",
   "knowledge.data_source.reindex_failed": "Falha ao reindexar a fonte de dados",
+  "knowledge.data_source.rename.child_name_warning": "Reindexar a pasta superior descarta este nome; o ficheiro regressa com o seu próprio nome.",
   "knowledge.data_source.rename.error.empty": "O nome do ficheiro não pode estar vazio",
   "knowledge.data_source.rename.error.extension_changed": "Mantenha a extensão original do ficheiro",
   "knowledge.data_source.rename.error.invalid": "O nome do ficheiro contém carateres não permitidos ou um nome reservado",

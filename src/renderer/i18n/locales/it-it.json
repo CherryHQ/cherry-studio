@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Impossibile visualizzare l'anteprima della fonte",
   "knowledge.data_source.preview.unavailable": "Questa fonte dati non ha contenuti da visualizzare in anteprima",
   "knowledge.data_source.reindex_failed": "Impossibile reindicizzare la fonte dati",
+  "knowledge.data_source.rename.child_name_warning": "La reindicizzazione della cartella superiore elimina questo nome; il file torna con il suo nome.",
   "knowledge.data_source.rename.error.empty": "Il nome del file non può essere vuoto",
   "knowledge.data_source.rename.error.extension_changed": "Mantieni l'estensione originale del file",
   "knowledge.data_source.rename.error.invalid": "Il nome del file contiene caratteri non consentiti o un nome riservato",

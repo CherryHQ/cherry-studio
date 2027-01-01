@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "ソースのプレビューに失敗しました",
   "knowledge.data_source.preview.unavailable": "このデータソースにはプレビューできるソースがありません",
   "knowledge.data_source.reindex_failed": "データソースの再インデックスに失敗しました",
+  "knowledge.data_source.rename.child_name_warning": "親フォルダーを再インデックスするとこの名前は失われ、ファイルは元の名前で戻ります。",
   "knowledge.data_source.rename.error.empty": "ファイル名を空にすることはできません",
   "knowledge.data_source.rename.error.extension_changed": "元のファイル拡張子を維持してください",
   "knowledge.data_source.rename.error.invalid": "ファイル名に使用できない文字または予約名が含まれています",

@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Fehler beim Vorschauen der Quelle",
   "knowledge.data_source.preview.unavailable": "Diese Datenquelle hat keine Quelle zur Vorschau.",
   "knowledge.data_source.reindex_failed": "Fehler beim Neuerstellen des Datenquellen-Index",
+  "knowledge.data_source.rename.child_name_warning": "Beim Neu-Indizieren des übergeordneten Ordners geht dieser Name verloren; die Datei erscheint unter ihrem eigenen Namen wieder.",
   "knowledge.data_source.rename.error.empty": "Der Dateiname darf nicht leer sein",
   "knowledge.data_source.rename.error.extension_changed": "Die ursprüngliche Dateiendung beibehalten",
   "knowledge.data_source.rename.error.invalid": "Der Dateiname enthält nicht erlaubte Zeichen oder einen reservierten Namen",

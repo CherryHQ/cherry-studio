@@ -2682,6 +2682,7 @@
   "knowledge.data_source.preview.failed": "Error al previsualizar la fuente",
   "knowledge.data_source.preview.unavailable": "Esta fuente de datos no tiene fuente para previsualizar",
   "knowledge.data_source.reindex_failed": "Error al reindexar la fuente de datos",
+  "knowledge.data_source.rename.child_name_warning": "Al reindexar la carpeta superior se pierde este nombre; el archivo vuelve con su propio nombre.",
   "knowledge.data_source.rename.error.empty": "El nombre del archivo no puede estar vacío",
   "knowledge.data_source.rename.error.extension_changed": "Mantén la extensión original del archivo",
   "knowledge.data_source.rename.error.invalid": "El nombre del archivo contiene caracteres no permitidos o un nombre reservado",
