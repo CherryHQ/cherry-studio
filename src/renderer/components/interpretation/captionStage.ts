@@ -223,9 +223,11 @@ export function advanceStage(
   }
 
   for (const { leftAt } of leaving) wakeAt = Math.min(wakeAt, leftAt + LEAVE_MS)
+  // Those that leave keep their place in the row, so that nobody slides across anybody else.
+  const placed = place([...leaving, ...groups], layout)
   return {
-    groups: place(groups, layout),
-    leaving,
+    groups: placed.slice(leaving.length),
+    leaving: leaving.map((group, index) => ({ ...group, y: placed[index].y })),
     seen,
     ...(waiting && { waiting }),
     ...(wakeAt < Infinity && { wakeAt })
