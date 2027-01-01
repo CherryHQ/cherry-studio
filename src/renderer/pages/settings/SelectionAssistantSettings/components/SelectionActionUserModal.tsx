@@ -93,6 +93,10 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
 
   // A dice roll that is still loading must land before the form is saved. It is tracked only while
   // pending: once it resolves, its icon is already in the form and later choices win.
+  // Confirm must build the action from the fields the user can still see: the roll can keep it waiting,
+  // and the form may change under it while it waits.
+  const formDataRef = useRef(formData)
+  formDataRef.current = formData
   const pendingRollRef = useRef<Promise<string | null> | null>(null)
   const submitTokenRef = useRef(0)
   const submittingRef = useRef(false)
@@ -129,17 +133,18 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
       submittingRef.current = false
     }
     // 构建完整的 ActionItem
+    const latest = formDataRef.current
     const actionItem: CustomSelectionAction = {
       id: editingAction?.id || `user-${Date.now()}`,
-      name: formData.name || 'USER',
+      name: latest.name || 'USER',
       enabled: editingAction?.enabled || false,
       isBuiltIn: false,
-      icon: rolledIcon ?? formData.icon,
-      prompt: formData.prompt,
+      icon: rolledIcon ?? latest.icon,
+      prompt: latest.prompt,
       runner,
-      assistantId: formData.assistantId,
-      agentId: formData.agentId,
-      agentWorkspace: formData.agentWorkspace
+      assistantId: latest.assistantId,
+      agentId: latest.agentId,
+      agentWorkspace: latest.agentWorkspace
     }
 
     onOk(actionItem)

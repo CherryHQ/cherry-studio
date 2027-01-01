@@ -58,7 +58,7 @@ const SelectionActionIconGrid = ({ value, onSelect }: { value: string; onSelect:
                   aria-label={icon}
                   aria-pressed={value === icon}
                   title={icon}
-                  className="flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  className="flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent"
                   onClick={() => onSelect(icon)}>
                   <DynamicIcon name={icon} size={18} />
                 </button>
