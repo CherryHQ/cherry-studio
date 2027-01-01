@@ -102,6 +102,12 @@ export type InterpretationCaptionFont = 'sans' | 'serif' | 'rounded' | 'kai'
 export type InterpretationCaptionEdge = 'none' | 'outline' | 'shadow'
 /** How easily a sound counts as speech, from distant voices to noisy rooms. */
 export type InterpretationMicrophoneSensitivity = 'sensitive' | 'medium' | 'noise-resistant'
+/** A voice and the model that it belongs to. */
+export type InterpretationVoice = { modelId: string; voice: string }
+/** By BCP 47 tag. `null` leaves a language unread. */
+export type InterpretationVoices = Record<string, InterpretationVoice | null>
+/** IDs of output devices, as the browser gives them to this application. */
+export type InterpretationOutputDevices = string[]
 
 export const SELECTION_ACTION_RUNNERS = ['default', 'assistant', 'agent'] as const
 export type SelectionActionRunner = (typeof SELECTION_ACTION_RUNNERS)[number]
