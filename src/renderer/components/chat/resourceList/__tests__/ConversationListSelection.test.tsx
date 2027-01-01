@@ -15,7 +15,8 @@ it('selects only eligible filtered items and keeps archive/cancel actions reacha
     onArchive = vi.fn(),
     onCancel = vi.fn()
   render(
-    <ResourceList items={items}>
+    // eslint-disable-next-line @eslint-react/no-context-provider -- ResourceList.Provider is a component, not a context provider.
+    <ResourceList.Provider items={items}>
       <ConversationListSelectionToolbar<(typeof items)[number]>
         canSelectAll
         canSelectItem={(item) => !item.pinned}
@@ -24,7 +25,7 @@ it('selects only eligible filtered items and keeps archive/cancel actions reacha
         onSelectAll={onSelectAll}
         selectedCount={1}
       />
-    </ResourceList>
+    </ResourceList.Provider>
   )
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'common.select_all_filtered' }))
