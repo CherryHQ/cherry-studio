@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ClauseSplitter, hasContent, spokenLanguage, textOf } from '../clauses'
+import { ClauseSplitter, hasContent, textOf } from '../clauses'
 
 /** One word per second. English words bring their own space, as they come from the recogniser. */
 function words(text: string, startSeconds = 0) {
@@ -107,10 +107,41 @@ describe('cutting speech into clauses', () => {
   })
 
   it.each([
-    ['我们用 GitHub 吧', 'zh'],
-    ['OK 好', 'en'],
-    ['the word 人 means people', 'en']
-  ])('takes %s for %s', (text, language) => {
-    expect(spokenLanguage(text)).toBe(language)
+    ['Hindi', ['हम', ' कल', ' मिलेंगे।', ' ठीक'], 'हम कल मिलेंगे।'],
+    ['Arabic', ['هل', ' نبدأ', ' الآن؟', ' نعم'], 'هل نبدأ الآن؟'],
+    ['Burmese', ['စ', 'လိုက်', 'ရအောင်။', 'ဟုတ်'], 'စလိုက်ရအောင်။'],
+    ['Japanese', ['では', '始め', 'ましょう。', 'はい'], 'では始めましょう。'],
+    ['Korean', ['이제', ' 시작합시다.', ' 네'], '이제 시작합시다.']
+  ])('cuts after a sentence in %s', (_, texts, sentence) => {
+    const spoken = texts.map((text, index) => ({ text, startMs: index }))
+    expect(new ClauseSplitter().take(spoken, false).map(({ text }) => text)).toEqual([sentence])
+  })
+
+  it.each([
+    // A vowel sign does not split its word.
+    ['Hindi', ' नमस्ते', 10, 22],
+    ['Korean', ' 안녕하세요', 10, 22],
+    // Written without spaces, so the length counts in letters.
+    ['Japanese', 'ありがとう', 6, 7],
+    ['Thai', 'สวัสดี', 19, 20]
+  ])('cuts long speech without marks in %s by its own measure', (_, word, short, long) => {
+    const spoken = (count: number) => Array.from({ length: count }, (_, index) => ({ text: word, startMs: index }))
+    expect(new ClauseSplitter().take(spoken(short), true)).toEqual([])
+    expect(new ClauseSplitter().take(spoken(long), true)).toHaveLength(1)
+  })
+
+  it('joins stretches of Thai without a space', () => {
+    const splitter = new ClauseSplitter()
+    speak(splitter, 'เรา')
+    speak(splitter, 'ไปกัน')
+    expect(textOf(splitter.rest)).toBe('เราไปกัน')
+  })
+
+  it('ends a clause where its last word ends, if that is known', () => {
+    const spoken = [
+      { text: 'Good', startMs: 0, endMs: 300 },
+      { text: ' morning.', startMs: 400, endMs: 1_100 }
+    ]
+    expect(new ClauseSplitter().take(spoken, false)[0].endMs).toBe(1_100)
   })
 })
