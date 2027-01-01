@@ -1,7 +1,7 @@
 import { CircleHelp, ArrowUpRight } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -96,7 +96,9 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
   // Confirm must build the action from the fields the user can still see: the roll can keep it waiting,
   // and the form may change under it while it waits.
   const formDataRef = useRef(formData)
-  formDataRef.current = formData
+  useLayoutEffect(() => {
+    formDataRef.current = formData
+  }, [formData])
   const pendingRollRef = useRef<Promise<string | null> | null>(null)
   const submitTokenRef = useRef(0)
   const submittingRef = useRef(false)
