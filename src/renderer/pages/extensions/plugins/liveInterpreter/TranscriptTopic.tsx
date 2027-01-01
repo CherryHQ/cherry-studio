@@ -1,5 +1,5 @@
 import { isEqual } from 'es-toolkit'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, Trash2 } from 'lucide-react'
 import { type ComponentProps, memo, useEffect, useEffectEvent, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -12,6 +12,8 @@ import { type ListedSpeaker, listSpeakers, speakerName } from '@renderer/compone
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import { type TranscriptEntry, transcriptEntries, transcriptText } from '@renderer/components/interpretation/transcript'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { ipcApi } from '@renderer/ipc'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { CaptionText } from '@shared/ai/interpretation'
@@ -32,6 +34,7 @@ export function TranscriptTopic() {
 
 function Transcript({ session, live }: { readonly session: CaptionSession; readonly live: boolean }) {
   const { t } = useTranslation()
+  const heading = useRef<HTMLHeadingElement>(null)
   const followEnd = useFollowEnd(live)
   const { segments, gaps, state, clock } = session
   const entries = useMemo(() => transcriptEntries({ segments, gaps, state }), [segments, gaps, state])
@@ -43,7 +46,7 @@ function Transcript({ session, live }: { readonly session: CaptionSession; reado
     <section aria-label={title} className="min-w-0 rounded-xl border border-border-subtle">
       <div className="flex min-h-16 items-center gap-3 px-4 py-3">
         <div className="min-w-0">
-          <h2 className="flex items-center gap-1.5 text-sm font-medium">
+          <h2 ref={heading} tabIndex={-1} className="flex items-center gap-1.5 text-sm font-medium outline-none">
             {title}
             <ClickableIconTooltip icon={InfoTooltip} content={t('interpretation.settings.transcript.hint')} />
           </h2>
@@ -60,7 +63,16 @@ function Transcript({ session, live }: { readonly session: CaptionSession; reado
             </p>
           )}
         </div>
-        {entries.length > 0 && <CopyTranscript entries={entries} speakers={speakers} />}
+        {entries.length > 0 && (
+          <div className="ml-auto flex shrink-0 gap-2">
+            <CopyTranscript entries={entries} speakers={speakers} />
+            {!live &&
+              state.phase !== 'idle' && (
+                // The button is gone with the text, so the focus needs another place.
+                <ClearTranscript sessionId={state.sessionId} onCleared={() => heading.current?.focus()} />
+              )}
+          </div>
+        )}
       </div>
       {entries.length > 0 ? (
         <ScrollArea
@@ -194,9 +206,45 @@ function CopyTranscript({ entries, speakers }: CopyTranscriptProps) {
   }
 
   return (
-    <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => void copy()}>
+    <Button variant="outline" size="sm" onClick={() => void copy()}>
       <Icon aria-hidden className="size-3.5" />
       {copied ? t('common.copied') : t('common.copy')}
+    </Button>
+  )
+}
+
+interface ClearTranscriptProps {
+  readonly sessionId: string
+  readonly onCleared: () => void
+}
+
+/** Only for a session that has ended. The page empties itself when the main process says so. */
+function ClearTranscript({ sessionId, onCleared }: ClearTranscriptProps) {
+  const { t } = useTranslation()
+
+  const clear = async () => {
+    const confirmed = await popup.confirm({
+      title: t('interpretation.settings.transcript.clear_title'),
+      content: t('interpretation.settings.transcript.clear_description'),
+      okText: t('common.clear'),
+      okButtonProps: { danger: true },
+      cancelText: t('common.cancel'),
+      centered: true
+    })
+    if (!confirmed) return
+    try {
+      await ipcApi.request('ai.interpretation.session.clear_transcript', { sessionId })
+      onCleared()
+    } catch (error) {
+      logger.error('Failed to clear the transcript', error as Error)
+      toast.error(t('common.delete_failed'))
+    }
+  }
+
+  return (
+    <Button variant="outline" size="sm" onClick={() => void clear()}>
+      <Trash2 aria-hidden className="size-3.5" />
+      {t('common.clear')}
     </Button>
   )
 }

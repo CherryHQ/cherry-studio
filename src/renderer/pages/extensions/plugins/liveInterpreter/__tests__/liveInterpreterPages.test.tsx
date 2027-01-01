@@ -1,5 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,8 +13,11 @@ import {
   stateOf,
   storedPreferences
 } from '@renderer/components/interpretation/__tests__/captionFixtures'
+import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
 import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
@@ -31,6 +34,8 @@ vi.mock(
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/PreferenceService')
 vi.unmock('@data/hooks/usePreference')
+// People confirm in the real dialog.
+vi.mock('@renderer/services/popup', (importOriginal) => importOriginal())
 vi.stubGlobal('api', { preference: storedPreferences.api })
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useMutation: () => ({ trigger: vi.fn() }),
@@ -789,6 +794,49 @@ describe('transcript', () => {
     )
   })
 
+  it.each(['stopped', 'failed'] as const)('clears the text of a session that %s, after asking', async (phase) => {
+    const user = userEvent.setup()
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () =>
+      snapshot(phase, { segments: SEGMENTS, gaps: [GAP as never] })
+    )
+    captionIpc.answer('ai.interpretation.session.clear_transcript', () =>
+      captionIpc.emit('ai.interpretation.session_event', { type: 'cleared', sequence: ++sequence })
+    )
+    openAt(TRANSCRIPT)
+    render(<PopupHost />)
+    const ask = async (answer: string) => {
+      await user.click(await button('Clear'))
+      const dialog = await screen.findByRole('dialog', { name: 'Clear this transcript?' })
+      await user.click(within(dialog).getByRole('button', { name: answer }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    }
+
+    await ask('Cancel')
+    expect(requestsTo('ai.interpretation.session.clear_transcript')).toEqual([])
+    expect(screen.getByText('很好。')).toBeInTheDocument()
+
+    await ask('Clear')
+    expect(requestsTo('ai.interpretation.session.clear_transcript')).toEqual([{ sessionId: SESSION }])
+    expect(screen.queryByText('很好。')).not.toBeInTheDocument()
+    expect(screen.getByText('After a session, you can read here what was said.')).toBeInTheDocument()
+    for (const name of ['Copy', 'Clear']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Last session/ })).toHaveFocus()
+  })
+
+  it('keeps the text and says so when it could not be cleared', async () => {
+    const user = userEvent.setup()
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('stopped', { segments: SEGMENTS }))
+    captionIpc.answer('ai.interpretation.session.clear_transcript', () => {
+      throw new IpcError(interpretationErrorCodes.invalid_request, 'refused')
+    })
+    vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+    const failed = vi.spyOn(toast, 'error')
+    openAt(TRANSCRIPT)
+    await user.click(await button('Clear'))
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Failed to delete'))
+    expect(screen.getByText('很好。')).toBeInTheDocument()
+  })
+
   it('grows with the running session and starts anew with the next one', async () => {
     captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running'))
     openAt(TRANSCRIPT)
@@ -809,6 +857,8 @@ describe('transcript', () => {
     await say(2, true)
     expect(await screen.findByText('The lockers run')).toBeInTheDocument()
     expect(screen.getByText('1 sentence')).toBeInTheDocument()
+    expect(await button('Copy')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument()
 
     await session('starting')
     expect(screen.queryByText('The lockers run')).not.toBeInTheDocument()
