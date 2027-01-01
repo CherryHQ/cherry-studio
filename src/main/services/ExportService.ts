@@ -179,11 +179,12 @@ export class ExportService {
 
         case 'paragraph_open':
           const inlineTokens = tokens[i + 1].children || []
-          const quoteStyle = quoteLevel > 0 ? { indent: { left: quoteLevel * 720 }, border: quoteBorder } : {}
+          const indentLevel = listCounters.length + quoteLevel
           elements.push(
             new Paragraph({
               children: processInlineTokens(inlineTokens, false, quoteLevel > 0),
-              ...quoteStyle,
+              ...(indentLevel > 0 ? { indent: { left: indentLevel * 720 } } : {}),
+              ...(quoteLevel > 0 ? { border: quoteBorder } : {}),
               spacing: {
                 before: 120,
                 after: 120

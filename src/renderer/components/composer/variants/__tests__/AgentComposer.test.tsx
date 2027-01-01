@@ -1688,6 +1688,9 @@ describe('AgentComposer', () => {
     void act(() => mocks.setSelectedKnowledgeBases([knowledgeBaseTwo]))
     await act(async () => queued.props.onEdit(queued.props.items[0].id))
     expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBaseOne])
+    expect(composerDraftService.hasEdit('agent.composer_draft.session_session-1')).toBe(true)
+    view.unmount()
+    expect(composerDraftService.hasEdit('agent.composer_draft.session_session-1')).toBe(false)
   })
 
   it('consumes queued items without swapping the edited message into the queue', async () => {

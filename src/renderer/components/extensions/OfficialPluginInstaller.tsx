@@ -1,8 +1,11 @@
+import { CircleArrowUp } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Checkbox, DialogFooter, Label } from '@cherrystudio/ui'
+import { PluginChangelogPreview } from '@renderer/components/extensions/PluginChangelogPreview'
 import { ipcApi } from '@renderer/ipc'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import type { OfficialPluginPreview, OfficialPluginRelease } from '@shared/ipc/schemas/plugin'
@@ -36,7 +39,8 @@ export function OfficialPluginInstaller({
   onlyPlugin,
   release
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const language = i18n.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
   const checkboxId = useId()
   const [accepted, setAccepted] = useState(false)
   const [releases, setReleases] = useState<OfficialPluginRelease[]>()
@@ -49,7 +53,7 @@ export function OfficialPluginInstaller({
   useEffect(() => {
     let active = true
     if (!target) {
-      void ipcApi.request('plugin.official.list', undefined).then(
+      void ipcApi.request('plugin.official.list', { language }).then(
         (items) => {
           if (active) setReleases(items.filter((item) => item.pluginId === onlyPlugin && item.base))
         },
@@ -78,7 +82,7 @@ export function OfficialPluginInstaller({
       if (pending.current) cancelPreview(pending.current)
       pending.current = undefined
     }
-  }, [target, attempt, onlyPlugin])
+  }, [target, attempt, onlyPlugin, language])
 
   function reload() {
     setAccepted(false)
@@ -137,6 +141,9 @@ export function OfficialPluginInstaller({
               {preview.version}
             </p>
           </div>
+          {update && target?.changelog && target.changelog.length > 0 && (
+            <PluginChangelogPreview entries={target.changelog} installedVersion={update.base.version} compact />
+          )}
           <div>
             <p className="font-medium">{t('extensions.install.official.access')}</p>
             {preview.hostAccess.length || update?.removed.length ? (
@@ -197,18 +204,40 @@ export function OfficialPluginInstaller({
         </p>
       ) : (
         <ul className="divide-y divide-border-subtle">
-          {releases.map((release) => (
-            <li key={release.pluginId} className="flex items-center justify-between gap-3 py-2">
-              <div className="min-w-0 wrap-anywhere">
-                <p className="font-medium">{displayName}</p>
-                <p className="text-xs text-muted-foreground">
-                  {release.base && release.base.version + ' → '}
-                  {release.version} · {formatFileSize(release.tarballLength)}
-                </p>
+          {releases.map((item) => (
+            <li key={item.pluginId} className="space-y-3 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 wrap-anywhere">
+                  <p className="font-medium">{displayName}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {item.base && item.base.version + ' → '}
+                    {item.version} · {formatFileSize(item.tarballLength)}
+                  </p>
+                </div>
+                {item.incompatible ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      onCancel()
+                      openSettingsTab('/settings/about')
+                    }}>
+                    <CircleArrowUp className="size-3.5" />
+                    {t('marketplace.plugin.upgradeClient')}
+                  </Button>
+                ) : (
+                  <Button type="button" size="sm" onClick={() => setTarget(item)}>
+                    {item.base ? t('settings.plugins.confirmUpdate') : t('common.download')}
+                  </Button>
+                )}
               </div>
-              <Button type="button" size="sm" onClick={() => setTarget(release)}>
-                {t('common.download')}
-              </Button>
+              {item.incompatible && (
+                <Alert type="warning" showIcon description={t('marketplace.plugin.incompatibleNotice')} />
+              )}
+              {item.changelog && item.changelog.length > 0 && (
+                <PluginChangelogPreview entries={item.changelog} installedVersion={item.base?.version} compact />
+              )}
             </li>
           ))}
         </ul>

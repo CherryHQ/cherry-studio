@@ -18,6 +18,7 @@ import type {
   SurfaceSnapshot
 } from '@cherrystudio/plugin-sdk/server'
 import {
+  badgeSummaryActionRef,
   type PublishedDeclaration,
   type SurfaceBindingInfo,
   surfaceReading,
@@ -64,6 +65,7 @@ export type SurfaceSnapshotContractChecks = [
 
 export type Binding =
   | { slot: SurfaceSlot; kind: 'page'; action: SurfaceAction }
+  | { slot: 'badge'; kind: 'summary' }
   | ({ slot: WorkerSlot } & (SurfaceHostAction | (SurfaceCommand & { inputs: GenUiFieldNode[] })))
 
 export function bindingKey(slot: SurfaceSlot, ref: string) {
@@ -90,6 +92,9 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
     slots.add(slot)
     buttons.set(ref, slots)
   }
+  if (badge?.actionRef && badge.opensSummary) throw new Error('Ambiguous badge action')
+  if (badge?.opensSummary && (!declaration.panel || !declaration.summary))
+    throw new Error('Summary badge requires a panel and summary')
   if (badge?.actionRef) registerButton(badge.actionRef, 'badge')
   const documents = new Map<WorkerSlot, NonNullable<ReturnType<typeof readGenUi>>>()
   for (const slot of workerSlots) {
@@ -112,6 +117,10 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
   const bindings: SurfaceBindingInfo[] = []
   const pageActions: SurfaceAction[] = []
   const forms = new Map<string, string>()
+  if (badge?.opensSummary && demand.includes('badge')) {
+    bound.set(bindingKey('badge', badgeSummaryActionRef), { kind: 'summary', slot: 'badge' })
+    bindings.push({ kind: 'summary', slot: 'badge', ref: badgeSummaryActionRef })
+  }
   for (const action of actions) {
     const { ref } = action
     const slots = buttons.get(ref)

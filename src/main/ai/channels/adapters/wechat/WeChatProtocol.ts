@@ -114,6 +114,8 @@ interface WeixinMessage {
 export interface IncomingMessage {
   userId: string
   text: string
+  /** Whether the message contains new text or a voice transcript, excluding quoted context. */
+  hasBodyText?: boolean
   type: 'text' | 'image' | 'voice' | 'file' | 'video'
   _contextToken: string
   timestamp: Date
@@ -1207,6 +1209,11 @@ export class WeixinBot {
     return {
       userId: message.from_user_id,
       text: extractText(message.item_list),
+      hasBodyText: message.item_list.some(
+        (item) =>
+          (item.type === MessageItemType.TEXT && !!item.text_item?.text.trim()) ||
+          (item.type === MessageItemType.VOICE && !!item.voice_item?.text?.trim())
+      ),
       type: detectType(message.item_list),
       _contextToken: message.context_token,
       timestamp: new Date(message.create_time_ms),
@@ -1281,10 +1288,13 @@ function detectType(items: MessageItem[]): IncomingMessage['type'] {
 }
 
 function extractText(items: MessageItem[]): string {
-  return items.map(extractItemText).filter(Boolean).join('\n')
+  return items
+    .map((item) => extractItemText(item))
+    .filter(Boolean)
+    .join('\n')
 }
 
-function extractItemText(item: MessageItem): string {
+function extractItemText(item: MessageItem, inQuote = false): string {
   let text: string
   switch (item.type) {
     case MessageItemType.TEXT:
@@ -1294,18 +1304,19 @@ function extractItemText(item: MessageItem): string {
     case MessageItemType.FILE:
       text = ''
       break
+    // Live media travels as attachments. A label alone would start a turn even if the download failed.
     case MessageItemType.VOICE:
-      text = item.voice_item?.text ?? '[voice]'
+      text = item.voice_item?.text ?? (inQuote ? '[voice]' : '')
       break
     case MessageItemType.VIDEO:
-      text = '[video]'
+      text = inQuote ? '[video]' : ''
       break
     default:
       text = ''
   }
 
   const quoted = item.ref_msg
-    ? [item.ref_msg.title, item.ref_msg.message_item && extractItemText(item.ref_msg.message_item)]
+    ? [item.ref_msg.title, item.ref_msg.message_item && extractItemText(item.ref_msg.message_item, true)]
     : []
   const quote = quoted.filter((value): value is string => Boolean(value)).join(' | ')
   return quote ? `[quote: ${quote}]${text ? `\n${text}` : ''}` : text

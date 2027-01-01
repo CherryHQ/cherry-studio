@@ -181,6 +181,16 @@ describe('ResourceDeleteConfirmDialog', () => {
     }
   )
 
+  it.each([
+    { role: 'support', shown: true },
+    { role: 'assistant', shown: false }
+  ])('says the marketplace cannot add the built-in $role back: $shown', ({ role, shown }) => {
+    const resource = { ...createResource('agent'), raw: { configuration: { builtin_role: role } } } as ResourceItem
+    render(<ResourceDeleteConfirmDialog resource={resource} onClose={vi.fn()} />)
+
+    expect(screen.queryAllByText('conversation_owner.archive.support_not_in_marketplace')).toHaveLength(shown ? 1 : 0)
+  })
+
   it('moves an Agent without its Sessions by default and offers a refreshing Undo', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()

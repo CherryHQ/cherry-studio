@@ -1,4 +1,8 @@
+import type { ToolResultPart } from 'ai'
+
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { toolResultImageSchema } from '@main/utils/toolResultMediaProjection'
+import { mapRecognizedToolMediaBlocks } from '@shared/ai/toolMediaRef'
 import { isDataUrl } from '@shared/utils/dataUrl'
 
 import type { TurnContent } from './types'
@@ -12,6 +16,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
 interface MessagePart {
   type?: unknown
+  state?: unknown
   text?: unknown
   mediaType?: unknown
   input?: unknown
@@ -29,11 +34,27 @@ function isImagePart(part: MessagePart): boolean {
   return part.type === 'image' || (part.type === 'file' && String(part.mediaType).startsWith('image/'))
 }
 
-// Media bytes are left out: they would score as text and are bounded by the attachment budget anyway.
-function partTokens(part: MessagePart): number {
-  if (typeof part.text === 'string') return tokenxTokenizer.count(part.text)
-  const payload = [part.input, part.output].filter((value) => value !== undefined)
-  return payload.length ? tokenxTokenizer.count(JSON.stringify(payload)) : 0
+// Inspect only tool content, leaving inputs and structured metadata as ordinary text.
+function toolOutputForRouting(part: MessagePart, turn: TurnContent): unknown {
+  if (part.state === 'output-available') {
+    return mapRecognizedToolMediaBlocks(part.output, (block) => {
+      if (!toolResultImageSchema.safeParse(block).success) return block
+      turn.sendsImages = true
+      return { type: 'image' }
+    }).output
+  }
+
+  const result = part.output as ToolResultPart['output']
+  if (part.type === 'tool-result' && result?.type === 'content' && Array.isArray(result.value)) {
+    const value = result.value.map((item) => {
+      if (item.type !== 'image-data' && item.type !== 'image-url' && item.type !== 'image-file-id') return item
+      turn.sendsImages = true
+      return { type: item.type }
+    })
+    return { ...result, value }
+  }
+
+  return part.output
 }
 
 /** Measures UI or model messages plus an optional prompt, leaving media bytes out. */
@@ -42,14 +63,20 @@ export function measureTurnMessages(
   prompt: string | undefined,
   system: string | undefined
 ): TurnContent {
-  const parts = (messages ?? []).flatMap(partsOf)
-  return {
-    inputTokens:
-      parts.reduce((total, part) => total + partTokens(part), 0) +
-      tokenxTokenizer.count(prompt ?? '') +
-      tokenxTokenizer.count(system ?? ''),
-    sendsImages: parts.some(isImagePart)
+  const turn = {
+    inputTokens: tokenxTokenizer.count(prompt ?? '') + tokenxTokenizer.count(system ?? ''),
+    sendsImages: false
   }
+  for (const part of (messages ?? []).flatMap(partsOf)) {
+    if (isImagePart(part)) turn.sendsImages = true
+    if (typeof part.text === 'string') {
+      turn.inputTokens += tokenxTokenizer.count(part.text)
+      continue
+    }
+    const payload = [part.input, toolOutputForRouting(part, turn)].filter((value) => value !== undefined)
+    if (payload.length) turn.inputTokens += tokenxTokenizer.count(JSON.stringify(payload))
+  }
+  return turn
 }
 
 function isImageNode(node: Record<string, unknown>): boolean {

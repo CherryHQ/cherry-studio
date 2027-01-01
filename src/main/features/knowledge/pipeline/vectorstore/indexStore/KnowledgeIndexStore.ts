@@ -1,5 +1,5 @@
 import { loggerService } from '@logger'
-import { extractShortTerms, needsLikeFallback, toFtsLikePattern, toFtsMatchQuery } from '@main/utils/trigramFtsQuery'
+import { extractShortTerms, needsLikeFallback, toFtsLikePatterns, toFtsMatchQuery } from '@main/utils/trigramFtsQuery'
 
 import { computeSearchTextId, computeUnitId, hashContentText, hashEmbeddingText } from './hashing'
 import { hasAnyMaterial as indexHasAnyMaterial } from './indexMeta'
@@ -616,7 +616,8 @@ export class KnowledgeIndexStore {
   }
 
   private bm25MatchSearch(matchQuery: string, shortTerms: string[], topK: number): KnowledgeIndexSearchMatch[] {
-    const shortTermFilters = shortTerms.map(() => `AND st.text LIKE ? ESCAPE '\\'`).join(' ')
+    const shortTermPatterns = shortTerms.map(toFtsLikePatterns)
+    const shortTermFilters = shortTermPatterns.map((patterns) => `AND ${bodyLikeAny(patterns)}`).join(' ')
     const result = this.driver.execute(
       `SELECT su.unit_id, su.material_id, su.unit_index, st.text AS body, bm25(search_text_fts) AS score
        FROM search_text_fts
@@ -627,7 +628,7 @@ export class KnowledgeIndexStore {
          ${shortTermFilters}
        ORDER BY score
        LIMIT ?`,
-      [matchQuery, ...shortTerms.map(toFtsLikePattern), topK]
+      [matchQuery, ...shortTermPatterns.flat(), topK]
     )
     // bm25() is lower-is-better; negate so the returned score is higher-is-better.
     return result.rows.map((row) => toMatch(row, -Number(row.score)))
@@ -644,8 +645,9 @@ export class KnowledgeIndexStore {
     if (tokens.length === 0) {
       return []
     }
-    const likeClauses = tokens.map(() => `st.text LIKE ? ESCAPE '\\'`).join(' AND ')
-    const args: SqlValue[] = [...tokens.map(toFtsLikePattern), topK]
+    const tokenPatterns = tokens.map(toFtsLikePatterns)
+    const likeClauses = tokenPatterns.map(bodyLikeAny).join(' AND ')
+    const args: SqlValue[] = [...tokenPatterns.flat(), topK]
     const result = this.driver.execute(
       `SELECT su.unit_id, su.material_id, su.unit_index, st.text AS body, length(st.text) AS len
        FROM search_text st
@@ -694,6 +696,11 @@ export class KnowledgeIndexStore {
       [materialId]
     )
   }
+}
+
+/** SQL condition: the unit body contains any one of the LIKE patterns, each bound as a parameter. */
+function bodyLikeAny(patterns: string[]): string {
+  return `(${patterns.map(() => `st.text LIKE ? ESCAPE '\\'`).join(' OR ')})`
 }
 
 /** Shape a single unit row from listMaterialUnits/listMaterialsUnits, failing loud on missing body text. */

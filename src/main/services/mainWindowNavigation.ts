@@ -2,13 +2,13 @@ import type { BrowserWindow } from 'electron'
 
 import { application } from '@application'
 import { WindowType } from '@main/core/window/types'
-import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
 import { normalizeSettingsPath } from '@shared/data/types/settingsPath'
 import type { IpcEventName } from '@shared/ipc/schemas/ipcSchemas'
 import type { EventPayload } from '@shared/ipc/types'
 import type { AppErrorContext } from '@shared/types/appError'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
+import type { TabTransfer } from '@shared/types/tabTransfer'
 import { createAppErrorContext } from '@shared/utils/appError'
 
 /**
@@ -58,7 +58,7 @@ function resolveLiveMainWindowId(): string | undefined {
  * does not buffer it — so tabs are queued here and flushed once the renderer
  * reports ready via `navigation.protocol_dispatch_ready`.
  */
-const pendingTabAttachQueue: Tab[] = []
+const pendingTabAttachQueue: TabTransfer[] = []
 let pendingNotificationId: string | undefined
 let isMainRendererReadyForTabAttach = false
 let errorReceiverReady = false
@@ -260,7 +260,7 @@ export function openRouteInMainWindow(path: string): void {
  *   so the tab rides along as cold-start init data (`kind: 'tab-attach'`) that
  *   the renderer attaches on boot.
  */
-export function openTabInMainWindow(tab: Tab): void {
+export function openTabInMainWindow(tab: TabTransfer): void {
   const mainWindowService = application.get('MainWindowService')
 
   const mainWindowId = resolveLiveMainWindowId()

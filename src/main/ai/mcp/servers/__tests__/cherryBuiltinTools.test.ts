@@ -87,8 +87,9 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({ PreferenceService: { get: getPreference }, FileManager: { read: fileRead } })
 })
 
-const { WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
+const { WEB_CONTENT_REJECTED_NOTE, WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
 const { WebSearchConfigError } = await import('@main/services/webSearch')
+const { WebSearchError } = await import('@cherrystudio/web-search')
 await import('../appServer')
 const { createExtensionsServer } = await import('../extensionsServer')
 const { createFilesServer } = await import('../filesServer')
@@ -376,6 +377,23 @@ describe('cherry-tools builtin tools', () => {
 
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toBe(WEB_LOOKUP_ERROR_NOTE)
+  })
+
+  it('marks web_search as failed when the provider refuses the content', async () => {
+    searchKeywords.mockRejectedValue(
+      new WebSearchError({
+        kind: 'provider',
+        code: 'content_rejected',
+        message: "Sorry, we've detected unsafe content and can't process your request.",
+        providerId: 'exa-mcp',
+        capability: 'searchKeywords'
+      })
+    )
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(WEB_CONTENT_REJECTED_NOTE)
   })
 
   it('marks web_search as failed for terminal provider configuration errors', async () => {

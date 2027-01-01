@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useEffect, useRef } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
+import type { ComposerSurfaceActions, ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
-import { dictationService } from '@renderer/services/voice'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileEntry } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
@@ -49,12 +51,31 @@ const imageGenerationSupportWithFields = {
 
 // Stand in for the Tiptap surface: expose the text + send wiring the variant drives.
 vi.mock('@renderer/components/composer/ComposerSurface', () => ({
-  default: (props: ComposerSurfaceProps) => {
+  default: function ComposerSurfaceStandIn(props: ComposerSurfaceProps) {
     captured.surfaceProps = props
+    const input = useRef<HTMLTextAreaElement>(null)
+    const { onActionsChange } = props
+    useEffect(() => {
+      onActionsChange?.({ focus: () => input.current?.focus() } as ComposerSurfaceActions)
+    }, [onActionsChange])
+    const { targetId, sourceEntityId } = props.voiceTarget ?? {}
+    // Binds like the real surface, so dictation can only start for a target that exists.
+    useEffect(() => {
+      if (!targetId || !sourceEntityId) return
+      return voiceTargetManager.bind({
+        targetId,
+        sourceEntityId,
+        owner: window,
+        captureReplaceRange: () => ({ from: 0, to: 0 }),
+        replaceRange: () => true
+      })
+    }, [targetId, sourceEntityId])
     return (
       <div>
+        {props.queueContent}
         {props.topContent}
         <textarea
+          ref={input}
           aria-label="prompt"
           value={props.text}
           disabled={props.sendDisabled && false}
@@ -216,7 +237,9 @@ const renderComposer = (props: Partial<React.ComponentProps<typeof PaintingCompo
     onGenerateRandomSeed: vi.fn(),
     ...props
   }
-  const view = render(<PaintingComposer {...(handlers as React.ComponentProps<typeof PaintingComposer>)} />)
+  const view = render(<PaintingComposer {...(handlers as React.ComponentProps<typeof PaintingComposer>)} />, {
+    wrapper: QuickPanelProvider
+  })
   return {
     onPromptChange,
     onGenerate,
@@ -271,16 +294,45 @@ describe('PaintingComposer', () => {
     mockIsEditImageModel.mockReturnValue(false)
   })
 
-  it('offers to discard a kept recording above the composer', () => {
-    const snapshot = vi
-      .spyOn(dictationService, 'getSnapshot')
-      .mockReturnValue({ phase: 'recorded', elapsedMs: 1_000, recoveryAvailable: false })
-    onTestFinished(() => snapshot.mockRestore())
-    renderComposer()
+  describe('after dictation failed', () => {
+    beforeEach(() => {
+      const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+        phase: 'failed',
+        error: 'locale_limit_reached',
+        elapsedMs: 0,
+        recoveryAvailable: false
+      })
+      return () => snapshot.mockRestore()
+    })
 
-    render(<QuickPanelProvider>{captured.surfaceProps?.queueContent}</QuickPanelProvider>)
+    it('shows the reason above the prompt and retries into the painting that is open now', async () => {
+      const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+        result: Promise.resolve(),
+        stop: async () => {},
+        cancel: async () => {}
+      })
+      onTestFinished(() => start.mockRestore())
+      const { rerenderPainting } = renderComposer()
+      expect(screen.getByRole('status')).toHaveTextContent('settings.voice.status.locale_limit_reached')
+      rerenderPainting(makePainting({ id: 'p2' }))
 
-    expect(screen.getByRole('button', { name: 'settings.voice.action.discard' })).toBeEnabled()
+      await userEvent.setup().click(screen.getByRole('button', { name: 'common.retry' }))
+
+      expect(start).toHaveBeenCalledOnce()
+      expect(voiceTargetManager.captureCurrent()).toMatchObject({ sourceEntityId: 'p2' })
+      expect(screen.getByLabelText('prompt')).toHaveFocus()
+    })
+
+    it('dismisses the notice and returns to the prompt', async () => {
+      const discard = vi.spyOn(dictationService, 'discard').mockResolvedValue()
+      onTestFinished(() => discard.mockRestore())
+      renderComposer()
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'settings.voice.action.discard' }))
+
+      expect(discard).toHaveBeenCalledOnce()
+      expect(screen.getByLabelText('prompt')).toHaveFocus()
+    })
   })
 
   it('keeps the prompt as plain text', () => {

@@ -20,9 +20,6 @@ on:
       value:
         type: string
         description: npm integrity for revoke, published version for floor or full merge SHA for recover
-      approvals:
-        type: string
-        description: On renew only, replace all live update approvals with this JSON array (blank preserves, [] clears)
 
 permissions:
   contents: read
@@ -35,19 +32,11 @@ env:
   BOOTSTRAP: ${{ inputs.operation == 'bootstrap' }}
 
 jobs:
-  approve:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' && github.ref_protected
-    environment: official-plugin-npm
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Catalog maintenance approved for $GITHUB_SHA"
-
   build:
-    needs: approve
     if: >-
-      !cancelled() && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
+      github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
       github.ref_protected && ((github.event_name == 'push' && !github.event.deleted) ||
-      (needs.approve.result == 'success' && (inputs.operation == 'bootstrap' || inputs.operation == 'recover')))
+      (github.event_name == 'workflow_dispatch' && (inputs.operation == 'bootstrap' || inputs.operation == 'recover')))
     permissions:
       contents: read
       pull-requests: read
@@ -184,7 +173,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           registry-url: https://registry.npmjs.org
@@ -209,10 +198,12 @@ jobs:
         run: bash scripts/official-plugins/publish.sh verify-npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
 
   publish:
-    needs: [approve, build, npm]
+    needs: [build, npm]
     if: >-
       !cancelled() && (needs.npm.result == 'success' ||
-      (needs.approve.result == 'success' && contains(fromJSON('["renew","revoke","floor"]'), inputs.operation)))
+      (github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      contains(fromJSON('["renew","revoke","floor"]'), inputs.operation)))
     environment: official-plugin-catalog
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -225,7 +216,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
       - uses: pnpm/action-setup@v5
@@ -246,7 +237,6 @@ jobs:
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
           VALUE: ${{ inputs.value }}
-          PLUGIN_APPROVALS: ${{ inputs.approvals }}
         run: bash scripts/official-plugins/publish.sh sign
       - name: Fast-forward catalog and verify the public snapshot
         env:

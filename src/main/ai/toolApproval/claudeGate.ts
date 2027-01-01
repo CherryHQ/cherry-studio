@@ -429,7 +429,8 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       const evaluated = initial instanceof Promise ? await initial : initial
       if (evaluated.kind !== 'ask') return evaluated.result
 
-      const { snapshot, permissionMode, commandPolicy, guard, checkShell, presentation } = evaluated
+      let { snapshot, permissionMode, commandPolicy, checkShell } = evaluated
+      const { guard, presentation } = evaluated
       const originalInput = JSON.stringify(input)
       const approvalId = randomUUID()
       const emit = config.emitter()
@@ -478,6 +479,10 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
                   if (next.kind === 'deny') {
                     return { approved: false, reevaluated: true, reason: next.result.message }
                   }
+                  snapshot = next.snapshot
+                  permissionMode = next.permissionMode
+                  commandPolicy = next.commandPolicy
+                  checkShell = next.checkShell
                   return undefined
                 }
               }),
@@ -500,19 +505,22 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
               return
             }
             const updated = decision.updatedInput ?? input
+            const expectedCommandContext = commandPolicy.context
             void checkShell(typeof updated.command === 'string' ? updated.command : '', currentMode)
               .then((checked) => {
+                const afterCheckSnapshot = config.snapshot() ?? liveSnapshot
                 if (checked.effect === 'deny')
                   resolve(deny(checked.reason ?? t('command_approval.configuration_error')))
                 else if (
                   opts.signal.aborted ||
-                  liveSnapshot.permissionModePending ||
-                  liveSnapshot.getPermissionMode() !== currentMode ||
-                  (!decision.reevaluated && checked.context !== commandPolicy.context) ||
-                  snapshot.isDisabled(toolName) ||
+                  afterCheckSnapshot.permissionModePending ||
+                  afterCheckSnapshot.getPermissionMode() !== currentMode ||
+                  (!decision.reevaluated && checked.context !== expectedCommandContext) ||
                   JSON.stringify(input) !== originalInput
                 )
                   resolve(deny(commandContextChangedReason()))
+                else if (afterCheckSnapshot.isDisabled(toolName))
+                  resolve(deny(`The ${toolName} tool is disabled for this agent.`))
                 else resolve(config.decisionToPermissionResult(decision, input))
               })
               .catch(() => resolve(deny(t('command_approval.configuration_error'))))
