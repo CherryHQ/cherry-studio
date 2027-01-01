@@ -44,6 +44,9 @@ describe('computeModelFieldReset', () => {
     })
     expect('background' in patch).toBe(true)
     expect(patch.background).toBeUndefined()
+    // An absent property would survive the caller's spread over the previous parameters and keep the
+    // old format, so the patch has to clear it explicitly.
+    expect(Object.hasOwn(patch, 'outputFormat')).toBe(true)
     expect(patch.outputFormat).toBeUndefined()
     expect('quality' in patch ? patch.quality : 'hd').toBe('hd')
   })
