@@ -88,7 +88,7 @@ export function ChannelPermissionMode({
         </SelectContent>
       </Select>
       {isCherryAssistant && (
-        <span id={commandNoticeId} className="text-muted-foreground text-xs leading-5">
+        <span id={commandNoticeId} className="text-xs leading-5 text-muted-foreground">
           {t(commandNoticeKey(channel.config))}
         </span>
       )}

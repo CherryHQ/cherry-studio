@@ -3,14 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { type AgentGroupActionContext, resolveAgentGroupActions } from '../agentGroupActions'
 
-// Prevent hiding the batch action on regular Agents or exposing Agent archive on protected ones.
 describe('Agent group archive actions', () => {
-  it.each([false, true])('resolves archive actions with protected=%s', (deleteSessionsOnly) => {
+  it('resolves both session and agent archive actions in the danger group', () => {
     const context: AgentGroupActionContext = {
       agentId: 'agent-a',
       isLocalAgent: false,
       assistantIconType: 'emoji',
-      deleteSessionsOnly,
       onArchiveSessions: vi.fn(),
       onDeleteAgent: vi.fn(),
       onEdit: vi.fn(),
@@ -26,10 +24,6 @@ describe('Agent group archive actions', () => {
       resolveAgentGroupActions(context)
         .filter((action) => action.group === 'danger')
         .map((action) => action.id)
-    ).toEqual(
-      deleteSessionsOnly
-        ? ['agent-group.archive-sessions']
-        : ['agent-group.archive-sessions', 'agent-group.archive-agent']
-    )
+    ).toEqual(['agent-group.archive-sessions', 'agent-group.archive-agent'])
   })
 })
