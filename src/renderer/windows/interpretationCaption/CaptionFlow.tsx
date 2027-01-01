@@ -11,8 +11,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@renderer/utils/style'
-import type { CaptionSegment, CaptionSpeaker } from '@shared/ai/interpretation'
+import type { CaptionSegment } from '@shared/ai/interpretation'
 
+import { type ListedSpeaker, listSpeakers, speakerName } from './captionSpeakers'
 import {
   advanceStage,
   type CaptionSide,
@@ -49,8 +50,7 @@ export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) 
       style={{
         height: metrics.height,
         paddingLeft: speakers.size ? metrics.labelWidth : 0,
-        opacity: style.textOpacity,
-        textShadow: style.textShadow
+        opacity: style.textOpacity
       }}>
       <div className="relative" ref={ruler}>
         {SIDES.map((side) => (
@@ -104,7 +104,15 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
         leaving && 'opacity-0'
       )}
       style={{ '--caption-y': `${group.y}px` } as CSSProperties}>
-      {labelled && <SpeakerLabel speaker={speaker} style={style} metrics={metrics} />}
+      {labelled && (
+        <SpeakerLabel
+          speaker={speaker}
+          still={still}
+          lineHeight={metrics.lineHeight[group.lines.source ? 'source' : 'translation']}
+          style={style}
+          metrics={metrics}
+        />
+      )}
       <div className="min-w-0 flex-1">
         {SIDES.map((side) => {
           const lineHeight = metrics.lineHeight[side]
@@ -135,16 +143,22 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
   )
 }
 
-const SpeakerLabel: FC<Pick<CaptionGroupProps, 'speaker' | 'style' | 'metrics'>> = ({ speaker, style, metrics }) => {
+interface SpeakerLabelProps extends Pick<CaptionGroupProps, 'speaker' | 'still' | 'style' | 'metrics'> {
+  /** Of the line it stands beside. */
+  readonly lineHeight: number
+}
+
+const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style, metrics }) => {
   const { t } = useTranslation()
   return (
     <div
-      className="flex shrink-0 items-center gap-1.5 pr-2"
+      className={cn('flex shrink-0 items-center gap-1.5 pr-2', !still && ['transition-[height]', MOVING])}
       style={{
         width: metrics.labelWidth,
-        height: metrics.lineHeight.source || metrics.lineHeight.translation,
+        height: lineHeight,
+        fontFamily: metrics.fontFamily,
         fontSize: metrics.labelSize,
-        color: style.sourceColor
+        ...style.text.source
       }}>
       {speaker && (
         <>
@@ -152,38 +166,21 @@ const SpeakerLabel: FC<Pick<CaptionGroupProps, 'speaker' | 'style' | 'metrics'>>
             aria-hidden="true"
             className={cn('size-1.5 shrink-0 rounded-full', SPEAKER_DOTS[(speaker.number - 1) % SPEAKER_DOTS.length])}
           />
-          <span className="truncate">
-            {!speaker.name
-              ? t('interpretation.caption.speaker', { number: speaker.number })
-              : speaker.match === 'unsure'
-                ? t('interpretation.caption.speaker_unsure', { name: speaker.name })
-                : speaker.name}
-          </span>
+          <span className="truncate">{speakerName(t, speaker)}</span>
         </>
       )}
     </div>
   )
 }
 
-type ListedSpeaker = CaptionSpeaker & { readonly number: number }
-
-/** Speakers in the order they were first heard, with what is known about each by now. */
-function listSpeakers(segments: readonly CaptionSegment[]): ReadonlyMap<string, ListedSpeaker> {
-  const speakers = new Map<string, ListedSpeaker>()
-  for (const { speaker } of segments) {
-    if (speaker) speakers.set(speaker.id, { ...speaker, number: speakers.get(speaker.id)?.number ?? speakers.size + 1 })
-  }
-  return speakers
-}
-
 function textStyle(side: CaptionSide, style: CaptionStyle, metrics: CaptionMetrics): CSSProperties {
   return {
+    ...style.text[side],
+    fontFamily: metrics.fontFamily,
     fontSize: metrics.fontSize[side],
     lineHeight: `${metrics.lineHeight[side]}px`,
     // The original takes the place of the translation when it stands alone.
-    ...(side === 'translation' || !metrics.lineHeight.translation
-      ? { fontWeight: 600, color: style.color }
-      : { fontWeight: 400, color: style.sourceColor }),
+    fontWeight: side === 'translation' || !metrics.lineHeight.translation ? 600 : 400,
     overflowWrap: 'anywhere'
   }
 }
@@ -216,7 +213,8 @@ function useCaptionStage(
   width: string
 ) {
   const layoutKey = `${JSON.stringify(metrics)}${width}`
-  const latest = useRef<{ stage: CaptionStage; layoutKey: string }>(undefined)
+  const sides = SIDES.filter((side) => metrics.lineHeight[side]).join()
+  const latest = useRef<{ stage: CaptionStage; layoutKey: string; sides: string }>(undefined)
   const [shown, setShown] = useState<{ stage: CaptionStage; still: boolean }>()
 
   const update = useEffectEvent(() => {
@@ -224,9 +222,15 @@ function useCaptionStage(
     const layout = { ...metrics, countLines }
     const { current } = latest
     const still = current?.layoutKey !== layoutKey
-    const laid = !current ? openStage(segments, layout, now) : still ? relayStage(current.stage, layout) : current.stage
+    // Another side has text of its own, also in what has been left out so far.
+    const laid =
+      current?.sides !== sides
+        ? openStage(segments, layout, now)
+        : still
+          ? relayStage(current.stage, layout)
+          : current.stage
     const stage = advanceStage(laid, segments, layout, now)
-    latest.current = { stage, layoutKey }
+    latest.current = { stage, layoutKey, sides }
     setShown({ stage, still })
   })
 

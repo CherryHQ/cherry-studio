@@ -5,31 +5,29 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { InterpretationDirection } from '@shared/ai/interpretation'
 
+import { type LanguagePair, pairOf } from './languagePair'
+
 const logger = loggerService.withContext('InterpretationCaption')
 
-export interface CaptionLanguageOption {
-  readonly key: string
+export interface CaptionLanguages {
+  /** What the session's engine can interpret. Empty until the main process has answered. */
+  readonly supported: readonly InterpretationDirection[]
+  readonly pair: LanguagePair
+  /** The pair in words. */
   readonly label: string
-  readonly directions: readonly InterpretationDirection[]
+  readonly nameOf: (language: string) => string
 }
 
-const keyOf = (directions: readonly InterpretationDirection[]) =>
-  directions
-    .map(({ source, target }) => `${source}>${target}`)
-    .sort()
-    .join(' ')
-
-/** What the session's engine can interpret, two-way combinations first. */
-export function useCaptionLanguages(engineId: string, current: readonly InterpretationDirection[]) {
+export function useCaptionLanguages(engineId: string, current: readonly InterpretationDirection[]): CaptionLanguages {
   const { i18n } = useTranslation()
-  const [languages, setLanguages] = useState<readonly InterpretationDirection[]>([])
+  const [supported, setSupported] = useState<readonly InterpretationDirection[]>([])
 
   useEffect(() => {
     let cancelled = false
     ipcApi
       .request('ai.interpretation.engine.list')
       .then((engines) => {
-        if (!cancelled) setLanguages(engines.find(({ id }) => id === engineId)?.languages ?? [])
+        if (!cancelled) setSupported(engines.find(({ id }) => id === engineId)?.languages ?? [])
       })
       .catch((error: unknown) => logger.error('Failed to read the languages of the engine', error as Error))
     return () => {
@@ -39,24 +37,13 @@ export function useCaptionLanguages(engineId: string, current: readonly Interpre
 
   return useMemo(() => {
     const names = new Intl.DisplayNames([i18n.language], { type: 'language', languageDisplay: 'standard' })
-    const nameOf = (tag: string) => names.of(tag) ?? tag
-    const option = (directions: readonly InterpretationDirection[]): CaptionLanguageOption => {
-      const [{ source, target }] = directions
-      return {
-        key: keyOf(directions),
-        label: `${nameOf(source)} ${directions.length === 2 ? '⇄' : '→'} ${nameOf(target)}`,
-        directions
-      }
-    }
-    const twoWay = languages.flatMap((direction, index) => {
-      const back = languages.findIndex(
-        ({ source, target }) => source === direction.target && target === direction.source
-      )
-      return back > index ? [option([direction, languages[back]])] : []
-    })
+    const nameOf = (language: string) => names.of(language) ?? language
+    const pair = pairOf(current)
     return {
-      options: [...twoWay, ...languages.map((direction) => option([direction]))],
-      current: option(current)
+      supported,
+      pair,
+      label: `${nameOf(pair.source)} ${pair.bothWays ? '⇄' : '→'} ${nameOf(pair.target)}`,
+      nameOf
     }
-  }, [languages, current, i18n.language])
+  }, [supported, current, i18n.language])
 }

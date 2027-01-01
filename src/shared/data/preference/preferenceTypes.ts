@@ -96,6 +96,8 @@ export enum SelectionFilterMode {
 export type InterpretationCaptionContent = 'bilingual' | 'translation' | 'original'
 /** Colours only. Size, lines and opacity are separate choices. */
 export type InterpretationCaptionPreset = 'dark' | 'clear' | 'light'
+export type InterpretationCaptionFont = 'sans' | 'serif' | 'rounded' | 'kai'
+export type InterpretationCaptionEdge = 'none' | 'outline' | 'shadow'
 
 export const SELECTION_ACTION_RUNNERS = ['default', 'assistant', 'agent'] as const
 export type SelectionActionRunner = (typeof SELECTION_ACTION_RUNNERS)[number]

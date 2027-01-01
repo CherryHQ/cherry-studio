@@ -1,8 +1,9 @@
-import { type FC, useEffect, useMemo, useRef, useState } from 'react'
+import { type FC, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
+import { isLinux } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { CaptionSegment, InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
@@ -12,10 +13,13 @@ import { refusalReason } from './captionErrors'
 import { CaptionFlow } from './CaptionFlow'
 import { CaptionNoticeBar, useCaptionMessage } from './CaptionNoticeBar'
 import { type CaptionSession, useCaptionSession } from './captionSession'
+import { hasText } from './captionStage'
 import { captionMetrics, captionStyle } from './captionStyle'
 import { type CaptionPanel, CaptionToolbar } from './CaptionToolbar'
+import { CaptionTranscript } from './CaptionTranscript'
 import { useCaptionLook } from './useCaptionLook'
 import { useCaptionPlacement } from './useCaptionPlacement'
+import { SEE_THROUGH, useClickThrough } from './useClickThrough'
 import { useToolbarVisible } from './useToolbarVisible'
 import { useWindowMove } from './useWindowMove'
 
@@ -24,9 +28,14 @@ const logger = loggerService.withContext('InterpretationCaption')
 const STRIP_HEIGHT = 48
 /** Room for the largest menu, beyond the strip. */
 const PANEL_ROOM = 344
+/** Room for a tooltip of two lines. */
+const TOOLTIP_ROOM = 56
 /** A closing menu still fades. */
 const PANEL_CLOSE_MS = 200
-const CARD_WIDTH = 460
+/** Room for the transcript, beyond the strip. */
+const TRANSCRIPT_ROOM = 400
+/** Of the closing card, and of the transcript. */
+const CARD_WIDTH = 560
 const REFUSAL_MS = 6_000
 
 type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' }>
@@ -43,18 +52,35 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const ended = state.phase === 'stopped' || state.phase === 'failed'
   const content = useRef<HTMLDivElement>(null)
   const { panel, setPanel, needsRoom } = useCaptionPanel()
-  const placement = useCaptionPlacement(
-    content,
-    ended ? { width: CARD_WIDTH, stripHeight: 0 } : { stripHeight: STRIP_HEIGHT + (needsRoom ? PANEL_ROOM : 0) }
-  )
+  const toolbar = useToolbarVisible()
+  const transcript = useTranscriptPanel(content)
+  const showsToolbar = toolbar.visible || panel !== undefined || transcript.open || state.phase === 'paused'
+  // Set once someone reaches the toolbar, so that the window is large enough before a tooltip opens.
+  const [reached, setReached] = useState(false)
+  if (reached && !showsToolbar) setReached(false)
+  const panelRoom = Math.max(needsRoom ? PANEL_ROOM : 0, transcript.open ? TRANSCRIPT_ROOM : 0)
+  // Linux would not report the pointer any more. There the window becomes as narrow as the transcript instead.
+  const passesClicks = !isLinux
+  // With a menu open, a click beside it closes the menu.
+  useClickThrough(passesClicks && panel === undefined)
+  const placement = useCaptionPlacement(content, {
+    width: ended || (transcript.open && !passesClicks) ? CARD_WIDTH : undefined,
+    stripHeight: ended
+      ? transcript.open
+        ? TRANSCRIPT_ROOM
+        : 0
+      : STRIP_HEIGHT + (panelRoom || (reached ? TOOLTIP_ROOM : 0))
+  })
+  // Nothing opens in the room of a tooltip.
+  const hasPanelRoom = placement !== undefined && placement.stripHeight > STRIP_HEIGHT + TOOLTIP_ROOM
   const controls = useCaptionLook()
   const { look } = controls
   const style = useMemo(() => captionStyle(look), [look])
   const metrics = useMemo(() => captionMetrics(look, placement?.maxCaptionHeight), [look, placement?.maxCaptionHeight])
-  const toolbar = useToolbarVisible()
   const move = useWindowMove()
   const [refusal, setRefusal] = useRefusal()
-  const message = useCaptionMessage(session, refusal)
+  const hasCaptions = session.segments.some((segment) => hasText(segment, metrics))
+  const message = useCaptionMessage(session, hasCaptions, refusal)
 
   // The focused button went away with the toolbar.
   useEffect(() => {
@@ -64,32 +90,35 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
   const refuse = (error: unknown) => setRefusal(refusalReason(error))
 
-  const strip =
-    toolbar.visible || panel || state.phase === 'paused' ? (
-      <CaptionToolbar
-        session={session}
-        state={state}
-        message={message}
-        look={controls}
-        openPanel={placement && placement.stripHeight > STRIP_HEIGHT ? panel : undefined}
-        onPanelChange={setPanel}
-        panelSide={placement?.stripSide === 'below' ? 'bottom' : 'top'}
-        onPause={() => void ipcApi.request('ai.interpretation.session.pause', { sessionId }).catch(ignore)}
-        onResume={() => void ipcApi.request('ai.interpretation.session.resume', { sessionId }).catch(ignore)}
-        onStop={() => void ipcApi.request('ai.interpretation.session.stop', { sessionId }).catch(ignore)}
-        onDirections={(directions) => {
-          setRefusal(undefined)
-          void ipcApi
-            .request('ai.interpretation.session.set_directions', { sessionId, directions: [...directions] })
-            .catch(refuse)
-        }}
-      />
-    ) : (
-      message && <CaptionNoticeBar message={message} />
-    )
+  const strip = showsToolbar ? (
+    <CaptionToolbar
+      session={session}
+      state={state}
+      message={message}
+      look={controls}
+      openPanel={hasPanelRoom ? panel : undefined}
+      onPanelChange={setPanel}
+      panelSide={placement?.stripSide === 'below' ? 'bottom' : 'top'}
+      onReach={() => setReached(true)}
+      transcriptOpen={transcript.open}
+      onTranscript={transcript.toggle}
+      onPause={() => void ipcApi.request('ai.interpretation.session.pause', { sessionId }).catch(ignore)}
+      onResume={() => void ipcApi.request('ai.interpretation.session.resume', { sessionId }).catch(ignore)}
+      onStop={() => void ipcApi.request('ai.interpretation.session.stop', { sessionId }).catch(ignore)}
+      onDirections={(directions) => {
+        setRefusal(undefined)
+        void ipcApi
+          .request('ai.interpretation.session.set_directions', { sessionId, directions: [...directions] })
+          .catch(refuse)
+      }}
+    />
+  ) : (
+    message && <CaptionNoticeBar message={message} />
+  )
 
   return (
     <div
+      {...SEE_THROUGH}
       {...toolbar.handlers}
       className={cn(
         'flex h-screen w-screen',
@@ -110,6 +139,8 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
           <CaptionEndCard
             session={session}
             problem={refusal ?? (state.phase === 'failed' ? state.reason : undefined)}
+            transcriptOpen={transcript.open}
+            onTranscript={transcript.toggle}
             onRestart={() => {
               setRefusal(undefined)
               const input = { engineId: state.engine.id, directions: [...state.directions] }
@@ -126,8 +157,16 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
         )}
       </div>
       {!ended && (
-        <div className="flex shrink-0 items-center justify-center px-2" style={{ height: STRIP_HEIGHT }}>
+        <div
+          {...SEE_THROUGH}
+          className="flex shrink-0 items-center justify-center px-2"
+          style={{ height: STRIP_HEIGHT }}>
           {strip}
+        </div>
+      )}
+      {transcript.open && hasPanelRoom && (
+        <div {...SEE_THROUGH} className={cn('flex min-h-0 flex-1 justify-center', ended && 'py-2')}>
+          <CaptionTranscript session={session} onClose={transcript.toggle} />
         </div>
       )}
       {/* Stays mounted, so that screen readers announce what changes in it. */}
@@ -156,6 +195,21 @@ function useCaptionPanel() {
   }, [panel])
 
   return { panel, setPanel, needsRoom }
+}
+
+/** Closing it hands the focus back to the button that opened it, or to the captions if that is gone. */
+function useTranscriptPanel(captions: RefObject<HTMLElement | null>) {
+  const [open, setOpen] = useState(false)
+  const opener = useRef<Element>(null)
+  return {
+    open,
+    toggle: () => {
+      if (!open) opener.current = document.activeElement
+      else if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
+      else captions.current?.focus()
+      setOpen(!open)
+    }
+  }
 }
 
 /** Why the last command was refused, for as long as it takes to read. */

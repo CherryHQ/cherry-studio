@@ -2041,6 +2041,13 @@
       "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode"
     },
     {
+      "targetKey": "feature.interpretation.caption.background_color",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Own colour of the box behind the interpretation captions as #rrggbb, or empty for the colour of the preset"
+    },
+    {
       "targetKey": "feature.interpretation.caption.background_opacity",
       "type": "number",
       "defaultValue": 74,
@@ -2053,6 +2060,20 @@
       "defaultValue": "bilingual",
       "status": "classified",
       "description": "Which text the interpretation captions show"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.edge",
+      "type": "PreferenceTypes.InterpretationCaptionEdge",
+      "defaultValue": "none",
+      "status": "classified",
+      "description": "Edge around the letters of the interpretation captions"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.font",
+      "type": "PreferenceTypes.InterpretationCaptionFont",
+      "defaultValue": "sans",
+      "status": "classified",
+      "description": "Font family of the interpretation captions"
     },
     {
       "targetKey": "feature.interpretation.caption.font_size",
@@ -2069,6 +2090,13 @@
       "description": "Lines per language that the interpretation captions make room for"
     },
     {
+      "targetKey": "feature.interpretation.caption.original_color",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Own colour of the original in the interpretation captions as #rrggbb, or empty for the colour of the preset"
+    },
+    {
       "targetKey": "feature.interpretation.caption.preset",
       "type": "PreferenceTypes.InterpretationCaptionPreset",
       "defaultValue": "dark",
@@ -2081,6 +2109,13 @@
       "defaultValue": 100,
       "status": "classified",
       "description": "Opacity of the text in the interpretation captions, in percent"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.translation_color",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Own colour of the translation in the interpretation captions as #rrggbb, or empty for the colour of the preset"
     },
     {
       "targetKey": "feature.interpretation.local.recognition_model",

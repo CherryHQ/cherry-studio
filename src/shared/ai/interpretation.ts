@@ -130,13 +130,15 @@ export type InterpretationPhase = InterpretationSessionState['phase']
 
 /**
  * `sequence` increases with every event while the application runs, across sessions.
- * A `state` event with phase `starting` begins a new, empty transcript.
+ * A `state` event with phase `starting` begins a new, empty transcript. `cleared` empties that of a session that
+ * has ended, and changes nothing else.
  */
 export type InterpretationSessionEvent = { readonly sequence: number; readonly sessionId: string } & (
   | { readonly type: 'state'; readonly state: InterpretationSessionState; readonly clock: InterpretationClock }
   | { readonly type: 'segment'; readonly segment: CaptionSegment }
   | { readonly type: 'listening'; readonly listening: InterpretationListeningState }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
+  | { readonly type: 'cleared' }
 )
 
 /** Where the main process put the caption window. Sizes are in the window's CSS pixels. */

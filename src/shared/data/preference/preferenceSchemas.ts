@@ -524,17 +524,27 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.file_processing.overrides': PreferenceTypes.FileProcessorOverrides
     // target-key-definitions/complex/complex
+    'feature.interpretation.caption.background_color': string
+    // target-key-definitions/complex/complex
     'feature.interpretation.caption.background_opacity': number
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.content': PreferenceTypes.InterpretationCaptionContent
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.edge': PreferenceTypes.InterpretationCaptionEdge
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.font': PreferenceTypes.InterpretationCaptionFont
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.font_size': number
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.lines': number
     // target-key-definitions/complex/complex
+    'feature.interpretation.caption.original_color': string
+    // target-key-definitions/complex/complex
     'feature.interpretation.caption.preset': PreferenceTypes.InterpretationCaptionPreset
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.text_opacity': number
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.translation_color': string
     // target-key-definitions/complex/complex
     'feature.interpretation.local.recognition_model': string
     // target-key-definitions/complex/complex
@@ -1101,12 +1111,17 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.file_processing.default_document_to_markdown': null,
     'feature.file_processing.default_image_to_text': null,
     'feature.file_processing.overrides': {},
+    'feature.interpretation.caption.background_color': '',
     'feature.interpretation.caption.background_opacity': 74,
     'feature.interpretation.caption.content': 'bilingual',
+    'feature.interpretation.caption.edge': 'none',
+    'feature.interpretation.caption.font': 'sans',
     'feature.interpretation.caption.font_size': 28,
     'feature.interpretation.caption.lines': 2,
+    'feature.interpretation.caption.original_color': '',
     'feature.interpretation.caption.preset': 'dark',
     'feature.interpretation.caption.text_opacity': 100,
+    'feature.interpretation.caption.translation_color': '',
     'feature.interpretation.local.recognition_model': 'local-voice::x-asr-zh-en',
     'feature.interpretation.local.translation_model': 'hy-mt3-1.8b-q4_k_m',
     'feature.local_model.chat_settings': {  },
@@ -1291,7 +1306,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 408
+ * - 总配置项: 413
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

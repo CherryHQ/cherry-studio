@@ -13,7 +13,8 @@ Shared types are in `src/shared/ai/interpretation.ts`, routes in
 
 1. Subscribe to `ai.interpretation.session_event`, then request `ai.interpretation.session.get_snapshot`.
 2. Drop every event whose `sequence` is not above the snapshot's.
-3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript.
+3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript, and `cleared`
+   empties the one of a session that has ended.
 
 `start` resolves in phase `starting`. Later outcomes, including a failure, arrive only as `state` events.
 Draw from the events, not from a command's response: the `running` event can arrive before the response.
@@ -47,6 +48,12 @@ beside them (`caption_window.set_layout`). The answer, and the `caption_window.p
 which side that room is. Captions keep their place on the screen when the room grows, so ask for more before
 opening something in it. `captionWindowBounds.ts` holds the arithmetic.
 
+That room is mostly empty, so clicks go to the application behind wherever nothing is visible
+(`caption_window.pass_clicks`). `useClickThrough.ts` decides that from the element under the pointer. Give an
+element that only arranges others the `SEE_THROUGH` attribute, or it will swallow clicks without being seen. Linux
+does not report the pointer to a window that lets clicks through, so nothing passes there, and the window is only as
+wide as the transcript while that is open.
+
 The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
 `captionSession.ts` follows the events, `captionStage.ts` decides which utterances are on the screen and for how
 long, and `captionNotice.ts` what is said about the state.
@@ -54,6 +61,17 @@ long, and `captionNotice.ts` what is said about the state.
 `captionStyle.ts` turns the `feature.interpretation.caption.*` preferences into colours and sizes and keeps them
 readable. `CaptionToolbar.tsx` offers the commands that fit the current state. A new command belongs there; one
 that opens a panel also needs a `CaptionPanel` value, so that the window grows before the panel opens.
+
+`CaptionTranscript.tsx` lists the finished utterances and the gaps of the session; `transcript.ts` puts them in
+order and turns them into plain text. Unlike a menu it stays open while people work in other windows, and after the
+session has ended.
+
+## Delete what was said
+
+The service keeps the text of the last session in memory only, also after the caption window has been closed. The
+next session replaces it. `session.clear_transcript` with the `sessionId` of `state` deletes it earlier; main-process
+code calls `clearTranscript(sessionId)`. Both are refused with `invalid_request` until that session has ended, so
+offer them only in phase `stopped` or `failed`. Phase, failure reason and clock stay, because they hold no text.
 
 ## Supply audio
 
