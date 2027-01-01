@@ -212,6 +212,19 @@ describe('CaptionWindow', () => {
       expect(status()).toBe(text)
     })
 
+    it.each([
+      ['for the rest of its time', 3_000, 'The connection was lost. 5 s have no captions.'],
+      ['not again once that is over', 7_000, '']
+    ])('tells a window that opens late about the last gap %s', async (_name, sinceMs, text) => {
+      const gaps = [
+        { fromMs: 1_000, toMs: 6_000, reason: 'connection-lost' as const },
+        { fromMs: 6_500, toMs: 6_600, reason: 'connection-lost' as const }
+      ]
+      const segments = [segment('a', 1, 'Hi', { final: true })]
+      await open(snapshot('running', { segments, gaps, clock: { elapsedMs: 6_000 + sinceMs, running: true } }))
+      expect(status()).toBe(text)
+    })
+
     it('keeps telling about a gap when a negligible one follows', async () => {
       await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
       await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'connection-lost' } })
@@ -271,13 +284,17 @@ describe('CaptionWindow', () => {
       ])
     })
 
-    it('starts to drag only once the pointer has really moved, and ends when it is released', async () => {
+    it('holds the captions where they were pressed, and lets go without a move when the pointer hardly moved', async () => {
       await open(snapshot('running'))
       point(captions(), 'pointerdown', 0)
+      expect(steps()).toEqual(['start'])
       point(captions(), 'pointermove', 2)
       point(captions(), 'pointerup', 2)
-      expect(steps()).toEqual([])
+      expect(steps()).toEqual(['start', 'cancel'])
+    })
 
+    it('moves the captions with the pointer until it is released', async () => {
+      await open(snapshot('running'))
       point(captions(), 'pointerdown', 0)
       point(captions(), 'pointermove', 20)
       await waitFor(() => expect(steps()).toEqual(['start', 'move']))

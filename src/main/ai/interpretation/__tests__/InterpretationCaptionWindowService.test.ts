@@ -242,6 +242,17 @@ describe('InterpretationCaptionWindowService', () => {
       expect(next.bounds).toEqual(dropped)
     })
 
+    it('stays where it is after a press that was no drag', async () => {
+      const window = await running()
+      stripAndBox(100)
+      const before = window.bounds
+      captions.drag(WINDOW, 'start')
+      cursor = { x: cursor.x + 3, y: cursor.y }
+      captions.drag(WINDOW, 'cancel')
+      captions.drag(WINDOW, 'move')
+      expect(window.bounds).toEqual(before)
+    })
+
     it('stays under the pointer when the page asks for more room during a drag', async () => {
       const window = await running()
       stripAndBox(100)

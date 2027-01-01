@@ -60,8 +60,14 @@ export const interpretationRequestSchemas = {
     }),
     output: z.custom<CaptionWindowPlacement | null>()
   }),
-  /** The main process reads the pointer's position itself, so `move` only says that it changed. */
-  'ai.interpretation.caption_window.drag': defineRoute({ input: z.enum(['start', 'move', 'end']), output: z.void() }),
+  /**
+   * The main process reads the pointer's position itself, so `move` only says that it changed. `start` comes with
+   * every press, and `cancel` ends one that was no drag.
+   */
+  'ai.interpretation.caption_window.drag': defineRoute({
+    input: z.enum(['start', 'move', 'end', 'cancel']),
+    output: z.void()
+  }),
   'ai.interpretation.caption_window.move_by': defineRoute({
     input: z.strictObject({ x: z.number().int().min(-100).max(100), y: z.number().int().min(-100).max(100) }),
     output: z.void()
