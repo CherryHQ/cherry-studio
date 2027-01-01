@@ -451,12 +451,12 @@ const SessionItem = ({
 
   const handleAuxClick = useCallback(
     (event: MouseEvent) => {
-      // Middle-click opens in a new tab.
-      if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
+      // Middle-click opens in a new tab, except in selection mode where the gesture toggles selection.
+      if (event.button !== 1 || isSelectionMode || !canOpenInNewTab || rowState.renaming) return
       event.preventDefault()
       handleOpenInNewTab()
     },
-    [canOpenInNewTab, handleOpenInNewTab, rowState.renaming]
+    [canOpenInNewTab, handleOpenInNewTab, isSelectionMode, rowState.renaming]
   )
 
   useEffect(() => {
