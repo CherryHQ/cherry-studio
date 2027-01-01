@@ -245,10 +245,12 @@ function plainErrorFacts(error: unknown): Partial<Pick<SerializedError, 'statusC
   // labelled `HTTP 429` / `status 429`), never from a bare number such as a token count.
   const joined = allTexts.join('\n')
   // Classification is bounded: it runs on the head and tail of the message, where a cause is reported.
+  // The head keeps the larger share: a provider diagnosis usually sits just past the opening status text,
+  // and an even split dropped a cause reported around character 9,000 of an 18,000-character message.
   const classifyText =
     joined.length <= MAX_CLASSIFY_CHARS
       ? joined
-      : `${joined.slice(0, MAX_CLASSIFY_CHARS / 2)}\n${joined.slice(-MAX_CLASSIFY_CHARS / 2)}`
+      : `${joined.slice(0, (MAX_CLASSIFY_CHARS * 3) / 4)}\n${joined.slice(-MAX_CLASSIFY_CHARS / 4)}`
   const status =
     texts.map(wrapperTextStatus).find((value) => value !== undefined) ??
     texts.map(labelledTextStatus).find((value) => value !== undefined)
