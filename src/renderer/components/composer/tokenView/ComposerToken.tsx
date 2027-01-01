@@ -32,7 +32,8 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import {
   getQuoteTooltipContent,
   QUOTE_TOOLTIP_BODY_CLASS_NAME,
-  QUOTE_TOOLTIP_CONTENT_CLASS_NAME
+  QUOTE_TOOLTIP_CONTENT_CLASS_NAME,
+  truncateQuoteMiddle
 } from '@renderer/components/composer/quoteToken'
 import { parseReplyTokenPromptText } from '@renderer/components/composer/replyToken'
 import { parseLineCommentTokenTarget } from '@renderer/components/composer/selectionReferenceToken'
@@ -453,7 +454,7 @@ function TokenPathTooltipContent({ path, sizeLabel }: { path: string; sizeLabel?
   return (
     <ScrollArea
       type="auto"
-      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb:currentColor] [--scrollbar-thumb-hover:currentColor]"
+      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb-hover:currentColor] [--scrollbar-thumb:currentColor]"
       contentProps={{ className: 'pr-3' }}>
       <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
         <span className="min-w-0 break-all" data-token-path="">
@@ -1193,10 +1194,12 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
   const tokenElement = renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.quote,
-    inline: true,
     className: cn(sourceMessageId && 'cursor-pointer hover:underline focus-visible:underline', props.className),
     children: quotePreview ? (
-      <span className="wrap-anywhere whitespace-normal" data-composer-token-preview="quote">
+      // The fixed cap sits on the text: a percentage max-width is ignored when the message bubble sizes to its content.
+      <span
+        className="max-w-[20em] min-w-0 truncate break-normal whitespace-nowrap!"
+        data-composer-token-preview="quote">
         {quotePreview}
       </span>
     ) : undefined,
@@ -1223,7 +1226,9 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
 
   return (
     <NormalTooltip
-      content={<div className={QUOTE_TOOLTIP_BODY_CLASS_NAME}>{quoteTooltipContent}</div>}
+      content={
+        <div className="text-left wrap-anywhere whitespace-pre-wrap">{truncateQuoteMiddle(quoteTooltipContent)}</div>
+      }
       side="top"
       sideOffset={6}
       delayDuration={300}
@@ -1238,7 +1243,7 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
 function ReplyTokenPreviewContent({ quote, reply }: { quote: string; reply: string }) {
   return (
     <div className="flex flex-col gap-2 text-left" data-reply-token-preview="">
-      <blockquote className="line-clamp-3 whitespace-pre-wrap break-words rounded-e-md border-primary border-s-2 bg-muted px-3 py-2 text-muted-foreground text-sm">
+      <blockquote className="line-clamp-3 rounded-e-md border-s-2 border-primary bg-muted px-3 py-2 text-sm break-words whitespace-pre-wrap text-muted-foreground">
         {quote}
       </blockquote>
       {reply && <div className={QUOTE_TOOLTIP_BODY_CLASS_NAME}>{reply}</div>}

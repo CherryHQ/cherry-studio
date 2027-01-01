@@ -35,14 +35,14 @@ function run(name: string, file: string, mutation?: [string, string, string]) {
   const result = spawnSync(process.execPath, [cli, file], {
     cwd: join(dir, 'tests/fixtures/approval'),
     encoding: 'utf8',
-    timeout: 25000
+    timeout: 60000
   })
   if (result.error) throw result.error
   return { code: result.status, log: result.stdout + result.stderr }
 }
 
 it.each([
-  ['decision.tla.ts', 2880],
+  ['decision.tla.ts', 5760],
   ['nativeDecision.tla.ts', 12000],
   ['Approval.tla', 957]
 ] as const)(
@@ -53,7 +53,7 @@ it.each([
     expect(log).toContain(`, ${states} distinct states found, 0 states left on queue.`)
     expect(log).not.toContain('tla-ts calls no ')
   },
-  30000
+  65000
 )
 
 it('detects a disabled tool granted access even under Full Access', () => {
@@ -64,7 +64,17 @@ it('detects a disabled tool granted access even under Full Access', () => {
   ])
   expect(result.code, result.log).toBe(12)
   expect(result.log).toContain('Invariant consent is violated')
-}, 30000)
+}, 65000)
+
+it('detects a mandatory approval skipped in Full Access', () => {
+  const result = run('always-ask', 'decision.tla.ts', [
+    'src/main/ai/toolApproval/toolDecision.ts',
+    '!access.alwaysAsk &&',
+    '(!access.alwaysAsk || mode === "bypassPermissions") &&'
+  ])
+  expect(result.code, result.log).toBe(12)
+  expect(result.log).toContain('Invariant consent is violated')
+}, 65000)
 
 it('detects an SDK projection that hides the need for approval', () => {
   const result = run('exposure', 'decision.tla.ts', [
@@ -74,7 +84,7 @@ it('detects an SDK projection that hides the need for approval', () => {
   ])
   expect(result.code, result.log).toBe(12)
   expect(result.log).toContain('Invariant discovery is violated')
-}, 30000)
+}, 65000)
 
 it.each([
   ['binding', '/\\ i=j', ''],
@@ -152,7 +162,7 @@ it.each([
     expect(result.code, result.log).toBe(12)
     expect(result.log).toContain(expected)
   },
-  30000
+  65000
 )
 
 it('finds a ready call that can wait forever without dispatch fairness', () => {

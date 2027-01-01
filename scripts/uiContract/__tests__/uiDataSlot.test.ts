@@ -1,6 +1,6 @@
-// @vitest-environment jsdom
-import { Slot } from '@radix-ui/react-slot'
 import { cleanup, fireEvent, render } from '@testing-library/react'
+// @vitest-environment jsdom
+import { Slot } from 'radix-ui/slot'
 import { type ComponentType, createElement as h, type Ref } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 

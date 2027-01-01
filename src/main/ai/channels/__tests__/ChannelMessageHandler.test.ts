@@ -636,6 +636,26 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', longText, undefined)
   })
 
+  // Catches a message that runs in the Agent's mode instead, where strangers could run commands.
+  it('answers a message in the permission mode stored on the channel', async () => {
+    const channel = channelService.getChannel('channel-1')!
+    vi.mocked(channelService.getChannel)
+      .mockReturnValueOnce({ ...channel, permissionMode: 'default' })
+      .mockReturnValueOnce({ ...channel, permissionMode: 'default' })
+    simulateStream([{ type: 'text-delta', delta: 'Done' }])
+
+    await handleIncomingAndFlush(createMockAdapter(), {
+      chatId: 'chat-1',
+      userId: 'user-1',
+      userName: 'User',
+      text: 'Hi'
+    })
+
+    expect(mockStartAgentSessionRun).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, permissionModeOverride: 'default' })
+    )
+  })
+
   it('handleCommand /new creates a new session in the channel-bound workspace', async () => {
     const adapter = createMockAdapter()
     vi.mocked(channelService.getChannel).mockReturnValueOnce({

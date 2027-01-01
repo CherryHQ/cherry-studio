@@ -5,8 +5,11 @@ import i18next from 'i18next'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import automatioLogo from '@renderer/assets/images/mcp/automatio.svg'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
+import brewserLogo from '@renderer/assets/images/mcp/brewser.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
+import markdownregistryLogo from '@renderer/assets/images/mcp/markdownregistry.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import type { McpProviderKey } from '@renderer/utils/mcpDiscovery'
@@ -105,7 +108,10 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
     BuiltinMcpServerNames.qveris,
     BuiltinMcpServerNames.braveSearch,
     BuiltinMcpServerNames.difyKnowledge,
-    BuiltinMcpServerNames.didiMcp
+    BuiltinMcpServerNames.didiMcp,
+    BuiltinMcpServerNames.markdownregistry,
+    BuiltinMcpServerNames.automatio,
+    BuiltinMcpServerNames.brewser
   ])
   const brandedPresets = PRESET_MCP_SERVERS.filter((preset) => targetNames.has(preset.name))
   render(<Catalog presets={brandedPresets} moreSources={false} />)
@@ -123,6 +129,9 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
   for (const [name, expectedSrc] of [
     [BuiltinMcpServerNames.qveris, qverisLogo],
     [BuiltinMcpServerNames.braveSearch, braveLogo],
+    [BuiltinMcpServerNames.markdownregistry, markdownregistryLogo],
+    [BuiltinMcpServerNames.automatio, automatioLogo],
+    [BuiltinMcpServerNames.brewser, brewserLogo],
     [BuiltinMcpServerNames.didiMcp, didiLogo]
   ] as const) {
     const img = findCard(name)?.querySelector('img')

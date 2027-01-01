@@ -22,6 +22,7 @@ import {
   ruleSettings as nativePlatformRules
 } from './scripts/lint/native-platform.mjs'
 import { overrides as pluginContractOverrides } from './scripts/lint/plugin-contract.mjs'
+import { overrides as rendererPerfOverrides } from './scripts/lint/renderer-perf.mjs'
 import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricted-syntax.mjs'
 import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
 import { overrides as sessionReadinessBoundaryOverrides } from './scripts/lint/session-readiness-boundary.mjs'
@@ -58,6 +59,7 @@ export default defineConfig({
     './scripts/lint/naming.mjs',
     './scripts/lint/native-platform.mjs',
     './scripts/lint/plugin-contract.mjs',
+    './scripts/lint/renderer-perf.mjs',
     './scripts/lint/restricted-syntax.mjs',
     './scripts/lint/scroll-area.mjs',
     './scripts/lint/session-readiness-boundary.mjs',
@@ -120,6 +122,7 @@ export default defineConfig({
     ...mcpWarmBoundaryOverrides,
     ...namingOverrides,
     ...nativePlatformOverrides,
+    ...rendererPerfOverrides,
     ...scrollAreaOverrides,
     ...sessionReadinessBoundaryOverrides,
     ...toolMediaBoundaryOverrides,
@@ -145,7 +148,12 @@ export default defineConfig({
       }
     },
     {
-      files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/file-preview/src/**/*.{ts,tsx}'],
+      files: [
+        'src/renderer/**/*.{ts,tsx}',
+        'packages/ui/src/**/*.{ts,tsx}',
+        'packages/file-preview/src/**/*.{ts,tsx}',
+        'plugins/**/*.{ts,tsx}'
+      ],
       rules: {
         'shadcn/no-restyle': [
           'error',
@@ -200,6 +208,12 @@ export default defineConfig({
                 deny: ['h-*', 'm-*', 'mt-*', 'mb-*', 'my-*', 'translate-y-*', 'items-*', 'self-*'],
                 message:
                   'ControlSlot owns single-line (h-[1lh]) vertical centering. Do not override height, alignment, or vertical offsets via className.'
+              },
+              {
+                pattern: '^Composer$',
+                deny: ['rounded-*', 'shadow-*', 'border', 'border-*', 'ring', 'ring-*', 'bg-*', 'p-*', 'px-*', 'py-*'],
+                message:
+                  'Composer surface background, border, radius, ring, shadow, and padding are owned by @cherrystudio/ui. Use the `size` and `layout` props and keep consumer classes limited to outer layout positioning (e.g. w-*, max-w-*, mx-*).'
               }
             ]
           }

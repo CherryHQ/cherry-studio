@@ -50,7 +50,7 @@ const {
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     getRotatedApiKey: getRotatedApiKeyMock,
-    getAuthConfig: getAuthConfigMock
+    getAuthConfigForRuntime: getAuthConfigMock
   }
 }))
 
@@ -592,6 +592,22 @@ describe('listModels — Ollama capabilities', () => {
     expect(models[1].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
   })
 
+  it('reads thinking, tools and embedding from /api/show for models /api/tags reports without flags', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { models: [{ name: 'my-alias:latest' }, { name: 'my-embedder:latest' }, { name: 'plain:latest' }] }
+    })
+    aiSdkPostJsonToApiMock
+      .mockResolvedValueOnce({ value: { capabilities: ['completion', 'tools', 'thinking'] } })
+      .mockResolvedValueOnce({ value: { capabilities: ['embedding'] } })
+      .mockResolvedValueOnce({ value: { capabilities: ['completion'] } })
+
+    const { models } = await listModels(makeOllamaProvider())
+
+    expect(models[0].capabilities).toEqual([MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL])
+    expect(models[1].capabilities).toEqual([MODEL_CAPABILITY.EMBEDDING])
+    expect(models[2].capabilities).toEqual([])
+  })
+
   it('keeps vision from /api/tags when /api/show fails', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({
       value: { models: [{ name: 'gemma4:latest', capabilities: ['completion', 'vision'] }] }
@@ -1017,6 +1033,8 @@ describe('listModels — ppioFetcher capability mapping', () => {
     const rerankerModel = models.find((model) => model.apiModelId === 'ppio-reranker')
 
     expect(chatModel?.capabilities).not.toContain(MODEL_CAPABILITY.RERANK)
+    expect(chatModel?.capabilities).not.toContain(MODEL_CAPABILITY.EMBEDDING)
+    expect(models.find((m) => m.apiModelId === 'ppio-embedding')?.capabilities).toContain(MODEL_CAPABILITY.EMBEDDING)
     expect(rerankerModel?.capabilities).toContain(MODEL_CAPABILITY.RERANK)
     expect(rerankerModel?.ownedBy).toBeUndefined()
     expect(rerankerModel?.name).toBe('ppio-reranker')
@@ -1025,6 +1043,9 @@ describe('listModels — ppioFetcher capability mapping', () => {
 
     const copy = await listModels({ ...provider, id: 'ppio-copy', presetProviderId: 'ppio' })
     expect(copy.models.map((m) => m.apiModelId)).toEqual(models.map((m) => m.apiModelId))
+    expect(copy.models.find((m) => m.apiModelId === 'ppio-embedding')?.capabilities).toContain(
+      MODEL_CAPABILITY.EMBEDDING
+    )
     expect(copy.models.find((m) => m.apiModelId === 'ppio-reranker')?.capabilities).toContain(MODEL_CAPABILITY.RERANK)
   })
 
@@ -1194,6 +1215,17 @@ describe('listModels — openRouterFetcher image models', () => {
     config.baseUrl = 'https://relay.example/v1'
     await listModels(provider)
     expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(['https://relay.example/v1/models'])
+  })
+
+  it('preserves embedding catalog membership after merging duplicate IDs', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: { data: [{ id: 'shared', name: 'Original' }] } })
+      .mockResolvedValueOnce({ value: { data: [{ id: 'shared', name: 'Other' }] } })
+      .mockResolvedValue({ value: { data: [] } })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models).toMatchObject([{ name: 'Original', capabilities: [MODEL_CAPABILITY.EMBEDDING] }])
   })
 
   it('unions the dedicated image catalog and marks duplicate image models for image routing', async () => {
@@ -1617,7 +1649,7 @@ describe('listModels — openRouterFetcher image models', () => {
         group: 'embedding',
         ownedBy: 'embed-owner',
         description: undefined,
-        capabilities: [],
+        capabilities: [MODEL_CAPABILITY.EMBEDDING],
         supportsStreaming: true,
         isEnabled: true,
         isHidden: false

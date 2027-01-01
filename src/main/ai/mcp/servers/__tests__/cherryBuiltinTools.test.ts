@@ -87,14 +87,16 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({ PreferenceService: { get: getPreference }, FileManager: { read: fileRead } })
 })
 
-const { WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
+const { WEB_CONTENT_REJECTED_NOTE, WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
 const { WebSearchConfigError } = await import('@main/services/webSearch')
+const { WebSearchError } = await import('@cherrystudio/web-search')
 await import('../appServer')
 const { createExtensionsServer } = await import('../extensionsServer')
 const { createFilesServer } = await import('../filesServer')
 const { createGenUiServer } = await import('../genUiServer')
 const { createImageGenerationServer } = await import('../imageGenerationServer')
 const { createKnowledgeServer } = await import('../knowledgeServer')
+const { GENERATED_IMAGES_META_KEY, extractGeneratedImagesMeta } = await import('../registerImageGenerationTools')
 const { createSchedulesServer } = await import('../schedulesServer')
 const { createWebSearchServer } = await import('../webSearchServer')
 const { createWorkspaceServer } = await import('../workspaceServer')
@@ -142,7 +144,11 @@ async function connectDomainClient(
 }
 
 type KnowledgeAccess = { allKnowledgeBases: boolean; baseIds: readonly string[] }
-type Result = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> }
+type Result = {
+  isError?: boolean
+  _meta?: Record<string, unknown>
+  content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>
+}
 
 const KB_SCOPE = ['b1', 'b2']
 const agentContext = {
@@ -371,6 +377,23 @@ describe('cherry-tools builtin tools', () => {
 
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toBe(WEB_LOOKUP_ERROR_NOTE)
+  })
+
+  it('marks web_search as failed when the provider refuses the content', async () => {
+    searchKeywords.mockRejectedValue(
+      new WebSearchError({
+        kind: 'provider',
+        code: 'content_rejected',
+        message: "Sorry, we've detected unsafe content and can't process your request.",
+        providerId: 'exa-mcp',
+        capability: 'searchKeywords'
+      })
+    )
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(WEB_CONTENT_REJECTED_NOTE)
   })
 
   it('marks web_search as failed for terminal provider configuration errors', async () => {
@@ -792,6 +815,27 @@ describe('cherry-tools builtin tools', () => {
     // …followed by the base64 image content block the agent renderer shows inline.
     expect(fileRead).toHaveBeenCalledWith('f1', { encoding: 'base64' })
     expect(result.content[1]).toEqual({ type: 'image', data: 'BASE64DATA', mimeType: 'image/png' })
+    expect(result._meta).toEqual({
+      [GENERATED_IMAGES_META_KEY]: [expect.objectContaining({ id: 'f1', name: 'image-1.png' })]
+    })
+    expect(extractGeneratedImagesMeta(result._meta)).toEqual([
+      expect.objectContaining({ id: 'f1', name: 'image-1.png' })
+    ])
+  })
+
+  it('omits generated image _meta when generation fails or produces no files', async () => {
+    getPreference.mockReturnValue(null)
+    const failed = await callCherryTool('generate_image', { prompt: 'a cat' })
+    expect(textOf(failed)).toContain('No painting model is configured')
+    expect(failed._meta?.[GENERATED_IMAGES_META_KEY]).toBeUndefined()
+    expect(extractGeneratedImagesMeta(failed._meta)).toBeUndefined()
+
+    getPreference.mockReturnValue('openai::dall-e-3')
+    generateImage.mockResolvedValue({ files: [] })
+    const empty = await callCherryTool('generate_image', { prompt: 'a cat' })
+    expect(empty.isError).toBeFalsy()
+    expect(empty._meta?.[GENERATED_IMAGES_META_KEY]).toBeUndefined()
+    expect(extractGeneratedImagesMeta(empty._meta)).toBeUndefined()
   })
 
   it('rejects incomplete animation parameters over MCP with an actionable note before generation', async () => {

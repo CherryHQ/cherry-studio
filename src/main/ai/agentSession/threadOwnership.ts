@@ -487,6 +487,7 @@ export function planSessionTransitionTx(
             supersedesPriorSessionContexts: false
           }
   } else if (
+    !resolution.targetRetiredByCompaction &&
     latestContext?.context.status === 'active' &&
     matchesTargetRuntime(latestContext.context, target) &&
     !resolution.hasDivergedOutsideBranch
@@ -555,6 +556,8 @@ export function resolveBranchContextAllocationTx(
   branchHeadId: string,
   options?: {
     replaceContextId?: string
+    /** Skip reusing this context on the current branch without detaching it (preserves sibling branches). */
+    excludeContextId?: string
     canReuse?: (row: AgentSessionContextRow) => boolean
   }
 ): BranchContextAllocation {
@@ -572,10 +575,26 @@ export function resolveBranchContextAllocationTx(
         branchContext: view.branchContext,
         detached
       }
+    } else if (existing.id === options?.excludeContextId) {
+      return {
+        kind: 'create_fresh',
+        cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+        preTurnBranchHead: view.settledHead,
+        hasVisibleHistory: view.hasVisibleHistory,
+        branchContext: view.branchContext
+      }
     } else if (
       existing.status !== 'reclaimable' &&
       !existing.projectionState?.nativePrefixDiverged &&
       matchesTargetRuntime(toHarnessContext(existing), target) &&
+      (view.kind === 'reserved_pending' ||
+        existing.status === 'pending' ||
+        !agentSessionContextService.isContextRetiredByManualCompactionTx(
+          tx,
+          sessionId,
+          view.settledHead,
+          existing.id
+        )) &&
       (!options?.canReuse || options.canReuse(existing))
     ) {
       return { kind: 'reuse', context: existing }
@@ -596,6 +615,19 @@ export function resolveBranchContextAllocationTx(
       ...(view.branchContext ? { branchContext: view.branchContext } : {}),
       ...(transition.latestContext ? { latestContext: transition.latestContext } : {}),
       detached
+    }
+  }
+  if (
+    (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') &&
+    transition.plan.context.id === options?.excludeContextId
+  ) {
+    return {
+      kind: 'create_fresh',
+      cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+      preTurnBranchHead: view.settledHead,
+      hasVisibleHistory: view.hasVisibleHistory,
+      ...(view.branchContext ? { branchContext: view.branchContext } : {}),
+      ...(transition.latestContext ? { latestContext: transition.latestContext } : {})
     }
   }
   if (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') {

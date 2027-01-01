@@ -1,9 +1,23 @@
 import { GatewayError } from '@ai-sdk/gateway'
-import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeValidationError } from 'ai'
+import {
+  AISDKError,
+  APICallError,
+  EmptyResponseBodyError,
+  InvalidToolInputError,
+  JSONParseError,
+  RetryError,
+  TypeValidationError
+} from 'ai'
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import {
+  classifyErrorCategory,
+  extractProviderServerStatus,
+  isDashScopeModerationError,
+  stripProviderServerStatusPrefix,
+  type ErrorCategory
+} from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 import { clampSurrogateBoundary } from '../utils/text'
 
@@ -14,6 +28,9 @@ const MAX_NESTED_PROVIDER_ERROR_DEPTH = 5
 const NON_ACTIONABLE_PROVIDER_TEXT = new Set(['null', 'undefined', '[object object]', '{}', '[]'])
 const HTML_DOCUMENT_PATTERN = /(?:<!doctype\s+html\b|<html(?:\s|>))/i
 const JSON_CONTAINER_PATTERN = /\{\s*(?:["'{[]|\}|[^\s{}[\],:]+\s*:)|\[(?!\s*\d+(?:\s*,\s*\d+)*\s*\])[^\]]*(?:\]|$)/i
+const TOOL_INPUT_DIAGNOSTIC_PATTERN =
+  /^Invalid input for tool ([^\r\n]+?):\s*(JSON parsing failed|Type validation failed)\b/i
+const SAFE_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/
 
 const EMPTY_RESPONSE_MESSAGE = 'Invalid response: empty response body. Retry or switch model.'
 const INVALID_JSON_MESSAGE = 'Invalid JSON data. Retry or check the provider endpoint and model.'
@@ -26,6 +43,50 @@ const UNPROCESSABLE_RESPONSE_MESSAGE =
 
 export const PROXY_413_ERROR_MESSAGE =
   'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+
+/** A gateway in front of the provider answered HTTP 403 with something other than a JSON API error. */
+export const PROXY_403_ERROR_MESSAGE =
+  'Upstream gateway rejected the request (HTTP 403 Forbidden): the response was not a provider API error, so the request was likely blocked before reaching the provider.'
+/** Extends {@link PROXY_403_ERROR_MESSAGE}, so a substring match on that one recognizes both. */
+export const PROXY_403_LARGE_REQUEST_ERROR_MESSAGE = `${PROXY_403_ERROR_MESSAGE} The request body was large, which is a likely cause.`
+
+// The smallest body limit reverse proxies commonly ship with (nginx `client_max_body_size`).
+const LARGE_REQUEST_BODY_BYTES = 1024 * 1024
+
+function isNonJsonContentType(headers: Record<string, string> | undefined): boolean {
+  const header = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === 'content-type')
+  const mediaType = header?.[1].split(';', 1)[0].trim().toLowerCase()
+  return !!mediaType && mediaType !== 'application/json' && !mediaType.endsWith('+json')
+}
+
+/** Whether a proxy or gateway, rather than the provider API, produced this HTTP rejection. */
+export function isNonJsonProxyRejection(error: unknown, status: 403 | 413): error is APICallError {
+  if (!APICallError.isInstance(error) || error.statusCode !== status || error.data !== undefined) return false
+  const body = error.responseBody?.trim()
+  if (!body) return isNonJsonContentType(error.responseHeaders)
+  try {
+    JSON.parse(body)
+    return false
+  } catch {
+    return true
+  }
+}
+
+function hasLargeRequestBody(error: APICallError): boolean {
+  try {
+    return new TextEncoder().encode(JSON.stringify(error.requestBodyValues)).byteLength >= LARGE_REQUEST_BODY_BYTES
+  } catch {
+    return false
+  }
+}
+
+/** The message replacing a gateway's own 403 page. JSON and plain-text bodies keep the text they carry. */
+export function getProxy403ErrorMessage(error: unknown): string | undefined {
+  if (!isNonJsonProxyRejection(error, 403)) return undefined
+  const body = error.responseBody?.trim()
+  if (body && !HTML_DOCUMENT_PATTERN.test(body)) return undefined
+  return hasLargeRequestBody(error) ? PROXY_403_LARGE_REQUEST_ERROR_MESSAGE : PROXY_403_ERROR_MESSAGE
+}
 
 /**
  * Cloud gateways declare quota exhaustion in `Cherry-Error-Code` even when the body stays neutral.
@@ -76,8 +137,30 @@ function containsEncodedContainer(text: string): boolean {
   return JSON_CONTAINER_PATTERN.test(candidate) || HTML_DOCUMENT_PATTERN.test(candidate)
 }
 
+function safeToolIdentifier(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!SAFE_TOOL_NAME_PATTERN.test(trimmed)) return undefined
+  const safe = actionableText(trimmed)
+  return safe && SAFE_TOOL_NAME_PATTERN.test(safe) ? safe : undefined
+}
+
+// AI SDK tool-input errors embed the raw JSON/Markdown payload; keep only the safe header.
+function toolInputDiagnostic(text: string): string | undefined {
+  const match = TOOL_INPUT_DIAGNOSTIC_PATTERN.exec(text.trimStart().slice(0, 512))
+  if (!match) return undefined
+  const isJsonParse = match[2].toLowerCase() === 'json parsing failed'
+  const reason = isJsonParse ? 'JSON parsing failed' : 'Type validation failed'
+  const safeToolName = safeToolIdentifier(match[1])
+  if (!safeToolName) return `Invalid input for tool: ${reason}.`
+  return `Invalid input for tool ${safeToolName}: ${reason}.`
+}
+
 function providerPayloadText(value: unknown): string {
-  if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
+  if (typeof value !== 'string') return ''
+  const toolDiagnostic = toolInputDiagnostic(value)
+  if (toolDiagnostic) return toolDiagnostic
+  if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
   let parsed: unknown = value
   for (let depth = 0; depth < MAX_PROVIDER_ERROR_DECODE_DEPTH && typeof parsed === 'string'; depth += 1) {
     const text = parsed
@@ -85,6 +168,8 @@ function providerPayloadText(value: unknown): string {
     try {
       parsed = JSON.parse(text)
     } catch {
+      const nestedToolDiagnostic = toolInputDiagnostic(text)
+      if (nestedToolDiagnostic) return nestedToolDiagnostic
       if (containsEncodedContainer(text)) return ''
       return actionableText(value)
     }
@@ -290,7 +375,10 @@ function prefixedPayload(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return undefined
   const trimmed = value.trimStart()
   const stripped = trimmed.replace(HTTP_STATUS_JSON_PREFIX, '')
-  return stripped !== trimmed ? stripped : undefined
+  if (stripped !== trimmed) return stripped
+  if (extractProviderServerStatus(trimmed) === undefined) return undefined
+  const providerStripped = stripProviderServerStatusPrefix(trimmed)
+  return providerStripped !== trimmed ? providerStripped : undefined
 }
 
 function framedMessagePayload(value: unknown): string | undefined {
@@ -476,6 +564,12 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
 
 function sdkResponseDiagnostic(error: unknown): string | undefined {
   if (EmptyResponseBodyError.isInstance(error)) return EMPTY_RESPONSE_MESSAGE
+  if (InvalidToolInputError.isInstance(error)) {
+    const diagnostic = toolInputDiagnostic(error.message)
+    if (diagnostic) return diagnostic
+    const safeToolName = safeToolIdentifier(error.toolName)
+    return safeToolName ? `Invalid input for tool ${safeToolName}.` : INVALID_STRUCTURE_MESSAGE
+  }
   if (JSONParseError.isInstance(error)) return INVALID_JSON_MESSAGE
   if (TypeValidationError.isInstance(error)) return INVALID_STRUCTURE_MESSAGE
   return undefined
@@ -580,24 +674,27 @@ function serializeNestedProviderErrorAtDepth(
     const safeMessage = getSafeProviderErrorMessage(value)
     const frame = framedMessagePayload(value.message)
     const diagnostic = apiResponseDiagnostic(value, depth)
-    const message = diagnostic ?? safeMessage
+    const proxy403Message = getProxy403ErrorMessage(value)
+    const message = proxy403Message ?? diagnostic ?? safeMessage
     const category =
       value instanceof ProviderContextOverflowError
         ? value.providerErrorCategory
-        : classifyErrorCategory({
-            text: [
-              payloadText(value.responseBody),
-              payloadText(value.data),
-              providerPayloadText(value.message),
-              payloadText(frame)
-            ]
-              .filter(Boolean)
-              .join('\n'),
-            codes: [providerErrorCodes(value.responseBody), providerErrorCodes(value.data), providerErrorCodes(frame)]
-              .filter(Boolean)
-              .join('\n'),
-            status: value.statusCode
-          })
+        : proxy403Message === PROXY_403_LARGE_REQUEST_ERROR_MESSAGE
+          ? 'payload'
+          : classifyErrorCategory({
+              text: [
+                payloadText(value.responseBody),
+                payloadText(value.data),
+                providerPayloadText(value.message),
+                payloadText(frame)
+              ]
+                .filter(Boolean)
+                .join('\n'),
+              codes: [providerErrorCodes(value.responseBody), providerErrorCodes(value.data), providerErrorCodes(frame)]
+                .filter(Boolean)
+                .join('\n'),
+              status: value.statusCode
+            })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)

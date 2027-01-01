@@ -1,16 +1,21 @@
 import { stat } from 'node:fs/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 
-import { application } from '@application'
 import { loggerService } from '@logger'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
-import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
+import { isScheduledRunReportPart } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { createLocalError } from '@shared/utils/localError'
 
-import { appendAgentAttachmentPaths, withAgentContext, wrapAgentSessionDeliveryContent } from './agentUserContent'
+import { classifyInlineSlashCommand } from '../agentSession/inlineHandoffGuard'
+import {
+  appendAgentAttachmentPaths,
+  localFilePath,
+  withAgentContext,
+  wrapAgentSessionDeliveryContent
+} from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
 
 const logger = loggerService.withContext('ai:localContent')
@@ -44,7 +49,14 @@ export async function buildLocalPromptContent(
   input: AgentRuntimeUserInput,
   capabilities: LocalPromptCapabilities
 ): Promise<LocalPromptBlock[]> {
-  const message = withAgentContext(input.message, input.context)
+  const contextCount = input.context?.length ?? 0
+  const appendedContext =
+    contextCount > 0 &&
+    (input.contextPlacement !== undefined
+      ? input.contextPlacement === 'append'
+      : classifyInlineSlashCommand(input.message.data?.parts) === 'prompt')
+  const message = withAgentContext(input.message, input.context, input.contextPlacement)
+  const totalParts = message.data.parts?.length ?? 0
   const textParts: string[] = []
   const mediaBlocks: Array<Exclude<LocalPromptBlock, { type: 'text' }>> = []
   const attachments: Array<{ filename?: string; path: string }> = []
@@ -63,8 +75,8 @@ export async function buildLocalPromptContent(
       throw new Error(`Unsupported local agent input: ${part.type}`)
     }
 
-    // withAgentContext prepends history. A missing old file must not block the new turn.
-    const historical = index < (input.context?.length ?? 0)
+    // withAgentContext prepends history on ordinary turns and appends it after prompt slash commands.
+    const historical = appendedContext ? index >= totalParts - contextCount : index < contextCount
     const rawPath = localFilePath(part)
     const readablePath = rawPath ? await verifyLocalFile(rawPath) : undefined
     const unavailable = () =>
@@ -152,20 +164,4 @@ export async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType
     })
     await new Promise((resolve) => setTimeout(resolve, delayMs))
   }
-}
-
-export function localFilePath(part: FileUIPart): string | undefined {
-  const meta = readCherryMeta(part)
-  if (meta?.remoteAttachment && part.url.startsWith('file://')) {
-    return fileURLToPath(part.url)
-  }
-  if (meta?.fileEntryId) {
-    try {
-      const physicalPath = application.get('FileManager').getPhysicalPath(meta.fileEntryId)
-      return typeof physicalPath === 'string' && physicalPath.length > 0 ? physicalPath : undefined
-    } catch {
-      return undefined
-    }
-  }
-  return part.url.startsWith('file://') ? fileURLToPath(part.url) : undefined
 }

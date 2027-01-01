@@ -1,9 +1,9 @@
 import type { FileDiffContentsLoader } from '@pierre/diffs'
 import { ChevronDown, ChevronRight, FileCode2, FoldVertical, UnfoldVertical } from 'lucide-react'
-import { memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
 import { Button, Checkbox, type CheckedState, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { cn } from '@renderer/utils/style'
@@ -110,7 +110,7 @@ export const DiffFileSection = memo(function DiffFileSection({
   }, [state.panelActive, collapsed, isActivated])
 
   // Record body height while hydrated so dehydration preserves scroll geometry across layout changes.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (collapsed || isDehydrated) return
     const measured = bodyRef.current?.getBoundingClientRect().height
     if (measured && measured > 0) lastMeasuredHeightRef.current = measured
@@ -397,7 +397,7 @@ export const DiffFileSection = memo(function DiffFileSection({
           ) : !file.binary ? (
             <span
               title={pluginId ? undefined : t('agent.diff.cumulative')}
-              className="flex shrink-0 items-center gap-1 font-code text-[11px] tabular-nums">
+              className="font-code flex shrink-0 items-center gap-1 text-[11px] tabular-nums">
               <span className="text-success">+{file.additions}</span>
               <span className="text-destructive">-{file.deletions}</span>
             </span>
@@ -408,7 +408,7 @@ export const DiffFileSection = memo(function DiffFileSection({
             <label
               htmlFor={reviewedCheckboxId}
               className={cn(
-                'inline-flex h-6 cursor-pointer select-none items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
+                'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs transition-colors select-none',
                 reviewed
                   ? 'border-success/30 bg-success/10 text-success'
                   : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'

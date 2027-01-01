@@ -25,6 +25,7 @@ import {
   type PendingHarnessContext,
   planSessionTransitionTx,
   type ReclaimableHarnessContext,
+  resolveBranchContextAllocationTx,
   resolveExecutionTransition,
   type TargetAgentRuntime,
   toHarnessContext,
@@ -482,6 +483,214 @@ describe('planSessionTransitionTx', () => {
       kind: 'create_fresh',
       handoffCutoffMessageId: asProductMessageId(a2Clean.id),
       supersedesPriorSessionContexts: false
+    })
+  })
+
+  it('reuses settled exact-branch active context even when an input-bound staged follow-up exists outside the branch head', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'sess-plan'))
+    const hDur = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'pi-durable',
+        durableStoreId: contexts.createDurableStoreTx(dbh.db, 'staged-reuse.sqlite', 'bound').id
+      }).id,
+      'dur-staged-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: rootId,
+      contextId: hDur.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first turn' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u1.id,
+      contextId: hDur.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'first answer' }] } }
+    })
+
+    // Stage a follow-up message bound to hDur via inputContextId without advancing the branch head past a1.
+    const staged = messages.saveMessage({
+      sessionId: 'sess-plan',
+      stageFollowup: true,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'staged follow-up' }] } }
+    })
+    messages.bindInputContextTx(dbh.db, 'sess-plan', staged.id, hDur.id)
+
+    // Reconnecting at the settled committed answer a1 must reuse hDur (not create_fresh).
+    const allocation = resolveBranchContextAllocationTx(dbh.db, 'sess-plan', targetDurable, a1.id)
+    expect(allocation).toMatchObject({ kind: 'reuse', context: { id: hDur.id } })
+  })
+
+  it('preserves a newly published reserved_pending edit fork created after an earlier manual compaction', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'sess-plan'))
+    const store = contexts.createDurableStoreTx(dbh.db, 'post-compact-edit.sqlite', 'bound')
+    const hOrig = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id
+      }).id,
+      'dur-orig-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: rootId,
+      contextId: hOrig.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u1.id,
+      contextId: hOrig.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
+    })
+    // Complete a manual /compact on hOrig, then continue conversation.
+    const compactAnchor = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'manual',
+                contextId: hOrig.id,
+                summary: 'Compacted earlier turns',
+                firstKeptMessageId: a1.id
+              }
+            }
+          ]
+        }
+      }
+    })
+    const u2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: compactAnchor.id,
+      contextId: hOrig.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'turn 2' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u2.id,
+      contextId: hOrig.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 2' }] } }
+    })
+
+    // Edit-and-resend a later input after the earlier manual compaction: publish a new active edit
+    // reservation context stamped on the replacement user input and pending assistant (matches
+    // AgentChatContextProvider + AgentSessionForkOperations).
+    const hEdit = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id
+      }).id,
+      'dur-edit-fork-2',
+      { supersedeSession: false }
+    ).activated
+    const uEdit = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a2.id,
+      contextId: hEdit.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'edited turn 3' }] } }
+    })
+    const aEditPending = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: uEdit.id,
+      contextId: hEdit.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+
+    // Pending assistant MUST resume the exact published edit reservation (hEdit) and durable store.
+    const allocation = resolveBranchContextAllocationTx(dbh.db, 'sess-plan', targetDurable, aEditPending.id)
+    expect(allocation).toMatchObject({
+      kind: 'reuse',
+      context: { id: hEdit.id, durableStoreId: store.id }
+    })
+  })
+
+  it('allocates create_fresh for excludeContextId without detaching it so sibling branches keep native continuation (AC4)', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'sess-plan'))
+    const hClaude = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude' }
+      }).id,
+      'cc-shared-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: rootId,
+      contextId: hClaude.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Shared turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u1.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude' },
+        data: { parts: [{ type: 'text', text: 'Shared reply 1' }] }
+      }
+    })
+
+    // Branch 1 switches to Durable and back, then requests rollover excluding hClaude.
+    const hDur = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'pi-durable',
+        durableStoreId: contexts.createDurableStoreTx(dbh.db, 'dur-roll.sqlite', 'bound').id,
+        handoffCutoffMessageId: a1.id,
+        handoffStatus: 'pending'
+      }).id,
+      'dur-roll-1'
+    ).activated
+    const b1u2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      contextId: hDur.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Branch 1 durable turn' }] } }
+    })
+    const b1a2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: b1u2.id,
+      contextId: hDur.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Branch 1 reply' }] } }
+    })
+
+    // Sibling Branch 2 forks off a1 before rollover.
+    const b2u2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      contextId: hDur.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Branch 2 sibling turn' }] } }
+    })
+
+    const allocation = resolveBranchContextAllocationTx(dbh.db, 'sess-plan', targetClaude, b1a2.id, {
+      excludeContextId: hClaude.id
+    })
+    expect(allocation).toMatchObject({
+      kind: 'create_fresh',
+      cutoffMessageId: asProductMessageId(b1a2.id)
+    })
+    expect(allocation.detached).toBeUndefined()
+
+    // hClaude remains active with nativeThreadId intact so sibling Branch 2 still plans resume_with_delta on hClaude.
+    const hClaudeAfter = contexts.context(hClaude.id)
+    expect(hClaudeAfter.status).toBe('active')
+    expect(hClaudeAfter.nativeThreadId).toBe('cc-shared-1')
+    expect(planSessionTransitionTx(dbh.db, 'sess-plan', targetClaude, b2u2.id).plan).toMatchObject({
+      kind: 'resume_with_delta',
+      context: { id: asHarnessContextId(hClaude.id) }
     })
   })
 })

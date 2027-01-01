@@ -1,10 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import {
-  parseCommunityManifest,
-  parseOfficialManifest
-} from '../../src/main/features/plugins/package/official/manifest'
+import { parseCommunityManifest, parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
+
+import { validateProject } from '../../packages/plugin-cli/src/project'
 import { packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
 
@@ -22,7 +21,7 @@ async function run([command, ...args]: string[]) {
   }
   if (!path || path.startsWith('--') || rest.length || !['schemas', 'validate'].includes(command)) {
     throw new Error(
-      'Expected plugin:pack [--community] <build> <output> | plugin:verify [--community] <package.tgz> [integrity] | plugin:schemas [--community] <directory> | plugin:validate [--community] <plugin.json>'
+      'Expected plugin:pack [--community] <build> <output> | plugin:verify [--community] <package.tgz> [integrity] | plugin:schemas [--community] <directory> | plugin:validate [--community] <plugin.json or directory>'
     )
   }
   if (command === 'schemas') {
@@ -34,8 +33,11 @@ async function run([command, ...args]: string[]) {
     }
   } else {
     const parse = channel === 'community' ? parseCommunityManifest : parseOfficialManifest
-    const { pluginId, version } = parse(readFileSync(path))
-    console.log(`Valid manifest for ${pluginId}@${version}`)
+    const {
+      manifest: { pluginId, version },
+      directory
+    } = validateProject(path, parse)
+    console.log(`Valid ${directory ? 'plugin listing' : 'manifest'} for ${pluginId}@${version}`)
   }
 }
 

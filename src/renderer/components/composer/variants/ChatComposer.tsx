@@ -59,21 +59,29 @@ import type { ComposerAttachment } from '@renderer/utils/message/composerAttachm
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
+import { getProviderDisplayName } from '@renderer/utils/naming'
 import { getUnavailableReasoningEfforts } from '@renderer/utils/reasoning'
-import type { ComposerChatTarget, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  type ComposerChatTarget,
+  type ComposerQueuedMessagePayload
+} from '@shared/ai/transport'
+import { DataApiError } from '@shared/data/api/errors'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { AssistantTurnOptions, CherryMessagePart } from '@shared/data/types/message'
 import {
   type Model,
+  parseUniqueModelId,
   type ReasoningSummary,
   type ServiceTierSelection,
   type UniqueModelId
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
@@ -82,6 +90,7 @@ import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../composerDraft'
+import { DictationFailureNotice } from '../DictationFailureNotice'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
@@ -157,6 +166,27 @@ const EMPTY_MODELS: Model[] = []
 const isChatModel = (model: Model) => !isNonChatModel(model)
 const resolveCurrentModelRecord = (candidate: Model, currentModels: readonly Model[]) =>
   currentModels.find((current) => current.id === candidate.id) ?? candidate
+const getBlockedDisabledProviderForPayload = (
+  payload: ComposerQueuedMessagePayload,
+  providers: readonly Provider[],
+  queueModels: readonly Model[],
+  runtimeModel: Model | undefined
+) => {
+  if (payload.mentionedModels?.length) {
+    for (const modelId of payload.mentionedModels) {
+      const provider = providers.find((candidate) => candidate.id === parseUniqueModelId(modelId).providerId)
+      if (provider?.isEnabled === false) return provider
+    }
+  }
+  const payloadModels = payload.mentionedModels?.length
+    ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
+    : runtimeModel
+      ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
+      : EMPTY_MODELS
+  return payloadModels
+    .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
+    .find((provider) => provider?.isEnabled === false)
+}
 const openChatMcpStatusPanel = ({
   unifiedPanelControl
 }: {
@@ -168,6 +198,7 @@ export type { ChatComposerResolvedContext, ChatContextUsageSource }
 export interface ChatConversationControlsSnapshot {
   scopeKey: string
   supportsImageInput: boolean
+  turnOptions: AssistantTurnOptions
   mentionedModels: Model[]
   mentionedModelSelectorValue: Model[]
   lockedMentionedModels: Model[]
@@ -1022,10 +1053,7 @@ const ChatComposerInner = ({
   const shouldLoadProviders =
     !resolvedProviders &&
     Boolean(
-      runtimeModel ||
-      mentionedModels.length > 0 ||
-      mentionedModelSelectorValue.length > 0 ||
-      lockedMentionedModels.length > 0
+      runtimeModel || mentionedModels.length > 0 || mentionedModelSelectorValue.length > 0 || originalModels.length > 0
     )
   const { providers: loadedProviders } = useProviders(undefined, { enabled: shouldLoadProviders })
   const providers = resolvedProviders ?? loadedProviders
@@ -1090,6 +1118,20 @@ const ChatComposerInner = ({
   // Advice follows the resend set, even when inherited replies do not activate the selector lock.
   const nonChatReason = hasNonChatModel
     ? t(resendModelIds.length > 1 ? 'chat.input.non_chat_model_locked' : 'chat.input.non_chat_model')
+    : undefined
+  const disabledProvider = !validationPending
+    ? currentSubmittedModels
+        .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
+        .find((provider) => provider?.isEnabled === false)
+    : undefined
+  const hasInheritedEditTargets = isEditingUserMessage && resendModelIds.length > 0
+  // Single-model resends use the assistant default, so the picker must update that default.
+  const useMentionedModelSelectorForControls =
+    useMentionedModelSelector && !(isEditingUserMessage && assistantId && !hasInheritedEditTargets)
+  const disabledProviderReason = disabledProvider
+    ? t(hasInheritedEditTargets ? 'error.chat.provider_disabled_locked' : 'error.chat.provider_disabled', {
+        provider: getProviderDisplayName(disabledProvider)
+      })
     : undefined
   // Without an assistant, persistent request controls have no owner. Keep per-turn Fast available.
   const speedControlModel = useMemo(
@@ -1175,10 +1217,29 @@ const ChatComposerInner = ({
     },
     [selectedAssistantId, updateAssistantSettings]
   )
+  const composerTurnOptions = useMemo<AssistantTurnOptions>(
+    () => ({
+      reasoningEffort:
+        assistantId && speedControlModel
+          ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
+          : assistantId
+            ? reasoningEffort
+            : 'default',
+      serviceTier:
+        assistantId && speedControlModel
+          ? resolveSupportedServiceTier(speedControlModel, serviceTier)
+          : assistantId
+            ? serviceTier
+            : 'standard',
+      fastMode: fastMode && speedControlModel?.supportsFastMode === true
+    }),
+    [assistantId, fastMode, reasoningEffort, serviceTier, speedControlModel, unavailableReasoningEfforts]
+  )
   const conversationControlsSnapshot = useMemo<ChatConversationControlsSnapshot>(
     () => ({
       scopeKey,
       supportsImageInput,
+      turnOptions: composerTurnOptions,
       mentionedModels,
       mentionedModelSelectorValue,
       lockedMentionedModels,
@@ -1190,6 +1251,7 @@ const ChatComposerInner = ({
       onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore
     }),
     [
+      composerTurnOptions,
       handleMentionedModelMultiSelectModeChange,
       handleMentionedModelSelectorRestore,
       handleMentionedModelsSelect,
@@ -1788,19 +1850,9 @@ const ChatComposerInner = ({
             ? submittedMentionedModels.map((currentModel) => currentModel.id)
             : undefined,
           reasoningEffortSelection: assistantId ? reasoningEffort : 'default',
-          reasoningEffort:
-            assistantId && speedControlModel
-              ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
-              : assistantId
-                ? reasoningEffort
-                : 'default',
-          serviceTier:
-            assistantId && speedControlModel
-              ? resolveSupportedServiceTier(speedControlModel, serviceTier)
-              : assistantId
-                ? serviceTier
-                : 'standard',
-          ...(fastMode && speedControlModel?.supportsFastMode === true ? { fastMode: true } : {}),
+          reasoningEffort: composerTurnOptions.reasoningEffort,
+          serviceTier: composerTurnOptions.serviceTier,
+          ...(composerTurnOptions.fastMode ? { fastMode: true } : {}),
           chatTarget: chatTargetProp ?? composerStateStore?.getSnapshot().chatTarget
         })
       })
@@ -1821,13 +1873,10 @@ const ChatComposerInner = ({
       assistantId,
       chatTargetProp,
       composerStateStore,
-      fastMode,
+      composerTurnOptions,
       files,
       reasoningEffort,
-      serviceTier,
       selectedKnowledgeBasesInScope,
-      speedControlModel,
-      unavailableReasoningEfforts,
       submittedMentionedModels
     ]
   )
@@ -1835,6 +1884,7 @@ const ChatComposerInner = ({
   const canSubmitPayload = useCallback(
     (payload: ComposerQueuedMessagePayload) => {
       if (payload.mentionedModels?.length && areModelsLoading) return false
+      if (getBlockedDisabledProviderForPayload(payload, providers, queueModels, runtimeModel)) return false
       const payloadModels = payload.mentionedModels?.length
         ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
         : runtimeModel
@@ -1842,7 +1892,7 @@ const ChatComposerInner = ({
           : EMPTY_MODELS
       return !payloadModels.some(isNonChatModel)
     },
-    [areModelsLoading, queueModels, runtimeModel]
+    [areModelsLoading, providers, queueModels, runtimeModel]
   )
 
   const sendQueuedPayload = useCallback(
@@ -1868,7 +1918,8 @@ const ChatComposerInner = ({
         return true
       } catch (error) {
         logger.warn('send failed', { error })
-        toast.errorFromException(error ?? new Error(t('chat.input.send_failed')))
+        const summary = t('chat.input.send_failed')
+        toast.errorFromException(error ?? new Error(summary), { title: summary })
         return false
       } finally {
         setSendingScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
@@ -2024,7 +2075,7 @@ const ChatComposerInner = ({
       if (editSaveInFlightSessionIdRef.current === editingSessionId) return
 
       const isAssistantReply = editingMessageForCurrentTopic.message.role === 'assistant'
-      if (resend && !isAssistantReply && hasNonChatModel) return
+      if (resend && !isAssistantReply && (hasNonChatModel || disabledProvider)) return
       if (!chatWrite) {
         toast.error(t('message.error.operation_unavailable'))
         return
@@ -2059,23 +2110,7 @@ const ChatComposerInner = ({
         if (isAssistantReply || !resend) {
           await chatWrite.editMessage(editingMessageForCurrentTopic.message.id, savedParts)
         } else {
-          const editedTurnOptions = isMentionedModelSelectorLocked
-            ? undefined
-            : {
-                reasoningEffort:
-                  assistantId && speedControlModel
-                    ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
-                    : assistantId
-                      ? reasoningEffort
-                      : 'default',
-                serviceTier:
-                  assistantId && speedControlModel
-                    ? resolveSupportedServiceTier(speedControlModel, serviceTier)
-                    : assistantId
-                      ? serviceTier
-                      : 'standard',
-                fastMode: fastMode && speedControlModel?.supportsFastMode === true
-              }
+          const editedTurnOptions = isMentionedModelSelectorLocked ? undefined : composerTurnOptions
           await chatWrite.forkAndResend(editingMessageForCurrentTopic.message.id, savedParts, editedTurnOptions)
         }
         if (reasoningChanged) toast.success(t('message.reasoning.saved'))
@@ -2085,7 +2120,10 @@ const ChatComposerInner = ({
         }
       } catch (error) {
         logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
-        toast.error(t('message.error.operation_unavailable'))
+        const isDisabledProviderError =
+          aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED ||
+          (error instanceof DataApiError && error.message.includes(aiStreamAdmissionReasons.PROVIDER_DISABLED))
+        toast.error(t(isDisabledProviderError ? 'error.provider_disabled' : 'message.error.operation_unavailable'))
       } finally {
         if (editSaveInFlightSessionIdRef.current === editingSessionId) {
           editSaveInFlightSessionIdRef.current = null
@@ -2096,21 +2134,17 @@ const ChatComposerInner = ({
       }
     },
     [
-      assistantId,
       buildEditedMessageParts,
       chatWrite,
+      composerTurnOptions,
+      disabledProvider,
       editingMessageForCurrentTopic,
       editingMessageForCurrentTopicRef,
       editingReasoning,
-      fastMode,
       hasNonChatModel,
       isMentionedModelSelectorLocked,
       reasoningDraft,
-      reasoningEffort,
-      serviceTier,
       restoreSavedDraft,
-      speedControlModel,
-      unavailableReasoningEfforts,
       stopEditing,
       t
     ]
@@ -2134,6 +2168,10 @@ const ChatComposerInner = ({
 
       if (isValidationBlockingSend) return
       if (hasNonChatModel && editingMessageForCurrentTopic?.message.role !== 'assistant') return
+      if (disabledProviderReason && editingMessageForCurrentTopic?.message.role !== 'assistant') {
+        toast.error(disabledProviderReason)
+        return
+      }
 
       if (editingMessageForCurrentTopic) {
         if (quotaBlocksSend && editingMessageForCurrentTopic.message.role !== 'assistant') return
@@ -2212,6 +2250,7 @@ const ChatComposerInner = ({
       exitInputHistoryPreview,
       setQueuedEdit,
       commitEditedMessage,
+      disabledProviderReason,
       draftCacheScopeKey,
       editingMessageForCurrentTopic,
       enqueueFollowup,
@@ -2314,7 +2353,7 @@ const ChatComposerInner = ({
           mentionedModelSelectorValue={mentionedModelSelectorValue}
           lockedMentionedModels={lockedMentionedModels}
           mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
-          useMentionedModelSelector={useMentionedModelSelector}
+          useMentionedModelSelector={useMentionedModelSelectorForControls}
           selectModelLabel={runtimeModelPending ? t('common.loading') : t('button.select_model')}
           side="top"
           align="end"
@@ -2344,7 +2383,7 @@ const ChatComposerInner = ({
       runtimeModelPending,
       speedControlConfig,
       t,
-      useMentionedModelSelector
+      useMentionedModelSelectorForControls
     ]
   )
 
@@ -2362,7 +2401,7 @@ const ChatComposerInner = ({
     mentionedModelSelectorValue,
     lockedMentionedModels,
     mentionedModelMultiSelectMode,
-    useMentionedModelSelector,
+    useMentionedModelSelector: useMentionedModelSelectorForControls,
     shouldAutoSelectCreatedAssistant: Boolean(onDraftAssistantChange),
     selectModelLabel: runtimeModelPending ? t('common.loading') : t('button.select_model'),
     topBarPortalAvailable,
@@ -2385,6 +2424,15 @@ const ChatComposerInner = ({
           if (areModelsLoading) return
           const item = queuedFollowups.find((entry) => entry.id === id)
           if (item && !canSubmitPayload(item.payload)) {
+            const blockedProvider = getBlockedDisabledProviderForPayload(
+              item.payload,
+              providers,
+              queueModels,
+              runtimeModel
+            )
+            if (blockedProvider) {
+              toast.error(t('error.chat.provider_disabled', { provider: getProviderDisplayName(blockedProvider) }))
+            }
             setFollowupPaused(true)
             return
           }
@@ -2406,22 +2454,39 @@ const ChatComposerInner = ({
       />
     ) : undefined
 
-  const codexSignInNotice = codexSignInRequired ? (
-    <div
-      role="status"
-      className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
-      <span className="flex-1 text-xs">
-        {t('error.chat.provider_sign_in_required', { provider: codexProvider.name })}
-      </span>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => openSettingsTab(`/settings/provider?id=${OPENAI_CODEX_PROVIDER_ID}`)}>
-        {t('code.open_provider_settings')}
-      </Button>
-    </div>
-  ) : null
+  const disabledProviderNotice =
+    disabledProvider && disabledProviderReason && editingMessageForCurrentTopic?.message.role !== 'assistant' ? (
+      <div
+        role="status"
+        className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
+        <span className="flex-1 text-xs">{disabledProviderReason}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openSettingsTab(`/settings/provider?id=${encodeURIComponent(disabledProvider.id)}`)}>
+          {t('code.open_provider_settings')}
+        </Button>
+      </div>
+    ) : null
+
+  const codexSignInNotice =
+    !disabledProvider && codexSignInRequired ? (
+      <div
+        role="status"
+        className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
+        <span className="flex-1 text-xs">
+          {t('error.chat.provider_sign_in_required', { provider: codexProvider.name })}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openSettingsTab(`/settings/provider?id=${OPENAI_CODEX_PROVIDER_ID}`)}>
+          {t('code.open_provider_settings')}
+        </Button>
+      </div>
+    ) : null
 
   const isSaveDisabled =
     (text.trim().length === 0 && files.length === 0) ||
@@ -2436,6 +2501,7 @@ const ChatComposerInner = ({
     !!missingAssistantMessage ||
     !!missingModelMessage ||
     !!missingSelectedModelMessage
+  const voiceTargetId = `composer:chat:${streamScopeKey}`
 
   return (
     <ComposerToolDerivedStateProvider
@@ -2458,13 +2524,14 @@ const ChatComposerInner = ({
               <Alert type="warning" showIcon message={nonChatReason} />
             ) : undefined
           }
-          voiceTarget={{ targetId: `composer:chat:${streamScopeKey}`, sourceEntityId: streamScopeKey }}
+          voiceTarget={{ targetId: voiceTargetId, sourceEntityId: streamScopeKey }}
           text={text}
           onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
           onDraftChange={handleDocumentChange}
           onCompositionChange={draftBinding.onCompositionChange}
           tokens={tokens}
           draftTokens={draftTokens}
+          editingFollowup={queuedFollowups.some((item) => item.editing)}
           managedTokenKinds={
             isKnowledgeBaseDraftHydrated ? CHAT_MANAGED_TOKEN_KINDS : CHAT_MANAGED_TOKEN_KINDS_BEFORE_KNOWLEDGE_RESTORE
           }
@@ -2477,10 +2544,13 @@ const ChatComposerInner = ({
             isSaveDisabled ||
             (quotaBlocksSend && !editingMessageForCurrentTopic) ||
             isValidationBlockingSend ||
-            (hasNonChatModel && editingMessageForCurrentTopic?.message.role !== 'assistant')
+            ((hasNonChatModel || Boolean(disabledProvider)) &&
+              editingMessageForCurrentTopic?.message.role !== 'assistant')
           }
           sendBlockedReason={
-            (editingMessageForCurrentTopic?.message.role !== 'assistant' ? nonChatReason : undefined) ??
+            (editingMessageForCurrentTopic?.message.role !== 'assistant'
+              ? (nonChatReason ?? disabledProviderReason)
+              : undefined) ??
             (isValidationBlockingSend || isSavingEdit || isDirectSending || sendDisabled || hasPendingReference
               ? t('common.loading')
               : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage))
@@ -2527,7 +2597,9 @@ const ChatComposerInner = ({
                 isMentionedModelSelectorLocked={isMentionedModelSelectorLocked}
                 onSelectSubscriptionModel={selectSubscriptionModel}
               />
+              <DictationFailureNotice targetId={voiceTargetId} focusInput={() => actionsRef.current.focus()} />
               {followupsDock}
+              {disabledProviderNotice}
               {codexSignInNotice}
             </>
           }

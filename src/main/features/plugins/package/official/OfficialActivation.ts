@@ -5,14 +5,17 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
+import type { PluginMcpChanges } from '@data/services/McpServerService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
+import { applyPluginMcpProjectionTx } from '../../projection/mcpProjector'
 import { officialRoot, packagePath, readPayload } from './installed'
-import { readOfficialJson } from './manifest'
 import type { OfficialPluginClient, VerifiedPackage } from './OfficialPluginClient'
 
 const logger = loggerService.withContext('OfficialActivation')
@@ -28,10 +31,10 @@ const pendingPath = (id: string) => AbsoluteFilePathSchema.parse(join(officialRo
 
 export interface PreparedOfficialPlugin {
   /** Synchronously expose a healthy private registration after the installation commit. */
-  publish(): void
+  publish(serverIds: ReadonlyMap<string, string>): void
+  readonly mcpKeys: readonly string[]
   /** An unknown resource owner cannot participate in a live replacement. */
   switchState?(): 'live' | 'busy' | 'restart'
-  setWorkerApproval?(expiresAt: number): boolean
   /** Revoke calls before awaiting the drain. Disposal must be retryable. */
   dispose(): Promise<void>
 }
@@ -126,36 +129,26 @@ export class OfficialActivation {
     )
   }
 
-  timing(row: InstalledPlugin, version: string, digest: string) {
+  timing(row: InstalledPlugin) {
     if (row.installState !== 'installed-enabled') return 'disabled'
-    return this.switchState(row, version, digest)
+    return this.switchState(row)
   }
 
-  private switchState(row: InstalledPlugin, version: string, digest: string): 'live' | 'busy' | 'restart' {
+  private switchState(row: InstalledPlugin): 'live' | 'busy' | 'restart' {
     const { id } = row
     const previous = this.executed.get(id)
     if (this.restartRequired.has(id) || this.faulted.has(id)) return 'restart'
     if (!previous) return 'live'
-    if (
-      previous.digest !== row.digest ||
-      !previous.tracked ||
-      !this.client.approves(id, row.version, row.digest, 'live') ||
-      !this.client.approves(id, version, digest, 'live')
-    )
-      return 'restart'
+    if (previous.digest !== row.digest || !previous.tracked) return 'restart'
     const running = this.live.get(id)
     return running ? (running.switchState?.() ?? 'restart') : 'live'
   }
 
   async revalidate(row: InstalledPlugin) {
-    const running = this.live.get(row.id)
-    if (!running) return false
+    if (!this.live.has(row.id)) return false
     try {
-      return await this.inspect(
-        row,
-        undefined,
-        (pkg) => running.setWorkerApproval?.(pkg.approval?.worker ? pkg.archive.expiresAt * 1000 : 0) ?? false
-      )
+      await this.inspect(row, undefined, () => {})
+      return false
     } catch {
       await this.disable(row.id)
       this.faulted.add(row.id)
@@ -170,10 +163,10 @@ export class OfficialActivation {
     if (!pending || pending.phase !== 'approved' || pending.base !== row.digest)
       throw new Error('Missing approved update')
     await this.revalidate(row)
-    if (!this.live.has(id) || this.switchState(row, pending.version, pending.candidate) !== 'live') return row
+    if (!this.live.has(id) || this.switchState(row) !== 'live') return row
     // Recheck after the last await. dispose fences dispatch synchronously in the very same turn.
-    const next = await this.inspect(row, pending, (pkg) => {
-      if (!pkg.approval?.live || this.switchState(row, pending.version, pending.candidate) !== 'live') return
+    const next = await this.inspect(row, pending, () => {
+      if (this.switchState(row) !== 'live') return
       return { drain: this.disable(id) }
     })
     if (!next) return row
@@ -208,7 +201,7 @@ export class OfficialActivation {
         pending &&
         pending.phase === 'approved' &&
         pending.base === row.digest &&
-        this.switchState(row, pending.version, pending.candidate) === 'live' &&
+        this.switchState(row) === 'live' &&
         !(await this.client.needsCatalogRefresh())
       ) {
         await writePending(id, { ...pending, phase: 'trial' })
@@ -216,23 +209,22 @@ export class OfficialActivation {
       }
       const verified = await this.inspect(row, change, (pkg) => pkg)
       this.client.signal.throwIfAborted()
-      if (
-        change &&
-        previous &&
-        (!verified.approval?.live || this.switchState(row, change.version, change.candidate) !== 'live')
-      )
-        throw new Error('Live replacement approval changed')
+      if (change && previous && this.switchState(row) !== 'live') throw new Error('Live replacement state changed')
       const generation = (this.generations.get(id) ?? 0) + 1
       this.generations.set(id, generation)
       enteredTrial = !!change
       this.executed.set(id, { digest: verified.archive.digest, tracked: false })
       prepared = await this.prepare(verified, this.client.signal, generation)
       this.client.signal.throwIfAborted()
+      const projections = prepared.mcpKeys.map((key) => ({
+        key,
+        name: `${id} / ${key}`,
+        type: 'inMemory' as const
+      }))
+      let changes: PluginMcpChanges | undefined
+      const serverIds = new Map<string, string>()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) => {
-        if (change && previous && (!pkg.approval?.live || !this.client.approves(id, row.version, row.digest, 'live')))
-          throw new Error('Live replacement approval changed')
-        prepared?.setWorkerApproval?.(pkg.approval?.worker ? pkg.archive.expiresAt * 1000 : 0)
         return application.get('DbService').withWriteTx((tx) => {
           this.client.signal.throwIfAborted()
           const base = pluginInstallationService.getByIdTx(tx, id)
@@ -243,7 +235,7 @@ export class OfficialActivation {
             base.installState !== row.installState
           )
             throw new Error('Installation changed during activation')
-          return pluginInstallationService.upsertTx(tx, {
+          const installation = pluginInstallationService.upsertTx(tx, {
             id,
             source: 'official',
             sourceUrl: pkg.release.assetUrl,
@@ -252,10 +244,21 @@ export class OfficialActivation {
             digest: pkg.archive.digest,
             installState: 'installed-enabled'
           })
+          changes = applyPluginMcpProjectionTx(tx, id, projections, true)
+          for (const component of pluginComponentService.listByPluginAndKindTx(tx, id, 'mcp')) {
+            if (component.targetId) serverIds.set(component.componentKey, component.targetId)
+          }
+          return installation
         })
       })
       this.live.set(id, prepared)
-      prepared.publish()
+      prepared.publish(serverIds)
+      if (changes && (serverIds.size || changes.removed.length)) {
+        await application
+          .get('McpRuntimeService')
+          .reconcilePluginServers(id, changes)
+          .catch((error) => logger.warn('Failed to reconcile hosted MCP servers', { id, error }))
+      }
       this.executed.set(id, {
         digest: committed.digest,
         tracked: (prepared.switchState?.() ?? 'restart') !== 'restart'

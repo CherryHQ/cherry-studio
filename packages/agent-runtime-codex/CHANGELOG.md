@@ -1,5 +1,26 @@
 # @cherrystudio/agent-runtime-codex
 
+## 0.3.6
+
+### Patch Changes
+
+- [#31412](https://github.com/CherryHQ/cherry-studio/pull/31412) [`1e3cc84`](https://github.com/CherryHQ/cherry-studio/commit/1e3cc8454fdbc872c8b90490d05e853dfd795232) Thanks [@1lck](https://github.com/1lck)! - Support stdio MCP server configuration (`command`, `args`, `env`, `envVars`) in Codex session launch and thread options.
+
+## 0.3.5
+
+### Patch Changes
+
+- [#31228](https://github.com/CherryHQ/cherry-studio/pull/31228) [`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034) Thanks [@1lck](https://github.com/1lck)! - Add browser-safe MCP endpoint and skill mount contracts, Claude plugin mount adapter, and single-entry Cherry gateway wiring for Codex and Cursor.
+- Updated dependencies [[`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034), [`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034)]:
+  - @cherrystudio/agent-runtime@0.3.3
+
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88)]:
+  - @cherrystudio/agent-runtime@0.3.2
+
 ## 0.3.3
 
 ### Patch Changes

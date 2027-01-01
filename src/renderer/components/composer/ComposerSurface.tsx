@@ -108,7 +108,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   onTextChangeRef.current = props.onTextChange
 
   const fallbackVoiceAdapterRef = useRef<
-    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange'> | undefined
+    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange' | 'setDictationPreview'> | undefined
   >(undefined)
   if (!fallbackVoiceAdapterRef.current) {
     fallbackVoiceAdapterRef.current = {
@@ -158,7 +158,11 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       owner: window,
       captureReplaceRange: () => voiceInputAdapterRef.current.captureReplaceRange?.() ?? null,
       replaceRange: (range, text) =>
-        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false)
+        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false),
+      setPreview: (preview) =>
+        // Empty text is a revoked transcript: like null, it only removes what is already shown.
+        (!preview?.text || editableRef.current !== false) &&
+        (voiceInputAdapterRef.current.setDictationPreview?.(preview) ?? false)
     })
   }, [voiceSourceEntityId, voiceTargetId])
 
@@ -516,7 +520,13 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             }}
           />
         )}
-        <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
+        {props.editorOverlay}
+        <ComposerFocusShortcut
+          focus={() => textareaRef.current?.focus()}
+          editable={props.editable}
+          inputRef={textareaRef}
+          draft={props}
+        />
       </div>
 
       <div
@@ -573,7 +583,11 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           {/* The tray tucks under the input bar, so notices go above it rather than between. */}
           {aboveControls ? props.queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
+            <div
+              className={cn(
+                'relative z-0 min-w-0 bg-muted/65 px-2.5 pt-1 dark:bg-muted/35',
+                minimalHome ? '-mb-5 rounded-t-[20px] pb-6' : '-mb-4 rounded-t-2xl pb-5'
+              )}>
               {aboveControls}
             </div>
           ) : null}

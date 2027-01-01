@@ -2,6 +2,7 @@ import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
+import { PROXY_403_ERROR_MESSAGE, PROXY_403_LARGE_REQUEST_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
@@ -95,6 +96,18 @@ describe('classifyError', () => {
         '/settings/general'
       )
       expect(classifyError(makeSignInRefusal(providerId), providerId).navTarget).toBe('/settings/profile')
+    })
+  })
+
+  it.each([
+    '500: {"error":{"cause":{"name":"Error","message":"net::ERR_NETWORK_ACCESS_DENIED"},"message":"net::ERR_NETWORK_ACCESS_DENIED","type":"server_error","code":"internal_error"}}',
+    'OpenAI API error (500): {"cause":{"name":"Error","message":"net::ERR_NETWORK_ACCESS_DENIED"},"message":"net::ERR_NETWORK_ACCESS_DENIED","type":"server_error","code":"internal_error"}'
+  ])('keeps a transport failure diagnosed as network despite its synthetic 500 envelope: %s', (message) => {
+    const error = makeError({ message, providerErrorCategory: 'network' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'network',
+      i18nKey: 'error.diagnosis.network',
+      navTarget: '/settings/general'
     })
   })
 
@@ -217,6 +230,40 @@ describe('classifyError', () => {
     ]) {
       expect(classifyError(error).i18nKey).not.toBe(key)
     }
+  })
+
+  it('diagnoses top-level combinator 400 rejections for MCP tools as invalid_tool_schema (#31195)', () => {
+    const key = 'error.diagnosis.invalid_tool_schema'
+    const message =
+      "Invalid schema for function 'mcp__qa_oneof_31195__oneof_tool': schema must have type 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level."
+    const responseBody = JSON.stringify({
+      error: {
+        message,
+        type: 'AI_APICallError',
+        param: { statusCode: 400, name: 'AI_APICallError', isRetryable: false },
+        code: 'bad_request'
+      }
+    })
+    const workError = serializeError(new Error(`400: ${responseBody}`))
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody,
+        url: 'https://relay.example/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    for (const error of [workError, apiError, makeCopiedRetry('Bad Request', [apiError])]) {
+      expect(classifyError(error, 'custom')).toEqual({
+        category: 'bad_request',
+        i18nKey: key,
+        navTarget: '/settings/provider?id=custom'
+      })
+    }
+    expect(classifyError(makeError({ statusCode: 401, message })).i18nKey).not.toBe(key)
+    expect(classifyError(makeError({ statusCode: 400, message, errorSource: 'local' })).i18nKey).not.toBe(key)
   })
 
   describe('image-only file_data rejection (#27613)', () => {
@@ -388,7 +435,8 @@ describe('classifyError', () => {
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
     ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
-    ['codemode', '{"code":"console.log(123']
+    ['codemode', '{"code":"console.log(123'],
+    ['mcp:write', '{"path":"draft.md","content":"connection reset']
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
@@ -672,6 +720,48 @@ describe('classifyError', () => {
       category: 'bad_request',
       i18nKey: 'error.diagnosis.bad_request',
       navTarget: '/settings/provider?id=custom'
+    })
+  })
+
+  describe('per-prompt image count limits (#22185)', () => {
+    const detail = 'At most 10 image(s) may be provided in one prompt. (parameter=image)'
+    const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_count_limit', navTarget: null }
+
+    it.each([
+      makeError({ message: '400: At most 8 images may be provided in one prompt, parameter=image' }),
+      makeError({ message: `400: ${JSON.stringify({ error: { message: detail, code: 'bad_request' } })}` }),
+      serializeError(
+        new APICallError({
+          statusCode: 400,
+          message: 'Bad Request',
+          responseBody: JSON.stringify({ error: { message: detail } }),
+          url: 'https://provider.test/v1/chat/completions',
+          requestBodyValues: {}
+        })
+      ),
+      makeApiCallAttempt({ statusCode: 400, message: 'Bad Request', data: { error: { message: detail } } })
+    ])('offers image-count recovery for the reported provider rejection', (error) => {
+      expect(classifyError(error, 'nvidia')).toEqual(expected)
+    })
+
+    it('keeps recovery when the final retry still exceeds the image limit', () => {
+      const terminal = makeApiCallAttempt({ statusCode: 400, message: detail, providerErrorCategory: 'bad_request' })
+      expect(classifyError(makeCopiedRetry(detail, [terminal]), 'nvidia')).toEqual(expected)
+    })
+
+    it.each(['At most 8 files may be provided in one prompt', 'invalid image count', 'Image size exceeds 10 MB'])(
+      'does not infer this specific limit from %s',
+      (message) => {
+        expect(classifyError(makeError({ statusCode: 400, message })).i18nKey).not.toBe(expected.i18nKey)
+      }
+    )
+
+    it.each([
+      { statusCode: 403, message: detail },
+      { statusCode: 400, message: detail, providerErrorCategory: 'permission' },
+      { statusCode: 400, message: `Forbidden. ${detail}` }
+    ] as const)('keeps permission recovery ahead of quoted image limits', (overrides) => {
+      expect(classifyError(makeError(overrides), 'nvidia').category).toBe('permission')
     })
   })
 
@@ -1145,6 +1235,62 @@ required service tier.`
   it('classifies 401 as auth with providerId in navTarget', () => {
     const result = classifyError(makeError({ statusCode: 401 }), 'openai')
     expect(result.category).toBe('auth')
+  })
+
+  it.each([
+    ['direct chat', (message: string) => makeError({ statusCode: 403, message })],
+    ['Claude Code', (message: string) => makeError({ statusCode: 403, message: `API Error: 403 ${message}` })],
+    ['a runtime that drops the status', (message: string) => makeError({ message: `403: ${message}` })]
+  ])('explains an upstream gateway 403 relayed by %s', (_label, relay) => {
+    expect(classifyError(relay(PROXY_403_ERROR_MESSAGE), 'custom')).toEqual({
+      category: 'permission',
+      i18nKey: 'error.diagnosis.gateway_rejected',
+      navTarget: null
+    })
+    expect(classifyError(relay(PROXY_403_LARGE_REQUEST_ERROR_MESSAGE), 'custom')).toEqual({
+      category: 'payload',
+      i18nKey: 'error.diagnosis.gateway_rejected_too_large',
+      navTarget: null
+    })
+  })
+
+  // The wrapper keeps the raw provider text; only the serialized attempts carry the gateway message.
+  it('explains an upstream gateway 403 that ended a retry, but not one from an earlier attempt', () => {
+    const attempt = (statusCode: number, responseBody: string, requestBodyValues: unknown = {}) =>
+      new APICallError({
+        message: 'Forbidden',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues,
+        statusCode,
+        responseBody
+      })
+    const classifyRetry = (...errors: APICallError[]) =>
+      classifyError(
+        serializeError(
+          new RetryError({
+            message: 'Failed after 2 attempts. Last error: Forbidden',
+            reason: 'errorNotRetryable',
+            errors
+          })
+        ),
+        'custom'
+      )
+    const busy = attempt(503, '{"error":{"message":"Service unavailable"}}')
+    const html = '<html><h1>403 Forbidden</h1></html>'
+
+    expect(classifyRetry(busy, attempt(403, html))).toEqual({
+      category: 'permission',
+      i18nKey: 'error.diagnosis.gateway_rejected',
+      navTarget: null
+    })
+    expect(classifyRetry(busy, attempt(403, html, { image: 'a'.repeat(1024 * 1024) }))).toEqual({
+      category: 'payload',
+      i18nKey: 'error.diagnosis.gateway_rejected_too_large',
+      navTarget: null
+    })
+    expect(classifyRetry(attempt(403, html), attempt(401, '{"error":{"message":"Invalid API key"}}')).category).toBe(
+      'auth'
+    )
   })
 
   // Permission — 403 means the key was accepted, so it must not read as "invalid API key".
@@ -1821,6 +1967,68 @@ describe('classifyError local-llm provider errors', () => {
     ).toEqual({
       category: 'unknown',
       i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
+})
+
+describe('classifyError AI SDK tool-input parse failures (#25237, #25401)', () => {
+  it.each([
+    [
+      'serialized AI_InvalidToolInputError in response stream',
+      makeError({
+        name: 'AI_InvalidToolInputError',
+        message:
+          'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md", "content": "# Safety & Network Timeout',
+        cause: null,
+        toolName: 'write',
+        toolInput: '{"path": "/workspace/doc.md", "content": "# Safety & Network Timeout',
+        streamStage: 'response-stream'
+      }),
+      'error.diagnosis.tool_arguments'
+    ],
+    [
+      'serialized AI_InvalidToolInputError with custom cause wording in response stream',
+      makeError({
+        name: 'AI_InvalidToolInputError',
+        message: 'Invalid input for tool write: missing required path',
+        cause: null,
+        toolName: 'write',
+        toolInput: '{}',
+        streamStage: 'response-stream'
+      }),
+      'error.diagnosis.parse'
+    ],
+    [
+      'StreamError carrying tool-input parse diagnostic in response stream',
+      makeError({
+        name: 'StreamError',
+        message: 'Invalid input for tool AskUserQuestion: JSON parsing failed.',
+        streamStage: 'response-stream'
+      }),
+      'error.diagnosis.parse'
+    ],
+    [
+      'AI_ToolCallRepairError wrapping AI_InvalidToolInputError in response stream',
+      makeError({
+        name: 'AI_ToolCallRepairError',
+        message: 'Error repairing tool call: repair failed',
+        cause: null,
+        streamStage: 'response-stream',
+        originalError: makeError({
+          name: 'AI_InvalidToolInputError',
+          message: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"',
+          cause: null,
+          toolName: 'write',
+          toolInput: '{"path": "/workspace/doc.md"'
+        })
+      }),
+      'error.diagnosis.tool_arguments'
+    ]
+  ])('classifies %s as parse instead of stream interruption', (_label, error, i18nKey) => {
+    expect(classifyError(error, 'silicon')).toEqual({
+      category: 'parse',
+      i18nKey,
       navTarget: null
     })
   })

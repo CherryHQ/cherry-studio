@@ -1,4 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -288,6 +289,7 @@ describe('processing settings pages', () => {
   })
 
   afterEach(() => {
+    void mockPreferenceService.delete('feature.file_processing.overrides')
     // Unmount the host first so settling leftover popups triggers no React update on a
     // still-mounted tree, then drain the singleton popup store so the next test starts
     // empty. Fake timers fire the exit phase synchronously (no wall-clock wait).
@@ -725,7 +727,14 @@ describe('processing settings pages', () => {
     expect(apiHostInput).toHaveValue('not-a-url')
   })
 
+  async function saveMistralProjection({ mistral }: { mistral: { apiKeys: string[] } }) {
+    await mockPreferenceService.set('feature.file_processing.overrides', {
+      mistral: { apiKeys: mistral.apiKeys.map(() => '••••••••') }
+    })
+  }
+
   it('opens the file processing API key list popup from the API key field', async () => {
+    setOverridesMock.mockImplementation(saveMistralProjection)
     const user = userEvent.setup()
     render(
       <>
@@ -741,18 +750,18 @@ describe('processing settings pages', () => {
     await user.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
     // The real popup mounts under PopupHost: it carries the mistral-scoped title and lists the
-    // two keys parsed from the API key field (short keys render unmasked).
+    // two keys parsed from the API key field (including short keys).
     expect(
       await screen.findByText(
         'settings.tool.file_processing.processors.mistral.name settings.provider.api.key.list.title'
       )
     ).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText('key-1')).toBeInTheDocument()
-    expect(screen.getByText('key-2')).toBeInTheDocument()
+    expect(screen.getAllByText('••••••••')).toHaveLength(2)
   })
 
   it('reopens the file processing API key list with keys saved from the popup', async () => {
+    setOverridesMock.mockImplementation(saveMistralProjection)
     const user = userEvent.setup()
     render(
       <>
@@ -787,9 +796,9 @@ describe('processing settings pages', () => {
       fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
     })
 
-    // The API key field now reflects the saved keys with the comma escaped.
+    // The inline editor must not retain the saved plaintext.
     await waitFor(() => {
-      expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('key\\,1, key2')
+      expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('')
     })
 
     // Close the popup so single-flight resets, then let the exit phase remove the entry.
@@ -805,8 +814,7 @@ describe('processing settings pages', () => {
     // Reopening reads the current field value, so the popup now lists the saved keys.
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
-    expect(await screen.findByText('key,1')).toBeInTheDocument()
-    expect(screen.getByText('key2')).toBeInTheDocument()
+    expect(await screen.findAllByText('••••••••')).toHaveLength(2)
   })
 
   it('stores System OCR language options on Windows', async () => {

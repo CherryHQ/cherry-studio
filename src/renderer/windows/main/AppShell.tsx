@@ -20,7 +20,7 @@ import { NotificationCenterProvider } from '@renderer/components/NotificationCen
 import { ResourceViewSourceProvider } from '@renderer/components/ResourceViewSourceProvider'
 import { getSidebarLayout } from '@renderer/components/Sidebar'
 import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
-import { useTabs } from '@renderer/hooks/tab'
+import { type Tab, useTabs } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useMinimalSettingsParent } from '@renderer/hooks/useMinimalMode'
@@ -102,6 +102,12 @@ const AppShellContent = ({
   const canCycleTabs = !isMinimal && tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
+  const hasSolidMinimalBackground = isMinimal && (minimalMode.isHome || isSettingsTabActive)
+  const minimalPageBackground = minimalMode?.isHome
+    ? 'bg-sidebar'
+    : isSettingsTabActive
+      ? 'bg-(--shell-background-solid)'
+      : 'bg-background'
   const settingsParent = useMinimalSettingsParent(isMinimal ? activeTab?.url : undefined)
   const [sidebarWidth] = usePersistCache('ui.sidebar.width')
   const trackWorkspaceNavigation = !isMinimal && !isMac && !isSettingsTabActive
@@ -113,14 +119,14 @@ const AppShellContent = ({
     setActiveTab,
     updateTab
   })
-  const previousWorkspaceTabIdRef = useRef<string | undefined>(undefined)
+  const previousWorkspaceTabRef = useRef<typeof activeTab>(undefined)
   if (activeTab && !isSettingsTabActive) {
-    previousWorkspaceTabIdRef.current = activeTab.id
-  } else if (isSettingsTabActive && !previousWorkspaceTabIdRef.current) {
-    previousWorkspaceTabIdRef.current = tabs.reduce<(typeof tabs)[number] | undefined>((latest, tab) => {
+    previousWorkspaceTabRef.current = activeTab
+  } else if (isSettingsTabActive && !previousWorkspaceTabRef.current) {
+    previousWorkspaceTabRef.current = tabs.reduce<Tab | undefined>((latest, tab) => {
       if (isSettingsPath(tab.url)) return latest
       return !latest || (tab.lastAccessTime ?? 0) > (latest.lastAccessTime ?? 0) ? tab : latest
-    }, undefined)?.id
+    }, undefined)
   }
   const tabBarTabs = useMemo(
     () => (isSettingsTabActive && activeTab ? [activeTab] : tabs),
@@ -134,18 +140,24 @@ const AppShellContent = ({
     (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id)
       if (isSettingsPath(tab?.url)) {
-        closeTabs([id], previousWorkspaceTabIdRef.current)
+        const previous = previousWorkspaceTabRef.current
+        if (previous?.id === id && !tab?.isPinned) {
+          const { url, title, icon, iconFallback, metadata } = previous
+          updateTab(id, { url, title, icon, iconFallback, metadata })
+        } else {
+          closeTabs([id], previous?.id)
+        }
         return
       }
       closeTab(id)
     },
-    [closeTab, closeTabs, tabs]
+    [closeTab, closeTabs, tabs, updateTab]
   )
 
   const handleDetachTab = useCallback(
     (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id)
-      const survivor = isSettingsPath(tab?.url) ? previousWorkspaceTabIdRef.current : undefined
+      const survivor = isSettingsPath(tab?.url) ? previousWorkspaceTabRef.current?.id : undefined
       detachTab(id, minimalMode?.homeTabId ?? survivor)
     },
     [detachTab, minimalMode?.homeTabId, tabs]
@@ -156,7 +168,7 @@ const AppShellContent = ({
         openSettingsTab(settingsParent)
         return
       }
-      const previousTabId = previousWorkspaceTabIdRef.current
+      const previousTabId = previousWorkspaceTabRef.current?.id
       if (previousTabId && tabs.some((tab) => tab.id === previousTabId && !isSettingsPath(tab.url))) {
         setActiveTab(previousTabId)
         return
@@ -323,8 +335,7 @@ const AppShellContent = ({
         data-ui="app.content"
         className={cn(
           'relative min-h-0 flex-1 overflow-hidden',
-          isMinimal ? (minimalMode?.isHome ? 'bg-transparent' : 'bg-background') : 'bg-(--shell-content-surface)',
-          !isMinimal && 'rounded-[12px] border-[0.5px] border-border'
+          isMinimal ? minimalPageBackground : 'rounded-[12px] border-[0.5px] border-border bg-(--shell-content-surface)'
         )}>
         {/* Route Tabs: Only render non-dormant tabs */}
         <ResourceViewSourceProvider>
@@ -368,7 +379,11 @@ const AppShellContent = ({
         showWorkspaceNavigation &&
           reserveLeadingWindowControls &&
           '[--workspace-navigation-offset:env(titlebar-area-x,0px)]',
-        isMacTransparentWindow ? 'bg-transparent' : isMinimal ? 'bg-sidebar' : 'shell-navigation-surface'
+        isMacTransparentWindow && !hasSolidMinimalBackground
+          ? 'bg-transparent'
+          : isMinimal
+            ? 'bg-sidebar'
+            : 'shell-navigation-surface'
       )}>
       {reserveLeadingWindowControls && (
         <div

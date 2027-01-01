@@ -124,7 +124,8 @@ export class AgentGlobalSkillService {
       .filter((skill) => skill.isGlobalEnabled)
       .map((s) => ({
         ...s,
-        isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
+        // D1: Local agents never silently inherit global/builtin skills; only explicit agent_skill rows apply.
+        isEnabled: enabledMap.get(s.id) ?? (isLocalAgent ? false : s.source === 'builtin')
       }))
   }
 

@@ -2,6 +2,8 @@
 description: Host/driver split for agent sessions — turn lifecycle, follow-up queue, resume tokens, and shared prompt materializer
 sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
+  - src/main/ai/agentSession/handoffBudget.ts
+  - src/main/ai/agentSession/inlineHandoffGuard.ts
   - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/renderer/pages/agents/messages
   - src/main/ai/agentSession/sessionHistory.ts
@@ -366,7 +368,7 @@ Do not add Cherry policy directly to one driver. Extend the common materializer,
 
 [Local CLI runtimes](./local-agent-runtime.md#ownership-and-routing) own their configuration and use a provider-free execution identity.
 
-Selecting a Cherry-managed model from the desktop conversation composer updates the conversation override and the Agent default in one write transaction. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
+Selecting a Cherry-managed model from the desktop conversation composer updates the conversation override. If the conversation has loaded messages, the same write also updates the Agent default. An empty conversation or one whose history is still loading keeps the selection local. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
 
 ## Fresh turn
 
@@ -815,9 +817,11 @@ a reference-only result: Agent Session messages are editable and deletable, Sess
 cascades their messages, and FTS/UI/export read row-local data. A source reference would therefore
 make historical results mutable or missing and require a second cross-Session hydration path.
 
-These product storage operations do not grant UI permissions: in Agent/Work, assistant replies
-offer no Delete action. User-message deletion retains its existing guards, including the native
-input binding lock. Deleting a product record does not rewind native history.
+In writable Agent/Work conversations, deleting an individual assistant reply always requires
+confirmation that the reply will be removed from the conversation but may remain in the agent’s
+context. Batch deletion does not include assistant replies. User-message deletion retains its
+existing guards, including the native input binding lock. Deleting a product record does not rewind
+native history.
 
 Only safe deliverables are copied: terminal text and managed file references. Reasoning, tool
 calls/results, approval state, hidden prompts, and unmanaged local paths are not result content.
@@ -1491,8 +1495,11 @@ foreground child is rejected because native tool ownership is immutable. Success
 ### Pi code mode
 
 Pi 1.0 supplies the native `codemode`, `tool_search`, and MCP extensions. Cherry
-injects its managed Bash definition, adds PowerShell on Windows, and mounts the session's complete MCP
-server set through an in-memory transport. Pi owns discovery, tool definitions,
+injects its managed Bash definition, adds PowerShell on Windows, and uses an in-memory
+transport for the session's MCP servers. Both isolated and context-inheriting subagents
+inherit their Agent's [MCP tools](tool-approval.md#mcp-approval-contract), including
+official plugin tools discovered after startup. Each call follows the same approval policy.
+Pi owns discovery, tool definitions,
 structured results, cancellation, and MCP connection teardown. Disk-discovered
 Pi MCP configuration stays disabled; Cherry remains the configuration owner.
 

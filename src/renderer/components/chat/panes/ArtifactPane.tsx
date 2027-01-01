@@ -1171,6 +1171,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
         )}
       </div>
       <ConfirmDialog
+        guardDismiss
         open={staleConflictOpen}
         onOpenChange={(open) => {
           setStaleConflictOpen(open)

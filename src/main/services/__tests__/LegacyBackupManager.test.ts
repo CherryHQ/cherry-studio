@@ -1,4 +1,6 @@
 import type * as CryptoModule from 'node:crypto'
+import { createServer, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { Readable, Writable } from 'node:stream'
 import type * as PathModule from 'path'
 
@@ -288,9 +290,12 @@ vi.mock('fs-extra', () => ({
   }
 }))
 
+const prepareBackupDatabase = vi.hoisted(() => vi.fn())
+const assertWritable = vi.hoisted(() => vi.fn())
 vi.mock('@application', () => ({
   application: {
     get: vi.fn((name: string) => {
+      if (name === 'VaultService') return { assertWritable, prepareBackupDatabase }
       if (name === 'MainWindowService') {
         return { getMainWindow: vi.fn() }
       }
@@ -327,6 +332,7 @@ vi.mock('@application', () => ({
         'feature.backup.temp': '/mock/temp/backup',
         'feature.backup.restore.file': '/mock/userData/Data/restore-journal.json',
         'feature.backup.restore.staging': '/mock/userData/restore-staging',
+        'feature.agents.launch_overlays': '/mock/userData/Data/Agents/LaunchOverlays',
         'feature.agents.claude.root': '/mock/userData/Data/Agents/.claude'
       }
       const base = paths[key] ?? '/mock/unknown'
@@ -364,6 +370,7 @@ import BackupManager, {
   BackupActiveWritersError,
   classifyBackupFailure
 } from '../LegacyBackupManager'
+import type S3Storage from '../S3Storage'
 import WebDav from '../WebDav'
 
 const createDirent = (name: string, type: 'directory' | 'file' = 'file') => ({
@@ -625,6 +632,10 @@ describe('BackupManager direct v2 data compatibility', () => {
       '/mock/userData/Data/cherrystudio.sqlite',
       '/mock/temp/backup/create-operation-id/cherrystudio.sqlite'
     )
+    expect(prepareBackupDatabase).toHaveBeenCalledWith(
+      '/mock/temp/backup/create-operation-id/Data/cherrystudio.sqlite',
+      'export'
+    )
     expect(archive.directory).toHaveBeenCalledWith('/mock/temp/backup/create-operation-id', false)
     expect(mockAgentIngressHold.dispose).toHaveBeenCalledOnce()
     expect(mockAiStreamHold.dispose).toHaveBeenCalledOnce()
@@ -684,7 +695,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockStatfs).toHaveBeenCalledWith('/mock/temp/backup/create-operation-id/Data')
   })
 
-  it('copies Data while excluding transient SQLite sidecars and the restore journal', async () => {
+  it('copies persistent Data while excluding SQLite sidecars, the restore journal and CLI launch overlays', async () => {
     vi.mocked(fs.pathExists).mockImplementation(async (entryPath) => {
       return ['/mock/userData/cache.json', '/mock/userData/Data'].includes(String(entryPath))
     })
@@ -704,6 +715,9 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(options.excludeRelativePath('cherrystudio.sqlite-shm')).toBe(true)
     expect(options.excludeRelativePath('restore-journal.json')).toBe(true)
     expect(options.excludeRelativePath('restore-journal.json.tmp')).toBe(true)
+    expect(options.excludeRelativePath('Agents/LaunchOverlays')).toBe(true)
+    expect(options.excludeRelativePath('Agents/LaunchOverlays-old')).toBe(false)
+    expect(options.excludeRelativePath('Files/LaunchOverlays')).toBe(false)
     expect(options.excludeRelativePath('Agents/.claude/projects/session.jsonl')).toBe(false)
     expect(options.excludeRelativePath('Files/document.pdf')).toBe(false)
   })
@@ -846,6 +860,18 @@ describe('BackupManager direct v2 data compatibility', () => {
     vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue(chain)
     vi.spyOn(backupManager as any, 'fsyncTree').mockResolvedValue(undefined)
   }
+
+  it('does not stage a replacement if the destination key store fails', async () => {
+    arrangeDirectRestore()
+    prepareBackupDatabase.mockRejectedValueOnce(new Error('key store offline'))
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow('key store offline')
+    expect(prepareBackupDatabase).toHaveBeenCalledWith(
+      '/mock/userData/restore-staging/operation-id/work.sqlite',
+      'restore'
+    )
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
+  })
 
   it('keeps restore progress monotonic after copying Data', async () => {
     arrangeDirectRestore(completeDataMetadata)
@@ -1093,9 +1119,99 @@ describe('BackupManager direct v2 data compatibility', () => {
     })
 
     expect(restoreUnlocked).toHaveBeenCalledWith('/mock/temp/backup/webdav-download-operation-id/backup.zip')
-    expect(createReadStream).toHaveBeenCalledWith('2026-12-21T09:30:00.zip')
+    expect(createReadStream).toHaveBeenCalledWith('2026-12-21T09:30:00.zip', expect.any(AbortSignal))
     expect(events).toEqual(['remove:/mock/temp/backup/webdav-download-operation-id', 'relaunch'])
   })
+
+  it.each([
+    { transport: 'WebDAV', stage: 'headers' },
+    { transport: 'WebDAV', stage: 'body' },
+    { transport: 'S3', stage: 'body' }
+  ])(
+    'releases the restore lock when a $transport download stalls before completing $stage',
+    async ({ transport, stage }) => {
+      const started = Promise.withResolvers<ServerResponse>()
+      const receivedBytes = Promise.withResolvers<void>()
+      let requests = 0
+      let downloaded = ''
+      const server = createServer((_request, response) => {
+        if (++requests > 1) {
+          response.end('complete backup')
+          return
+        }
+        if (stage === 'body') {
+          response.writeHead(200, { 'Content-Length': 100 })
+          response.write('partial')
+        }
+        started.resolve(response)
+      })
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const event = {} as Electron.IpcMainInvokeEvent
+      const webdav = { webdavHost: endpoint, fileName: 'backup.zip' }
+      const s3 = {
+        endpoint,
+        bucket: 'backups',
+        region: 'us-east-1',
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+        fileName: 'backup.zip',
+        autoSync: false,
+        syncInterval: 0,
+        maxBackups: 0
+      }
+      if (transport === 'WebDAV') {
+        const { default: ActualWebDav } = await vi.importActual<{ default: typeof WebDav }>('../WebDav')
+        vi.spyOn(backupManager as any, 'getWebDavInstance').mockResolvedValue(new ActualWebDav(webdav))
+      } else {
+        const { default: ActualS3 } = await vi.importActual<{ default: typeof S3Storage }>('../S3Storage')
+        vi.spyOn(backupManager as any, 'getS3Storage').mockResolvedValue(new ActualS3(s3))
+      }
+      const restoreBackup = () =>
+        transport === 'WebDAV' ? backupManager.restoreFromWebdav(event, webdav) : backupManager.restoreFromS3(event, s3)
+      const restoreUnlocked = vi.spyOn(backupManager as any, 'restoreUnlocked').mockResolvedValue(undefined)
+      vi.mocked(fs.createWriteStream).mockImplementation(
+        () =>
+          new Writable({
+            write(chunk, _encoding, callback) {
+              downloaded += chunk.toString()
+              receivedBytes.resolve()
+              callback()
+            }
+          }) as never
+      )
+      let error: unknown
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const restore = restoreBackup().catch((failure) => {
+        error = failure
+      })
+      try {
+        const response = await started.promise
+        if (stage === 'body') {
+          await receivedBytes.promise
+          await vi.advanceTimersByTimeAsync(4 * 60_000)
+          response.write(' progress')
+          await vi.waitFor(() => expect(downloaded).toBe('partial progress'))
+          await vi.advanceTimersByTimeAsync(2 * 60_000)
+          expect(error).toBeUndefined()
+        }
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        await vi.waitFor(() => expect(error).toMatchObject({ name: 'TimeoutError' }))
+        expect(restoreUnlocked).not.toHaveBeenCalled()
+        expect(fs.remove).toHaveBeenCalledWith(`/mock/temp/backup/${transport.toLowerCase()}-download-operation-id`)
+        downloaded = ''
+        await restoreBackup()
+        expect(requests).toBe(2)
+        expect(downloaded).toBe('complete backup')
+        expect(restoreUnlocked).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+        server.closeAllConnections()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+        await restore
+      }
+    }
+  )
 
   it('keeps the S3 key out of the download path and cleans up before relaunching', async () => {
     mockDownloadedFileWrite()
@@ -1125,10 +1241,30 @@ describe('BackupManager direct v2 data compatibility', () => {
     })
 
     expect(restoreUnlocked).toHaveBeenCalledWith('/mock/temp/backup/s3-download-operation-id/backup.zip')
-    expect(getFileStream).toHaveBeenCalledWith('weekly/Project | review.zip')
+    expect(getFileStream).toHaveBeenCalledWith('weekly/Project | review.zip', expect.any(AbortSignal))
     expect(events).toEqual(['remove:/mock/temp/backup/s3-download-operation-id', 'relaunch'])
   })
 
+  it('blocks manual remote backups before archive creation when the vault is unavailable', async () => {
+    const archive = vi.spyOn(backupManager as any, 'backupDirect')
+    assertWritable.mockImplementationOnce(() => {
+      throw new Error('VAULT_UNAVAILABLE')
+    })
+    await expect(
+      backupManager.backupToS3({} as Electron.IpcMainInvokeEvent, {
+        endpoint: 'https://s3.example.com',
+        region: 'test',
+        bucket: 'backups',
+        accessKeyId: 'access-key',
+        secretAccessKey: 'secret-key',
+        fileName: 'backup.zip',
+        autoSync: false,
+        syncInterval: 0,
+        maxBackups: 1
+      })
+    ).rejects.toThrow('VAULT_UNAVAILABLE')
+    expect(archive).not.toHaveBeenCalled()
+  })
   it('streams a locally staged archive to the original S3 key with a known content length', async () => {
     const fileName = '2026-12-21T09:30:00.zip'
     const uploadStream = Readable.from(Buffer.from('backup'))

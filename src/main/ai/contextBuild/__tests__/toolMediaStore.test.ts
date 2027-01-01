@@ -25,7 +25,7 @@ import { topicTable } from '@data/db/schemas/topic'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
-import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
+import { registerMcpToolResources, type McpToolResource } from '@main/ai/messages/mcpToolResources'
 import { resolveToolResultMediaCapabilities, routeToolResultMedia } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { DEFAULT_UPSTREAM_BODY_LIMIT, outboundMediaBudgetFor } from '@main/ai/messages/outboundMediaBudget'
@@ -37,7 +37,6 @@ import { BaseService } from '@main/core/lifecycle'
 import { ENTRY_CLEANUP_GRACE_MS } from '@main/services/file/internal/entryCleanup'
 import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
 import { type CherryMessagePart, toContentRole } from '@shared/data/types/message'
-import type { McpResource } from '@shared/types/mcp'
 
 const electronMocks = vi.hoisted(() => ({
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
@@ -206,7 +205,7 @@ describe('toolMediaStore', () => {
     })
 
     // Wire MCP embedded resource registry + readScopedMcpResource round-trip over blobRef
-    const resources = new Map<string, McpResource>()
+    const resources = new Map<string, McpToolResource>()
     registerMcpToolResources(resources, updatedPart.output, { serverId: 's1', serverName: 'Docs' })
     await mkdir(path.join(tmp, 'mcp-temp'), { recursive: true })
     const readBack = await readScopedMcpResource([], {

@@ -342,7 +342,7 @@ export function ChatAppShell({
     rightPanelState?.activePaneWidth?.cacheKey
   ].join(':')
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!reserveLeadingToolbar) return
     const header = mainHeaderRef.current
     const region = mainRegionRef.current

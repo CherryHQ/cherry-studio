@@ -44,6 +44,8 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
     if (errorMessage) throw new Error(`Failed to open local models directory: ${errorMessage}`)
   },
   'local_model.clean_cache': async () => application.get('LocalModelService').cleanCache(),
+  'local_model.import_runtime': async ({ id, sourcePath }) =>
+    application.get('LocalModelService').importRuntime(id, sourcePath),
   'local_model.get_chat_settings': async ({ id }) => {
     const result = getLocalChatSettings(id)
     const effectiveContextSize = application

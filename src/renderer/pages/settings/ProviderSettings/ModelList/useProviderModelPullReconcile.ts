@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useMutation } from '@data/hooks/useDataApi'
-import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
@@ -15,13 +14,14 @@ import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/Prov
 import { toast } from '@renderer/services/toast'
 import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
-import { MODELS_BATCH_MAX_ITEMS } from '@shared/data/api/schemas/models'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODELS_BATCH_MAX_ITEMS, MODELS_RECONCILE_MAX_ITEMS } from '@shared/data/api/schemas/models'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import { getRawModelId } from '@shared/utils/model'
-import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
+import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 import { chunkArray } from '../utils/chunkArray'
 import { getModelInUseAsDefaultUniqueModelId } from './errorMessage'
+import { useDefaultModelIds } from './useDefaultModelIds'
 
 const logger = loggerService.withContext('ProviderModelManageDrawer')
 
@@ -79,9 +79,6 @@ export function useProviderModelPullReconcile(providerId: string) {
   const [hasLoadedCompleteRemoteModels, setHasLoadedCompleteRemoteModels] = useState(false)
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null)
   const loadModelsSequenceRef = useRef(0)
-  const [defaultModelId] = usePreference('chat.default_model_id')
-  const [quickAssistantModelId] = usePreference('feature.quick_assistant.model_id')
-  const [translateModelId] = usePreference('feature.translate.model_id')
   const { provider, enableProvider } = useProvider(providerId)
   const { models } = useModels({ providerId })
   const { createModels, deleteModels, isCreating, isDeleting, isBulkDeleting } = useModelMutations()
@@ -93,15 +90,7 @@ export function useProviderModelPullReconcile(providerId: string) {
 
   const allModels = useMemo(() => uniqueById([...fetchedModels, ...models]), [fetchedModels, models])
   const remoteModelIds = useMemo(() => new Set(fetchedModels.map((model) => model.id)), [fetchedModels])
-  const defaultModelIds = useMemo(
-    () =>
-      new Set(
-        [defaultModelId, quickAssistantModelId, translateModelId].filter(
-          (modelId): modelId is UniqueModelId => modelId != null
-        )
-      ),
-    [defaultModelId, quickAssistantModelId, translateModelId]
-  )
+  const defaultModelIds = useDefaultModelIds()
   const removableModelIds = useMemo(
     () => models.filter((model) => !defaultModelIds.has(model.id)).map((model) => model.id),
     [defaultModelIds, models]
@@ -132,6 +121,15 @@ export function useProviderModelPullReconcile(providerId: string) {
       if (!isLatestLoad()) return null
 
       const fetched = models.filter((model) => model.name?.trim())
+      if (provider && isOllamaProvider(provider)) {
+        const discovered = uniqueById(fetched)
+          .filter((model) => !model.presetModelId && model.capabilities?.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION))
+          .map((model) => model.id)
+        for (const ollamaVisionIds of chunkArray(discovered, MODELS_RECONCILE_MAX_ITEMS)) {
+          await reconcileModels({ params: { providerId }, body: { toAdd: [], toRemove: [], ollamaVisionIds } })
+          if (!isLatestLoad()) return null
+        }
+      }
       if (skippedModels.length > 0) {
         toast.warning({
           title: t('settings.models.manage.models_not_listed', { count: skippedModels.length }),
@@ -157,7 +155,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } finally {
       if (isLatestLoad()) setIsLoadingModels(false)
     }
-  }, [providerId, t])
+  }, [provider, providerId, reconcileModels, t])
 
   const openPullReconcile = useCallback(() => {
     setPullReconcileDrawerOpen(true)

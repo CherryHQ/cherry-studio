@@ -17,9 +17,10 @@
  *   loads at startup, and those bundled libraries are only needed by backup.
  * --------------------------------------------------------------------------
  */
+
 import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import { Transform } from 'node:stream'
+import { type Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as path from 'path'
@@ -64,14 +65,16 @@ import {
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
+import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
+import { savedWebDavConfig } from './backupCredentials'
 import type S3Storage from './S3Storage'
 import type WebDav from './WebDav'
 
 const logger = loggerService.withContext('BackupManager')
 const DIRECT_BACKUP_VERSION = 7
 const QUIESCE_TIMEOUT_MS = 30_000
-const REMOTE_UPLOAD_IDLE_TIMEOUT_MS = 5 * 60_000
+const REMOTE_TRANSFER_IDLE_TIMEOUT_MS = 5 * 60_000
 const STALE_TEMP_ARTIFACT_AGE_MS = 24 * 60 * 60 * 1000
 const BACKUP_OPERATION_DIR_PATTERN =
   /^(?:create|lan-create|extract|webdav-download|s3-download)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -268,8 +271,8 @@ class BackupManager {
   }
 
   /**
-   * Direct backup method - copies Data (excluding transient SQLite sidecars
-   * and the internal restore journal) plus cache.json, IndexedDB, and Local Storage.
+   * Direct backup method - copies Data (excluding transient SQLite sidecars,
+   * the restore journal and CLI launch overlays) plus cache.json, IndexedDB, and Local Storage.
    * Slim backups keep only Data/cherrystudio.sqlite and cache.json.
    * @param _ - Electron IPC event
    * @param fileName - Name of the backup file
@@ -300,7 +303,7 @@ class BackupManager {
   }
 
   private createRemoteCleanupSignal(signal?: AbortSignal): AbortSignal {
-    const timeoutSignal = AbortSignal.timeout(REMOTE_UPLOAD_IDLE_TIMEOUT_MS)
+    const timeoutSignal = AbortSignal.timeout(REMOTE_TRANSFER_IDLE_TIMEOUT_MS)
     return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
   }
 
@@ -371,6 +374,7 @@ class BackupManager {
     signal?: AbortSignal
   ): Promise<string> {
     signal?.throwIfAborted()
+    application.get('VaultService').assertWritable()
     this.assertNoActiveDataWriters()
 
     if (path.posix.basename(fileName) !== fileName || path.win32.basename(fileName) !== fileName) {
@@ -462,6 +466,8 @@ class BackupManager {
             throw new Error('SQLite database is not inside the Data directory')
           }
           const restoreJournalDataPath = this.toDataRelative(application.getPath('feature.backup.restore.file'))
+          // Temporary launch overlays can link to sessions and packages in the user's external CLI home.
+          const launchOverlaysDataPath = this.toDataRelative(application.getPath('feature.agents.launch_overlays'))
 
           if (await fs.pathExists(sourcePath)) {
             const copyOptions: CopyDirOptions = {
@@ -472,6 +478,7 @@ class BackupManager {
                   return normalizedPath !== databaseDataPath
                 }
                 return (
+                  normalizedPath === launchOverlaysDataPath ||
                   normalizedPath === `${databaseDataPath}-wal` ||
                   normalizedPath === `${databaseDataPath}-shm` ||
                   (restoreJournalDataPath !== null &&
@@ -508,6 +515,9 @@ class BackupManager {
           if (fingerprintAfter !== fingerprintBefore) {
             throw new Error('Data changed while backup resources were being captured. Please retry the backup.')
           }
+          await application
+            .get('VaultService')
+            .prepareBackupDatabase(path.join(tempDataDir, databaseDataPath), 'export')
         } finally {
           for (const hold of writerHolds.reverse()) {
             hold.dispose()
@@ -629,6 +639,7 @@ class BackupManager {
     signal?: AbortSignal
   ): Promise<BackupWorkflowResult<boolean>> {
     return this.runBackupWorkflow(async () => {
+      application.get('VaultService').assertWritable()
       const operationSignal = event === null ? signal : undefined
       const filename = webdavConfig.fileName || this.createBackupFileName()
       const backupedFilePath = await this.backupDirect(
@@ -638,7 +649,7 @@ class BackupManager {
         operationSignal
       )
       const webdavClient = await this.getWebDavInstance(webdavConfig)
-      const idleTimeout = new IdleTimeoutController(REMOTE_UPLOAD_IDLE_TIMEOUT_MS)
+      const idleTimeout = new IdleTimeoutController(REMOTE_TRANSFER_IDLE_TIMEOUT_MS)
       const uploadSignal = operationSignal ? AbortSignal.any([operationSignal, idleTimeout.signal]) : idleTimeout.signal
       let result: boolean
 
@@ -698,6 +709,7 @@ class BackupManager {
     signal?: AbortSignal
   ): Promise<BackupWorkflowResult<unknown>> {
     return this.runBackupWorkflow(async () => {
+      application.get('VaultService').assertWritable()
       const operationSignal = event === null ? signal : undefined
       const filename = s3Config.fileName || this.createBackupFileName()
 
@@ -932,6 +944,7 @@ class BackupManager {
           `${BACKUP_NEWER_VERSION_ERROR_CODE}: This backup was created by a newer version of Cherry Studio (database is ahead of this version) and cannot be restored here. Please update Cherry Studio and try again. Backup appVersion: ${metadata.appVersion ?? 'unknown'}, current: ${app.getVersion()}.`
         )
       }
+      await application.get('VaultService').prepareBackupDatabase(workDatabase, 'restore')
       onProgress({ stage: 'restoring_database', progress: 95, total: 100 })
 
       const fileResources: RestoreJournal['fileResources'] = []
@@ -1358,6 +1371,24 @@ class BackupManager {
     }
   }
 
+  private async downloadRemoteBackup(
+    destination: string,
+    openStream: (signal: AbortSignal) => Promise<Readable>
+  ): Promise<void> {
+    const idleTimeout = new IdleTimeoutController(REMOTE_TRANSFER_IDLE_TIMEOUT_MS)
+    try {
+      const stream = await openStream(idleTimeout.signal)
+      idleTimeout.reset()
+      stream.on('data', () => idleTimeout.reset())
+      await pipeline(stream, fs.createWriteStream(destination), { signal: idleTimeout.signal })
+    } catch (error) {
+      idleTimeout.signal.throwIfAborted()
+      throw error
+    } finally {
+      idleTimeout.cleanup()
+    }
+  }
+
   /**
    * Restore from a WebDAV backup
    * Downloads the backup file from WebDAV server and restores it.
@@ -1372,7 +1403,7 @@ class BackupManager {
       const downloadDir = await this.createOperationDir('webdav-download')
       const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
-        await pipeline(webdavClient.createReadStream(filename), fs.createWriteStream(backupedFilePath))
+        await this.downloadRemoteBackup(backupedFilePath, (signal) => webdavClient.createReadStream(filename, signal))
         await this.restoreUnlocked(backupedFilePath)
       } catch (error: any) {
         logFailure(
@@ -1408,7 +1439,7 @@ class BackupManager {
       const downloadDir = await this.createOperationDir('s3-download')
       const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
-        await pipeline(await s3Client.getFileStream(filename), fs.createWriteStream(backupedFilePath))
+        await this.downloadRemoteBackup(backupedFilePath, (signal) => s3Client.getFileStream(filename, signal))
 
         logger.info(`S3 restore file downloaded successfully: ${filename}`)
         await this.restoreUnlocked(backupedFilePath)
@@ -1903,15 +1934,10 @@ class BackupManager {
     logger.warn('[BackupManager] Skipping broken or unreadable symlink', { path: sourcePath, error })
   }
 
-  /**
-   * Check WebDAV connection
-   * @param _ - Electron IPC event
-   * @param webdavConfig - WebDAV configuration to test
-   * @returns True if connection is successful
-   */
-  async checkConnection(_: Electron.IpcMainInvokeEvent, webdavConfig: WebDavConfig) {
-    const webdavClient = await this.getWebDavInstance(webdavConfig)
-    return await webdavClient.checkConnection()
+  async checkNutstoreConnection(): Promise<boolean> {
+    const config = await savedWebDavConfig({ webdavHost: NUTSTORE_HOST })
+    const client = await this.getWebDavInstance({ ...config, webdavPath: '/' })
+    return await client.checkConnection()
   }
 
   /**
@@ -2074,17 +2100,6 @@ class BackupManager {
       cachedConfig.secretAccessKey === config.secretAccessKey &&
       cachedConfig.root === config.root
     )
-  }
-
-  /**
-   * Check S3 connection
-   * @param _ - Electron IPC event
-   * @param s3Config - S3 configuration to test
-   * @returns True if connection is successful
-   */
-  async checkS3Connection(_: Electron.IpcMainInvokeEvent, s3Config: S3Config) {
-    const s3Client = await this.getS3Storage(s3Config)
-    return await s3Client.checkConnection()
   }
 
   /**

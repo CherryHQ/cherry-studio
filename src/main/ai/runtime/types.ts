@@ -48,8 +48,10 @@ import type { ServiceTierSelection } from '@shared/data/types/model'
 import type { AgentTaskEventPartData, RuntimeStatusPartData } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
-import type { LocalLaunchTarget } from '../agentSession/localContext'
+import type { LocalAgentProfileSignatures, LocalLaunchTarget } from '../agentSession/localContext'
+import type { AttachedLocalSkillDescriptor } from '../mcp/servers/localAgentSkillsServer'
 import type { RuntimeForkInput, RuntimeForkResult } from './fork'
+import type { LocalAgentSkillMountResult } from './localAgentSkillMount'
 import type { RuntimeWorkspaceRelocation } from './workspaceRelocation'
 
 export interface UnavailableNativeContext {
@@ -147,6 +149,8 @@ export interface AgentRuntimeConnectInput {
   permissionModeOverride?: AgentPermissionMode
   /** Product position captured before asynchronous connection work. */
   branchHead?: string
+  /** One-shot capacity rollover: allocate a fresh context without reusing or detaching this context. */
+  excludeContextId?: string
   trace?: AgentRuntimeTraceContext
   /**
    * Synchronous host hook fired when a pending steer is actually injected. The host uses this
@@ -168,7 +172,12 @@ export interface AgentRuntimeConnectInput {
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
   systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  allowSystemPromptFallback?: boolean
   additionalDirectories?: readonly string[]
+  attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+  localSkillMount?: LocalAgentSkillMountResult
+  useSkillBridge?: boolean
+  profileSignatures?: LocalAgentProfileSignatures
 }
 
 export interface AgentRuntimeUserInput {
@@ -177,6 +186,8 @@ export interface AgentRuntimeUserInput {
   context?: CherryUIMessage['parts']
   /** Selective context-window delta sync vs one-shot product-history seed. Required by Pi Durable seeds. */
   contextMode?: 'seed' | 'delta'
+  /** Host-resolved inline placement so drivers obey `supportedCommands` classification without re-guessing. */
+  contextPlacement?: 'prepend' | 'append'
   /** True when this message arrived mid-turn (a steer) — the driver wraps it in a system-reminder
    *  so the model treats it as a redirect rather than a fresh prompt (invariant 7). */
   systemReminder?: boolean
@@ -185,7 +196,10 @@ export interface AgentRuntimeUserInput {
   messageSnapshot?: MessageSnapshot
 }
 
-export type AgentRuntimeCommand = Pick<AgentRuntimeUserInput, 'message' | 'systemReminder' | 'context' | 'contextMode'>
+export type AgentRuntimeCommand = Pick<
+  AgentRuntimeUserInput,
+  'message' | 'systemReminder' | 'context' | 'contextMode' | 'contextPlacement'
+>
 
 /** Per-turn facts the connection reports back so the host does not announce a skipped seed as delivered. */
 export interface AgentRuntimeSendReceipt {
@@ -515,6 +529,12 @@ export interface RuntimeCommandContext {
   branchHead?: string
 }
 
+export interface ValidateSessionOptions {
+  useAgentDefaultModel?: boolean
+  /** Explicitly retry a cached runtime-installation error (e.g. user-triggered retry). Defaults to false. */
+  retryRuntime?: boolean
+}
+
 export interface AgentSessionRuntimeDriver {
   readonly supportsShellTaskContinuation?: boolean
   readonly type: string
@@ -540,8 +560,9 @@ export interface AgentSessionRuntimeDriver {
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
    * `useAgentDefaultModel` selects the Agent default for preflight.
+   * `retryRuntime` opts into retrying a cached runtime-installation error (defaults to false).
    */
-  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
+  validateSession(session: AgentSessionEntity, opts?: ValidateSessionOptions): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a
