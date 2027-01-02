@@ -1468,6 +1468,43 @@ describe('ProviderRegistryService', () => {
     })
   })
 
+  describe('tokenhub image model support', () => {
+    const loadRealCatalog = () => {
+      const readGeneratedRegistry = <T>(filename: string): T =>
+        JSON.parse(
+          readFileSync(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url), 'utf8')
+        ) as T
+      mockReadModels.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readModelRegistry>>('models.json'))
+      mockReadProviderModels.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderModelRegistry>>('provider-models.json')
+      )
+      mockReadProviders.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderRegistry>>('providers.json')
+      )
+    }
+
+    it('resolves dotted custom hy-image-v3.5 for built-in and cloned TokenHub providers while leaving unknown models null', async () => {
+      loadRealCatalog()
+      await dbh.db.insert(userProviderTable).values([
+        { providerId: 'tokenhub', presetProviderId: 'tokenhub', name: 'TokenHub', orderKey: 'a0' },
+        { providerId: 'custom-tokenhub', presetProviderId: 'tokenhub', name: 'Custom TokenHub', orderKey: 'a1' }
+      ])
+
+      const expectedGenerate = expect.objectContaining({
+        maxInputImages: 5,
+        vendorTransport: { endpoint: '/v1/wand/hunyuan-image/generation', isSync: true }
+      })
+
+      expect(providerRegistryService.getImageGenerationSupport('tokenhub', 'hy-image-v3.5')).toEqual({
+        modes: { generate: expectedGenerate }
+      })
+      expect(providerRegistryService.getImageGenerationSupport('custom-tokenhub', 'hy-image-v3.5')).toEqual({
+        modes: { generate: expectedGenerate }
+      })
+      expect(providerRegistryService.getImageGenerationSupport('tokenhub', 'hy-image-unknown')).toBeNull()
+    })
+  })
+
   describe('silicon reasoning budget contract', () => {
     const loadRealCatalog = () => {
       const readGeneratedRegistry = <T>(filename: string): T =>

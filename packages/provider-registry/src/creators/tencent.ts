@@ -117,6 +117,30 @@ export default defineCreator({
     // image→image (async submit/query; `images` array of urls); lite is text→image only (sync). The
     // exact size/aspectRatio enum lives in the sub-API (1668/120721, /124632) — options below approximate it.
     {
+      id: 'hy-image-v3-5',
+      name: 'Hunyuan Image 3.5',
+      capabilities: ['image-generation'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            maxInputImages: 5,
+            supports: {
+              size: {
+                type: 'enum',
+                options: ['auto', '1024x1024', '1280x768', '768x1280', '1024x768', '768x1024', 'custom'],
+                default: 'auto',
+                render: 'chips'
+              },
+              customSize: { type: 'size', minSide: 256, maxSide: 2048, pairedEnumKey: 'size' },
+              seed: { type: 'text' }
+            }
+          }
+        }
+      }
+    },
+    {
       id: 'hy-image-v3-0',
       name: 'Hunyuan Image 3.0',
       capabilities: ['image-generation'],

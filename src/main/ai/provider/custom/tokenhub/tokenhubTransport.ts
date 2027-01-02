@@ -18,7 +18,8 @@ import { createAbortError, fileToDataUrl, isTerminalHttpStatus, waitWithSignal }
  *
  * TokenHub's image models are NOT served on the OpenAI `/v1/images/*` wire; each
  * family has its own `/v1/wand/*` endpoint under the host root:
- *   - hunyuan (`hy-image-v3`): `/v1/wand/hunyuan-image/v3-generation`, sync, `data[].url`
+ *   - hunyuan messages (`hy-image-v3.5`): `/v1/wand/hunyuan-image/generation`, sync, `choices[].delta.image.url`
+ *   - hunyuan legacy (`hy-image-v3`): `/v1/wand/hunyuan-image/v3-generation`, sync, `data[].url`
  *   - seedream (`seedream-image-v5.0-*`): `/v1/wand/si-image/generation`, sync, `data[].url`
  *   - vidu (`vidu-image-q2`): `/v1/wand/vidu-image/generation`, async → poll
  *     `GET /v1/wand/vidu-image/tasks/{task_id}` until `state === 'success'`, `creations[].url`
@@ -51,6 +52,21 @@ export class TokenhubTaskFailedError extends Error {
 export type TokenhubTaskState = 'created' | 'queueing' | 'processing' | 'success' | 'failed'
 
 interface TokenhubSyncImageResponse {
+  data?: Array<{ url?: string; b64_json?: string }>
+}
+
+interface TokenhubHunyuanMessagesImage {
+  url?: string
+  b64_json?: string
+}
+
+interface TokenhubHunyuanMessagesResponse {
+  status?: 'succeeded' | 'partial' | 'failed' | 'cancelled' | string
+  error?: string | { message?: string; msg?: string; code?: string | number } | null
+  choices?: Array<{
+    delta?: { type?: string; image?: TokenhubHunyuanMessagesImage }
+    message?: { image?: TokenhubHunyuanMessagesImage }
+  }>
   data?: Array<{ url?: string; b64_json?: string }>
 }
 
@@ -95,10 +111,11 @@ export interface TokenhubTransportSettings {
   fetch?: FetchFunction
 }
 
-type BodyFamily = 'hunyuan' | 'seedream' | 'vidu'
+type BodyFamily = 'hunyuan-v3' | 'hunyuan-messages' | 'seedream' | 'vidu'
 
 function bodyFamilyFor(endpoint: string): BodyFamily {
-  if (endpoint.includes('/hunyuan-image/')) return 'hunyuan'
+  if (endpoint.endsWith('/hunyuan-image/v3-generation')) return 'hunyuan-v3'
+  if (endpoint.endsWith('/hunyuan-image/generation')) return 'hunyuan-messages'
   if (endpoint.includes('/si-image/')) return 'seedream'
   if (endpoint.includes('/vidu-image/')) return 'vidu'
   throw new Error(`Unsupported TokenHub image endpoint: ${endpoint}`)
@@ -116,6 +133,31 @@ function buildHunyuanBody(input: ImageGenerationSubmitInput, bag: TokenhubProvid
   if (input.size) body.size = input.size
   if (typeof input.seed === 'number') body.seed = input.seed
   if (bag.promptEnhancement !== undefined) body.revise = bag.promptEnhancement
+  return body
+}
+
+function buildHunyuanMessagesBody(input: ImageGenerationSubmitInput): Record<string, unknown> {
+  const images = imagesOf(input)
+  const prompt = input.prompt ?? ''
+  const messages = images?.length
+    ? [
+        {
+          role: 'user',
+          content: [
+            ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
+            ...(prompt ? [{ type: 'text', text: prompt }] : [])
+          ]
+        }
+      ]
+    : [{ role: 'user', content: prompt }]
+
+  const body: Record<string, unknown> = {
+    model: input.modelId,
+    task_type: images?.length ? 'image2image' : 'text2image',
+    messages
+  }
+  if (input.size) body.size = input.size
+  if (typeof input.seed === 'number') body.seed = input.seed
   return body
 }
 
@@ -152,6 +194,33 @@ function extractSyncUrls(response: TokenhubSyncImageResponse): string[] {
     .filter((url) => url.length > 0)
 }
 
+function formatHunyuanMessagesError(response: TokenhubHunyuanMessagesResponse): string {
+  if (typeof response.error === 'string' && response.error.trim()) return response.error
+  if (response.error && typeof response.error === 'object') {
+    const detail = response.error.message ?? response.error.msg
+    if (typeof detail === 'string' && detail.trim()) return detail
+    if (response.error.code !== undefined) return String(response.error.code)
+  }
+  if (response.status === 'failed' || response.status === 'cancelled') return response.status
+  return t('paintings.generate_failed')
+}
+
+function extractHunyuanMessagesUrls(response: TokenhubHunyuanMessagesResponse): string[] {
+  const choiceUrls = (response.choices ?? [])
+    .map((choice) => {
+      const image = choice.delta?.image ?? choice.message?.image
+      if (!image) return ''
+      return image.url ?? (image.b64_json ? `data:image/png;base64,${image.b64_json}` : '')
+    })
+    .filter((url) => url.length > 0)
+  const urls = choiceUrls.length > 0 ? choiceUrls : extractSyncUrls(response)
+  if (urls.length > 0) return urls
+  if (response.status === 'failed' || response.status === 'cancelled' || response.error) {
+    throw createPaintingGenerateError('REMOTE_ERROR', { message: formatHunyuanMessagesError(response) })
+  }
+  return []
+}
+
 class TokenhubTransport implements ImageGenerationTransport {
   private apiKey: string
   private baseURL: string
@@ -173,7 +242,7 @@ class TokenhubTransport implements ImageGenerationTransport {
 
     const bag = (input.providerParams ?? {}) as TokenhubProviderParams
     switch (bodyFamilyFor(descriptor.endpoint)) {
-      case 'hunyuan': {
+      case 'hunyuan-v3': {
         const data = await this.request<TokenhubSyncImageResponse>(
           descriptor.endpoint,
           'POST',
@@ -184,6 +253,18 @@ class TokenhubTransport implements ImageGenerationTransport {
           }
         )
         return { imageUrls: extractSyncUrls(data) }
+      }
+      case 'hunyuan-messages': {
+        const data = await this.request<TokenhubHunyuanMessagesResponse>(
+          descriptor.endpoint,
+          'POST',
+          buildHunyuanMessagesBody(input),
+          {
+            timeout: input.requestTimeoutMs ?? DEFAULT_IMAGE_REQUEST_TIMEOUT_MS,
+            signal: input.signal
+          }
+        )
+        return { imageUrls: extractHunyuanMessagesUrls(data) }
       }
       case 'seedream': {
         const data = await this.request<TokenhubSyncImageResponse>(

@@ -60044,49 +60044,6 @@
       "providerId": "tokenhub"
     },
     {
-      "apiModelId": "seedream-image-v5.0-lite",
-      "imageGeneration": {
-        "modes": {
-          "generate": {
-            "maxInputImages": 14,
-            "supports": {
-              "addWatermark": {
-                "type": "switch"
-              },
-              "imageResolution": {
-                "default": "2K",
-                "options": ["2K", "3K", "4K"],
-                "render": "chips",
-                "type": "enum"
-              },
-              "maxImages": {
-                "default": 15,
-                "max": 15,
-                "min": 1,
-                "type": "range"
-              },
-              "outputFormat": {
-                "default": "jpeg",
-                "options": ["jpeg", "png"],
-                "type": "enum"
-              },
-              "sequentialImageGeneration": {
-                "default": "disabled",
-                "options": ["disabled", "auto"],
-                "type": "enum"
-              }
-            },
-            "vendorTransport": {
-              "endpoint": "/v1/wand/si-image/generation",
-              "isSync": true
-            }
-          }
-        }
-      },
-      "modelId": "doubao-seedream-5-0-lite",
-      "providerId": "tokenhub"
-    },
-    {
       "apiModelId": "seedream-image-v5.0-pro",
       "imageGeneration": {
         "modes": {
@@ -60164,41 +60121,37 @@
       "providerId": "tokenhub"
     },
     {
-      "apiModelId": "hy-image-v3",
+      "apiModelId": "hy-image-v3.5",
       "imageGeneration": {
         "modes": {
           "generate": {
-            "maxInputImages": 3,
+            "maxInputImages": 5,
             "supports": {
               "customSize": {
                 "maxSide": 2048,
-                "minSide": 512,
+                "minSide": 256,
                 "pairedEnumKey": "size",
                 "type": "size"
-              },
-              "promptEnhancement": {
-                "default": false,
-                "type": "switch"
               },
               "seed": {
                 "type": "text"
               },
               "size": {
-                "default": "1024x1024",
-                "options": ["1024x1024", "1280x768", "768x1280", "1024x768", "768x1024", "custom"],
+                "default": "auto",
+                "options": ["auto", "1024x1024", "1280x768", "768x1280", "1024x768", "768x1024", "custom"],
                 "render": "chips",
                 "type": "enum"
               }
             },
             "vendorTransport": {
-              "endpoint": "/v1/wand/hunyuan-image/v3-generation",
+              "endpoint": "/v1/wand/hunyuan-image/generation",
               "isSync": true
             }
           }
         }
       },
       "inputModalities": ["text", "image"],
-      "modelId": "hy-image-v3-0",
+      "modelId": "hy-image-v3-5",
       "providerId": "tokenhub"
     },
     {
@@ -62297,5 +62250,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "3fae8795aeb8cc5e"
 }

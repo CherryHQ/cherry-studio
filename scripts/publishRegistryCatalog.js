@@ -14,6 +14,7 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
 const CATALOG_FILES = ['models.json', 'providers.json', 'provider-models.json']
+const LOCAL_CATALOG_FILES = ['local-models.json', 'local-runtimes.json']
 
 // Frozen v1-v3 share this closed vocabulary; newer application/SDK keys do not belong here.
 const V1_V3_IMAGE_PARAM_KEYS = new Set([
@@ -76,6 +77,11 @@ const V1_V3_OPENAI_IMAGE_PARAM_KEYS = new Set([
 ])
 const V1_V3_OPENAI_IMAGE_ADAPTERS = new Set(['openai', 'azure', 'huggingface'])
 const OPENAI_IMAGE_ENDPOINTS = new Set(['openai-image-generation', 'openai-image-edit'])
+const TOKENHUB_HUNYUAN_MESSAGES_ENDPOINT = '/v1/wand/hunyuan-image/generation'
+const LEGACY_MIN_APP_VERSIONS = {
+  4: '2.1.11',
+  5: '2.2.4'
+}
 
 function usesLegacyOpenAIImageWire(file, entry, catalog) {
   const endpoint = (entry?.endpointTypes ?? catalog.models.get(entry?.modelId)?.endpointTypes)?.[0]
@@ -150,6 +156,21 @@ function projectLegacyImageParams(schemaVersion, file, document, catalog) {
 /** Prune until the frozen validator accepts, or `null` when a break is not droppable. */
 function downconvert(validateCatalogFile, file, document, schemaVersion, catalog, normalization) {
   let changed = projectLegacyImageParams(schemaVersion, file, document, catalog) > 0
+  if (schemaVersion <= 5 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
+    const filtered = document.overrides.filter(
+      (offer) =>
+        !(
+          offer.providerId === 'tokenhub' &&
+          Object.values(offer.imageGeneration?.modes ?? {}).some(
+            (mode) => mode?.vendorTransport?.endpoint === TOKENHUB_HUNYUAN_MESSAGES_ENDPOINT
+          )
+        )
+    )
+    if (filtered.length !== document.overrides.length) {
+      document.overrides = filtered
+      changed = true
+    }
+  }
   if (schemaVersion <= 4 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
     const { normalizeModelId, providerOfferCanonicalPriority: canonicalPriority } = normalization
     const groups = Map.groupBy(
@@ -184,13 +205,38 @@ function downconvert(validateCatalogFile, file, document, schemaVersion, catalog
   }
 }
 
-function readPublishedMinAppVersion(manifestPath) {
+function readPublishedManifest(manifestPath) {
   try {
-    const minAppVersion = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).minAppVersion
-    return typeof minAppVersion === 'string' && minAppVersion ? minAppVersion : null
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+    return manifest && typeof manifest === 'object' && !Array.isArray(manifest) ? manifest : null
   } catch {
     return null
   }
+}
+
+function readPublishedMinAppVersion(manifest) {
+  const minAppVersion = manifest?.minAppVersion
+  return typeof minAppVersion === 'string' && minAppVersion ? minAppVersion : null
+}
+
+function readPublishedLocalFiles(destination, manifest) {
+  const files = manifest?.files
+  if (!files || typeof files !== 'object' || Array.isArray(files)) return {}
+  const preserved = {}
+  for (const file of LOCAL_CATALOG_FILES) {
+    if (!Object.hasOwn(files, file)) continue
+    const expected = files[file]
+    if (typeof expected !== 'string' || !expected) return {}
+    try {
+      const raw = fs.readFileSync(path.join(destination, file))
+      const parsed = JSON.parse(raw.toString('utf8'))
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.version !== expected) return {}
+      preserved[file] = raw
+    } catch {
+      return {}
+    }
+  }
+  return preserved
 }
 
 async function publishRegistryCatalog({
@@ -242,17 +288,25 @@ async function publishRegistryCatalog({
     }
     if (Object.keys(contents).length !== CATALOG_FILES.length) continue
 
-    if (version === currentVersion)
-      for (const file of ['local-models.json', 'local-runtimes.json']) {
+    const destination = path.join(destinationDirectory, `v${version}`)
+    const manifestPath = path.join(destination, 'manifest.json')
+    const publishedManifest = version === currentVersion ? null : readPublishedManifest(manifestPath)
+    if (version === currentVersion) {
+      for (const file of LOCAL_CATALOG_FILES) {
         const source = path.join(sourceDirectory, file)
         if (fs.existsSync(source)) contents[file] = fs.readFileSync(source)
       }
-    const destination = path.join(destinationDirectory, `v${version}`)
-    const manifestPath = path.join(destination, 'manifest.json')
+    } else {
+      Object.assign(contents, readPublishedLocalFiles(destination, publishedManifest))
+    }
     // An older dir keeps the semantic floor it was published with; only the
     // current version tracks REGISTRY_MIN_APP_VERSION.
-    const legacyFloor = version === currentVersion ? null : readPublishedMinAppVersion(manifestPath)
-    const floor = legacyFloor ?? (version === 4 && version < currentVersion ? '2.1.11' : minAppVersion)
+    const legacyFloor = readPublishedMinAppVersion(publishedManifest)
+    const floor =
+      legacyFloor ??
+      (version < currentVersion && Object.hasOwn(LEGACY_MIN_APP_VERSIONS, version)
+        ? LEGACY_MIN_APP_VERSIONS[version]
+        : minAppVersion)
     const manifest = {
       minAppVersion: floor,
       sourceAppVersion,
