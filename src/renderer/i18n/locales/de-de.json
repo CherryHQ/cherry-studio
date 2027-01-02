@@ -1545,6 +1545,7 @@
   "chat.settings.code_wrappable": "Codeblöcke können umbrechen",
   "chat.settings.html_artifact_default_view.label": "Standardansicht für HTML-Artefakte",
   "chat.settings.html_artifact_default_view.tip": "Wählen Sie „Code“, um die Vorschau nur auf Anfrage zu laden.",
+  "chat.settings.mermaid_auto_render": "Mermaid-Diagramme automatisch rendern",
   "chat.settings.show_line_numbers": "Code mit Zeilennummern anzeigen",
   "chat.settings.thought_auto_collapse.label": "Denkinhalt automatisch einklappen",
   "chat.settings.thought_auto_collapse.tip": "Denkinhalt von Beginn an standardmäßig eingeklappt anzeigen",
