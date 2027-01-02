@@ -194,6 +194,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://api.quicksilverpro.io/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`gpt-6.2-sol` 等模型 ID。列表中还包含图像和语音模型，用于聊天时请添加文本模型。全部模型与价格可查看 [https://quicksilverpro.io/zh/pricing/](https://quicksilverpro.io/zh/pricing/)。
 
+## 使用 ModelPop AI 作为自定义 AI 服务商
+
+[ModelPop AI](https://modelpop.dev/) 是一个统一多模态 AI API 网关，通过单一美元按量付费 API Key 同时提供 OpenAI 兼容端点（`/v1/chat/completions`、`/v1/images/generations`、`/v1/videos`）与原生 Anthropic 端点（`/v1/messages`），网关不归档媒体内容也不用于模型训练（企业客户可选配 ZDR 路由与 DPA，详见 [企业方案](https://modelpop.dev/enterprise)），且生图/视频失败任务自动 `$0` 退费（详见 [实时定价](https://modelpop.dev/pricing)）。
+
+1. **获取 API 密钥：** 在 [ModelPop AI 控制台](https://modelpop.dev/) 创建 API Key（`sk-...`）。
+2. **添加自定义服务商：**
+   * **提供商名称：** `ModelPop AI`
+   * **API 密钥：** 填入您的 ModelPop AI API Key。
+   * **端点设置 → OpenAI：** `https://modelpop.dev/v1`（Cherry Studio 会自动拼接 `/chat/completions`，请勿手动追加后缀）。
+   * **端点设置 → Anthropic：** `https://modelpop.dev/v1`（可选，用于原生 Claude `/v1/messages`；Cherry Studio 会自动拼接 `/messages`，请勿手动追加后缀）。如需让 Claude 请求走原生 `/v1/messages` 而非默认的 OpenAI 端点，请在模型的 **对话协议** 中选择 **Anthropic**，或在适当场景下于 Anthropic 端点旁点击 **设为默认**。
+3. **同步模型列表：** 点击服务商模型工具栏上的 **同步模型** 通过 `GET /v1/models` 自动发现可用模型，或手动添加 `claude-opus-5-6`、`claude-sonnet-5-6`、`gpt-6.3-astra`、`deepseek-v4-pro`、`gemini-4-argon`、`gpt-image-2.6-flare`、`nano-banana-3`（目录同时包含图像与视频模型，用于聊天时请添加文本模型）。完整实时目录与单价 JSON 见 `https://modelpop.dev/api/pricing`。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
