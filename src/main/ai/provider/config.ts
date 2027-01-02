@@ -42,7 +42,8 @@ import {
   isSystemProvider,
   isVertexProvider,
   matchesPreset,
-  resolveEndpointDialect
+  resolveEndpointDialect,
+  usesAceDataCloudBearerAuth
 } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -1146,6 +1147,14 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
 function buildGenericProviderConfig(ctx: BuilderContext): ProviderConfig {
   const commonOptions = buildCommonOptions(ctx)
 
+  if (ctx.aiSdkProviderId === 'anthropic' && usesAceDataCloudBearerAuth(ctx.actualProvider, ctx.baseConfig.baseURL)) {
+    return {
+      providerId: 'anthropic',
+      endpoint: ctx.endpoint,
+      providerSettings: { ...commonOptions, baseURL: ctx.baseConfig.baseURL, authToken: ctx.baseConfig.apiKey }
+    }
+  }
+
   return {
     providerId: ctx.aiSdkProviderId,
     endpoint: ctx.endpoint,
@@ -1171,7 +1180,9 @@ function buildOpenResponsesConfig(ctx: BuilderContext): ProviderConfig<'open-res
         ...getProviderAppHeaders(ctx.actualProvider),
         ...getExtraHeaders(ctx.actualProvider),
         // Parity with buildCommonOptions' 'openai' branch — these providers received it before.
-        'X-Api-Key': ctx.baseConfig.apiKey
+        ...(usesAceDataCloudBearerAuth(ctx.actualProvider, ctx.baseConfig.baseURL)
+          ? {}
+          : { 'X-Api-Key': ctx.baseConfig.apiKey })
       }
     }
   }

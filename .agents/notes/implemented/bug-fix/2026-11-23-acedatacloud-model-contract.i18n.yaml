@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-23-acedatacloud-model-contract.md
+2026-11-23-acedatacloud-model-contract.md: 7c52851844c8714adf4952672cdb3b274d6fdf1e
+2026-11-23-acedatacloud-model-contract.zh.md: 0e1aa77c1a31d16c4d945c9dd6593e924746e873
