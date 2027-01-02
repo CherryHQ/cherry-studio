@@ -10,7 +10,7 @@ describe('resolvePiCompactionSettings', () => {
   it('keeps the 20K retained tail for a 49K window; the room after reserve and output allows it', () => {
     const { reserveTokens, keepRecentTokens } = resolvePiCompactionSettings(model(49_152, 8_192))
     expect(keepRecentTokens).toBe(20_000)
-    expect(reserveTokens).toBeGreaterThanOrEqual(8_192)
+    expect(reserveTokens).toBe(Math.floor(49_152 / 8))
     expect(reserveTokens + keepRecentTokens).toBeLessThan(49_152 - 8_192)
   })
 
@@ -30,13 +30,18 @@ describe('resolvePiCompactionSettings', () => {
   })
 
   it('shrinks the retained tail only as far as small-window room requires', () => {
-    expect(resolvePiCompactionSettings(model(32_768, 8_192)).keepRecentTokens).toBe(8_192)
-    expect(resolvePiCompactionSettings(model(20_000, 8_192)).keepRecentTokens).toBe(5_000)
+    // The reserve keeps Cherry's ceiling, so a 32K slot keeps the tail it had before this change.
+    expect(resolvePiCompactionSettings(model(32_768, 8_192)).keepRecentTokens).toBe(20_000)
+    expect(resolvePiCompactionSettings(model(20_000, 8_192)).keepRecentTokens).toBe(9_308)
   })
 
-  it('reserves output plus estimator headroom for large windows', () => {
+  it("keeps the reserve at Cherry's ceiling so a normal first exchange still fits", () => {
+    // 20K prompt plus an 8,460-token tool result is 28,492 tokens, under the 28,672 threshold a 4,096 reserve
+    // gives a 32K slot; the 16,384 floor this helper started with halved it and forced a summary.
+    expect(resolvePiCompactionSettings(model(32_768, 8_192)).reserveTokens).toBe(4_096)
+    expect(32_768 - 4_096).toBeGreaterThan(28_492)
     expect(resolvePiCompactionSettings(model(1_000_000, 8_192))).toEqual({
-      reserveTokens: 108_192,
+      reserveTokens: 16_384,
       keepRecentTokens: 20_000
     })
   })
@@ -53,6 +58,6 @@ describe('resolvePiCompactionSettings', () => {
   )
 
   it('uses the shared fallback window and default output cap when metadata is absent', () => {
-    expect(resolvePiCompactionSettings({} as Model)).toEqual({ reserveTokens: 33_792, keepRecentTokens: 20_000 })
+    expect(resolvePiCompactionSettings({} as Model)).toEqual({ reserveTokens: 16_384, keepRecentTokens: 20_000 })
   })
 })
