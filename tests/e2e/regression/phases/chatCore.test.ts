@@ -35,10 +35,13 @@ import { imageAttachments } from '../scenarios/imageAttachments'
 import { internalRouteLinks } from '../scenarios/internalRouteLinks'
 import { manageChatContext } from '../scenarios/manageChatContext'
 import { markdownExportFencedCitations } from '../scenarios/markdownExportFencedCitations'
+import { markdownExportFootnoteScopes } from '../scenarios/markdownExportFootnoteScopes'
+import { markdownExportNestedCodeCitations } from '../scenarios/markdownExportNestedCodeCitations'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
 import { messageBranches } from '../scenarios/messageBranches'
 import { messageOperations } from '../scenarios/messageOperations'
 import { messageTokenDetails } from '../scenarios/messageTokenDetails'
+import { nestedCodeBlockEdit } from '../scenarios/nestedCodeBlockEdit'
 import { polishPrompt } from '../scenarios/polishPrompt'
 import { previousAttemptModerationError } from '../scenarios/previousAttemptModerationError'
 import { providerRequestHeaderError } from '../scenarios/providerRequestHeaderError'
@@ -973,4 +976,19 @@ test(...caseDefinition('MP-228'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-231'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await previousAttemptModerationError(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-239'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await markdownExportNestedCodeCitations(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-240'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await markdownExportFootnoteScopes(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-241'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await nestedCodeBlockEdit(app, mainWindow, testInfo)
 })
