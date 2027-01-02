@@ -1,8 +1,41 @@
 import { codeLanguages } from '@shared/utils/codeLanguages'
 
-export const imageExts = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']
-export const videoExts = ['.mp4', '.webm', '.ogv', '.mov', '.m4v', '.avi', '.mkv', '.wmv', '.flv']
-export const audioExts = ['.mp3', '.wav', '.ogg', '.flac', '.aac']
+/**
+ * Unambiguous consumer media catalogs, verified against `mime` in `fileExtensions.test.ts`.
+ * Extensions that collide with source/text formats (`.ts`, `.mts`, `.svg`, `.svgz`, `.dts`,
+ * `.mid`, `.asf`, `.caf`, `.amr`, `.jxl`, `.ra`, `.aif`, `.au`) or lack native LLM audio
+ * input support (`.midi`, `.wma`) stay excluded so text/file fallbacks remain intact.
+ */
+export const imageExts = [
+  '.apng',
+  '.avif',
+  '.bmp',
+  '.gif',
+  '.heic',
+  '.heif',
+  '.ico',
+  '.jpeg',
+  '.jpg',
+  '.png',
+  '.tif',
+  '.tiff',
+  '.webp'
+]
+export const videoExts = [
+  '.3gp',
+  '.avi',
+  '.flv',
+  '.m4v',
+  '.mkv',
+  '.mov',
+  '.mp4',
+  '.mpeg',
+  '.mpg',
+  '.ogv',
+  '.webm',
+  '.wmv'
+]
+export const audioExts = ['.aac', '.aiff', '.flac', '.m4a', '.m4b', '.mp3', '.oga', '.ogg', '.opus', '.wav']
 export const documentExts = ['.pdf', '.doc', '.docx', '.pptx', '.xlsx', '.xls', '.odt', '.odp', '.ods']
 export const archiveExts = ['.zip', '.rar', '.7z', '.tar', '.gz', '.tgz', '.bz2', '.xz'] as const
 export const knowledgeSupportedFileExts = [

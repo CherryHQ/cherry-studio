@@ -4,7 +4,12 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel } from '../../../../__tests__/fixtures/model'
 import { makeProvider } from '../../../../__tests__/fixtures/provider'
-import { resolveNativeFileSupport } from '../nativeFileSupport'
+import {
+  DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
+  GEMINI_NATIVE_IMAGE_MIME_TYPES,
+  resolveNativeFileSupport,
+  STANDARD_NATIVE_IMAGE_MIME_TYPES
+} from '../nativeFileSupport'
 
 describe('resolveNativeFileSupport', () => {
   it.each(['aihubmix', 'custom-aihubmix'])('preserves Astra audio but gates video for %s', (id) => {
@@ -124,5 +129,103 @@ describe('resolveNativeFileSupport', () => {
 
     expect(ns.audio).toBe(true)
     expect(ns.video).toBe(false)
+  })
+
+  it('restricts imageMimeTypes to standard web formats except Gemini Google/Vertex endpoints', () => {
+    const anthropic = resolveNativeFileSupport(
+      makeProvider({ id: 'anthropic' }),
+      makeModel({
+        apiModelId: 'claude-sonnet-4-5',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      { aiSdkProviderId: 'anthropic', runtimeProviderId: 'anthropic', endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES }
+    )
+    expect(anthropic.imageMimeTypes).toBe(STANDARD_NATIVE_IMAGE_MIME_TYPES)
+
+    const vertexAnthropic = resolveNativeFileSupport(
+      makeProvider({ id: 'google-vertex-anthropic' }),
+      makeModel({
+        apiModelId: 'claude-sonnet-4-5',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'google-vertex',
+        runtimeProviderId: 'google-vertex-anthropic',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      }
+    )
+    expect(vertexAnthropic.imageMimeTypes).toBe(STANDARD_NATIVE_IMAGE_MIME_TYPES)
+
+    const gemini = resolveNativeFileSupport(
+      makeProvider({ id: 'google' }),
+      makeModel({
+        id: 'google::gemini-2.5-pro',
+        apiModelId: 'gemini-2.5-pro',
+        name: 'gemini-2.5-pro',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'google',
+        runtimeProviderId: 'google',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      }
+    )
+    expect(gemini.imageMimeTypes).toBe(GEMINI_NATIVE_IMAGE_MIME_TYPES)
+
+    const vertexGemini = resolveNativeFileSupport(
+      makeProvider({ id: 'google-vertex' }),
+      makeModel({
+        id: 'google-vertex::gemini-2.5-pro',
+        apiModelId: 'gemini-2.5-pro',
+        name: 'gemini-2.5-pro',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'google-vertex',
+        runtimeProviderId: 'google-vertex',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      }
+    )
+    expect(vertexGemini.imageMimeTypes).toBe(GEMINI_NATIVE_IMAGE_MIME_TYPES)
+
+    const dashscope = resolveNativeFileSupport(
+      makeProvider({ id: 'dashscope' }),
+      makeModel({
+        id: 'dashscope::qwen3-vl-plus',
+        apiModelId: 'qwen3-vl-plus',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      }),
+      {
+        aiSdkProviderId: 'dashscope',
+        runtimeProviderId: 'dashscope',
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      }
+    )
+    expect(dashscope.imageMimeTypes).toBe(DASHSCOPE_NATIVE_IMAGE_MIME_TYPES)
+    expect(dashscope.imageMimeTypes?.has('image/bmp')).toBe(true)
+    expect(dashscope.imageMimeTypes?.has('image/heic')).toBe(true)
+    expect(dashscope.imageMimeTypes?.has('image/heif')).toBe(false)
+
+    const clonedDashscope = resolveNativeFileSupport(
+      makeProvider({ id: 'custom-dashscope', presetProviderId: 'dashscope' }),
+      makeModel({ apiModelId: 'qwen3-vl-plus', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }),
+      {
+        aiSdkProviderId: 'openai-compatible',
+        runtimeProviderId: 'openai-compatible',
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      }
+    )
+    expect(clonedDashscope.imageMimeTypes).toBe(DASHSCOPE_NATIVE_IMAGE_MIME_TYPES)
+
+    const dashscopeAnthropic = resolveNativeFileSupport(
+      makeProvider({ id: 'dashscope' }),
+      makeModel({ apiModelId: 'claude-sonnet', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }),
+      {
+        aiSdkProviderId: 'anthropic',
+        runtimeProviderId: 'anthropic',
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      }
+    )
+    expect(dashscopeAnthropic.imageMimeTypes).toBe(STANDARD_NATIVE_IMAGE_MIME_TYPES)
   })
 })

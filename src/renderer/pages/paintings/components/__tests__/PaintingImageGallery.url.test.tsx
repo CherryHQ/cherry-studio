@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileEntry } from '@shared/data/types/file'
 
@@ -82,4 +83,42 @@ it('imports a result URL, resolves its local path and materializes a real refere
     path: '/cache/download.png',
     cleanupPolicy: 'delete_when_unreferenced'
   })
+})
+
+it('rejects downloaded URL images outside supported extensions without attaching them', async () => {
+  await i18n.changeLanguage('en-US')
+  const toastInfo = vi.spyOn(toast, 'info').mockImplementation(() => '')
+  const heicEntry = {
+    id: 'download-heic',
+    name: 'photo',
+    ext: 'heic',
+    size: 100,
+    origin: 'internal',
+    createdAt: Date.now()
+  } as unknown as FileEntry
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'file.create_internal_entry') return { ok: true, data: heicEntry }
+    if (route === 'file.get_physical_path') return { ok: true, data: '/cache/download-heic.heic' }
+    return undefined
+  })
+
+  function Harness() {
+    const [files, setFiles] = useState<ComposerAttachment[]>([])
+    runtime.files = files
+    runtime.setFiles = setFiles as typeof runtime.setFiles
+    return <PaintingImageAddButton />
+  }
+
+  render(<Harness />)
+  fireEvent.click(screen.getByRole('button', { name: 'Add image' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add from URL' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Add from URL' }), {
+    target: { value: 'https://example.com/photo.heic' }
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+
+  await waitFor(() => expect(toastInfo).toHaveBeenCalledWith('1 file is not supported'))
+  expect(runtime.files).toHaveLength(0)
+  expect(screen.getByRole('textbox', { name: 'Add from URL' })).toHaveValue('https://example.com/photo.heic')
+  toastInfo.mockRestore()
 })

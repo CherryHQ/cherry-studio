@@ -32,6 +32,11 @@ import {
 } from '@renderer/services/messageUiStateCache'
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
 import type { Citation, ProjectionRowReader, ProjectionPartReader } from '@renderer/types/message'
+import {
+  getFileExtension,
+  isBrowserPreviewableImageExt,
+  isBrowserPreviewableImageMediaType
+} from '@renderer/utils/file'
 import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
 import { dataUrlToBlob } from '@renderer/utils/image'
 import {
@@ -320,9 +325,11 @@ interface Props {
 // Helpers
 // ============================================================================
 
-/** Check if a part is an image file part. */
+/** Check if a part is a browser-decodable image file part. */
 function isImageFilePart(part: CherryMessagePart): boolean {
-  return isFileUIPart(part) && part.mediaType.startsWith('image/')
+  if (!isFileUIPart(part) || !isBrowserPreviewableImageMediaType(part.mediaType)) return false
+  const ext = (part as { filename?: string }).filename ? getFileExtension((part as { filename: string }).filename) : ''
+  return !ext || ext === '.' || isBrowserPreviewableImageExt(ext)
 }
 
 /** Extract image URL from a file part. */
@@ -1060,7 +1067,7 @@ function renderPart(
       const filePart = part as { url?: string; mediaType?: string; filename?: string }
       const subagentMeta = getCherryMeta(part)?.subagentMessage
       let fileNode: React.ReactNode = null
-      if (filePart.mediaType?.startsWith('image/')) {
+      if (isImageFilePart(part)) {
         const source = toImageSource(part)
         if (!source) return null
         fileNode = (

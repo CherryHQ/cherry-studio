@@ -4919,4 +4919,34 @@ describe('MessagePartsRenderer', () => {
       expect(screen.queryByTestId('message-status-text')).toBeNull()
     })
   })
+
+  it('renders non-browser-decodable image files as generic file attachments instead of broken images', () => {
+    const heicPart: CherryMessagePart = {
+      type: 'file',
+      filename: 'photo.heic',
+      mediaType: 'image/heic',
+      url: 'file:///tmp/photo.heic'
+    }
+    const tiffPart: CherryMessagePart = {
+      type: 'file',
+      filename: 'scan.tiff',
+      mediaType: 'image/tiff',
+      url: 'file:///tmp/scan.tiff'
+    }
+    const pngPart: CherryMessagePart = {
+      type: 'file',
+      filename: 'preview.png',
+      mediaType: 'image/png',
+      url: 'file:///tmp/preview.png'
+    }
+
+    const hoisted = getHoistedAttachments([heicPart, tiffPart, pngPart], 'msg-img-guard', true)
+    expect(hoisted.images.map((img) => img.url)).toEqual(['file:///tmp/preview.png'])
+    expect(hoisted.files.map((f) => f.name)).toEqual(['photo.heic', 'scan.tiff'])
+
+    const { container } = renderParts([heicPart, tiffPart], msg({ role: 'user' }))
+    expect(container.querySelectorAll('img')).toHaveLength(0)
+    const attachments = screen.getAllByTestId('mock-attachments')
+    expect(attachments.map((el) => el.getAttribute('data-file-name'))).toEqual(['photo.heic', 'scan.tiff'])
+  })
 })

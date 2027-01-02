@@ -8,6 +8,8 @@ import {
   getFileDirectory,
   getFileExtension,
   getFileMetadataByPath,
+  isBrowserPreviewableImageExt,
+  isBrowserPreviewableImageMediaType,
   isSupportedExtension,
   isSupportedFile,
   removeFileExtension,
@@ -316,6 +318,43 @@ describe('file', () => {
 
     it('rejects an extensionless name without the wildcard', () => {
       expect(isSupportedExtension('.', ['.png'])).toBe(false)
+    })
+  })
+
+  describe('isBrowserPreviewableImageExt', () => {
+    it('accepts browser-decodable formats including .svg and JPEG aliases', () => {
+      for (const ext of ['.png', '.jpg', '.jpe', 'svg', 'AVIF', '.apng', '.ico']) {
+        expect(isBrowserPreviewableImageExt(ext)).toBe(true)
+      }
+    })
+
+    it('rejects HEIC, HEIF, and TIFF formats Chromium cannot decode', () => {
+      for (const ext of ['.heic', 'HEIF', '.tif', '.TIFF', '', null, undefined]) {
+        expect(isBrowserPreviewableImageExt(ext)).toBe(false)
+      }
+    })
+  })
+
+  describe('isBrowserPreviewableImageMediaType', () => {
+    it('accepts browser-decodable image MIME types', () => {
+      for (const mediaType of ['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/svg+xml; charset=utf-8']) {
+        expect(isBrowserPreviewableImageMediaType(mediaType)).toBe(true)
+      }
+    })
+
+    it('rejects non-image, empty, HEIC, HEIF, and TIFF MIME types', () => {
+      for (const mediaType of [
+        'image/heic',
+        'IMAGE/HEIF',
+        'image/tiff',
+        'image/tif',
+        'audio/mp3',
+        '',
+        null,
+        undefined
+      ]) {
+        expect(isBrowserPreviewableImageMediaType(mediaType)).toBe(false)
+      }
     })
   })
 })

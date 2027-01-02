@@ -10,7 +10,13 @@ export { mergeUsage, ZERO_USAGE } from './observers/usage'
 export { buildAgentParams } from './params/buildAgentParams'
 export type { RequestFeature } from './params/feature'
 export { maybeCreatePrivacyRedactionPlugin } from './params/features/privacyRedaction'
-export type { NativeFileSupport, RequiredNativeFileSupport } from './params/nativeFileSupport'
+export {
+  DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
+  GEMINI_NATIVE_IMAGE_MIME_TYPES,
+  type NativeFileSupport,
+  type RequiredNativeFileSupport,
+  STANDARD_NATIVE_IMAGE_MIME_TYPES
+} from './params/nativeFileSupport'
 export type { PromptProgressSink } from '../../utils/promptProgressFetch'
 export { buildApiKeyFallbackModels } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'

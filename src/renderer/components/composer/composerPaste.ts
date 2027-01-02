@@ -29,11 +29,13 @@ interface ComposerPlainTextPasteOptions {
   promptVariableStartIndex?: number
   resolveSkillMarker?: (marker: string) => ComposerDraftToken | null | undefined
   resolveKnowledgeBaseMarker?: (marker: string) => ComposerDraftToken | null | undefined
+  isClipboardFileSupported?: (file: ComposerAttachment) => boolean
 }
 
 interface ComposerClipboardPasteOverride {
   content: JSONContent[]
   files: ComposerAttachment[]
+  rejectedFileCount?: number
 }
 
 const SKILL_TOKEN_MARKER_PATTERN = /(^|\s)\/([^/\s]+)\/(?=$|\s)/g
@@ -130,6 +132,7 @@ export function getComposerClipboardPasteOverride(
 
   const content: JSONContent[] = []
   const files: ComposerAttachment[] = []
+  let rejectedFileCount = 0
 
   for (const segment of fragment.segments) {
     if (segment.type === 'text') {
@@ -138,7 +141,10 @@ export function getComposerClipboardPasteOverride(
     }
 
     const resolved = resolvePrivateClipboardToken(segment.token, options)
-    if (!resolved) {
+    const rejectedFile =
+      resolved?.file && options.isClipboardFileSupported ? !options.isClipboardFileSupported(resolved.file) : false
+    if (!resolved || rejectedFile) {
+      if (rejectedFile) rejectedFileCount++
       for (const node of createComposerPlainTextContent(segment.fallbackText)) content.push(node)
       continue
     }
@@ -147,7 +153,9 @@ export function getComposerClipboardPasteOverride(
     if (resolved.file) files.push(resolved.file)
   }
 
-  return content.length ? { content, files } : null
+  return content.length || rejectedFileCount > 0
+    ? { content, files, ...(rejectedFileCount > 0 && { rejectedFileCount }) }
+    : null
 }
 
 export function createComposerMarkedTextPasteContent(

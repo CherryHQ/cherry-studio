@@ -14,6 +14,7 @@ import { Button as ToolbarButton } from '@cherrystudio/ui/components/primitives/
 import type { QuickPanelInputAdapter, QuickPanelInputEvent, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
+import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import { VoiceTargetManager } from '@renderer/services/voice/VoiceTargetManager'
 import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
@@ -4618,6 +4619,67 @@ describe('ComposerSurface', () => {
         type: 'document'
       })
     ])
+  })
+
+  it('falls back to visible filename text without inserting a file token or attachment when isClipboardFileSupported returns false', async () => {
+    const setFiles = vi.fn()
+    const toastInfo = vi.spyOn(toast, 'info').mockImplementation(() => '')
+    render(
+      <ComposerSurface
+        {...baseProps}
+        managedTokenKinds={[]}
+        supportedExts={['.png']}
+        isClipboardFileSupported={(file) => file.ext === '.png'}
+        setFiles={setFiles}
+      />
+    )
+
+    await waitFor(() => expect(mocks.editorOptions).toBeDefined())
+    const fragment = createComposerClipboardFragment([
+      { type: 'text', text: 'Use ' },
+      {
+        type: 'token',
+        token: {
+          id: 'file:avif-1',
+          kind: 'file',
+          label: 'photo.avif',
+          payload: {
+            fileTokenSourceId: 'avif-1',
+            type: 'image',
+            ext: '.avif',
+            name: 'photo.avif',
+            origin_name: 'photo.avif',
+            size: 1024,
+            path: '/Users/example/private/photo.avif'
+          }
+        },
+        fallbackText: 'photo.avif'
+      },
+      { type: 'text', text: ' for the cover' }
+    ])
+    const event = {
+      preventDefault: vi.fn(),
+      clipboardData: {
+        getData: vi.fn((type: string) => {
+          if (type === COMPOSER_CLIPBOARD_FRAGMENT_MIME) return fragment
+          if (type === 'text/plain') return 'Use photo.avif for the cover'
+          return ''
+        })
+      }
+    }
+
+    const handled = mocks.editorOptions.handlePaste(mocks.currentView, event)
+
+    expect(handled).toBe(true)
+    expect(event.preventDefault).toHaveBeenCalled()
+    expect(mocks.insertContent).toHaveBeenCalledWith([
+      { type: 'text', text: 'Use ' },
+      { type: 'text', text: 'photo.avif' },
+      { type: 'text', text: ' for the cover' }
+    ])
+    expect(setFiles).not.toHaveBeenCalled()
+    expect(toastInfo).toHaveBeenCalledWith('chat.input.file_not_supported_count')
+    toastInfo.mockRestore()
   })
 
   it('downgrades private clipboard file fragments without paths to fallback text', async () => {

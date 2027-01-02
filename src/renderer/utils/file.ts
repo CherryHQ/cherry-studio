@@ -10,6 +10,24 @@ import { audioExts, createFilePathHandle, documentExts, imageExts, textExts, vid
 /** Wildcard entry accepting every extension, matching the file dialog's all-files filter. */
 export const anyFileExt = '*'
 
+const NON_BROWSER_IMAGE_EXTS = new Set(['.heic', '.heif', '.tif', '.tiff'])
+const NON_BROWSER_IMAGE_MIME_TYPES = new Set(['image/heic', 'image/heif', 'image/tif', 'image/tiff'])
+
+/** True unless the image extension is a format Chromium cannot decode in `<img>`. */
+export function isBrowserPreviewableImageExt(ext: string | null | undefined): boolean {
+  if (!ext) return false
+  const normalized = ext.trim().toLowerCase()
+  if (!normalized) return false
+  return !NON_BROWSER_IMAGE_EXTS.has(normalized.startsWith('.') ? normalized : `.${normalized}`)
+}
+
+/** True unless the image MIME type is a format Chromium cannot decode in `<img>`. */
+export function isBrowserPreviewableImageMediaType(mediaType: string | null | undefined): boolean {
+  if (!mediaType) return false
+  const normalized = mediaType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  return normalized.startsWith('image/') && !NON_BROWSER_IMAGE_MIME_TYPES.has(normalized)
+}
+
 /**
  * 从文件路径中提取目录路径。
  * @param {string} filePath 文件路径

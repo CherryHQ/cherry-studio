@@ -25,8 +25,28 @@ import {
 import type { AppProviderId } from '../../../types'
 
 /** What a (provider, model) accepts as a native user-message file part. */
+export const STANDARD_NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp'
+])
+
+export const GEMINI_NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
+  ...STANDARD_NATIVE_IMAGE_MIME_TYPES,
+  'image/heic',
+  'image/heif'
+])
+
+export const DASHSCOPE_NATIVE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
+  ...STANDARD_NATIVE_IMAGE_MIME_TYPES,
+  'image/bmp',
+  'image/heic'
+])
+
 export interface NativeFileSupport {
   readonly image: boolean
+  readonly imageMimeTypes?: ReadonlySet<string>
   readonly pdf: boolean
   readonly audio: boolean
   readonly video: boolean
@@ -181,6 +201,25 @@ export function resolveNativeFileSupport(
     : aihubmixAudio
       ? { audio: true, video: false }
       : resolveNativeAudioVideoSupport(routing.runtimeProviderId, routing.endpointType)
+  const isGeminiEndpoint =
+    (routing.runtimeProviderId === 'google' ||
+      routing.runtimeProviderId === 'google-vertex' ||
+      (routing.endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT &&
+        routing.runtimeProviderId !== 'google-vertex-anthropic' &&
+        routing.runtimeProviderId !== 'google-vertex-maas')) &&
+    isGeminiModel(model)
+  const isDashScopeEndpoint =
+    (routing.runtimeProviderId === 'dashscope' ||
+      routing.aiSdkProviderId === 'dashscope' ||
+      provider.id === 'dashscope' ||
+      provider.presetProviderId === 'dashscope') &&
+    routing.endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const imageMimeTypes = isGeminiEndpoint
+    ? GEMINI_NATIVE_IMAGE_MIME_TYPES
+    : isDashScopeEndpoint
+      ? DASHSCOPE_NATIVE_IMAGE_MIME_TYPES
+      : STANDARD_NATIVE_IMAGE_MIME_TYPES
+
   return {
     ...(openaiMedia || aihubmixAudio ? { audioInputPolicy: 'openai-responses' as const } : {}),
     ...(usesOpenAIChatAudio(model, provider, routing) ? { audioInputPolicy: 'openai-chat' as const } : {}),
@@ -189,6 +228,7 @@ export function resolveNativeFileSupport(
       ? { assistantAudio: true as const }
       : {}),
     image: isVisionModel(model),
+    imageMimeTypes,
     pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
     audio: mediaSupport.audio && isAudioModel(model),
     video: mediaSupport.video && isVideoModel(model)

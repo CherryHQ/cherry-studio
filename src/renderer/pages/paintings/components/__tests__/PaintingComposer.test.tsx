@@ -1029,4 +1029,13 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
     rerenderPainting(painting)
     expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl: undefined })
   })
+
+  it('wires isClipboardFileSupported to the painting image allowlist', () => {
+    renderComposer()
+    const isSupported = captured.surfaceProps?.isClipboardFileSupported
+    expect(isSupported).toBeTypeOf('function')
+    expect(isSupported?.(imageAttachment('ok'))).toBe(true)
+    expect(isSupported?.({ ...imageAttachment('bad'), ext: '.avif' })).toBe(false)
+    expect(isSupported?.({ ...imageAttachment('heic'), ext: '.heic' })).toBe(false)
+  })
 })

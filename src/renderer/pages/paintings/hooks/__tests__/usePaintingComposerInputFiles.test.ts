@@ -2,8 +2,15 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { getComposerClipboardPasteOverride } from '@renderer/components/composer/composerPaste'
+import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import {
+  COMPOSER_CLIPBOARD_FRAGMENT_MIME,
+  createComposerRichClipboardContentFromDraft,
+  readComposerClipboardFragment
+} from '@renderer/utils/message/composerClipboard'
 import type { FileEntry } from '@shared/data/types/file'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
@@ -409,5 +416,94 @@ describe('usePaintingComposerInputFiles', () => {
     release()
     await waitFor(() => expect(result.current.files).toHaveLength(1))
     expect(result.current.files[0].path).toBe('/p/fe-race.png')
+  })
+
+  it('skips unsupported image extensions when seeding archived inputFiles', async () => {
+    const { result } = renderStatefulHarness('p-seed-filter', [
+      makeEntry('fe-avif', 'avif'),
+      makeEntry('fe-png', 'png')
+    ])
+    await waitFor(() => expect(result.current.files.map((file) => file.path)).toEqual(['/p/fe-png.png']))
+    expect(getPhysicalPath).toHaveBeenCalledTimes(1)
+    expect(getPhysicalPath).toHaveBeenCalledWith({ id: 'fe-png' })
+  })
+
+  it('rejects unsupported rich-clipboard attachments pasted from Chat with feedback and aborts incomplete materialize', async () => {
+    await i18n.changeLanguage('en-US')
+    const toastInfo = vi.spyOn(toast, 'info').mockImplementation(() => '')
+    const rich = createComposerRichClipboardContentFromDraft({
+      text: '',
+      tokens: [
+        {
+          id: 'file:avif-src',
+          kind: 'file',
+          label: 'photo.avif',
+          index: 0,
+          textOffset: 0,
+          payload: {
+            fileTokenSourceId: 'avif-src',
+            type: 'image',
+            ext: '.avif',
+            name: 'photo.avif',
+            origin_name: 'photo.avif',
+            size: 128,
+            path: '/tmp/photo.avif' as AbsoluteFilePath
+          }
+        }
+      ]
+    })
+    const fragment = readComposerClipboardFragment(rich?.customFormats?.[COMPOSER_CLIPBOARD_FRAGMENT_MIME] ?? '')
+    const override = getComposerClipboardPasteOverride(fragment, { inlineLongText: true, longTextThreshold: 1000 })
+    expect(override?.files).toHaveLength(1)
+
+    // Synchronous pre-flush guard: if submit triggers before the effect clears `files`, materialize aborts cleanly.
+    const setFilesSpy = vi.fn()
+    const { result: direct } = renderHook(() =>
+      usePaintingComposerInputFiles({
+        paintingId: 'p-clip-sync',
+        inputFiles: [],
+        files: override!.files,
+        setFiles: setFilesSpy,
+        inputCapability: 'accept',
+        providerId: 'openai'
+      })
+    )
+    let out!: Awaited<ReturnType<typeof direct.current.materializeInputs>>
+    await act(async () => {
+      out = await direct.current.materializeInputs()
+    })
+    expect(out).toEqual({ entries: [], complete: false })
+    expect(createInternalEntry).not.toHaveBeenCalled()
+    expect(toastInfo).toHaveBeenCalledWith('1 file is not supported')
+
+    // Stateful runtime guard: pasting restored AVIF from Chat strips it immediately and preserves only valid PNGs.
+    toastInfo.mockClear()
+    const { result: stateful } = renderHook(() => {
+      const [files, setFiles] = useState<ComposerAttachment[]>([])
+      const hook = usePaintingComposerInputFiles({
+        paintingId: 'p-clip-stateful',
+        inputFiles: [],
+        files,
+        setFiles,
+        inputCapability: 'accept',
+        providerId: 'openai'
+      })
+      return { files, setFiles, ...hook }
+    })
+
+    act(() => {
+      stateful.current.setFiles([makeAttachment('png-src', '/tmp/valid.png'), ...override!.files])
+    })
+
+    await waitFor(() => expect(stateful.current.files.map((file) => file.path)).toEqual(['/tmp/valid.png']))
+    expect(toastInfo).toHaveBeenCalledWith('1 file is not supported')
+
+    let materialized!: Awaited<ReturnType<typeof stateful.current.materializeInputs>>
+    await act(async () => {
+      materialized = await stateful.current.materializeInputs()
+    })
+    expect(materialized.complete).toBe(true)
+    expect(materialized.entries.map((entry) => entry.id)).toEqual(['fe-x'])
+    toastInfo.mockRestore()
   })
 })

@@ -2,9 +2,8 @@ import { prefetch } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { uuid } from '@renderer/utils/uuid'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
-import { FILE_TYPE } from '@shared/types/file'
-import { getFileTypeByExt } from '@shared/utils/file'
 
+import { isPaintingImageExt } from '../utils/paintingImageFormats'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 import { canonicalGenerate, type PaintingGenerationResult } from './canonicalGenerate'
 import type { GenerateInput } from './types/generateInput'
@@ -53,7 +52,7 @@ export async function paintingGenerate(input: GenerateInput): Promise<PaintingGe
   const modelId = input.painting.model
   const canonicalMode = tabToImageGenerationMode(
     input.painting.mode,
-    (input.painting.inputFiles ?? []).filter((file) => getFileTypeByExt(file.ext ?? '') === FILE_TYPE.IMAGE).length
+    (input.painting.inputFiles ?? []).filter((file) => isPaintingImageExt(file.ext)).length
   )
   let requirePrompt: boolean | undefined
   // Threaded into canonicalGenerate so it can validate/coerce params against

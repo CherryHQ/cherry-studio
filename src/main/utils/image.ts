@@ -26,16 +26,26 @@ export async function transcodeToEntityWebp(bytes: Uint8Array): Promise<Buffer> 
     .toBuffer()
 }
 
+export interface TranscodeToPngOptions {
+  maxEdge?: number
+  forceStaticPng?: boolean
+}
+
 /**
  * Apply EXIF orientation and any size limit in one pass before PNG encoding strips the metadata.
- * Pass through PNGs that already have the correct orientation and dimensions.
+ * Pass through PNGs that already match unless `forceStaticPng` requires flattening APNG frames.
  */
-export async function transcodeToPng(bytes: Uint8Array, maxEdge?: number): Promise<Uint8Array> {
+export async function transcodeToPng(
+  bytes: Uint8Array,
+  maxEdgeOrOptions?: number | TranscodeToPngOptions
+): Promise<Uint8Array> {
+  const maxEdge = typeof maxEdgeOrOptions === 'number' ? maxEdgeOrOptions : maxEdgeOrOptions?.maxEdge
+  const forceStaticPng = typeof maxEdgeOrOptions === 'object' ? (maxEdgeOrOptions.forceStaticPng ?? false) : false
   const sharp = (await import('sharp')).default
   const image = sharp(bytes, { failOn: 'none' })
   const { format, orientation, width, height } = await image.metadata()
   const needsResize = maxEdge !== undefined && (width > maxEdge || height > maxEdge)
-  if (format === 'png' && (!orientation || orientation === 1) && !needsResize) return bytes
+  if (!forceStaticPng && format === 'png' && (!orientation || orientation === 1) && !needsResize) return bytes
 
   image.autoOrient()
   if (needsResize) image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })

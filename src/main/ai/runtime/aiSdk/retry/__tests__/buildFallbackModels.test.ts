@@ -6,7 +6,12 @@ import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
-import { resolveNativeFileSupport } from '../../params/nativeFileSupport'
+import {
+  DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
+  GEMINI_NATIVE_IMAGE_MIME_TYPES,
+  resolveNativeFileSupport,
+  STANDARD_NATIVE_IMAGE_MIME_TYPES
+} from '../../params/nativeFileSupport'
 import type { RetryPolicy } from '../retryPolicy'
 
 const getByProviderId = vi.fn()
@@ -558,5 +563,157 @@ describe('buildFallbackModels', () => {
     })
 
     expect(resolvers).toHaveLength(1)
+  })
+
+  it('skips fallbacks whose native image MIME set excludes formats preserved for the primary', async () => {
+    getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic', capabilities: [VISION] }))
+    buildAgentParams.mockResolvedValueOnce({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      sdkConfig: { providerId: 'anthropic', providerSettings: {}, modelId: 'claude-sonnet' },
+      plugins: [],
+      options: {},
+      nativeFileSupport: {
+        image: true,
+        imageMimeTypes: STANDARD_NATIVE_IMAGE_MIME_TYPES,
+        pdf: true,
+        audio: false,
+        video: false
+      }
+    })
+
+    const [resolveClaudeForHeic] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini-2.5-pro',
+      requiredNativeFileSupport: {
+        image: true,
+        imageMimeTypes: new Set(['image/heic']),
+        pdf: false,
+        audio: false,
+        video: false
+      },
+      retryPolicy: policy(['anthropic::claude'])
+    })
+    expect(await resolveClaudeForHeic()).toBeNull()
+    expect(resolveLanguageModel).not.toHaveBeenCalled()
+
+    buildAgentParams.mockResolvedValueOnce({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      sdkConfig: { providerId: 'anthropic', providerSettings: {}, modelId: 'claude-sonnet' },
+      plugins: [],
+      options: {},
+      nativeFileSupport: {
+        image: true,
+        imageMimeTypes: STANDARD_NATIVE_IMAGE_MIME_TYPES,
+        pdf: true,
+        audio: false,
+        video: false
+      }
+    })
+    const [resolveClaudeForBmp] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'dashscope::qwen3-vl-plus',
+      requiredNativeFileSupport: {
+        image: true,
+        imageMimeTypes: new Set(['image/bmp']),
+        pdf: false,
+        audio: false,
+        video: false
+      },
+      retryPolicy: policy(['anthropic::claude'])
+    })
+    expect(await resolveClaudeForBmp()).toBeNull()
+
+    getByProviderId.mockReturnValue(makeProvider({ id: 'dashscope' }))
+    getByKey.mockReturnValue(
+      makeModel({ id: 'dashscope::qwen-vl-max', providerId: 'dashscope', capabilities: [VISION] })
+    )
+    buildAgentParams.mockResolvedValueOnce({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      sdkConfig: { providerId: 'dashscope', providerSettings: {}, modelId: 'qwen-vl-max' },
+      plugins: [],
+      options: {},
+      nativeFileSupport: {
+        image: true,
+        imageMimeTypes: DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
+        pdf: false,
+        audio: false,
+        video: false
+      }
+    })
+    const [resolveDashScopeForBmp] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'dashscope::qwen3-vl-plus',
+      requiredNativeFileSupport: {
+        image: true,
+        imageMimeTypes: new Set(['image/bmp']),
+        pdf: false,
+        audio: false,
+        video: false
+      },
+      retryPolicy: policy(['dashscope::qwen-vl-max'])
+    })
+    expect(await resolveDashScopeForBmp()).not.toBeNull()
+
+    getByProviderId.mockReturnValue(makeProvider({ id: 'google' }))
+    getByKey.mockReturnValue(
+      makeModel({ id: 'google::gemini-2.5-flash', providerId: 'google', capabilities: [VISION] })
+    )
+    buildAgentParams.mockResolvedValueOnce({
+      endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      sdkConfig: { providerId: 'google', providerSettings: {}, modelId: 'gemini-2.5-flash' },
+      plugins: [],
+      options: {},
+      nativeFileSupport: {
+        image: true,
+        imageMimeTypes: GEMINI_NATIVE_IMAGE_MIME_TYPES,
+        pdf: true,
+        audio: true,
+        video: true
+      }
+    })
+    const [resolveGeminiForHeic] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini-2.5-pro',
+      requiredNativeFileSupport: {
+        image: true,
+        imageMimeTypes: new Set(['image/heic']),
+        pdf: false,
+        audio: false,
+        video: false
+      },
+      retryPolicy: policy(['google::gemini-2.5-flash'])
+    })
+    expect(await resolveGeminiForHeic()).not.toBeNull()
+
+    getByProviderId.mockReturnValue(makeProvider({ id: 'dashscope' }))
+    getByKey.mockReturnValue(
+      makeModel({ id: 'dashscope::qwen3-vl-plus', providerId: 'dashscope', capabilities: [VISION] })
+    )
+    buildAgentParams.mockResolvedValueOnce({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      sdkConfig: { providerId: 'dashscope', providerSettings: {}, modelId: 'qwen3-vl-plus' },
+      plugins: [],
+      options: {},
+      nativeFileSupport: {
+        image: true,
+        imageMimeTypes: DASHSCOPE_NATIVE_IMAGE_MIME_TYPES,
+        pdf: false,
+        audio: false,
+        video: false
+      }
+    })
+    const [resolveDashScopeForHeic] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini-2.5-pro',
+      requiredNativeFileSupport: {
+        image: true,
+        imageMimeTypes: new Set(['image/heic']),
+        pdf: false,
+        audio: false,
+        video: false
+      },
+      retryPolicy: policy(['dashscope::qwen3-vl-plus'])
+    })
+    expect(await resolveDashScopeForHeic()).not.toBeNull()
   })
 })

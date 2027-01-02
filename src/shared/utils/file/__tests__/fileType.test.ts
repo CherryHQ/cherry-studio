@@ -36,8 +36,12 @@ describe('getFileTypeByExt', () => {
     expect(getFileTypeByExt('m4v')).toBe('video')
     expect(getFileTypeByExt('ogg')).toBe('audio')
     expect(getFileTypeByExt('mp3')).toBe('audio')
+    expect(getFileTypeByExt('m4a')).toBe('audio')
+    expect(getFileTypeByExt('opus')).toBe('audio')
     expect(getFileTypeByExt('pdf')).toBe('document')
     expect(getFileTypeByExt('jpg')).toBe('image')
+    expect(getFileTypeByExt('heic')).toBe('image')
+    expect(getFileTypeByExt('avif')).toBe('image')
   })
 
   it('classifies both legacy .xls and modern .xlsx as document', () => {
@@ -57,8 +61,8 @@ describe('getFileTypeByExt', () => {
     }
   })
 
-  it('keeps binary formats as other so they stay rejected in chat', () => {
-    for (const ext of ['exe', 'zip', 'dat', 'bin']) {
+  it('keeps binary and ambiguous text-colliding extensions as other', () => {
+    for (const ext of ['exe', 'zip', 'dat', 'bin', 'dts', 'mid', 'asf']) {
       expect(getFileTypeByExt(ext)).toBe('other')
     }
   })
