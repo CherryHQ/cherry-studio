@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-30-deferred-tool-input-and-edit-payloads.md
+2026-12-30-deferred-tool-input-and-edit-payloads.md: f0aad6402f69eaaa8020abd41d289a21e917168d
+2026-12-30-deferred-tool-input-and-edit-payloads.zh.md: 118880c3b06ccf998e288ad9504bca9f386bc8fc
