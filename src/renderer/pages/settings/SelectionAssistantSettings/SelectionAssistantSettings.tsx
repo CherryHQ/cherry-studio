@@ -39,6 +39,7 @@ const SelectionAssistantSettings: FC = () => {
   const [selectionEnabled, setSelectionEnabled] = usePreference('feature.selection.enabled')
   const [triggerMode, setTriggerMode] = usePreference('feature.selection.trigger_mode')
   const [isCompact, setIsCompact] = usePreference('feature.selection.compact')
+  const [isTranslateOnly, setIsTranslateOnly] = usePreference('feature.selection.translate_only')
   const [isAutoClose, setIsAutoClose] = usePreference('feature.selection.auto_close')
   const [isAutoPin, setIsAutoPin] = usePreference('feature.selection.auto_pin')
   const [isFollowToolbar, setIsFollowToolbar] = usePreference('feature.selection.follow_toolbar')
@@ -275,6 +276,13 @@ const SelectionAssistantSettings: FC = () => {
               />
             </SettingRow>
             <SettingDivider className={settingsFlatDividerClassName} />
+            <SettingRow>
+              <SettingLabel>
+                <SettingRowTitle>{t('selection.settings.toolbar.translate_only.title')}</SettingRowTitle>
+                <SettingDescription>{t('selection.settings.toolbar.translate_only.description')}</SettingDescription>
+              </SettingLabel>
+              <Switch checked={isTranslateOnly} onCheckedChange={setIsTranslateOnly} />
+            </SettingRow>
           </SettingGroup>
           <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
             <SettingTitle role="heading" aria-level={2}>
