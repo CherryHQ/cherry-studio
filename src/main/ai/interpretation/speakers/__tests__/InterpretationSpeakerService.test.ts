@@ -196,6 +196,38 @@ describe('InterpretationSpeakerService', () => {
     expect(flush).not.toHaveBeenCalled()
   })
 
+  it('waits for speaker exit before clearing the transcript when interpretation is disabled', async () => {
+    const id = await running()
+    caption('before', 0, 800)
+    const exit = Promise.withResolvers<void>()
+    stream.exit = exit.promise
+    const closedEvents: Array<{ type: string; exited: boolean }> = []
+    sessions.onSessionEvent((event) => {
+      if (
+        event.sessionId === id &&
+        (event.type === 'cleared' || (event.type === 'state' && event.state.phase === 'stopped'))
+      ) {
+        closedEvents.push({ type: event.type, exited: stream.exited })
+      }
+    })
+
+    try {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.enabled', false)
+      expect(stream.ended).toBe(true)
+      expect(closedEvents).toEqual([])
+    } finally {
+      exit.resolve()
+    }
+
+    await vi.waitFor(() =>
+      expect(closedEvents).toEqual([
+        { type: 'state', exited: true },
+        { type: 'cleared', exited: true }
+      ])
+    )
+    expect(sessions.getSnapshot().segments).toEqual([])
+  })
+
   it('does not listen when the engine names speakers itself, without the model, or when it is switched off', async () => {
     engine.info = { ...engine.info, speakers: true }
     await sessions.stop(await running())
