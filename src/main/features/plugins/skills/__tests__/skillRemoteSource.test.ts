@@ -749,6 +749,69 @@ describe('skillRemoteSource', () => {
     await checkout.clear()
   })
 
+  it('installs and scans a skills.sh descriptor whose frontmatter uses a display name', async () => {
+    const { workDir } = await setupRealGitFetch((blob, mktree) => {
+      const skill = mktree([
+        `100644 blob ${blob('---\nname: CINEDANCE Seedance 镜头导演\ndescription: Director guide\n---\n# Guide\n')}\tSKILL.md`,
+        `100644 blob ${blob('Notes')}\tguide.md`
+      ])
+      const agentSkills = mktree([`040000 tree ${skill}\tcinedance-seedance`])
+      const data = mktree([`040000 tree ${agentSkills}\tagent_skills`])
+      const app = mktree([`040000 tree ${data}\tdata`])
+      return mktree([`040000 tree ${app}\tbackend`])
+    })
+    await useRealSkillParser()
+
+    const direct = await runFetch('skills.sh:owner/repo/cinedance-seedance')
+    expect(direct.skillDir).toBe(
+      path.join(
+        await fs.promises.realpath(path.join(workDir, 'content')),
+        'backend',
+        'data',
+        'agent_skills',
+        'cinedance-seedance'
+      )
+    )
+    expect((await fs.promises.readdir(direct.skillDir)).sort()).toEqual(['SKILL.md', 'guide.md'])
+
+    vi.mocked(skillInstallArchive.createTempDir).mockResolvedValue(await createTempDir('skills-sh-checkout-'))
+    const checkout = new SkillRepositoryCheckout()
+    const source = 'skills.sh:owner/repo/cinedance-seedance'
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([
+      { name: 'CINEDANCE Seedance 镜头导演', description: 'Director guide', installSource: source }
+    ])
+    const installed: string[] = []
+    const failures = await checkout.install([source], async ({ skillDir }) => {
+      installed.push(await fs.promises.readFile(path.join(skillDir, 'guide.md'), 'utf8'))
+    })
+    expect(failures).toEqual([])
+    expect(installed).toEqual(['Notes'])
+    await checkout.clear()
+  })
+
+  it('advertises a mixed-case skills.sh skill once by slug and omits colliding display-name slugs', async () => {
+    const { workDir } = await setupGithubInstall({
+      tree: ['de-AI-writing/SKILL.md', 'one/cinedance-seedance/SKILL.md', 'two/director/SKILL.md']
+    })
+    await findDescriptorsIn(workDir, {
+      'de-AI-writing': 'de-AI-writing',
+      'one/cinedance-seedance': 'CINEDANCE Seedance 镜头导演',
+      'two/director': 'CINEDANCE Seedance 导演'
+    })
+
+    const checkout = new SkillRepositoryCheckout()
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([
+      { name: 'de-AI-writing', installSource: 'skills.sh:owner/repo/de-ai-writing' }
+    ])
+    await expect(checkout.install(['skills.sh:owner/repo/cinedance-seedance'], vi.fn())).resolves.toEqual([
+      {
+        installSource: 'skills.sh:owner/repo/cinedance-seedance',
+        error: 'Missing or ambiguous SKILL.md: cinedance-seedance'
+      }
+    ])
+    await checkout.clear()
+  })
+
   it('fetches a skills.sh skill found by name in a nested directory', async () => {
     const { workDir } = await setupGithubInstall({
       tree: ['plugins/pack/skills/demo/SKILL.md', 'plugins/pack/skills/demo/notes.md', 'skills/demo-extra/SKILL.md']

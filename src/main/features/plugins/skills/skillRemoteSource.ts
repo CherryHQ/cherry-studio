@@ -34,6 +34,7 @@ import {
   MAX_SKILL_SIZE,
   resolveSkillDirectory,
   safeRemoveDirectory,
+  selectSkillsShMembers,
   validateRepositorySkillDirectory
 } from './skillInstallArchive'
 
@@ -274,10 +275,8 @@ export async function prepareSkillRepository(repository: string) {
     const { commit, descriptorDir } = await checkoutRepositoryDescriptors(repository, tempDir)
     await assertSkillDirectoryWithinLimits(descriptorDir)
     const descriptors = await listNamedSkillDirectories(descriptorDir, SKILLS_SH_EXTRA_ROOTS)
-    const byName = indexSkillsByName(
-      descriptorDir,
-      descriptors.filter(({ name }) => isGithubRepositoryPart(name))
-    )
+    const byName = indexSkillsByName(descriptorDir, descriptors)
+    const skillsShByMember = selectSkillsShMembers(descriptorDir, descriptors, byName)
     const byPath = new Map<string, (typeof descriptors)[number]>()
     for (const descriptor of descriptors) {
       const parts = path.relative(descriptorDir, descriptor.folderPath).split(path.sep)
@@ -288,12 +287,12 @@ export async function prepareSkillRepository(repository: string) {
     return {
       tempDir,
       members(registry: RepositorySkillRegistry) {
-        const index = registry === 'claude-plugins.dev' ? byPath : byName
-        return [...index].flatMap(([member, descriptor]) => {
-          if (!descriptor) return []
-          const { name, description } = descriptor
-          return [{ name, description, installSource: repositorySkillSource(registry, repository, member) }]
-        })
+        const index = registry === 'claude-plugins.dev' ? byPath : skillsShByMember
+        return [...index].map(([member, { name, description }]) => ({
+          name,
+          description,
+          installSource: repositorySkillSource(registry, repository, member)
+        }))
       },
       async materialize(source: NonNullable<ReturnType<typeof parseRepositorySkillSource>>, destination: string) {
         const target = { ...commit, tempDir: destination }
