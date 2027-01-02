@@ -7863,6 +7863,7 @@
   "settings.shortcuts.edit_last_user_message": "แก้ไขข้อความผู้ใช้ล่าสุด",
   "settings.shortcuts.empty": "ไม่มีแป้นพิมพ์ลัดในกลุ่มนี้",
   "settings.shortcuts.exit_fullscreen": "ออกจากเต็มหน้าจอ",
+  "settings.shortcuts.feature.interpretation": "การล่ามสด",
   "settings.shortcuts.focus_input": "โฟกัสอินพุต",
   "settings.shortcuts.interpretation_focus": "ย้ายโฟกัสแป้นพิมพ์ไปที่คำบรรยาย",
   "settings.shortcuts.interpretation_pause": "หยุดชั่วคราวหรือล่ามต่อ",

@@ -7863,6 +7863,7 @@
   "settings.shortcuts.edit_last_user_message": "最後のユーザーメッセージを編集",
   "settings.shortcuts.empty": "このグループには利用可能なショートカットはありません",
   "settings.shortcuts.exit_fullscreen": "フルスクリーンを終了",
+  "settings.shortcuts.feature.interpretation": "同時通訳",
   "settings.shortcuts.focus_input": "入力欄にフォーカス",
   "settings.shortcuts.interpretation_focus": "キーボードフォーカスを字幕に移動",
   "settings.shortcuts.interpretation_pause": "通訳を一時停止または再開",

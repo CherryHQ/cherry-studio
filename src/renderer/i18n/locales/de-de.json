@@ -7863,6 +7863,7 @@
   "settings.shortcuts.edit_last_user_message": "Letzte Benutzernachricht bearbeiten",
   "settings.shortcuts.empty": "In dieser Gruppe sind keine Verknüpfungen verfügbar.",
   "settings.shortcuts.exit_fullscreen": "Vollbildmodus beenden",
+  "settings.shortcuts.feature.interpretation": "Live-Dolmetschen",
   "settings.shortcuts.focus_input": "Eingabefeld fokussieren",
   "settings.shortcuts.interpretation_focus": "Tastaturfokus auf die Untertitel setzen",
   "settings.shortcuts.interpretation_pause": "Dolmetschen pausieren oder fortsetzen",

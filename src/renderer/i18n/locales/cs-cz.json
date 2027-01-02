@@ -7869,6 +7869,7 @@
   "settings.shortcuts.edit_last_user_message": "Upravit poslední zprávu uživatele",
   "settings.shortcuts.empty": "V této skupině nejsou k dispozici žádné klávesové zkratky",
   "settings.shortcuts.exit_fullscreen": "Ukončit celou obrazovku",
+  "settings.shortcuts.feature.interpretation": "Živé tlumočení",
   "settings.shortcuts.focus_input": "Zaměřit vstupní pole",
   "settings.shortcuts.interpretation_focus": "Přesunout fokus klávesnice na titulky",
   "settings.shortcuts.interpretation_pause": "Pozastavit nebo obnovit tlumočení",

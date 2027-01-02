@@ -7863,6 +7863,7 @@
   "settings.shortcuts.edit_last_user_message": "Επεξεργασία του τελευταίου μηνύματος χρήστη",
   "settings.shortcuts.empty": "Δεν υπάρχουν διαθέσιμες συντομεύσεις σε αυτήν την ομάδα",
   "settings.shortcuts.exit_fullscreen": "Έξοδος από πλήρη οθόνη",
+  "settings.shortcuts.feature.interpretation": "Ζωντανή διερμηνεία",
   "settings.shortcuts.focus_input": "Εστίαση στο πεδίο εισαγωγής",
   "settings.shortcuts.interpretation_focus": "Μετακίνηση της εστίασης πληκτρολογίου στους υπότιτλους",
   "settings.shortcuts.interpretation_pause": "Παύση ή συνέχιση διερμηνείας",

@@ -7864,6 +7864,7 @@
   "settings.shortcuts.edit_last_user_message": "Modifica ultimo messaggio dell'utente",
   "settings.shortcuts.empty": "Nessuna scorciatoia disponibile in questo gruppo",
   "settings.shortcuts.exit_fullscreen": "Esci da schermo intero",
+  "settings.shortcuts.feature.interpretation": "Interpretazione in tempo reale",
   "settings.shortcuts.focus_input": "Attiva il campo di inserimento",
   "settings.shortcuts.interpretation_focus": "Sposta il focus della tastiera sui sottotitoli",
   "settings.shortcuts.interpretation_pause": "Metti in pausa o riprendi l’interpretazione",
