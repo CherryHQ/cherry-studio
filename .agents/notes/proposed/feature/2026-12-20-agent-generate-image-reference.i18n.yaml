@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-20-agent-generate-image-reference.md
+2026-12-20-agent-generate-image-reference.md: 973a5387ba0225e4ab1b76201a58fb78be6eb95a
+2026-12-20-agent-generate-image-reference.zh.md: 5fc99f8f9bf9a77158d380437ed25aa07ae1058e
