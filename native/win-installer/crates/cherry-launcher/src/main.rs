@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use installer_core::bundle::open_embedded_payload;
 use installer_core::portable::{prepare_portable_runtime, resolve_portable_runtime_root};
+use installer_core::pubkey_slot::{PUBKEY_SLOT_LEN, PUBKEY_SLOT_TEMPLATE, read_embedded_public_key};
 use installer_core::staging::installed_version_dir;
 use installer_core::state::{CrashDecision, InstallState};
 use installer_core::switch::{gc_stale_versions, is_activation_locked};
@@ -15,9 +16,22 @@ use installer_core::{
     ENV_PORTABLE_FILE, ENV_STATE_FILE, ENV_UPDATER_PUBLIC_KEY, LAUNCHER_EXE_NAME,
 };
 
-/// Trusted release verification public key baked into the launcher stub at CI build time
-/// and forwarded to Electron via `CHERRY_WIN_UPDATER_PUBLIC_KEY`.
+/// Trusted release verification public key stamped into this binary by `cherry-packager stamp-key`
+/// right before Authenticode signing, keeping precompiled binaries 100% key-independent.
+#[used]
+static EMBEDDED_PUBLIC_KEY_SLOT: [u8; PUBKEY_SLOT_LEN] = PUBKEY_SLOT_TEMPLATE;
+
+/// Legacy compile-time fallback for direct `cargo build` with `CHERRY_INSTALLER_PUBLIC_KEY_B64`.
 const BUILTIN_PUBLIC_KEY_B64: Option<&str> = option_env!("CHERRY_INSTALLER_PUBLIC_KEY_B64");
+
+fn resolve_builtin_public_key() -> Option<String> {
+    read_embedded_public_key(&EMBEDDED_PUBLIC_KEY_SLOT).or_else(|| {
+        BUILTIN_PUBLIC_KEY_B64
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(ToOwned::to_owned)
+    })
+}
 
 const EARLY_CRASH_WINDOW: Duration = Duration::from_secs(10);
 const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -53,7 +67,7 @@ fn spawn_version(
         .env(ENV_INSTALL_DIR, install_root)
         .env(ENV_STATE_FILE, &state_file);
     if env::var_os(ENV_UPDATER_PUBLIC_KEY).is_none()
-        && let Some(key) = BUILTIN_PUBLIC_KEY_B64.map(str::trim).filter(|k| !k.is_empty())
+        && let Some(key) = resolve_builtin_public_key()
     {
         cmd.env(ENV_UPDATER_PUBLIC_KEY, key);
     }
@@ -73,12 +87,7 @@ fn resolve_trusted_public_key() -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
-        .or_else(|| {
-            BUILTIN_PUBLIC_KEY_B64
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(ToOwned::to_owned)
-        })
+        .or_else(resolve_builtin_public_key)
 }
 
 fn build_portable_command(

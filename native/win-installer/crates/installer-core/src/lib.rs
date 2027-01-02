@@ -2,6 +2,7 @@ pub mod bundle;
 pub mod error;
 pub mod manifest;
 pub mod portable;
+pub mod pubkey_slot;
 pub mod staging;
 pub mod state;
 pub mod switch;

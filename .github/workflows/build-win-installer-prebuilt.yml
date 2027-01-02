@@ -1,0 +1,109 @@
+name: Build Windows Installer Prebuilt Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch or ref to compile native/win-installer from"
+        required: true
+        default: "main"
+      publish_release:
+        description: "Publish key-independent prebuilt binaries to a GitHub Release tag"
+        required: true
+        type: boolean
+        default: false
+      release_tag:
+        description: "Optional GitHub Release tag (defaults to win-installer-prebuilt-<sourceHash12>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build & verify prebuilt binaries (x64 + arm64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - name: Cache Cargo registry & workspace target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/win-installer/target
+          key: win-installer-prebuilt-cargo-${{ runner.os }}-${{ hashFiles('native/win-installer/Cargo.lock') }}
+          restore-keys: |
+            win-installer-prebuilt-cargo-${{ runner.os }}-
+
+      - name: Run Rust workspace unit tests
+        working-directory: native/win-installer
+        run: cargo test --workspace
+
+      - name: Build key-independent prebuilt binaries & manifest
+        id: export
+        shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          SOURCE_HASH="$(node scripts/packaging/build-win-rust-installer.js --print-source-hash)"
+          TAG="${INPUT_RELEASE_TAG:-win-installer-prebuilt-${SOURCE_HASH:0:12}}"
+          echo "source_hash=${SOURCE_HASH}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          node scripts/packaging/build-win-rust-installer.js \
+            --arch x64,arm64 \
+            --export-prebuilt dist/win-installer-prebuilt \
+            --release-tag "${TAG}"
+
+      - name: Upload prebuilt artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-installer-prebuilt-${{ steps.export.outputs.release_tag }}
+          path: dist/win-installer-prebuilt/*
+          retention-days: 14
+
+      - name: Publish prebuilt GitHub Release
+        if: inputs.publish_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.export.outputs.release_tag }}
+          SOURCE_HASH: ${{ steps.export.outputs.source_hash }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/win-installer-prebuilt/* --clobber
+          else
+            gh release create "$TAG" dist/win-installer-prebuilt/* \
+              --title "Windows Rust Installer Prebuilt ($TAG)" \
+              --notes "Key-independent static-CRT Windows Rust installer binaries for sourceHash \`${SOURCE_HASH}\`. Commit \`prebuilt-manifest.json\` into \`native/win-installer/prebuilt-manifest.json\` to pin this prebuilt release." \
+              --prerelease
+          fi
+
+      - name: Summarize prebuilt manifest
+        shell: bash
+        env:
+          TAG: ${{ steps.export.outputs.release_tag }}
+          SOURCE_HASH: ${{ steps.export.outputs.source_hash }}
+        run: |
+          {
+            echo "## Windows Installer Prebuilt Binaries"
+            echo ""
+            echo "- **Release tag**: \`${TAG}\`"
+            echo "- **Source hash**: \`${SOURCE_HASH}\`"
+            echo ""
+            echo "Commit the JSON below to \`native/win-installer/prebuilt-manifest.json\` so Release, Preview, and Nightly CI download these verified binaries directly with 0s Rust compilation:"
+            echo ""
+            echo '```json'
+            cat dist/win-installer-prebuilt/prebuilt-manifest.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

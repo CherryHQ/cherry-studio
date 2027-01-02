@@ -1,18 +1,21 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   APP_LOCAL_MSVC_DLLS,
   auditPeRuntimeHygiene,
   bundleAppLocalMsvcRuntime,
+  computeWinInstallerSourceHash,
   discoverVcCrtDirs,
   discoverVsMsvcRedistDirs,
   parseCliArgs,
-  parsePeImportedDlls
+  parsePeImportedDlls,
+  resolvePrebuiltOrCompileBinaries
 } from '../packaging/build-win-rust-installer.js'
 
 const tempDirs: string[] = []
@@ -246,16 +249,215 @@ describe('build-win-rust-installer', () => {
     expect(yml).not.toMatch(/^(nsis|portable):/m)
   })
 
-  it('parses CLI architecture and preview options', () => {
+  it('parses CLI architecture, preview, and prebuilt export options', () => {
     expect(parseCliArgs(['--arch', 'all', '--preview'])).toEqual({
       arches: ['x64', 'arm64'],
       preview: true,
-      distDir: 'dist'
+      distDir: 'dist',
+      forceBuild: false,
+      exportPrebuiltDir: null,
+      releaseTag: null,
+      printSourceHash: false
     })
-    expect(parseCliArgs(['--arch', 'x64,arm64', '--dist', 'out'])).toEqual({
+    expect(
+      parseCliArgs([
+        '--arch',
+        'x64,arm64',
+        '--dist',
+        'out',
+        '--force-build',
+        '--export-prebuilt',
+        'dist/prebuilt',
+        '--release-tag',
+        'win-installer-prebuilt-abc123',
+        '--print-source-hash'
+      ])
+    ).toEqual({
       arches: ['x64', 'arm64'],
       preview: false,
-      distDir: 'out'
+      distDir: 'out',
+      forceBuild: true,
+      exportPrebuiltDir: 'dist/prebuilt',
+      releaseTag: 'win-installer-prebuilt-abc123',
+      printSourceHash: true
     })
+  })
+
+  it('computes a deterministic source hash invariant to prebuilt-manifest.json updates', () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), 'win-rust-hash-'))
+    tempDirs.push(fakeRepo)
+    mkdirSync(path.join(fakeRepo, 'native', 'win-installer', 'crates', 'cherry-launcher', 'src'), { recursive: true })
+    mkdirSync(path.join(fakeRepo, 'build'), { recursive: true })
+    writeFileSync(path.join(fakeRepo, 'native', 'win-installer', 'Cargo.toml'), '[workspace]\n')
+    writeFileSync(path.join(fakeRepo, 'native', 'win-installer', 'Cargo.lock'), '# lock\n')
+    writeFileSync(
+      path.join(fakeRepo, 'native', 'win-installer', 'crates', 'cherry-launcher', 'src', 'main.rs'),
+      'fn main() {}\n'
+    )
+    writeFileSync(path.join(fakeRepo, 'build', 'icon.png'), 'png-bytes')
+    writeFileSync(path.join(fakeRepo, 'build', 'icon.ico'), 'ico-bytes')
+
+    const h1 = computeWinInstallerSourceHash(fakeRepo)
+    expect(h1).toMatch(/^[0-9a-f]{64}$/)
+
+    // Updating prebuilt-manifest.json must NOT invalidate the source fingerprint.
+    writeFileSync(
+      path.join(fakeRepo, 'native', 'win-installer', 'prebuilt-manifest.json'),
+      JSON.stringify({ schemaVersion: 1, sourceHash: h1, releaseTag: 'v1', artifacts: {} })
+    )
+    expect(computeWinInstallerSourceHash(fakeRepo)).toBe(h1)
+
+    // Changing Rust source code MUST change the source fingerprint.
+    writeFileSync(
+      path.join(fakeRepo, 'native', 'win-installer', 'crates', 'cherry-launcher', 'src', 'main.rs'),
+      'fn main() { /* updated */ }\n'
+    )
+    expect(computeWinInstallerSourceHash(fakeRepo)).not.toBe(h1)
+  })
+
+  it('resolves Tier 1 cache, Tier 2 SHA-256-verified prebuilt download, and Tier 3 fallback on hash mismatch', async () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), 'win-rust-tiers-'))
+    tempDirs.push(fakeRepo)
+    const cacheRoot = path.join(fakeRepo, '.cache', 'win-installer-prebuilt')
+    mkdirSync(path.join(fakeRepo, 'native', 'win-installer', 'crates', 'cherry-launcher', 'src'), { recursive: true })
+    writeFileSync(path.join(fakeRepo, 'native', 'win-installer', 'Cargo.toml'), '[workspace]\n')
+    writeFileSync(
+      path.join(fakeRepo, 'native', 'win-installer', 'crates', 'cherry-launcher', 'src', 'main.rs'),
+      'fn main() {}\n'
+    )
+
+    const sourceHash = computeWinInstallerSourceHash(fakeRepo)
+    const sha256 = (data: string) => createHash('sha256').update(data).digest('hex')
+    const payloads: Record<string, string> = {
+      'cherry-packager-win-x64.exe': 'prebuilt-packager-bytes',
+      'cherry-launcher-win-x64.exe': 'prebuilt-launcher-bytes',
+      'cherry-updater-win-x64.exe': 'prebuilt-updater-bytes'
+    }
+
+    writeFileSync(
+      path.join(fakeRepo, 'native', 'win-installer', 'prebuilt-manifest.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        sourceHash,
+        releaseTag: 'win-installer-prebuilt-test',
+        baseUrl: 'https://releases.example.test',
+        artifacts: {
+          'packager-win-x64': {
+            filename: 'cherry-packager-win-x64.exe',
+            sha256: sha256(payloads['cherry-packager-win-x64.exe'])
+          },
+          'launcher-win-x64': {
+            filename: 'cherry-launcher-win-x64.exe',
+            sha256: sha256(payloads['cherry-launcher-win-x64.exe'])
+          },
+          'updater-win-x64': {
+            filename: 'cherry-updater-win-x64.exe',
+            sha256: sha256(payloads['cherry-updater-win-x64.exe'])
+          }
+        }
+      })
+    )
+
+    const execMock = vi.fn()
+    const fetchMock = vi.fn(async (url: string) => {
+      const file = url.split('/').pop()!
+      const body = payloads[file]
+      return new Response(body, { status: body ? 200 : 404 })
+    })
+
+    // 1. Tier 2: downloads verified prebuilt binaries with zero Cargo calls and populates Tier 1 cache.
+    const tier2 = await resolvePrebuiltOrCompileBinaries({
+      repoRoot: fakeRepo,
+      arch: 'x64',
+      cacheRoot,
+      forceBuild: false,
+      platform: 'win32',
+      fetchFn: fetchMock,
+      execFileSyncFn: execMock
+    })
+    expect(tier2.source).toBe('prebuilt')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(execMock).not.toHaveBeenCalled()
+    expect(readFileSync(tier2.launcherBin, 'utf8')).toBe('prebuilt-launcher-bytes')
+
+    // 2. Tier 1: second invocation reuses local cache with zero network & zero Cargo calls.
+    fetchMock.mockClear()
+    const tier1 = await resolvePrebuiltOrCompileBinaries({
+      repoRoot: fakeRepo,
+      arch: 'x64',
+      cacheRoot,
+      forceBuild: false,
+      platform: 'win32',
+      fetchFn: fetchMock,
+      execFileSyncFn: execMock
+    })
+    expect(tier1.source).toBe('cache')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(execMock).not.toHaveBeenCalled()
+
+    // 3. Tampered Tier 2 download fails SHA-256 verification and falls back to Tier 3 Cargo build.
+    rmSync(cacheRoot, { recursive: true, force: true })
+    const tamperedFetch = vi.fn(async () => new Response('tampered-bytes', { status: 200 }))
+    const cargoStub = vi.fn((cmd: string, args: string[]) => {
+      if (cmd !== 'cargo') return
+      const targetRoot = path.join(fakeRepo, 'native', 'win-installer', 'target')
+      if (args.includes('cherry-packager')) {
+        mkdirSync(path.join(targetRoot, 'release'), { recursive: true })
+        writeFileSync(path.join(targetRoot, 'release', 'cherry-packager.exe'), 'built-packager')
+      } else {
+        const outDir = path.join(targetRoot, 'x86_64-pc-windows-msvc', 'release')
+        mkdirSync(outDir, { recursive: true })
+        writeFileSync(path.join(outDir, 'cherry-launcher.exe'), 'built-launcher')
+        writeFileSync(path.join(outDir, 'cherry-updater.exe'), 'built-updater')
+      }
+    })
+    const tier3 = await resolvePrebuiltOrCompileBinaries({
+      repoRoot: fakeRepo,
+      arch: 'x64',
+      cacheRoot,
+      forceBuild: false,
+      platform: 'win32',
+      fetchFn: tamperedFetch,
+      execFileSyncFn: cargoStub
+    })
+    expect(tier3.source).toBe('source')
+    expect(readFileSync(tier3.launcherBin, 'utf8')).toBe('built-launcher')
+  })
+
+  it('stamps an Ed25519 public key into a real compiled cherry-launcher binary without mutating the cache', () => {
+    const repoRoot = path.resolve(__dirname, '../..')
+    const workspaceDir = path.join(repoRoot, 'native', 'win-installer')
+    const ext = process.platform === 'win32' ? '.exe' : ''
+    const debugPackager = path.join(workspaceDir, 'target', 'debug', `cherry-packager${ext}`)
+    const debugLauncher = path.join(workspaceDir, 'target', 'debug', `cherry-launcher${ext}`)
+    if (
+      !statSync(debugPackager, { throwIfNoEntry: false })?.isFile() ||
+      !statSync(debugLauncher, { throwIfNoEntry: false })?.isFile()
+    ) {
+      execFileSync('cargo', ['build', '--bin', 'cherry-packager', '--bin', 'cherry-launcher'], {
+        cwd: workspaceDir,
+        stdio: 'pipe'
+      })
+    }
+
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-stamp-'))
+    tempDirs.push(dir)
+    const keys = JSON.parse(execFileSync(debugPackager, ['keygen', '--json'], { encoding: 'utf8' }))
+    const cachedCopy = path.join(dir, `cherry-launcher${ext}`)
+    const stampedOut = path.join(dir, `cherry-launcher-stamped${ext}`)
+    writeFileSync(cachedCopy, readFileSync(debugLauncher))
+
+    execFileSync(debugPackager, [
+      'stamp-key',
+      '--input',
+      cachedCopy,
+      '--output',
+      stampedOut,
+      '--public-key-b64',
+      keys.publicKeyB64
+    ])
+
+    expect(readFileSync(cachedCopy).includes(Buffer.from(keys.publicKeyB64, 'utf8'))).toBe(false)
+    expect(readFileSync(stampedOut).includes(Buffer.from(keys.publicKeyB64, 'utf8'))).toBe(true)
   })
 })

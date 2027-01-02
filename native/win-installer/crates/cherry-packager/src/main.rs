@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use installer_core::bundle::{assemble_offline_setup, pack_directory};
 use installer_core::manifest::{ReleaseManifest, generate_signing_keypair, sign_manifest};
+use installer_core::pubkey_slot::stamp_public_key_file;
 use serde_json::json;
 
 #[derive(Parser)]
@@ -68,6 +69,17 @@ enum Commands {
         manifest: PathBuf,
         #[arg(long)]
         output: PathBuf,
+    },
+
+    /// Stamp a trusted Ed25519 public key into a precompiled `cherry-launcher` or `cherry-updater` binary
+    /// before Authenticode signing, keeping cached/prebuilt binaries 100% key-independent.
+    StampKey {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long)]
+        public_key_b64: String,
     },
 }
 
@@ -216,6 +228,18 @@ fn main() -> ExitCode {
             println!("Wrote {}", output.display());
             ExitCode::SUCCESS
         }
+        Commands::StampKey {
+            input,
+            output,
+            public_key_b64,
+        } => {
+            if let Err(err) = stamp_public_key_file(&input, &output, &public_key_b64) {
+                eprintln!("Stamp public key failed: {err}");
+                return ExitCode::FAILURE;
+            }
+            println!("Stamped {}", output.display());
+            ExitCode::SUCCESS
+        }
     }
 }
 
@@ -267,5 +291,18 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(build_setup.command, Commands::BuildSetup { .. }));
+
+        let stamp_key = Cli::try_parse_from([
+            "cherry-packager",
+            "stamp-key",
+            "--input",
+            "/tmp/prebuilt/cherry-launcher.exe",
+            "--output",
+            "/tmp/staged/cherry-launcher.exe",
+            "--public-key-b64",
+            "dummy",
+        ])
+        .unwrap();
+        assert!(matches!(stamp_key.command, Commands::StampKey { .. }));
     }
 }

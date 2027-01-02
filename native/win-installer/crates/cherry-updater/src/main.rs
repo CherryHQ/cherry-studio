@@ -11,6 +11,7 @@ use installer_core::bundle::{
 };
 use installer_core::error::InstallerError;
 use installer_core::manifest::ReleaseManifest;
+use installer_core::pubkey_slot::{PUBKEY_SLOT_LEN, PUBKEY_SLOT_TEMPLATE, read_embedded_public_key};
 use installer_core::staging::stage_version;
 use installer_core::state::InstallScope;
 use installer_core::switch::{
@@ -29,8 +30,12 @@ use installer_ui::{
     run_with_operation_progress,
 };
 
-/// Trusted release verification public key injected at CI release build time.
-/// Double-clicking an offline setup executable uses this key without CLI arguments.
+/// Trusted release verification public key stamped into this binary by `cherry-packager stamp-key`
+/// right before Authenticode signing, keeping precompiled binaries 100% key-independent.
+#[used]
+static EMBEDDED_PUBLIC_KEY_SLOT: [u8; PUBKEY_SLOT_LEN] = PUBKEY_SLOT_TEMPLATE;
+
+/// Legacy compile-time fallback for direct `cargo build` with `CHERRY_INSTALLER_PUBLIC_KEY_B64`.
 const BUILTIN_PUBLIC_KEY_B64: Option<&str> = option_env!("CHERRY_INSTALLER_PUBLIC_KEY_B64");
 
 #[derive(Parser, Debug)]
@@ -215,6 +220,9 @@ fn resolve_public_key(cli_key: Option<&str>) -> installer_core::error::Result<St
     if let Some(key) = cli_key.map(str::trim).filter(|k| !k.is_empty()) {
         return Ok(key.to_string());
     }
+    if let Some(key) = read_embedded_public_key(&EMBEDDED_PUBLIC_KEY_SLOT) {
+        return Ok(key);
+    }
     if let Some(key) = BUILTIN_PUBLIC_KEY_B64
         .map(str::trim)
         .filter(|k| !k.is_empty())
@@ -222,7 +230,7 @@ fn resolve_public_key(cli_key: Option<&str>) -> installer_core::error::Result<St
         return Ok(key.to_string());
     }
     Err(InstallerError::SignatureInvalid(
-        "no Ed25519 manifest public key configured (pass --public-key-b64 or build with CHERRY_INSTALLER_PUBLIC_KEY_B64)".into(),
+        "no Ed25519 manifest public key configured (pass --public-key-b64, stamp via cherry-packager stamp-key, or build with CHERRY_INSTALLER_PUBLIC_KEY_B64)".into(),
     ))
 }
 

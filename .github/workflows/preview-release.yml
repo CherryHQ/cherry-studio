@@ -287,6 +287,26 @@ jobs:
           path: .cache/electron-native
           key: electron-native-${{ matrix.target.platform }}-${{ matrix.target.arch }}-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
 
+      - name: Cache Windows Rust installer prebuilt binaries
+        if: matrix.target.platform == 'windows'
+        uses: actions/cache@v6
+        with:
+          path: .cache/win-installer-prebuilt
+          key: win-installer-prebuilt-${{ runner.os }}-${{ matrix.target.arch }}-${{ hashFiles('native/win-installer/Cargo.toml', 'native/win-installer/Cargo.lock', 'native/win-installer/.cargo/config.toml', 'native/win-installer/crates/**', 'build/icon.png', 'build/icon.ico') }}
+
+      - name: Cache Windows Rust installer Cargo dependencies
+        if: matrix.target.platform == 'windows'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/win-installer/target
+          key: win-installer-cargo-${{ runner.os }}-${{ matrix.target.arch }}-${{ hashFiles('native/win-installer/Cargo.lock') }}
+          restore-keys: |
+            win-installer-cargo-${{ runner.os }}-${{ matrix.target.arch }}-
+            win-installer-cargo-${{ runner.os }}-
+
       - name: Enable Linux ARM64 addon builds
         if: matrix.target.platform == 'linux' && matrix.target.arch == 'arm64'
         uses: docker/setup-qemu-action@v4
@@ -327,7 +347,6 @@ jobs:
         shell: bash
         run: |
           if [ -f scripts/packaging/build-win-rust-installer.js ]; then
-            rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
             pnpm exec electron-builder --win dir --${{ matrix.target.arch }} --publish never
             node scripts/packaging/build-win-rust-installer.js --arch ${{ matrix.target.arch }} --preview
             echo "has_portable=true" >> "$GITHUB_OUTPUT"

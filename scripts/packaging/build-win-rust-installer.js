@@ -1,9 +1,13 @@
 const { execFileSync } = require('node:child_process')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 
 const { getReleaseChannel } = require('../release/artifacts')
 const winSign = require('./win-sign').default
+
+const PREBUILT_MANIFEST_REL = path.join('native', 'win-installer', 'prebuilt-manifest.json')
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 
 const APP_LOCAL_MSVC_DLLS = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll']
 
@@ -267,143 +271,452 @@ function resolveSigningKeys({ preview = false, packagerBin }) {
   }
 }
 
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex')
+}
+
+function collectFilesSorted(rootDir, baseDir, out) {
+  if (!fs.statSync(rootDir, { throwIfNoEntry: false })?.isDirectory()) return
+  const entries = fs.readdirSync(rootDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+  for (const entry of entries) {
+    if (entry.name === 'target' || entry.name === '.git' || entry.name === 'node_modules') continue
+    const full = path.join(rootDir, entry.name)
+    if (entry.isDirectory()) {
+      collectFilesSorted(full, baseDir, out)
+    } else if (entry.isFile()) {
+      out.push({
+        rel: path.relative(baseDir, full).split(path.sep).join('/'),
+        full
+      })
+    }
+  }
+}
+
+/**
+ * Compute a deterministic SHA-256 fingerprint of all Rust installer/launcher/updater sources and
+ * embedded icon assets. Deliberately excludes `prebuilt-manifest.json` so pinning a newly
+ * published prebuilt release never invalidates the fingerprint.
+ */
+function computeWinInstallerSourceHash(repoRoot) {
+  const workspaceDir = path.join(repoRoot, 'native', 'win-installer')
+  const files = []
+  for (const rel of [
+    'native/win-installer/Cargo.toml',
+    'native/win-installer/Cargo.lock',
+    'native/win-installer/.cargo/config.toml',
+    'build/icon.png',
+    'build/icon.ico'
+  ]) {
+    const full = path.join(repoRoot, ...rel.split('/'))
+    if (fs.statSync(full, { throwIfNoEntry: false })?.isFile()) {
+      files.push({ rel, full })
+    }
+  }
+  collectFilesSorted(path.join(workspaceDir, 'crates'), repoRoot, files)
+  files.sort((a, b) => a.rel.localeCompare(b.rel))
+
+  const hash = crypto.createHash('sha256')
+  for (const { rel, full } of files) {
+    hash.update(rel)
+    hash.update('\0')
+    hash.update(fs.readFileSync(full))
+    hash.update('\0')
+  }
+  return hash.digest('hex')
+}
+
+function loadPrebuiltManifest(repoRoot) {
+  const manifestPath = path.join(repoRoot, PREBUILT_MANIFEST_REL)
+  if (!fs.statSync(manifestPath, { throwIfNoEntry: false })?.isFile()) return null
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+    if (!parsed || parsed.schemaVersion !== 1 || typeof parsed.artifacts !== 'object') return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function resolveWinInstallerCacheRoot(repoRoot) {
+  const envDir = process.env.CHERRY_WIN_INSTALLER_CACHE_DIR?.trim()
+  if (envDir) return path.resolve(envDir)
+  return path.join(repoRoot, '.cache', 'win-installer-prebuilt')
+}
+
+function copyFileAtomically(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true })
+  const tmp = `${dest}.tmp.${process.pid}`
+  fs.copyFileSync(src, tmp)
+  fs.renameSync(tmp, dest)
+}
+
+async function downloadVerifiedBinary(url, destPath, expectedSha256, { fetchFn = fetch, headers = {} } = {}) {
+  const res = await fetchFn(url, { redirect: 'follow', headers })
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} downloading ${url}`)
+  }
+  const buf = Buffer.from(await res.arrayBuffer())
+  const actualSha256 = crypto.createHash('sha256').update(buf).digest('hex')
+  if (actualSha256.toLowerCase() !== expectedSha256.toLowerCase()) {
+    throw new Error(
+      `SHA-256 mismatch for ${url}: expected ${expectedSha256.toLowerCase()}, got ${actualSha256.toLowerCase()}`
+    )
+  }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true })
+  const tmp = `${destPath}.dl.${process.pid}`
+  fs.writeFileSync(tmp, buf)
+  fs.renameSync(tmp, destPath)
+  return destPath
+}
+
+function canUsePrebuiltManifest(manifest, sourceHash, arch, platform) {
+  if (!manifest || manifest.sourceHash !== sourceHash || !manifest.releaseTag) return false
+  // Prebuilt `cherry-packager-win-x64.exe` runs natively on Windows hosts; non-Windows hosts
+  // compile host `cherry-packager` from source.
+  if (platform !== 'win32') return false
+  const required = ['packager-win-x64', `launcher-win-${arch}`, `updater-win-${arch}`]
+  return required.every((key) => {
+    const entry = manifest.artifacts?.[key]
+    return entry && typeof entry.filename === 'string' && entry.filename && SHA256_HEX_RE.test(entry.sha256 || '')
+  })
+}
+
+/**
+ * Resolve key-independent `cherry-packager`, `cherry-launcher.exe`, and `cherry-updater.exe`:
+ * 1. Tier 1: Content-addressed local/CI prebuilt cache (`<cacheRoot>/<sourceHash>/`).
+ * 2. Tier 2: Pinned prebuilt GitHub Release binaries (`native/win-installer/prebuilt-manifest.json`),
+ *    verified by exact SHA-256 before entering Tier 1 cache.
+ * 3. Tier 3: Source build via Cargo (populates Tier 1 cache for subsequent runs).
+ */
+async function resolvePrebuiltOrCompileBinaries({
+  repoRoot,
+  arch,
+  cacheRoot = resolveWinInstallerCacheRoot(repoRoot),
+  forceBuild = process.env.CHERRY_WIN_INSTALLER_FORCE_BUILD === '1',
+  platform = process.platform,
+  fetchFn = fetch,
+  execFileSyncFn = execFileSync
+}) {
+  const target = RUST_TARGETS[arch]
+  if (!target) throw new Error(`Unsupported Windows architecture: ${arch}`)
+
+  const sourceHash = computeWinInstallerSourceHash(repoRoot)
+  const shortHash = sourceHash.slice(0, 12)
+  const packagerExt = platform === 'win32' ? '.exe' : ''
+  const cacheDir = path.join(cacheRoot, sourceHash)
+  const cachedPackager = path.join(cacheDir, `cherry-packager${packagerExt}`)
+  const cachedLauncher = path.join(cacheDir, arch, 'cherry-launcher.exe')
+  const cachedUpdater = path.join(cacheDir, arch, 'cherry-updater.exe')
+
+  const hasCached = (p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile() === true
+
+  if (!forceBuild && hasCached(cachedPackager) && hasCached(cachedLauncher) && hasCached(cachedUpdater)) {
+    console.log(`Reusing cached Windows Rust installer binaries for ${arch} (sourceHash=${shortHash})`)
+    return {
+      source: 'cache',
+      sourceHash,
+      packagerBin: cachedPackager,
+      launcherBin: cachedLauncher,
+      updaterBin: cachedUpdater
+    }
+  }
+
+  const prebuiltManifest = !forceBuild ? loadPrebuiltManifest(repoRoot) : null
+  if (canUsePrebuiltManifest(prebuiltManifest, sourceHash, arch, platform)) {
+    const baseUrl = (
+      process.env.CHERRY_WIN_INSTALLER_PREBUILT_BASE_URL?.trim() ||
+      prebuiltManifest.baseUrl ||
+      'https://github.com/CherryHQ/cherry-studio/releases/download'
+    ).replace(/\/+$/, '')
+    const token = process.env.GH_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim()
+    const headers = token ? { Authorization: `Bearer ${token}`, 'User-Agent': 'CherryStudio-Packager' } : {}
+    const downloadJobs = [
+      { key: 'packager-win-x64', dest: cachedPackager },
+      { key: `launcher-win-${arch}`, dest: cachedLauncher },
+      { key: `updater-win-${arch}`, dest: cachedUpdater }
+    ]
+    try {
+      console.log(
+        `Downloading prebuilt Windows Rust installer binaries for ${arch} from ${prebuiltManifest.releaseTag} (sourceHash=${shortHash})...`
+      )
+      for (const job of downloadJobs) {
+        if (hasCached(job.dest) && sha256File(job.dest) === prebuiltManifest.artifacts[job.key].sha256.toLowerCase()) {
+          continue
+        }
+        const entry = prebuiltManifest.artifacts[job.key]
+        const url = `${baseUrl}/${encodeURIComponent(prebuiltManifest.releaseTag)}/${encodeURIComponent(entry.filename)}`
+        await downloadVerifiedBinary(url, job.dest, entry.sha256, { fetchFn, headers })
+      }
+      return {
+        source: 'prebuilt',
+        sourceHash,
+        packagerBin: cachedPackager,
+        launcherBin: cachedLauncher,
+        updaterBin: cachedUpdater
+      }
+    } catch (error) {
+      console.warn(`Prebuilt download failed (${error.message}); falling back to Cargo source build...`)
+    }
+  }
+
+  const workspaceDir = path.join(repoRoot, 'native', 'win-installer')
+  console.log(`Compiling Windows Rust installer binaries from source for ${arch} (sourceHash=${shortHash})...`)
+  try {
+    execFileSyncFn('rustup', ['target', 'add', target], { cwd: workspaceDir, stdio: 'inherit' })
+  } catch {
+    // Allow environments where target is preinstalled without rustup on PATH.
+  }
+
+  const buildEnv = { ...process.env }
+  // Keep compiled binaries 100% key-independent; public key is stamped right before signing.
+  delete buildEnv.CHERRY_INSTALLER_PUBLIC_KEY_B64
+
+  if (!hasCached(cachedPackager) || forceBuild) {
+    execFileSyncFn('cargo', ['build', '--release', '--bin', 'cherry-packager'], {
+      cwd: workspaceDir,
+      stdio: 'inherit',
+      env: buildEnv
+    })
+    const builtPackager = path.join(workspaceDir, 'target', 'release', `cherry-packager${packagerExt}`)
+    copyFileAtomically(builtPackager, cachedPackager)
+  }
+
+  execFileSyncFn(
+    'cargo',
+    ['build', '--release', '--target', target, '--bin', 'cherry-launcher', '--bin', 'cherry-updater'],
+    {
+      cwd: workspaceDir,
+      stdio: 'inherit',
+      env: buildEnv
+    }
+  )
+
+  const targetReleaseDir = path.join(workspaceDir, 'target', target, 'release')
+  copyFileAtomically(path.join(targetReleaseDir, 'cherry-launcher.exe'), cachedLauncher)
+  copyFileAtomically(path.join(targetReleaseDir, 'cherry-updater.exe'), cachedUpdater)
+
+  return {
+    source: 'source',
+    sourceHash,
+    packagerBin: cachedPackager,
+    launcherBin: cachedLauncher,
+    updaterBin: cachedUpdater
+  }
+}
+
+/**
+ * Compile key-independent prebuilt Windows binaries for all requested architectures, verify
+ * static-CRT hygiene, copy them into `outDir`, and emit a ready-to-commit `prebuilt-manifest.json`.
+ */
+async function exportPrebuiltBinaries({
+  repoRoot,
+  outDir,
+  arches = ['x64', 'arm64'],
+  releaseTag,
+  baseUrl = 'https://github.com/CherryHQ/cherry-studio/releases/download'
+}) {
+  fs.mkdirSync(outDir, { recursive: true })
+  const sourceHash = computeWinInstallerSourceHash(repoRoot)
+  const effectiveTag = releaseTag || `win-installer-prebuilt-${sourceHash.slice(0, 12)}`
+  const artifacts = {}
+  let packagerExported = false
+
+  for (const arch of arches) {
+    const resolved = await resolvePrebuiltOrCompileBinaries({
+      repoRoot,
+      arch,
+      forceBuild: true
+    })
+    for (const bin of [resolved.launcherBin, resolved.updaterBin]) {
+      auditPeRuntimeHygiene(bin, { requireStaticCrt: true })
+    }
+    if (!packagerExported) {
+      const packagerName = 'cherry-packager-win-x64.exe'
+      const packagerDest = path.join(outDir, packagerName)
+      copyFileAtomically(resolved.packagerBin, packagerDest)
+      artifacts['packager-win-x64'] = {
+        filename: packagerName,
+        sha256: sha256File(packagerDest)
+      }
+      packagerExported = true
+    }
+
+    const launcherName = `cherry-launcher-win-${arch}.exe`
+    const updaterName = `cherry-updater-win-${arch}.exe`
+    const launcherDest = path.join(outDir, launcherName)
+    const updaterDest = path.join(outDir, updaterName)
+    copyFileAtomically(resolved.launcherBin, launcherDest)
+    copyFileAtomically(resolved.updaterBin, updaterDest)
+    artifacts[`launcher-win-${arch}`] = { filename: launcherName, sha256: sha256File(launcherDest) }
+    artifacts[`updater-win-${arch}`] = { filename: updaterName, sha256: sha256File(updaterDest) }
+  }
+
+  const manifest = {
+    schemaVersion: 1,
+    sourceHash,
+    releaseTag: effectiveTag,
+    baseUrl,
+    artifacts
+  }
+  const manifestOutPath = path.join(outDir, 'prebuilt-manifest.json')
+  fs.writeFileSync(manifestOutPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  console.log(`Exported prebuilt binaries and manifest to ${outDir} (tag=${effectiveTag}, sourceHash=${sourceHash})`)
+  return { manifest, manifestOutPath }
+}
+
 async function signIfEnabled(filePath) {
   if (process.env.WIN_SIGN) {
     await winSign({ path: filePath })
   }
 }
 
-async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, version, channel, preview = false }) {
+async function buildWindowsRustInstallerForArch({
+  repoRoot,
+  distDir,
+  arch,
+  version,
+  channel,
+  preview = false,
+  forceBuild = process.env.CHERRY_WIN_INSTALLER_FORCE_BUILD === '1'
+}) {
   const target = RUST_TARGETS[arch]
   if (!target) throw new Error(`Unsupported Windows architecture: ${arch}`)
 
-  const workspaceDir = path.join(repoRoot, 'native', 'win-installer')
   const unpackedDir = path.join(distDir, arch === 'arm64' ? 'win-arm64-unpacked' : 'win-unpacked')
   if (!fs.statSync(unpackedDir, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`Expected unpacked Electron directory not found: ${unpackedDir}`)
   }
 
-  // Build host packager first so ephemeral preview keys can be generated before compiling `cherry-updater`.
-  execFileSync('cargo', ['build', '--release', '--bin', 'cherry-packager'], {
-    cwd: workspaceDir,
-    stdio: 'inherit'
+  const {
+    packagerBin,
+    launcherBin: unstampedLauncherBin,
+    updaterBin: unstampedUpdaterBin
+  } = await resolvePrebuiltOrCompileBinaries({
+    repoRoot,
+    arch,
+    forceBuild
   })
-  const packagerExt = process.platform === 'win32' ? '.exe' : ''
-  const packagerBin = path.join(workspaceDir, 'target', 'release', `cherry-packager${packagerExt}`)
 
   const { publicKeyB64, privateKeyB64, keyId } = resolveSigningKeys({ preview, packagerBin })
 
-  // Build target Windows static-CRT stub launcher and unified installer/updater with the verification key baked in.
-  execFileSync(
-    'cargo',
-    ['build', '--release', '--target', target, '--bin', 'cherry-launcher', '--bin', 'cherry-updater'],
-    {
-      cwd: workspaceDir,
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        CHERRY_INSTALLER_PUBLIC_KEY_B64: publicKeyB64
-      }
+  // Stamp the Ed25519 public key into private staging copies so cached/prebuilt binaries remain unstamped.
+  const stagingDir = path.join(distDir, `.rust-staging-${arch}-${process.pid}`)
+  fs.mkdirSync(stagingDir, { recursive: true })
+  const launcherBin = path.join(stagingDir, 'cherry-launcher.exe')
+  const updaterBin = path.join(stagingDir, 'cherry-updater.exe')
+
+  try {
+    execFileSync(
+      packagerBin,
+      ['stamp-key', '--input', unstampedLauncherBin, '--output', launcherBin, '--public-key-b64', publicKeyB64],
+      { stdio: 'inherit' }
+    )
+    execFileSync(
+      packagerBin,
+      ['stamp-key', '--input', unstampedUpdaterBin, '--output', updaterBin, '--public-key-b64', publicKeyB64],
+      { stdio: 'inherit' }
+    )
+
+    // Enforce static CRT and zero legacy VC++ 8.0 imports across Rust binaries and unpacked payload.
+    for (const bin of [launcherBin, updaterBin]) {
+      auditPeRuntimeHygiene(bin, { requireStaticCrt: true })
     }
-  )
+    bundleAppLocalMsvcRuntime(unpackedDir, defaultMsvcRedistSearchDirs(arch), {
+      requireAll: process.platform === 'win32'
+    })
+    for (const peFile of collectPeFiles(unpackedDir)) {
+      auditPeRuntimeHygiene(peFile, { requireStaticCrt: false })
+    }
 
-  const targetReleaseDir = path.join(workspaceDir, 'target', target, 'release')
-  const launcherBin = path.join(targetReleaseDir, 'cherry-launcher.exe')
-  const updaterBin = path.join(targetReleaseDir, 'cherry-updater.exe')
+    await signIfEnabled(launcherBin)
+    await signIfEnabled(updaterBin)
 
-  // Enforce static CRT and zero legacy VC++ 8.0 imports across Rust binaries and unpacked payload.
-  for (const bin of [launcherBin, updaterBin]) {
-    auditPeRuntimeHygiene(bin, { requireStaticCrt: true })
+    const baseName = `Cherry-Studio-${version}-win-${arch}`
+    const bundlePath = path.join(distDir, `${baseName}-update.csbundle`)
+    const manifestPath = path.join(distDir, `${channel}-win-${arch}-manifest.json`)
+    const setupOutputPath = path.join(distDir, `${baseName}-setup.exe`)
+    const portableOutputPath = path.join(distDir, `${baseName}-portable.exe`)
+
+    execFileSync(
+      packagerBin,
+      [
+        'pack',
+        '--input-dir',
+        unpackedDir,
+        '--output-bundle',
+        bundlePath,
+        '--output-manifest',
+        manifestPath,
+        '--version',
+        version,
+        '--arch',
+        arch,
+        '--channel',
+        channel,
+        '--launcher-bin',
+        launcherBin,
+        '--updater-bin',
+        updaterBin,
+        '--private-key-b64',
+        privateKeyB64,
+        '--key-id',
+        keyId
+      ],
+      { stdio: 'inherit' }
+    )
+
+    // Reuse the unified `cherry-updater.exe` binary as the offline setup stub (Setup mode when invoked without subcommand).
+    execFileSync(
+      packagerBin,
+      [
+        'build-setup',
+        '--setup-stub',
+        updaterBin,
+        '--bundle',
+        bundlePath,
+        '--manifest',
+        manifestPath,
+        '--output',
+        setupOutputPath
+      ],
+      { stdio: 'inherit' }
+    )
+
+    // Reuse `cherry-launcher.exe` (~445 KB) as the self-extracting Rust Portable stub (eliminates NSIS completely).
+    execFileSync(
+      packagerBin,
+      [
+        'build-setup',
+        '--setup-stub',
+        launcherBin,
+        '--bundle',
+        bundlePath,
+        '--manifest',
+        manifestPath,
+        '--output',
+        portableOutputPath
+      ],
+      { stdio: 'inherit' }
+    )
+
+    // Sign the final assembled offline setup and portable executables (trailer reader is Authenticode PE-aware).
+    await signIfEnabled(setupOutputPath)
+    await signIfEnabled(portableOutputPath)
+
+    return { bundlePath, manifestPath, setupOutputPath, portableOutputPath }
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true })
   }
-  bundleAppLocalMsvcRuntime(unpackedDir, defaultMsvcRedistSearchDirs(arch), {
-    requireAll: process.platform === 'win32'
-  })
-  for (const peFile of collectPeFiles(unpackedDir)) {
-    auditPeRuntimeHygiene(peFile, { requireStaticCrt: false })
-  }
-
-  await signIfEnabled(launcherBin)
-  await signIfEnabled(updaterBin)
-
-  const baseName = `Cherry-Studio-${version}-win-${arch}`
-  const bundlePath = path.join(distDir, `${baseName}-update.csbundle`)
-  const manifestPath = path.join(distDir, `${channel}-win-${arch}-manifest.json`)
-  const setupOutputPath = path.join(distDir, `${baseName}-setup.exe`)
-  const portableOutputPath = path.join(distDir, `${baseName}-portable.exe`)
-
-  execFileSync(
-    packagerBin,
-    [
-      'pack',
-      '--input-dir',
-      unpackedDir,
-      '--output-bundle',
-      bundlePath,
-      '--output-manifest',
-      manifestPath,
-      '--version',
-      version,
-      '--arch',
-      arch,
-      '--channel',
-      channel,
-      '--launcher-bin',
-      launcherBin,
-      '--updater-bin',
-      updaterBin,
-      '--private-key-b64',
-      privateKeyB64,
-      '--key-id',
-      keyId
-    ],
-    { stdio: 'inherit' }
-  )
-
-  // Reuse the unified `cherry-updater.exe` binary as the offline setup stub (Setup mode when invoked without subcommand).
-  execFileSync(
-    packagerBin,
-    [
-      'build-setup',
-      '--setup-stub',
-      updaterBin,
-      '--bundle',
-      bundlePath,
-      '--manifest',
-      manifestPath,
-      '--output',
-      setupOutputPath
-    ],
-    { stdio: 'inherit' }
-  )
-
-  // Reuse `cherry-launcher.exe` (~445 KB) as the self-extracting Rust Portable stub (eliminates NSIS completely).
-  execFileSync(
-    packagerBin,
-    [
-      'build-setup',
-      '--setup-stub',
-      launcherBin,
-      '--bundle',
-      bundlePath,
-      '--manifest',
-      manifestPath,
-      '--output',
-      portableOutputPath
-    ],
-    { stdio: 'inherit' }
-  )
-
-  // Sign the final assembled offline setup and portable executables (trailer reader is Authenticode PE-aware).
-  await signIfEnabled(setupOutputPath)
-  await signIfEnabled(portableOutputPath)
-
-  return { bundlePath, manifestPath, setupOutputPath, portableOutputPath }
 }
 
 function parseCliArgs(argv) {
   let arches = ['x64']
   let preview = false
   let distDir = 'dist'
+  let forceBuild = false
+  let exportPrebuiltDir = null
+  let releaseTag = null
+  let printSourceHash = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--arch' && argv[i + 1]) {
@@ -419,17 +732,43 @@ function parseCliArgs(argv) {
       distDir = argv[++i]
     } else if (arg === '--preview') {
       preview = true
+    } else if (arg === '--force-build') {
+      forceBuild = true
+    } else if (arg === '--export-prebuilt' && argv[i + 1]) {
+      exportPrebuiltDir = argv[++i]
+    } else if (arg === '--release-tag' && argv[i + 1]) {
+      releaseTag = argv[++i]
+    } else if (arg === '--print-source-hash') {
+      printSourceHash = true
     }
   }
-  return { arches, preview, distDir }
+  return { arches, preview, distDir, forceBuild, exportPrebuiltDir, releaseTag, printSourceHash }
 }
 
 async function main() {
   const repoRoot = path.resolve(__dirname, '../..')
+  const { arches, preview, distDir, forceBuild, exportPrebuiltDir, releaseTag, printSourceHash } = parseCliArgs(
+    process.argv.slice(2)
+  )
+
+  if (printSourceHash) {
+    process.stdout.write(`${computeWinInstallerSourceHash(repoRoot)}\n`)
+    return
+  }
+
+  if (exportPrebuiltDir) {
+    await exportPrebuiltBinaries({
+      repoRoot,
+      outDir: path.resolve(repoRoot, exportPrebuiltDir),
+      arches,
+      releaseTag
+    })
+    return
+  }
+
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
   const version = pkg.version
   const channel = getReleaseChannel(version)
-  const { arches, preview, distDir } = parseCliArgs(process.argv.slice(2))
   const resolvedDist = path.resolve(repoRoot, distDir)
 
   for (const arch of arches) {
@@ -440,7 +779,8 @@ async function main() {
       arch,
       version,
       channel,
-      preview
+      preview,
+      forceBuild
     })
   }
 }
@@ -455,12 +795,21 @@ if (require.main === module) {
 module.exports = {
   APP_LOCAL_MSVC_DLLS,
   BANNED_LEGACY_CRT_DLLS,
+  PREBUILT_MANIFEST_REL,
   auditPeRuntimeHygiene,
   buildWindowsRustInstallerForArch,
   bundleAppLocalMsvcRuntime,
+  canUsePrebuiltManifest,
+  computeWinInstallerSourceHash,
   defaultMsvcRedistSearchDirs,
   discoverVcCrtDirs,
   discoverVsMsvcRedistDirs,
+  downloadVerifiedBinary,
+  exportPrebuiltBinaries,
+  loadPrebuiltManifest,
   parseCliArgs,
-  parsePeImportedDlls
+  parsePeImportedDlls,
+  resolvePrebuiltOrCompileBinaries,
+  resolveWinInstallerCacheRoot,
+  sha256File
 }

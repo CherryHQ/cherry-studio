@@ -136,10 +136,28 @@ jobs:
           RENDERER_VITE_AIHUBMIX_SECRET: ${{ secrets.RENDERER_VITE_AIHUBMIX_SECRET }}
           RENDERER_VITE_PPIO_APP_SECRET: ${{ secrets.RENDERER_VITE_PPIO_APP_SECRET }}
 
+      - name: Cache Windows Rust installer prebuilt binaries
+        if: matrix.os == 'windows-2022'
+        uses: actions/cache@v6
+        with:
+          path: .cache/win-installer-prebuilt
+          key: win-installer-prebuilt-${{ runner.os }}-${{ hashFiles('native/win-installer/Cargo.toml', 'native/win-installer/Cargo.lock', 'native/win-installer/.cargo/config.toml', 'native/win-installer/crates/**', 'build/icon.png', 'build/icon.ico') }}
+
+      - name: Cache Windows Rust installer Cargo dependencies
+        if: matrix.os == 'windows-2022'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/win-installer/target
+          key: win-installer-cargo-${{ runner.os }}-${{ hashFiles('native/win-installer/Cargo.lock') }}
+          restore-keys: |
+            win-installer-cargo-${{ runner.os }}-
+
       - name: Build Windows
         if: matrix.os == 'windows-2022'
         run: |
-          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
           pnpm build:win
         env:
           CHERRY_INSTALLER_ALLOW_EPHEMERAL_KEYS: "1"
