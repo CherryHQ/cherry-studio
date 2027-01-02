@@ -1,3 +1,4 @@
+import { asc, desc, sql } from 'drizzle-orm'
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import type { AssistantSettings } from '@shared/data/types/assistant'
@@ -35,7 +36,15 @@ export const assistantTable = sqliteTable(
     ...orderKeyColumns,
     ...createUpdateDeleteTimestamps
   },
-  (t) => [index('assistant_created_at_idx').on(t.createdAt), orderKeyIndex('assistant')(t)]
+  (t) => [
+    index('assistant_created_at_idx').on(t.createdAt),
+    index('assistant_model_id_idx').on(t.modelId),
+    index('assistant_group_id_idx').on(t.groupId),
+    index('assistant_deleted_at_id_idx')
+      .on(desc(t.deletedAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NOT NULL`),
+    orderKeyIndex('assistant')(t)
+  ]
 )
 
 export type InsertAssistantRow = typeof assistantTable.$inferInsert

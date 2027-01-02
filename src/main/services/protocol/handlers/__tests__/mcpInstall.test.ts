@@ -37,6 +37,17 @@ describe('MCP install protocol handler', () => {
     expect(servers[0]).not.toHaveProperty('trustedAt')
   })
 
+  it('preserves plus signs in raw and percent-encoded Base64 install links', () => {
+    const server = { name: '高德地图', url: 'https://example.com/mcp' }
+    const data = Buffer.from(JSON.stringify(server)).toString('base64')
+    expect(data).toContain('+')
+
+    for (const servers of [data, encodeURIComponent(data)]) {
+      const url = new URL(`cherrystudio://mcp/install?servers=${servers}`)
+      expect(parseMcpInstallProtocolUrl(url)).toMatchObject([{ name: server.name, baseUrl: server.url }])
+    }
+  })
+
   it.each(['id', 'dxtPath'])('rejects the unreviewed %s field', (field) => {
     expect(() =>
       parseMcpInstallProtocolUrl(createInstallUrl({ name: 'unsafe-server', command: 'npx', [field]: 'unsafe-value' }))

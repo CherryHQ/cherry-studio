@@ -3,7 +3,7 @@ icon: comment-dots
 ---
 # Channels
 
-A channel connects an Agent to an external messaging platform. You can currently configure Telegram, Discord, Slack, and QQ; each platform requires different bot credentials and session identifiers.
+A channel connects an Agent to an external messaging platform. Connection methods and session identifiers vary by platform.
 
 {% hint style="success" %}
 It is recommended to first instruct the Agent in [Work]: "Configure a Slack channel for the current Agent to receive group messages and send task results." The Agent will ask for the necessary information based on the use case, which is faster than manually filling in all platform fields. Use [Settings] → [Channels] when you need to make precise modifications.
@@ -11,13 +11,13 @@ It is recommended to first instruct the Agent in [Work]: "Configure a Slack chan
 
 ## Manual Configuration Path
 
-[Settings] → [Channels] → Select Platform → [Add].
+Open [Settings] → [Channels]. For your first channel, choose a platform directly. If you already have channels, select [Add] and choose a platform. Use the switches in the list to enable or disable channels. Open the [More] menu to edit a channel or view its logs.
 
 {% stepper %}
 {% step %}
 ### 1. Prepare Platform Account
 
-Create a bot or application according to the platform's rules, then enter the corresponding Token or application credentials.
+For WeChat, enable the channel, bind an Agent, and then scan the QR code in the channel settings. For Feishu, follow the QR registration prompts or enter the application credentials manually. For platforms that require manual setup, create the bot or application and enter the credentials shown in its configuration form.
 {% endstep %}
 
 {% step %}
@@ -35,7 +35,7 @@ Enter the allowed Chat ID, Channel ID, or User ID. Leaving this field blank may 
 {% step %}
 ### 4. Select Permission Mode and Enable
 
-The default is [Inherit Agent Settings]. Use a stricter mode for public groups, multi-person groups, or untrusted sources. After enabling, send a test message with no side effects first.
+The default is [Inherit Agent Settings]. A new channel bound to Cherry Assistant defaults to [Ask Before Acting]. Use a stricter mode for public groups, multi-person groups, or untrusted sources. After enabling, send a test message with no side effects first.
 {% endstep %}
 {% endstepper %}
 
@@ -46,7 +46,7 @@ The default is [Inherit Agent Settings]. Use a stricter mode for public groups, 
 | Bound Agent | Must be selected | Prepare a dedicated Agent for the channel | Determines who processes messages | Group chats, bot DMs | Do not mix with high-privilege development Agents |
 | Workspace | Must be selected | Use a dedicated directory without personal data | Limits processable files | In-group collection, daily report delivery | Do not select the user's home directory |
 | Allowed Message Sources | Depends on platform fields | Initially allow only test accounts or test groups | Restricts who can trigger the Agent | Internal testing, team groups | Read field descriptions before leaving blank |
-| Permission Mode | [Inherit Agent Settings] | Use stricter approval for external entry points | Controls tool operations | Public groups, multi-person groups | [Full Access] is not recommended |
+| Permission Mode | [Inherit Agent Settings]; [Ask Before Acting] for a new channel bound to Cherry Assistant | Use stricter approval for external entry points | Controls tool operations | Public groups, multi-person groups | [Full Access] is not recommended |
 
 ## Use Case: Team On-Call Group
 
@@ -60,6 +60,8 @@ Disallowed sources cannot trigger tasks; responses return to the specified group
 
 | Platform | Main Credentials | Session Scope Focus |
 | --------- | ----------------------- | ------------------ |
+| WeChat | QR sign-in | Chat ID |
+| Feishu / Lark | QR registration or App ID and App Secret | Chat ID |
 | Telegram | Bot Token | Chat ID |
 | QQ | App ID, Client Secret | DM, group, or channel identifier format |
 | Discord | Bot Token | Channel or DM ID |

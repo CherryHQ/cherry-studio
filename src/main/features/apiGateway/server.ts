@@ -1,7 +1,9 @@
 import type { Server as HttpServer } from 'http'
+import { createConnection } from 'node:net'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { InternalMcpGatewayRegistry } from '@main/ai/mcp/gateway/InternalMcpGatewayRegistry'
 
 import { buildApp } from './app'
 import { McpSessionStore } from './McpSessionStore'
@@ -12,6 +14,7 @@ const logger = loggerService.withContext('ApiGateway')
 const GLOBAL_REQUEST_TIMEOUT_MS = 5 * 60_000
 const GLOBAL_HEADERS_TIMEOUT_MS = GLOBAL_REQUEST_TIMEOUT_MS + 5_000
 const GLOBAL_KEEPALIVE_TIMEOUT_MS = 60_000
+const PORT_PROBE_TIMEOUT_MS = 250
 /** How long a still-running response may delay shutdown before its socket is destroyed. */
 const SHUTDOWN_GRACE_MS = 3_000
 
@@ -36,6 +39,45 @@ function settledWithin(promise: Promise<unknown>, ms: number): Promise<boolean> 
   })
 }
 
+async function assertPortAvailable(port: number): Promise<void> {
+  // A wildcard and a loopback listener can share a port on macOS.
+  const occupied = await Promise.all(
+    ['127.0.0.1', '::1'].map(
+      (host) =>
+        new Promise<string | undefined>((resolve) => {
+          let socket
+          try {
+            socket = createConnection({ host, port })
+          } catch {
+            resolve(undefined)
+            return
+          }
+
+          let finished = false
+          const finish = (address?: string) => {
+            if (finished) return
+            finished = true
+            clearTimeout(timer)
+            socket.destroy()
+            resolve(address)
+          }
+          const timer = setTimeout(() => finish(), PORT_PROBE_TIMEOUT_MS)
+          socket.once('connect', () => finish(host))
+          socket.once('error', () => finish())
+        })
+    )
+  )
+  const address = occupied.find(Boolean)
+  if (address) {
+    throw Object.assign(new Error(`listen EADDRINUSE: address already in use ${address}:${port}`), {
+      code: 'EADDRINUSE',
+      syscall: 'listen',
+      address,
+      port
+    })
+  }
+}
+
 export class ApiGateway {
   private readonly servers: NodeServerInfo[] = []
   private boundPort?: number
@@ -43,7 +85,8 @@ export class ApiGateway {
 
   constructor(
     private readonly endpoint?: { host: string; port: number },
-    private readonly surface: GatewaySurface = 'public'
+    private readonly surface: GatewaySurface = 'public',
+    private readonly internalMcpGateway?: InternalMcpGatewayRegistry
   ) {}
 
   async start(): Promise<void> {
@@ -52,6 +95,7 @@ export class ApiGateway {
     const port = this.endpoint?.port ?? preferences.get('feature.api_gateway.port')
     const host = this.endpoint?.host ?? preferences.get('feature.api_gateway.host')
     try {
+      if (port > 0) await assertPortAvailable(port)
       await this.listen(host, port)
       this.boundPort = this.getPort()
       try {
@@ -63,13 +107,21 @@ export class ApiGateway {
       }
       logger.info('API server started', { hosts: this.getHosts(), port: this.boundPort })
     } catch (error) {
-      await this.stop()
+      // Rollback only releases this candidate's partial listeners; the shared internal MCP registry
+      // belongs to ApiGatewayService and must stay open for bind retries and future sessions.
+      await this.stopListeners({ closeInternalMcpGateway: false })
       throw error
     }
   }
 
   private async listen(host: string, port: number): Promise<void> {
-    const app = buildApp({ host, port, mcpSessions: this.mcpSessions, surface: this.surface })
+    const app = buildApp({
+      host,
+      port,
+      mcpSessions: this.mcpSessions,
+      surface: this.surface,
+      internalMcpGateway: this.surface === 'internal' ? this.internalMcpGateway : undefined
+    })
     // Explicit IPv6-only sockets avoid platform-dependent dual-stack defaults.
     const options = { port, hostname: host, reusePort: false, gracefulShutdown: false, node: { ipv6Only: true } }
     let created: NodeServerInfo | undefined
@@ -157,13 +209,21 @@ export class ApiGateway {
   }
 
   async stop(): Promise<void> {
+    await this.stopListeners({ closeInternalMcpGateway: true })
+  }
+
+  private async stopListeners(options: { readonly closeInternalMcpGateway: boolean }): Promise<void> {
     if (!this.servers.length) return
     try {
       // End MCP notification streams before waiting for their HTTP sockets to close.
-      await this.mcpSessions.closeAll()
+      await Promise.all([
+        this.mcpSessions.closeAll(),
+        options.closeInternalMcpGateway ? this.internalMcpGateway?.closeAll() : undefined
+      ])
       await Promise.all(this.servers.map((server) => this.closeHttpServer(server)))
     } finally {
       this.servers.length = 0
+      this.boundPort = undefined
       logger.info('API server stopped')
     }
   }

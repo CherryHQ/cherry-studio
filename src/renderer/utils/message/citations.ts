@@ -49,6 +49,7 @@ import {
   webSearchOutputSchema
 } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
+import { unwrapCherryGatewayToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -80,8 +81,16 @@ const CITABLE_TOOL_NAMES: ReadonlySet<string> = new Set([
   KB_SEARCH_TOOL_NAME,
   KB_READ_TOOL_NAME
 ])
-const CHERRY_TOOLS_MCP_SERVER = 'cherry-tools'
+const CITABLE_WEB_SERVERS = new Set(['web-search', 'web_search', 'cherry-tools', 'cherry_tools'])
+const CITABLE_KNOWLEDGE_SERVERS = new Set(['knowledge', 'cherry-tools', 'cherry_tools'])
 const TOOL_INVOKE_TOOL_NAME = 'tool_invoke'
+
+function isCitableServerForTool(serverId: string | undefined, toolName: string): boolean {
+  if (!serverId) return false
+  if (toolName === WEB_SEARCH_TOOL_NAME || toolName === WEB_FETCH_TOOL_NAME) return CITABLE_WEB_SERVERS.has(serverId)
+  if (toolName === KB_SEARCH_TOOL_NAME || toolName === KB_READ_TOOL_NAME) return CITABLE_KNOWLEDGE_SERVERS.has(serverId)
+  return false
+}
 
 type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
@@ -106,10 +115,10 @@ function sourceIdToNumber(sourceId: unknown): number | undefined {
   return Number.isFinite(value) && value >= 0 ? value + 1 : undefined
 }
 
-/** `mcp__cherry-tools__web_search` → `web_search`; null for any other server or tool. */
+/** Resolve built-in lookup names, including those carried by the session gateway. */
 function citableCherryToolName(wireName: string): string | null {
-  const parsed = parseFunctionCallToolName(wireName)
-  if (!parsed || ![CHERRY_TOOLS_MCP_SERVER, 'cherry_tools'].includes(parsed.serverPart)) return null
+  const parsed = parseFunctionCallToolName(unwrapCherryGatewayToolName(wireName))
+  if (!parsed || !isCitableServerForTool(parsed.serverPart, parsed.toolPart)) return null
   return CITABLE_TOOL_NAMES.has(parsed.toolPart) ? parsed.toolPart : null
 }
 
@@ -130,9 +139,9 @@ function resolveCitableToolName(part: CherryMessagePart): string | null {
 
     const partMetadata = readCherryMeta(part)?.tool
     const outputMetadata = extractOutputMetadata((toolPart as { output?: unknown }).output).metadata
-    const belongsToCherryTools = (metadata: ToolMetadata | typeof partMetadata | undefined) =>
-      metadata?.serverId === CHERRY_TOOLS_MCP_SERVER || metadata?.serverName === CHERRY_TOOLS_MCP_SERVER
-    return belongsToCherryTools(partMetadata) || belongsToCherryTools(outputMetadata) ? rawName : null
+    const belongsToCitableServer = (metadata: ToolMetadata | typeof partMetadata | undefined) =>
+      isCitableServerForTool(metadata?.serverId, rawName) || isCitableServerForTool(metadata?.serverName, rawName)
+    return belongsToCitableServer(partMetadata) || belongsToCitableServer(outputMetadata) ? rawName : null
   }
 
   if (rawName === TOOL_INVOKE_TOOL_NAME) {

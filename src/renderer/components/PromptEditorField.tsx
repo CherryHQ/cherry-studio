@@ -13,9 +13,7 @@ import { StaticMarkdown } from '@renderer/components/markdown'
 import { cn } from '@renderer/utils/style'
 
 // The first lines stop short of the corner controls instead of running under them.
-const promptEditorExtensions = [
-  EditorView.theme({ '&.cm-focused': { outline: 'none' }, '.cm-line:nth-child(-n+2)': { paddingRight: '4rem' } })
-]
+const promptEditorExtensions = [EditorView.theme({ '.cm-line:nth-child(-n+2)': { paddingRight: '4rem' } })]
 
 /** A control in the editor's style: icon-only and named by its tooltip, or with `showLabel` its text beside the icon. */
 export function PromptEditorIconButton({
@@ -40,7 +38,7 @@ export function PromptEditorIconButton({
       onClick={onClick}
       className={cn(
         'flex min-h-0 items-center justify-center rounded-md border border-border-subtle bg-background text-muted-foreground! shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0 disabled:opacity-40',
-        showLabel ? 'h-6 gap-1 px-2 py-0 font-normal text-xs' : 'size-6 p-0'
+        showLabel ? 'h-6 gap-1 px-2 py-0 text-xs font-normal' : 'size-6 p-0'
       )}>
       {icon}
       {showLabel ? label : null}
@@ -164,7 +162,7 @@ export function PromptEditorField({
           aria-invalid={hasError || undefined}
           onMouseDown={handleEditorAreaMouseDown}
           className={cn(
-            'relative max-w-full min-w-0 overflow-hidden rounded-md border bg-background transition-all',
+            'relative max-w-full min-w-0 overflow-hidden rounded-md border bg-background transition-colors',
             fill && 'flex min-h-0 flex-1 flex-col',
             hasError ? 'border-error-border focus-within:border-error' : 'border-border focus-within:border-ring',
             disabled && 'cursor-not-allowed opacity-50'

@@ -1,33 +1,18 @@
 import { act, render, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
+import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
 import { type FileMetadata } from '@renderer/types/file'
+import { filterSupportedFiles } from '@renderer/utils/file'
 import { FILE_TYPE } from '@shared/types/file'
+import { textExts } from '@shared/utils/file'
 
 import { AttachmentToolRuntime } from '../AttachmentButton'
 
 vi.mock('@renderer/utils/file', () => ({
   filterSupportedFiles: vi.fn(async (files) => files)
-}))
-
-const t = (key: string, options?: { lng?: string; defaultValue?: string }) => {
-  const englishTranslations: Record<string, string> = {
-    'chat.input.upload.attachment': 'Upload attachment',
-    'chat.input.upload.document_only': 'Documents only',
-    'chat.input.upload.image_not_supported': 'This model does not support image uploads. Documents only.'
-  }
-
-  if (options?.lng === 'en-US') return englishTranslations[key] ?? options.defaultValue ?? key
-  return key
-}
-
-vi.mock('react-i18next', () => ({
-  initReactI18next: {
-    type: '3rdParty',
-    init: vi.fn()
-  },
-  useTranslation: () => ({ t })
 }))
 
 const createLauncherApi = (): ToolLauncherApi => ({
@@ -48,6 +33,14 @@ const selectedFile: FileMetadata = {
 }
 
 describe('AttachmentToolRuntime', () => {
+  beforeAll(async () => {
+    const originalLanguage = i18n.language
+    await i18n.changeLanguage('en-US')
+    return async () => {
+      await i18n.changeLanguage(originalLanguage)
+    }
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     window.api = {
@@ -63,6 +56,42 @@ describe('AttachmentToolRuntime', () => {
   afterEach(() => {
     restoreRequestAnimationFrame?.()
     restoreRequestAnimationFrame = undefined
+  })
+
+  it.each([
+    [1, '1 file is not supported'],
+    [2, '2 files are not supported']
+  ])('reports unsupported picker files for count %i', async (count, message) => {
+    const launcher = createLauncherApi()
+    const setFiles = vi.fn()
+    const videos = Array.from({ length: count }, (_, i) => ({
+      ...selectedFile,
+      id: String(i),
+      name: `clip-${i}.mp4`,
+      origin_name: `clip-${i}.mp4`,
+      path: `/tmp/clip-${i}.mp4`,
+      ext: '.mp4',
+      type: FILE_TYPE.VIDEO
+    }))
+    vi.mocked(window.api.file.select).mockResolvedValueOnce(videos)
+    vi.mocked(filterSupportedFiles).mockResolvedValueOnce([])
+
+    render(
+      <AttachmentToolRuntime
+        launcher={launcher}
+        couldAddImageFile
+        extensions={textExts}
+        files={[]}
+        setFiles={setFiles}
+      />
+    )
+    const [attachmentLauncher] = vi.mocked(launcher.registerLaunchers).mock.calls[0][0]
+    await act(async () => {
+      attachmentLauncher.action?.({ source: 'popover', quickPanel: {} as never })
+    })
+
+    expect(toast.info).toHaveBeenCalledWith(message)
+    expect(setFiles).not.toHaveBeenCalled()
   })
 
   it('appends selected files with a functional state update', async () => {
@@ -105,6 +134,38 @@ describe('AttachmentToolRuntime', () => {
       expect.objectContaining({ fileTokenSourceId: 'existing', path: '/tmp/existing.txt' }),
       expect.objectContaining({ path: selectedFile.path, name: selectedFile.name })
     ])
+  })
+
+  it('opens the picker again after a file selection fails', async () => {
+    const launcher = createLauncherApi()
+    const setFiles = vi.fn()
+    vi.mocked(window.api.file.select).mockRejectedValueOnce(new Error('Selected file is no longer available'))
+
+    render(
+      <AttachmentToolRuntime
+        launcher={launcher}
+        couldAddImageFile
+        extensions={['.txt']}
+        files={[]}
+        setFiles={setFiles}
+      />
+    )
+
+    const clickAttachment = async () => {
+      const [attachmentLauncher] = vi.mocked(launcher.registerLaunchers).mock.lastCall![0]
+      await act(async () => {
+        attachmentLauncher.action?.({ source: 'popover', quickPanel: {} as never })
+      })
+    }
+
+    await clickAttachment()
+    expect(toast.error).toHaveBeenCalledWith(i18n.t('chat.input.file_error'))
+    expect(setFiles).not.toHaveBeenCalled()
+
+    await clickAttachment()
+    expect(window.api.file.select).toHaveBeenCalledTimes(2)
+    expect(setFiles).toHaveBeenCalledTimes(1)
+    expect(setFiles.mock.calls[0][0]([])).toEqual([expect.objectContaining({ path: selectedFile.path })])
   })
 
   it('restores composer focus after the file picker closes', async () => {

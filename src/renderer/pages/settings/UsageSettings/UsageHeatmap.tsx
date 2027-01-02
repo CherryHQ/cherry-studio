@@ -244,7 +244,7 @@ export default function UsageHeatmap({ buckets, costCurrency, isLoading, range }
         </div>
       </div>
 
-      <div ref={heatmapRef} className="mt-2 min-w-0 max-w-full overflow-x-auto">
+      <div ref={heatmapRef} className="mt-2 max-w-full min-w-0 overflow-x-auto">
         <div ref={animationRef} className="flex w-max min-w-full justify-end" style={{ gap: CELL_GAP }}>
           {weeks.map((week, weekIndex) => (
             <div
@@ -257,7 +257,7 @@ export default function UsageHeatmap({ buckets, costCurrency, isLoading, range }
               }}>
               <div
                 className={cn(
-                  'h-4 overflow-visible whitespace-nowrap text-[10px] text-foreground-tertiary leading-4',
+                  'h-4 overflow-visible text-[10px] leading-4 whitespace-nowrap text-foreground-tertiary',
                   weekIndex === weeks.length - 1 && 'justify-self-end'
                 )}>
                 {monthLabels[weekIndex]}
@@ -298,11 +298,22 @@ export default function UsageHeatmap({ buckets, costCurrency, isLoading, range }
                         metric === 'cost'
                           ? t('settings.usage.tooltip.cost', { value: formatCost(value, costCurrency) })
                           : t('settings.usage.tooltip.tokens', { value: formatCompactNumber(value) })
+                      const requestCount = bucket?.requestCount ?? 0
+                      const turnCount = bucket?.turnCount ?? 0
+                      const activityLabel =
+                        requestCount > 0 && turnCount > 0
+                          ? `${t('settings.usage.tooltip.requests', { count: requestCount })} · ${t(
+                              'settings.usage.tooltip.turns',
+                              { count: turnCount }
+                            )}`
+                          : requestCount === 0 && turnCount > 0
+                            ? t('settings.usage.tooltip.turns', { count: turnCount })
+                            : t('settings.usage.tooltip.requests', { count: requestCount })
                       const tooltipContent = (
                         <div className="flex flex-col gap-1">
                           <span>{dateFormatter.format(day.date)}</span>
                           <span>{tooltipValue}</span>
-                          <span>{t('settings.usage.tooltip.requests', { count: bucket?.requestCount ?? 0 })}</span>
+                          <span>{activityLabel}</span>
                         </div>
                       )
 
@@ -310,10 +321,7 @@ export default function UsageHeatmap({ buckets, costCurrency, isLoading, range }
                         <NormalTooltip key={day.key} content={tooltipContent} side="top" sideOffset={4}>
                           <div
                             role="img"
-                            aria-label={`${dateFormatter.format(day.date)} · ${tooltipValue} · ${t(
-                              'settings.usage.tooltip.requests',
-                              { count: bucket?.requestCount ?? 0 }
-                            )}`}
+                            aria-label={`${dateFormatter.format(day.date)} · ${tooltipValue} · ${activityLabel}`}
                             className={`animation-usage-heatmap-cell-enter cursor-help rounded-[3px] ${intensityClassNames[intensity]}`}
                             style={cellStyle}
                           />

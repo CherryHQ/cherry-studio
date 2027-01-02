@@ -6,7 +6,14 @@ import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
-import { changedFiles, checkTasks, createPlan, selectedGroups, testProjects } from './plan.mjs'
+import {
+  changedFiles,
+  checkTasks,
+  createPlan,
+  isRendererTranslationValueOnly,
+  selectedGroups,
+  testProjects
+} from './plan.mjs'
 
 const { values } = parseArgs({
   options: {
@@ -20,10 +27,15 @@ const { values } = parseArgs({
     shard: { type: 'string' },
     'format-checked': { type: 'boolean' },
     'no-tests': { type: 'boolean' },
-    'github-output': { type: 'boolean' }
+    'github-output': { type: 'boolean' },
+    'preview-locale-fast-path': { type: 'boolean' }
   }
 })
 const root = fileURLToPath(new URL('../../', import.meta.url))
+if (values['preview-locale-fast-path']) {
+  console.log(isRendererTranslationValueOnly(root, values.base, values.head) ? 'candidate' : 'standard')
+  process.exit(0)
+}
 const groups = ['repository', 'lint', 'types', 'i18n', 'main', 'renderer', 'packages', 'platform', 'checks', 'tests']
 if (values.group && !groups.includes(values.group)) throw new Error(`Unknown validation group: ${values.group}`)
 if (values.shard && !/^\d+\/\d+$/.test(values.shard)) throw new Error('Expected --shard=N/M')

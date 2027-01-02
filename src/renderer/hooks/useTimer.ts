@@ -96,9 +96,15 @@ export const useTimer = () => {
   const setTimeoutTimer = useCallback(
     (key: string, ...args: Parameters<typeof setTimeout>) => {
       clearTimeout(timeoutMapRef.current.get(key))
-      const timer = setTimeout(...args)
+      const [callback, delay, ...callbackArgs] = args
+      const timer = setTimeout(function (this: unknown) {
+        timeoutMapRef.current.delete(key)
+        Reflect.apply(callback, this, callbackArgs)
+      }, delay)
       timeoutMapRef.current.set(key, timer)
-      return () => clearTimeoutTimer(key)
+      return () => {
+        if (timeoutMapRef.current.get(key) === timer) clearTimeoutTimer(key)
+      }
     },
     [clearTimeoutTimer]
   )
@@ -125,7 +131,9 @@ export const useTimer = () => {
       clearInterval(intervalMapRef.current.get(key))
       const timer = setInterval(...args)
       intervalMapRef.current.set(key, timer)
-      return () => clearIntervalTimer(key)
+      return () => {
+        if (intervalMapRef.current.get(key) === timer) clearIntervalTimer(key)
+      }
     },
     [clearIntervalTimer]
   )

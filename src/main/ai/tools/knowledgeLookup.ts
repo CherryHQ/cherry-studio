@@ -38,7 +38,7 @@ import type {
   KbSearchOutput,
   KbTreeOutput
 } from '@shared/ai/builtinTools'
-import { KB_LIST_DEFAULT_LIMIT } from '@shared/ai/builtinTools'
+import { KB_LIST_DEFAULT_LIMIT, KB_SEARCH_NO_MATCHES_PREFIX } from '@shared/ai/builtinTools'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type {
   KnowledgeAddItemInput,
@@ -47,6 +47,7 @@ import type {
   KnowledgeSearchResult
 } from '@shared/data/types/knowledge'
 import { KnowledgeAddItemInputSchema } from '@shared/data/types/knowledge'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('KnowledgeLookup')
 
@@ -73,12 +74,16 @@ const KNOWLEDGE_BASE_NOT_FOUND_RESOURCE = 'KnowledgeBase'
  */
 const KNOWLEDGE_CONCEPT_CONTENT_NOT_FOUND_RESOURCE = 'Knowledge concept content'
 
+export const KNOWLEDGE_SEARCH_TITLE = 'Search knowledge bases'
 export const KNOWLEDGE_SEARCH_DESCRIPTION = `Search the user's documents, notes, and clippings. Pass known baseIds, else kb_list first; cite with [cite:id].`
 
+export const KNOWLEDGE_LIST_TITLE = 'Browse knowledge bases'
 export const KNOWLEDGE_LIST_DESCRIPTION = `List knowledge bases or outline one with baseId. Metadata only; use kb_search or kb_read for content.`
 
+export const KNOWLEDGE_READ_TITLE = 'Read knowledge base documents'
 export const KNOWLEDGE_READ_DESCRIPTION = `Read one document by baseId and conceptId, or grep it with pattern. Cite with [cite:id].`
 
+export const KNOWLEDGE_MANAGE_TITLE = 'Manage knowledge bases'
 export const KNOWLEDGE_MANAGE_DESCRIPTION = `Add, delete, or re-index knowledge documents, or create a knowledge base (action="create"). Destructive; get conceptIds first and confirm the user's request.`
 
 /**
@@ -99,8 +104,8 @@ type KnowledgeTreeResultOrError = KbTreeOutput | KnowledgeLookupError
 export type KnowledgeManageResultOrError = KbManageOutput | KnowledgeLookupError
 
 /**
- * Every targeted base failed (revoked embedding key, corrupt vector DB, deleted base): a real
- * infrastructure error, NOT "no matches". Steer the model to tell the user rather than retry.
+ * At least one targeted base failed and no matches were returned. Steer the model to report
+ * the incomplete lookup to the user.
  */
 export const KNOWLEDGE_LOOKUP_ERROR_NOTE =
   'Knowledge base search failed (the embedding provider or vector store errored); tell the user instead of retrying.'
@@ -170,14 +175,12 @@ export async function searchKnowledge(
     })
   )
 
-  // Every targeted base errored → surface the failure so the model doesn't claim the KB has nothing
-  // on the topic (and waste retries). A partial failure still returns whatever bases succeeded.
-  if (perBase.every((r) => !r.ok)) {
-    const firstError = perBase.find((r): r is { ok: false; error: string } => !r.ok)
-    return { error: firstError?.error ?? 'All targeted knowledge bases failed to search.' }
+  const merged = perBase.flatMap((r) => (r.ok ? r.results : []))
+  if (merged.length === 0) {
+    const failure = perBase.find((r) => !r.ok)
+    return failure ? { error: failure.error } : []
   }
 
-  const merged = perBase.flatMap((r) => (r.ok ? r.results : []))
   const dedupedByContent = new Map<string, { result: KnowledgeSearchResult; baseId: string }>()
   for (const hit of merged) {
     const existing = dedupedByContent.get(hit.result.pageContent)
@@ -216,7 +219,9 @@ export function knowledgeSearchModelOutput(
     return {
       type: 'text',
       value:
-        'No matches in the requested knowledge bases. If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.'
+        `${KB_SEARCH_NO_MATCHES_PREFIX} If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query. ` +
+        'Try restating the core claim in domain-neutral terms without domain-specific nouns, since embedding recall clusters by topic domain. ' +
+        'You can also try alternate access paths such as concept names, author names, or synonyms rather than one keyword set.'
     }
   }
   return { type: 'json', value: output }
@@ -404,6 +409,7 @@ function readTree(
         depth: node.depth,
         title: node.title,
         type: node.itemType,
+        itemId: node.itemId,
         status: node.status,
         conceptId: node.conceptId
       }))
@@ -452,11 +458,12 @@ type ManageKnowledgeInput = {
   url?: string
   content?: string
   title?: string
+  groupId?: string
   conceptIds?: string[]
 }
 
 /** The add-source fields, shared verbatim by the single-source form (top level) and each `items` entry. */
-type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'content' | 'title'>
+type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'content' | 'title' | 'groupId'>
 
 /**
  * Apply a destructive knowledge-base change (add / delete / refresh / create). Like the
@@ -505,7 +512,7 @@ export async function manageKnowledge(
           }
           const built: ValidatedAddInput[] = []
           for (const [index, item] of input.items.entries()) {
-            const result = buildAddInput(item)
+            const result = buildAddInput({ ...item, groupId: item.groupId ?? input.groupId })
             if (!result.ok) return { error: `items[${index}]: ${result.error}` }
             built.push(result)
           }
@@ -591,20 +598,26 @@ function buildAddInput(input: ManageAddSource): AddInputResult {
       // call after PR #19829 made reindex re-acquire from the real source
       // (issue #19954).
       const source = input.path
-      return validateAddInput({ type: 'file', data: { source, path: input.path } }, source)
+      return validateAddInput({ type: 'file', groupId: input.groupId, data: { source, path: input.path } }, source)
     }
     case 'url': {
       if (!input.url) {
         return { ok: false, error: 'kb_manage add with type "url" requires `url`.' }
       }
-      return validateAddInput({ type: 'url', data: { source: input.url, url: input.url } }, input.url)
+      return validateAddInput(
+        { type: 'url', groupId: input.groupId, data: { source: input.url, url: input.url } },
+        input.url
+      )
     }
     case 'note': {
       if (!input.content) {
         return { ok: false, error: 'kb_manage add with type "note" requires `content`.' }
       }
       const source = deriveNoteSource(input.content, input.title)
-      return validateAddInput({ type: 'note', data: { source, content: input.content } }, source)
+      return validateAddInput(
+        { type: 'note', groupId: input.groupId, data: { source, content: input.content } },
+        source
+      )
     }
     default:
       return { ok: false, error: 'kb_manage add requires `type` to be "file", "url", or "note".' }
@@ -638,7 +651,9 @@ function deriveNoteSource(content: string, title?: string | null): string {
   // vs a display sample, ellipsised), so only the first-non-empty-line extraction is shared.
   const firstLine = firstNonEmptyLine(content)
   if (!firstLine) return 'Untitled note'
-  return firstLine.length > NOTE_TITLE_MAX_CHARS ? firstLine.slice(0, NOTE_TITLE_MAX_CHARS) : firstLine
+  return firstLine.length > NOTE_TITLE_MAX_CHARS
+    ? firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_TITLE_MAX_CHARS))
+    : firstLine
 }
 
 async function listKnowledgeBases(
@@ -796,7 +811,7 @@ function deriveSampleSource(item: KnowledgeItem): string | null {
       const firstLine = firstNonEmptyLine(item.data.content)
       if (!firstLine) return null
       return firstLine.length > NOTE_SNIPPET_MAX_CHARS
-        ? `${firstLine.slice(0, NOTE_SNIPPET_MAX_CHARS - 1)}…`
+        ? `${firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_SNIPPET_MAX_CHARS - 1))}…`
         : firstLine
     }
     default:

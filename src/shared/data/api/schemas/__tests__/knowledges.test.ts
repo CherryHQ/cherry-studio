@@ -41,10 +41,9 @@ describe('Knowledge base schemas', () => {
     })
 
     expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.groupId).toBe(GROUP_ID)
-      expect(result.data.threshold).toBe(0.4)
-    }
+    if (!result.success) throw result.error
+    expect(result.data.groupId).toBe(GROUP_ID)
+    expect(result.data.threshold).toBe(0.4)
   })
 
   it('accepts a create request without an embedding model or dimensions (BM25-only)', () => {
@@ -147,9 +146,8 @@ describe('Knowledge base schemas', () => {
     })
 
     expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.name).toBe('Base 1_bak')
-    }
+    if (!result.success) throw result.error
+    expect(result.data.name).toBe('Base 1_bak')
   })
 
   it('accepts a BM25-only restore and rejects half-set embedding config', () => {
@@ -354,9 +352,8 @@ describe('Knowledge base schemas', () => {
     })
 
     expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.documentCount).toBe(0)
-    }
+    if (!result.success) throw result.error
+    expect(result.data.documentCount).toBe(0)
   })
 
   it('accepts nullable groupId and requires persisted defaults in entity schema', () => {
@@ -706,12 +703,11 @@ it('accepts nullable model and processor clears in patch schema', () => {
   })
 
   expect(result.success).toBe(true)
-  if (result.success) {
-    expect(result.data).toEqual({
-      rerankModelId: null,
-      fileProcessorId: null
-    })
-  }
+  if (!result.success) throw result.error
+  expect(result.data).toEqual({
+    rerankModelId: null,
+    fileProcessorId: null
+  })
 })
 
 it('rejects non-nullable optional config null clears in patch schema', () => {

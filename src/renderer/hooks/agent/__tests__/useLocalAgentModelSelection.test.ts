@@ -6,11 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
+import type { CliConfigTarget } from '@shared/cliConfig'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
 
@@ -74,7 +74,7 @@ beforeEach(() => {
       const { targets } = input as { targets: CliConfigTarget[] }
       return {
         files: targets.map((target) => ({ target, path: `/test/${target}`, content: disk.get(target) ?? null }))
-      } as never
+      }
     }
     if (route === 'ai.local_agents.select_model') {
       const selection = input as {
@@ -90,7 +90,7 @@ beforeEach(() => {
           sourceModelId: selection.sourceModelId,
           sourceModelViaGateway: selection.sourceModelViaGateway
         }
-      } as never
+      }
     }
     throw new Error(`Unexpected route ${route}`)
   })
@@ -200,7 +200,11 @@ it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
       status: { scopeId: selection },
       models: {
         freshness: 'fresh',
-        value: { entitledModelIds: [available.id], availableModelIds: { agent: [], general: [] } }
+        value: {
+          entitledModelIds: [available.id],
+          gatewayAvailableModelIds: [available.id],
+          availableModelIds: { agent: [], general: [] }
+        }
       }
     })
     const activeModel = JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, `${CHERRY_CLOUD_PROVIDER_ID}:saved`])
@@ -230,3 +234,152 @@ it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
     await expect(result.current.select(agent, result.current.value)).rejects.toThrow()
   }
 )
+
+it('uses binding-scoped selection for custom DeepSeek Harness profiles without mutating shared CLI preferences', async () => {
+  const customDshAgent: AgentEntity = {
+    ...agent,
+    id: 'dsh-profile',
+    name: 'DSH Profile',
+    configuration: { local_profile: true },
+    localRuntime: {
+      providerId: 'dsh-provider',
+      presetId: CodeCli.DEEPSEEK_HARNESS,
+      enabled: true,
+      args: [],
+      env: {}
+    }
+  }
+  const baseDshAgent: AgentEntity = {
+    ...customDshAgent,
+    id: 'dsh-base',
+    name: 'DSH Base',
+    configuration: undefined
+  }
+  vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+    if (route === 'ai.local_agents.select_model') {
+      const selection = input as { sourceModelId?: string; sourceModelViaGateway?: boolean }
+      return {
+        ...customDshAgent,
+        localRuntime: {
+          ...customDshAgent.localRuntime,
+          sourceModelId: selection.sourceModelId,
+          sourceModelViaGateway: selection.sourceModelViaGateway
+        }
+      }
+    }
+    if (route === 'deepseek_harness.select_gateway_model') return undefined
+    throw new Error(`Unexpected route ${route}`)
+  })
+
+  const { result: customResult } = renderHook(() =>
+    useLocalAgentModelSelection(customDshAgent.localRuntime, [], undefined, { bindingScoped: true })
+  )
+  await customResult.current.select(customDshAgent, `gateway-model:${model.id}`)
+  expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.select_model', {
+    agentId: customDshAgent.id,
+    nativeModel: undefined,
+    sourceModelId: model.id,
+    sourceModelViaGateway: true
+  })
+  expect(ipcApi.request).not.toHaveBeenCalledWith('deepseek_harness.select_gateway_model', expect.anything())
+
+  vi.mocked(ipcApi.request).mockClear()
+  const { result: baseResult } = renderHook(() => useLocalAgentModelSelection(baseDshAgent.localRuntime, []))
+  await baseResult.current.select(baseDshAgent, `gateway-model:${model.id}`)
+  expect(ipcApi.request).toHaveBeenCalledWith('deepseek_harness.select_gateway_model', {
+    uniqueModelId: model.id
+  })
+})
+
+it('hides and rejects Cherry gateway models for custom DeepSeek Harness profiles inheriting non-default args', async () => {
+  const nonDefaultDshAgent: AgentEntity = {
+    ...agent,
+    id: 'dsh-non-default-profile',
+    name: 'DSH Non-Default Profile',
+    configuration: { local_profile: true },
+    localRuntime: {
+      providerId: 'dsh-provider',
+      presetId: CodeCli.DEEPSEEK_HARNESS,
+      enabled: true,
+      args: ['--profile', 'custom'],
+      env: {}
+    }
+  }
+  const explicitDefaultDshAgent: AgentEntity = {
+    ...nonDefaultDshAgent,
+    id: 'dsh-default-profile',
+    name: 'DSH Default Profile',
+    localRuntime: {
+      ...nonDefaultDshAgent.localRuntime!,
+      args: ['--profile', 'acp']
+    }
+  }
+  vi.mocked(ipcApi.request).mockClear()
+  const { result: nonDefaultResult } = renderHook(() =>
+    useLocalAgentModelSelection(nonDefaultDshAgent.localRuntime, [], undefined, { bindingScoped: true })
+  )
+  expect(nonDefaultResult.current.models.some((option) => option.source === 'gateway')).toBe(false)
+  expect(nonDefaultResult.current.sourceRestrictions?.gateway).toBeTruthy()
+  await expect(nonDefaultResult.current.select(nonDefaultDshAgent, `gateway-model:${model.id}`)).rejects.toThrow()
+  expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.select_model', expect.anything())
+  expect(ipcApi.request).not.toHaveBeenCalledWith('deepseek_harness.select_gateway_model', expect.anything())
+
+  vi.mocked(ipcApi.request).mockClear()
+  vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+    if (route === 'ai.local_agents.select_model') {
+      const selection = input as { sourceModelId?: string; sourceModelViaGateway?: boolean }
+      return {
+        ...explicitDefaultDshAgent,
+        localRuntime: {
+          ...explicitDefaultDshAgent.localRuntime,
+          sourceModelId: selection.sourceModelId,
+          sourceModelViaGateway: selection.sourceModelViaGateway
+        }
+      }
+    }
+    throw new Error(`Unexpected route ${route}`)
+  })
+  const { result: defaultResult } = renderHook(() =>
+    useLocalAgentModelSelection(explicitDefaultDshAgent.localRuntime, [], undefined, { bindingScoped: true })
+  )
+  expect(defaultResult.current.models.some((option) => option.source === 'gateway')).toBe(true)
+  await defaultResult.current.select(explicitDefaultDshAgent, `gateway-model:${model.id}`)
+  expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.select_model', {
+    agentId: explicitDefaultDshAgent.id,
+    nativeModel: undefined,
+    sourceModelId: model.id,
+    sourceModelViaGateway: true
+  })
+  expect(ipcApi.request).not.toHaveBeenCalledWith('deepseek_harness.select_gateway_model', expect.anything())
+})
+
+it('hides and rejects Cherry gateway models when a custom DeepSeek Harness profile sets DSH_HOME in profile env_vars', async () => {
+  const profileEnvDshAgent: AgentEntity = {
+    ...agent,
+    id: 'dsh-profile-env-home',
+    name: 'DSH Profile Env Home',
+    configuration: {
+      local_profile: true,
+      env_vars: { DSH_HOME: '/tmp/profile-dsh-home' }
+    },
+    localRuntime: {
+      providerId: 'dsh-provider',
+      presetId: CodeCli.DEEPSEEK_HARNESS,
+      enabled: true,
+      args: [],
+      env: {}
+    }
+  }
+  vi.mocked(ipcApi.request).mockClear()
+  const { result } = renderHook(() =>
+    useLocalAgentModelSelection(profileEnvDshAgent.localRuntime, [], undefined, {
+      bindingScoped: true,
+      profileEnv: profileEnvDshAgent.configuration?.env_vars
+    })
+  )
+  expect(result.current.models.some((option) => option.source === 'gateway')).toBe(false)
+  expect(result.current.sourceRestrictions?.gateway).toBeTruthy()
+  await expect(result.current.select(profileEnvDshAgent, `gateway-model:${model.id}`)).rejects.toThrow()
+  expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.select_model', expect.anything())
+  expect(ipcApi.request).not.toHaveBeenCalledWith('deepseek_harness.select_gateway_model', expect.anything())
+})

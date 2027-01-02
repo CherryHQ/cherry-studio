@@ -4,7 +4,7 @@ import type {
   SubscriptionUsageWindow
 } from '@cherrystudio/agent-runtime'
 import type { InstalledCli } from '@cherrystudio/agent-runtime/cli'
-import type { LaunchSpec, SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
+import { spawnLocalAgentStdio, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
 import {
   CodexRequestError,
@@ -21,10 +21,11 @@ export interface CodexLaunch {
   readonly env: Readonly<Record<string, string>>
   readonly args: readonly string[]
   readonly executableOverride: boolean
+  readonly hasExplicitOpenAiEnvOverride?: boolean
 }
 
 export interface CodexProcessHost {
-  readonly spawnStdio: SpawnStdio
+  readonly spawnStdio?: SpawnStdio
   readonly clientInfo: ClientInfo
   redactDiagnostic(text: string, env: LaunchSpec['env']): string
 }
@@ -66,7 +67,7 @@ export function launchCodexAppServer(
   handlers: CodexClientHandlers = {},
   overrides: readonly string[] = []
 ): CodexAppServerConnection {
-  const process = host.spawnStdio(prepareLaunch(target, overrides))
+  const process = (host.spawnStdio ?? spawnLocalAgentStdio)(prepareLaunch(target, overrides))
   let stderr = ''
   let stderrTruncated = false
   process.stderr.setEncoding('utf8').on('data', (chunk: string) => {
@@ -147,12 +148,16 @@ async function withManagementClient<T>(
   }
 }
 
+function hasExplicitOpenAiOverride(target: CodexLaunch): boolean {
+  return target.hasExplicitOpenAiEnvOverride ?? Boolean(target.env.OPENAI_API_KEY || target.env.OPENAI_BASE_URL)
+}
+
 export function readCodexAccount(
   target: CodexLaunch,
   host: CodexProcessHost,
   signal: AbortSignal
 ): Promise<RuntimeAccountResult> {
-  if (target.env.OPENAI_API_KEY || target.env.OPENAI_BASE_URL) return Promise.resolve({ status: 'unknown' })
+  if (hasExplicitOpenAiOverride(target)) return Promise.resolve({ status: 'unknown' })
   return withManagementClient<RuntimeAccountResult>(target, host, signal, async (client) => {
     const { config } = await client.request('config/read', { cwd: target.cwd })
     if (config.model_provider && config.model_provider !== 'openai') return { status: 'unsupported' }
@@ -174,7 +179,7 @@ export async function readCodexSubscriptionUsage(
   host: CodexProcessHost,
   signal: AbortSignal
 ): Promise<SubscriptionUsageResult> {
-  if (target.env.OPENAI_API_KEY || target.env.OPENAI_BASE_URL) return { status: 'unsupported' }
+  if (hasExplicitOpenAiOverride(target)) return { status: 'unsupported' }
   try {
     return await withManagementClient(target, host, signal, async (client): Promise<SubscriptionUsageResult> => {
       const { config } = await client.request('config/read', { cwd: target.cwd })

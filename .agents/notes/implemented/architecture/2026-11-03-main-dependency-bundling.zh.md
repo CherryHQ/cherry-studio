@@ -48,7 +48,7 @@ Status: implemented
 
 - 在 macOS arm64 上用 `electron-builder --dir` 测量 `app.asar` 加 `app.asar.unpacked`：`c4c46c97ef` 上是 624.8 MB，接入 Pi Durable 桌面集成之前，最后一层是 570.1 MB；保留其运行时依赖后尚未重新测量体积。这两次构建之间 `main` 也有变化。每层相对下一层测得的节省分别是 27.1 MB（文档解析）、13.9 MB（渠道和远程访问）、9.7 MB（媒体和系统）和 8.8 MB（待调查组）。
 - `electron-builder.yml` 不再点名任何不在生产依赖闭包里的包。删掉的有：失效的 pdf-parse 和 `js-tiktoken` 规则、`rollup-plugin-visualizer`、`node-pty` 和 `koffi` 的规则、针对 `node_modules` 里 system-speech 的裁剪，以及 Claude SDK 和 Computer Use 的平台包排除规则。Computer Use 的平台包已经不在闭包里了。external 的 Claude 适配器现在会把 SDK 及其平台依赖重新带入闭包；本次集成后尚未重新测量安装包体积。
-- tesseract.js-core 的规则改为保留 `tesseract-core-simd-lstm`、排除 `tesseract-core-simd`。tesseract.js 默认使用 LSTM_ONLY 这个 OEM，只要支持 wasm SIMD 就会加载 `tesseract-core-simd-lstm`。自 #9631 起这个 core 一直被排除，打包后的 Tesseract OCR 加载 core 时会以 `MODULE_NOT_FOUND` 失败。
+- 在 `tesseract.js` 6.0.1 中，Node 工作线程向 `getCore` 传入布尔值 `lstmOnly`。两个布尔值都无法匹配加载器检查的数值型 OEM 常量，因此支持 WebAssembly SIMD 时会加载完整内核 `tesseract-core-simd`，否则加载完整内核 `tesseract-core`。打包时保留这两种内核的 `.js` 和独立的 `.wasm` 文件，排除 `-lstm`、`-simd-lstm` 变体和内嵌 WASM 的 `.wasm.js` 构建。升级时需重新核对 Node 加载器，避免打包后的 OCR 报 `MODULE_NOT_FOUND`。
 - 启动时加载的 `main.js` 增加约 665 KB，因为 `remote-transport`、libp2p 和 `os-proxy-config` 现在在它里面。它们本来就是启动时从 `node_modules` 加载的静态 import。
 - `scripts/claudeCodeBinaryManifest.ts` 改为从 `dependencies` 读取 Claude SDK 的版本。
 - 本地验证只覆盖 macOS arm64。Windows 和 Linux 打包、Windows 上通过 `registry-js` 读取系统代理，以及 Windows x64 的 system-speech 辅助程序路径，需要在发版时到对应平台做冒烟测试。
@@ -58,6 +58,6 @@ Status: implemented
 - AC1 — 在 #23527 的 review 中按决定被替代：理由记录及其单元测试实现过，之后被拿掉。这条规则改为写在 `CLAUDE.md` 的 "Main-Process Dependencies" 一节中作为指导，`pnpm docs:check` 保证这一节指向本 note 的链接有效。
 - AC2 — 在 macOS arm64 打包产物上运行探针：用 `ELECTRON_RUN_AS_NODE=1` 运行发布的二进制，加载发布的 `app.asar` chunk，网络请求打到本地的假服务器。按 PR 列出结果：#23527 测了 pdf、officeparser、turndown、tar、gray-matter 和 node-stream-zip；#23530 测了飞书 HTTP、WebSocket 的 protobuf 帧、grammy、远程访问的 Noise 握手和系统代理；#23533 测了 `decodeWebm`、system-speech 的 `capabilities`、systeminformation 和 `which`；最后一层测了 Claude SDK 的 `query` 会启动指定的可执行文件，以及 Computer Use 的 `resolveRuntimePath`。最终安装包里，`out/main` 和 `out/utility-process` 的每个外部 `require` 都能解析，例外只有两类：`c4c46c97ef` 上本来就解析不了的可选 require，以及 systeminformation 有 try/catch 保护的温度传感器。
 - AC3 — 打包产物上的探针通过 `pdf-parse` 和打进 bundle 的 pdfjs-dist 拿到了 PDF 页数、提取的文本和渲染出的页面。安装包里存在 `Resources/pdfjs/cmaps` 和 `Resources/pdfjs/standard_fonts`。`src/main/core/paths/__tests__/pathRegistry.test.ts` 要求每个打包后的 `feature.pdfjs.*` 路径都等于某个源目录存在的 `extraResources` 目标。在文件预览界面中渲染 CID 编码的 CJK PDF，这一步交给了发版 reviewer。
-- AC4 — `scripts/__tests__/package-contents.test.ts` 的 "keeps the files each trimmed package loads at runtime" 会在剩余的裁剪规则删掉运行时入口文件时失败；它在旧的 tesseract 规则下确实失败了。剩余 `electron-builder.yml` 规则点名的每个包都在 `pnpm why --prod` 的依赖闭包里。
+- AC4 — `scripts/__tests__/package-contents.test.ts` 检查裁剪后各包的运行时入口。其中 "ships the full Tesseract Node cores with standalone WASM for both SIMD and non-SIMD CPUs" 用例同时检查顶层依赖和嵌套依赖。剩余 `electron-builder.yml` 规则点名的每个包都在 `pnpm why --prod` 的依赖闭包里。
 - AC5 — 挪动任何包之前，`c4c46c97ef` 上是 624.8 MB；接入 Pi Durable 桌面集成之前，最后一层之后是 570.1 MB；两者都用 macOS arm64 的 `electron-builder --dir` 测得。
 - AC6 — `electron.vite.config.ts` 里关于依赖分界的注释写明了这条规则，并指向 `CLAUDE.md` 的 "Main-Process Dependencies"；`pnpm docs:check` 通过。

@@ -16,7 +16,10 @@ vi.mock('../../../data/hooks/usePreference', () => ({
 vi.mock('../../../hooks/useCodeStyle', () => ({ useCodeStyle: () => ({}) }))
 vi.mock('../../../services/PyodideService', () => ({ pyodideService: {} }))
 vi.mock('../../../services/toast', () => ({ toast: {} }))
-vi.mock('../../../utils/codeLanguage', () => ({ getExtensionByLanguage: () => '.txt' }))
+vi.mock('../../../utils/codeLanguage', () => ({
+  getExtensionByLanguage: () => '.txt',
+  isTerminalRunnableLanguage: () => false
+}))
 vi.mock('../../../utils/formats', () => ({ extractHtmlTitle: () => '', getFileNameFromHtmlTitle: () => '' }))
 vi.mock('../../../utils/style', () => ({ cn: () => '' }))
 vi.mock('../../icons/FileIcon', () => ({ FileIcon: () => null }))
@@ -26,15 +29,21 @@ vi.mock('../../CodeViewer', () => ({ default: () => <pre>source</pre> }))
 vi.mock('../wrapLinesContext', () => ({ useCodeBlockWrapLines: () => false }))
 vi.mock('../StatusBar', () => ({ default: () => null }))
 vi.mock('../../CodeToolbar', () => ({
-  CodeToolbar: () => <button onClick={() => state.toggle()}>split:{String(state.ready)}</button>,
+  CodeToolbar: () => (
+    <button type="button" onClick={() => state.toggle()}>
+      split:{String(state.ready)}
+    </button>
+  ),
   useCopyTool: ({ previewImageReady }: { previewImageReady: boolean }) => {
     state.ready = previewImageReady
   },
   useSplitViewTool: ({ onToggleSplitView }: { onToggleSplitView: () => void }) => {
     state.toggle = onToggleSplitView
   },
+  useDialogTool: () => {},
   useDownloadTool: () => {},
   useExpandTool: () => {},
+  useRunInTerminalTool: () => {},
   useRunTool: () => {},
   useSaveTool: () => {},
   useViewSourceTool: () => {},

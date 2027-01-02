@@ -55,7 +55,7 @@ vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('../../imageTransportRegistry', () => ({ resolveImageTransport: resolveImageTransportMock }))
 vi.mock('../../../config', () => ({ resolveProviderAiSdkConfig: resolveProviderAiSdkConfigMock }))
 vi.mock('@main/data/services/ProviderService', () => ({
-  providerService: { getByProviderId: getByProviderIdMock, getApiKeys: getApiKeysMock }
+  providerService: { getByProviderId: getByProviderIdMock, getApiKeysForRuntime: getApiKeysMock }
 }))
 vi.mock('@main/data/services/ModelService', () => ({ modelService: { getByKey: getByKeyMock } }))
 vi.mock('@main/data/services/AiUsageRecordService', () => ({
@@ -432,6 +432,18 @@ describe('imageGenerationJobHandler.execute', () => {
       1,
       expect.objectContaining({ source: 'base64', data: inline })
     )
+  })
+
+  it('persists inline mixed-case data: URL results without downloading', async () => {
+    const inline = 'DaTa:image/jpeg;base64,/9j/4AAQ'
+    submitMock.mockResolvedValue({ imageUrls: [inline] })
+    downloadMock.mockResolvedValue(null)
+    createInternalEntryMock.mockResolvedValueOnce({ id: 'file-inline' })
+
+    const result = (await imageGenerationJobHandler.execute(createCtx())) as { files: Array<{ id: string }> }
+    expect(result.files).toEqual([{ id: 'file-inline' }])
+    expect(downloadMock).not.toHaveBeenCalled()
+    expect(createInternalEntryMock).toHaveBeenCalledWith(expect.objectContaining({ source: 'base64', data: inline }))
   })
 
   it('fails when submit returns an empty imageUrls array (paid no-op guard)', async () => {

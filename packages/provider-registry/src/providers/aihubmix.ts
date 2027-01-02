@@ -8,7 +8,9 @@ const claudeWebToolModels = [
   'claude-3-5-sonnet',
   'claude-3-7-sonnet',
   'claude-opus-5',
-  'claude-fable-5'
+  'claude-fable-5',
+  'claude-sonnet-5',
+  'claude-haiku-5-5'
 ]
 const geminiWebToolModels = [
   'gemini-2',
@@ -55,7 +57,8 @@ export default defineProvider({
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIdPrefixes: [...claudeWebToolModels, ...geminiWebToolModels, ...openAIWebSearchModels],
-      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview'],
+      modelIds: ['gemini-nano-banana-3'],
+      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3'],
       vendors: ['anthropic', 'gemini', 'openai']
     },
     {

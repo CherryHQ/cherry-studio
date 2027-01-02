@@ -17,7 +17,7 @@ interface ErrorDetailsProps {
 
 const ErrorDetails = ({ error, label = 'Details' }: ErrorDetailsProps) => (
   <details className="group min-w-0 text-muted-foreground">
-    <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-xs outline-none focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
+    <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-xs focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
       <ChevronRight className="size-3 shrink-0 group-open:rotate-90" />
       {label}
     </summary>

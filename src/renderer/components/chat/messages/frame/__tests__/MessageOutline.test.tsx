@@ -1,19 +1,23 @@
-import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as CherryUI from '@cherrystudio/ui'
 
 import { ChatBottomOverlayInsetProvider } from '../../../layout/ChatViewportInsetContext'
 import type { MessageListItem } from '../../types'
 import MessageOutline from '../MessageOutline'
 
-vi.mock('@cherrystudio/ui', () => ({
-  createSlugger: () => ({
-    slug: (value: string) => value.toLowerCase().replace(/\s+/g, '-')
-  }),
-  extractTextFromNode: (node: { children?: Array<{ value?: string }> }) =>
-    node.children?.map((child) => child.value ?? '').join('') ?? '',
-  ScrollArea: MockCherrystudioUI.ScrollArea
-}))
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof CherryUI>()
+  return {
+    createSlugger: () => ({
+      slug: (value: string) => value.toLowerCase().replace(/\s+/g, '-')
+    }),
+    extractTextFromNode: (node: { children?: Array<{ value?: string }> }) =>
+      node.children?.map((child) => child.value ?? '').join('') ?? '',
+    ScrollArea: actual.ScrollArea
+  }
+})
 
 vi.mock('../../blocks/MessagePartsContext', () => ({
   useMessageParts: () => [{ type: 'text', text: '# Streaming heading' }]
@@ -139,5 +143,43 @@ describe('MessageOutline', () => {
     )
 
     expect(screen.getByText('Streaming heading')).toBeInTheDocument()
+  })
+
+  it('disables scrolling and mounts no scrollbar while collapsed, and collapses immediately on pointer leave or window blur', () => {
+    const { container } = render(
+      <MessageOutline
+        getMessageElement={() => null}
+        message={{ id: 'assistant-1' } as MessageListItem}
+        multiModelMessageStyle="vertical"
+        onNavigateToElement={() => {}}
+      />
+    )
+
+    const outline = container.querySelector<HTMLElement>('[data-slot="scroll-area"]')
+    const viewport = container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+
+    expect(outline).not.toBeNull()
+    expect(viewport).not.toBeNull()
+    expect(outline?.dataset.expanded).toBe('false')
+    expect(viewport?.style.overflowY).toBe('hidden')
+    expect(container.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
+
+    fireEvent.pointerEnter(outline!)
+    expect(outline?.dataset.expanded).toBe('true')
+    expect(viewport?.style.overflowY).toBe('scroll')
+
+    fireEvent.pointerLeave(outline!)
+    expect(outline?.dataset.expanded).toBe('false')
+    expect(viewport?.style.overflowY).toBe('hidden')
+    expect(container.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
+
+    fireEvent.pointerMove(outline!)
+    expect(outline?.dataset.expanded).toBe('true')
+    expect(viewport?.style.overflowY).toBe('scroll')
+
+    fireEvent(window, new Event('blur'))
+    expect(outline?.dataset.expanded).toBe('false')
+    expect(viewport?.style.overflowY).toBe('hidden')
+    expect(container.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
   })
 })

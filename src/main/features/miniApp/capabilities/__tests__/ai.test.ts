@@ -302,6 +302,22 @@ describe('cherry.ai.chat — streaming', () => {
     expect(chunks).toEqual(['ok'])
   })
 
+  it('rejects truncated output as unavailable and frees the slot for a normal stop', async () => {
+    const pending = chat()
+    const truncated = chat()
+    drive.chunk('partial')
+    lastCall().listener.onChunk({ type: 'finish', finishReason: 'length' })
+    drive.done()
+    await expect(truncated).rejects.toMatchObject({ cause: 'OutputTokenLimitTerminalError' })
+    await expect(truncated).rejects.toBeInstanceOf(MiniAppUnavailableError)
+    const next = chat()
+    lastCall().listener.onChunk({ type: 'finish', finishReason: 'stop' })
+    drive.done()
+    drive.done(0)
+    await expect(next).resolves.toEqual({ ok: true })
+    await pending
+  })
+
   it('reports an upstream failure as Unavailable, and tells the app nothing about the host', async () => {
     // `capabilities.md` files "a remote request timed out or failed" under `Unavailable`;
     // `Internal` is "anything else". Reporting a provider outage as `Internal` told the app

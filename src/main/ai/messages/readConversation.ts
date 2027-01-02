@@ -38,6 +38,7 @@ export type ReadConversationResult = ReturnType<typeof readConversation>
 type ConversationCandidate = {
   source: ConversationSource
   sessionId: string
+  sessionName?: string
 }
 
 function assertValidQuery(input: ReadConversationInput): void {
@@ -52,14 +53,22 @@ function assertValidQuery(input: ReadConversationInput): void {
   }
 }
 
+function readableSessionName(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null || !('name' in value)) return undefined
+  const name = (value as { name?: unknown }).name
+  if (typeof name !== 'string') return undefined
+  const trimmed = name.trim()
+  return trimmed || undefined
+}
+
 function tryCandidate(
   read: () => unknown,
   source: ConversationSource,
   sessionId: string
 ): ConversationCandidate | null {
   try {
-    read()
-    return { source, sessionId }
+    const sessionName = readableSessionName(read())
+    return { source, sessionId, ...(sessionName ? { sessionName } : {}) }
   } catch (error) {
     if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return null
     throw error
@@ -155,7 +164,12 @@ export function readConversation(input: ReadConversationInput) {
       throw new ConversationReadError('INVALID_PARAMS', 'Temporary conversations do not support exact message reads')
     }
     const message = readExactMessage(candidate, input.messageId)
-    return { source: candidate.source, sessionId: candidate.sessionId, message }
+    return {
+      source: candidate.source,
+      sessionId: candidate.sessionId,
+      sessionName: candidate.sessionName ?? '',
+      message
+    }
   }
 
   return readConversationPage(candidate, input)
@@ -172,6 +186,7 @@ function readConversationPage(candidate: ConversationCandidate, input: ReadConve
     return {
       source: 'topic' as const,
       sessionId: candidate.sessionId,
+      sessionName: candidate.sessionName ?? '',
       messages: result.items,
       nextCursor: result.nextCursor,
       activeNodeId: result.activeNodeId,
@@ -187,6 +202,7 @@ function readConversationPage(candidate: ConversationCandidate, input: ReadConve
     return {
       source: 'agent' as const,
       sessionId: candidate.sessionId,
+      sessionName: candidate.sessionName ?? '',
       messages: result.items,
       nextCursor: result.nextCursor
     }
@@ -194,6 +210,7 @@ function readConversationPage(candidate: ConversationCandidate, input: ReadConve
   return {
     source: 'temporary' as const,
     sessionId: candidate.sessionId,
+    sessionName: candidate.sessionName ?? '',
     messages: temporaryChatService.listMessages(candidate.sessionId)
   }
 }

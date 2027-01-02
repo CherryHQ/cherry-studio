@@ -94,6 +94,20 @@ it('observes same-length writes, atomic replacement and delete/recreate without 
   }
 })
 
+it('observes files again after a lifecycle restart', async () => {
+  await service._doStop()
+  await service._doInit()
+  const target = AbsoluteFilePathSchema.parse(path.join(root, 'restart.txt'))
+  await writeFile(target, 'one')
+  const sender = owner(1)
+  const opened = await service.open(sender, target)
+  expect(service.activateSubscription(opened.subscriptionId, opened.revision, 1)).toBe(true)
+  const count = events(sender).length
+  await writeFile(target, 'two')
+  await vi.waitFor(() => expect(events(sender).length).toBeGreaterThan(count), { timeout: 5000 })
+  expect(events(sender).at(-1)?.coverage).toBe('live')
+})
+
 it('shares a native scope while consumers are independent and closes it after the final release', async () => {
   const target = AbsoluteFilePathSchema.parse(path.join(root, 'file.txt'))
   await writeFile(target, 'before')

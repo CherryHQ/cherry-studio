@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-30-redaction-l3-batch-resilience.md
+2026-12-30-redaction-l3-batch-resilience.md: dd0bbf1585160e86f4bef7bafbe51cc74d8316fd
+2026-12-30-redaction-l3-batch-resilience.zh.md: 81d46cf286435ba3768388d0794393f931327116

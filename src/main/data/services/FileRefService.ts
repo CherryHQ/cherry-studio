@@ -141,7 +141,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(agentSessionMessageFileRefTable)
           .where(eq(agentSessionMessageFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(agentSessionMessageFileRefTable.createdAt), asc(agentSessionMessageFileRefTable.id))
           .all()
         return rows.map(agentSessionMessageRowToFileRef)
       },
@@ -150,7 +149,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(chatMessageFileRefTable)
           .where(eq(chatMessageFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(chatMessageFileRefTable.createdAt), asc(chatMessageFileRefTable.id))
           .all()
         return rows.map(chatMessageRowToFileRef)
       },
@@ -159,7 +157,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(paintingFileRefTable)
           .where(eq(paintingFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(paintingFileRefTable.createdAt), asc(paintingFileRefTable.id))
           .all()
         return rows.map(paintingRowToFileRef)
       },
@@ -168,7 +165,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(agentAvatarFileRefTable)
           .where(eq(agentAvatarFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(agentAvatarFileRefTable.createdAt), asc(agentAvatarFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, agentAvatarRef.sourceType))
       },
@@ -177,7 +173,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(assistantAvatarFileRefTable)
           .where(eq(assistantAvatarFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(assistantAvatarFileRefTable.createdAt), asc(assistantAvatarFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, assistantAvatarRef.sourceType))
       },
@@ -186,7 +181,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(providerLogoFileRefTable)
           .where(eq(providerLogoFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(providerLogoFileRefTable.createdAt), asc(providerLogoFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, providerLogoRef.sourceType))
       },
@@ -195,7 +189,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(miniAppLogoFileRefTable)
           .where(eq(miniAppLogoFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(miniAppLogoFileRefTable.createdAt), asc(miniAppLogoFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, miniAppLogoRef.sourceType))
       },
@@ -204,7 +197,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(miniAppFileRefTable)
           .where(eq(miniAppFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(miniAppFileRefTable.createdAt), asc(miniAppFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, miniAppFileRef.sourceType))
       },
@@ -213,7 +205,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(jobFileRefTable)
           .where(eq(jobFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(jobFileRefTable.createdAt), asc(jobFileRefTable.id))
           .all()
         return rows.map(jobRowToFileRef)
       },
@@ -222,7 +213,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(translateHistoryFileRefTable)
           .where(eq(translateHistoryFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(translateHistoryFileRefTable.createdAt), asc(translateHistoryFileRefTable.id))
           .all()
         return rows.map(translateHistoryRowToFileRef)
       }

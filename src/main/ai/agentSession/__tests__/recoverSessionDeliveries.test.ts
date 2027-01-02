@@ -86,6 +86,7 @@ it('keeps the original delivery pending when its captured Durable target cannot 
   MockApplicationUtils.setService('AgentSessionRuntimeService', {
     onTurnTerminal: () => ({ dispose() {} }),
     onRuntimeIdle: () => ({ dispose() {} }),
+    getSessionBusyState: () => ({ busy: false }),
     isSessionBusy: () => false,
     whenStartupRecoverySettles: async () => {},
     recoverPendingReplies

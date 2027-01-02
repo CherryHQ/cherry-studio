@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain, type IpcMainEvent, nativeImage, nativeTheme } from 'electron'
+import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -8,11 +9,13 @@ import { validateSender } from '@main/core/security/validateSender'
 import { syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
 import type { WindowOptions } from '@main/core/window/types'
 import { WindowType } from '@main/core/window/types'
+import { SUB_WINDOW_DEFAULT_CONTENT_SIZE } from '@main/core/window/windowRegistry'
 import { openTabInMainWindow } from '@main/services/mainWindowNavigation'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import type { WindowId } from '@shared/ipc/types'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { SubWindowInitData } from '@shared/types/subWindow'
+import type { PaintingDraftTransfer, TabTransfer } from '@shared/types/tabTransfer'
 
 import iconPath from '../../../build/icon.png?asset'
 
@@ -24,10 +27,6 @@ const logger = loggerService.withContext('SubWindowService')
 // Windows reads the taskbar icon from the exe manifest. So we only materialize
 // one on Linux and only pass it through on Linux; the field is omitted otherwise.
 const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
-
-/** Default content-size cache for SubWindow (must match windowRegistry width/height) */
-const SUB_WINDOW_DEFAULT_WIDTH = 800
-const SUB_WINDOW_DEFAULT_HEIGHT = 600
 
 /**
  * After Tab_MoveWindow, ignore `resize` bursts briefly so DPI rounding noise is not written back
@@ -58,6 +57,7 @@ export class SubWindowService extends BaseService {
   protected async onInit() {
     this.registerIpcHandlers()
     this.registerZoomTracking()
+    this.registerBackgroundThrottling()
     if (isWin || isLinux) {
       // Registry gives Windows and Linux sub-windows WCO; covers pre-warmed standbys like registerZoomTracking.
       this.registerDisposable(
@@ -90,6 +90,19 @@ export class SubWindowService extends BaseService {
         if (isLinux) {
           window.on('resize', reapplyZoom)
         }
+      })
+    )
+  }
+
+  private registerBackgroundThrottling() {
+    const wm = application.get('WindowManager')
+    this.registerDisposable(
+      wm.onWindowCreatedByType(WindowType.SubWindow, ({ window }) => {
+        window.once('ready-to-show', () => {
+          if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+            window.webContents.setBackgroundThrottling(true)
+          }
+        })
       })
     )
   }
@@ -138,7 +151,7 @@ export class SubWindowService extends BaseService {
       if (state) {
         state.lastMoveAt = Date.now()
       }
-      const { width, height } = state ?? { width: SUB_WINDOW_DEFAULT_WIDTH, height: SUB_WINDOW_DEFAULT_HEIGHT }
+      const { width, height } = state ?? SUB_WINDOW_DEFAULT_CONTENT_SIZE
       win.setContentBounds({ x, y, width, height })
     } else {
       win.setPosition(x, y)
@@ -151,7 +164,7 @@ export class SubWindowService extends BaseService {
    * by the `.once('closed')` listener in createWindow — do not attach one here too.
    */
   private trackWindowSize(win: BrowserWindow) {
-    this.windowState.set(win.id, { width: SUB_WINDOW_DEFAULT_WIDTH, height: SUB_WINDOW_DEFAULT_HEIGHT, lastMoveAt: 0 })
+    this.windowState.set(win.id, { ...SUB_WINDOW_DEFAULT_CONTENT_SIZE, lastMoveAt: 0 })
 
     win.on('ready-to-show', () => {
       if (!win.isDestroyed()) {
@@ -184,6 +197,7 @@ export class SubWindowService extends BaseService {
     x?: number
     y?: number
     metadata?: Tab['metadata']
+    paintingDraft?: PaintingDraftTransfer | null
   }): string {
     const wm = application.get('WindowManager')
     const { id: tabId, url, title, icon, type, isPinned, x, y } = payload
@@ -199,7 +213,8 @@ export class SubWindowService extends BaseService {
       ...(icon && { icon }),
       type: type === 'route' || type === 'webview' ? type : 'route',
       isPinned,
-      metadata: payload.metadata
+      metadata: payload.metadata,
+      paintingDraft: payload.paintingDraft
     }
 
     // Dynamic options injected per-call (registry carries platform-static defaults only).
@@ -261,11 +276,19 @@ export class SubWindowService extends BaseService {
     application.get('WindowManager').getWindow(windowId)?.show()
   }
 
-  public attachTab(tab: Tab, senderId: WindowId | null): void {
+  public attachTab(tab: TabTransfer, senderId: WindowId | null): void {
     if (!this.isSubWindowSender(senderId)) throw new Error('Only a detached window can return a tab')
     openTabInMainWindow(tab)
     this.tabIdToWindowId.delete(tab.id)
     application.get('WindowManager').close(senderId)
+  }
+
+  public acknowledgeTransfer(tabId: string, senderId: WindowId | null): void {
+    if (!this.isSubWindowSender(senderId)) return
+    const wm = application.get('WindowManager')
+    const init = wm.getInitData(senderId) as SubWindowInitData | null
+    if (init?.tabId !== tabId) return
+    wm.setInitData(senderId, omit(init, ['paintingDraft']))
   }
 
   /**

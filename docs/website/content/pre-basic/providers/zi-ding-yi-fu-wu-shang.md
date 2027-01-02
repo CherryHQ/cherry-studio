@@ -90,6 +90,110 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **模型管理：** 添加您在 vLLM 中加载的模型名称。 在上面运行 `python -m vllm.entrypoints.openai.api_server --model gpt2` 的例子中, 应该在此处填入 `gpt2`
 5. **开始对话：** 现在，您可以在 Cherry Studio 中选择 vLLM 服务商和 `gpt2` 模型，开始与 vLLM 驱动的 LLM 进行对话了！
 
+## 使用 FreeAITokens 作为自定义 AI 服务商
+
+[FreeAITokens](https://github.com/timchosen/freeaitokens) 是一个开源（MIT）的本地网关，通过一个地址提供多家 AI 服务商的免费额度，使用您自己的密钥以及部分无需密钥的服务商。它会为每个请求选择一个免费模型，额度用完后自动切换到其他模型。
+
+1. **启动 FreeAITokens：** 添加免费服务商的密钥（部分服务商无需密钥），然后启动网关，并在使用 Cherry Studio 期间保持运行。启动信息中会显示本地令牌。
+
+    ```sh
+    npx freeaitokens add
+    npx freeaitokens
+    ```
+2. **在 Cherry Studio 中添加 FreeAITokens 服务商：**
+   * 按照前面描述的步骤，添加一个新的自定义 AI 服务商。
+   * **提供商名称：** `FreeAITokens`
+   * **API 密钥：** 启动信息中显示的本地令牌。
+   * **端点设置 → OpenAI：** `http://127.0.0.1:4949/`
+3. **添加模型：** 点击“获取模型列表”或“+”按钮，添加 `free`。使用该模型 ID 时，由网关为每个请求选择模型。
+
+{% hint style="warning" %}
+即使您已添加密钥，无需密钥的服务商仍可能被使用。部分免费服务可能会使用提示词和回答进行训练（例如无需密钥的 Kilo Gateway），发送敏感内容前请先查看相应服务商的条款。
+{% endhint %}
+
+## 使用 Inference.net 作为自定义 AI 服务商
+
+[Inference.net](https://inference.net/) 提供兼容 OpenAI 与 Anthropic 的托管推理 API，支持自动提示缓存（缓存读取折扣因模型而异，详情见 [实时价格](https://inference.net/models/)），并在符合条件的模型上默认启用零数据保留（ZDR）。
+
+1. **获取 API 密钥：** 在 [Inference.net 控制台](https://inference.net/) 创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Inference.net`
+   * **API 密钥：** 填入您的 Inference.net API Key。
+   * **OpenAI 端点地址：** `https://api.inference.net/v1`
+   * **Anthropic 端点地址：** `https://api.inference.net/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“获取模型列表”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `moonshotai/kimi-k3.1-pro`、`kimi-k3.1-pro-cyber`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017-cyber`、`glm-5.3` 等模型 ID。完整实时模型列表与价格可查看 [https://inference.net/models.json](https://inference.net/models.json)。
+
+## 使用 Wafer 作为自定义 AI 服务商
+
+[Wafer](https://wafer.ai/) 提供兼容 OpenAI 与 Anthropic 的托管推理 API，用于调用开放权重模型。
+
+1. **获取 API 密钥：** 登录 [app.wafer.ai](https://app.wafer.ai/)，充值后创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Wafer`
+   * **API 密钥：** 填入您的 Wafer API Key。
+   * **端点设置 → OpenAI：** `https://pass.wafer.ai/v1`
+   * **端点设置 → Anthropic：** `https://pass.wafer.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `GLM-5.3`、`Kimi-K3.1-Pro`、`DeepSeek-V4.1-Flash` 等模型 ID。实时模型列表可查看 [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models)，模型说明见 [Wafer 文档](https://docs.wafer.ai/serverless/models)。
+
+## 使用 Router.dog 作为自定义 AI 服务商
+
+[Router.dog](https://router.dog/) 是第三方模型聚合服务，通过兼容 OpenAI 的接口提供多家厂商的模型。
+
+1. **获取 API 密钥：** 登录 [Router.dog](https://router.dog/)，在「API 密钥」页面创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Router.dog`
+   * **API 密钥：** 填入您的 Router.dog API Key。
+   * **端点设置 → OpenAI：** `https://api.router.dog/v1`
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `gpt-6.2-sol`、`claude-sonnet-5.6`、`deepseek-v4.1-flash` 等模型 ID。完整模型列表与价格可查看 [https://router.dog/pricing](https://router.dog/pricing)。
+
+## 使用 AI API 作为自定义 AI 服务商
+
+[AI API（aiapi.network）](https://aiapi.network/) 是一项独立服务，与模型厂商没有关联，通过兼容 OpenAI 的接口提供其他公司开发的模型。
+
+请求由独立的 AI 服务商处理，详见[隐私政策](https://aiapi.network/privacy)（英文）。
+
+1. **获取 API 密钥：** 登录 [AI API](https://aiapi.network/)，充值后在 [API keys](https://aiapi.network/keys) 页面创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `AI API`
+   * **API 密钥：** 填入您在 AI API 创建的 API Key。
+   * **端点设置 → OpenAI：** `https://api.aiapi.network/v1`
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash`、`glm-5.3-flash`、`gpt-6.1-terra` 等模型 ID。列表中还包含图像、视频、音频和嵌入模型，用于聊天时请添加文本模型。测试消息与常见错误说明见 [Cherry Studio 设置页面](https://aiapi.network/apps/cherry-studio)（英文）。
+
+## 使用 OakLM 作为自定义 AI 服务商
+
+[OakLM](https://oaklm.com/) 提供预付费的推理 API，支持 DeepSeek、GLM、Kimi、Gemini 等模型，其中大多数除文本外还能读取图片，兼容 OpenAI 与 Anthropic 接口。
+
+1. **获取 API 密钥：** 在 [oaklm.com](https://oaklm.com/#signup) 注册账户，在 **Billing** 页面充值或选择套餐，然后在 **API keys** 页面创建密钥。密钥只显示一次。
+2. **添加自定义服务商：**
+   * **提供商名称：** `OakLM`
+   * **API 密钥：** 填入您的 OakLM API Key。
+   * **端点设置 → OpenAI：** `https://api.oaklm.com/v1`
+   * **端点设置 → Anthropic：** `https://api.oaklm.com/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`glm-5.3` 等模型 ID。全部模型与价格可查看 [https://oaklm.com/models](https://oaklm.com/models)。
+
+## 使用 Hubris 作为自定义 AI 服务商
+
+[Hubris](https://hubris.pro/) 是以俄罗斯卢布计费的第三方模型聚合服务，通过兼容 OpenAI 的接口提供多家厂商的模型。
+
+1. **获取 API 密钥：** 登录 [Hubris](https://hubris.pro/)，充值后在[密钥页面](https://hubris.pro/keys)创建 API Key。密钥只显示一次。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Hubris`
+   * **API 密钥：** 填入您的 Hubris API Key。
+   * **端点设置 → OpenAI：** `https://api.hubris.pro/v1`
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `openai/gpt-6.2-sol`、`anthropic/claude-sonnet-5.6`、`deepseek/deepseek-v4.1-flash` 等模型 ID。模型 ID 必须包含厂商前缀。全部模型与价格可查看 [https://hubris.pro/models](https://hubris.pro/models)，带截图的设置说明见 [Hubris 文档](https://hubris.pro/docs/integrations/cherry-studio)（均为俄文）。
+
+## 使用 QuickSilver Pro 作为自定义 AI 服务商
+
+[QuickSilver Pro](https://quicksilverpro.io/zh/) 是一项独立的预付费模型聚合服务，通过兼容 OpenAI 与 Anthropic 的接口提供多家厂商的模型。请求由合作的算力服务商处理，详见[隐私政策](https://quicksilverpro.io/zh/privacy/)。
+
+1. **获取 API 密钥：** 登录 [QuickSilver Pro 控制台](https://quicksilverpro.io/dashboard/)，充值后创建 API Key。密钥只显示一次。
+2. **添加自定义服务商：**
+   * **提供商名称：** `QuickSilver Pro`
+   * **API 密钥：** 填入您的 QuickSilver Pro API Key。
+   * **端点设置 → OpenAI：** `https://api.quicksilverpro.io/v1`
+   * **端点设置 → Anthropic：** `https://api.quicksilverpro.io/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`gpt-6.2-sol` 等模型 ID。列表中还包含图像和语音模型，用于聊天时请添加文本模型。全部模型与价格可查看 [https://quicksilverpro.io/zh/pricing/](https://quicksilverpro.io/zh/pricing/)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。

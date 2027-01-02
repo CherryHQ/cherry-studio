@@ -81,7 +81,6 @@ vi.mock('@cherrystudio/ui', async () => {
       size?: string
       [key: string]: unknown
     }) => {
-      void closeOnOverlayClick
       return (
         <div role="dialog" data-size={size} {...props}>
           {children}
@@ -479,6 +478,48 @@ describe('RestoreKnowledgeBaseDialog', () => {
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(restoreBase).not.toHaveBeenCalled()
+  })
+
+  it.each(['found', 'failed'])('restores nothing when cancelled before the dimensions are %s', async (outcome) => {
+    const restoreBase = vi.fn().mockResolvedValue({ base: createKnowledgeBase(), skippedMissingSourceCount: 0 })
+    const onRestored = vi.fn()
+    const probe = Promise.withResolvers<unknown>()
+    mockEmbedMany.mockReturnValue(probe.promise)
+
+    const Host = () => {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            reopen
+          </button>
+          <RestoreKnowledgeBaseDialog
+            open={open}
+            base={createKnowledgeBase()}
+            isRestoring={false}
+            restoreBase={restoreBase}
+            onOpenChange={setOpen}
+            onRestored={onRestored}
+          />
+        </>
+      )
+    }
+
+    render(<Host />)
+    fireEvent.change(screen.getByLabelText('嵌入模型'), { target: { value: 'openai::text-embedding-3-small' } })
+    fireEvent.click(screen.getByRole('button', { name: '重建' }))
+    await waitFor(() => expect(mockEmbedMany).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: 'reopen' }))
+    await act(async () => {
+      if (outcome === 'found') probe.resolve({ embeddings: [[1, 2, 3]] })
+      else probe.reject(new Error('probe failed'))
+    })
+
+    expect(restoreBase).not.toHaveBeenCalled()
+    expect(onRestored).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   it('unmounts the restore dialog before navigating to model settings', () => {

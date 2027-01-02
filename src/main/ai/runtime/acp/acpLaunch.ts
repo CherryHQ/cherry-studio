@@ -1,13 +1,14 @@
 import { application } from '@application'
 import { acpGatewayPath } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpLaunch, AcpModelSelection } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpLaunch, AcpModelSelection, AcpModelSelectionContext } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AgentPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
-import { getAcpLaunchBypassArgs, getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
+import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveCliProgram } from '../cli/cliProgram'
 import { resolveGatewayModel } from '../cli/launchBinding'
+import { getAcpLaunchBypassArgs } from './acpPermissionPolicy'
 import { acpPreset, type AcpChatGateway } from './acpPresets'
 
 const logger = loggerService.withContext('acpLaunch')
@@ -30,17 +31,21 @@ export async function prepareAcpChatLaunch(
   sessionId: string,
   signal: AbortSignal,
   bypass = false,
-  permissionMode?: AgentPermissionMode
+  permissionMode?: AgentPermissionMode,
+  sessionModelOverride?: boolean
 ) {
   const preset = acpPreset(config.presetId)
   const bypassArgs = bypass && getAcpLaunchBypassArgs(config)
   const endpoint = getLocalAgentPreset(config.presetId)?.gatewayModelEndpoint
   const agentEndpoint = config.sourceModelViaGateway && config.sourceModelId && endpoint
+  const presetManagedGateway = Boolean(
+    config.sourceModelViaGateway && config.sourceModelId && preset?.supportsManagedGateway
+  )
   const { modelBinding, ...launch } = await resolveAcpLaunch(
     bypassArgs ? { ...config, args: [...bypassArgs] } : config,
     signal,
     'session',
-    { sessionId, bindModel: !agentEndpoint }
+    { sessionId, bindModel: !agentEndpoint && !presetManagedGateway }
   )
   if (agentEndpoint && config.sourceModelId) {
     if (!preset?.applyGatewayModel || config.executableOverride) throw new Error(t('code_cli.model.unsupported'))
@@ -71,30 +76,36 @@ export async function prepareAcpChatLaunch(
       throw error
     }
   }
-  const prepared = await Promise.resolve(preset?.prepareChat?.(config, launch, sessionId, permissionMode)).catch(
-    async (error) => {
-      await modelBinding?.dispose()
-      throw error
-    }
-  )
+  const prepared = await Promise.resolve(
+    preset?.prepareChat?.(config, launch, sessionId, permissionMode, sessionModelOverride)
+  ).catch(async (error) => {
+    await modelBinding?.dispose()
+    throw error
+  })
   const leases = [prepared?.gateway, modelBinding].filter((lease) => lease !== undefined)
   const gateway: AcpChatGateway | undefined = leases.length
     ? {
-        dispose: async () => void (await Promise.all(leases.map((lease) => lease.dispose()))),
+        dispose: async () => {
+          await Promise.all(leases.map((lease) => lease.dispose()))
+        },
         modelSwitch: prepared?.gateway?.modelSwitch
       }
     : undefined
   return {
     launch,
     gateway,
-    contextWindow: modelBinding?.contextWindow,
+    contextWindow: prepared?.gateway?.contextWindow ?? modelBinding?.contextWindow,
     mode: prepared?.mode
   }
 }
 
-export function acpModelSelection(config: LocalAgentConfiguration, launch: AcpLaunch): AcpModelSelection {
+export function acpModelSelection(
+  config: LocalAgentConfiguration,
+  launch: AcpLaunch,
+  context?: AcpModelSelectionContext
+): AcpModelSelection {
   return (
-    acpPreset(config.presetId)?.selectModel?.(config.nativeModel, launch) ?? {
+    acpPreset(config.presetId)?.selectModel?.(config.nativeModel, launch, context) ?? {
       model: config.nativeModel ?? launch.nativeModel
     }
   )

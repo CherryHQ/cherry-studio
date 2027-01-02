@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpPrompt } from '@cherrystudio/protocol/domain/mcp'
 import {
   Button,
   Dialog,
@@ -15,7 +16,6 @@ import {
   Input,
   RequiredMark
 } from '@cherrystudio/ui'
-import type { McpPrompt } from '@shared/types/mcp'
 
 export function mcpPromptNeedsArgumentForm(prompt: Pick<McpPrompt, 'arguments'>): boolean {
   return (prompt.arguments ?? []).length > 0
@@ -96,7 +96,7 @@ export function McpPromptArgumentDialog({
             <DialogTitle>{t('chat.input.mcp_prompts.fill_arguments')}</DialogTitle>
             <DialogDescription>{t('chat.input.mcp_prompts.fill_arguments_description')}</DialogDescription>
           </DialogHeader>
-          {prompt?.description ? <p className="text-muted-foreground text-sm leading-5">{prompt.description}</p> : null}
+          {prompt?.description ? <p className="text-sm leading-5 text-muted-foreground">{prompt.description}</p> : null}
           <div className="flex max-h-80 flex-col gap-3 overflow-y-auto">
             {promptArguments.map((argument, index) => {
               const inputId = `${uid}-${argument.name}`
@@ -122,7 +122,7 @@ export function McpPromptArgumentDialog({
                   {showError ? (
                     <FieldError className="text-xs" errors={[{ message: t('common.required_field') }]} />
                   ) : argument.description ? (
-                    <p className="text-muted-foreground text-xs leading-tight">{argument.description}</p>
+                    <p className="text-xs leading-tight text-muted-foreground">{argument.description}</p>
                   ) : null}
                 </Field>
               )

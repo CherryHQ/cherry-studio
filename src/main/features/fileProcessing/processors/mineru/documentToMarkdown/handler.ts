@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import type { FileProcessorMerged } from '@shared/data/presets/fileProcessing'
 import type { FileInfo } from '@shared/types/file'
 
@@ -85,16 +87,13 @@ function prepareStartContext(
   signal?: AbortSignal
 ): PreparedMineruStartContext {
   signal?.throwIfAborted()
-  if (!dataId) {
-    throw new Error('mineru prepare: missing dataId')
-  }
 
   const capability = getRequiredCapability(config, 'document_to_markdown', 'mineru')
 
   return {
     apiHost: getRequiredApiHost(capability),
     apiKey: getRequiredApiKey(config, 'mineru'),
-    dataId,
+    dataId: dataId?.trim() ? dataId : randomUUID(),
     file,
     modelVersion: capability.modelId
   }

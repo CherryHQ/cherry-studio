@@ -40,7 +40,7 @@ describe('doctorHandlers', () => {
       status: 'busy',
       runId: 'r-context'
     })
-    expect(doctor.runContextualDiagnosis).toHaveBeenCalledWith(subject)
+    expect(doctor.runContextualDiagnosis).toHaveBeenCalledWith(subject, { rerun: undefined })
     expect(doctor.run).not.toHaveBeenCalled()
   })
 

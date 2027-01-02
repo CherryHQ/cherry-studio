@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-12-markdown-file-outline.md
+2026-11-12-markdown-file-outline.md: f3bfc07144849d97f62756d4d5bbadca2c877a83
+2026-11-12-markdown-file-outline.zh.md: 681a2ac25e57226752963838db4e3c714420fa75

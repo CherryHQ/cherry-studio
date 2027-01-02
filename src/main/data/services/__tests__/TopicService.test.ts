@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { groupTable } from '@data/db/schemas/group'
 import { messageTable } from '@data/db/schemas/message'
 import { pinTable } from '@data/db/schemas/pin'
 import { entityTagTable, tagTable } from '@data/db/schemas/tagging'
@@ -25,6 +26,28 @@ import type { FileEntryId } from '@shared/data/types/file'
 
 describe('TopicService', () => {
   const dbh = setupTestDatabase()
+
+  describe('createGroupAndAssign', () => {
+    it('publishes the group and the topic in one post-commit broadcast', async () => {
+      const service = new TopicService()
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-group-assign', name: 'Grouped', orderKey: 'a0', lastActivityAt: 100, updatedAt: 100 })
+      notifyDataApiDataChangeMock.mockClear()
+
+      const result = service.createGroupAndAssign('topic-group-assign', { groupId: 'group-assign', name: 'Grouped' })
+
+      expect(result.group.id).toBe('group-assign')
+      expect(result.topic.id).toBe('topic-group-assign')
+      // One write, one broadcast: two notifications would make the renderer apply the same commit twice,
+      // and the group's by-id effect has to travel with its collection effect.
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
+      const endpoints = (notifyDataApiDataChangeMock.mock.calls[0][0] as { endpoint: string }[]).map(
+        (effect) => effect.endpoint
+      )
+      expect(endpoints).toEqual(expect.arrayContaining(['/groups', '/groups/:id', '/topics', '/topics/:id']))
+    })
+  })
 
   describe('search', () => {
     it('orders matching topics and exposes timestamps by conversation activity', async () => {
@@ -1535,6 +1558,7 @@ describe('TopicService', () => {
             },
             status: 'success',
             siblingsGroupId: 77,
+            compactionSummary: 'Summary of the selected path',
             createdAt: 2,
             updatedAt: 2
           },
@@ -1546,6 +1570,7 @@ describe('TopicService', () => {
             data: { parts: [{ type: 'text', text: 'sibling answer' }] },
             status: 'success',
             siblingsGroupId: 77,
+            compactionSummary: 'Summary of the alternate path',
             createdAt: 3,
             updatedAt: 3
           },
@@ -1606,6 +1631,7 @@ describe('TopicService', () => {
 
       const copiedLeaf = copiedRows.find((row) => row.parentId === copiedRoot?.id)
       expect(copiedLeaf?.data.parts?.[0]).toEqual({ type: 'text', text: 'selected answer' })
+      expect(copiedLeaf?.compactionSummary).toBe('Summary of the selected path')
       expect(copiedLeaf?.siblingsGroupId).toBe(0)
       expect(result.activeNodeId).toBe(copiedLeaf?.id)
       expect(copiedLeaf?.data.parts?.[1]).toMatchObject({
@@ -2394,6 +2420,71 @@ describe('TopicService', () => {
       id: 'topic-serialized-update',
       name: 'After serialized update',
       isNameManuallyEdited: false
+    })
+  })
+
+  describe('custom groups', () => {
+    const TOPIC_GROUP_A = '11111111-1111-4111-8111-111111111101'
+    const TOPIC_GROUP_B = '11111111-1111-4111-8111-111111111102'
+    const ASSISTANT_GROUP = '11111111-1111-4111-8111-111111111103'
+    const MISSING_GROUP = '11111111-1111-4111-8111-111111111199'
+
+    it('creates, updates, and rejects missing or wrong-entityType groups for topics', async () => {
+      await dbh.db.insert(groupTable).values([
+        { id: TOPIC_GROUP_A, entityType: 'topic', name: 'Topic Group A', orderKey: 'a0' },
+        { id: ASSISTANT_GROUP, entityType: 'assistant', name: 'Assistant Group', orderKey: 'a0' }
+      ])
+
+      const created = topicService.create({ name: 'Grouped Topic', groupId: TOPIC_GROUP_A })
+      expect(created.groupId).toBe(TOPIC_GROUP_A)
+
+      expect(() => topicService.create({ name: 'Missing Group', groupId: MISSING_GROUP })).toThrowError(DataApiError)
+      expect(() => topicService.create({ name: 'Wrong Type', groupId: ASSISTANT_GROUP })).toThrowError(DataApiError)
+
+      const cleared = topicService.update(created.id, { groupId: null })
+      expect(cleared.groupId).toBeUndefined()
+
+      const reassigned = topicService.update(created.id, { groupId: TOPIC_GROUP_A })
+      expect(reassigned.groupId).toBe(TOPIC_GROUP_A)
+
+      expect(() => topicService.update(created.id, { groupId: ASSISTANT_GROUP })).toThrowError(DataApiError)
+    })
+
+    it('atomically moves topics between custom groups and clears groupId when removed', async () => {
+      await dbh.db.insert(groupTable).values([
+        { id: TOPIC_GROUP_A, entityType: 'topic', name: 'Topic Group A', orderKey: 'a0' },
+        { id: TOPIC_GROUP_B, entityType: 'topic', name: 'Topic Group B', orderKey: 'a1' }
+      ])
+
+      const bOne = topicService.create({ name: 'B One', groupId: TOPIC_GROUP_B })
+      const bTwo = topicService.create({ name: 'B Two', groupId: TOPIC_GROUP_B })
+      const [first, second] = [bOne, bTwo].sort((a, b) =>
+        a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+      )
+      const moving = topicService.create({ name: 'Moving Topic', groupId: TOPIC_GROUP_A })
+      const regular = topicService.create({ name: 'Regular Topic' })
+
+      const movedToMiddle = topicService.move(moving.id, {
+        groupId: TOPIC_GROUP_B,
+        order: { after: first.id }
+      })
+      expect(movedToMiddle.groupId).toBe(TOPIC_GROUP_B)
+      expect(movedToMiddle.orderKey > first.orderKey).toBe(true)
+      expect(movedToMiddle.orderKey < second.orderKey).toBe(true)
+
+      const removed = topicService.move(moving.id, {
+        groupId: null,
+        order: { before: regular.id }
+      })
+      expect(removed.groupId).toBeUndefined()
+      expect(removed.orderKey < regular.orderKey).toBe(true)
+
+      expect(() =>
+        topicService.move(first.id, {
+          groupId: TOPIC_GROUP_B,
+          order: { after: regular.id }
+        })
+      ).toThrowError(DataApiError)
     })
   })
 })

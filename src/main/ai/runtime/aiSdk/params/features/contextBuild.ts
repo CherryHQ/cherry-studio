@@ -37,6 +37,7 @@ import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { RequestFeature } from '../feature'
 import type { RequestScope } from '../scope'
@@ -111,7 +112,8 @@ export function buildContextOptions(scope: RequestScope): ContextMiddlewareOptio
           undefined,
           scope.assistant,
           scope.model,
-          scope.endpointType
+          scope.endpointType,
+          { provider: scope.provider, contextOwner: scope.request.contextOwner }
         )
       ),
       headChars: HEAD_CHARS,
@@ -144,7 +146,9 @@ export function buildContextOptions(scope: RequestScope): ContextMiddlewareOptio
     logger.debug('compress enabled but no model resolved — sliding-window fallback only')
     options.onBeforeCompress = (history, tokenInfo) => {
       const kept = dropOldestUntilUnderBudget(history, tokenInfo)
-      return kept !== history && usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope)
+      return kept !== history &&
+        usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) &&
+        !isDeepSeekModel(scope.model, scope.provider)
         ? fromAISDK(omitCompactedAnthropicThinking(toAISDK(kept)))
         : kept
     }
