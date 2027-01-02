@@ -368,6 +368,7 @@ describe('the first page', () => {
     await button('Start')
     await session('failed', { reason: 'microphone_permission' })
     expect(await screen.findByRole('alert')).toHaveTextContent('Microphone permission is required')
+    expect(screen.queryByRole('button', { name: 'Test microphone' })).toBeNull()
     await userEvent.click(await button('Open system settings'))
     expect(requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
     expect(await button('Start')).toBeEnabled()
@@ -604,19 +605,25 @@ const microphoneTest = (sound: InterpretationMicrophoneTestSound) =>
   })
 
 describe('sound', () => {
-  const device = (name: string) => screen.findByRole('radio', { name })
+  const device = () => screen.findByRole('combobox', { name: 'Microphone' })
+  const chooseDevice = async (name: string) => {
+    const trigger = await device()
+    trigger.focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(await screen.findByRole('option', { name }))
+  }
   const heard = (level: number) => act(async () => captionIpc.emit('ai.interpretation.microphone.level', level))
 
   it('chooses the microphone and says when the chosen one is gone', async () => {
     openAt(SOUND)
-    expect(await device('Follow system (Built-in microphone)')).toBeChecked()
-    await userEvent.click(await device('Example headset'))
+    await waitFor(async () => expect(await device()).toHaveTextContent('Follow system (Built-in microphone)'))
+    await chooseDevice('Example headset')
     await waitFor(() => expect(read('feature.interpretation.microphone.device_id')).toBe('headset'))
-    expect(await device('Example headset')).toBeChecked()
+    expect(await device()).toHaveTextContent('Example headset')
 
     devices = [BUILT_IN]
     await act(async () => void navigator.mediaDevices.dispatchEvent(new Event('devicechange')))
-    expect(await device('The chosen microphone is not connected')).toBeChecked()
+    await waitFor(async () => expect(await device()).toHaveTextContent('The chosen microphone is not connected'))
   })
 
   it('saves gain and sensitivity, with a way back to the default', async () => {
@@ -637,14 +644,15 @@ describe('sound', () => {
     expect(requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
 
     await microphoneState({ permission: 'granted' })
-    expect(await screen.findByText('The system allows the microphone')).toBeVisible()
+    expect(await button('Test microphone')).toBeVisible()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('shows the level of the running session and what counted as speech', async () => {
     captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running', { listening: 'speech' }))
     openAt(SOUND)
-    expect(await screen.findByText('Start or test the microphone to see the sound here.')).toBeVisible()
+    await device()
+    expect(screen.queryByRole('meter')).toBeNull()
     await microphoneState({ capture: 'on' })
     await heard(0.6)
     expect(await screen.findByRole('meter', { name: 'Input level' })).toHaveAttribute('aria-valuenow', '60')
@@ -666,7 +674,7 @@ describe('sound', () => {
     // Without a detector, the picture does not claim to know speech.
     expect(screen.queryByText('Other sounds')).toBeNull()
 
-    await userEvent.click(await device('Built-in microphone'))
+    await chooseDevice('Built-in microphone')
     expect(await button('Test microphone')).toBeVisible()
     expect(test.mock.calls[0][0].aborted).toBe(true)
     expect(screen.queryByRole('meter')).toBeNull()
@@ -736,7 +744,10 @@ describe('the sound source', () => {
 
   it('checks the permission when the computer is added, and keeps the choice', async () => {
     openAt(SOUND)
-    expect(await source('Microphone')).toBeChecked()
+    const microphoneSource = await source('Microphone')
+    expect(microphoneSource).toBeChecked()
+    const device = await screen.findByRole('combobox', { name: 'Microphone' })
+    expect(microphoneSource.compareDocumentPosition(device) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(checks()).toHaveLength(0)
 
     await userEvent.click(await source('Both'))
@@ -757,7 +768,7 @@ describe('the sound source', () => {
     openAt(SOUND)
     expect(await source('Computer sound')).toBeChecked()
     expect(screen.queryByRole('button', { name: 'Test microphone' })).toBeNull()
-    expect(screen.queryByRole('radio', { name: 'Example headset' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Microphone' })).toBeNull()
     expect(screen.getByRole('switch', { name: 'Automatic gain' })).toBeVisible()
     // macOS cannot tell before the first check, and a page that opens must not start one.
     expect(screen.getByText('The permission is checked when interpretation starts')).toBeVisible()
@@ -870,7 +881,8 @@ describe('the sound source', () => {
     system = { ...system, permission: 'granted', capture: 'on', ownSound: 'excluded' }
     captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running', { listening: 'speech' }))
     openAt(SOUND)
-    expect(await screen.findByText('Start interpretation to see the sound here.')).toBeVisible()
+    expect(await screen.findByRole('meter', { name: 'Computer sound' })).toBeVisible()
+    expect(screen.queryByText('Other sounds')).toBeNull()
     await systemLevel(0.5)
     expect(await screen.findByText('Other sounds')).toBeVisible()
   })

@@ -1,7 +1,7 @@
 import { AudioLines, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Switch } from '@cherrystudio/ui'
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { cn } from '@renderer/utils/style'
@@ -10,9 +10,8 @@ import type { InterpretationMicrophoneSensitivity } from '@shared/data/preferenc
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import { LevelMeter } from './LevelMeter'
-import { RadioDot } from './RadioDot'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
-import { Segments, Setting, SettingPanel } from './Setting'
+import { Segments, Setting } from './Setting'
 import { SoundSourcePanel } from './SoundSourcePanel'
 import { SourceProblem, SourceStatus } from './SourceStatus'
 import { SystemSettingsButton } from './SystemSettingsButton'
@@ -20,6 +19,8 @@ import { SHOWN_LEVELS, type SoundLevel, useMicrophones, useMicrophoneState, useS
 import { useSoundSource } from './useSoundSource'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
+
+const DEFAULT_DEVICE = 'default'
 
 const SENSITIVITIES = Object.keys(SENSITIVITY_LABELS) as InterpretationMicrophoneSensitivity[]
 
@@ -46,94 +47,89 @@ export function SoundTopic() {
     usesMicrophone: sound.usesMicrophone,
     systemOn: sound.system?.capture === 'on'
   })
-  const microphones = useMicrophones(`${state?.permission} ${testing}`)
+  const microphones = useMicrophones(`${state?.permission} ${testing}`, sound.usesMicrophone && !sound.isLoading)
   const inUse = testing === 'running' || state?.capture === 'on'
   const sensitivityLabel = t('interpretation.settings.sensitivity')
-
-  // It applies to every source, so it stays when the microphone is not used.
-  const gain = (
-    <Setting label={t('interpretation.settings.auto_gain')} hint={t('interpretation.settings.auto_gain_hint')}>
-      <Switch
-        size="sm"
-        aria-label={t('interpretation.settings.auto_gain')}
-        checked={autoGain}
-        onCheckedChange={(on) => save(saveAutoGain(on))}
-      />
-    </Setting>
-  )
+  const microphoneLabel = t('settings.voice.microphone.label')
+  const systemDefault = microphones?.systemDefault?.label
+  const missingDevice = deviceId !== null && microphones?.devices.every((device) => device.deviceId !== deviceId)
   if (sound.isLoading) return null
 
   return (
-    <div className="space-y-3">
-      {sound.system && (
-        <SoundSourcePanel sound={sound} system={sound.system} level={system} endTest={stop}>
-          {!sound.usesMicrophone && <div className="mt-2">{gain}</div>}
-        </SoundSourcePanel>
+    <div className="space-y-2">
+      {sound.system ? (
+        <SoundSourcePanel sound={sound} system={sound.system} level={system} endTest={stop} />
+      ) : (
+        <Setting label={t('interpretation.settings.sound_source')}>
+          <span className="text-sm text-muted-foreground">{microphoneLabel}</span>
+        </Setting>
       )}
       {sound.usesMicrophone && (
-        <SettingPanel
-          title={t('settings.voice.microphone.label')}
-          action={
-            // During a session the microphone is in use anyway, and its level is on this page.
-            (testing || state?.capture === 'off') && (
+        <>
+          <Setting label={microphoneLabel}>
+            <Select
+              value={deviceId ?? DEFAULT_DEVICE}
+              onValueChange={(id) => save(saveDeviceId(id === DEFAULT_DEVICE ? null : id))}>
+              <SelectTrigger size="sm" aria-label={microphoneLabel}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={DEFAULT_DEVICE}>
+                  {systemDefault
+                    ? t('interpretation.settings.microphone_system', { name: systemDefault })
+                    : t('settings.voice.microphone.system_default')}
+                </SelectItem>
+                {microphones?.devices.map((device, index) => (
+                  <SelectItem key={device.deviceId} value={device.deviceId}>
+                    {device.label || t('settings.voice.microphone.unnamed', { number: index + 1 })}
+                  </SelectItem>
+                ))}
+                {missingDevice && (
+                  <SelectItem value={deviceId} disabled>
+                    {t('interpretation.settings.microphone_missing')}
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            {inUse && <LevelMeter label={t('settings.voice.microphone.level')} level={microphone} />}
+            {(testing ||
+              (state?.capture === 'off' && state.permission !== 'denied' && state.permission !== 'restricted')) && (
               <Button variant="outline" size="sm" onClick={() => (testing ? void stop() : start())}>
-                {testing ? <Square className="size-3 fill-current" /> : <AudioLines className="size-3.5" />}
+                {testing ? (
+                  <Square aria-hidden className="size-3 fill-current" />
+                ) : (
+                  <AudioLines aria-hidden className="size-3.5" />
+                )}
                 {t(testing ? 'settings.voice.microphone.stop_test' : 'settings.voice.microphone.test')}
               </Button>
-            )
-          }>
-          <div className="mb-2 space-y-2 empty:hidden">
-            {state && <Permission permission={state.permission} />}
-            {error && (
-              <SourceProblem>{t(TEST_ERRORS[error] ?? 'settings.voice.status.operation_failed')}</SourceProblem>
             )}
-          </div>
-          <div role="radiogroup" aria-label={t('settings.voice.microphone.label')} className="-mx-1 mb-2">
-            <Device
-              name={
-                microphones?.systemDefault?.label
-                  ? t('interpretation.settings.microphone_system', { name: microphones.systemDefault.label })
-                  : t('settings.voice.microphone.system_default')
-              }
-              checked={deviceId === null}
-              level={inUse ? microphone : undefined}
-              onChoose={() => save(saveDeviceId(null))}
-            />
-            {microphones?.devices.map((device, index) => (
-              <Device
-                key={device.deviceId}
-                name={device.label || t('settings.voice.microphone.unnamed', { number: index + 1 })}
-                checked={deviceId === device.deviceId}
-                level={inUse ? microphone : undefined}
-                onChoose={() => save(saveDeviceId(device.deviceId))}
-              />
-            ))}
-            {deviceId !== null && microphones?.devices.every((device) => device.deviceId !== deviceId) && (
-              <Device name={t('interpretation.settings.microphone_missing')} checked />
-            )}
-          </div>
-          {gain}
-        </SettingPanel>
-      )}
-      <SettingPanel title={t('interpretation.settings.speech_detection')}>
-        <SoundPicture
-          levels={levels}
-          empty={t(
-            sound.usesMicrophone ? 'interpretation.settings.sound_empty' : 'interpretation.settings.sound_empty_system'
+          </Setting>
+          {state && <Permission permission={state.permission} />}
+          {error && !['denied', 'restricted'].includes(state?.permission ?? '') && (
+            <SourceProblem>{t(TEST_ERRORS[error] ?? 'settings.voice.status.operation_failed')}</SourceProblem>
           )}
+        </>
+      )}
+      <Setting label={t('interpretation.settings.auto_gain')} hint={t('interpretation.settings.auto_gain_hint')}>
+        <Switch
+          size="sm"
+          aria-label={t('interpretation.settings.auto_gain')}
+          checked={autoGain}
+          onCheckedChange={(on) => save(saveAutoGain(on))}
         />
-        <Setting
-          label={sensitivityLabel}
-          hint={t('interpretation.settings.sensitivity_hint')}
-          onReset={sensitivity === 'sensitive' ? undefined : () => save(saveSensitivity('sensitive'))}>
-          <Segments<InterpretationMicrophoneSensitivity>
-            aria-label={sensitivityLabel}
-            value={sensitivity}
-            options={SENSITIVITIES.map((value) => ({ value, label: t(SENSITIVITY_LABELS[value]) }))}
-            onValueChange={(next) => save(saveSensitivity(next))}
-          />
-        </Setting>
-      </SettingPanel>
+      </Setting>
+      <Setting
+        label={sensitivityLabel}
+        hint={t('interpretation.settings.sensitivity_hint')}
+        onReset={sensitivity === 'sensitive' ? undefined : () => save(saveSensitivity('sensitive'))}>
+        <Segments<InterpretationMicrophoneSensitivity>
+          aria-label={sensitivityLabel}
+          value={sensitivity}
+          options={SENSITIVITIES.map((value) => ({ value, label: t(SENSITIVITY_LABELS[value]) }))}
+          onValueChange={(next) => save(saveSensitivity(next))}
+        />
+      </Setting>
+      {(inUse || sound.system?.capture === 'on') && levels.length > 0 && <SoundPicture levels={levels} />}
     </div>
   )
 }
@@ -148,39 +144,8 @@ function Permission({ permission }: { readonly permission: MicrophonePermission 
         {t('interpretation.error.microphone_permission')}
       </SourceProblem>
     )
-  const allowed = permission === 'granted'
-  return (
-    <SourceStatus allowed={allowed}>
-      {t(allowed ? 'interpretation.settings.microphone_allowed' : 'interpretation.settings.microphone_will_ask')}
-    </SourceStatus>
-  )
-}
-
-interface DeviceProps {
-  readonly name: string
-  readonly checked: boolean
-  /** Absent while the microphone is closed. Only the chosen one is ever open. */
-  readonly level?: number
-  /** Absent for a microphone that is not there. */
-  readonly onChoose?: () => void
-}
-
-function Device({ name, checked, level, onChoose }: DeviceProps) {
-  const { t } = useTranslation()
-  return (
-    <label className="group relative flex min-h-9 cursor-pointer items-center gap-3 rounded-lg px-2 has-checked:bg-accent has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50">
-      <input
-        type="radio"
-        name="interpreter-microphone"
-        className="sr-only"
-        aria-label={name}
-        checked={checked}
-        onChange={() => onChoose?.()}
-      />
-      <RadioDot />
-      <span className="min-w-0 flex-1 py-1.5 text-sm wrap-anywhere">{name}</span>
-      {checked && level !== undefined && <LevelMeter label={t('settings.voice.microphone.level')} level={level} />}
-    </label>
+  return permission === 'granted' ? null : (
+    <SourceStatus>{t('interpretation.settings.microphone_will_ask')}</SourceStatus>
   )
 }
 
@@ -191,24 +156,20 @@ const HEARD_COLORS = {
   'no-signal': 'bg-muted-foreground/40'
 } as const satisfies Record<InterpretationListeningState, string>
 
-function SoundPicture({ levels, empty }: { readonly levels: readonly SoundLevel[]; readonly empty: string }) {
+function SoundPicture({ levels }: { readonly levels: readonly SoundLevel[] }) {
   const { t } = useTranslation()
   const judged = levels.some(({ heard }) => heard)
   return (
-    <div className="mb-2">
-      <div className="flex h-24 items-end justify-end gap-0.5 overflow-hidden rounded-lg bg-muted px-2 pt-2">
-        {levels.length ? (
-          levels.map(({ id, level, heard }) => (
-            <span
-              key={id}
-              aria-hidden
-              className={cn('shrink-0 rounded-t-[2px]', heard ? HEARD_COLORS[heard] : 'bg-foreground/50')}
-              style={{ width: `calc(${100 / SHOWN_LEVELS}% - 2px)`, height: `${Math.max(3, level * 100)}%` }}
-            />
-          ))
-        ) : (
-          <p className="m-auto pb-2 text-center text-xs text-muted-foreground">{empty}</p>
-        )}
+    <div>
+      <div className="flex h-16 items-end justify-end gap-0.5 overflow-hidden rounded-lg bg-muted px-2 pt-2">
+        {levels.map(({ id, level, heard }) => (
+          <span
+            key={id}
+            aria-hidden
+            className={cn('shrink-0 rounded-t-[2px]', heard ? HEARD_COLORS[heard] : 'bg-foreground/50')}
+            style={{ width: `calc(${100 / SHOWN_LEVELS}% - 2px)`, height: `${Math.max(3, level * 100)}%` }}
+          />
+        ))}
       </div>
       {judged && (
         <ul className="mt-1.5 flex gap-4 text-xs text-muted-foreground">
