@@ -99,6 +99,7 @@ interface TopicListBodyProps {
   onCreateCustomGroup?: (topic: Topic) => void
   onDeleteFromMenu: (topic: Topic) => Promise<void>
   onDeletePermanently: (topic: Topic) => Promise<void>
+  deleteShortcut: string
   permanentDeleteShortcut: string
   onMoveToAssistant: (topic: Topic, assistantId: string) => void | Promise<void>
   onMoveToCustomGroup?: (topic: Topic, groupId: string | null) => void | Promise<void>
@@ -132,6 +133,7 @@ export function TopicListBody(props: TopicListBodyProps) {
     onCreateCustomGroup,
     onDeleteFromMenu,
     onDeletePermanently,
+    deleteShortcut,
     permanentDeleteShortcut,
     onMoveToAssistant,
     onMoveToCustomGroup,
@@ -160,6 +162,7 @@ export function TopicListBody(props: TopicListBodyProps) {
       onCreateCustomGroup,
       onDeleteFromMenu,
       onDeletePermanently,
+      deleteShortcut,
       permanentDeleteShortcut,
       onMoveToAssistant,
       onMoveToCustomGroup,
@@ -185,6 +188,7 @@ export function TopicListBody(props: TopicListBodyProps) {
       onCreateCustomGroup,
       onDeleteFromMenu,
       onDeletePermanently,
+      deleteShortcut,
       permanentDeleteShortcut,
       onMoveToAssistant,
       onMoveToCustomGroup,
@@ -251,6 +255,7 @@ const TopicRow = memo(function TopicRow({
   onCreateCustomGroup,
   onDeleteFromMenu,
   onDeletePermanently,
+  deleteShortcut,
   permanentDeleteShortcut,
   onMoveToAssistant,
   onMoveToCustomGroup,
@@ -323,6 +328,7 @@ const TopicRow = memo(function TopicRow({
       customGroupTargets,
       canCreateCustomGroup: !!onCreateCustomGroup,
       canDeletePermanently: !!onDeletePermanently,
+      deleteShortcut,
       permanentDeleteShortcut,
       canMoveToAssistant: !!onMoveToAssistant,
       canMoveToCustomGroup: !!onMoveToCustomGroup,

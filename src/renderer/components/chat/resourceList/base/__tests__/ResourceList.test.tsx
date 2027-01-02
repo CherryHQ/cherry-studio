@@ -965,6 +965,84 @@ describe('ResourceList', () => {
     expect(onSelectItem).toHaveBeenCalledWith('beta')
   })
 
+  it('ignores modified navigation and activation keys on single-select listbox and options', () => {
+    const onSelectItem = vi.fn()
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <Provider items={ITEMS} selectedId="alpha" onSelectItem={onSelectItem}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    const listbox = screen.getByRole('listbox')
+    act(() => {
+      listbox.focus()
+    })
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' })
+    expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-beta')
+
+    const modifiers = ['shiftKey', 'ctrlKey', 'altKey', 'metaKey'] as const
+    const listboxKeys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '] as const
+    for (const modifier of modifiers) {
+      for (const key of listboxKeys) {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          [modifier]: true,
+          bubbles: true,
+          cancelable: true
+        })
+        act(() => {
+          listbox.dispatchEvent(event)
+        })
+        expect(event.defaultPrevented, `listbox ${modifier}+${key}`).toBe(false)
+        expect(listbox, `listbox ${modifier}+${key}`).toHaveAttribute(
+          'aria-activedescendant',
+          'resource-list-option-beta'
+        )
+        expect(onSelectItem, `listbox ${modifier}+${key}`).not.toHaveBeenCalled()
+      }
+    }
+
+    const betaOption = screen.getByRole('option', { name: 'Beta' })
+    act(() => {
+      betaOption.focus()
+    })
+    const optionKeys = ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'] as const
+    for (const modifier of modifiers) {
+      for (const key of optionKeys) {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          [modifier]: true,
+          bubbles: true,
+          cancelable: true
+        })
+        act(() => {
+          betaOption.dispatchEvent(event)
+        })
+        expect(event.defaultPrevented, `option ${modifier}+${key}`).toBe(false)
+        expect(onSelectItem, `option ${modifier}+${key}`).not.toHaveBeenCalled()
+        expect(betaOption, `option ${modifier}+${key}`).toHaveFocus()
+        expect(listbox, `option ${modifier}+${key}`).toHaveAttribute(
+          'aria-activedescendant',
+          'resource-list-option-beta'
+        )
+      }
+    }
+
+    act(() => {
+      listbox.focus()
+    })
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' })
+    expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-gamma')
+    fireEvent.keyDown(listbox, { key: 'Enter' })
+    expect(onSelectItem).toHaveBeenCalledExactlyOnceWith('gamma')
+  })
+
   it('updates only the renamed row when inline rename starts', () => {
     const renderCounts = new Map<string, number>()
     const Provider = ResourceList.Provider<TestItem>

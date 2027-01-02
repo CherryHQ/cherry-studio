@@ -53,13 +53,20 @@ describe('topic context menu actions', () => {
     const { result, rerender } = renderHook(
       (canDeletePermanently: boolean) =>
         useTopicMenuActions(
-          { ...createTopicActionFixture({ canDeletePermanently, permanentDeleteShortcut: '⌥⌫' }), notesPath: '/notes' },
+          {
+            ...createTopicActionFixture({
+              canDeletePermanently,
+              deleteShortcut: 'Delete',
+              permanentDeleteShortcut: '⌥⌫'
+            }),
+            notesPath: '/notes'
+          },
           dispatch
         ),
       { initialProps: false }
     )
     const archive = result.current.getMenuActions().find((item) => item.id === 'topic.delete')!
-    expect(archive).toMatchObject({ label: 'common.archive', danger: false, confirm: undefined })
+    expect(archive).toMatchObject({ label: 'common.archive', danger: false, shortcut: 'Delete', confirm: undefined })
     expect(result.current.getMenuActions().some((item) => item.id === 'topic.delete-permanently')).toBe(false)
     await commandService.execute(archive.commandId!, result.current.target, archive.id)
     expect(dispatch).toHaveBeenCalledExactlyOnceWith('topic.delete', undefined)
@@ -79,6 +86,8 @@ describe('topic context menu actions', () => {
   })
   it('blocks permanent deletion for pinned topics and both operations during generation', () => {
     const pinned = createTopicActionFixture({ canDeletePermanently: true, topic: { ...topic, pinned: true } })
+    expect(resolveTopicMenuActions(pinned).some((item) => item.id === 'topic.delete')).toBe(false)
+    expect(resolveTopicCommand(pinned, 'topic.delete')).toBeUndefined()
     expect(resolveTopicMenuActions(pinned).some((item) => item.id === 'topic.delete-permanently')).toBe(false)
     expect(resolveTopicCommand(pinned, 'topic.delete-permanently')).toBeUndefined()
     const blocked = createTopicActionFixture({ canDeletePermanently: true, isArchiveBlocked: true })
@@ -91,6 +100,14 @@ describe('topic context menu actions', () => {
       expect(resolveTopicCommand(blocked, id)).toBeUndefined()
     }
   })
+  it.each([undefined, ''])('hides the Archive hint when the shortcut is absent or disabled (%s)', (deleteShortcut) => {
+    const action = resolveTopicMenuActions(createTopicActionFixture({ deleteShortcut })).find(
+      (action) => action.id === 'topic.delete'
+    )
+    expect(action?.label).toBe('common.archive')
+    expect(action?.shortcut ?? '').toBe('')
+  })
+
   it('keeps Save to Notes independent from export and copy preferences', () => {
     const actions = resolveTopicMenuActions(
       createTopicActionFixture({

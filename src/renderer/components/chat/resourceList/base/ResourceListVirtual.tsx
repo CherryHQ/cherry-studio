@@ -356,7 +356,16 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
 
   const handleListboxKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.defaultPrevented || event.nativeEvent.isComposing) return
+      if (
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return
+      }
       const fromOption =
         event.target instanceof HTMLElement &&
         event.target.matches('[role="option"]') &&

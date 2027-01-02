@@ -7640,6 +7640,7 @@
   "settings.shortcuts.conflict_with": "\"{{name}}\"에서 이미 사용 중입니다",
   "settings.shortcuts.copy_last_message": "마지막 메시지 복사",
   "settings.shortcuts.delete_current_list_item": "현재 목록 항목 영구 삭제",
+  "settings.shortcuts.delete_topic": "대화 삭제",
   "settings.shortcuts.edit_last_user_message": "마지막 사용자 메시지 편집",
   "settings.shortcuts.empty": "이 그룹에 사용 가능한 단축키가 없습니다",
   "settings.shortcuts.exit_fullscreen": "전체 화면 종료",

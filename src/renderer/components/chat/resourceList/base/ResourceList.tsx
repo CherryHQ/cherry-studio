@@ -38,6 +38,7 @@ import {
 import { ResourceListLeadingSlot, type ResourceListLeadingSlotProps } from './ResourceListLeadingSlot'
 import { ResourceListProvider } from './ResourceListProvider'
 import { VirtualDraggableItems, VirtualItems } from './ResourceListVirtual'
+import { ResourceListArchive } from './useResourceListArchive'
 import { ResourceListPermanentDelete } from './useResourceListPermanentDelete'
 
 export type {
@@ -462,7 +463,16 @@ function Item<T extends ResourceListItemBase>({
       }}
       onKeyDown={(event) => {
         onKeyDown?.(event)
-        if (event.defaultPrevented || event.target !== event.currentTarget) return
+        if (
+          event.defaultPrevented ||
+          event.target !== event.currentTarget ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        ) {
+          return
+        }
 
         if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
           event.preventDefault()
@@ -974,9 +984,12 @@ const ResourceList = {
   EmptyState,
   LoadingState,
   ErrorState,
+  Archive: ResourceListArchive,
   PermanentDelete: ResourceListPermanentDelete
 }
 
+export type { ResourceListArchiveProps } from './useResourceListArchive'
+export { ResourceListArchive } from './useResourceListArchive'
 export type { ResourceListPermanentDeleteProps } from './useResourceListPermanentDelete'
 export { useResourceListPermanentDelete } from './useResourceListPermanentDelete'
 export {

@@ -40,6 +40,16 @@ describe('command definitions', () => {
     }
   })
 
+  it('binds archive-to-trash to bare Delete', () => {
+    expect(findCommandDefinition('topic.delete')).toMatchObject({
+      id: 'topic.delete',
+      scope: 'renderer',
+      titleKey: 'settings.shortcuts.delete_topic'
+    })
+    expect(REGISTERED_KEYBINDINGS.find((rule) => rule.command === 'topic.delete')?.defaultBinding).toEqual(['Delete'])
+    expect(getCommandDefaultShortcutPreference('topic.delete')).toEqual({ binding: ['Delete'], enabled: true })
+  })
+
   it('binds permanent delete to CommandOrControl+Backspace', () => {
     expect(findCommandDefinition('resource.delete_permanently')).toMatchObject({
       id: 'resource.delete_permanently',
@@ -383,21 +393,24 @@ describe('findKeybindingConflicts', () => {
     ])
   })
 
-  it('keeps default registered keybindings free of hard conflicts', () => {
-    for (const rule of REGISTERED_KEYBINDINGS) {
-      const preference = getCommandDefaultShortcutPreference(rule.command, 'darwin')
-      if (!preference) continue
+  it.each<SupportedPlatform>(['darwin', 'win32', 'linux'])(
+    'keeps default registered keybindings free of hard conflicts on %s',
+    (platform) => {
+      for (const rule of REGISTERED_KEYBINDINGS) {
+        const preference = getCommandDefaultShortcutPreference(rule.command, platform)
+        if (!preference) continue
 
-      expect(
-        findKeybindingConflicts({
-          command: rule.command,
-          preference,
-          platform: 'darwin'
-        }),
-        `unexpected default conflict for ${rule.command}`
-      ).toEqual([])
+        expect(
+          findKeybindingConflicts({
+            command: rule.command,
+            preference,
+            platform
+          }),
+          `unexpected default conflict for ${rule.command}`
+        ).toEqual([])
+      }
     }
-  })
+  )
 
   it('keeps Cmd/Ctrl+T exclusive to topic.rename across all platforms (including disabled defaults) and leaves extra workbench shortcuts empty', () => {
     const platforms: readonly SupportedPlatform[] = ['darwin', 'win32', 'linux']
