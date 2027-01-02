@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { app, type BrowserWindow, dialog } from 'electron'
+import { app, type BrowserWindow, dialog, shell } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 
 import { loggerService } from '@logger'
@@ -17,6 +17,7 @@ import {
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
+import { DatabaseVersionMismatchError } from '@main/data/db/databaseUpgrade'
 
 import type { ServiceRegistry } from './serviceRegistry'
 
@@ -320,6 +321,29 @@ export class Application {
 
     // Ensure Electron dialog API is available (BeforeReady phase may fail before app is ready)
     await app.whenReady()
+
+    if (error.cause instanceof DatabaseVersionMismatchError) {
+      const result = await dialog.showMessageBox({
+        type: 'error',
+        title: 'Update Required',
+        message: 'This profile was created by a newer version of Cherry Studio.',
+        detail:
+          `The current version cannot open this profile. Please update Cherry Studio to the latest version, ` +
+          'then reopen the application. Your profile data is kept on this machine.',
+        buttons: ['Open Download Page', 'Exit'],
+        defaultId: 0,
+        cancelId: 1
+      })
+      if (result.response === 1) {
+        logger.info('User chose to exit after database version mismatch')
+        this.forceExit(1)
+        return
+      }
+      logger.info('User chose to open the download page after database version mismatch')
+      void shell.openExternal('https://cherryai.com/download')
+      this.forceExit(1)
+      return
+    }
 
     const result = await dialog.showMessageBox({
       type: 'error',

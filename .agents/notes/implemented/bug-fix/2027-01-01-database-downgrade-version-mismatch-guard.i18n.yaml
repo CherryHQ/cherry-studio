@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-database-downgrade-version-mismatch-guard.md
+2027-01-01-database-downgrade-version-mismatch-guard.md: b4f1aa84746c57d6adeeba7d6584bf0c249d1765
+2027-01-01-database-downgrade-version-mismatch-guard.zh.md: b7b41c7b040628404b8a469d06f958b9c41ac6c7

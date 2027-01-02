@@ -8,7 +8,12 @@ import { describe, expect, it } from 'vitest'
 
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
-import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSnapshot, runDatabaseUpgrade } from '../databaseUpgrade'
+import {
+  hasNewerDatabase,
+  hasPendingDatabaseUpgrade,
+  readDatabaseUpgradeSnapshot,
+  runDatabaseUpgrade
+} from '../databaseUpgrade'
 
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
@@ -81,5 +86,45 @@ describe('database upgrade at startup', () => {
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
+  })
+})
+
+describe('hasNewerDatabase', () => {
+  const dbh = setupTestDatabase({ wal: true })
+
+  function readJournalNewestWhen(folder: string): number {
+    const journal = JSON.parse(readFileSync(join(folder, 'meta/_journal.json'), 'utf8')) as {
+      entries: { when: number }[]
+    }
+    return Math.max(...journal.entries.map((entry) => entry.when))
+  }
+
+  it('returns false when the applied migrations match this build journal', () => {
+    const { sqlite } = dbh
+    const folder = resolveMigrationsPath()
+    expect(hasNewerDatabase(sqlite, folder)).toBe(false)
+    // Sanity: the harness applied every production migration, so the newest
+    // applied timestamp equals the newest journal entry.
+    const newestApplied = sqlite.prepare('SELECT max(created_at) FROM __drizzle_migrations').pluck().get() as number
+    expect(newestApplied).toBe(readJournalNewestWhen(folder))
+  })
+
+  it('returns true when the database was migrated beyond this build journal', () => {
+    const { sqlite } = dbh
+    const folder = resolveMigrationsPath()
+    const newestJournalWhen = readJournalNewestWhen(folder)
+    sqlite
+      .prepare('INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)')
+      .run('future-entry', newestJournalWhen + 1000)
+    expect(hasNewerDatabase(sqlite, folder)).toBe(true)
+    // The pending-upgrade direction must stay unaffected: a newer database has no
+    // pending upgrade for this build, which is exactly why the downgrade is invisible.
+    expect(hasPendingDatabaseUpgrade(sqlite, folder)).toBe(false)
+  })
+
+  it('returns false when the database has no migration records', () => {
+    const { sqlite } = dbh
+    sqlite.exec('DROP TABLE __drizzle_migrations')
+    expect(hasNewerDatabase(sqlite, resolveMigrationsPath())).toBe(false)
   })
 })

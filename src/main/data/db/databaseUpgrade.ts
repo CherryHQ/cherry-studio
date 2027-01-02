@@ -16,6 +16,54 @@ import type { runMigrations } from './runMigrations'
 
 const logger = loggerService.withContext('databaseUpgrade')
 
+/**
+ * Raised when the database was migrated by a newer build than the one starting up.
+ *
+ * Downgrading to an older release leaves `__drizzle_migrations.created_at` beyond
+ * the timestamp range of this build's migration journal, so no migration can run
+ * and seeding would query columns this schema never had. The profile is intact;
+ * the application version must be raised to open it.
+ */
+export class DatabaseVersionMismatchError extends Error {
+  readonly latestAppliedMigrationAt: number
+
+  constructor(latestAppliedMigrationAt: number) {
+    super(
+      `Database was migrated by a newer Cherry Studio version (latest applied migration at ${latestAppliedMigrationAt}); ` +
+        'please update Cherry Studio before opening this profile.'
+    )
+    this.name = 'DatabaseVersionMismatchError'
+    this.latestAppliedMigrationAt = latestAppliedMigrationAt
+  }
+}
+
+/** Read the newest `created_at` recorded in `__drizzle_migrations`, or null when the table is absent/empty. */
+function readLatestAppliedMigrationAt(sqlite: Database.Database): number | null {
+  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = '__drizzle_migrations' AND type = 'table'").get())
+    return null
+  const applied = sqlite.prepare('SELECT max(created_at) FROM __drizzle_migrations').pluck().get() as number | null
+  return applied ?? null
+}
+
+/**
+ * Detect a database that was migrated by a newer release than the one starting up.
+ *
+ * Drizzle stamps `__drizzle_migrations.created_at` from the journal `when` it applies,
+ * so when the newest applied timestamp outlives every entry in this build's migration
+ * journal, the profile came from a newer build. Such a database cannot be migrated or
+ * seeded by this one, and the failure only surfaces later as schema errors during seeding.
+ */
+export function hasNewerDatabase(sqlite: Database.Database, migrationsFolder: string): boolean {
+  const latestApplied = readLatestAppliedMigrationAt(sqlite)
+  if (latestApplied === null) return false
+
+  const journal = JSON.parse(readFileSync(join(migrationsFolder, 'meta/_journal.json'), 'utf8')) as {
+    entries: { when: number }[]
+  }
+  const newestJournalEntry = journal.entries.reduce((max, entry) => Math.max(max, entry.when), 0)
+  return latestApplied > newestJournalEntry
+}
+
 export interface DatabaseUpgrade {
   completion: Promise<void>
   readSnapshot<K extends PreferenceKeyType>(
@@ -27,9 +75,7 @@ const upgradeStarted = new Emitter<DatabaseUpgrade>()
 export const onDatabaseUpgradeStarted = upgradeStarted.event
 
 export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): boolean {
-  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = '__drizzle_migrations' AND type = 'table'").get())
-    return false
-  const applied = sqlite.prepare('SELECT max(created_at) FROM __drizzle_migrations').pluck().get() as number | null
+  const applied = readLatestAppliedMigrationAt(sqlite)
   if (applied === null) return false
   const journal = JSON.parse(readFileSync(join(migrationsFolder, 'meta/_journal.json'), 'utf8')) as {
     entries: { when: number }[]
