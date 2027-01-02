@@ -49,6 +49,7 @@ import {
   webSearchOutputSchema
 } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
+import { unwrapCherryGatewayToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -114,9 +115,9 @@ function sourceIdToNumber(sourceId: unknown): number | undefined {
   return Number.isFinite(value) && value >= 0 ? value + 1 : undefined
 }
 
-/** `mcp__web-search__web_search` / `mcp__knowledge__kb_search` (or legacy `cherry-tools`) → bare name. */
+/** Resolve built-in lookup names, including those carried by the session gateway. */
 function citableCherryToolName(wireName: string): string | null {
-  const parsed = parseFunctionCallToolName(wireName)
+  const parsed = parseFunctionCallToolName(unwrapCherryGatewayToolName(wireName))
   if (!parsed || !isCitableServerForTool(parsed.serverPart, parsed.toolPart)) return null
   return CITABLE_TOOL_NAMES.has(parsed.toolPart) ? parsed.toolPart : null
 }

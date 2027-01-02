@@ -11,6 +11,9 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
@@ -27,6 +30,7 @@ import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { pluginTable } from '@data/db/schemas/plugin'
+import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -1427,6 +1431,97 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (!manager.isDestroyed) await manager._doDestroy()
     }
   })
+
+  it.each(['resume', 'disable', 'uninstall'] as const)(
+    'preserves migration enablement across a closed WAL database and honors %s',
+    async (action) => {
+      const file = path.join(tempRoot, 'upgrade.db')
+      await dbh.sqlite.backup(file)
+      let sqlite: Database.Database
+      const open = () => {
+        sqlite = new Database(file)
+        registerSqliteFunctions(sqlite)
+        sqlite.pragma('journal_mode = WAL')
+        sqlite.pragma('foreign_keys = ON')
+        const db = drizzle({ client: sqlite, casing: 'snake_case' })
+        MockMainDbServiceUtils.setDb(db)
+        return db
+      }
+      const db = open()
+      const fixture = await officialFixture(
+        {
+          server: (version) => `
+            import { defineServerPlugin, os } from '@cherrystudio/plugin-sdk/server'
+            export default defineServerPlugin({ id:'cherry.git', version:'${version}', setup(ctx) {
+              ctx.registerRpcRouter({ release: os.handler(async () => '${version}') })
+            } })
+          `
+        },
+        'cherry.git'
+      )
+      db.insert(pluginTable).values({ id: 'builtin.vcs', source: 'builtin', enabled: true }).run()
+      const started = Promise.withResolvers<void>()
+      const interrupted = Promise.withResolvers<never>()
+      manager.configureOfficialPlugins(fixture.client(), async (_pkg, signal) => {
+        signal.addEventListener('abort', () => interrupted.reject(signal.reason), { once: true })
+        started.resolve()
+        return interrupted.promise
+      })
+      try {
+        await manager._doInit()
+        const migration = manager._doAllReady()
+        await started.promise
+        expect(db.select().from(pluginTable).all()).toEqual(
+          expect.arrayContaining([expect.objectContaining({ id: 'builtin.vcs', enabled: false })])
+        )
+        expect(manager.listPlugins().find((item) => item.id === 'cherry.git')?.runtimeState).toBe('dormant')
+        if (action !== 'resume') {
+          interrupted.reject(new Error('Plugin preparation failed'))
+          await migration
+          expect(manager.listPlugins().find((item) => item.id === 'cherry.git')?.runtimeState).toBe('faulted')
+          if (action === 'disable') await manager.setEnabled('cherry.git', false)
+          else await manager.uninstall('cherry.git')
+        }
+        await manager._doStop()
+        await migration
+        await manager._doDestroy()
+        sqlite!.close()
+        open()
+
+        BaseService.resetInstances()
+        registry = new PluginRegistryService()
+        registry.registerProtectedDataPathsProvider(() => [])
+        manager = new PluginManagerService()
+        manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+        await manager._doInit()
+        await manager._doAllReady()
+        const saved = pluginInstallationService.getById('cherry.git')
+        const summary = manager.listPlugins().find((item) => item.id === 'cherry.git')
+        if (action === 'resume') {
+          expect(saved?.installState).toBe('installed-enabled')
+          expect(summary?.runtimeState).toBe('active')
+          expect(
+            await pluginHandlers['plugin.rpc.call'](
+              { pluginId: 'cherry.git', generation: summary!.generation, path: ['release'], input: undefined },
+              { senderId: 'first' }
+            )
+          ).toEqual({ ok: true, data: '1.0.0' })
+        } else if (action === 'disable') {
+          expect(saved?.installState).toBe('installed-disabled')
+          expect(summary?.runtimeState).toBe('dormant')
+        } else {
+          expect(saved).toBeNull()
+          expect(summary).toBeUndefined()
+        }
+      } finally {
+        interrupted.reject(new Error('Test cleanup'))
+        if (manager.isReady) await manager._doStop()
+        if (!manager.isDestroyed) await manager._doDestroy()
+        sqlite!.close()
+        MockMainDbServiceUtils.setDb(dbh.db)
+      }
+    }
+  )
 
   it('skips automatic official download when retired built-ins are disabled or owned by a non-builtin source', async () => {
     const fixture = await officialFixture(undefined, 'cherry.git')

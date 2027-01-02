@@ -17,6 +17,7 @@ import {
   platformFilesInstalled,
   restoreRuntimeFiles,
   remainingArchiveBytes,
+  importArchiveFiles,
   isArtifactInstalled,
   removeArtifact,
   sweepArtifactStaging
@@ -51,6 +52,7 @@ interface RuntimeArtifactState {
   reservations: number
   operation?:
     | ArtifactInstall
+    | { kind: 'import'; promise: Promise<void> }
     | { kind: 'sweep'; promise: Promise<RuntimeSweepResult> }
     | { kind: 'remove'; promise: Promise<void> }
 }
@@ -128,6 +130,27 @@ class RuntimeArtifactManager {
 
   hasDriftedReceipt(id: SharedArtifactId): boolean {
     return hasDriftedRuntimeReceipt(getSharedArtifact(id))
+  }
+
+  /** Installs every archive a bundle needs from a user-chosen folder, for offline machines. */
+  async import(id: SharedArtifactId, sourceDir: string, backend?: RuntimeAccelerator): Promise<void> {
+    const state = this.state(id)
+    // Wait until the artifact is free, re-checking each time: another caller can take the slot while
+    // this one is waiting, and copying two imports at once is what the single-operation guard exists
+    // to prevent.
+    while (state.operation) await state.operation.promise.catch(() => undefined)
+    const promise = this.run(state, async () => {
+      const artifact = getSharedArtifact(id)
+      const release = getRuntimeRelease(artifact)
+      if (!release) throw new Error(`Unsupported runtime: ${id}`)
+      const archives = [release.base, ...(backend ? (release.accelerators?.[backend] ?? []) : [])]
+      for (const archive of archives) {
+        if (platformFilesInstalled(artifact, archive)) continue
+        await importArchiveFiles(artifact, sourceDir, archive)
+      }
+    })
+    state.operation = { kind: 'import', promise }
+    await promise
   }
 
   async sweepAll(): Promise<SharedArtifactId[]> {
@@ -253,7 +276,10 @@ class RuntimeArtifactManager {
   /** Removes an artifact only after atomically excluding new users. */
   async removeIfUnused(id: SharedArtifactId, isReferenced: (id: SharedArtifactId) => boolean): Promise<boolean> {
     const state = this.state(id)
-    if (state.reservations || state.operation?.kind === 'sweep' || isReferenced(id)) return false
+    // An import in flight owns the artifact's files; removal must wait for the next sweep rather than
+    // pull them out from under the copy.
+    if (state.reservations || state.operation?.kind === 'sweep' || state.operation?.kind === 'import') return false
+    if (isReferenced(id)) return false
     const current = state.operation
     if (current?.kind === 'remove') {
       await current.promise

@@ -200,6 +200,62 @@ const supabirdManualApprovalTools = [
 // Require confirmation before the text of a user's file or draft is sent to Markdown Registry.
 const markdownregistryManualApprovalTools = ['trace_file', 'check_writing'] as const
 
+// Require confirmation before Automatio spends credits, acts for the user or stops running work. Free read-only and polling tools stay automatic.
+const automatioManualApprovalTools = [
+  'web_search',
+  'web_read_url',
+  'web_screenshot',
+  'crypto_get_prices',
+  'crypto_get_market_data',
+  'reddit_search',
+  'reddit_post',
+  'reddit_subreddit',
+  'reddit_domain_posts',
+  'reddit_user',
+  'youtube_video_info',
+  'youtube_comments',
+  'youtube_transcript',
+  'youtube_search',
+  'twitter_user',
+  'twitter_user_tweets',
+  'twitter_tweet_comments',
+  'twitter_search',
+  'twitter_tweet',
+  'twitter_followers',
+  'twitter_verified_followers',
+  'twitter_users',
+  'image_generate',
+  'image_analyze',
+  'video_analyze',
+  'video_generate',
+  'apify_search_actors',
+  'apify_actor_details',
+  'apify_run_actor',
+  'email_send',
+  'browser_batch_start',
+  'browser_batch_resume',
+  'browser_batch_cancel',
+  'seo_serp',
+  'run_task',
+  'browse_web',
+  'publish_website',
+  'send_message',
+  'start_chat',
+  'stop_chat',
+  'answer_chat',
+  'instruct_canvas',
+  'stop_canvas',
+  'upload_file',
+  'start_browser_task',
+  'steer_browser_task',
+  'stop_browser_task',
+  'http_request',
+  'save_browser_key'
+] as const
+
+// Require confirmation before Brewser runs a script, sends a request with the page's sign-in, or takes in a file.
+const brewserManualApprovalTools = ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link'] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -409,6 +465,28 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(markdownregistryManualApprovalTools),
     isActive: false,
     provider: 'Markdown Registry',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.automatio,
+    reference: 'https://automatio.ai/mcp',
+    type: 'streamableHttp',
+    baseUrl: 'https://automatio.ai/api/v1/mcp',
+    toolSettings: requireApproval(automatioManualApprovalTools),
+    isActive: false,
+    provider: 'Automatio',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.brewser,
+    reference: 'https://brewser.ai/install',
+    type: 'streamableHttp',
+    baseUrl: 'http://127.0.0.1:8080/mcp',
+    toolSettings: requireApproval(brewserManualApprovalTools),
+    isActive: false,
+    provider: 'Brewser',
     installSource: 'builtin',
     isTrusted: true
   }

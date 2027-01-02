@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.10.2
+
+### Patch Changes
+
+- [#31609](https://github.com/CherryHQ/cherry-studio/pull/31609) [`50ffaf3`](https://github.com/CherryHQ/cherry-studio/commit/50ffaf3278f472911fb67a23db556052d214a933) Thanks [@Finalitys](https://github.com/Finalitys)! - Report Exa MCP content-policy refusals with the `content_rejected` error code instead of the generic `provider_error`.
+
 ## 0.10.1
 
 ### Patch Changes

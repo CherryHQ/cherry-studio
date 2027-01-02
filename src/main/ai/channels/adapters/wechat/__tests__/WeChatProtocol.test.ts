@@ -15,10 +15,14 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('electron', () => ({
+  app: { getLocale: () => 'en-US' },
   net: { fetch: netFetchMock }
 }))
 
-import { WeixinBot } from '../WeChatProtocol'
+import { t } from '@main/i18n'
+
+import { createWeChatAdapter } from '../WeChatAdapter'
+import { type IncomingMessage, WeixinBot } from '../WeChatProtocol'
 
 const BASE_URL = 'https://ilink.example.com'
 let tokenDir: string
@@ -48,6 +52,116 @@ afterEach(async () => {
 })
 
 describe('WeixinBot media protocol', () => {
+  it.each([
+    { name: 'quoted image', item: { type: 2 }, hasBodyText: false },
+    { name: 'quoted voice', item: { type: 3 }, hasBodyText: false },
+    { name: 'quoted video', item: { type: 2 }, hasBodyText: false, quotedType: 5 },
+    { name: 'new text', item: { type: 1, text_item: { text: 'follow-up' } }, hasBodyText: true },
+    { name: 'new transcript', item: { type: 3, voice_item: { text: 'follow-up' } }, hasBodyText: true },
+    { name: 'whitespace body', item: { type: 1, text_item: { text: '  ' } }, hasBodyText: false }
+  ])('distinguishes $name from quoted context', ({ item, hasBodyText, quotedType = 3 }) => {
+    const bot = new WeixinBot({ tokenPath }) as unknown as {
+      toIncomingMessage: (message: Record<string, unknown>) => IncomingMessage
+    }
+    const incoming = bot.toIncomingMessage({
+      from_user_id: 'user-1',
+      message_type: 1,
+      create_time_ms: 0,
+      item_list: [{ ...item, ref_msg: { message_item: { type: quotedType } } }]
+    })
+
+    expect(incoming.text).toContain(quotedType === 5 ? '[quote: [video]]' : '[quote: [voice]]')
+    expect(incoming.hasBodyText).toBe(hasBodyText)
+  })
+
+  it.each([
+    { name: 'quoted image failure and reconnect', quoted: true, statuses: [503], body: '', reconnect: true },
+    { name: 'unquoted image failure', quoted: false, statuses: [503], body: '', reconnect: false },
+    { name: 'quoted image success', quoted: true, statuses: [200], body: '', reconnect: false },
+    { name: 'new body despite image failure', quoted: true, statuses: [503], body: 'follow-up', reconnect: false },
+    { name: 'partial quoted image failure', quoted: true, statuses: [200, 503], body: '', reconnect: false }
+  ])('delivers only usable content: $name', async ({ quoted, statuses, body, reconnect }) => {
+    const key = Buffer.from('00112233445566778899aabbccddeeff', 'hex')
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const cipher = createCipheriv('aes-128-ecb', key, null)
+    const encrypted = Buffer.concat([cipher.update(png), cipher.final()])
+    const quote = { title: 'Earlier message', message_item: { type: 1, text_item: { text: 'original message' } } }
+    const raw = {
+      message_id: 42,
+      from_user_id: 'user-1',
+      to_user_id: 'bot-user',
+      client_id: 'client-1',
+      create_time_ms: 0,
+      message_type: 1,
+      message_state: 2,
+      context_token: 'context-1',
+      item_list: [
+        ...statuses.map((_, index) => ({
+          type: 2,
+          image_item: { aeskey: key.toString('hex'), media: { encrypt_query_param: `image-${index}` } },
+          ...(quoted && index === 0 ? { ref_msg: quote } : {})
+        })),
+        ...(body ? [{ type: 1, text_item: { text: body } }] : [])
+      ]
+    }
+    let polls = 0
+    const receipts: string[] = []
+    netFetchMock.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.includes('/c2c/download?')) {
+        const index = Number(new URL(url).searchParams.get('encrypted_query_param')?.split('-')[1])
+        return Promise.resolve(new Response(statuses[index] === 200 ? encrypted : null, { status: statuses[index] }))
+      }
+      if (url.endsWith('/getupdates')) {
+        if (++polls === 1) return Promise.resolve(jsonResponse({ msgs: [raw] }))
+        return new Promise((_, reject) => {
+          options?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+      }
+      if (url.endsWith('/sendmessage')) {
+        const request = JSON.parse(options?.body as string)
+        receipts.push(request.msg.item_list[0].text_item.text)
+      }
+      return Promise.resolve(jsonResponse({ ret: 0 }))
+    })
+    const adapter = createWeChatAdapter({
+      channelId: 'channel-1',
+      channelType: 'wechat',
+      agentId: 'agent-1',
+      channelConfig: { token_path: tokenPath, allowed_chat_ids: [] }
+    })
+    const delivered: Array<{ text: string; images?: unknown }> = []
+    adapter.on('message', (message) => delivered.push({ text: message.text, images: message.images }))
+    try {
+      for (let attempt = 0; attempt < (reconnect ? 2 : 1); attempt++) {
+        polls = 0
+        receipts.length = 0
+        delivered.length = 0
+        await adapter.connect()
+        await vi.waitFor(() => expect(polls).toBe(2))
+        const images = statuses
+          .filter((status) => status === 200)
+          .map(() => ({ media_type: 'image/png', data: png.toString('base64') }))
+        const usable = Boolean(body || images.length)
+        const failed = statuses.includes(503)
+        expect.soft({ attempt, receipts, delivered }).toEqual({
+          attempt,
+          receipts: failed ? [t(usable ? 'common.channel_attachment_dropped' : 'common.channel_message_dropped')] : [],
+          delivered: usable
+            ? [
+                {
+                  text: [quoted ? '[quote: Earlier message | original message]' : '', body].filter(Boolean).join('\n'),
+                  images: images.length ? images : undefined
+                }
+              ]
+            : []
+        })
+        await adapter.disconnect()
+      }
+    } finally {
+      await adapter.disconnect()
+    }
+  })
+
   it('uploads and sends a document as a native FILE item', async () => {
     netFetchMock
       .mockResolvedValueOnce(jsonResponse({ upload_param: 'upload-token' }))

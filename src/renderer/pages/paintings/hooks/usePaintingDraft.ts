@@ -3,6 +3,11 @@ import { type SetStateAction, useCallback, useEffect, useLayoutEffect, useRef, u
 
 import { cacheService } from '@data/CacheService'
 import { useCurrentTabId } from '@renderer/hooks/tab'
+import {
+  getPaintingDraftCacheKey,
+  getPaintingDraftSentKey,
+  paintingDraftTransferService
+} from '@renderer/services/PaintingDraftTransferService'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { CachePaintingDraft } from '@shared/data/cache/cacheValueTypes'
 
@@ -12,8 +17,6 @@ import type { PaintingData } from '../model/types/paintingData'
 const IDLE_TTL = 24 * 60 * 60 * 1000
 
 type ShownModel = Pick<PaintingData, 'id' | 'providerId'> & { model: string }
-
-const getDraftCacheKey = (tabId: string) => `painting.draft.${tabId}` as const
 
 function toCachedDraft(
   painting: PaintingData,
@@ -48,8 +51,8 @@ function toCachedDraft(
 export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
   const tabId = useCurrentTabId()
   const [restored] = useState(() => {
-    const cached = tabId ? cacheService.get(getDraftCacheKey(tabId)) : undefined
-    return cached?.sent ? undefined : cached
+    const cached = tabId ? cacheService.get(getPaintingDraftCacheKey(tabId)) : undefined
+    return !cached || paintingDraftTransferService.isSent(cached) ? undefined : cached
   })
   const [currentPainting, setPainting] = useState<PaintingData>(() => ({
     ...createDefaultPainting(draftDefaults),
@@ -64,31 +67,67 @@ export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
     [currentPainting, draftDefaults]
   )
   const getUnsentDraftRef = useRef(getUnsentDraft)
+  const draftDefaultsRef = useRef(draftDefaults)
   useLayoutEffect(() => {
     getUnsentDraftRef.current = getUnsentDraft
-  }, [getUnsentDraft])
+    draftDefaultsRef.current = draftDefaults
+  }, [getUnsentDraft, draftDefaults])
   const keptDraftRef = useRef<CachePaintingDraft>(undefined)
+  const markingSentRef = useRef(false)
 
   useEffect(() => {
     if (!tabId) return
+    keptDraftRef.current = undefined
+    const unregister = paintingDraftTransferService.register(tabId, () => getUnsentDraftRef.current())
     return () => {
-      const key = getDraftCacheKey(tabId)
+      unregister()
+      const key = getPaintingDraftCacheKey(tabId)
       const draft = getUnsentDraftRef.current()
       keptDraftRef.current = draft
-      if (!draft) cacheService.delete(key)
-      // The record can arrive while the restored draft is shown; unchanged, it was sent and stays so.
-      else if (!isEqual(cacheService.get(key), { ...draft, sent: true })) cacheService.set(key, draft, IDLE_TTL)
+      // The record can arrive while the restored draft is shown or in another window; unchanged, it stays dropped.
+      if (!draft || paintingDraftTransferService.isSent(draft, cacheService.get(key))) cacheService.delete(key)
+      else cacheService.set(key, draft, IDLE_TTL)
     }
   }, [tabId])
 
+  const isUnsent = !currentPainting.persistedAt
+  const currentPaintingId = currentPainting.id
+
+  useEffect(() => {
+    if (!isUnsent) return
+    const clearIfSent = () => {
+      if (markingSentRef.current) return
+      const activeDraft = getUnsentDraftRef.current()
+      if (!activeDraft || activeDraft.id !== currentPaintingId) return
+      if (!paintingDraftTransferService.isSent(activeDraft)) return
+      if (tabId) cacheService.delete(getPaintingDraftCacheKey(tabId))
+      attachmentsRef.current = []
+      setPainting(createDefaultPainting(draftDefaultsRef.current))
+    }
+    clearIfSent()
+    return cacheService.subscribe(getPaintingDraftSentKey(currentPaintingId), clearIfSent)
+  }, [currentPaintingId, isUnsent, tabId])
+
   const setCurrentPainting = useCallback(
     (next: SetStateAction<PaintingData>) => {
-      // A submitted draft can get its record after the page is gone; it is no longer unsent then.
-      // A draft edited since then is a new one and stays.
-      if (tabId && keptDraftRef.current && typeof next !== 'function' && next.persistedAt) {
-        const key = getDraftCacheKey(tabId)
-        if (isEqual(cacheService.get(key), keptDraftRef.current))
-          cacheService.set(key, { ...keptDraftRef.current, sent: true }, IDLE_TTL)
+      // A submitted draft can get its record after the page unmounts or between snapshot and teardown.
+      // A draft edited since then produces a different fingerprint and stays.
+      if (typeof next !== 'function' && next.persistedAt) {
+        const activeDraft =
+          keptDraftRef.current ?? (next.generationStatus === 'running' ? getUnsentDraftRef.current() : undefined)
+        if (activeDraft) {
+          if (tabId) {
+            const key = getPaintingDraftCacheKey(tabId)
+            if (isEqual(cacheService.get(key), activeDraft))
+              cacheService.set(key, { ...activeDraft, sent: true }, IDLE_TTL)
+          }
+          markingSentRef.current = true
+          try {
+            paintingDraftTransferService.markSent(activeDraft)
+          } finally {
+            markingSentRef.current = false
+          }
+        }
       }
       setPainting(next)
     },

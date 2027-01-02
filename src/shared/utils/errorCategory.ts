@@ -81,13 +81,23 @@ export function isIncompleteMaxOutputTokensError(error: unknown): error is { mes
   )
 }
 
+// Pi's OpenAI Responses adapter prefixes the status as "<provider> API error (500): ".
+// Providers registered by Pi Durable are either a routed cherry-gateway id or a configured provider id.
+const PROVIDER_IDENTITY = String.raw`(?:cherry-gateway\/[0-9a-f]{64}|cherry-gateway\/[A-Za-z0-9._-]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9][A-Za-z0-9._:-]*)`
+const LEADING_PROVIDER_SERVER_STATUS = new RegExp(
+  String.raw`^\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|${PROVIDER_IDENTITY}\s+API error \((5\d{2})\):|(?:Request rejected|API error) \((5\d{2})\):?)`,
+  'i'
+)
+
 /** Recover only a leading HTTP 5xx status prefix, never a status mentioned inside prose. */
 export function extractProviderServerStatus(text: string): number | undefined {
-  const match =
-    /^\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|(?:Request rejected|API error) \((5\d{2})\))/i.exec(
-      text
-    )
-  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]) : undefined
+  const match = LEADING_PROVIDER_SERVER_STATUS.exec(text)
+  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6]) : undefined
+}
+
+/** Remove a leading 5xx status prefix so the remaining provider payload can be inspected. */
+export function stripProviderServerStatusPrefix(text: string): string {
+  return text.replace(LEADING_PROVIDER_SERVER_STATUS, '').trimStart()
 }
 
 // Groq's entitlement response links to billing; the host confines this exception

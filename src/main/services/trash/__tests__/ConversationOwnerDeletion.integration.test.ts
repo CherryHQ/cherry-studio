@@ -13,7 +13,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { assistantDataService } from '@data/services/AssistantService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
-import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 import { TrashService } from '../TrashService'
@@ -194,25 +194,30 @@ describe('conversation owner permanent deletion', () => {
   })
 
   describe('built-in roles', () => {
-    const setRole = (builtin_role: BuiltinAgentRole, deletedAt: number | null = null) =>
+    const setRole = (builtin_role: string, deletedAt: number | null = null) =>
       dbh.db.update(agentTable).set({ configuration: { builtin_role }, deletedAt }).run()
 
-    it('refuses to archive or delete an active Cherry Doctor and leaves its running work alone', async () => {
-      setRole(BUILTIN_AGENT_ROLE.DOCTOR)
-      const before = {
-        agents: dbh.db.select().from(agentTable).all(),
-        sessions: dbh.db.select().from(agentSessionTable).all()
+    it.each([BUILTIN_AGENT_ROLE.DOCTOR, 'role-from-a-newer-version'])(
+      'refuses to archive or delete an active %s role and leaves its running work alone',
+      async (role) => {
+        setRole(role)
+        // A busy error here would mean the role is only checked after the session cascade has started.
+        mocks.runtimeBusy = true
+        const before = {
+          agents: dbh.db.select().from(agentTable).all(),
+          sessions: dbh.db.select().from(agentSessionTable).all()
+        }
+        const service = new AgentLifecycleService()
+        mocks.closeSession.mockClear()
+
+        await expect(service.archiveAgent('agent', { archiveSessions: true })).rejects.toThrow('cannot be deleted')
+        await expect(service.deleteActiveAgentPermanently('agent', true)).rejects.toThrow('cannot be deleted')
+
+        expect(dbh.db.select().from(agentTable).all()).toEqual(before.agents)
+        expect(dbh.db.select().from(agentSessionTable).all()).toEqual(before.sessions)
+        expect(mocks.closeSession).not.toHaveBeenCalled()
       }
-      const service = new AgentLifecycleService()
-      mocks.closeSession.mockClear()
-
-      await expect(service.archiveAgent('agent', { archiveSessions: true })).rejects.toThrow('cannot be deleted')
-      await expect(service.deleteActiveAgentPermanently('agent', true)).rejects.toThrow('cannot be deleted')
-
-      expect(dbh.db.select().from(agentTable).all()).toEqual(before.agents)
-      expect(dbh.db.select().from(agentSessionTable).all()).toEqual(before.sessions)
-      expect(mocks.closeSession).not.toHaveBeenCalled()
-    })
+    )
 
     it('still purges a Cherry Doctor that is already in the archive', async () => {
       const service = new AgentLifecycleService()

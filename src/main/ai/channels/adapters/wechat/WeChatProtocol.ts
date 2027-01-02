@@ -114,6 +114,8 @@ interface WeixinMessage {
 export interface IncomingMessage {
   userId: string
   text: string
+  /** Whether the message contains new text or a voice transcript, excluding quoted context. */
+  hasBodyText?: boolean
   type: 'text' | 'image' | 'voice' | 'file' | 'video'
   _contextToken: string
   timestamp: Date
@@ -1207,6 +1209,11 @@ export class WeixinBot {
     return {
       userId: message.from_user_id,
       text: extractText(message.item_list),
+      hasBodyText: message.item_list.some(
+        (item) =>
+          (item.type === MessageItemType.TEXT && !!item.text_item?.text.trim()) ||
+          (item.type === MessageItemType.VOICE && !!item.voice_item?.text?.trim())
+      ),
       type: detectType(message.item_list),
       _contextToken: message.context_token,
       timestamp: new Date(message.create_time_ms),

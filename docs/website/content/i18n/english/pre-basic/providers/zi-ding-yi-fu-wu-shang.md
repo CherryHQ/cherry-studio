@@ -178,6 +178,18 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → OpenAI:** `https://api.hubris.pro/v1`
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `openai/gpt-6.2-sol`, `anthropic/claude-sonnet-5.6`, or `deepseek/deepseek-v4.1-flash`. IDs always include the vendor prefix. See [all models and prices](https://hubris.pro/models) and the [setup guide with screenshots](https://hubris.pro/docs/integrations/cherry-studio) (both in Russian).
 
+## Using QuickSilver Pro as a Custom AI Service Provider
+
+[QuickSilver Pro](https://quicksilverpro.io/) is an independent, prepaid gateway that serves models from several makers through OpenAI-compatible and Anthropic-compatible endpoints. Requests are run by compute partners; see the [privacy policy](https://quicksilverpro.io/privacy/).
+
+1.  **Get an API Key:** Sign in to the [QuickSilver Pro dashboard](https://quicksilverpro.io/dashboard/), add credit, and create an API key. The key is shown only once.
+2.  **Add QuickSilver Pro in Cherry Studio:**
+    *   **Provider Name:** `QuickSilver Pro`
+    *   **API Key:** Paste your QuickSilver Pro API key.
+    *   **Endpoint settings → OpenAI:** `https://api.quicksilverpro.io/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.

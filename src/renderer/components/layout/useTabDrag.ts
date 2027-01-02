@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { loggerService } from '@logger'
 import type { Tab } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
+import { paintingDraftTransferService } from '@renderer/services/PaintingDraftTransferService'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { applyHorizontalRubberBandTranslateX } from './tabDragRubberBand'
@@ -50,6 +51,8 @@ interface DragRuntimeState {
   tabType: 'pinned' | 'normal'
   detachedCreated: boolean
   tabClosed: boolean
+  detachPosition?: { x: number; y: number }
+  released?: boolean
   originalRects: Map<string, HorizontalRect>
   strip: ReturnType<typeof measureTabStrip>
   pinnedGap: number
@@ -289,20 +292,25 @@ export function useTabDrag({
 
       // Detach mode: create/move window
       if (canDetach && (dragState.mode === 'detach' || (isOutsideTabBar && Math.abs(deltaY) > DETACH_THRESHOLD))) {
+        dragRef.current.detachPosition = { x: e.screenX - 400, y: e.screenY - 20 }
         if (!dragRef.current.detachedCreated) {
           const allTabs = [...pinnedTabs, ...normalTabs]
           const tab = allTabs.find((t) => t.id === dragState.tabId)
           if (tab) {
             const drag = dragRef.current
-            void ipcApi
-              .request('tab.detach', {
-                ...tab,
-                x: e.screenX - 400,
-                y: e.screenY - 20
-              })
+            void paintingDraftTransferService
+              .snapshot(tab)
+              .then((transfer) =>
+                ipcApi.request('tab.detach', {
+                  ...transfer,
+                  ...drag.detachPosition
+                })
+              )
               .then(() => {
                 closeTab(tab.id)
                 drag.tabClosed = true
+                window.electron.ipcRenderer.send(IpcChannel.Tab_MoveWindow, { tabId: tab.id, ...drag.detachPosition })
+                if (drag.released) void ipcApi.request('tab.drag_end')
               })
               .catch((error) => {
                 logger.error('Tab detach failed', error)
@@ -343,15 +351,17 @@ export function useTabDrag({
       // key off the ref that the detach branch sets synchronously.
       const detaching = dragState.mode === 'detach' || dragRef.current.detachedCreated
       if (detaching) {
-        // Send the final position even when no further pointermove follows the detach.
-        if (dragRef.current.detachedCreated) {
+        const drag = dragRef.current
+        drag.detachPosition = { x: e.screenX - 400, y: e.screenY - 20 }
+        drag.released = true
+        // A pending attachment read has no destination window to move yet.
+        if (drag.tabClosed) {
           window.electron.ipcRenderer.send(IpcChannel.Tab_MoveWindow, {
             tabId: dragState.tabId,
-            x: e.screenX - 400,
-            y: e.screenY - 20
+            ...drag.detachPosition
           })
+          void ipcApi.request('tab.drag_end')
         }
-        void ipcApi.request('tab.drag_end')
       } else if (dragState.mode === 'reorder') {
         didDragRef.current = true
         const list = dragRef.current.tabType === 'pinned' ? pinnedTabs : normalTabs

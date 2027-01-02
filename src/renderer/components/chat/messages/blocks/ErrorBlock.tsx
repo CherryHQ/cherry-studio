@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronRight, X } from 'lucide-react'
 import React, { useCallback, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
+import { executionFailureSchema } from '@cherrystudio/remote-protocol/failure'
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
@@ -85,11 +86,23 @@ const ErrorMessage: React.FC<{
   const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
   const errorKey = `error.${error?.message}`
   const localModelFailure = getLocalModelResolutionFailure(error)
-  let errorStatus =
+  const outerStatus =
     error && ('status' in error || 'statusCode' in error)
       ? ((error as Record<string, unknown>).status as number | undefined) ||
         ((error as Record<string, unknown>).statusCode as number | undefined)
       : undefined
+  // Older saved error parts keep the HTTP status only in the validated execution failure.
+  const storedFailure = error ? executionFailureSchema.safeParse(error.executionFailure) : undefined
+  // A retry error carries no status of its own: the terminal attempt's status is the one that applies.
+  const retryRecord = error as Record<string, unknown> | undefined
+  const retryAttempts = Array.isArray(retryRecord?.errors) ? (retryRecord.errors as unknown[]) : []
+  const terminalAttempt = retryRecord?.lastError ?? retryAttempts[retryAttempts.length - 1]
+  const terminalStatus =
+    typeof terminalAttempt === 'object' && terminalAttempt !== null
+      ? ((terminalAttempt as Record<string, unknown>).statusCode as number | undefined)
+      : undefined
+  const storedStatus = storedFailure?.success ? storedFailure.data.failure.context?.statusCode : undefined
+  const errorStatus = outerStatus ?? storedStatus ?? (typeof terminalStatus === 'number' ? terminalStatus : undefined)
 
   if (i18n.exists(i18nKey)) {
     const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
@@ -153,29 +166,31 @@ const ErrorMessage: React.FC<{
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
 
-  // Only restore payment guidance when both the diagnosis and the persisted failure agree.
-  if (error && errorStatus === undefined && category === 'quota') {
-    const snapshot = getProviderFailureSnapshot(error)
-    if (snapshot?.category === 'quota' && snapshot.statusCode === 402) errorStatus = snapshot.statusCode
-  }
+  const conflictingStoredPayment =
+    outerStatus === undefined &&
+    storedStatus === 402 &&
+    (category !== 'quota' || !error || getProviderFailureSnapshot(error)?.category !== 'quota')
 
   // Skip generic HTTP advice that conflicts with the provider diagnosis.
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !isUpstreamGatewayRejection(error) &&
+    !conflictingStoredPayment &&
     !(errorStatus === 429 && category === 'quota') &&
     !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&
     !(errorStatus === 400 && diagnosisKey === 'error.diagnosis.image_count_limit')
   ) {
+    const providerMessage = providerErrorText(error)
     return (
       <span>
-        {t(getHttpMessageLabelKey(errorStatus.toString()))} {providerErrorText(error)}
+        {t(getHttpMessageLabelKey(errorStatus.toString()))}
+        {providerMessage ? ` ${providerMessage}` : ''}
       </span>
     )
   }
 
-  return providerErrorText(error)
+  return providerErrorText(error) || t('error.unknown')
 }
 
 const MessageErrorInfo: React.FC<{

@@ -43,6 +43,7 @@ import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileNameFromHtmlTitle } from '@renderer/utils/formats'
 import { stripMetaRefresh } from '@renderer/utils/htmlArtifact'
+import { captureScrollableIframeAsDataUrl, ImageCaptureEvent } from '@renderer/utils/image'
 
 const logger = loggerService.withContext('HtmlArtifactView')
 
@@ -258,12 +259,15 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
   html,
   title,
   zoom,
-  onHeightChange
+  onHeightChange,
+  captureActive = true
 }: {
   html: string
   title: string
   zoom: number
   onHeightChange: (height: number) => void
+  /** False while the preview surface is hidden behind the source view, so export never rasterizes it. */
+  captureActive?: boolean
 }) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -374,8 +378,96 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
     }
   }, [html, isScrollActiveRef, onHeightChange, scrollRuntime, zoomScale])
 
+  // Image export: the clone pipeline can't see the iframe's styled document, so swap in a snapshot.
+  // A hidden preview must not join the capture: export prepares every marked descendant before the
+  // outer visibility filter, so its restricted-iframe rejection would abort an unrelated export.
+  useEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport || !captureActive) return
+
+    const prepare = async () => {
+      const iframe = iframeRef.current
+      if (!iframe) return () => {}
+      const frameDocument = iframe.contentDocument
+      const frameWindow = iframe.contentWindow
+      const scrollLeft = frameWindow?.scrollX ?? 0
+      const scrollTop = frameWindow?.scrollY ?? 0
+      const innerScrollPositions: Array<{ element: Element; left: number; top: number }> = []
+      if (frameDocument) {
+        for (const element of frameDocument.querySelectorAll('*')) {
+          if (element === frameDocument.documentElement || element === frameDocument.scrollingElement) continue
+          if (element.scrollTop !== 0 || element.scrollLeft !== 0) {
+            innerScrollPositions.push({ element, left: element.scrollLeft, top: element.scrollTop })
+          }
+        }
+      }
+      const documentWidth = Math.max(
+        frameDocument?.body?.scrollWidth ?? 0,
+        frameDocument?.documentElement.scrollWidth ?? 0,
+        iframe.clientWidth
+      )
+      const dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, { restrictToLocalResources: true })
+      // Both outer export entry points abort on a rejected preparation. Never leave the
+      // live iframe for an unrestricted retry: the parent clone is outside its CSP.
+      if (!dataUrl) throw new Error('Restricted HTML preview image capture failed')
+      const snapshot = document.createElement('img')
+      snapshot.src = dataUrl
+      snapshot.alt = ''
+      // The full-document raster replaces a viewport. Offset in document CSS pixels here;
+      // the existing zoom layer scales both the image and the offsets exactly once.
+      snapshot.style.display = 'block'
+      snapshot.style.maxWidth = 'none'
+      snapshot.style.width = documentWidth > 0 ? `${documentWidth}px` : '100%'
+      snapshot.style.height = 'auto'
+      snapshot.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`
+      const previousDisplay = iframe.style.display
+      iframe.style.display = 'none'
+      iframe.after(snapshot)
+      return () => {
+        snapshot.remove()
+        iframe.style.display = previousDisplay
+        // Force layout after display:none teardown before restoring live preview scroll offsets.
+        iframe.getBoundingClientRect()
+        frameDocument?.documentElement?.getBoundingClientRect()
+        if (frameWindow && (frameWindow.scrollX !== scrollLeft || frameWindow.scrollY !== scrollTop)) {
+          try {
+            frameWindow.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'instant' })
+          } catch {
+            const root = frameDocument?.scrollingElement ?? frameDocument?.documentElement
+            if (root) {
+              root.scrollLeft = scrollLeft
+              root.scrollTop = scrollTop
+            }
+          }
+        }
+        for (const { element, left, top } of innerScrollPositions) {
+          if (element.scrollLeft === left && element.scrollTop === top) continue
+          if (typeof element.scrollTo === 'function') {
+            try {
+              element.scrollTo({ left, top, behavior: 'instant' })
+              continue
+            } catch {
+              // Fallback for environments (e.g. jsdom) that lack scrollTo or reject ScrollToOptions.
+            }
+          }
+          element.scrollLeft = left
+          element.scrollTop = top
+        }
+      }
+    }
+    const onPrepare = (event: Event) => {
+      if (event instanceof ImageCaptureEvent) event.preparations.push(prepare())
+    }
+    viewport.addEventListener(ImageCaptureEvent.type, onPrepare)
+    return () => viewport.removeEventListener(ImageCaptureEvent.type, onPrepare)
+  }, [captureActive])
+
   return (
-    <div ref={viewportRef} data-testid="adaptive-html-preview" className="relative h-full w-full overflow-hidden">
+    <div
+      ref={viewportRef}
+      data-image-capture-content={captureActive ? '' : undefined}
+      data-testid="adaptive-html-preview"
+      className="relative h-full w-full overflow-hidden">
       <div
         data-testid="adaptive-html-zoom-layer"
         className="origin-top-left"
@@ -548,7 +640,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
 
   if (!showCode && isPreviewBlocked && !isPopupOpen) {
     return (
-      <div data-testid="html-artifact-view" className="flex w-full items-center gap-1">
+      <div data-testid="html-artifact-view" data-html-artifact="" className="flex w-full items-center gap-1">
         <HtmlArtifactConsentCard
           title={title}
           description={t('html_artifacts.interactive_preview.description')}
@@ -580,12 +672,21 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
           style={{ height: surfaceHeight }}>
           <div className="relative h-full min-h-0 overflow-hidden bg-background">
             {shouldMountPreview && (
-              <div className={cn('h-full min-h-0', showCode && 'hidden')} aria-hidden={showCode || undefined}>
+              <div
+                data-html-artifact={requiresUserConsent ? '' : undefined}
+                className={cn('h-full min-h-0', showCode && 'hidden')}
+                aria-hidden={showCode || undefined}>
                 {requiresUserConsent ? (
                   // Not paced: the webview may only ever load the exact bytes the user consented to.
                   <InteractiveHtmlPreview html={html} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
                 ) : (
-                  <AdaptiveHtmlPreview html={previewHtml} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
+                  <AdaptiveHtmlPreview
+                    html={previewHtml}
+                    title={title}
+                    zoom={zoom}
+                    onHeightChange={setPreviewHeight}
+                    captureActive={!showCode}
+                  />
                 )}
               </div>
             )}

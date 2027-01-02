@@ -355,21 +355,6 @@ export const pluginRequestSchemas = {
     input: publicationOwner.extend({ route: pageRoute, dark: z.boolean(), force: z.boolean().optional() }),
     output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
   }),
-  'plugin.page.decide': defineRoute({
-    input: z.strictObject({ id: z.uuid(), token: z.uuid(), accept: z.boolean() }),
-    output: z.discriminatedUnion('kind', [
-      z.strictObject({
-        kind: z.literal('quote'),
-        sessionId: z.string().min(1),
-        selectedText: z.string().min(1).max(pageActionPreviewLimit)
-      }),
-      z.strictObject({
-        kind: z.literal('window'),
-        action: pageWindowActionSchema
-      }),
-      z.strictObject({ kind: z.literal('done') })
-    ])
-  }),
   'plugin.page.complete': defineRoute({
     input: z.strictObject({
       id: z.uuid(),
@@ -523,7 +508,13 @@ export type PluginEventSchemas = {
   } & PluginEventMeta
   'plugin.access_changed': { readonly pluginId?: string }
   'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
-  'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
+  'plugin.page.action': {
+    id: string
+    token: string
+    action:
+      | { kind: 'quote'; sessionId: string; selectedText: string }
+      | { kind: 'window'; action: z.output<typeof pageWindowActionSchema> }
+  }
   'plugin.page.closed': { id: string }
   'plugin.surface.invalidate': { pluginId: string; generation: number; instance: string }
   'plugin.surface.reset': { pluginId: string; generation: number }

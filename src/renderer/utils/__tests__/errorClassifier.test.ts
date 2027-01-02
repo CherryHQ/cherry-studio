@@ -100,6 +100,18 @@ describe('classifyError', () => {
     })
   })
 
+  it.each([
+    '500: {"error":{"cause":{"name":"Error","message":"net::ERR_NETWORK_ACCESS_DENIED"},"message":"net::ERR_NETWORK_ACCESS_DENIED","type":"server_error","code":"internal_error"}}',
+    'OpenAI API error (500): {"cause":{"name":"Error","message":"net::ERR_NETWORK_ACCESS_DENIED"},"message":"net::ERR_NETWORK_ACCESS_DENIED","type":"server_error","code":"internal_error"}'
+  ])('keeps a transport failure diagnosed as network despite its synthetic 500 envelope: %s', (message) => {
+    const error = makeError({ message, providerErrorCategory: 'network' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'network',
+      i18nKey: 'error.diagnosis.network',
+      navTarget: '/settings/general'
+    })
+  })
+
   it('identifies only a 400 with the complete auto tool choice configuration error', () => {
     const message = "'AUTO' tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"
     const key = 'error.diagnosis.auto_tool_choice_unsupported'

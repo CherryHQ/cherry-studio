@@ -11,7 +11,13 @@ import {
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import {
+  classifyErrorCategory,
+  extractProviderServerStatus,
+  isDashScopeModerationError,
+  stripProviderServerStatusPrefix,
+  type ErrorCategory
+} from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 import { clampSurrogateBoundary } from '../utils/text'
 
@@ -20,6 +26,9 @@ const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
 const MAX_PROVIDER_ERROR_DECODE_DEPTH = 3
 const MAX_NESTED_PROVIDER_ERROR_DEPTH = 5
 const NON_ACTIONABLE_PROVIDER_TEXT = new Set(['null', 'undefined', '[object object]', '{}', '[]'])
+// Also the documented wrapper shape `API Error: 400 null (request id: …)`; the status survives separately.
+const STATUS_ONLY_PROVIDER_TEXT =
+  /^(?:API Error:\s*)?[45]\d{2}\s+(?:null|undefined|\[object object\])(?:\s*\(request id:[^)\n]*\))?$/i
 const HTML_DOCUMENT_PATTERN = /(?:<!doctype\s+html\b|<html(?:\s|>))/i
 const JSON_CONTAINER_PATTERN = /\{\s*(?:["'{[]|\}|[^\s{}[\],:]+\s*:)|\[(?!\s*\d+(?:\s*,\s*\d+)*\s*\])[^\]]*(?:\]|$)/i
 const TOOL_INPUT_DIAGNOSTIC_PATTERN =
@@ -120,7 +129,9 @@ const SAFE_AI_SDK_STRING_FIELDS = [
 function actionableText(value: unknown): string {
   if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
   const text = value.trim()
-  return text && !NON_ACTIONABLE_PROVIDER_TEXT.has(text.toLowerCase()) ? redactSecretText(text) : ''
+  return text && !NON_ACTIONABLE_PROVIDER_TEXT.has(text.toLowerCase()) && !STATUS_ONLY_PROVIDER_TEXT.test(text)
+    ? redactSecretText(text)
+    : ''
 }
 
 function containsEncodedContainer(text: string): boolean {
@@ -369,7 +380,10 @@ function prefixedPayload(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return undefined
   const trimmed = value.trimStart()
   const stripped = trimmed.replace(HTTP_STATUS_JSON_PREFIX, '')
-  return stripped !== trimmed ? stripped : undefined
+  if (stripped !== trimmed) return stripped
+  if (extractProviderServerStatus(trimmed) === undefined) return undefined
+  const providerStripped = stripProviderServerStatusPrefix(trimmed)
+  return providerStripped !== trimmed ? providerStripped : undefined
 }
 
 function framedMessagePayload(value: unknown): string | undefined {

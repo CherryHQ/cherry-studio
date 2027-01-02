@@ -129,17 +129,11 @@ function PluginAccess({ engines, hostAccess }: Pick<PluginManifestPreview, 'engi
   )
 }
 
-export function MarketplacePluginDetails({
-  manifest,
-  summary,
-  icon,
-  source,
-  changelog,
-  installedVersion,
-  incompatible,
-  children
-}: {
-  manifest: PluginManifestPreview
+type MarketplacePluginDetailsProps = (
+  | { manifest: PluginManifestPreview; name?: string }
+  | { manifest?: PluginManifestPreview; name: string }
+) & {
+  version?: string
   summary?: string
   icon?: ReactNode
   source?: string
@@ -147,40 +141,57 @@ export function MarketplacePluginDetails({
   installedVersion?: string
   incompatible?: OfficialPluginRelease['incompatible']
   children?: ReactNode
-}) {
+}
+
+export function MarketplacePluginDetails({
+  manifest,
+  name,
+  version,
+  summary,
+  icon,
+  source,
+  changelog,
+  installedVersion,
+  incompatible,
+  children
+}: MarketplacePluginDetailsProps) {
   const { t } = useTranslation()
-  const { display, version, engines, hostAccess } = manifest
-  const description = summary || display.shortDescription
-  const links = [
-    { label: t('settings.plugins.infoWebsite'), url: display.websiteUrl },
-    { label: t('marketplace.view_repository'), url: display.repository },
-    { label: t('settings.plugins.infoPrivacyPolicy'), url: display.privacyPolicyUrl },
-    { label: t('settings.plugins.infoTermsOfService'), url: display.termsOfServiceUrl }
-  ]
+  const display = manifest?.display
+  const resolvedName = display?.displayName?.trim() || name?.trim() || manifest?.name || ''
+  const resolvedVersion = manifest?.version || version
+  const description = summary || display?.shortDescription
+  const links = display
+    ? [
+        { label: t('settings.plugins.infoWebsite'), url: display.websiteUrl },
+        { label: t('marketplace.view_repository'), url: display.repository },
+        { label: t('settings.plugins.infoPrivacyPolicy'), url: display.privacyPolicyUrl },
+        { label: t('settings.plugins.infoTermsOfService'), url: display.termsOfServiceUrl }
+      ]
+    : []
 
   return (
     <MarketplaceDetailContent size="lg">
       <MarketplaceDetailHeader
-        name={display.displayName}
-        description={description || display.displayName}
+        name={resolvedName}
+        description={description || resolvedName}
         type={source ?? t('settings.plugins.title')}
         icon={icon}>
-        {(display.developerName || version || display.license) && (
+        {(display?.developerName || resolvedVersion || display?.license) && (
           <div className="mt-1 flex flex-wrap gap-x-3 text-xs wrap-anywhere text-muted-foreground">
-            {display.developerName && <span>{display.developerName}</span>}
-            {version && (
+            {display?.developerName && <span>{display.developerName}</span>}
+            {resolvedVersion && (
               <span>
-                {t('marketplace.version')} <span>{version}</span>
+                {t('marketplace.version')} <span>{resolvedVersion}</span>
               </span>
             )}
-            {display.license && <span>{display.license}</span>}
+            {display?.license && <span>{display.license}</span>}
           </div>
         )}
       </MarketplaceDetailHeader>
       <MarketplaceDetailBody>
         {incompatible && <Alert type="warning" showIcon description={t('marketplace.plugin.incompatibleNotice')} />}
         {description && <p className="text-sm text-pretty wrap-anywhere">{description}</p>}
-        {display.keywords?.length ? (
+        {display?.keywords?.length ? (
           <div className="flex flex-wrap gap-1">
             {[...new Set(display.keywords)].map((word) => (
               <Badge key={word} variant="secondary" className="max-w-full truncate">
@@ -192,7 +203,7 @@ export function MarketplacePluginDetails({
         {changelog && changelog.length > 0 && (
           <PluginChangelogPreview entries={changelog} installedVersion={installedVersion} />
         )}
-        <PluginAccess engines={engines} hostAccess={hostAccess} />
+        {manifest && <PluginAccess engines={manifest.engines} hostAccess={manifest.hostAccess} />}
         {links.some(({ url }) => url) && (
           <div className="-mx-2 flex flex-wrap">
             {links.map(

@@ -26,6 +26,7 @@ import {
 import { SettingDivider, SettingRow, SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
+import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
 import type { useRelayPreferences } from './useRelayPreferences'
 
@@ -73,6 +74,10 @@ export function RemoteConnectionSettings({
   const [isConfiguringCustom, setIsConfiguringCustom] = useState(false)
   const relayChoice: RelayChoice = isConfiguringCustom ? 'custom' : persistedRelayChoice
   const isOfficialSelected = relayChoice === 'official'
+  const isCustomActive = enabled && isPersistedCustom
+  const parsedSavedOrigin = isCustomActive && origin ? relayOriginSchema.safeParse(origin) : null
+  const isEffectiveOfficial =
+    isOfficialSelected || (!!parsedSavedOrigin?.success && isOfficialRelayOrigin(parsedSavedOrigin.data))
 
   const identityFailure = useSharedCacheValue('feature.remote_access.identity_failure')
   const runtime = useSharedCacheValue('feature.remote_access.relay_status')?.status
@@ -81,17 +86,17 @@ export function RemoteConnectionSettings({
     loadState,
     login,
     isAuthorizing
-  } = useCherryAccountSession(isOfficialSelected || runtime === 'sign_in_required')
+  } = useCherryAccountSession(isEffectiveOfficial || runtime === 'sign_in_required')
 
   const isLoginRequired =
-    isOfficialSelected &&
+    isEffectiveOfficial &&
     (runtime === 'sign_in_required' ||
       (runtime !== 'connected' && runtime !== 'entitlement_required' && !!account && account.phase !== 'signed-in'))
-  const isAccountLoading = isOfficialSelected && runtime !== 'connected' && !isLoginRequired && loadState === 'loading'
-  const isPlanRequired = isOfficialSelected && enabled && runtime === 'entitlement_required'
-  const isCustomActive = enabled && isPersistedCustom
+  const isPlanRequired = isEffectiveOfficial && enabled && runtime === 'entitlement_required'
+  const isAccountLoading =
+    isEffectiveOfficial && runtime !== 'connected' && !isLoginRequired && !isPlanRequired && loadState === 'loading'
   const isOfficialConnected = isOfficialSelected && enabled && runtime === 'connected'
-  const isCustomConnected = relayChoice === 'custom' && isCustomActive && runtime === 'connected'
+  const isCustomConnected = isCustomActive && runtime === 'connected'
 
   const [isInvalid, setIsInvalid] = useState(false)
   const address = draft ?? origin ?? ''
@@ -149,16 +154,16 @@ export function RemoteConnectionSettings({
 
   const relayInlineStatus = (() => {
     if (relayChoice === 'off' || (identityFailure && runtime === 'unavailable')) return null
+    if (isAccountLoading) {
+      return <span className="text-xs text-muted-foreground">{t('common.loading')}</span>
+    }
+    if (isLoginRequired) {
+      return <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.disconnected')}</span>
+    }
+    if (isPlanRequired) {
+      return null
+    }
     if (relayChoice === 'official') {
-      if (isAccountLoading) {
-        return <span className="text-xs text-muted-foreground">{t('common.loading')}</span>
-      }
-      if (isLoginRequired) {
-        return <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.disconnected')}</span>
-      }
-      if (isPlanRequired) {
-        return null
-      }
       if (isOfficialConnected) {
         return (
           <span className="inline-flex items-center gap-1.5 text-xs text-success">
@@ -241,6 +246,10 @@ export function RemoteConnectionSettings({
               {t('deviceConnections.relay.view_plans')}
             </Button>
           </SettingRow>
+        )}
+
+        {relayChoice === 'custom' && (isLoginRequired || isPlanRequired) && (
+          <SettingDivider className={settingsFlatDividerClassName} />
         )}
 
         {relayChoice === 'custom' && (
