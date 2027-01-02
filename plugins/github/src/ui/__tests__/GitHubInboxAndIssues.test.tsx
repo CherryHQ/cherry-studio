@@ -504,11 +504,21 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
 
     const { rerender } = render(visible)
     await screen.findByRole('button', { name: new RegExp(oldTitle) })
+    // Initial mount skips redundant auth.status when readPage already provided an authenticated account.
+    expect(mockAuthStatus).not.toHaveBeenCalled()
     rerender(away)
 
-    const auth = await mockAuthStatus.mock.results[0].value
+    const auth: GhAuthStatus = {
+      installed: true,
+      authenticated: true,
+      binaryPath: '/opt/homebrew/bin/gh',
+      version: '2.65.0',
+      host: 'github.com',
+      username: 'alice'
+    }
+    const isReopen = navigation === 'reopening the page'
     const pendingAuth = Promise.withResolvers<GhAuthStatus>()
-    mockAuthStatus.mockImplementationOnce(() => pendingAuth.promise)
+    if (!isReopen) mockAuthStatus.mockImplementationOnce(() => pendingAuth.promise)
 
     const response = Promise.withResolvers<void>()
     if (isIssue) {
@@ -527,7 +537,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     rerender(visible)
     const expectVisibleRows = () => {
       const row = screen.queryByRole<HTMLButtonElement>('button', { name: new RegExp(oldTitle) })
-      if (navigation === 'reopening the page') expect(row).toBeNull()
+      if (isReopen) expect(row).toBeNull()
       else {
         expect(row?.disabled).toBe(false)
         if (!isIssue)
@@ -535,23 +545,31 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       }
     }
     expectVisibleRows()
-    expect(list).toHaveBeenCalledTimes(1)
-    pendingAuth.resolve(auth)
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    if (isReopen) {
+      // Fresh mount skips auth.status and fetches the list directly.
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+      expect(mockAuthStatus).not.toHaveBeenCalled()
+    } else {
+      expect(list).toHaveBeenCalledTimes(1)
+      pendingAuth.resolve(auth)
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    }
     expectVisibleRows()
     response.resolve()
     await screen.findByRole('button', { name: new RegExp(newTitle) })
     expect(screen.queryByRole('button', { name: new RegExp(oldTitle) })).toBeNull()
 
-    rerender(away)
-    const staleAuth = Promise.withResolvers<GhAuthStatus>()
-    const authCalls = mockAuthStatus.mock.calls.length
-    mockAuthStatus.mockImplementationOnce(() => staleAuth.promise)
-    rerender(visible)
-    await waitFor(() => expect(mockAuthStatus).toHaveBeenCalledTimes(authCalls + 1))
-    rerender(away)
-    await act(async () => staleAuth.resolve(auth))
-    expect(list).toHaveBeenCalledTimes(2)
+    if (!isReopen) {
+      rerender(away)
+      const staleAuth = Promise.withResolvers<GhAuthStatus>()
+      const authCalls = mockAuthStatus.mock.calls.length
+      mockAuthStatus.mockImplementationOnce(() => staleAuth.promise)
+      rerender(visible)
+      await waitFor(() => expect(mockAuthStatus).toHaveBeenCalledTimes(authCalls + 1))
+      rerender(away)
+      await act(async () => staleAuth.resolve(auth))
+      expect(list).toHaveBeenCalledTimes(2)
+    }
   })
 
   it('refreshes the loaded PR pages together and retains them if a refresh is incomplete', async () => {
@@ -1207,10 +1225,11 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     reopened.unmount()
     const alice = await mockAuthStatus()
     mockAuthStatus.mockResolvedValue({ ...alice, host: 'github.example.com' })
+    mockPage.data = { account: 'github.example.com::alice', view: undefined }
     mockInboxList.mockClear()
     render(<GitHubPrInboxPage />)
     await waitFor(() => expect(mockInboxList).toHaveBeenNthCalledWith(1, initialRequest))
-    expect(screen.getByRole('button', { name: 'inbox.view.stack' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'inbox.view.grouped' })).toBeTruthy()
   })
 
   it('restores issue list preferences for the signed-in account', async () => {
@@ -1253,8 +1272,10 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     expect(screen.getByRole('button', { name: 'inbox.view.flat' })).toBeTruthy()
 
     reopened.unmount()
+    const savedAliceView = mockPage.data.view
     const aliceAuth = await mockAuthStatus()
     mockAuthStatus.mockResolvedValue({ ...aliceAuth, host: 'github.example.com' })
+    mockPage.data = { account: 'github.example.com::alice', view: undefined }
     mockIssuesList.mockClear()
     const otherHost = render(<GitHubIssuesPage />)
     await waitFor(() => expect(mockIssuesList).toHaveBeenNthCalledWith(1, unconfiguredRequest))
@@ -1263,6 +1284,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     mockIssuesList.mockClear()
     const bobAuth = { ...aliceAuth, username: 'bob' }
     mockAuthStatus.mockResolvedValue(bobAuth)
+    mockPage.data = { account: 'github.com::bob', view: undefined }
     mockIssuesList.mockResolvedValue({
       viewerLogin: 'bob',
       viewerAvatarUrl: null,
@@ -1275,6 +1297,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await waitFor(() => expect(mockIssuesList).toHaveBeenNthCalledWith(1, unconfiguredRequest))
 
     otherAccount.unmount()
+    mockPage.data = { account: 'github.com::alice', view: savedAliceView }
     reviewDraftStore.clearAll()
     mockIssuesList.mockClear()
     // The list can detect an account switch before the cached auth status catches up.

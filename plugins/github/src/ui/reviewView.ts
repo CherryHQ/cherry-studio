@@ -1,7 +1,22 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 import { reviewKey } from '../review'
+import type { GhAuthStatus } from '../server/rpcContract'
 export { reviewKey }
+
+export function parseAccountKeyToAuth(account: string | null | undefined): GhAuthStatus | null {
+  if (!account) return null
+  const sep = account.indexOf('::')
+  if (sep <= 0 || sep + 2 >= account.length) return null
+  return {
+    installed: true,
+    authenticated: true,
+    binaryPath: null,
+    version: null,
+    host: account.slice(0, sep),
+    username: account.slice(sep + 2)
+  }
+}
 
 export function useLoadGitHubListOnEntry<T>(
   requestSequence: { current: number },

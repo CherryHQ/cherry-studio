@@ -271,6 +271,20 @@ it('observes a viewer switch even while the ordinary auth cache still reports th
   expect(await surfaces.identity(signal)).not.toBe(original)
 })
 
+it('forwards refresh=false on read-only identity checks and forces refresh=true on write checks', async () => {
+  const { surfaces, getAuthStatus, getPrArtifactCredential } = fixture()
+  getAuthStatus.mockClear()
+  getPrArtifactCredential.mockClear()
+
+  await surfaces.identity(signal, false)
+  expect(getAuthStatus).toHaveBeenLastCalledWith(signal, false, undefined)
+  expect(getPrArtifactCredential).toHaveBeenLastCalledWith('github.com', signal, false)
+
+  await surfaces.identity(signal, true)
+  expect(getAuthStatus).toHaveBeenLastCalledWith(signal, true, undefined)
+  expect(getPrArtifactCredential).toHaveBeenLastCalledWith('github.com', signal, true)
+})
+
 it('discards a signed-out workspace without loading any reviews or session history', async () => {
   const { surfaces, auth, bound, getRepoPullRequestDetail } = fixture()
   const before = await surfaces.identity(signal)
@@ -1147,4 +1161,118 @@ it('refreshes workspace surfaces on manual target branch changes but ignores inf
   expect(matchEvent({ ...basePayload, source: 'manual' })).toBe(true)
   expect(matchEvent(basePayload)).toBe(true)
   expect(matchEvent({ ...basePayload, source: 'inferred' })).toBe(false)
+})
+
+it('rebinds server PR artifact observations after release so explicit Refresh invalidates a fresh server cache', async () => {
+  const { adapter, surfaces } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const headRefOid = 'a'.repeat(40)
+  const pr = makePrDetail(50, {
+    host: 'github.com',
+    owner: 'CherryHQ',
+    repo: 'cherry-studio',
+    headRefOid,
+    viewerLogin: 'alice'
+  })
+  let version = 1
+  let backendCalls = 0
+  const os = implement(githubRpcContract).$context<{ reader?: GitHubReader }>()
+  const router = {
+    pr: {
+      artifactCredential: os.pr.artifactCredential.handler(() => 'alice-credential'),
+      artifacts: os.pr.artifacts.handler(({ input, context }) =>
+        readGitHub(
+          server.query,
+          {
+            kind: 'reports',
+            host: input.host,
+            repository: `${input.owner}/${input.repo}`.toLowerCase(),
+            number: input.number,
+            revision: input.headRefOid,
+            params: input.credential
+          },
+          async () => {
+            backendCalls += 1
+            return {
+              reports: [
+                {
+                  number: version,
+                  name: 'verification',
+                  type: 'generic',
+                  body: `Report v${version}`,
+                  commitOid: headRefOid,
+                  author: 'alice'
+                }
+              ]
+            }
+          },
+          { reader: context.reader, staleTime: 120_000 }
+        )
+      )
+    },
+    inbox: {
+      detail: os.inbox.detail.handler(() => pr)
+    }
+  }
+  const pages = githubPages(surfaces, router, adapter, ctx)
+  const request = { route: 'inbox', locale: 'en-us', target: {} }
+  const model = await pages.readPage(request, signal)
+  const target = { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio', number: 50 }
+  const life = new AbortController()
+  const reader = { signal: life.signal, changed: vi.fn() }
+  await pages.queryPage(request, model, { method: 'inbox.detail', input: target }, signal, reader)
+
+  const credential = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifactCredential', input: { host: 'github.com' } },
+    signal,
+    reader
+  )) as string
+
+  const first = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifacts', input: { ...target, headRefOid, credential } },
+    signal,
+    reader
+  )) as { reports: Array<{ body: string }> }
+  expect(first.reports[0]?.body).toBe('Report v1')
+  expect(backendCalls).toBe(1)
+
+  // Activity hide releases the reports observer; returning rebinds from the 120s server cache without hitting GitHub.
+  await pages.queryPage(
+    request,
+    model,
+    {
+      method: 'list.release',
+      input: { part: 'reports', owner: target.owner, repo: target.repo, number: target.number }
+    },
+    signal
+  )
+  version = 2
+  const resumed = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifacts', input: { ...target, headRefOid, credential } },
+    signal,
+    reader
+  )) as { reports: Array<{ body: string }> }
+  expect(resumed.reports[0]?.body).toBe('Report v1')
+  expect(backendCalls).toBe(1)
+
+  // Explicit Refresh invalidates the rebound reports reading so the first refresh loads the new report from GitHub.
+  await pages.refreshPage(request, model, 'CherryHQ/cherry-studio#50')
+  const refreshed = (await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.artifacts', input: { ...target, headRefOid, credential } },
+    signal,
+    reader
+  )) as { reports: Array<{ body: string }> }
+  expect(refreshed.reports[0]?.body).toBe('Report v2')
+  expect(backendCalls).toBe(2)
+  life.abort()
+  server.dispose()
 })

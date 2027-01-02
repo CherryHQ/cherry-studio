@@ -84,11 +84,11 @@ export class SurfacePublication {
       throw new Error('Missing packaged page')
     if (provider.workspace)
       this.workspace = new WorkspaceChoices(provider.workspace, (signal) =>
-        this.identify(AbortSignal.any([signal, this.lifetime.signal]), undefined, true)
+        this.identify(AbortSignal.any([signal, this.lifetime.signal]))
       )
   }
 
-  private async identify(signal: AbortSignal, starting?: View, refresh = false) {
+  private async identify(signal: AbortSignal, starting?: View, refresh = true) {
     signal.throwIfAborted()
     const ticket = ++this.sequence
     const identity = await this.provider.identity(signal, refresh)
@@ -115,11 +115,11 @@ export class SurfacePublication {
   async readStatus(locale: string, signal: AbortSignal) {
     if (!this.provider.readStatus) throw new Error('No setup provider')
     signal = AbortSignal.any([signal, this.lifetime.signal])
-    await this.identify(signal, undefined, true)
+    await this.identify(signal)
     signal = AbortSignal.any([signal, this.accountLifetime.signal])
     signal.throwIfAborted()
     const status = await this.provider.readStatus(locale, signal)
-    await this.identify(signal)
+    await this.identify(signal, undefined, false)
     signal.throwIfAborted()
     return surfaceStatus.parse(status)
   }
@@ -159,7 +159,7 @@ export class SurfacePublication {
     view.pending = request
     signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, request.signal])
     try {
-      await this.identify(signal, view)
+      await this.identify(signal, view, false)
       signal.throwIfAborted()
       const subscription = new AbortController()
       view.subscription = subscription
@@ -188,7 +188,7 @@ export class SurfacePublication {
           })
         }
       })
-      await this.identify(signal)
+      await this.identify(signal, undefined, false)
       signal.throwIfAborted()
       const { bound, pageActions, viewProps, reading } = bindSurface(this.declaration, result, demand)
       const workers = this.workers
@@ -247,14 +247,14 @@ export class SurfacePublication {
       const values = validateSubmission(binding.inputs, form.values)
       this.submitting.add(binding.form)
       try {
-        await this.identify(signal, undefined, true)
+        await this.identify(signal)
         verify()
         const run = await binding.prepare(values, signal)
-        await this.identify(signal, undefined, true)
+        await this.identify(signal)
         verify()
         // After admission a new reading may replace the controls, but cannot cancel or repeat a write.
         const result = commandResult.parse(await run(signal))
-        await this.identify(signal, undefined, true)
+        await this.identify(signal)
         signal.throwIfAborted()
         return { kind: 'command', result }
       } finally {
@@ -264,7 +264,7 @@ export class SurfacePublication {
     if (form) throw new Error('Unexpected command input')
     if (binding.kind === 'host') {
       if (!view.scope.workspacePath) throw new Error('Workspace required')
-      await this.identify(signal, undefined, true)
+      await this.identify(signal)
       verify()
       return { kind: 'host', request: binding.request }
     }
@@ -274,7 +274,7 @@ export class SurfacePublication {
     this.selecting.set(key, pending)
     signal = AbortSignal.any([signal, pending.signal])
     try {
-      await this.identify(signal, undefined, true)
+      await this.identify(signal)
       verify()
       if (binding.kind === 'summary') {
         this.selections.delete(key)
@@ -371,17 +371,18 @@ export class SurfacePublication {
     const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
     const read = async (signal: AbortSignal, query?: string, retry = false, reader?: SurfaceReader) => {
       signal = AbortSignal.any([signal, lifetime])
-      await this.identify(signal)
+      // Initial page reads reuse the live identity established by openPage; explicit retries probe live.
+      await this.identify(signal, undefined, retry)
       signal.throwIfAborted()
       if (retry) await this.provider.refreshPage?.(request)
       const data = await this.provider.readPage?.({ ...request, ...(query && { query }) }, signal, reader)
-      await this.identify(signal)
+      await this.identify(signal, undefined, false)
       signal.throwIfAborted()
       return data
     }
     const revalidate = async (operation: AbortSignal, action?: PageWindowAction) => {
       const signal = AbortSignal.any([operation, lifetime])
-      await this.identify(signal, undefined, true)
+      await this.identify(signal)
       signal.throwIfAborted()
       if (action && this.allows && action.kind !== 'link') {
         const permission = {
@@ -399,9 +400,12 @@ export class SurfacePublication {
     const query = async (model: unknown, input: unknown, operation: AbortSignal, reader?: SurfaceReader) => {
       if (!this.provider.queryPage) throw new Error('Unsupported page query')
       const signal = AbortSignal.any([operation, lifetime])
-      await revalidate(signal)
+      // Read-only page queries reuse cached identity; writes and refreshes still force live revalidation.
+      await this.identify(signal, undefined, false)
+      signal.throwIfAborted()
       const data = await this.provider.queryPage(request, model, input, signal, reader)
-      await revalidate(signal)
+      await this.identify(signal, undefined, false)
+      signal.throwIfAborted()
       return data
     }
     const prepare = async (model: unknown, intent: unknown, signal: AbortSignal) => {

@@ -223,11 +223,11 @@ export function createReviewSurfaces(
   const logins = new Map<string, { account: string; credential: string }>()
   let generation = 0
   let configuredHost: string | undefined
-  const observe = async (signal: AbortSignal, host?: string) => {
-    const status = await adapter.getAuthStatus(signal, true, host)
+  const observe = async (signal: AbortSignal, host?: string, refresh = true) => {
+    const status = await adapter.getAuthStatus(signal, refresh, host)
     if (host && status.host !== host) throw new Error('Wrong GitHub host')
     const account = getGitHubIdentityKey(status)
-    const credential = account && (await adapter.getPrArtifactCredential(status.host, signal))
+    const credential = account && (await adapter.getPrArtifactCredential(status.host, signal, refresh))
     signal.throwIfAborted()
     if (!host && status.host !== configuredHost) {
       configuredHost = status.host
@@ -359,11 +359,11 @@ export function createReviewSurfaces(
         }
       }
     },
-    async identity(signal) {
-      const configured = await observe(signal)
+    async identity(signal, refresh = true) {
+      const configured = await observe(signal, undefined, refresh)
       // A first enterprise workspace adds a login without retiring existing views. Changing a login retires them.
       const others = [...logins.keys()].filter((host) => host !== configured.host)
-      await Promise.all(others.map((host) => observe(signal, host)))
+      await Promise.all(others.map((host) => observe(signal, host, refresh)))
       return JSON.stringify([configured.host, getGitHubIdentityKey(configured), generation])
     },
     async read(scope, signal, reader) {
@@ -416,7 +416,8 @@ export function createReviewSurfaces(
       )
     },
     async readPage({ route, scope, target, locale }, signal, reader) {
-      const configured = await adapter.getAuthStatus(signal, true)
+      // SurfacePublication.read validates identity right before readPage, so reuse the warm auth cache here.
+      const configured = await adapter.getAuthStatus(signal, false)
       const account = getGitHubIdentityKey(configured)
       const labels = language(locale)
       if (route === 'inbox' || route === 'issues') return { labels, account, host: configured.host }
