@@ -39,7 +39,15 @@ import { composeHooks } from './params/composeHooks'
 type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
 function normalizeStreamError(error: unknown, providerId: string, modelId: string): unknown {
-  if (isMissingFinishReason(error)) {
+  if (
+    isMissingFinishReason(error) ||
+    (InvalidResponseDataError.isInstance(error) &&
+      typeof error.data === 'object' &&
+      error.data !== null &&
+      'type' in error.data &&
+      error.data.type === 'message_start' &&
+      /^Received message_start for message .+ while message .+ is still open\.$/.test(error.message))
+  ) {
     return new MissingFinishReasonError(error, providerId, modelId)
   }
   return error
