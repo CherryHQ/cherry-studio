@@ -550,6 +550,8 @@ export class CheckoutTracker {
   private gitMetaGen = 0
   private active = false
   private watchingWorktree = false
+  private watchingGitMeta = false
+  private lastGitMetaFingerprint: string | null = null
   private lastSnapshot: CheckoutStatusSnapshot | null = null
   private lastWorkingSummary: { readonly generationKey: string; readonly files: readonly VcsChangedFile[] } | null =
     null
@@ -575,12 +577,43 @@ export class CheckoutTracker {
     return this.watchingWorktree
   }
 
+  get isWatchingGitMeta(): boolean {
+    return this.watchingGitMeta
+  }
+
+  get isGenerationFreshnessEnabled(): boolean {
+    return this.watchingWorktree && this.watchingGitMeta
+  }
+
   setActive(active: boolean): void {
     this.active = active
   }
 
   setWatchingWorktree(watching: boolean): void {
     this.watchingWorktree = watching
+  }
+
+  setWatchingGitMeta(watching: boolean): void {
+    this.watchingGitMeta = watching
+  }
+
+  /**
+   * Cheaply validates `<gitDir>/HEAD` and `<gitDir>/index` mtimes so missed watcher events
+   * or `EMFILE` degradation never serve stale `.git` metadata.
+   */
+  async syncGitMetaFingerprint(): Promise<boolean> {
+    const [headFp, indexFp] = await Promise.all([
+      fileFingerprint(path.join(this.gitDir, 'HEAD')),
+      fileFingerprint(path.join(this.gitDir, 'index'))
+    ])
+    const combined = `${headFp}|${indexFp}`
+    if (this.lastGitMetaFingerprint !== null && this.lastGitMetaFingerprint !== combined) {
+      this.lastGitMetaFingerprint = combined
+      this.bumpGitMeta()
+      return true
+    }
+    this.lastGitMetaFingerprint = combined
+    return false
   }
 
   bumpWorktree(): void {
@@ -598,6 +631,7 @@ export class CheckoutTracker {
   invalidate(): void {
     this.worktreeGen += 1
     this.gitMetaGen += 1
+    this.lastGitMetaFingerprint = null
     this.lastSnapshot = null
     this.lastWorkingSummary = null
   }
@@ -834,6 +868,7 @@ export class RepoEngine {
   readonly scheduler: RepoScheduler
   readonly meta: RepoMetaIndex
   private readonly trackers = new Map<string, CheckoutTracker>()
+  private readonly workspacePaths = new Set<string>()
   private lastAccessAt = Date.now()
   private disposed = false
 
@@ -864,12 +899,22 @@ export class RepoEngine {
   tracker(worktreeRoot: string, worktreeGitDir: string): CheckoutTracker {
     this.touch()
     const key = normalizeWorkspaceKeyPath(worktreeRoot)
+    this.workspacePaths.add(key)
     let existing = this.trackers.get(key)
     if (!existing) {
       existing = new CheckoutTracker(worktreeRoot, worktreeGitDir)
       this.trackers.set(key, existing)
     }
     return existing
+  }
+
+  recordWorkspacePath(workspacePath: string): void {
+    this.workspacePaths.add(normalizeWorkspaceKeyPath(workspacePath))
+  }
+
+  /** Returns all normalized workspace and checkout roots associated with this repository engine. */
+  getTrackedWorkspaces(): readonly string[] {
+    return [...this.workspacePaths]
   }
 
   invalidateCheckout(worktreeRoot?: string): void {
@@ -890,6 +935,7 @@ export class RepoEngine {
     this.scheduler.dispose()
     this.meta.invalidate()
     this.trackers.clear()
+    this.workspacePaths.clear()
   }
 }
 
@@ -898,6 +944,7 @@ export interface RepoEngineRegistryOptions {
   readonly maxGlobalReads?: number
   readonly idleEvictMs?: number
   readonly onRepoResolved?: (repo: GitRepo, engine: RepoEngine) => void
+  readonly onEngineEvicted?: (commonDir: string) => void
 }
 
 interface CachedRepoEntry {
@@ -917,6 +964,7 @@ export class RepoEngineRegistry {
   private readonly maxRepoReads: number
   private readonly idleEvictMs: number
   private readonly onRepoResolved?: (repo: GitRepo, engine: RepoEngine) => void
+  private readonly onEngineEvicted?: (commonDir: string) => void
   private readonly sweepTimer: ReturnType<typeof setInterval> | null
   private capabilitiesPromise: Promise<GitCapabilities> | null = null
   private disposed = false
@@ -928,6 +976,7 @@ export class RepoEngineRegistry {
     this.maxRepoReads = opts?.maxRepoReads ?? DEFAULT_MAX_REPO_READS
     this.idleEvictMs = opts?.idleEvictMs ?? DEFAULT_IDLE_EVICT_MS
     this.onRepoResolved = opts?.onRepoResolved
+    this.onEngineEvicted = opts?.onEngineEvicted
     this.globalReads = new GlobalReadSemaphore(opts?.maxGlobalReads ?? DEFAULT_MAX_GLOBAL_READS)
     if (this.idleEvictMs > 0) {
       this.sweepTimer = setInterval(() => this.evictIdleEngines(), Math.min(this.idleEvictMs, 60_000))
@@ -993,8 +1042,18 @@ export class RepoEngineRegistry {
     const repo = await this.resolveRepo(cwd, signal)
     if (!repo) return null
     const engine = await this.getEngineForRepo(repo)
+    engine.recordWorkspacePath(cwd)
+    engine.recordWorkspacePath(repo.root)
     this.onRepoResolved?.(repo, engine)
     return { repo, engine }
+  }
+
+  getEngineByCommonDir(commonDir: string): RepoEngine | undefined {
+    const normalized = process.platform === 'win32' ? commonDir.toLowerCase() : commonDir
+    const exact = this.engines.get(normalized)
+    if (exact) return exact
+    const key = normalizeWorkspaceKeyPath(commonDir)
+    return this.engines.get(process.platform === 'win32' ? key.toLowerCase() : key)
   }
 
   invalidate(cwd?: string): void {
@@ -1032,8 +1091,10 @@ export class RepoEngineRegistry {
   evictIdleEngines(): void {
     for (const [key, engine] of this.engines) {
       if (engine.scheduler.isIdle && engine.idleDurationMs >= this.idleEvictMs) {
+        const commonDir = engine.commonDir
         engine.dispose()
         this.engines.delete(key)
+        this.onEngineEvicted?.(commonDir)
       }
     }
   }

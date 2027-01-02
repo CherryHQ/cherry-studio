@@ -48,7 +48,15 @@ const listKey = (cwd: string, limit: number) => [PICKER_INDEX, cwd, 'list', limi
 export function createGitRefReader(git: Git, client: QueryClient, lifetime: AbortSignal, engines?: RepoEngineRegistry) {
   const recent = new Set<string>()
 
-  function invalidate() {
+  function invalidate(workspacePaths?: readonly string[]) {
+    if (workspacePaths && workspacePaths.length > 0) {
+      const normalized = new Set(workspacePaths.map((p) => normalizeWorkspaceKeyPath(p)))
+      for (const cwd of normalized) {
+        client.removeQueries({ queryKey: [PICKER_INDEX, cwd] })
+        recent.delete(cwd)
+      }
+      return
+    }
     // Worktrees can share both refs and checked-out branch flags.
     client.removeQueries({ queryKey: [PICKER_INDEX] })
     recent.clear()
