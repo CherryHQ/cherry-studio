@@ -914,17 +914,18 @@ const ChatComposerInner = ({
         else restoreMentionedModelSelector()
       }
       setFiles(nextDraft.files)
-      setModelPrompts((current) => {
-        const next = nextDraft.modelPrompts ?? []
-        // projectDraft runs from the draft binding on every change; returning the same array keeps
-        // an unchanged projection from re-rendering into another projection.
-        const unchanged =
-          current.length === next.length &&
-          current.every(
-            (pair, index) => pair.modelId === next[index].modelId && pair.systemPrompt === next[index].systemPrompt
-          )
-        return unchanged ? current : next
-      })
+      // projectDraft runs from the draft binding on every change, so it must not dispatch when the
+      // projected overrides already match: a fresh array each time re-triggers the binding.
+      const projectedPrompts = nextDraft.modelPrompts ?? []
+      const currentPrompts = modelPromptsRef.current
+      const promptsChanged =
+        currentPrompts.length !== projectedPrompts.length ||
+        currentPrompts.some(
+          (pair, index) =>
+            pair.modelId !== projectedPrompts[index].modelId ||
+            pair.systemPrompt !== projectedPrompts[index].systemPrompt
+        )
+      if (promptsChanged) setModelPrompts(projectedPrompts)
       actionsRef.current.replaceDraft(
         { text: nextDraft.text, tokens: nextDraft.tokens },
         { emitUpdate: false, resetHistory: true }
@@ -940,7 +941,7 @@ const ChatComposerInner = ({
       restoreKnowledgeBaseSelection,
       restoreMentionedModelSelector,
       setFiles,
-      setModelPrompts,
+      modelPromptsRef,
       useMentionedModelSelector
     ]
   )
