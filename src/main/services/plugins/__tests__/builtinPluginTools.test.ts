@@ -4,7 +4,8 @@ import {
   BUILTIN_PLUGIN_SKILL_REQUIREMENTS,
   BUILTIN_PLUGIN_TOOL_CATALOG,
   BUILTIN_PLUGIN_TOOL_GROUPS,
-  isBuiltinSkillAllowedByTools
+  isBuiltinSkillAllowedByTools,
+  resolveEffectiveSkillDisabledTools
 } from '@shared/ai/builtinPluginTools'
 
 import { builtinAgentPlugins, builtinToolDefaults } from '../builtinPluginCatalog'
@@ -65,5 +66,20 @@ describe('builtin plugin tool catalog', () => {
         allowsBuiltinSkill(skill, disabled)
       )
     }
+  })
+
+  it('expands effective skill disabledTools only when a local runtime lacks session MCP', () => {
+    expect(resolveEffectiveSkillDisabledTools('claude-code', ['mcp__browser'])).toEqual(['mcp__browser'])
+    expect(resolveEffectiveSkillDisabledTools('local', [], { localRuntime: { presetId: 'codex' } })).toEqual([])
+    expect(resolveEffectiveSkillDisabledTools('local', [], { localRuntime: { presetId: undefined } })).toEqual([])
+    expect(
+      resolveEffectiveSkillDisabledTools('local', ['mcp__browser'], { localRuntime: { presetId: 'openclaw' } })
+    ).toEqual(['mcp__browser', 'mcp__computer', 'mcp__*'])
+    expect(resolveEffectiveSkillDisabledTools('local', [], { localRuntime: null, requireLocalRuntime: true })).toEqual([
+      'mcp__computer',
+      'mcp__browser',
+      'mcp__*'
+    ])
+    expect(resolveEffectiveSkillDisabledTools('local', [], { localRuntime: null })).toEqual([])
   })
 })

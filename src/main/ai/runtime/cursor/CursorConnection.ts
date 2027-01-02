@@ -97,8 +97,8 @@ export class CursorConnection extends LocalConnection {
       turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
       permissionMode: () => this.mode.permissionMode,
       selectedKnowledgeBaseIds: this.options.knowledgeBaseIds,
-      isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
-      isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.mode.permissionMode),
+      isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.agentId),
+      isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.mode.permissionMode),
       attachedSkills: this.options.attachedSkills,
       includeSkillBridge: Boolean(this.options.useSkillBridge),
       capabilityTier: 'on-demand'

@@ -12,7 +12,6 @@ import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
   LocalAgentAccountSchema,
   LocalAgentConfigurationSchema,
-  LocalAgentLaunchSettingsSchema,
   LocalAgentInstallResultSchema,
   LocalAgentModelCatalogSchema,
   LocalAgentTerminalLoginSchema,
@@ -45,8 +44,7 @@ import {
   CreateLocalAgentBindingSchema,
   ScheduledTaskEntitySchema,
   TimeoutMinutesAtomSchema,
-  UpdateAgentSchema,
-  UpdateLocalAgentBindingSchema
+  UpdateAgentSchema
 } from '@shared/data/api/schemas/agents'
 import {
   AgentSessionEntitySchema,
@@ -61,6 +59,11 @@ import {
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
+import {
+  CreateLocalRuntimeSettingsSchema,
+  LocalRuntimeEntitySchema,
+  UpdateLocalRuntimeSettingsSchema
+} from '@shared/data/api/schemas/localRuntimes'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
@@ -111,7 +114,10 @@ import { ImageBytesSchema } from './entityImage'
  * (see ipc-migration-guide.md).
  */
 
-const localAgentRequestConfigSchema = LocalAgentConfigurationSchema.extend({ agentId: z.string().min(1).optional() })
+const localAgentRequestConfigSchema = LocalAgentConfigurationSchema.extend({
+  agentId: z.string().min(1).optional(),
+  runtimeId: z.string().min(1).optional()
+})
 
 export const CreateAgentCommandSchema = AgentBaseSchema.extend({
   model: UniqueModelIdSchema.nullable(),
@@ -765,6 +771,7 @@ export const aiRequestSchemas = {
     input: z.strictObject({
       requestId: z.uuid(),
       agentId: z.string().min(1).optional(),
+      runtimeId: z.string().min(1).optional(),
       config: LocalAgentConfigurationSchema,
       methodId: z.string().min(1),
       secret: z.string().min(1).optional(),
@@ -806,13 +813,46 @@ export const aiRequestSchemas = {
     input: localAgentRequestConfigSchema,
     output: LocalAgentCheckResultSchema
   }),
-  'ai.local_agents.update_settings': defineRoute({
+  'ai.local_runtimes.create': defineRoute({
     input: z.strictObject({
-      agentId: z.string().min(1),
-      name: UpdateAgentSchema.shape.name,
-      settings: UpdateLocalAgentBindingSchema
+      name: z.string().trim().min(1),
+      settings: CreateLocalRuntimeSettingsSchema,
+      createDefaultAgent: z.boolean().optional()
     }),
-    output: AgentEntitySchema
+    output: z.strictObject({
+      runtime: LocalRuntimeEntitySchema,
+      defaultAgent: AgentEntitySchema.optional()
+    })
+  }),
+  'ai.local_runtimes.update': defineRoute({
+    input: z.strictObject({
+      runtimeId: z.string().min(1),
+      name: UpdateAgentSchema.shape.name,
+      settings: UpdateLocalRuntimeSettingsSchema,
+      createDefaultAgentIfEmpty: z.boolean().optional()
+    }),
+    output: z.strictObject({
+      runtime: LocalRuntimeEntitySchema,
+      defaultAgent: AgentEntitySchema.optional()
+    })
+  }),
+  'ai.local_runtimes.delete': defineRoute({
+    input: z.strictObject({
+      runtimeId: z.string().min(1)
+    }),
+    output: z.strictObject({
+      deleted: z.boolean(),
+      softDeleted: z.boolean()
+    })
+  }),
+  'ai.local_runtimes.select_model': defineRoute({
+    input: z.strictObject({
+      runtimeId: z.string().min(1),
+      nativeModel: z.string().min(1).optional(),
+      sourceModelId: LocalAgentConfigurationSchema.shape.sourceModelId,
+      sourceModelViaGateway: LocalAgentConfigurationSchema.shape.sourceModelViaGateway
+    }),
+    output: LocalRuntimeEntitySchema
   }),
   'ai.agent.create': defineRoute({
     input: CreateAgentCommandSchema,
@@ -824,7 +864,7 @@ export const aiRequestSchemas = {
     output: AgentConfigChangePreviewSchema
   }),
   'ai.agent.restore': defineRoute({
-    input: z.object({ agentId: z.string(), launchSettings: LocalAgentLaunchSettingsSchema.optional() }),
+    input: z.object({ agentId: z.string() }),
     output: AgentEntitySchema
   }),
   'ai.agent.delete': defineRoute({

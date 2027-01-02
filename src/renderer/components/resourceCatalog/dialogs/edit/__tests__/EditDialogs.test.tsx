@@ -2282,13 +2282,14 @@ describe('edit dialogs', () => {
     expect(toolCount().total).toBeLessThan(withKnowledge.total)
   })
 
-  it('hides session-MCP sub-pages for OpenClaw local profiles and hides env vars for Cursor local profiles', () => {
+  it('hides session-MCP sub-pages for OpenClaw local agents and exposes unified controls for Antigravity/Cursor/Codex', () => {
     const openClawAgent = {
       ...AGENT,
       type: 'local' as const,
       model: null,
-      configuration: { local_profile: true },
+      configuration: {},
       localRuntime: {
+        runtimeId: 'rt-openclaw',
         providerId: 'prov-openclaw',
         presetId: 'openclaw' as const,
         enabled: true,
@@ -2307,6 +2308,7 @@ describe('edit dialogs', () => {
     const cursorAgent = {
       ...openClawAgent,
       localRuntime: {
+        runtimeId: 'rt-cursor',
         providerId: 'prov-cursor',
         presetId: 'cursor' as const,
         enabled: true,
@@ -2328,8 +2330,8 @@ describe('edit dialogs', () => {
       expect(screen.queryByLabelText('Environment variables')).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Runtime settings' })).toBeInTheDocument()
       expect(
-        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
-      ).toBeInTheDocument()
+        screen.queryByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
+      ).not.toBeInTheDocument()
       const modelCombo = screen.getByRole('combobox', {
         name: /Model|模型|library\.config\.agent\.field\.model\.label/
       })
@@ -2338,40 +2340,7 @@ describe('edit dialogs', () => {
       expect(modelCombo).not.toHaveTextContent('Follow CLI')
       expect(modelCombo).not.toHaveTextContent('local_agents.follow_cli')
 
-      // Disabling browser control must keep the selector visible so users can recover to inherit/readonly.
-      const disabledCodex = {
-        ...openClawAgent,
-        localRuntime: {
-          providerId: 'prov-codex',
-          presetId: 'codex' as const,
-          enabled: true,
-          browserControl: 'disabled' as const,
-          args: [],
-          env: {}
-        }
-      }
-      rerender(<AgentEditDialog open resource={disabledCodex} onOpenChange={vi.fn()} />)
-      expect(
-        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
-      ).toBeInTheDocument()
-
-      // Custom ACP profiles (no presetId, default disabled browser policy) still show the recovery selector.
-      const customAcpDefault = {
-        ...openClawAgent,
-        localRuntime: {
-          providerId: 'prov-custom-acp',
-          enabled: true,
-          executableOverride: '/usr/local/bin/my-acp',
-          args: [],
-          env: {}
-        }
-      }
-      rerender(<AgentEditDialog open resource={customAcpDefault} onOpenChange={vi.fn()} />)
-      expect(
-        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
-      ).toBeInTheDocument()
-
-      // OpenClaw lacks session MCP support so browser control stays hidden.
+      // Local agents do not expose a duplicate browser control dropdown; browser control lives inside Built-in tools.
       rerender(<AgentEditDialog open resource={openClawAgent} onOpenChange={vi.fn()} />)
       expect(
         screen.queryByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
@@ -2394,8 +2363,9 @@ describe('edit dialogs', () => {
       ...AGENT,
       type: 'local' as const,
       model: null,
-      configuration: { local_profile: true },
+      configuration: {},
       localRuntime: {
+        runtimeId: 'rt-codex',
         providerId: 'prov-codex',
         presetId: 'codex' as const,
         enabled: true,
@@ -2407,7 +2377,7 @@ describe('edit dialogs', () => {
       <AgentEditDialog open resource={localAgent} onOpenChange={onOpenChange} onCloseImmediate={onCloseImmediate} />
     )
     fireEvent.click(screen.getByRole('button', { name: 'Runtime settings' }))
-    await waitFor(() => expect(openRouteMock).toHaveBeenCalledWith('/settings/local-agents', { id: localAgent.id }))
+    await waitFor(() => expect(openRouteMock).toHaveBeenCalledWith('/settings/local-agents', { id: 'codex' }))
     expect(order).toEqual(['close', 'openRoute'])
     expect(onOpenChange).not.toHaveBeenCalled()
   })

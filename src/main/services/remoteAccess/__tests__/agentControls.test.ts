@@ -402,11 +402,9 @@ describe('remote agent controls (#30652)', () => {
     }
 
     // Local agent with env, encryptedEnv, executableOverride, args, account.
-    agentService.createAgentWithId('agent-local-secret', {
+    const secretRuntime = agentService.createLocalRuntime({
       name: 'Local Secret',
-      type: 'local',
-      model: null,
-      localRuntime: {
+      settings: {
         presetId: 'codex',
         enabled: true,
         executableOverride: '/Users/alice/private/codex-bin',
@@ -415,6 +413,12 @@ describe('remote agent controls (#30652)', () => {
         encryptedEnv: 'enc:ciphertext-secret',
         account: { methodId: 'oauth', accountId: 'acct-private-123', profileRef: '/Users/alice/.codex' }
       }
+    })
+    agentService.createAgentWithId('agent-local-secret', {
+      name: 'Local Secret',
+      type: 'local',
+      model: null,
+      localRuntime: { runtimeId: secretRuntime.id, enabled: true }
     })
     const { agent: local } = await call('agent.agents.get', { agentId: 'agent-local-secret' })
     expect(local.agentType).toBe('local')
@@ -456,11 +460,15 @@ describe('remote agent controls (#30652)', () => {
       model: 'openai::gpt-5',
       configuration: { permission_mode: 'acceptEdits' }
     })
+    const codexRuntime = agentService.createLocalRuntime({
+      name: 'Local Codex',
+      settings: { presetId: 'codex', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('agent-local-codex', {
       name: 'Local Codex',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'codex', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: codexRuntime.id, enabled: true }
     })
     fake.listLocalAgentModels.mockResolvedValue({
       models: [
@@ -626,11 +634,15 @@ describe('remote agent controls (#30652)', () => {
 
   it('handles session setModel, setEffort, setConfigOption (with confirmedRisk), prepareControls, busy guards, and create effort', async () => {
     seedModel('openai', 'gpt-5', 'GPT-5')
+    const acpRuntime = agentService.createLocalRuntime({
+      name: 'ACP Agent',
+      settings: { presetId: 'opencode', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('agent-acp', {
       name: 'ACP Agent',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'opencode', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: acpRuntime.id, enabled: true }
     })
     const binding = agentProviderService.getBinding('agent-acp')!
     const nativeProvider = localNativeProviderId(binding.providerId)
@@ -872,11 +884,15 @@ describe('remote agent controls (#30652)', () => {
   })
 
   it('rechecks authorization after async awaits and rejects with GRANT_REVOKED when revoked mid-flight', async () => {
+    const revokeRuntime = agentService.createLocalRuntime({
+      name: 'Revoke Local ACP',
+      settings: { presetId: 'opencode', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('agent-revoke', {
       name: 'Revoke Local ACP',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'opencode', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: revokeRuntime.id, enabled: true }
     })
     const session = agentSessionService.create({
       agentId: 'agent-revoke',
@@ -984,11 +1000,15 @@ describe('remote agent controls (#30652)', () => {
 
     for (const item of localCases) {
       const agentId = `agent-idle-${item.presetId}`
+      const idleRuntime = agentService.createLocalRuntime({
+        name: `Idle ${item.presetId}`,
+        settings: { presetId: item.presetId, enabled: true, args: [], env: {} }
+      })
       agentService.createAgentWithId(agentId, {
         name: `Idle ${item.presetId}`,
         type: 'local',
         model: null,
-        localRuntime: { presetId: item.presetId, enabled: true, nativeModel: item.modelId, args: [], env: {} }
+        localRuntime: { runtimeId: idleRuntime.id, enabled: true, nativeModel: item.modelId }
       })
       const session = agentSessionService.create({
         agentId,
@@ -1140,12 +1160,16 @@ describe('remote agent controls (#30652)', () => {
       { presetId: 'cursor' as const, savedMode: 'plan' as const }
     ]) {
       const agentId = `agent-perm-${presetId}`
+      const permRuntime = agentService.createLocalRuntime({
+        name: `Perm ${presetId}`,
+        settings: { presetId, enabled: true, args: [], env: {} }
+      })
       agentService.createAgentWithId(agentId, {
         name: `Perm ${presetId}`,
         type: 'local',
         model: null,
         configuration: { permission_mode: savedMode },
-        localRuntime: { presetId, enabled: true, args: [], env: {} }
+        localRuntime: { runtimeId: permRuntime.id, enabled: true }
       })
       const session = agentSessionService.create({
         agentId,
@@ -1200,11 +1224,15 @@ describe('remote agent controls (#30652)', () => {
     expect(clearedLocalDefault.agent.modelDefaultKind).toBe('native-default')
 
     // Finding #6: connected ACP session projects active live runtime model even when an older native override is persisted.
+    const liveAcpRuntime = agentService.createLocalRuntime({
+      name: 'Live ACP',
+      settings: { presetId: 'opencode', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('agent-live-acp', {
       name: 'Live ACP',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'opencode', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: liveAcpRuntime.id, enabled: true }
     })
     const acpBinding = agentProviderService.getBinding('agent-live-acp')!
     const liveAcpSession = agentSessionService.create({
@@ -1235,17 +1263,19 @@ describe('remote agent controls (#30652)', () => {
     })
 
     // Finding #9: managed DeepSeek Harness live activeModel gateway routing alias projects Cherry Gateway identity.
+    const dshRuntime = agentService.createLocalRuntime({
+      name: 'DeepSeek Harness',
+      settings: { presetId: 'deepseek-harness', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('agent-dsh', {
       name: 'DeepSeek Harness',
       type: 'local',
       model: null,
       localRuntime: {
-        presetId: 'deepseek-harness',
+        runtimeId: dshRuntime.id,
         enabled: true,
         sourceModelViaGateway: true,
-        sourceModelId: 'openai::gpt-5',
-        args: [],
-        env: {}
+        sourceModelId: 'openai::gpt-5'
       }
     })
     const dshBinding = agentProviderService.getBinding('agent-dsh')!
@@ -1292,11 +1322,15 @@ describe('remote agent controls (#30652)', () => {
   })
 
   it('compacts oversized configOptions to keep session.controls within the 16 KiB event batch budget', async () => {
+    const bigOptsRuntime = agentService.createLocalRuntime({
+      name: 'Big Options',
+      settings: { presetId: 'codex', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('agent-big-opts', {
       name: 'Big Options',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'codex', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: bigOptsRuntime.id, enabled: true }
     })
     const binding = agentProviderService.getBinding('agent-big-opts')!
     const session = agentSessionService.create({

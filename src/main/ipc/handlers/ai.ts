@@ -31,7 +31,12 @@ import {
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
-import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
+import {
+  detectLocalAgents,
+  openLocalAgentTerminal,
+  selectLocalAgentModel,
+  selectLocalRuntimeModel
+} from '@main/services/localRuntime'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
@@ -51,10 +56,14 @@ const logger = loggerService.withContext('ipc/ai')
 
 function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   draft: T,
-  agentId?: string
+  agentId?: string,
+  runtimeId?: string
 ): T & { account?: LocalAgentAccount } {
-  if (!agentId) return draft
-  const saved = agentProviderService.getBinding(agentId)
+  const saved = runtimeId
+    ? agentProviderService.getRuntimeWithCredentials(runtimeId, { includeDeleted: true })
+    : agentId
+      ? agentProviderService.getBinding(agentId)
+      : undefined
   if (
     !saved ||
     draft.presetId !== saved.presetId ||
@@ -67,6 +76,72 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
     return draft
 
   return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+}
+
+function resolveAffectedLocalAgentIds(agentId?: string, runtimeId?: string): string[] {
+  const ids = new Set<string>()
+  if (agentId) ids.add(agentId)
+  if (runtimeId) {
+    for (const boundId of agentProviderService.listBoundAgentIds(runtimeId, { activeOnly: true })) {
+      ids.add(boundId)
+    }
+  }
+  return [...ids]
+}
+
+async function ensureDefaultAgentForLocalRuntime(runtimeId: string, name: string, enabled: boolean) {
+  if (!enabled) return undefined
+  if (agentProviderService.listBoundAgentIds(runtimeId, { activeOnly: true }).length > 0) return undefined
+  return createAgent({
+    type: 'local',
+    name,
+    model: null,
+    localRuntime: { runtimeId, enabled: true }
+  })
+}
+
+async function notifyLocalRuntimeBoundAgents(
+  affectedAgentIds: readonly string[],
+  options: { enabled: boolean; wasEnabled?: boolean; presetId?: string }
+) {
+  const authService = application.get('LocalAgentAuthService')
+  const runtimeService = application.getExisting?.('AgentSessionRuntimeService')
+  const channelManager = application.getExisting?.('ChannelManager')
+  const lifecycleService = application.getExisting?.('AgentLifecycleService')
+  if (!options.enabled && affectedAgentIds.length > 0) {
+    if (lifecycleService?.stopLocalRuntimeAgents) {
+      await lifecycleService.stopLocalRuntimeAgents(affectedAgentIds)
+    } else {
+      const sessionIds = [
+        ...new Set(affectedAgentIds.flatMap((agentId) => agentSessionService.listIdsByAgent(agentId)))
+      ]
+      const streamManager = application.getExisting?.('AiStreamManager')
+      for (const sessionId of sessionIds) {
+        streamManager?.pauseRuntimeTurn?.(buildAgentSessionTopicId(sessionId), 'local-runtime-disabled')
+      }
+      if (runtimeService?.closeSession) {
+        await Promise.allSettled(sessionIds.map((sessionId) => runtimeService.closeSession(sessionId, true)))
+      }
+    }
+  }
+  for (const agentId of affectedAgentIds) {
+    void invalidateLocalWarmAgent(agentId).catch(() => {})
+    if (!options.enabled) {
+      authService.onLocalAgentDisabled(agentId)
+    } else if (!options.wasEnabled) {
+      authService.onLocalAgentEnabled(agentId)
+    } else {
+      authService.invalidateAgentSubscriptionUsage(agentId)
+    }
+    runtimeService?.refreshIdleLocalSessionsForAgent?.(agentId)
+    channelManager?.reconcileAgent?.(agentId, !options.enabled)
+  }
+  if (!options.wasEnabled && options.enabled && options.presetId) {
+    application.get('LocalAgentInstallService').onLocalAgentEnabled(options.presetId)
+  }
+  if (lifecycleService && affectedAgentIds.length > 0) {
+    void lifecycleService.reconcile?.()
+  }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
@@ -353,43 +428,52 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         .setLocalSessionInteractive(senderId, sessionId, active, { prewarmOnly })
   },
   'ai.local_agents.detect': detectLocalAgents,
-  'ai.local_agents.web_start': ({ agentId, ...config }) =>
-    application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.web_start': ({ agentId, runtimeId, ...config }) =>
+    application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId, runtimeId)),
   'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
   'ai.local_agents.web_open': ({ presetId }) => application.get('LocalAgentWebUiService').openUrl(presetId),
   'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
-  'ai.codebuddy_web.start': ({ agentId, ...config }) =>
-    application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),
+  'ai.codebuddy_web.start': ({ agentId, runtimeId, ...config }) =>
+    application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId, runtimeId)),
   'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
-  'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
-    openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.check': async ({ agentId, ...config }) => {
-    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    const resolved = resolveLocalAgentRequest(config, agentId)
+  'ai.local_agents.open_terminal': ({ agentId, runtimeId, ...config }) =>
+    openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId, runtimeId)),
+  'ai.local_agents.check': async ({ agentId, runtimeId, ...config }) => {
+    const affectedIds = resolveAffectedLocalAgentIds(agentId, runtimeId)
+    for (const id of affectedIds) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(id)
+    const resolved = resolveLocalAgentRequest(config, agentId, runtimeId)
     const result = await checkLocalAgent(resolved)
     if (!result.ok) invalidateLocalAgentCapabilities(resolved)
-    if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    for (const id of affectedIds) {
+      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(id)
+    }
     return result
   },
-  'ai.local_agents.models': async ({ agentId, ...config }) => {
-    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    const resolved = resolveLocalAgentRequest(config, agentId)
+  'ai.local_agents.models': async ({ agentId, runtimeId, ...config }) => {
+    const affectedIds = resolveAffectedLocalAgentIds(agentId, runtimeId)
+    for (const id of affectedIds) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(id)
+    const resolved = resolveLocalAgentRequest(config, agentId, runtimeId)
     const catalog = await listLocalAgentModels(resolved)
-    if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+    for (const id of affectedIds) {
+      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(id)
+    }
     return catalog
   },
   'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
-  'ai.local_agents.read_account': ({ agentId, ...config }) =>
-    application.get('LocalAgentAuthService').readAccount(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.authenticate': async ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) => {
+  'ai.local_agents.read_account': ({ agentId, runtimeId, ...config }) =>
+    application.get('LocalAgentAuthService').readAccount(resolveLocalAgentRequest(config, agentId, runtimeId)),
+  'ai.local_agents.authenticate': async (
+    { requestId, agentId, runtimeId, config, methodId, secret, provider },
+    { senderId }
+  ) => {
     const result = await application
       .get('LocalAgentAuthService')
-      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId)
-    invalidateLocalAgentCapabilities(resolveLocalAgentRequest(config, agentId))
-    if (agentId) {
-      void invalidateLocalWarmAgent(agentId).catch(() => {})
-      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
+      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId, runtimeId)
+    invalidateLocalAgentCapabilities(resolveLocalAgentRequest(config, agentId, runtimeId))
+    for (const id of resolveAffectedLocalAgentIds(agentId, runtimeId)) {
+      void invalidateLocalWarmAgent(id).catch(() => {})
+      application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(id)
     }
     return result
   },
@@ -397,47 +481,84 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('LocalAgentAuthService').cancel(requestId, senderId),
   'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
     application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
-  'ai.local_agents.logout': async ({ agentId, ...config }) => {
-    const resolved = resolveLocalAgentRequest(config, agentId)
-    await application.get('LocalAgentAuthService').logout(resolved, agentId)
+  'ai.local_agents.logout': async ({ agentId, runtimeId, ...config }) => {
+    const resolved = resolveLocalAgentRequest(config, agentId, runtimeId)
+    await application.get('LocalAgentAuthService').logout(resolved, agentId, runtimeId)
     invalidateLocalAgentCapabilities(resolved)
-    if (agentId) {
-      void invalidateLocalWarmAgent(agentId).catch(() => {})
-      application.getExisting?.('AgentSessionRuntimeService')?.refreshIdleLocalSessionsForAgent?.(agentId)
+    for (const id of resolveAffectedLocalAgentIds(agentId, runtimeId)) {
+      void invalidateLocalWarmAgent(id).catch(() => {})
+      application.getExisting?.('AgentSessionRuntimeService')?.refreshIdleLocalSessionsForAgent?.(id)
     }
   },
   'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
     selectLocalAgentModel(agentId, nativeModel, selection),
-  'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
-    const previousAgent = agentService.getAgent(agentId)
-    let previousResolved = previousAgent?.localRuntime
+  'ai.local_runtimes.create': async ({ name, settings, createDefaultAgent = true }) => {
+    const existing = settings.presetId ? agentProviderService.getRuntimeByPresetId(settings.presetId) : undefined
+    const wasEnabled = existing?.enabled === true
+    const prepared = protectLocalAgentEnvironment(settings, existing ? { runtimeId: existing.id } : undefined)
+    const runtime = agentService.createLocalRuntime({ name, settings: prepared })
+    const defaultAgent = createDefaultAgent
+      ? await ensureDefaultAgentForLocalRuntime(runtime.id, runtime.name, runtime.enabled)
+      : undefined
+    const affectedIds = agentProviderService.listBoundAgentIds(runtime.id, { activeOnly: true })
+    await notifyLocalRuntimeBoundAgents(affectedIds, {
+      enabled: runtime.enabled,
+      wasEnabled,
+      presetId: runtime.presetId
+    })
+    return { runtime, ...(defaultAgent ? { defaultAgent } : {}) }
+  },
+  'ai.local_runtimes.update': async ({ runtimeId, name, settings, createDefaultAgentIfEmpty = true }) => {
+    const previous = agentProviderService.getRuntime(runtimeId, { includeDeleted: true })
+    let previousResolved = previous
     if (previousResolved && settings.enabled === false) {
       try {
-        previousResolved = resolveLocalAgentRequest(previousResolved, agentId)
+        previousResolved = resolveLocalAgentRequest(previousResolved, undefined, runtimeId)
       } catch {
-        // Fallback when provider credentials cannot be read (e.g. unit tests without DbService).
+        // Fallback when provider credentials cannot be read (e.g. unit tests without safeStorage).
       }
     }
-    const wasEnabled = previousAgent?.localRuntime?.enabled === true
-    const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
-    const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
-    if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
-    if (previousResolved && agent.localRuntime?.enabled === false) {
+    const wasEnabled = previous?.enabled === true
+    const prepared = protectLocalAgentEnvironment(settings, { runtimeId })
+    const updated = agentService.updateLocalRuntime(runtimeId, { name, settings: prepared })
+    if (previousResolved && !updated.runtime.enabled) {
       invalidateLocalAgentCapabilities(previousResolved)
     }
-    void invalidateLocalWarmAgent(agentId).catch(() => {})
-    const authService = application.get('LocalAgentAuthService')
-    if (agent.localRuntime?.enabled === false) {
-      authService.onLocalAgentDisabled(agentId)
-    } else if (!wasEnabled && agent.localRuntime?.enabled === true) {
-      authService.onLocalAgentEnabled(agentId)
-      application.get('LocalAgentInstallService').onLocalAgentEnabled(agent.localRuntime.presetId)
-    } else {
-      authService.invalidateAgentSubscriptionUsage(agentId)
-    }
-    application.getExisting?.('AgentSessionRuntimeService')?.refreshIdleLocalSessionsForAgent?.(agentId)
-    return agent
+    const defaultAgent =
+      createDefaultAgentIfEmpty && updated.runtime.enabled
+        ? await ensureDefaultAgentForLocalRuntime(updated.runtime.id, updated.runtime.name, updated.runtime.enabled)
+        : undefined
+    const affectedIds = [...new Set([...updated.affectedAgentIds, ...(defaultAgent ? [defaultAgent.id] : [])])]
+    await notifyLocalRuntimeBoundAgents(affectedIds, {
+      enabled: updated.runtime.enabled,
+      wasEnabled,
+      presetId: updated.runtime.presetId
+    })
+    return { runtime: updated.runtime, ...(defaultAgent ? { defaultAgent } : {}) }
   },
+  'ai.local_runtimes.delete': async ({ runtimeId }) => {
+    const previous = agentProviderService.getRuntime(runtimeId, { includeDeleted: true })
+    let previousResolved = previous
+    if (previousResolved) {
+      try {
+        previousResolved = resolveLocalAgentRequest(previousResolved, undefined, runtimeId)
+      } catch {
+        // Ignore credential resolution errors during delete.
+      }
+    }
+    const result = agentService.deleteLocalRuntime(runtimeId)
+    if (result.deleted) {
+      if (previousResolved) invalidateLocalAgentCapabilities(previousResolved)
+      await notifyLocalRuntimeBoundAgents(result.affectedAgentIds, {
+        enabled: false,
+        wasEnabled: previous?.enabled === true,
+        presetId: previous?.presetId
+      })
+    }
+    return { deleted: result.deleted, softDeleted: result.softDeleted }
+  },
+  'ai.local_runtimes.select_model': ({ runtimeId, nativeModel, ...selection }) =>
+    selectLocalRuntimeModel(runtimeId, nativeModel, selection),
   'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>
     application.get('LocalAgentInstallService').getUninstallComponents(presetId, expectedPath),
   'ai.local_agents.uninstall': ({ presetId, expectedPath, expectedComponents }) =>
@@ -458,9 +579,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return agent
   },
   'ai.agent.preview_config_change': async ({ approvalId }) => previewAgentConfigChange(approvalId),
-  'ai.agent.restore': async ({ agentId, launchSettings }) => {
+  'ai.agent.restore': async ({ agentId }) => {
     try {
-      const agent = await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
+      const agent = await application.get('AgentLifecycleService').restoreAgent(agentId)
       const authService = application.get('LocalAgentAuthService')
       if (agent.type === 'local' && agent.localRuntime?.enabled) {
         authService.onLocalAgentEnabled(agentId)

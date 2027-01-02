@@ -48,7 +48,7 @@ import {
   type LocalAgentConfiguration,
   type LocalAgentModelCatalog
 } from '@shared/ai/localAgent'
-import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import type { LocalRuntimeEntity } from '@shared/data/api/schemas/localRuntimes'
 import type { OutputFor } from '@shared/ipc/types'
 
 const loginIcons = { browser: CircleUserRound, enterprise: Building2, 'api-key': KeyRound, cloud: Cloud }
@@ -76,11 +76,11 @@ export function clearLocalAgentAuthStatusCache(): void {
   cachedAccounts.clear()
 }
 
-function accountSignature(config: LocalAgentConfiguration, agent?: Pick<AgentEntity, 'id' | 'localRuntime'>) {
+function accountSignature(config: LocalAgentConfiguration, runtime?: Pick<LocalRuntimeEntity, 'id' | 'providerId'>) {
   return JSON.stringify([
-    agent?.localRuntime?.providerId,
+    runtime?.providerId,
     {
-      agentId: agent?.id,
+      ...(runtime && { runtimeId: runtime.id }),
       presetId: config.presetId,
       executableOverride: config.executableOverride,
       args: config.args,
@@ -92,7 +92,7 @@ function accountSignature(config: LocalAgentConfiguration, agent?: Pick<AgentEnt
 
 export function LocalAgentLogin({
   config,
-  agent,
+  runtime,
   authMethods,
   modelsLoading,
   freshCatalog,
@@ -110,7 +110,7 @@ export function LocalAgentLogin({
   onAuthenticated
 }: {
   config: LocalAgentConfiguration
-  agent?: Pick<AgentEntity, 'id' | 'localRuntime'>
+  runtime?: Pick<LocalRuntimeEntity, 'id' | 'providerId'>
   authMethods?: LocalAgentAuthMethod[]
   modelsLoading: boolean
   freshCatalog?: LocalAgentModelCatalog
@@ -138,7 +138,7 @@ export function LocalAgentLogin({
     methods: LocalAgentAuthMethod[]
     canLogout?: boolean
   }>()
-  const signature = accountSignature(config, agent)
+  const signature = accountSignature(config, runtime)
   const preset = getLocalAgentPreset(config.presetId)
   const account = preset?.account
   const authFailed = !!authenticationError && classifyLocalAgentError(authenticationError).kind === 'authentication'
@@ -462,7 +462,7 @@ export function LocalAgentLogin({
         requestId,
         config: nextConfig,
         methodId,
-        ...(agent && { agentId: agent.id }),
+        ...(runtime && { runtimeId: runtime.id }),
         ...(secret ? { secret } : {}),
         ...(cliProvider ? { provider: cliProvider } : {})
       })
@@ -473,7 +473,7 @@ export function LocalAgentLogin({
       cachedAccounts.delete(signature)
       if (canReadAccount) setAccountRead(undefined)
       else {
-        const verifiedSignature = accountSignature(nextConfig, agent)
+        const verifiedSignature = accountSignature(nextConfig, runtime)
         const result = { status: 'signed-in' } as const
         cachedAccounts.set(verifiedSignature, result)
         setAccountRead({ signature: verifiedSignature, result })

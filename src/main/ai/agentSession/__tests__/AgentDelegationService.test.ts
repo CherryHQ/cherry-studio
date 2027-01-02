@@ -103,7 +103,11 @@ describe('delegation ownership and terminal results', () => {
         }
       ])
       .run()
-    agentProviderService.setBindingTx(dbh.db, 'target', { enabled: true, presetId: 'codex' })
+    const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Codex',
+      settings: { enabled: true, presetId: 'codex' }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, 'target', { runtimeId: runtime.id, enabled: true })
     workspaceId = agentWorkspaceService.findOrCreateByPath('/tmp/delegation-control-test').id
     const workspace = { type: 'user' as const, workspaceId }
     owner = agentSessionService.create({ agentId: 'caller', name: 'Owner', workspace }).id

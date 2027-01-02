@@ -45,28 +45,42 @@ describe('resourceEntityIcon', () => {
     expect(shown[0]).not.toBe(shown[1])
   })
 
-  it('uses LocalAgentIcon for base local agents and custom avatars for local_profile agents', () => {
-    const baseLocal = {
-      id: 'base-local',
-      localRuntime: { presetId: 'codex', providerId: 'prov-codex', enabled: true, args: [], env: {} },
+  it('uses LocalAgentIcon for untouched local agents and custom avatars once customized', () => {
+    const defaultLocal = {
+      id: 'default-local',
+      localRuntime: {
+        runtimeId: 'rt-codex',
+        presetId: 'codex',
+        providerId: 'prov-codex',
+        enabled: true,
+        args: [],
+        env: {}
+      },
+      configuration: {}
+    }
+    const customizedLocal = {
+      id: 'custom-local',
+      localRuntime: {
+        runtimeId: 'rt-codex',
+        presetId: 'codex',
+        providerId: 'prov-codex',
+        enabled: true,
+        args: [],
+        env: {}
+      },
       configuration: { avatar: 'cherry-ip:fox:emerald' }
     }
-    const customLocal = {
-      id: 'custom-local',
-      localRuntime: { presetId: 'codex', providerId: 'prov-codex', enabled: true, args: [], env: {} },
-      configuration: { avatar: 'cherry-ip:fox:emerald', local_profile: true }
-    }
 
-    expect(supportsAgentAvatarState('emoji', baseLocal)).toBe(false)
-    expect(supportsAgentAvatarState('emoji', customLocal)).toBe(true)
+    expect(supportsAgentAvatarState('emoji', defaultLocal)).toBe(false)
+    expect(supportsAgentAvatarState('emoji', customizedLocal)).toBe(true)
 
     const { container } = render(
       <div>
-        <div data-testid="base">{renderAgentEntityIcon('emoji', baseLocal, null)}</div>
-        <div data-testid="custom">{renderAgentEntityIcon('emoji', customLocal, null)}</div>
+        <div data-testid="default">{renderAgentEntityIcon('emoji', defaultLocal, null)}</div>
+        <div data-testid="custom">{renderAgentEntityIcon('emoji', customizedLocal, null)}</div>
       </div>
     )
-    expect(container.querySelector('[data-testid="base"] [data-cherry-ip-outfit]')).toBeNull()
+    expect(container.querySelector('[data-testid="default"] [data-cherry-ip-outfit]')).toBeNull()
     expect(
       container.querySelector('[data-testid="custom"] [data-cherry-ip-outfit="fox"][data-cherry-ip-color="emerald"]')
     ).not.toBeNull()

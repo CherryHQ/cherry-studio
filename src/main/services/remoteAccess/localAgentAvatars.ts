@@ -5,7 +5,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { agentAvatarSchema, type AgentAvatar, type AgentResult } from '@cherrystudio/remote-protocol/agent'
 import { loggerService } from '@logger'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
+import { usesLocalRuntimeDefaultAvatar } from '@shared/ai/localAgent'
 import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
 import type { AgentType } from '@shared/data/types/agent'
 
@@ -49,9 +49,11 @@ function getAvatarCatalog() {
 export async function resolveRemoteAgentAvatar(agent: {
   type: AgentType
   localRuntime?: { presetId?: string }
+  avatarSrc?: string
+  avatarFileId?: string
   configuration?: AgentConfiguration | null
 }): Promise<AgentAvatar | undefined> {
-  if (!isBaseLocalAgent(agent)) return undefined
+  if (!usesLocalRuntimeDefaultAvatar(agent)) return undefined
   const loaded = await getAvatarCatalog()
   if (!loaded) return undefined
   const { manifest } = loaded

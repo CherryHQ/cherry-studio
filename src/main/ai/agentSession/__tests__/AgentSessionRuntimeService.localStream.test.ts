@@ -63,7 +63,11 @@ it.each(['success', 'error', 'live'] as const)(
       }
       protected async stop() {}
     }
-    const config = agentProviderService.setBindingTx(dbh.db, 'agent', { enabled: true, presetId: 'codex' })
+    const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Codex',
+      settings: { enabled: true, presetId: 'codex' }
+    })
+    const config = agentProviderService.setAgentBindingTx(dbh.db, 'agent', { runtimeId: runtime.id, enabled: true })
     const launch = localLaunch(config, config.providerId)
     runtimeDriverRegistry.register({
       type: 'local',

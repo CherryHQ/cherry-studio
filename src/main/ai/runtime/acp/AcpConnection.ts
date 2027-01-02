@@ -71,6 +71,8 @@ import {
 } from '@cherrystudio/agent-runtime/tools'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
+import { resolveLocalBuiltinDomainScope } from '@main/ai/mcp/gateway/providers/BuiltinDomainProvider'
+import { resolveAgentNotificationContext } from '@main/ai/runtime/agentMcpServers'
 import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
@@ -523,7 +525,8 @@ async function runPrewarmAcpConnection(input: {
     const agent = agentService.getAgent(agentId)
     const agentNeedsGateway = Boolean(
       agent?.type === 'local' &&
-      (agent.configuration?.local_profile === true ||
+      (resolveLocalBuiltinDomainScope(agent, [], false, resolveAgentNotificationContext(sessionId, agent.id)).size >
+        0 ||
         (agent.mcps?.length ?? 0) > 0 ||
         (agent.knowledgeBaseIds?.length ?? 0) > 0 ||
         skillService.listSync({ agentId: agent.id }, agent).some((s) => s.isEnabled))
@@ -531,7 +534,9 @@ async function runPrewarmAcpConnection(input: {
     const willAttachGateway =
       gatewayReady &&
       preset?.sessionMcp !== 'unsupported' &&
-      (agentNeedsGateway || isHostBrowserControlAllowed(config) || redactionLeaseTools({ sessionId, agentId }).size > 0)
+      (agentNeedsGateway ||
+        isHostBrowserControlAllowed(agentId) ||
+        redactionLeaseTools({ sessionId, agentId }).size > 0)
     // Match AcpConnection.start(): isolated when resume requires fresh MCP or without-mcp attaches a gateway lease.
     const canShare =
       sharing !== undefined &&
@@ -1083,8 +1088,8 @@ export class AcpConnection extends LocalConnection {
         turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
         permissionMode: () => this.hostPermissionMode,
         selectedKnowledgeBaseIds: options?.knowledgeBaseIds,
-        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
-        isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.hostPermissionMode),
+        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.agentId),
+        isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.hostPermissionMode),
         includeRedaction: !this.headless,
         attachedSkills: options?.attachedSkills,
         includeSkillBridge: Boolean(options?.useSkillBridge),

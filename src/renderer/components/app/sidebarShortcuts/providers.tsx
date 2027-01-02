@@ -31,7 +31,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
 } from '@renderer/utils/sidebar'
-import { getLocalAgentCliToolId, isBaseLocalAgent, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { getLocalAgentCliToolId, LOCAL_AGENT_PRESETS, usesLocalRuntimeDefaultAvatar } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 
@@ -231,7 +231,7 @@ const agentProvider: SidebarShortcutProvider = {
       (agent) => ({
         label: agent.name,
         renderIcon:
-          isBaseLocalAgent(agent) && agent.localRuntime
+          usesLocalRuntimeDefaultAvatar(agent) && agent.localRuntime
             ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
             : ({ slotSize }) =>
                 renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
@@ -458,21 +458,24 @@ const localAgentProvider: SidebarShortcutProvider = {
       })
     )
     const customTargets = targets.filter((target) => !presets.has(createSidebarShortcutId(target)))
-    const custom = await resolvePaginatedTargets(
-      customTargets,
-      500,
-      (ids) => dataApiService.get('/agents', { query: { ids, limit: ids.length } }),
-      (agent) => (isBaseLocalAgent(agent) ? agent.id : ''),
-      (agent) => ({
-        label: agent.name,
-        renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId })
-      })
-    )
+    const custom = new Map<string, ResolvedShortcut>()
+    if (customTargets.length > 0) {
+      const { items } = await dataApiService.get('/local-runtimes')
+      const byId = new Map(items.map((runtime) => [runtime.id, runtime]))
+      for (const target of customTargets) {
+        const runtime = byId.get(target.locator.resourceId)
+        if (!runtime) continue
+        custom.set(createSidebarShortcutId(target), {
+          label: runtime.name,
+          renderIcon: renderLocalAgentShortcutIcon({ presetId: runtime.presetId })
+        })
+      }
+    }
     return new Map([...presets, ...custom])
   },
   subscribe: (_targets, invalidate) => {
     const stopLanguage = languageSubscription(invalidate)
-    const stopData = dataApiService.onDataChanged('/agents', invalidate)
+    const stopData = dataApiService.onDataChanged('/local-runtimes', invalidate)
     return () => {
       stopLanguage()
       stopData()

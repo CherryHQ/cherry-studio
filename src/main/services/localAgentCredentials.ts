@@ -23,21 +23,26 @@ export function protectLocalAgentEnvironment<
   T extends {
     env?: Record<string, string>
     providerId?: string
+    runtimeId?: string
     presetId?: string
     executableOverride?: string
     clearEnvironment?: string[]
   }
->(settings: T, agentId?: string): T & { encryptedEnv?: string | null } {
+>(settings: T, target?: string | { runtimeId?: string; agentId?: string }): T & { encryptedEnv?: string | null } {
   const entries = Object.entries(settings.env ?? {})
   const secrets = entries.filter(([key]) => isSensitiveKey(key))
   const clearSecrets = settings.clearEnvironment?.filter(isSensitiveKey) ?? []
   if (!secrets.length && !clearSecrets.length) return settings
 
+  const runtimeId = typeof target === 'object' ? target.runtimeId : settings.runtimeId
+  const agentId = typeof target === 'string' ? target : target?.agentId
   const stored = settings.providerId
     ? agentProviderService.getProviderConfiguration(settings.providerId)
-    : agentId
-      ? agentProviderService.getBinding(agentId)
-      : undefined
+    : runtimeId
+      ? agentProviderService.getRuntimeWithCredentials(runtimeId, { includeDeleted: true })
+      : agentId
+        ? agentProviderService.getBinding(agentId)
+        : undefined
   const targetChanged =
     (Object.hasOwn(settings, 'presetId') && settings.presetId !== stored?.presetId) ||
     (Object.hasOwn(settings, 'executableOverride') && settings.executableOverride !== stored?.executableOverride)
@@ -50,10 +55,11 @@ export function protectLocalAgentEnvironment<
   if (!isDeepStrictEqual(previous, protectedEnv)) {
     encryptedEnv = Object.keys(protectedEnv).length ? encryptEnvironment(protectedEnv) : null
   }
+  const remainingClear = settings.clearEnvironment?.filter((key) => !isSensitiveKey(key))
   return {
     ...settings,
     env: settings.env && Object.fromEntries(entries.filter(([key]) => !isSensitiveKey(key))),
-    clearEnvironment: settings.clearEnvironment?.filter((key) => !isSensitiveKey(key)),
+    ...(remainingClear !== undefined ? { clearEnvironment: remainingClear } : {}),
     encryptedEnv
   }
 }

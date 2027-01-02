@@ -2322,6 +2322,20 @@ export class AgentSessionRuntimeService extends BaseService {
         void this.refreshSessionCommands(entry.sessionId).catch(() => {})
       }
 
+      // Disabling a local runtime must stop active turns and tear down its CLI connection
+      // immediately while keeping the agent and session records intact.
+      const localRuntimeDisabled =
+        agent.type === 'local' &&
+        Object.prototype.hasOwnProperty.call(updates, 'localRuntime') &&
+        agent.localRuntime?.enabled === false
+      if (localRuntimeDisabled) {
+        if (this.liveTurn(entry)) {
+          application.get('AiStreamManager').pauseRuntimeTurn(entry.topicId, 'local-runtime-disabled')
+        }
+        void this.closeSession(entry.sessionId, true)
+        continue
+      }
+
       // A cleared model (`PATCH { model: null }`) is unroutable only when no
       // session override remains — a session with its own model stays routable.
       const effectiveModel = this.getAgentExecutionId(agent, this.readSessionModelOverride(entry.sessionId))

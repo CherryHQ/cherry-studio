@@ -2992,8 +2992,16 @@ describe('AgentSessionService local session models', () => {
         { id: 'regular-a', type: 'claude-code', name: 'Regular A', instructions: '', model: null, orderKey: 'a2' }
       ])
       .run()
-    agentProviderService.setBindingTx(dbh.db, 'local-a', { presetId: 'codex', enabled: true, args: [], env: {} })
-    agentProviderService.setBindingTx(dbh.db, 'local-b', { presetId: 'cursor', enabled: true, args: [], env: {} })
+    const codexRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Codex',
+      settings: { presetId: 'codex', enabled: true, args: [], env: {} }
+    })
+    const cursorRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Cursor',
+      settings: { presetId: 'cursor', enabled: true, args: [], env: {} }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-a', { runtimeId: codexRuntime.id, enabled: true })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-b', { runtimeId: cursorRuntime.id, enabled: true })
     const workspace = dbh.db.transaction((tx) =>
       agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'local-session-invariants'))
     )
@@ -3109,7 +3117,11 @@ describe('AgentSessionService local session models', () => {
       model: null,
       orderKey: 'b0'
     })
-    agentProviderService.setBindingTx(dbh.db, 'local-target', { presetId: 'codex', enabled: true, args: [], env: {} })
+    const codexRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Codex',
+      settings: { presetId: 'codex', enabled: true, args: [], env: {} }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-target', { runtimeId: codexRuntime.id, enabled: true })
 
     const localSession = agentSessionService.create({
       agentId: 'local-target',
@@ -3156,20 +3168,36 @@ describe('AgentSessionService local session models', () => {
       { id: 'local-custom', type: 'local', name: 'Local Custom', instructions: '', model: null, orderKey: 'b3' },
       { id: 'local-dsh', type: 'local', name: 'Local DSH', instructions: '', model: null, orderKey: 'b4' }
     ])
-    agentProviderService.setBindingTx(dbh.db, 'local-exec', { presetId: 'codex', enabled: true, args: [], env: {} })
-    agentProviderService.setBindingTx(dbh.db, 'local-preset', { presetId: 'claude', enabled: true, args: [], env: {} })
-    agentProviderService.setBindingTx(dbh.db, 'local-custom', {
-      executableOverride: '/tmp/custom-acp',
-      enabled: true,
-      args: ['--profile', 'a'],
-      env: { FOO: '1' }
+    const execRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Codex',
+      settings: { presetId: 'codex', enabled: true, args: [], env: {} }
     })
-    agentProviderService.setBindingTx(dbh.db, 'local-dsh', {
-      presetId: CodeCli.DEEPSEEK_HARNESS,
-      enabled: true,
-      args: ['--profile', 'acp'],
-      env: {}
+    const presetRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Claude',
+      settings: { presetId: 'claude', enabled: true, args: [], env: {} }
     })
+    const customRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Custom ACP',
+      settings: {
+        executableOverride: '/tmp/custom-acp',
+        enabled: true,
+        args: ['--profile', 'a'],
+        env: { FOO: '1' }
+      }
+    })
+    const dshRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'DSH',
+      settings: {
+        presetId: CodeCli.DEEPSEEK_HARNESS,
+        enabled: true,
+        args: ['--profile', 'acp'],
+        env: {}
+      }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-exec', { runtimeId: execRuntime.id, enabled: true })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-preset', { runtimeId: presetRuntime.id, enabled: true })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-custom', { runtimeId: customRuntime.id, enabled: true })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-dsh', { runtimeId: dshRuntime.id, enabled: true })
 
     const createLocalSession = (
       agentId: string,
@@ -3198,14 +3226,14 @@ describe('AgentSessionService local session models', () => {
     })
     const execCherryId = createLocalSession('local-exec', 'Exec Cherry', { kind: 'cherry', modelId })
     // Changing args/env allocates a new providerId: native selection must clear while Codex Cherry stays valid.
-    agentService.updateAgent('local-exec', {
-      localRuntime: { presetId: 'codex', enabled: true, args: ['--oss'], env: { FOO: '1' } }
+    agentService.updateLocalRuntime(execRuntime.id, {
+      settings: { presetId: 'codex', enabled: true, args: ['--oss'], env: { FOO: '1' } }
     })
     expect(agentSessionService.getLocalModel(execNativeId)).toBeUndefined()
     expect(agentSessionService.getLocalModel(execCherryId)).toEqual({ kind: 'cherry', modelId })
 
-    agentService.updateAgent('local-exec', {
-      localRuntime: { presetId: 'codex', enabled: true, executableOverride: '/tmp/custom-codex', args: [], env: {} }
+    agentService.updateLocalRuntime(execRuntime.id, {
+      settings: { presetId: 'codex', enabled: true, executableOverride: '/tmp/custom-codex', args: [], env: {} }
     })
     expect(agentSessionService.getLocalModel(execCherryId)).toBeUndefined()
 
@@ -3213,8 +3241,8 @@ describe('AgentSessionService local session models', () => {
       kind: 'native',
       modelId: 'custom-profile-a-model'
     })
-    agentService.updateAgent('local-custom', {
-      localRuntime: {
+    agentService.updateLocalRuntime(customRuntime.id, {
+      settings: {
         executableOverride: '/tmp/custom-acp',
         enabled: true,
         args: ['--profile', 'b'],
@@ -3227,8 +3255,8 @@ describe('AgentSessionService local session models', () => {
       kind: 'native',
       modelId: 'claude-sonnet'
     })
-    agentService.updateAgent('local-preset', {
-      localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {} }
+    agentService.updateLocalRuntime(presetRuntime.id, {
+      settings: { presetId: 'cursor', enabled: true, args: [], env: {} }
     })
     expect(agentSessionService.getLocalModel(presetSessionId)).toBeUndefined()
 
@@ -3237,8 +3265,8 @@ describe('AgentSessionService local session models', () => {
       kind: 'native',
       modelId: 'deepseek-chat'
     })
-    agentService.updateAgent('local-dsh', {
-      localRuntime: {
+    agentService.updateLocalRuntime(dshRuntime.id, {
+      settings: {
         presetId: CodeCli.DEEPSEEK_HARNESS,
         enabled: true,
         args: ['--profile', 'acp'],
@@ -3492,7 +3520,11 @@ describe('AgentSessionService local session models', () => {
       { id: 'local-upd', type: 'local', name: 'Local Upd', instructions: '', model: null, orderKey: 'c1' },
       { id: 'builtin-upd', type: 'claude-code', name: 'Builtin Upd', instructions: '', model: null, orderKey: 'c2' }
     ])
-    agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: true, args: [], env: {} })
+    const updRuntime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Codex',
+      settings: { presetId: 'codex', enabled: true, args: [], env: {} }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, 'local-upd', { runtimeId: updRuntime.id, enabled: true })
 
     const session = agentSessionService.create({
       agentId: 'local-upd',
@@ -3536,7 +3568,7 @@ describe('AgentSessionService local session models', () => {
       ).toThrow(/Only local agent sessions/)
 
       // Disable local binding -> updateLocalModel must reject.
-      agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: false, args: [], env: {} })
+      agentProviderService.setAgentBindingTx(dbh.db, 'local-upd', { enabled: false })
       expect(() =>
         agentSessionService.updateLocalModel(session.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
       ).toThrow(/Local agent is disabled/)

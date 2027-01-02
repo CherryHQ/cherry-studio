@@ -2548,8 +2548,17 @@ describe('ModelService — deleting a model an agent runs on', () => {
     await dbh.db
       .insert(agentTable)
       .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
-    agentProviderService.setBindingTx(dbh.db, 'agent-local', {
-      presetId: 'codex',
+    const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Codex',
+      settings: {
+        presetId: 'codex',
+        enabled: true,
+        sourceModelViaGateway: true,
+        sourceModelId: modelId
+      }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, 'agent-local', {
+      runtimeId: runtime.id,
       enabled: true,
       sourceModelViaGateway: true,
       sourceModelId: modelId

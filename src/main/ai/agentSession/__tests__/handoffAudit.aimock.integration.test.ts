@@ -886,10 +886,17 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
       })
       .run()
     if (type === 'local') {
-      agentProviderService.setBindingTx(dbh.db, id, {
-        enabled: true,
-        executableOverride: process.execPath,
-        args: [localAgentFixture, 'acp', localScenario]
+      const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+        name,
+        settings: {
+          enabled: true,
+          executableOverride: process.execPath,
+          args: [localAgentFixture, 'acp', localScenario]
+        }
+      })
+      agentProviderService.setAgentBindingTx(dbh.db, id, {
+        runtimeId: runtime.id,
+        enabled: true
       })
     }
   }

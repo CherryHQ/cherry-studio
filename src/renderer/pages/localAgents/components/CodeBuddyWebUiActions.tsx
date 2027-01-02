@@ -14,11 +14,11 @@ const logger = loggerService.withContext('CodeBuddyWebUiActions')
 
 export function CodeBuddyWebUiActions({
   config,
-  agentId,
+  runtimeId,
   disabled
 }: {
   config: LocalAgentConfiguration
-  agentId?: string
+  runtimeId?: string
   disabled: boolean
 }) {
   const { t } = useTranslation()
@@ -45,7 +45,7 @@ export function CodeBuddyWebUiActions({
     setPending(true)
     try {
       if (stop) await ipcApi.request('ai.codebuddy_web.stop')
-      else await ipcApi.request('ai.codebuddy_web.start', { ...config, ...(agentId && { agentId }) })
+      else await ipcApi.request('ai.codebuddy_web.start', { ...config, ...(runtimeId && { runtimeId }) })
     } catch {
       toast.error(t(stop ? 'code.web_ui.stop_failed' : 'code.launch.error'))
     } finally {

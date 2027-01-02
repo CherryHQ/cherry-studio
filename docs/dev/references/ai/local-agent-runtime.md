@@ -36,6 +36,8 @@ sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/data/services/AgentProviderService.ts
   - src/main/data/db/schemas/agentProvider.ts
+  - src/main/data/api/handlers/localRuntimes.ts
+  - src/shared/data/api/schemas/localRuntimes.ts
   - src/main/services/cliHost
   - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
@@ -66,34 +68,29 @@ system browser. The conversation sidebar shows
 enabled Agents. Local refers to the CLI process, which may call a remote model.
 A Cherry model provider is optional.
 
-Each preset has one auto-created Base Local Singleton (`configuration?.local_profile !== true`)
-with a stable Agent ID. Users can also create Custom Local Profiles (`configuration.local_profile: true`)
-through the Agent creation wizard; each profile owns an independent UUIDv4 ID, data directory
-(`Data/Agents/<agentId>/memory`), avatar, and N:1 `agent_provider_binding` referencing its Base
-runtime's `agent_provider` without duplicating credentials or launch configuration. `local_profile`
-is immutable after creation, and custom-profile writes cannot mutate shared provider fields.
-Blank Base Local Singletons receive zero default builtin domains (only `knowledge` when bound or
-selected) and zero default global skills (`AgentGlobalSkillService` defaults all local agents to
-disabled unless explicitly enabled). Custom Local Profiles receive a restrained Cherry-only default
-subset (`workspace` memory/Cherry helpers, `schedules`, and non-headless `gen-ui`), omitting
-`files`, `extensions`, `web-search`, and `image-generation`.
-Custom ACP Agents have independent IDs.
-For a standalone item in the services list, Delete archives the Agent and its
-active conversations and removes the item from the list. This includes custom ACP
-Agents and saved records without a recognized preset. Soft-deleting a Base Local Agent pauses
-active sibling Custom Local Profile turns (`target-agent-deleted`) and emits `_onAgentUpdated` so
-live CLI connections close; restoring re-emits `_onAgentUpdated`. Manual permanent deletion of a
-Base Local Agent is rejected with `invalidOperation` while active Custom Local Profiles exist;
-custom ACP Bases also remain protected while archived profiles reference them. Scheduled retention
-and Empty Archive purge profiles only after their own archive cutoff, retaining a protected Base
-and its profiles' independent data until those references are removed. Restore archived items
-from Settings → Archive.
-Disabling requires confirmation and archives the Agent and its active conversations
-after running tasks stop. It also stops the managed WebUI. Re-enabling restores
-the same identity, configuration, ordering and conversations archived with the
-Agent. Independently archived conversations stay archived. A moved custom
-executable can be verified and updated during restore. Permanent removal follows
-the archive retention policy.
+Each local runtime (`local_runtime`) is a first-class managed CLI/SDK connection
+owning its stable UUID, name, optional `preset_id`, `enabled` state, `default_model`,
+and `current_provider_id` pointing to an immutable `agent_provider` launch
+and credential snapshot. Enabling a preset or custom ACP runtime creates or enables its
+`local_runtime` row and, if zero active Agents currently bind to it, auto-creates one default
+local Agent so onboarding stays one-click. Every local Agent (`type = 'local'`) is an equal
+conversational profile with its own UUIDv4 ID, data directory (`Data/Agents/<agentId>/memory`),
+customizable avatar (falling back to `LocalAgentIcon` when untouched), and 1:1
+`agent_provider_binding` pointing to a `local_runtime.id` without duplicating credentials or
+launch configuration. Every local Agent on a `supportsSessionMcp` runtime receives the full unified Cherry
+builtin domains (`workspace` collaboration/management/memory, `schedules`, `files`,
+`web-search`, `image-generation`, non-headless `gen-ui`, `extensions` CLI/skill management
+excluding remote MCP skills owned by `RemoteMcpSkillsProvider`, plus `knowledge` when bound or
+selected) and unified automation (`browser` + `computer-use`) governed by `disabledTools`,
+global preferences, and live CLI `permissionMode()`; global skills remain
+opt-in (`AgentGlobalSkillService` defaults all local Agents to disabled unless explicitly enabled).
+Disabling a runtime sets `local_runtime.enabled = false`, stops active connections and managed
+WebUIs, and pauses bound Agents' scheduled tasks without archiving any Agent or its conversations.
+Re-enabling restores runtime availability for existing bound Agents without creating duplicates.
+Deleting a custom ACP runtime hard-deletes it when zero bindings reference it, or soft-deletes
+and disables it while bound Agents remain (auto-pruning once the last referencing Agent is
+permanently deleted). Deleting or archiving any local Agent leaves its `local_runtime`,
+credentials, and sibling Agents intact. Restore archived Agents from Settings → Archive.
 
 A new task has a managed directory by default. Before the first message, users can
 choose an existing project. Changing the directory invalidates the existing
@@ -109,24 +106,31 @@ while retaining CLI installations and per-Agent skill choices.
 
 ## Ownership and routing
 
-- SQLite stores each configured connection in `agent_provider` and each local
-  Agent's enablement, browser policy and default model in `agent_provider_binding`.
+- SQLite stores each managed runtime in `local_runtime`, each immutable launch and
+  credential snapshot in `agent_provider` (referenced by `local_runtime.current_provider_id`
+  and historical `agent_session_context.local_provider_id`), and each local Agent's binding
+  to its runtime (`runtime_id`, per-agent `enabled`, and nullable `model` override) in
+  `agent_provider_binding`.
   The preset ID and user overrides are stored separately from the bundled catalog.
-  Presets supply the protocol and launch defaults. A custom executable uses ACP. The Agent read
-  model exposes the binding as `localRuntime`. Discovery, checks and session
-  capability reads use IpcApi.
-- The local settings and login commands encrypt credential environment values
+  Presets supply the protocol and launch defaults. A custom executable uses ACP. The DataApi
+  exposes read-only `/local-runtimes` and `/local-runtimes/:runtimeId` endpoints, and the Agent
+  read model exposes the resolved binding as `localRuntime` (including `runtimeId` and
+  `runtimeName`). Runtime lifecycle mutations use `ai.local_runtimes.*` IpcApi commands, while
+  discovery, checks and session capability reads use `ai.local_agents.*` IpcApi commands.
+- The local runtime settings and login commands encrypt credential environment values
   before writing them. Agent DataApi reads expose ordinary overrides. Saving a
-  model or other binding policy uses the existing Agent DataApi.
-- A session context records its provider directly in `agent_session_context.local_provider_id`.
-  A new context uses the current Agent binding. Changing the launch target creates a new
-  provider, and switching a Session's provider binding or Agent runtime opens a fresh context
-  on the next turn with reference-history handoff (`handoff_cutoff_message_id`) from the
-  selected branch, superseding the prior context once confirmed. Signing in updates the
-  existing provider. Resuming an unchanged active context uses the current credentials of
-  its provider. If the adapter confirms that the native thread cannot be restored, the next
-  message continues in a replacement thread with reference history from the selected Cherry
-  conversation branch.
+  per-agent model override uses the existing Agent DataApi, while
+  updating runtime defaults uses `ai.local_runtimes.update` or `ai.local_runtimes.select_model`.
+- A session context records its provider snapshot directly in `agent_session_context.local_provider_id`.
+  A new context uses the current provider snapshot of the Agent's bound `local_runtime`.
+  Changing a runtime's launch target creates a new `agent_provider` snapshot and updates
+  `local_runtime.current_provider_id` in place without rewriting sibling bindings; switching a
+  Session's provider snapshot or Agent runtime opens a fresh context on the next turn with
+  reference-history handoff (`handoff_cutoff_message_id`) from the selected branch, superseding
+  the prior context once confirmed. Signing in updates `local_runtime.current_provider_id` in place.
+  Resuming an unchanged active context uses the current credentials of its provider. If the adapter
+  confirms that the native thread cannot be restored, the next message continues in a replacement
+  thread with reference history from the selected Cherry conversation branch.
 - `AgentSessionRuntimeService` owns scheduling, approvals, persistence and disposal.
   Session opening, connection checks and model discovery use the same adapter
   table in `LocalRuntimeDriver`. The table loads the ACP, Cursor, Claude Code or
@@ -266,17 +270,21 @@ while retaining CLI installations and per-Agent skill choices.
   stream after `initialize` to forward `notifications/tools/list_changed`, tracks `Last-Event-ID`
   (emitting a self-healing `notifications/tools/list_changed` on reconnect), backs off on transient
   drops while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
-- Per-agent `browserControl` (`inherit`, `readonly`, or `disabled`, defaulting to `disabled` for
-  custom ACP) and session mode (`plan` / `readOnly`) enforce read-only or disabled isolation via
-  `isHostBrowserControlAllowed` and `isHostBrowserControlReadOnly`. Headless scheduled tasks omit
-  browser injection, and OpenClaw's ACP bridge declares `supportsSessionMcp: false` (omitting the
-  session MCP gateway altogether because it rejects per-session `mcpServers`). An ACP adapter must
-  register the supplied `cherry_studio` MCP server to use gateway tools; the bundled Pi ACP bridge
-  receives the MCP descriptor, but registering that descriptor with Pi on session creation and
-  resume remains pending in `pi-acp@0.0.34`.
-- For custom local profiles, `AgentEditDialog` exposes a read-only runtime badge with a direct
-  **Runtime settings** button (`/settings/local-agents?id=<agentId>`) plus independent per-binding
-  `browserControl` and `model` controls.
+- Browser and desktop automation for local Agents follow the same unified contract as built-in Agents:
+  the global preferences (`app.browser.agent_control.enabled`, `app.computer_use.agent_control.enabled`),
+  per-agent opt-out via `mcp__browser` / `mcp__computer` in `disabledTools`
+  (`isHostBrowserControlAllowed` / `isHostComputerUseAllowed`), live CLI `permissionMode()` for
+  automatic read-only browser isolation and desktop-control suppression in `plan` mode plus live
+  `computerApproval.bypass` propagation in `bypassPermissions` mode. Headless scheduled tasks
+  omit automation injection, and OpenClaw's ACP bridge declares `supportsSessionMcp: false` (omitting
+  the session MCP gateway altogether because it rejects per-session `mcpServers`). An ACP adapter
+  must register the supplied `cherry_studio` MCP server to use gateway tools; the bundled Pi ACP
+  bridge receives the MCP descriptor, but registering that descriptor with Pi on session creation
+  and resume remains pending in `pi-acp@0.0.34`.
+- For every local Agent, `AgentEditDialog` exposes a read-only runtime badge with a direct
+  **Runtime settings** button (`/settings/local-agents?id=<presetId|runtimeId>`), an editable
+  avatar (defaulting to `LocalAgentIcon` when untouched), unified built-in tool toggles (including
+  Browser Control), and independent per-agent `model` override controls.
 - Harness-owned capabilities live in `packages/agent-runtime*`: browser-safe preset declarations
   (`skillMount`, `supportsSessionMcp`, `supportsTurnEnvVars`, `isolateProjectConfigEnv`),
   `RuntimeMcpEndpoint` / strict wire-name matching & normalization, attached Skill prompt appendix

@@ -60,7 +60,7 @@ describe('Local Agent avatar catalog', () => {
       await resolveRemoteAgentAvatar({
         type: 'local',
         localRuntime: { presetId: 'codex' },
-        configuration: { local_profile: true }
+        configuration: { avatar: '🦊' }
       })
     ).toBeUndefined()
 

@@ -1,3 +1,4 @@
+import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
 import {
   AGENT_DELEGATE_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
@@ -27,6 +28,7 @@ import {
 import type { ClaudeToolCategory } from '@shared/ai/claudecode/toolRegistry'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import type { AgentType } from '@shared/data/types/agent'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
 
 export type BuiltinPluginToolPreference =
@@ -233,6 +235,34 @@ export const BUILTIN_PLUGIN_SKILL_REQUIREMENTS: Readonly<Record<string, BuiltinP
   },
   'skill-creator': { standalone: true },
   'office-transform': { standalone: true }
+}
+
+/**
+ * Expand an agent's persisted `disabledTools` with structural exclusions for config-time skill
+ * eligibility (local runtimes without session MCP cannot expose Cherry-hosted MCP or automation skills).
+ */
+export function resolveEffectiveSkillDisabledTools(
+  agentType: AgentType,
+  disabledTools: readonly string[] = [],
+  options?: {
+    readonly localRuntime?: { readonly presetId?: string } | null
+    /** Treat a local agent without `localRuntime` as lacking session MCP (used for persisted agents). */
+    readonly requireLocalRuntime?: boolean
+  }
+): string[] {
+  const effective = [...disabledTools]
+  if (agentType !== 'local') return effective
+  const runtime = options?.localRuntime
+  const supportsSessionMcp =
+    runtime != null
+      ? resolveEffectiveLocalRuntimeCapabilities(runtime).supportsSessionMcp
+      : options?.requireLocalRuntime !== true
+  if (!supportsSessionMcp) {
+    for (const tool of [COMPUTER_USE_TOOL_GROUP, BROWSER_TOOL_GROUP, 'mcp__*']) {
+      if (!effective.includes(tool)) effective.push(tool)
+    }
+  }
+  return effective
 }
 
 /** Check whether a builtin skill remains usable under the target agent's effective disabled tools. */

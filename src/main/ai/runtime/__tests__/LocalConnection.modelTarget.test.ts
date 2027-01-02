@@ -35,6 +35,7 @@ class TestLocalConnection extends LocalConnection {
 }
 
 const config: LocalAgentRuntime = {
+  runtimeId: 'preset:opencode',
   providerId: 'provider-acp',
   presetId: 'opencode',
   enabled: true,

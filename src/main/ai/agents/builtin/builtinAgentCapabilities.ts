@@ -38,7 +38,6 @@ import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
-import { resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
 
@@ -238,20 +237,18 @@ export function resolveAutomationAccess(
   options: { channelLinked: boolean; browserEnabled?: boolean; computerUseEnabled?: boolean }
 ): { browser: boolean; computer: boolean } {
   const local = !options.channelLinked && resolveAgentCapabilities(agent).environment === 'open'
-  const isLocalRuntime = agent.type === 'local'
-  const localBrowserAllowed =
-    !isLocalRuntime ||
-    (resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsBrowserMcp &&
-      resolveLocalAgentBrowserControl(agent.localRuntime ?? {}) !== 'disabled')
+  const supportsSessionMcp =
+    agent.type !== 'local' ||
+    (Boolean(agent.localRuntime) && resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsSessionMcp)
   return {
     browser:
       local &&
-      localBrowserAllowed &&
+      supportsSessionMcp &&
       options.browserEnabled === true &&
       !agent.disabledTools?.includes(BROWSER_TOOL_GROUP),
     computer:
       local &&
-      !isLocalRuntime &&
+      supportsSessionMcp &&
       options.computerUseEnabled === true &&
       !agent.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
   }

@@ -10,7 +10,7 @@ import * as z from 'zod'
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
+import { LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import {
   AgentTaskRunFilterSchema,
   AgentTaskRunReportStateSchema,
@@ -20,7 +20,6 @@ import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import { ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
-import { isSensitiveKey } from '@shared/utils/redaction'
 
 import type { OffsetPaginationResponse } from '../types'
 import type { OrderEndpoints } from './_endpointHelpers'
@@ -58,19 +57,18 @@ export const AgentSubagentContextSchema = z.enum(AGENT_SUBAGENT_CONTEXTS)
 export type AgentSubagentContext = z.infer<typeof AgentSubagentContextSchema>
 export const AgentSchedulerTypeSchema = z.enum(['cron', 'interval', 'one-time'])
 
-const LocalAgentBindingInputSchema = LocalAgentConfigurationSchema.extend({
-  enabled: LocalAgentConfigurationSchema.shape.enabled.removeDefault().optional(),
-  args: LocalAgentConfigurationSchema.shape.args.removeDefault().optional(),
-  env: LocalAgentConfigurationSchema.shape.env.removeDefault().optional(),
-  providerId: z.string().optional()
+const LocalAgentBindingFieldsSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  nativeModel: z.string().min(1).nullable().optional(),
+  sourceModelId: UniqueModelIdSchema.nullable().optional(),
+  sourceModelViaGateway: z.boolean().nullable().optional()
 })
-export const CreateLocalAgentBindingSchema = LocalAgentBindingInputSchema.extend({
-  account: LocalAgentAccountSchema.optional()
+export const CreateLocalAgentBindingSchema = LocalAgentBindingFieldsSchema.extend({
+  runtimeId: z.string().min(1)
 })
 export type CreateLocalAgentBindingDto = z.infer<typeof CreateLocalAgentBindingSchema>
-export const UpdateLocalAgentBindingSchema = LocalAgentBindingInputSchema.partial().extend({
-  clearEnvironment: z.array(z.string()).optional()
-})
+export const UpdateLocalAgentBindingSchema = LocalAgentBindingFieldsSchema
+export type UpdateLocalAgentBindingDto = z.infer<typeof UpdateLocalAgentBindingSchema>
 
 export const AgentConfigurationSchema = z
   .object({
@@ -97,9 +95,7 @@ export const AgentConfigurationSchema = z
     /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
     subagent_context: AgentSubagentContextSchema.optional(),
     /** The Agent's own text for editable blocks of its System Prompt. */
-    prompt_overrides: AgentPromptOverridesSchema.optional(),
-    /** Marks a user-created Agent profile backed by a shared local runtime provider. */
-    local_profile: z.boolean().optional()
+    prompt_overrides: AgentPromptOverridesSchema.optional()
   })
   // .loose() (passthrough) is intentional: the configuration object is stored as a JSON blob
   // and may contain keys written by older or newer versions of the app. Unknown fields must
@@ -311,11 +307,7 @@ export const UpdateAgentSchema = AgentEntitySchema.pick(AGENT_MUTABLE_FIELDS)
     smallModel: UniqueModelIdSchema.nullable().optional(),
     /** Set the same model on this Agent's conversation in the same transaction. */
     modelSessionId: z.string().min(1).optional(),
-    localRuntime: UpdateLocalAgentBindingSchema.refine(
-      ({ env, clearEnvironment }) =>
-        !Object.keys(env ?? {}).some(isSensitiveKey) && !clearEnvironment?.some(isSensitiveKey),
-      { path: ['env'], error: 'Use the local Agent settings command for protected environment values' }
-    ).optional(),
+    localRuntime: UpdateLocalAgentBindingSchema.optional(),
     configuration: AgentConfigurationSchema.partial()
       .extend({
         prompt_overrides: AgentPromptOverridesPatchSchema.optional()

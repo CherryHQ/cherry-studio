@@ -29,6 +29,7 @@ import { fileHandlers } from './files'
 import { groupHandlers } from './groups'
 import { jobHandlers } from './jobs'
 import { knowledgeHandlers } from './knowledges'
+import { localRuntimeHandlers } from './localRuntimes'
 import { mcpAutomationHandlers } from './mcpAutomations'
 import { mcpServerHandlers } from './mcpServers'
 import { messageHandlers } from './messages'
@@ -57,6 +58,7 @@ import { translateHandlers } from './translate'
 export const apiHandlers: ApiImplementation = {
   ...apiGatewayPairedDeviceHandlers,
   ...agentHandlers,
+  ...localRuntimeHandlers,
   ...artifactHandlers,
   ...archiveHandlers,
   ...assistantHandlers,

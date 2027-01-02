@@ -109,7 +109,7 @@ describe('buildCreateAgentCommand', () => {
     })
   })
 
-  it('builds a custom local-runtime agent command without a synthetic Cherry permission_mode and strips unsupported channel permission modes', () => {
+  it('builds a local-runtime agent command without a synthetic Cherry permission_mode and strips unsupported channel permission modes', () => {
     const command = buildCreateAgentCommand({
       ...values,
       agentType: 'local',
@@ -130,14 +130,14 @@ describe('buildCreateAgentCommand', () => {
           config: { bot_token: 'secret' }
         }
       ],
-      localRuntime: { providerId: 'prov-codex', presetId: 'codex', enabled: true }
+      localRuntime: { runtimeId: 'rt-codex', enabled: true }
     })
 
     expect(command).toEqual({
       type: 'local',
       name: 'Researcher',
       model: null,
-      localRuntime: { providerId: 'prov-codex', presetId: 'codex', enabled: true },
+      localRuntime: { runtimeId: 'rt-codex', enabled: true },
       description: 'Investigates a topic',
       instructions: 'Use cited sources',
       knowledgeBaseIds: ['kb-1'],
@@ -155,7 +155,6 @@ describe('buildCreateAgentCommand', () => {
       ],
       configuration: {
         avatar: '🤖',
-        local_profile: true,
         language: 'English',
         env_vars: { FOO: 'bar' }
       }

@@ -188,4 +188,48 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     expect(result.structuredContent).toBeUndefined()
     expect(result.isError).not.toBe(true)
   })
+
+  it('derives computerApproval.bypass and plan-mode restrictions from live runtime permissionMode()', async () => {
+    enabled.add('app.browser.agent_control.enabled')
+    enabled.add('app.computer_use.agent_control.enabled')
+    let mode: 'default' | 'plan' | 'bypassPermissions' = 'default'
+    const dynamicServer = createAutomationReplServer('session', 'agent', {
+      skipApproval: true,
+      permissionMode: () => mode
+    })
+    const dynamicClient = new Client(
+      { name: 'dynamic-test', version: '1.0.0' },
+      { versionNegotiation: { mode: era === 'legacy' ? 'legacy' : { pin: '2026-07-28' } } }
+    )
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const dynamicHandle = serveStdio(() => dynamicServer, { transport: serverTransport })
+    await dynamicClient.connect(clientTransport)
+    try {
+      output = { content: [{ type: 'text', text: 'ok' }] }
+      await dynamicClient.callTool({ name: 'js', arguments: { code: '1' } })
+      expect(currentAccess()).toMatchObject({
+        browser: true,
+        computer: true,
+        computerApproval: { bypass: false, windowId: 'window' }
+      })
+
+      mode = 'bypassPermissions'
+      expect(currentAccess()).toMatchObject({
+        browser: true,
+        computer: true,
+        computerApproval: { bypass: true, windowId: 'window' }
+      })
+
+      mode = 'plan'
+      expect(currentAccess()).toEqual({
+        browser: true,
+        computer: false,
+        browserReadOnly: true
+      })
+    } finally {
+      await dynamicServer.close()
+      await dynamicClient.close()
+      await dynamicHandle.close()
+    }
+  })
 })

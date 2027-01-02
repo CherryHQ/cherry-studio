@@ -16,7 +16,7 @@ import { applyMigrations } from '@data/db/applyMigrations'
 import * as restoreJournal from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
-import { agentProviderTable, agentProviderBindingTable } from '@data/db/schemas/agentProvider'
+import { agentProviderBindingTable, agentProviderTable, localRuntimeTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
@@ -969,12 +969,37 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       ])
       .run()
     dbh.db
+      .insert(localRuntimeTable)
+      .values([
+        {
+          id: 'rt-codex',
+          name: 'Codex',
+          presetId: 'codex',
+          currentProviderId: 'prov-codex',
+          enabled: true,
+          defaultModel: { kind: 'native-default' },
+          createdAt: 100,
+          updatedAt: 100
+        },
+        {
+          id: 'rt-cursor',
+          name: 'Cursor',
+          presetId: 'cursor',
+          currentProviderId: 'prov-cursor',
+          enabled: true,
+          defaultModel: { kind: 'native-default' },
+          createdAt: 100,
+          updatedAt: 100
+        }
+      ])
+      .run()
+    dbh.db
       .insert(agentTable)
       .values([{ id: 'ag-loc', type: 'local', name: 'Local CLI', instructions: '', orderKey: 'a2' }])
       .run()
     dbh.db
       .insert(agentProviderBindingTable)
-      .values({ agentId: 'ag-loc', providerId: 'prov-codex', enabled: true, model: { kind: 'native-default' } })
+      .values({ agentId: 'ag-loc', runtimeId: 'rt-codex', enabled: true, model: { kind: 'native-default' } })
       .run()
 
     const sessionId = 's-local-seamless'
@@ -1019,7 +1044,6 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         handoffCutoffMessageId: a1.id,
         supersedesPriorSessionContexts: true
       },
-      undefined,
       'codex-thread-1'
     )!
     expect(hCodex.status).toBe('pending')
@@ -1041,7 +1065,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     // Switch local provider codex -> cursor on same non-empty session
     dbh.db
       .update(agentProviderBindingTable)
-      .set({ providerId: 'prov-cursor' })
+      .set({ runtimeId: 'rt-cursor' })
       .where(eq(agentProviderBindingTable.agentId, 'ag-loc'))
       .run()
     const u3 = messages.saveMessage({
@@ -1062,7 +1086,6 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         handoffCutoffMessageId: a2.id,
         supersedesPriorSessionContexts: true
       },
-      undefined,
       'cursor-thread-1'
     )!
     expect(hCursor.status).toBe('pending')
@@ -1174,6 +1197,31 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       ])
       .run()
     dbh.db
+      .insert(localRuntimeTable)
+      .values([
+        {
+          id: 'rt-codex-r',
+          name: 'Codex',
+          presetId: 'codex',
+          currentProviderId: 'prov-codex-r',
+          enabled: true,
+          defaultModel: { kind: 'native-default' },
+          createdAt: 100,
+          updatedAt: 100
+        },
+        {
+          id: 'rt-cursor-r',
+          name: 'Cursor',
+          presetId: 'cursor',
+          currentProviderId: 'prov-cursor-r',
+          enabled: true,
+          defaultModel: { kind: 'native-default' },
+          createdAt: 100,
+          updatedAt: 100
+        }
+      ])
+      .run()
+    dbh.db
       .insert(agentTable)
       .values([
         { id: 'ag-loc-codex', type: 'local', name: 'Local Codex', instructions: '', orderKey: 'a3' },
@@ -1183,8 +1231,8 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     dbh.db
       .insert(agentProviderBindingTable)
       .values([
-        { agentId: 'ag-loc-codex', providerId: 'prov-codex-r', enabled: true, model: { kind: 'native-default' } },
-        { agentId: 'ag-loc-cursor', providerId: 'prov-cursor-r', enabled: true, model: { kind: 'native-default' } }
+        { agentId: 'ag-loc-codex', runtimeId: 'rt-codex-r', enabled: true, model: { kind: 'native-default' } },
+        { agentId: 'ag-loc-cursor', runtimeId: 'rt-cursor-r', enabled: true, model: { kind: 'native-default' } }
       ])
       .run()
 

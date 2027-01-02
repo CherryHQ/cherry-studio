@@ -144,7 +144,7 @@ describe('ACP connection speed & capability cache optimizations', () => {
 
     // Idle view exposes cachedInfo directly without blocking permissions.
     const idleView = buildAcpIdleSessionView(
-      { ...config, enabled: true, providerId: 'prov-1' },
+      { ...config, runtimeId: 'preset:opencode', enabled: true, providerId: 'prov-1' },
       { isOrdinaryConversation: true, isConnecting: false, cachedInfo: restoredForA }
     )
     expect(idleView.cachedInfo?.models).toHaveLength(2)

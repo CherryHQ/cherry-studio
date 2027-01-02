@@ -96,9 +96,8 @@ function getDefaultValues(
     name: initialName,
     description: '',
     agentType,
-    localProviderId: null,
+    localRuntimeId: null,
     localPresetId: undefined,
-    localBrowserControl: undefined,
     permissionMode:
       kind === 'agent' ? 'bypassPermissions' : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
     modelId: null,
@@ -163,13 +162,13 @@ function EntryFooter({
 }) {
   const { t } = useTranslation()
   const { ready: catalogsReady, generate, installFeaturedMcpServers } = useResourceAutoConfigure(kind)
-  const [name, modelId, agentType, localProviderId] = useWatch({
+  const [name, modelId, agentType, localRuntimeId] = useWatch({
     control: form.control,
-    name: ['name', 'modelId', 'agentType', 'localProviderId']
+    name: ['name', 'modelId', 'agentType', 'localRuntimeId']
   })
   const busy = isSubmitting || form.formState.isSubmitting || imagePending
   const rootError = form.formState.errors.root?.message
-  const hasRuntimeTarget = kind === 'agent' && agentType === 'local' ? Boolean(localProviderId) : Boolean(modelId)
+  const hasRuntimeTarget = kind === 'agent' && agentType === 'local' ? Boolean(localRuntimeId) : Boolean(modelId)
   const canAuto = (name?.trim().length ?? 0) > 0 && hasRuntimeTarget && catalogsReady
 
   return (
@@ -225,14 +224,14 @@ function WizardFooter({
   onCreate: () => void
 }) {
   const { t } = useTranslation()
-  const [name, modelId, agentType, localProviderId, channels] = useWatch({
+  const [name, modelId, agentType, localRuntimeId, channels] = useWatch({
     control: form.control,
-    name: ['name', 'modelId', 'agentType', 'localProviderId', 'channels']
+    name: ['name', 'modelId', 'agentType', 'localRuntimeId', 'channels']
   })
   const submitting = isSubmitting || form.formState.isSubmitting
   const rootError = form.formState.errors.root?.message
   const basicValid =
-    (name?.trim().length ?? 0) > 0 && (agentType === 'local' ? Boolean(localProviderId) : Boolean(modelId))
+    (name?.trim().length ?? 0) > 0 && (agentType === 'local' ? Boolean(localRuntimeId) : Boolean(modelId))
   // A channel the main process would reject fails the whole create, so it blocks here instead.
   const channelsValid = channels.every((channel) => toAgentChannelDraft(channel, channels) !== null)
   const canProceed = (stepIndex !== 0 || basicValid) && (stepId !== 'channels' || channelsValid)
@@ -508,8 +507,8 @@ export function ResourceCreateWizard({
   const goNext = () => {
     if (mcpInstallDraft.current.pending > 0) return
     if (stepIndex === 0) {
-      const { name, modelId, agentType: currentType, localProviderId } = form.getValues()
-      const valid = name.trim().length > 0 && (currentType === 'local' ? Boolean(localProviderId) : Boolean(modelId))
+      const { name, modelId, agentType: currentType, localRuntimeId } = form.getValues()
+      const valid = name.trim().length > 0 && (currentType === 'local' ? Boolean(localRuntimeId) : Boolean(modelId))
       if (!valid) return
     }
     setStepIndex((index) => Math.min(index + 1, steps.length - 1))
@@ -563,7 +562,7 @@ export function ResourceCreateWizard({
   /** Resolves whether the resource was created; on success the dialog moves to the result page. */
   const submitValues = async (values: ResourceCreateWizardFormValues, generated = false): Promise<boolean> => {
     const isLocal = values.agentType === 'local'
-    if (isLocal ? !values.localProviderId : !values.modelId) return false
+    if (isLocal ? !values.localRuntimeId : !values.modelId) return false
     form.clearErrors('root')
     const channels = values.channels.map((channel) => toAgentChannelDraft(channel, values.channels))
     if (channels.some((channel) => channel === null)) {
@@ -578,11 +577,10 @@ export function ResourceCreateWizard({
       permissionMode: values.permissionMode,
       name: values.name.trim(),
       modelId: isLocal ? null : values.modelId,
-      ...(isLocal && values.localProviderId
+      ...(isLocal && values.localRuntimeId
         ? {
             localRuntime: {
-              providerId: values.localProviderId,
-              ...(values.localPresetId ? { presetId: values.localPresetId } : {}),
+              runtimeId: values.localRuntimeId,
               enabled: true
             }
           }
@@ -609,11 +607,7 @@ export function ResourceCreateWizard({
       const image = values.avatarImage
       const saved = image && (kind === 'agent' || (await saveAssistantAvatar(id, image.data)))
       const avatarSrc = saved ? image.previewUrl : undefined
-      // The binding inherits browser control on save. Keep the selected mode for the tools and skills summary.
-      const resultValues = payload.localRuntime
-        ? { ...payload, localRuntime: { ...payload.localRuntime, browserControl: values.localBrowserControl } }
-        : payload
-      setCreated({ id, values: resultValues, generated, avatarSrc })
+      setCreated({ id, values: payload, generated, avatarSrc })
       setView('result')
       return true
     } catch (error) {
@@ -640,7 +634,7 @@ export function ResourceCreateWizard({
   const handleAutoCreate = async ({ generate, installFeaturedMcpServers }: AutoConfigure) => {
     const values = form.getValues()
     const isLocal = kind === 'agent' && values.agentType === 'local'
-    if ((isLocal ? !values.localProviderId : !values.modelId) || !values.name.trim()) return
+    if ((isLocal ? !values.localRuntimeId : !values.modelId) || !values.name.trim()) return
     if (
       (!defaultModel || !defaultModel.isEnabled || defaultModelProvider?.isEnabled === false) &&
       !isDefaultModelLoading
@@ -669,8 +663,7 @@ export function ResourceCreateWizard({
           ...(isLocal
             ? {
                 localRuntime: {
-                  presetId: values.localPresetId,
-                  browserControl: values.localBrowserControl
+                  presetId: values.localPresetId
                 }
               }
             : {}),

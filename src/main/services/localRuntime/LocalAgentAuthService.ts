@@ -142,12 +142,16 @@ export class LocalAgentAuthService extends BaseService {
     methodId: string,
     options?: Omit<RuntimeLoginRequest, 'methodId'>,
     senderId: WindowId | null = null,
-    agentId?: string
+    agentId?: string,
+    runtimeId?: string
   ): Promise<LocalAgentAccount> {
     this.shutdown.signal.throwIfAborted()
-    const resolved = agentId ? agentProviderService.getBinding(agentId) : undefined
+    const effectiveRuntimeId = runtimeId ?? (agentId ? agentProviderService.getBinding(agentId)?.runtimeId : undefined)
+    const resolved = effectiveRuntimeId
+      ? agentProviderService.getRuntimeWithCredentials(effectiveRuntimeId, { includeDeleted: true })
+      : undefined
     const saved = resolved && resolveLocalAgentCredentials(resolved)
-    if (agentId && (!saved || !agentService.agentExists(agentId))) throw new Error('Local agent is unavailable')
+    if ((runtimeId || agentId) && !saved) throw new Error('Local agent is unavailable')
     const preset = getLocalAgentPreset((saved ?? draft).presetId)
     const declaredMethod = preset?.account?.methods?.find(({ id }) => id === methodId)
     const method = declaredMethod ?? preset?.auth?.methods.find(({ id }) => id === methodId)
@@ -195,21 +199,16 @@ export class LocalAgentAuthService extends BaseService {
         ...(region && { region }),
         ...(identity && { accountId: identity })
       }
-      if (agentId && resolved) {
-        const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(
+      if (effectiveRuntimeId && resolved) {
+        const { encryptedEnv, ...settings } = protectLocalAgentEnvironment(
           { env, clearEnvironment: [...clearEnvironment] },
-          agentId
+          { runtimeId: effectiveRuntimeId }
         )
-        const updated = agentService.updateAgent(
-          agentId,
-          { localRuntime },
-          {
-            localAccount: confirmation,
-            encryptedLocalEnv: encryptedEnv,
-            expectedLocalProvider: { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
-          }
+        agentService.updateLocalRuntime(
+          effectiveRuntimeId,
+          { settings: { ...settings, account: confirmation, encryptedEnv } },
+          { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
         )
-        if (!updated) throw new Error('Local agent is unavailable')
       }
       this.authInvalidated.delete(owner)
       return confirmation
@@ -228,11 +227,14 @@ export class LocalAgentAuthService extends BaseService {
     }
   }
 
-  async logout(draft: LocalAgentConfiguration, agentId?: string): Promise<void> {
+  async logout(draft: LocalAgentConfiguration, agentId?: string, runtimeId?: string): Promise<void> {
     this.shutdown.signal.throwIfAborted()
-    const resolved = agentId ? agentProviderService.getBinding(agentId) : undefined
+    const effectiveRuntimeId = runtimeId ?? (agentId ? agentProviderService.getBinding(agentId)?.runtimeId : undefined)
+    const resolved = effectiveRuntimeId
+      ? agentProviderService.getRuntimeWithCredentials(effectiveRuntimeId, { includeDeleted: true })
+      : undefined
     const saved = resolved && resolveLocalAgentCredentials(resolved)
-    if (agentId && (!saved || !agentService.agentExists(agentId))) throw new Error('Local agent is unavailable')
+    if ((runtimeId || agentId) && !saved) throw new Error('Local agent is unavailable')
     const config = saved ?? draft
     const owner = credentialOwner(config)
     if ([...this.pending.values()].some((attempt) => attempt.owner === owner))
@@ -252,16 +254,12 @@ export class LocalAgentAuthService extends BaseService {
     const work = (async () => {
       await logoutLocalAgent(config, controller.signal)
       controller.signal.throwIfAborted()
-      if (agentId && resolved) {
-        const updated = agentService.updateAgent(
-          agentId,
-          {},
-          {
-            localAccount: null,
-            expectedLocalProvider: { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
-          }
+      if (effectiveRuntimeId && resolved) {
+        agentService.updateLocalRuntime(
+          effectiveRuntimeId,
+          { settings: { account: null } },
+          { providerId: resolved.providerId, encryptedEnv: resolved.encryptedEnv }
         )
-        if (!updated) throw new Error('Local agent is unavailable')
       }
       this.authInvalidated.delete(owner)
     })()

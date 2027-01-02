@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentProviderTable, localRuntimeTable } from '@data/db/schemas/agentProvider'
 import { agentService } from '@data/services/AgentService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
@@ -64,29 +64,32 @@ describe('custom profile archive retention', () => {
   })
 
   async function seedPair() {
-    const base = await createAgent({
-      type: 'local',
-      name: 'Custom ACP Base',
-      model: null,
-      localRuntime: { enabled: true, executableOverride: 'custom-acp', args: ['--acp'], env: {} }
+    const runtime = agentService.createLocalRuntime({
+      name: 'Custom ACP Runtime',
+      settings: { executableOverride: 'custom-acp', args: ['--acp'], env: {} }
     })
-    const profile = await createAgent({
+    const first = await createAgent({
       type: 'local',
-      name: 'Independent profile',
+      name: 'Custom ACP First',
+      model: null,
+      localRuntime: { runtimeId: runtime.id, enabled: true }
+    })
+    const sibling = await createAgent({
+      type: 'local',
+      name: 'Independent sibling',
       model: null,
       instructions: INSTRUCTIONS,
-      localRuntime: { providerId: base.localRuntime!.providerId, enabled: true },
-      configuration: { local_profile: true }
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
-    const soul = path.join(root, profile.id, 'SOUL.md')
-    const memory = path.join(root, profile.id, 'memory', 'project.md')
+    const soul = path.join(root, sibling.id, 'SOUL.md')
+    const memory = path.join(root, sibling.id, 'memory', 'project.md')
     writeFileSync(soul, INSTRUCTIONS)
     writeFileSync(memory, MEMORY)
     const stale = (Date.now() - 60 * DAY) / 1000
-    for (const target of [soul, memory, path.dirname(memory), path.join(root, profile.id)]) {
+    for (const target of [soul, memory, path.dirname(memory), path.join(root, sibling.id)]) {
       utimesSync(target, stale, stale)
     }
-    return { base, profile, soul, memory }
+    return { runtime, first, sibling, soul, memory }
   }
 
   function expire(id: string, days = 40) {
@@ -126,100 +129,82 @@ describe('custom profile archive retention', () => {
     return trashPurgeJobHandler.execute(ctx)
   }
 
-  it.each([7, 30])('retains an unarchived profile and its files after %s-day base expiry', async (days) => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('data.trash.retention_days', days)
-    const { base, profile, soul, memory } = await seedPair()
-    const unrelated = await createAgent({
-      type: 'local',
-      name: 'Independent control',
-      model: null,
-      localRuntime: { enabled: true, executableOverride: 'independent-acp', args: [], env: {} }
-    })
-    await lifecycle.archiveAgent(base.id, { archiveSessions: false })
-    expire(base.id, days + 1)
-    const baseDeletedAt = persisted(base.id)!.deletedAt
-    expect(persisted(profile.id)).toMatchObject({ deletedAt: null, instructions: INSTRUCTIONS })
+  it.each([7, 30])(
+    'purges an expired local agent independently while preserving its shared runtime and sibling files after %s days',
+    async (days) => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('data.trash.retention_days', days)
+      const { runtime, first, sibling, soul, memory } = await seedPair()
+      const unrelatedRuntime = agentService.createLocalRuntime({
+        name: 'Independent control runtime',
+        settings: { executableOverride: 'independent-acp', args: [], env: {} }
+      })
+      const unrelated = await createAgent({
+        type: 'local',
+        name: 'Independent control',
+        model: null,
+        localRuntime: { runtimeId: unrelatedRuntime.id, enabled: true }
+      })
+      await lifecycle.archiveAgent(first.id, { archiveSessions: false })
+      expire(first.id, days + 1)
+      expect(persisted(sibling.id)).toMatchObject({ deletedAt: null, instructions: INSTRUCTIONS })
 
-    const result = await runPurge()
+      const result = await runPurge()
 
-    expect(persisted(profile.id)).toMatchObject({ deletedAt: null, instructions: INSTRUCTIONS })
-    expect(readFileSync(soul, 'utf8')).toBe(INSTRUCTIONS)
-    expect(readFileSync(memory, 'utf8')).toBe(MEMORY)
-    expect(persisted(base.id)).toMatchObject({ deletedAt: baseDeletedAt })
-    expect(persisted(unrelated.id)?.deletedAt).toBeNull()
-    expect(result).toMatchObject({ purged: { agent: 0 }, reclaimed: true })
-    expect(await lifecycle.purgeExpiredAgents(Date.now(), 1)).toEqual({ purgedIds: [], hasMore: false })
+      expect(result).toMatchObject({ purged: { agent: 1 }, reclaimed: true })
+      expect(persisted(first.id)).toBeUndefined()
+      expect(existsSync(path.join(root, first.id))).toBe(false)
+      expect(persisted(sibling.id)).toMatchObject({ deletedAt: null, instructions: INSTRUCTIONS })
+      expect(readFileSync(soul, 'utf8')).toBe(INSTRUCTIONS)
+      expect(readFileSync(memory, 'utf8')).toBe(MEMORY)
+      expect(agentService.getAgent(sibling.id)?.localRuntime?.enabled).toBe(true)
+      expect(agentService.getAgent(sibling.id)?.localRuntime?.runtimeId).toBe(runtime.id)
+      expect(persisted(unrelated.id)?.deletedAt).toBeNull()
+      expect(await lifecycle.purgeExpiredAgents(Date.now(), 1)).toEqual({ purgedIds: [], hasMore: false })
+    }
+  )
 
-    await lifecycle.restoreAgent(base.id)
-    expect(persisted(base.id)?.deletedAt).toBeNull()
-    expect(agentService.getAgent(profile.id)?.localRuntime?.enabled).toBe(true)
-    expect(readFileSync(memory, 'utf8')).toBe(MEMORY)
-  })
-
-  it('continues purging eligible archived agents while a custom base is protected', async () => {
-    const { base, profile, memory } = await seedPair()
-    const disposable = await createAgent({
-      type: 'local',
-      name: 'Expired independent base',
-      model: null,
-      localRuntime: { enabled: true, executableOverride: 'disposable-acp', args: [], env: {} }
-    })
-    await lifecycle.archiveAgent(base.id, { archiveSessions: false })
-    await lifecycle.archiveAgent(disposable.id, { archiveSessions: false })
-    expire(base.id)
-    expire(disposable.id)
+  it('retains a separately archived sibling until its own retention expires and prunes a deleted runtime after the last agent', async () => {
+    const { runtime, first, sibling, memory } = await seedPair()
+    await lifecycle.archiveAgent(sibling.id, { archiveSessions: false })
+    await lifecycle.archiveAgent(first.id, { archiveSessions: false })
+    expire(first.id)
+    const siblingDeletedAt = persisted(sibling.id)!.deletedAt
 
     expect(await runPurge()).toMatchObject({ purged: { agent: 1 } })
-    expect(persisted(disposable.id)).toBeUndefined()
-    expect(existsSync(path.join(root, disposable.id))).toBe(false)
-    expect(persisted(base.id)).toBeDefined()
-    expect(persisted(profile.id)?.deletedAt).toBeNull()
-    expect(readFileSync(memory, 'utf8')).toBe(MEMORY)
-    expect(await runPurge()).toMatchObject({ purged: { agent: 0 } })
-  })
-
-  it('retains a separately archived profile until its own retention expires', async () => {
-    const { base, profile, memory } = await seedPair()
-    await lifecycle.archiveAgent(profile.id, { archiveSessions: false })
-    await lifecycle.archiveAgent(base.id, { archiveSessions: false })
-    expire(base.id)
-    const profileDeletedAt = persisted(profile.id)!.deletedAt
-
-    expect(await runPurge()).toMatchObject({ purged: { agent: 0 } })
-    expect(persisted(profile.id)?.deletedAt).toBe(profileDeletedAt)
-    expect(persisted(base.id)).toBeDefined()
+    expect(persisted(first.id)).toBeUndefined()
+    expect(persisted(sibling.id)?.deletedAt).toBe(siblingDeletedAt)
     expect(readFileSync(memory, 'utf8')).toBe(MEMORY)
 
-    expire(profile.id)
-    expect(await lifecycle.purgeExpiredAgents(Date.now() - 30 * DAY, 1)).toEqual({
-      purgedIds: [profile.id],
-      hasMore: true
-    })
-    expect(persisted(profile.id)).toBeUndefined()
+    // Deleting the custom ACP runtime while sibling is still archived soft-deletes it until sibling is purged.
+    agentService.deleteLocalRuntime(runtime.id)
+    expect(dbh.db.select().from(localRuntimeTable).all()).toHaveLength(1)
+
+    expire(sibling.id)
+    expect(await runPurge()).toMatchObject({ purged: { agent: 1 } })
+    expect(persisted(sibling.id)).toBeUndefined()
     expect(existsSync(memory)).toBe(false)
-    expect(await lifecycle.purgeExpiredAgents(Date.now() - 30 * DAY, 1)).toEqual({
-      purgedIds: [base.id],
-      hasMore: true
-    })
-    expect(await lifecycle.purgeExpiredAgents(Date.now() - 30 * DAY, 1)).toEqual({ purgedIds: [], hasMore: false })
+    expect(dbh.db.select().from(localRuntimeTable).all()).toEqual([])
     expect(dbh.db.select().from(agentProviderTable).all()).toEqual([])
   })
 
-  it('keeps explicit purge protection and lets Empty Archive remove independently archived profiles first', async () => {
-    const { base, profile, memory } = await seedPair()
-    await lifecycle.archiveAgent(base.id, { archiveSessions: false })
-    expire(base.id, 1)
-    await expect(lifecycle.purgeAgent(base.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
-    expect(await runPurge(true)).toMatchObject({ purged: { agent: 0 } })
-    expect(persisted(profile.id)?.deletedAt).toBeNull()
+  it('Empty Archive purges only archived agents and preserves active siblings on the same runtime', async () => {
+    const { runtime, first, sibling, memory } = await seedPair()
+    await lifecycle.archiveAgent(first.id, { archiveSessions: false })
+    expire(first.id, 1)
+
+    expect(await runPurge(true)).toMatchObject({ purged: { agent: 1 } })
+    expect(persisted(first.id)).toBeUndefined()
+    expect(persisted(sibling.id)?.deletedAt).toBeNull()
+    expect(agentService.getAgent(sibling.id)?.localRuntime?.enabled).toBe(true)
     expect(readFileSync(memory, 'utf8')).toBe(MEMORY)
 
-    await lifecycle.archiveAgent(profile.id, { archiveSessions: false })
-    expire(profile.id, 1)
-    expect(await runPurge(true)).toMatchObject({ purged: { agent: 2 } })
-    expect(persisted(profile.id)).toBeUndefined()
-    expect(persisted(base.id)).toBeUndefined()
+    agentService.deleteLocalRuntime(runtime.id)
+    await lifecycle.archiveAgent(sibling.id, { archiveSessions: false })
+    expire(sibling.id, 1)
+    expect(await runPurge(true)).toMatchObject({ purged: { agent: 1 } })
+    expect(persisted(sibling.id)).toBeUndefined()
     expect(existsSync(memory)).toBe(false)
+    expect(dbh.db.select().from(localRuntimeTable).all()).toEqual([])
     expect(dbh.db.select().from(agentProviderTable).all()).toEqual([])
   })
 })

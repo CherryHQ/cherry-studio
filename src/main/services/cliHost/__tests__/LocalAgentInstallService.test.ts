@@ -11,6 +11,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveAcpLaunch } from '@main/ai/runtime/acp/acpLaunch'
@@ -289,11 +290,15 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
   }
 
   function createLocalSession(agentId: string, presetId: string) {
+    const runtime = agentService.createLocalRuntime({
+      name: agentId,
+      settings: { presetId, enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId(agentId, {
       name: agentId,
       type: 'local',
       model: null,
-      localRuntime: { presetId, enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
     return agentSessionService.create({ agentId, name: agentId, workspace: { type: 'system' } }).id
   }
@@ -1144,8 +1149,10 @@ else process.exit(1);
     const matching = createLocalSession('matching-kilo', 'kilo')
     const other = createLocalSession('other-agent', 'opencode')
     state.liveSessions[matching] = agentService.getAgent('matching-kilo')!.localRuntime!
-    const providerId = agentService.getAgent('other-agent')!.localRuntime!.providerId
-    agentService.updateAgent('matching-kilo', { localRuntime: { providerId } })
+    const otherRuntimeId = agentService.getAgent('other-agent')!.localRuntime!.runtimeId
+    application
+      .get('DbService')
+      .withWriteTx((tx) => agentProviderService.setAgentBindingTx(tx, 'matching-kilo', { runtimeId: otherRuntimeId }))
     const additional = agentSessionService.create({
       agentId: 'matching-kilo',
       name: 'second Kilo session',
@@ -1919,11 +1926,15 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     await preferences.set('feature.code_cli.auto_update', true)
 
     // Disabled agent should NOT trigger auto-update even with autoUpgrade: true
+    const kiloRuntime = agentService.createLocalRuntime({
+      name: 'Kilo',
+      settings: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('disabled-kilo', {
       name: 'Kilo Disabled',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'kilo', enabled: false, args: [], env: {} }
+      localRuntime: { runtimeId: kiloRuntime.id, enabled: false }
     })
     const service = new LocalAgentInstallService()
     expect(await service.getVersion('kilo', true, { autoUpgrade: true })).toEqual({
@@ -1938,8 +1949,11 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
 
     // Enabled agent with executableOverride should NOT trigger auto-update
     BaseService.resetInstances()
+    agentService.updateLocalRuntime(kiloRuntime.id, {
+      settings: { presetId: 'kilo', enabled: true, executableOverride: '/custom/kilo', args: [], env: {} }
+    })
     agentService.updateAgent('disabled-kilo', {
-      localRuntime: { presetId: 'kilo', enabled: true, executableOverride: '/custom/kilo', args: [], env: {} }
+      localRuntime: { enabled: true }
     })
     const serviceOverride = new LocalAgentInstallService()
     expect(await serviceOverride.getVersion('kilo', true, { autoUpgrade: true })).toEqual({
@@ -1954,8 +1968,8 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
 
     // Enabled agent with auto_update preference disabled should NOT trigger auto-update
     BaseService.resetInstances()
-    agentService.updateAgent('disabled-kilo', {
-      localRuntime: { presetId: 'kilo', enabled: true, executableOverride: undefined, args: [], env: {} }
+    agentService.updateLocalRuntime(kiloRuntime.id, {
+      settings: { presetId: 'kilo', enabled: true, executableOverride: undefined, args: [], env: {} }
     })
     await preferences.set('feature.code_cli.auto_update', false)
     const serviceOptOut = new LocalAgentInstallService()
@@ -2045,11 +2059,15 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     const cache = application.get('CacheService')
     const setSharedSpy = vi.spyOn(cache, 'setShared')
     await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    const enableRuntime = agentService.createLocalRuntime({
+      name: 'Kilo',
+      settings: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('enable-hook-kilo', {
       name: 'Kilo',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'kilo', enabled: false, args: [], env: {} }
+      localRuntime: { runtimeId: enableRuntime.id, enabled: false }
     })
 
     const service = new LocalAgentInstallService()
@@ -2060,7 +2078,7 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
 
     agentService.updateAgent('enable-hook-kilo', {
-      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+      localRuntime: { enabled: true }
     })
     service.onLocalAgentEnabled('kilo')
     await vi.waitFor(async () => {
@@ -2181,11 +2199,15 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
   it('prevents an infinite auto-upgrade loop when an upgrade exits 0 without advancing the installed version', async () => {
     await setupUpgradeableKilo('7.7.0', '7.8.1', { advanceVersion: false })
     await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    const laggingRuntime = agentService.createLocalRuntime({
+      name: 'Kilo Lagging',
+      settings: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('lagging-kilo', {
       name: 'Kilo Lagging',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: laggingRuntime.id, enabled: true }
     })
     const scheduler = installMockScheduler()
     const service = new LocalAgentInstallService()
@@ -2288,11 +2310,15 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
 
   it('defers PreferenceService subscription until onAllReady, survives restart, and runs a trailing pass when toggled mid-scan', async () => {
     const { packageJson } = await setupUpgradeableKilo()
+    const scheduledRuntime = agentService.createLocalRuntime({
+      name: 'Kilo',
+      settings: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('scheduled-kilo', {
       name: 'Kilo',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: scheduledRuntime.id, enabled: true }
     })
     const scheduler = installMockScheduler()
     const preferences = application.get('PreferenceService')
@@ -2378,11 +2404,15 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     await expect(installCalls()).rejects.toMatchObject({ code: 'ENOENT' })
 
     // After an eligible agent exists, the next scheduled scan must still run.
+    const lateRuntime = agentService.createLocalRuntime({
+      name: 'Kilo',
+      settings: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('late-kilo', {
       name: 'Kilo',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: lateRuntime.id, enabled: true }
     })
     await scheduler.runScheduledAutoUpdate()
     expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
@@ -2393,11 +2423,15 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
   it('skips a delayed scheduled auto-upgrade without downgrading or reinstalling when a newer version was already installed', async () => {
     const { packageJson } = await setupUpgradeableKilo('7.7.0', '7.8.1')
     await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    const raceRuntime = agentService.createLocalRuntime({
+      name: 'Kilo Race',
+      settings: { presetId: 'kilo', enabled: true, args: [], env: {} }
+    })
     agentService.createAgentWithId('race-kilo', {
       name: 'Kilo Race',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'kilo', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: raceRuntime.id, enabled: true }
     })
     const scheduler = installMockScheduler()
 

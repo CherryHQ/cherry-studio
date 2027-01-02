@@ -178,7 +178,7 @@ describe('AcpConnection custom profile contracts', () => {
       const conn = new AcpConnection(
         sessionId,
         agentId,
-        { presetId: 'kimi', enabled: true, providerId: 'local-acp-f5', env: {}, args: [] },
+        { runtimeId: 'preset:kimi', presetId: 'kimi', enabled: true, providerId: 'local-acp-f5', env: {}, args: [] },
         {
           kind: 'resume',
           providerId: 'local-acp-f5',

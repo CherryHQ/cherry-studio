@@ -126,6 +126,7 @@ export interface IssueSessionMcpGatewayInput {
   readonly getSelectedKnowledgeBaseIds?: () => readonly string[]
   readonly isBrowserAllowed?: () => boolean
   readonly isBrowserReadOnly?: () => boolean
+  readonly isComputerAllowed?: () => boolean
   readonly includeRedaction?: boolean
   readonly attachedSkills?: readonly AttachedLocalSkillDescriptor[]
   readonly getAttachedSkills?: () => readonly AttachedLocalSkillDescriptor[]

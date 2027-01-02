@@ -100,6 +100,8 @@ type AvatarPickerProps = {
   /** The emoji shown when there is no image (callers apply their own fallback). */
   emoji: string
   imageSrc?: string
+  /** Optional custom trigger icon rendered when no image is set (e.g. default local runtime icon). */
+  fallbackIcon?: ReactNode
   /** Currently selected Cherry IP outfit when the caller tracks preset selection. */
   selectedPreset?: CherryIpOutfitId
   /** Currently selected Cherry IP color when the caller tracks preset selection. */
@@ -150,6 +152,7 @@ function HeaderAction({ label, onClick, children }: { label: string; onClick: ()
 export function AvatarPicker({
   emoji,
   imageSrc,
+  fallbackIcon,
   selectedPreset,
   selectedColor,
   previewState = 'idle',
@@ -293,7 +296,8 @@ export function AvatarPicker({
               size={avatarSize}
               className={cn(radius, 'object-cover', avatarClassName)}
               fallback={
-                resolvedPreset ? (
+                fallbackIcon ??
+                (resolvedPreset ? (
                   <CherryIpAvatar
                     outfit={resolvedPreset}
                     color={resolvedColor}
@@ -312,7 +316,7 @@ export function AvatarPicker({
                     className={cn(radius, 'border border-border', avatarClassName)}>
                     {emoji}
                   </EmojiAvatar>
-                )
+                ))
               }
             />
             <span

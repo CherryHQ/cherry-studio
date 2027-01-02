@@ -1,12 +1,15 @@
 import type { CallToolResult } from '@modelcontextprotocol/server'
 
 import { createAutomationReplController, type AutomationReplController } from '@main/ai/mcp/servers/automationRepl'
+import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
+import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import type {
   GatewayCallContext,
   GatewayEvalContext,
+  GatewayPreparedCall,
   GatewayToolDescriptor,
   SessionMcpCapabilityProvider
 } from '../types'
@@ -18,9 +21,10 @@ export interface AutomationProviderInput {
   readonly permissionMode?: () => AgentPermissionMode | undefined
   readonly isBrowserAllowed?: () => boolean
   readonly isBrowserReadOnly?: () => boolean
+  readonly isComputerAllowed?: () => boolean
 }
 
-/** Exposes Cherry browser automation (`automation__js` / `automation__reset`) through the unified gateway. */
+/** Exposes Cherry browser and desktop automation (`automation__js` / `automation__reset`) through the unified gateway. */
 export class AutomationProvider implements SessionMcpCapabilityProvider {
   readonly id = 'automation'
   private controller?: AutomationReplController
@@ -30,8 +34,18 @@ export class AutomationProvider implements SessionMcpCapabilityProvider {
 
   constructor(private readonly input: AutomationProviderInput) {}
 
+  private hasActiveSurface(disabledTools?: readonly string[]): boolean {
+    const browserAllowed =
+      (this.input.isBrowserAllowed ? this.input.isBrowserAllowed() : false) &&
+      !disabledTools?.includes(BROWSER_TOOL_GROUP)
+    const computerAllowed =
+      (this.input.isComputerAllowed ? this.input.isComputerAllowed() : false) &&
+      !disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
+    return browserAllowed || computerAllowed
+  }
+
   hasPotentialTools(): boolean {
-    return this.input.isBrowserAllowed ? this.input.isBrowserAllowed() : false
+    return this.hasActiveSurface()
   }
 
   private ensureConnected(): Promise<void> {
@@ -41,9 +55,9 @@ export class AutomationProvider implements SessionMcpCapabilityProvider {
     const task = (async () => {
       // Skip inner approval because SessionMcpGateway runs the unified single approval gate for all providers.
       const controller = createAutomationReplController(this.input.sessionId, this.input.agentId, {
-        browserOnly: true,
         skipApproval: true,
-        isBrowserAllowed: this.input.isBrowserAllowed,
+        isBrowserAllowed: this.input.isBrowserAllowed ?? (() => false),
+        isComputerAllowed: this.input.isComputerAllowed ?? (() => false),
         isReadOnly: this.input.isBrowserReadOnly,
         permissionMode: this.input.permissionMode
       })
@@ -69,7 +83,7 @@ export class AutomationProvider implements SessionMcpCapabilityProvider {
   }
 
   async listTools(ctx: GatewayEvalContext): Promise<readonly GatewayToolDescriptor[]> {
-    if (ctx.headless || !this.hasPotentialTools()) return []
+    if (ctx.headless || !this.hasActiveSurface(ctx.disabledTools)) return []
     await this.ensureConnected()
     if (!this.connection || this.disposed) return []
     const tools = await listInProcessTools(this.connection.client)
@@ -90,13 +104,24 @@ export class AutomationProvider implements SessionMcpCapabilityProvider {
       }))
   }
 
+  prepareCall(
+    _descriptor: GatewayToolDescriptor,
+    _args: Record<string, unknown>,
+    ctx: GatewayEvalContext
+  ): GatewayPreparedCall {
+    if (!this.hasActiveSurface(ctx.disabledTools)) {
+      return { error: 'Automation control is disabled for this agent.' }
+    }
+    return {}
+  }
+
   async callTool(
     descriptor: GatewayToolDescriptor,
     args: Record<string, unknown>,
     ctx: GatewayCallContext
   ): Promise<CallToolResult> {
     if (!this.connection) {
-      return { isError: true, content: [{ type: 'text', text: 'Browser automation is unavailable' }] }
+      return { isError: true, content: [{ type: 'text', text: 'Automation is unavailable' }] }
     }
     return callInProcessTool(this.connection.client, descriptor.rawToolName, args, ctx.signal, {
       onProgress: ctx.onProgress

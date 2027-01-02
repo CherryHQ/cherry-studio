@@ -23,7 +23,14 @@ const agent: AgentEntity = {
   orderKey: 'a',
   createdAt: '2026-11-05T00:00:00Z',
   updatedAt: '2026-11-05T00:00:00Z',
-  localRuntime: { providerId: 'codex-provider', presetId: 'codex', enabled: true, args: [], env: {} }
+  localRuntime: {
+    runtimeId: 'rt-codex',
+    providerId: 'codex-provider',
+    presetId: 'codex',
+    enabled: true,
+    args: [],
+    env: {}
+  }
 }
 let canUpgrade = true
 let finishInstall: (result: OutputFor<'ai.local_agents.install'>) => void
