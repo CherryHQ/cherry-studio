@@ -1,3 +1,6 @@
+import type { InterpretationEngineIdentity } from '@shared/ai/interpretation'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import type { SettingsPath } from '@shared/data/types/settingsPath'
 import { interpretationErrorCodes, type InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -26,12 +29,49 @@ export const ERROR_KEYS = {
   service_stopped: 'interpretation.error.service_stopped'
 } as const satisfies Record<InterpretationErrorReason, string>
 
-/** What someone can put right in the settings of the provider. */
-export const PROVIDER_REASONS: ReadonlySet<InterpretationErrorReason> = new Set([
-  'key_required',
-  'key_invalid',
-  'provider_unsupported'
-])
+/** A page of Cherry's settings, and what a button that leads there says. */
+export interface SettingsPlace {
+  readonly path: SettingsPath
+  readonly label:
+    | 'interpretation.caption.action.open_provider_settings'
+    | 'interpretation.caption.action.choose_translation_model'
+}
+
+export const TRANSLATION_MODEL_SETTINGS: SettingsPlace = {
+  path: '/settings/model?focus=translate',
+  label: 'interpretation.caption.action.choose_translation_model'
+}
+
+/** The address and the key of a provider. */
+export const providerSettings = (providerId: string): SettingsPlace => ({
+  path: `/settings/provider?id=${encodeURIComponent(providerId)}`,
+  label: 'interpretation.caption.action.open_provider_settings'
+})
+
+/** Where someone can put it right. Undefined when no setting would help. */
+export function settingsFor(
+  reason: InterpretationErrorReason,
+  engine: InterpretationEngineIdentity | undefined
+): SettingsPlace | undefined {
+  const { providerId, translator } = engine?.kind === 'cloud' ? engine : {}
+  switch (reason) {
+    case 'translation_model_required':
+      return TRANSLATION_MODEL_SETTINGS
+    case 'translation_refused':
+      return (
+        translator &&
+        (isManagedCherryProviderId(translator.providerId)
+          ? TRANSLATION_MODEL_SETTINGS
+          : providerSettings(translator.providerId))
+      )
+    case 'key_required':
+    case 'key_invalid':
+    case 'provider_unsupported':
+      return providerId === undefined ? undefined : providerSettings(providerId)
+    default:
+      return undefined
+  }
+}
 
 /** Why the main process refused a command. */
 export function refusalReason(error: unknown): InterpretationErrorReason {

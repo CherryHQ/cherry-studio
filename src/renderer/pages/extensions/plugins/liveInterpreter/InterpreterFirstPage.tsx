@@ -6,11 +6,12 @@ import { useTranslation } from 'react-i18next'
 import { Button, InfoTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { engineName } from '@renderer/components/interpretation/engineName'
+import { receiverNames, receiversText } from '@renderer/components/interpretation/receivers'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { ShortcutKeycaps } from '@renderer/components/ShortcutKeycaps'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { isMac } from '@renderer/utils/platform'
-import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
+import type { InterpretationEngineIdentity, InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { shareScript } from '@shared/ai/languageScripts'
 import { directionsOf } from '@shared/utils/interpretationSetup'
@@ -36,15 +37,20 @@ export function InterpreterFirstPage() {
   const setup = useInterpreterSetup()
   const session = useInterpreterSession(setup)
   const { look } = useCaptionLook()
+  const receiverEngine = session.active
+    ? session.active.engine
+    : session.hasSnapshot && setup.enginesReady
+      ? setup.engine
+      : undefined
 
   return (
     <div className="space-y-3">
-      <CaptionPreview look={look} pair={session.pair} engine={setup.engine} />
+      <CaptionPreview look={look} pair={session.pair} engine={receiverEngine} />
       <div className="grid gap-3 @2xl/settings:grid-cols-[3fr_2fr]">
         <LanguagesPanel setup={setup} session={session} />
         <EnginePanel setup={setup} />
       </div>
-      <StartBar setup={setup} session={session} />
+      <StartBar setup={setup} session={session} receiverEngine={receiverEngine} />
     </div>
   )
 }
@@ -132,29 +138,42 @@ export function EngineSummary({ id, engine }: { readonly id?: string; readonly e
       <span id={id} className="min-w-0">
         <span className="block truncate text-sm leading-6 font-medium">{engineName(engine, t)}</span>
         <span className="block truncate text-xs leading-4 text-muted-foreground">
-          {engine.kind === 'cloud' ? engine.service : t('interpretation.settings.on_this_computer')}
+          {engine.kind === 'cloud' ? receiverNames(engine).join(' + ') : t('interpretation.settings.on_this_computer')}
         </span>
       </span>
     </>
   )
 }
 
-function StartBar({ setup, session }: PanelProps) {
+function StartBar({
+  setup,
+  session,
+  receiverEngine
+}: PanelProps & { readonly receiverEngine?: InterpretationEngineIdentity }) {
   const { t } = useTranslation()
-  const { engine, problem } = setup
+  const { enginesFailed, refreshEngines, problem } = setup
   const { active, start, stop } = session
 
   return (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-      {hasProblem({ setup, session, withFailure: true }) ? (
+      {!active && enginesFailed ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-muted-foreground">
+            {t('interpretation.settings.engine_load_failed')}
+          </p>
+          <Button variant="outline" size="sm" onClick={refreshEngines}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : hasProblem({ setup, session, withFailure: true }) ? (
         <ProblemNotice setup={setup} session={session} withFailure />
       ) : (
-        engine && (
+        receiverEngine && (
           <p className="min-w-0 text-sm text-muted-foreground">
-            {engine.demo
+            {receiverEngine.demo
               ? t('interpretation.settings.demo_notice')
-              : engine.kind === 'cloud'
-                ? t('interpretation.caption.audio.cloud', { service: engine.service })
+              : receiverEngine.kind === 'cloud'
+                ? receiversText(receiverEngine, t)
                 : t('interpretation.caption.audio.local')}
           </p>
         )
@@ -171,7 +190,7 @@ function StartBar({ setup, session }: PanelProps) {
             {t('interpretation.caption.action.stop')}
           </Button>
         ) : (
-          <Button className="min-w-28" disabled={!engine || problem !== undefined} onClick={() => void start()}>
+          <Button className="min-w-28" disabled={!receiverEngine || problem !== undefined} onClick={() => void start()}>
             <Play aria-hidden className="size-3.5 fill-current" />
             {t('interpretation.settings.start')}
           </Button>

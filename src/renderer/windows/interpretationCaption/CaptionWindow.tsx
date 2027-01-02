@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { AudioMark } from '@renderer/components/interpretation/AudioMark'
-import { refusalReason } from '@renderer/components/interpretation/captionErrors'
+import { refusalReason, settingsFor } from '@renderer/components/interpretation/captionErrors'
 import { CaptionFlow } from '@renderer/components/interpretation/CaptionFlow'
 import { type CaptionSession, useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { hasText } from '@renderer/components/interpretation/captionStage'
@@ -55,7 +55,6 @@ const CaptionWindow: FC = () => {
 const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> = ({ session, state }) => {
   const { t } = useTranslation()
   const { sessionId, engine } = state
-  const providerId = engine.kind === 'cloud' ? engine.providerId : undefined
   const ended = state.phase === 'stopped' || state.phase === 'failed'
   const content = useRef<HTMLDivElement>(null)
   const { panel, setPanel, needsRoom } = useCaptionPanel()
@@ -87,6 +86,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const metrics = useMemo(() => captionMetrics(look, placement?.maxCaptionHeight), [look, placement?.maxCaptionHeight])
   const move = useWindowMove()
   const [refusal, setRefusal] = useRefusal()
+  const problem = refusal ?? (state.phase === 'failed' ? state.reason : undefined)
   const hasCaptions = session.segments.some((segment) => hasText(segment, metrics))
   const message = useCaptionMessage(session, hasCaptions, refusal)
   const keeping = useTranscriptKeeping(sessionId)
@@ -149,7 +149,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
         {ended ? (
           <CaptionEndCard
             session={session}
-            problem={refusal ?? (state.phase === 'failed' ? state.reason : undefined)}
+            problem={problem}
             keeping={hasTranscript ? keeping : undefined}
             transcriptOpen={transcript.open}
             onTranscript={transcript.toggle}
@@ -161,7 +161,8 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
             onOpenMicrophoneSettings={() =>
               void ipcApi.request('ai.interpretation.microphone.open_settings').catch(ignore)
             }
-            onOpenProviderSettings={providerId ? () => openRoute('/settings/provider', { id: providerId }) : undefined}
+            settings={problem && settingsFor(problem, engine)}
+            onOpenSettings={openRoute}
             onClose={() => void ipcApi.request('window.close')}
           />
         ) : (

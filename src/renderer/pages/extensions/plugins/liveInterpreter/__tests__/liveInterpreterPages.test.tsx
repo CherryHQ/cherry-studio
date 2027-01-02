@@ -521,6 +521,208 @@ describe('engines in the cloud', () => {
     expect(opened()).toEqual([{ path: '/settings/provider?id=example-intl' }])
   })
 
+  describe('that leave the translation to another model', () => {
+    const TRANSLATOR = { model: 'Example Writer', provider: 'Example Text', providerId: 'example-text', local: false }
+    const ON_DEVICE = { model: 'Local Writer', provider: 'Ollama', providerId: 'ollama', local: true }
+    const CLOUD_DISCLOSURE = 'Audio is sent to Example Cloud (Beijing), text to Example Text'
+    const LOCAL_DISCLOSURE = 'Audio is sent to Example Cloud (Beijing), text stays on this computer'
+    const MODEL_SETTINGS = [{ path: '/settings/model?focus=translate' }]
+    const recogniser = (rest: object = {}) => ({
+      ...BEIJING,
+      id: 'recogniser',
+      name: 'Example Ears',
+      status: 'ready',
+      ...rest
+    })
+    const card = () => screen.findByRole('radio', { name: 'Example Ears' })
+
+    it('offers the settings of each service once, however many engines it has', async () => {
+      const lacksKey = { status: 'needs-key' }
+      engines = [
+        LOCAL,
+        BEIJING,
+        SINGAPORE,
+        recogniser(lacksKey),
+        recogniser({ ...lacksKey, id: 'other', service: SINGAPORE.service, providerId: SINGAPORE.providerId })
+      ]
+      openAt(RECOGNITION)
+      await screen.findByText('Engine in the cloud')
+      const names = screen.getAllByRole('button', { name: /^Open provider settings/ }).map((item) => item.textContent)
+      expect(names).toEqual(['Example Cloud (Beijing)', 'Example Cloud (Singapore)'])
+    })
+
+    it.each([
+      ['another service', {}, 'Audio is sent to Example Cloud (Beijing), text to Example Text', /charges depend/],
+      [
+        'the same service',
+        { providerId: 'example-cn' },
+        'Audio and text are sent to Example Cloud (Beijing)',
+        /charges depend/
+      ],
+      [
+        'this computer',
+        { local: true },
+        'Audio is sent to Example Cloud (Beijing), text stays on this computer',
+        /Translation on this computer costs nothing/
+      ]
+    ])('tell who receives the audio and the text: %s', async (_case, translator, receivers, cost) => {
+      engines = [LOCAL, recogniser({ translator: { ...TRANSLATOR, ...translator } })]
+      storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
+      openAt(RECOGNITION)
+      expect(await card()).toHaveAccessibleDescription(receivers)
+      expect(screen.getByText(cost)).toBeVisible()
+      expect(screen.queryByText(/Both ways costs/)).toBeNull()
+      cleanup()
+
+      openAt(PAGE)
+      await button('Start')
+      expect(screen.getByText(receivers, { selector: 'p' })).toBeVisible()
+    })
+
+    it('name both services in the rows of the first page', async () => {
+      engines = [LOCAL, recogniser({ translator: TRANSLATOR })]
+      storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
+      openAt(PAGE)
+      const both = 'Example Cloud (Beijing) + Example Text'
+      expect(await button(`Engine Example Ears ${both}`)).toBeVisible()
+      expect(await screen.findByText(`${both} · Chinese ⇄ English`)).toBeVisible()
+    })
+
+    it.each([
+      [TRANSLATOR, ON_DEVICE, CLOUD_DISCLOSURE, LOCAL_DISCLOSURE],
+      [ON_DEVICE, TRANSLATOR, LOCAL_DISCLOSURE, CLOUD_DISCLOSURE]
+    ])(
+      'keeps the disclosure for the session started with $provider until it ends',
+      async (initial, next, before, after) => {
+        const engine = recogniser({ translator: initial })
+        engines = [LOCAL, engine]
+        storedPreferences.values = {
+          'feature.interpretation.engine': 'recogniser',
+          'feature.translate.model_id': `${initial.providerId}::writer`
+        }
+        openAt(PAGE)
+        const disclosure = (text: string) => screen.findByText(text, { selector: 'p' })
+        expect(await disclosure(before)).toBeVisible()
+        const clickStart = async () => userEvent.click(await button('Start'))
+        await clickStart()
+        expect(requestsTo('ai.interpretation.session.start')).toEqual([
+          { engineId: 'recogniser', directions: [ZH_EN, EN_ZH] }
+        ])
+        await session('running', { engine })
+        expect(await button('Stop')).toBeEnabled()
+
+        engines = [LOCAL, recogniser({ translator: next })]
+        await act(async () => preferenceService.set('feature.translate.model_id', `${next.providerId}::writer`))
+        const nextReceiver = next.local ? 'Example Cloud (Beijing)' : 'Example Cloud (Beijing) + Example Text'
+        expect(await button(`Engine Example Ears ${nextReceiver}`)).toBeVisible()
+        expect(await disclosure(before)).toBeVisible()
+        expect(screen.queryByText(after, { selector: 'p' })).toBeNull()
+
+        for (const phase of ['paused', 'reconnecting'] as const) {
+          await session(phase, { engine, ...(phase === 'paused' && { reason: 'user' }) })
+          expect(await disclosure(before)).toBeVisible()
+        }
+        await session('stopped', { engine })
+        expect(await disclosure(after)).toBeVisible()
+        await clickStart()
+        expect(requestsTo('ai.interpretation.session.start')).toHaveLength(2)
+        await session('running', { engine: recogniser({ translator: next }) })
+        expect(await disclosure(after)).toBeVisible()
+      }
+    )
+
+    it('holds back a local-text claim until a snapshot identifies the active session or confirms there is none', async () => {
+      engines = [LOCAL, recogniser({ translator: ON_DEVICE })]
+      storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
+      const waiting = Promise.withResolvers<ReturnType<typeof snapshot>>()
+      captionIpc.answer('ai.interpretation.session.get_snapshot', () => waiting.promise)
+      openAt(PAGE)
+      expect(await button('Engine Example Ears Example Cloud (Beijing)')).toBeVisible()
+      expect(screen.queryByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeNull()
+      expect(await button('Start')).toBeDisabled()
+
+      // The older event/snapshot shape gives an audio receiver without a separate translator.
+      waiting.resolve(snapshot('running', { state: { engine: recogniser() } }))
+      expect(await button('Stop')).toBeEnabled()
+      expect(await screen.findByText('Audio is sent to Example Cloud (Beijing)', { selector: 'p' })).toBeVisible()
+      expect(screen.queryByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeNull()
+    })
+
+    it('won’t start with stale recipient information and can retry a failed refresh', async () => {
+      engines = [LOCAL, recogniser({ translator: ON_DEVICE })]
+      storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
+      openAt(PAGE)
+      expect(await screen.findByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeVisible()
+
+      const waiting = Promise.withResolvers<typeof engines>()
+      const refresh = vi.fn(async () => engines).mockReturnValueOnce(waiting.promise)
+      captionIpc.answer('ai.interpretation.engine.list', refresh)
+      await act(async () => preferenceService.set('feature.translate.model_id', 'example-text::writer'))
+      await waitFor(() => expect(refresh).toHaveBeenCalled())
+      expect(screen.queryByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeNull()
+      await act(async () => {
+        waiting.reject(new Error('Could not read engine settings'))
+      })
+      expect(screen.queryByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeNull()
+      const start = await button('Start')
+      expect(start).toBeDisabled()
+      await userEvent.click(start)
+      expect(requestsTo('ai.interpretation.session.start')).toHaveLength(0)
+
+      engines = [LOCAL, recogniser({ translator: TRANSLATOR })]
+      await userEvent.click(await button('Retry'))
+      expect(await screen.findByText(CLOUD_DISCLOSURE, { selector: 'p' })).toBeVisible()
+      expect(start).toBeEnabled()
+      await userEvent.click(start)
+      expect(requestsTo('ai.interpretation.session.start')).toHaveLength(1)
+    })
+
+    it('lead from the card to the translation model, and follow the choice', async () => {
+      engines = [LOCAL, recogniser({ status: 'needs-translation-model' })]
+      openAt(RECOGNITION)
+      expect(await card()).toHaveAccessibleDescription(
+        'Audio is sent to Example Cloud (Beijing), text to the translation model that you choose'
+      )
+      await userEvent.click(await button('Choose translation model'))
+      expect(opened()).toEqual(MODEL_SETTINGS)
+      expect(screen.getByRole('radio', { name: 'Example Local' })).toBeChecked()
+
+      engines = [LOCAL, recogniser({ translator: TRANSLATOR })]
+      await act(async () => preferenceService.set('feature.translate.model_id', 'example-text::writer'))
+      expect(await screen.findByText(/Example Writer/)).toBeVisible()
+      expect(screen.queryByText(/^Choose a translation model/)).toBeNull()
+      await userEvent.click(await button('Change model'))
+      expect(opened()).toEqual([...MODEL_SETTINGS, ...MODEL_SETTINGS])
+    })
+
+    it('cannot start without a translation model, and lead to it', async () => {
+      engines = [LOCAL, recogniser({ status: 'needs-translation-model' })]
+      storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
+      openAt(PAGE)
+      expect(await screen.findByRole('alert')).toHaveTextContent('Choose a translation model')
+      expect(await button('Start')).toBeDisabled()
+      await userEvent.click(await button('Choose translation model'))
+      expect(opened()).toEqual(MODEL_SETTINGS)
+    })
+
+    it.each([
+      ['example-text', 'Open provider settings', [{ path: '/settings/provider?id=example-text' }]],
+      ['cherryai', 'Choose translation model', MODEL_SETTINGS]
+    ])('offers an applicable recovery when translation from %s is refused', async (translatorId, action, settings) => {
+      openAt(PAGE)
+      await button('Start')
+      const { id, name, kind, service, providerId } = recogniser()
+      const engine = { id, name, kind, service, providerId, translator: { ...TRANSLATOR, providerId: translatorId } }
+      await session('failed', { reason: 'translation_unavailable', engine })
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nothing could be translated for a minute')
+      expect(screen.queryByRole('button', { name: /^(Open provider settings|Choose translation model)$/ })).toBeNull()
+
+      await session('failed', { reason: 'translation_refused', engine })
+      await userEvent.click(await button(action))
+      expect(opened()).toEqual(settings)
+    })
+  })
+
   it('says that captions wait when both languages are written alike', async () => {
     const languages = ['de', 'en', 'zh'].flatMap((source) =>
       ['de', 'en', 'zh'].filter((target) => target !== source).map((target) => ({ source, target }))

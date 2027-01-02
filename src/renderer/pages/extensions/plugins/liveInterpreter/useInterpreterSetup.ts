@@ -32,17 +32,31 @@ function useEngines() {
   )
   // Cloud engines use the address and key of a provider.
   const { providers } = useProviders()
-  const { data: engines } = useSWR(
-    [ENGINES, recognition, translation, installed, providers],
-    () => ipcApi.request(ENGINES),
-    { keepPreviousData: true }
-  )
-  return { engines, models }
+  // Some of them have the text translated by the model that translates everywhere in Cherry.
+  const [translator] = usePreference('feature.translate.model_id')
+  const {
+    data: engines,
+    isValidating,
+    error,
+    mutate
+  } = useSWR([ENGINES, recognition, translation, installed, providers, translator], () => ipcApi.request(ENGINES), {
+    keepPreviousData: true
+  })
+  const refreshEngines = () => {
+    void mutate().catch((error: unknown) => logger.warn('Failed to refresh interpretation engines', error as Error))
+  }
+  return {
+    engines,
+    enginesReady: engines !== undefined && !isValidating && !error,
+    enginesFailed: Boolean(error),
+    refreshEngines,
+    models
+  }
 }
 
 /** The engine and the languages for the next session, and what is wrong with them. */
 export function useInterpreterSetup() {
-  const { engines, models } = useEngines()
+  const { engines, enginesReady, enginesFailed, refreshEngines, models } = useEngines()
   const [engineId, saveEngineId] = usePreference('feature.interpretation.engine')
   const [pair, savePair] = usePreference('feature.interpretation.languages')
   const engine = engines && chosenEngine(engines, engineId)
@@ -50,6 +64,9 @@ export function useInterpreterSetup() {
   return {
     /** Absent until they are known. */
     engines,
+    enginesReady,
+    enginesFailed,
+    refreshEngines,
     engine,
     /** The models that the engine can use on this computer, installed or not. */
     models: models?.filter(({ engineId: owner, unusable }) => owner === engine?.id && !unusable) ?? [],
@@ -85,6 +102,7 @@ export function useInterpreterSession({ engine, pair, savePair }: InterpreterSet
 
   return {
     active,
+    hasSnapshot: state !== undefined,
     refusal,
     /** Why the last session broke off. It stays until the next one starts. */
     failure: state?.phase === 'failed' ? state.reason : undefined,

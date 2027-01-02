@@ -3,7 +3,7 @@ import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
-import { ERROR_KEYS, PROVIDER_REASONS } from '@renderer/components/interpretation/captionErrors'
+import { ERROR_KEYS, type SettingsPlace } from '@renderer/components/interpretation/captionErrors'
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import { KEEPING_TEXTS, type TranscriptKeeping } from '@renderer/components/interpretation/useTranscriptKeeping'
 import type { InterpretationSnapshot } from '@shared/ai/interpretation'
@@ -19,8 +19,9 @@ interface CaptionEndCardProps {
   readonly onTranscript: () => void
   readonly onRestart: () => void
   readonly onOpenMicrophoneSettings?: () => void
-  /** Absent for an engine without a provider. */
-  readonly onOpenProviderSettings?: () => void
+  /** Where the problem can be put right. Absent when no setting would help. */
+  readonly settings?: SettingsPlace
+  readonly onOpenSettings: (path: string) => void
   readonly onClose: () => void
 }
 
@@ -33,7 +34,8 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
   onTranscript,
   onRestart,
   onOpenMicrophoneSettings,
-  onOpenProviderSettings,
+  settings,
+  onOpenSettings,
   onClose
 }) => {
   const { t } = useTranslation()
@@ -42,7 +44,6 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
   const duration = formatDuration(session.clock.elapsedMs)
   const sentences = session.segments.length
   const needsPermission = problem === 'microphone_permission' && onOpenMicrophoneSettings !== undefined
-  const needsProvider = problem !== undefined && PROVIDER_REASONS.has(problem) && onOpenProviderSettings !== undefined
   const status = keeping?.status
   const asks = status === 'ask'
   const canRetry = status !== undefined && !asks && status !== 'kept' && status !== 'not-kept'
@@ -83,16 +84,13 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
             {t('interpretation.caption.action.open_microphone_settings')}
           </Button>
         )}
-        {needsProvider && (
-          <Button size="sm" onClick={onOpenProviderSettings}>
-            {t('interpretation.caption.action.open_provider_settings')}
+        {settings && (
+          <Button size="sm" onClick={() => onOpenSettings(settings.path)}>
+            {t(settings.label)}
           </Button>
         )}
         {/* Until the question has an answer, starting again loses the text, so the card does not suggest it. */}
-        <Button
-          size="sm"
-          variant={needsPermission || needsProvider || asks ? 'outline' : 'default'}
-          onClick={onRestart}>
+        <Button size="sm" variant={needsPermission || settings || asks ? 'outline' : 'default'} onClick={onRestart}>
           {t('interpretation.caption.action.restart')}
         </Button>
         <Button size="sm" variant="outline" onClick={onClose}>

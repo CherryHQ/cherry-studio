@@ -1,9 +1,22 @@
-import { ArrowUpRight, Cloud, Coins, Languages, Laptop, LoaderCircle, Lock, TriangleAlert, Wifi } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Cloud,
+  Coins,
+  Languages,
+  Laptop,
+  LoaderCircle,
+  Lock,
+  MessageSquareText,
+  TriangleAlert,
+  Wifi
+} from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { providerSettings, TRANSLATION_MODEL_SETTINGS } from '@renderer/components/interpretation/captionErrors'
 import { engineName } from '@renderer/components/interpretation/engineName'
+import { receiversText } from '@renderer/components/interpretation/receivers'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { InterpretationEngineInfo, InterpretationModelChoice } from '@shared/ai/interpretation'
 
@@ -11,9 +24,9 @@ import { EngineModels } from './EngineModels'
 import { engineLanguages, engineOffer, engineProblem } from './interpreterSetup'
 import { useLanguageList } from './LanguagePairPicker'
 import { useProblemText } from './problemText'
-import { ProviderSettingsButton } from './ProviderSettingsButton'
 import { RadioDot } from './RadioDot'
 import { SettingPanel } from './Setting'
+import { SettingsButton } from './SettingsButton'
 import type { InterpreterSetup } from './useInterpreterSetup'
 
 /** The engines side by side, with what tells them apart, and the models of the chosen one. */
@@ -82,6 +95,13 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
   const problemText = useProblemText(models)
   const Icon = engine.kind === 'cloud' ? Cloud : Laptop
   const problem = engineProblem(engine)
+  const translator = engine.kind === 'cloud' ? engine.translator : undefined
+  const usesTranslator = translator !== undefined || engine.status === 'needs-translation-model'
+  const costKey = !usesTranslator
+    ? 'interpretation.settings.cost_cloud'
+    : translator?.local
+      ? 'interpretation.settings.cost_recognition'
+      : 'interpretation.settings.cost_separate'
   const privacyId = useId()
   return (
     <label className="group relative min-w-0 cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
@@ -114,9 +134,20 @@ function EngineCard({ engine, models, checked, onChoose }: CardProps) {
           <Fact icon={Languages} name={t('interpretation.settings.languages')}>
             {listLanguages(engineLanguages(engine))}
           </Fact>
+          {usesTranslator && (
+            <Fact icon={MessageSquareText} name={t('interpretation.settings.model_translation')}>
+              {translator?.model} {/* A button in a label does not choose the engine. */}
+              <button
+                type="button"
+                className="cursor-pointer underline underline-offset-2"
+                onClick={() => openSettingsTab(TRANSLATION_MODEL_SETTINGS.path)}>
+                {t(translator ? 'interpretation.settings.change_model' : TRANSLATION_MODEL_SETTINGS.label)}
+              </button>
+            </Fact>
+          )}
           {engine.pricingUrl && (
             <Fact icon={Coins} name={t('interpretation.settings.cost')}>
-              {t('interpretation.settings.cost_cloud')}{' '}
+              {t(costKey)}{' '}
               <a
                 href={engine.pricingUrl}
                 target="_blank"
@@ -157,8 +188,8 @@ function CloudSetup({ services }: SetupProps) {
       </h3>
       <p className="mb-3 text-xs leading-6 text-muted-foreground">{t('interpretation.settings.cloud_setup_hint')}</p>
       <div className="mt-auto flex flex-wrap gap-2">
-        {services.map(({ id, providerId, service }) => (
-          <ProviderSettingsButton key={id} providerId={providerId} service={service} />
+        {services.map(({ providerId, service }) => (
+          <SettingsButton key={providerId} place={providerSettings(providerId)} service={service} />
         ))}
       </div>
     </div>
@@ -168,9 +199,10 @@ function CloudSetup({ services }: SetupProps) {
 function EnginePrivacy({ engine }: { readonly engine: InterpretationEngineInfo }) {
   const { t } = useTranslation()
   if (engine.demo) return t('interpretation.settings.demo_privacy')
-  return engine.kind === 'cloud'
-    ? t('interpretation.caption.audio.cloud', { service: engine.service })
-    : t('interpretation.caption.audio.local')
+  if (engine.kind === 'local') return t('interpretation.caption.audio.local')
+  return engine.status === 'needs-translation-model'
+    ? t('interpretation.settings.privacy_no_translator', { service: engine.service })
+    : receiversText(engine, t)
 }
 
 interface FactProps {
