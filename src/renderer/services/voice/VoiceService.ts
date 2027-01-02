@@ -292,6 +292,18 @@ export class VoiceService {
     return this.invoke(() => this.ipc.request('ai.voice.transcription.resolve', input))
   }
 
+  /** Asks main to install the configured recognition language in the background. Sends nothing while recognition is Off. */
+  async prepareTranscriptionLanguage(): Promise<OutputFor<'ai.transcription.asset.prepare'> | null> {
+    const input = await this.readTranscriptionPreferenceInput()
+    if (input === null) return null
+    return this.invoke(() =>
+      this.ipc.request('ai.transcription.asset.prepare', {
+        ...(input.modelId && { modelId: input.modelId }),
+        language: input.language
+      })
+    )
+  }
+
   resolveSpeechConfiguration(input: InputFor<'ai.voice.speech.resolve'>) {
     return this.invoke(() => this.ipc.request('ai.voice.speech.resolve', input))
   }

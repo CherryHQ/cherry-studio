@@ -1,4 +1,5 @@
 import { MODALITY, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
+import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import type { VoiceCapabilities } from './voice'
 
@@ -174,6 +175,15 @@ export const VoiceResourceOperation = {
   Remove: 'remove'
 } as const
 export type VoiceResourceOperation = (typeof VoiceResourceOperation)[keyof typeof VoiceResourceOperation]
+
+/** Main-owned, session-only state of background recognition-language installs, keyed by model and locale. */
+export const VOICE_LOCALE_PREPARATIONS_CACHE_KEY = 'feature.voice.recognition.locale_preparations' as const
+export type VoiceLocalePreparationState = { status: 'installing' } | { status: 'failed'; reason: VoiceErrorReason }
+export type VoiceLocalePreparations = Partial<Record<string, VoiceLocalePreparationState>>
+
+export function voiceLocalePreparationKey(modelId: LocalTranscriptionModelId, locale: string): string {
+  return `${modelId}:${locale.toLowerCase()}`
+}
 
 export const VoiceModelSupport = {
   Supported: 'supported',

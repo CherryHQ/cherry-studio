@@ -19,6 +19,9 @@ import {
   QWEN3_TTS_BUNDLE_ID,
   KOKORO_TTS_MODEL_ID,
   KOKORO_TTS_BUNDLE_ID,
+  VOICE_LOCALE_PREPARATIONS_CACHE_KEY,
+  voiceLocalePreparationKey,
+  type VoiceLocalePreparationState,
   VoiceResourceOperation
 } from '@shared/ai/localVoice'
 import {
@@ -55,6 +58,7 @@ const voice = vi.hoisted(() => {
     getModelStatus: vi.fn(),
     listVoices: vi.fn(),
     install: vi.fn(),
+    prepare: vi.fn(),
     microphone: vi.fn(),
     openMicrophoneSettings: vi.fn(),
     openSystemVoiceSettings: vi.fn(),
@@ -85,6 +89,7 @@ vi.mock('@renderer/services/voice', async () => ({
     getModelStatus: voice.getModelStatus,
     listVoices: voice.listVoices,
     installTranscriptionAsset: voice.install,
+    prepareTranscriptionLanguage: voice.prepare,
     getMicrophoneStatus: voice.microphone,
     openSystemVoiceSettings: voice.openSystemVoiceSettings,
     openMicrophoneSettings: voice.openMicrophoneSettings
@@ -146,6 +151,15 @@ function publishAsrInstallation(snapshot: LocalModelStatusSnapshot) {
   })
 }
 
+function publishLocalePreparation(state?: VoiceLocalePreparationState, locale = 'en-US') {
+  act(() => {
+    cacheService.setShared(
+      VOICE_LOCALE_PREPARATIONS_CACHE_KEY,
+      state ? { [voiceLocalePreparationKey(APPLE_ASR_MODEL_ID, locale)]: state } : {}
+    )
+  })
+}
+
 function recognitionStatus() {
   const row = document.getElementById('setting-voice-recognition-model')!
   const anchor = document.getElementById('setting-voice-recognition-status')!
@@ -188,6 +202,7 @@ describe('VoiceSettings', () => {
     voice.openMicrophoneSettings.mockReset()
     voice.openSystemVoiceSettings.mockReset().mockResolvedValue(undefined)
     voice.install.mockReset()
+    voice.prepare.mockReset().mockResolvedValue('preparing')
     voice.listModels.mockResolvedValue({
       models,
       defaultAsrModelId: APPLE_ASR_MODEL_ID,
@@ -1044,6 +1059,184 @@ describe('VoiceSettings', () => {
     await user.click(screen.getByRole('option', { name: 'English (United States)' }))
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('en-US')
     expect(voice.install).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a background language download and refreshes the status when it finishes', async () => {
+    const user = userEvent.setup()
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: [] })
+    voice.resolveTranscription.mockResolvedValue({
+      modelId: APPLE_ASR_MODEL_ID,
+      status: { status: 'not_installed', reason: 'asset_required' }
+    })
+    publishLocalePreparation({ status: 'installing' })
+    render(<VoiceSettings />)
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('status')).toHaveTextContent('Downloading speech resources…')
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    expect(screen.getByRole('option', { name: /Follow interface/ })).toHaveTextContent('Downloading…')
+    expect(screen.getByRole('option', { name: /Chinese/ })).toHaveTextContent('Download')
+    expect(screen.getByRole('option', { name: /Chinese/ })).not.toHaveTextContent('Downloading…')
+    await user.keyboard('{Escape}')
+
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+    publishLocalePreparation()
+
+    await waitFor(() => expect(recognitionStatus()).toHaveTextContent('Ready'))
+    expect(within(row).queryByRole('status')).not.toBeInTheDocument()
+    expect(voice.install).not.toHaveBeenCalled()
+  })
+
+  it('offers a language as installed after its background download finished while another one was selected', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.language', 'zh-CN')
+    publishLocalePreparation({ status: 'installing' }, 'zh-CN')
+    const view = render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    expect(screen.getByRole('option', { name: /Chinese/ })).toHaveTextContent('Downloading…')
+    await user.click(screen.getByRole('option', { name: 'English (United States)' }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('en-US')
+    )
+    view.rerender(<VoiceSettings />)
+    expect(language).toHaveTextContent('English')
+
+    voice.listTranscriptionLocales.mockResolvedValue({
+      supported: ['en-US', 'zh-CN', 'ja-JP'],
+      installed: ['en-US', 'zh-CN']
+    })
+    publishLocalePreparation()
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    const chinese = await screen.findByRole('option', { name: /Chinese/ })
+    expect(chinese).not.toHaveTextContent('Download')
+    await user.click(chinese)
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('zh-CN')
+    )
+    expect(voice.install).not.toHaveBeenCalled()
+  })
+
+  it('keeps the language menu usable when speech blocks its refresh, and catches up once speech settles', async () => {
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    publishLocalePreparation({ status: 'installing' }, 'zh-CN')
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    voice.listTranscriptionLocales.mockClear()
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      publishSpeech({ ...voice.speech, phase: 'generating' })
+      voice.listTranscriptionLocales.mockRejectedValue(new VoiceDomainError('busy'))
+      publishLocalePreparation()
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(language).toBeEnabled()
+      // A query during playback would make the main process refuse the next spoken part.
+      expect(voice.listTranscriptionLocales).toHaveBeenCalledTimes(1)
+
+      publishSpeech({ ...voice.speech, phase: 'idle' })
+      await act(() => vi.advanceTimersByTimeAsync(1_000))
+      expect(voice.listTranscriptionLocales).toHaveBeenCalledTimes(2)
+      voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US', 'zh-CN'] })
+      await act(() => vi.advanceTimersByTimeAsync(1_000))
+    } finally {
+      vi.useRealTimers()
+    }
+
+    await userEvent.setup().click(language)
+    expect(await screen.findByRole('option', { name: /Chinese/ })).not.toHaveTextContent('Download')
+  })
+
+  it('shows the recognition status once speech that blocked its refresh settles', async () => {
+    voice.resolveTranscription.mockResolvedValue({
+      modelId: APPLE_ASR_MODEL_ID,
+      status: { status: 'not_installed', reason: 'asset_required' }
+    })
+    publishLocalePreparation({ status: 'installing' })
+    render(<VoiceSettings />)
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Recognition language' })).toBeEnabled())
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      publishSpeech({ ...voice.speech, phase: 'generating' })
+      voice.resolveTranscription.mockRejectedValue(new VoiceDomainError('busy'))
+      publishLocalePreparation()
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(recognitionStatus()).not.toHaveTextContent('Ready')
+
+      voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+      publishSpeech({ ...voice.speech, phase: 'idle' })
+      await act(() => vi.advanceTimersByTimeAsync(1_000))
+      expect(recognitionStatus()).toHaveTextContent('Ready')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('names the device language limit when it stops the background download', async () => {
+    publishLocalePreparation({ status: 'failed', reason: 'locale_limit_reached' })
+    render(<VoiceSettings />)
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('alert')).toHaveTextContent(
+      'No more speech recognition languages can be added on this device. Choose a language that is already installed.'
+    )
+  })
+
+  it('names the device language limit when a chosen language cannot be added', async () => {
+    const user = userEvent.setup()
+    voice.install.mockImplementation(() => ({ result: Promise.reject(new VoiceDomainError('locale_limit_reached')) }))
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    await user.click(await screen.findByRole('option', { name: /Chinese.*Download/ }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'No more speech recognition languages can be added on this device. Choose a language that is already installed.'
+      )
+    )
+  })
+
+  it('leaves one failure message when the background retry of a chosen language fails too', async () => {
+    const user = userEvent.setup()
+    voice.install.mockImplementation(() => ({ result: Promise.reject(new VoiceDomainError('locale_limit_reached')) }))
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    await user.click(await screen.findByRole('option', { name: /Chinese.*Download/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No more speech recognition languages')
+
+    // The main window asks again shortly after the language preference changed.
+    publishLocalePreparation({ status: 'installing' }, 'zh-CN')
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    publishLocalePreparation({ status: 'failed', reason: 'locale_limit_reached' }, 'zh-CN')
+
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('alert')).toHaveTextContent('No more speech recognition languages')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+  })
+
+  it('reports a failed background language download and retries it on request', async () => {
+    const user = userEvent.setup()
+    publishLocalePreparation({ status: 'failed', reason: 'timeout' })
+    render(<VoiceSettings />)
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('alert')).toHaveTextContent('Speech resources could not be downloaded.')
+
+    await user.click(within(row).getByRole('button', { name: 'Retry' }))
+    expect(voice.prepare).toHaveBeenCalledTimes(1)
+    publishLocalePreparation({ status: 'installing' })
+
+    expect(within(row).getByRole('status')).toHaveTextContent('Downloading speech resources…')
+    expect(within(row).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    expect(within(row).queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('opens system-managed voice resources from the language menu and refreshes on return', async () => {
