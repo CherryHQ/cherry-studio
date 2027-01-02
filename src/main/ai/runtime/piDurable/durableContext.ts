@@ -39,8 +39,7 @@ export function reserveDurableBranchTx(
       ...(hasVisibleHistory && parentId
         ? {
             handoffCutoffMessageId: parentId,
-            handoffStatus: 'pending' as const,
-            projectionState: { referenceHistory: true }
+            handoffStatus: 'pending' as const
           }
         : {})
     })
@@ -80,7 +79,12 @@ export function reserveClearedDurableContextTx(
   })
 }
 
-export function prepareDurableBranch(sessionId: string, messageId?: string, missingContextId?: string) {
+export function prepareDurableBranch(
+  sessionId: string,
+  messageId?: string,
+  missingContextId?: string,
+  excludeContextId?: string
+) {
   agentSessionService.assertIndependentSession(sessionId)
   let detached: AgentSessionContextRow | undefined
   const reserved = application.get('DbService').withWriteTx((tx) => {
@@ -90,7 +94,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
       sessionId,
       { kind: 'pi-durable' },
       messageId ?? getAgentSessionHead(tx, sessionId) ?? root,
-      { replaceContextId: missingContextId }
+      { replaceContextId: missingContextId, excludeContextId }
     )
     detached = allocation.detached
     if (allocation.kind === 'reuse') {
@@ -104,8 +108,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
       durableStoreId: store.id,
       status: 'pending',
       handoffCutoffMessageId: cutoff,
-      handoffStatus: cutoff ? 'pending' : 'none',
-      projectionState: { referenceHistory: true }
+      handoffStatus: cutoff ? 'pending' : 'none'
     })
   })
   if (detached) contexts.notifyReclaimable([detached])

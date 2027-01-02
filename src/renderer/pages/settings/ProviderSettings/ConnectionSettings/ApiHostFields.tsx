@@ -120,7 +120,7 @@ export function ApiHostField({
           <div className="flex min-w-0 flex-1">
             <CherryInSettings providerId={providerIdForSettings} />
           </div>
-          <Tooltip content={t('settings.provider.request_configuration_tooltip')}>
+          <Tooltip asChild content={t('settings.provider.request_configuration_tooltip')}>
             <span className="inline-flex shrink-0">
               <button
                 type="button"
@@ -162,7 +162,7 @@ export function ApiHostField({
             ) : null}
           </InputGroup>
           {isApiHostResettable ? (
-            <Tooltip content={t('settings.provider.api.url.reset')}>
+            <Tooltip asChild content={t('settings.provider.api.url.reset')}>
               <span className="inline-flex shrink-0">
                 <button
                   type="button"
@@ -176,7 +176,7 @@ export function ApiHostField({
               </span>
             </Tooltip>
           ) : null}
-          <Tooltip content={t('settings.provider.request_configuration_tooltip')}>
+          <Tooltip asChild content={t('settings.provider.request_configuration_tooltip')}>
             <span className="inline-flex shrink-0">
               <button
                 type="button"
@@ -253,7 +253,7 @@ export function AnthropicApiHostField({
             </InputGroupAddon>
           ) : null}
         </InputGroup>
-        <Tooltip content={t('settings.provider.request_configuration_tooltip')}>
+        <Tooltip asChild content={t('settings.provider.request_configuration_tooltip')}>
           <span className="inline-flex shrink-0">
             <button
               type="button"

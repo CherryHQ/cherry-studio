@@ -67,7 +67,14 @@ export const skillRequestSchemas = {
   }),
   'skill.marketplace.scan_repo': defineRoute({
     input: z.object({ repository: z.string(), registry: RepositorySkillRegistrySchema }),
-    output: z.array(z.object({ name: z.string(), description: z.string().optional(), installSource: z.string() }))
+    output: z.array(
+      z.object({
+        name: z.string(),
+        description: z.string().optional(),
+        installSource: z.string(),
+        aliasInstallSources: z.array(z.string()).optional()
+      })
+    )
   }),
   'skill.marketplace.install_repo': defineRoute({
     input: z.object({ installSources: z.array(z.string()).min(1) }),

@@ -121,6 +121,36 @@ it('reports a silent close and recovery without logging the peer reason', async 
   expect(logger.warn).toHaveBeenCalledTimes(1)
 })
 
+it.each(['RESOURCE_EXHAUSTED', 'TARGET_BUSY', 'RELAY_UNAVAILABLE', 'CANCELLED', 'STALLED'])(
+  'retains the known server close reason %s in diagnostics',
+  async (closeReason) => {
+    logger.warn.mockClear()
+    const run = start()
+    run.socket.emit('close', 1008, Buffer.from(closeReason))
+    await vi.waitFor(() =>
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ closeCode: 1008, closeReason })
+      )
+    )
+    expect(run.onStatus).toHaveBeenLastCalledWith('unavailable', expect.anything())
+  }
+)
+
+it.each(['', 'RESOURCE_EXHAUSTED private-token', 'TARGET_BUSY\nprivate-path', 'UNKNOWN_REASON'])(
+  'omits unrecognized peer close text from diagnostics (%j)',
+  async (closeReason) => {
+    logger.warn.mockClear()
+    const run = start()
+    run.socket.emit('close', 1008, Buffer.from(closeReason))
+    await vi.waitFor(() => expect(logger.warn).toHaveBeenCalled())
+    const diagnostics = logger.warn.mock.calls[0][1]
+    expect(diagnostics).toMatchObject({ closeCode: 1008 })
+    expect(diagnostics).not.toHaveProperty('closeReason')
+    if (closeReason) expect(JSON.stringify(diagnostics)).not.toContain(closeReason)
+  }
+)
+
 it('answers DO transport receipts after admission without opening a data session', () => {
   const run = start()
   expect(run.socket.protocols).toEqual([])

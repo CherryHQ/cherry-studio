@@ -85,11 +85,16 @@ export const buildAgentFilePartsForAttachments = async (
   attachments: ComposerAttachment[],
   accessiblePaths: readonly AbsoluteFilePath[]
 ): Promise<FileUIPart[]> => {
+  const prePublishedParts = new Map<number, FileUIPart>()
   const accessibleAttachments: AccessibleAttachment[] = []
   const internalizedAttachments: ComposerAttachment[] = []
   const internalizedIndexes: number[] = []
 
   attachments.forEach((attachment, index) => {
+    if (attachment.prePublishedPart) {
+      prePublishedParts.set(index, attachment.prePublishedPart)
+      return
+    }
     // A path-less attachment (message-editing round-trip) cannot be matched
     // against the workspace, so it takes the internalized branch — the same
     // outcome it already had when its non-path value failed the match.
@@ -112,6 +117,10 @@ export const buildAgentFilePartsForAttachments = async (
   ])
 
   const fileParts = new Array<FileUIPart>(attachments.length)
+
+  prePublishedParts.forEach((filePart, index) => {
+    fileParts[index] = filePart
+  })
 
   accessibleAttachments.forEach(({ attachment, filePath, index }) => {
     fileParts[index] = buildAccessiblePathFilePart(attachment, filePath, metadataByPath)

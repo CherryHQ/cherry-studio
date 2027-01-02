@@ -50,7 +50,7 @@ vi.mock('@application', () => ({ application: { get: mocks.appGet, getPath: mock
 vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.providerGet,
-    getApiKeys: mocks.providerGetApiKeys,
+    getApiKeysForRuntime: mocks.providerGetApiKeys,
     list: mocks.providerList
   }
 }))
@@ -71,8 +71,7 @@ vi.mock('@main/utils/shellEnv', () => ({
     CHERRY_STUDIO_CODEMATE_481BD06FDD6C_API_KEY: 'stale-inherited-key',
     CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: 'stale-gateway-key',
     CHERRY_STUDIO_CODEMATE_USER_API_KEY: 'unrelated'
-  })),
-  refreshShellEnv: vi.fn(async () => ({ PATH: '/managed/bin' }))
+  }))
 }))
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ info: vi.fn(), warn: mocks.loggerWarn, error: vi.fn(), debug: vi.fn() }) }
@@ -160,6 +159,11 @@ describe('DeepSeekHarnessService', () => {
     mocks.appGetPath.mockImplementation((key: string) => {
       if (key === 'external.deepseek_harness.config') return '/mock/home/.dsh'
       if (key === 'feature.deepseek_harness.workspace') return '/mock/userData/Data/DeepSeekHarness/Workspace'
+      if (key === 'cherry.bin') return '/mock/cherry-bin'
+      if (key === 'feature.binary.data') return '/mock/binary-data'
+      if (key === 'feature.binary.data.cache') return '/mock/binary-data/cache'
+      if (key === 'feature.binary.data.isolated.rustup') return '/mock/binary-data/rustup'
+      if (key === 'feature.binary.data.isolated.cargo') return '/mock/binary-data/cargo'
       throw new Error(`Unexpected application.getPath(${key})`)
     })
     mocks.executeCommand.mockResolvedValue('')
@@ -1081,5 +1085,38 @@ describe('DeepSeekHarnessService', () => {
 
       expect(statusPayloads()).toEqual([{ status: 'stopped' }])
     })
+  })
+
+  it('injects Cherry binary execution environment when launching a mise-managed dsh', async () => {
+    const baseAppGet = mocks.appGet.getMockImplementation()!
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            dsh: { availability: { source: 'mise', path: '/mock/binary-data/shims/dsh' } }
+          }))
+        }
+      }
+      return baseAppGet(name)
+    })
+    spawnChild((child) => child.stdout.write('dsh web: http://127.0.0.1:43123\n'))
+    const service = new DeepSeekHarnessService()
+
+    const result = await service.start(startInput)
+
+    expect(result).toEqual({ success: true, url: 'http://127.0.0.1:43123' })
+    const spawnEnv = mocks.spawn.mock.calls[0][2].env
+    expect(spawnEnv).toMatchObject({
+      MISE_DATA_DIR: '/mock/binary-data',
+      MISE_SHIMS_DIR: '/mock/binary-data/shims'
+    })
+    expect(spawnEnv.PATH.split(path.delimiter).slice(0, 3)).toEqual([
+      '/mock/binary-data/shims',
+      '/mock/cherry-bin',
+      '/system/bin'
+    ])
+    expect(spawnEnv).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_481BD06FDD6C_API_KEY')
+    expect(spawnEnv).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY')
+    await service.stop()
   })
 })

@@ -48,16 +48,24 @@ export function findCaseOnlyStemCollisions(files: readonly string[]): string[][]
     const basename = slash < 0 ? file : file.slice(slash + 1)
     const { extension, stem } = splitExtension(basename)
     if (!TYPESCRIPT_RESOLVABLE_EXTENSIONS.has(extension)) continue
-    const key = `${directory}/${stem.toLowerCase()}`
+    const key = `${directory.toLowerCase()}/${stem.toLowerCase()}`
     const group = groups.get(key)
     if (group) group.push(file)
     else groups.set(key, [file])
   }
-  return [...groups.values()].filter((group) => new Set(group.map(stemOf)).size > 1)
+  return [...groups.values()].filter(
+    (group) =>
+      new Set(group.map(stemOf)).size > 1 || new Set(group.map((file) => file.toLowerCase())).size < new Set(group).size
+  )
 }
 
+/** The names of all files are about 1 MB long, which is as much as Node takes by default. */
+const MAX_GIT_OUTPUT = 32 * 1024 * 1024
+
 function main(): void {
-  const files = execFileSync('git', ['ls-files'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+  const files = execFileSync('git', ['ls-files'], { encoding: 'utf8', maxBuffer: MAX_GIT_OUTPUT })
+    .split('\n')
+    .filter(Boolean)
   const collisions = findCaseOnlyStemCollisions(files)
   if (collisions.length === 0) {
     console.log(`check:case-collisions passed (${files.length} tracked files)`)

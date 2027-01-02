@@ -31,6 +31,7 @@ import {
   waitForProcessExit
 } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
+import { isWindowsPowerShellExecutable, sanitizeWindowsPowerShellEnv } from '@main/utils/windowsPowerShell'
 import {
   getLocalAgentPresetByCliTool,
   LOCAL_CLI_AGENT_PRESETS,
@@ -71,9 +72,16 @@ type PackageUpgradePlan = {
   args: string[]
 }
 
+type ManagedNpmUpgradePlan = {
+  kind: 'managed_npm'
+  executable: string
+  targetVersion?: string
+}
+
 type UpgradePlan =
   | { kind: 'binary'; recipe: Extract<CliInstallPlan, { manager: 'binary' }> }
   | { kind: 'self'; command: string; args: string[]; fallbackArgs?: string[] }
+  | ManagedNpmUpgradePlan
   | PackageUpgradePlan
 
 const logger = loggerService.withContext('LocalAgentInstallService')
@@ -166,6 +174,15 @@ export function mergeInstallProxyEnv(
   return merged
 }
 
+const MAX_ERROR_DETAIL_CHARS = 2000
+
+function keepErrorDetailTail(text: string): string {
+  const start = Math.max(0, text.length - MAX_ERROR_DETAIL_CHARS)
+  const first = text.charCodeAt(start)
+  // A low surrogate at the cut starts mid-pair; drop it so the tail stays well-formed UTF-16.
+  return text.slice(start + (start > 0 && first >= 0xdc00 && first <= 0xdfff ? 1 : 0))
+}
+
 export function formatInstallErrorDetail(raw: string): string {
   const redacted = redactSecretText(raw)
   const lines = redacted.split(/\r?\n/)
@@ -173,7 +190,7 @@ export function formatInstallErrorDetail(raw: string): string {
   const filtered = hasNpmError
     ? lines.filter((line) => !/^npm (?:warn|WARN) cleanup(?:\s|$)/.test(line.trimStart()))
     : lines
-  return filtered.join('\n').trim().slice(-2000)
+  return keepErrorDetailTail(filtered.join('\n').trim())
 }
 
 function classifyInstallFailureReason(detail: string): 'package_resolution' | 'incompatible_runtime' | 'failed' {
@@ -301,6 +318,19 @@ export class LocalAgentInstallService extends BaseService {
     return this.installTarget({ id: cli.id, executable: name, cli }, targetVersion)
   }
 
+  private affectedLocalPresetIds(target: InstallTarget): string[] {
+    const ids = new Set<string>()
+    const mapped = getLocalAgentPresetByCliTool(target.id)?.id
+    if (mapped) ids.add(mapped)
+    ids.add(target.id)
+    for (const preset of LOCAL_CLI_AGENT_PRESETS) {
+      if (preset.executable === target.executable || preset.terminalCli?.executable === target.executable) {
+        ids.add(preset.id)
+      }
+    }
+    return [...ids]
+  }
+
   private bumpExecutableRevision(executable: string): void {
     this.executableRevisions.set(executable, (this.executableRevisions.get(executable) ?? 0) + 1)
   }
@@ -327,11 +357,22 @@ export class LocalAgentInstallService extends BaseService {
           this.bumpExecutableRevision(target.executable)
           return this.performInstall(target, targetVersion, systemOnly)
         })()
-    const operation = run.finally(() => {
-      this.operations.delete(target.executable)
-      this.bumpExecutableRevision(target.executable)
-      this.publishInstallingState()
-    })
+    const operation = run
+      .then((result) => {
+        if (result.ok) {
+          application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+          void application
+            .getExisting('AgentSessionRuntimeService')
+            ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(target))
+            ?.catch(() => {})
+        }
+        return result
+      })
+      .finally(() => {
+        this.operations.delete(target.executable)
+        this.bumpExecutableRevision(target.executable)
+        this.publishInstallingState()
+      })
     this.operations.set(target.executable, {
       presetId: target.id,
       version: targetVersion,
@@ -746,7 +787,10 @@ export class LocalAgentInstallService extends BaseService {
     }
     if (!current) {
       try {
-        const output = await this.run(detected.path, ['--version'], await getRawShellEnv(this.abort.signal), 8000)
+        const rawEnv = await getRawShellEnv(this.abort.signal)
+        const probeEnv =
+          detected.source !== 'system' ? mergeBinaryExecutionEnv(rawEnv, [application.getPath('cherry.bin')]) : rawEnv
+        const output = await this.run(detected.path, ['--version'], probeEnv, 8000)
         current = valid(output.trim()) ?? valid(output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0]) ?? undefined
       } catch {
         return { detected, current: undefined, probeFailed: true }
@@ -854,6 +898,13 @@ export class LocalAgentInstallService extends BaseService {
     })
   }
 
+  private supportsManagedNpmFallback(target: InstallTarget, recipe: CliInstallPlan | undefined): boolean {
+    return (
+      recipe?.manager === 'npm' &&
+      (target.cli ?? CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[target.executable])?.install === 'npm'
+    )
+  }
+
   private async resolveUpgradePlan(
     target: InstallTarget,
     recipe: Awaited<ReturnType<LocalAgentInstallService['recipe']>>,
@@ -861,7 +912,21 @@ export class LocalAgentInstallService extends BaseService {
     targetVersion: string | undefined,
     env: Record<string, string>
   ): Promise<UpgradePlan | undefined> {
-    if (await this.isManagedPath(installedPath)) return undefined
+    if (await this.isManagedPath(installedPath)) {
+      if (this.supportsManagedNpmFallback(target, recipe)) {
+        const snapshot = (await application.get('BinaryManager').getToolSnapshots([target.executable]))[
+          target.executable
+        ]
+        if (snapshot?.availability.source === 'mise' && snapshot.availability.path === installedPath) {
+          return {
+            kind: 'managed_npm',
+            executable: target.executable,
+            targetVersion
+          }
+        }
+      }
+      return undefined
+    }
     if (recipe?.manager === 'binary' && (await getBinaryAgentInstallation(target.executable, installedPath))) {
       return { kind: 'binary', recipe }
     }
@@ -1102,7 +1167,7 @@ export class LocalAgentInstallService extends BaseService {
       }
       return { ok: true }
     } catch (error) {
-      const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+      const detail = keepErrorDetailTail(redactSecretText(error instanceof Error ? error.message : String(error)))
       logger.warn('Local agent uninstall failed', { presetId: preset.id, detail })
       return {
         ok: false,
@@ -1112,6 +1177,11 @@ export class LocalAgentInstallService extends BaseService {
       }
     } finally {
       await refreshShellEnv()
+      application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+      void application
+        .getExisting('AgentSessionRuntimeService')
+        ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(preset))
+        ?.catch(() => {})
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
     }
   }
@@ -1249,18 +1319,26 @@ export class LocalAgentInstallService extends BaseService {
           await this.verifyInstalledExecutable(installed.path, verificationEnv(installed.source))
           return { ok: true, reused: false, path: installed.path }
         }
-        if (upgradePlan.kind === 'package') {
-          const failure = await this.runPackageUpgrade(upgradePlan, env)
-          if (failure) return failure
+        if (upgradePlan.kind === 'managed_npm' || upgradePlan.kind === 'package') {
+          if (upgradePlan.kind === 'managed_npm') {
+            await application
+              .get('BinaryManager')
+              .installManagedNpmCli(upgradePlan.executable, upgradePlan.targetVersion)
+          } else {
+            const failure = await this.runPackageUpgrade(upgradePlan, env)
+            if (failure) return failure
+          }
           await refreshShellEnv()
           const detected = await this.detect(preset, { systemOnly })
           application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
-          if (detected.source === 'none')
+          if (detected.source === 'none') {
+            const manager = upgradePlan.kind === 'managed_npm' ? 'npm' : upgradePlan.manager
             return {
               ok: false,
               reason: 'not_detected',
-              ...(upgradePlan.manager !== 'pnpm' ? { manager: upgradePlan.manager } : {})
+              ...(manager !== 'pnpm' ? { manager } : {})
             }
+          }
           await this.verifyInstalledExecutable(detected.path, verificationEnv(detected.source))
           const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
           if (dependencyFailure) return dependencyFailure
@@ -1293,7 +1371,10 @@ export class LocalAgentInstallService extends BaseService {
         const command = await findExecutableInEnv(recipe.command, { env })
         if (!command) return { ok: false, reason: 'unsupported' }
         const args = withWindowsPowerShellProxy(recipe.command, recipe.args)
-        const output = await this.run(command, args, env, undefined, true)
+        const scriptEnv = isWindowsPowerShellExecutable(recipe.command)
+          ? sanitizeWindowsPowerShellEnv(recipe.command, env)
+          : sanitizeWindowsPowerShellEnv(command, env)
+        const output = await this.run(command, args, scriptEnv, undefined, true)
         await refreshShellEnv()
         const installed = await this.detect(preset, { systemOnly })
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
@@ -1313,7 +1394,44 @@ export class LocalAgentInstallService extends BaseService {
         }
         return { ok: true, reused: false, path: installed.path }
       }
-      const failure = await this.installPackage(recipe, env)
+      const canFallbackManagedNpm = !systemOnly && this.supportsManagedNpmFallback(preset, recipe)
+      let failure: LocalAgentInstallResult | undefined
+      let systemDetail: string | undefined
+      try {
+        failure = await this.installPackage(recipe, env)
+      } catch (error) {
+        this.abort.signal.throwIfAborted()
+        const detail = formatInstallErrorDetail(error instanceof Error ? error.message : String(error))
+        if (canFallbackManagedNpm && classifyInstallFailureReason(detail) === 'incompatible_runtime') {
+          systemDetail = detail
+        } else {
+          throw error
+        }
+      }
+      if (
+        canFallbackManagedNpm &&
+        (systemDetail !== undefined || (failure && !failure.ok && failure.reason === 'missing_runtime'))
+      ) {
+        logger.info('Falling back to Cherry-managed Node 24 runtime for npm Code CLI', {
+          presetId,
+          executable: preset.executable,
+          trigger: systemDetail !== undefined ? 'incompatible_runtime' : 'missing_runtime'
+        })
+        try {
+          await application.get('BinaryManager').installManagedNpmCli(preset.executable, targetVersion)
+          failure = undefined
+        } catch (managedError) {
+          this.abort.signal.throwIfAborted()
+          if (systemDetail !== undefined) {
+            const managedDetail = formatInstallErrorDetail(
+              managedError instanceof Error ? managedError.message : String(managedError)
+            )
+            if (classifyInstallFailureReason(managedDetail) === 'incompatible_runtime') throw managedError
+            throw new Error(`Managed runtime fallback failed: ${managedDetail}\n${systemDetail}`)
+          }
+          throw managedError
+        }
+      }
       if (failure) return failure
       await refreshShellEnv()
       const detected = await this.detect(preset, { systemOnly })

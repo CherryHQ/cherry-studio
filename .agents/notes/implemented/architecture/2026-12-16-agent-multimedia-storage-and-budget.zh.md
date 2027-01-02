@@ -46,6 +46,7 @@ Status: implemented
 ### L3 — `pi-durable` 原生 `ContextEdit` 卸载、Chat 侧预算与无状态网关兜底
 
 - `outboundMediaBudgetFor` 统一执行双水位（32 MiB 默认上游：`12 -> 6 MiB` 步长 `3 MiB`，Radeon 5 MiB：`3 -> 1.5 MiB` 步长 `768 KiB`；图片数默认 `20 -> 10` 步长 `5`，Mistral/Pixtral `8 -> 4` 步长 `2`），`inlineMediaWireBytes` 计入全部内联 `data:` 图片、PDF、视频与音频负载，且 `computeBudgetOmissionTargets` 将软预算历史淘汰上限对齐到可裁剪历史媒体的 `stepBytes` 整数倍（`PrunableMediaTotals`），避免较重的当前轮负载导致每轮反复挪动提示词缓存前缀。
+- `declaredUpstreamBodyLimit` 通过 `radeon-cloud` 预设 id，或任一 `endpointConfigs` 的 base URL 位于主机 `developer.amd.com.cn` 的 `/radeon` 路径下来识别 Radeon 上游，因此手动添加、指向同一服务的提供商同样获得 `5 MiB` 预算、硬上限适配与 `withRequestBodyLimitGuard`。
 - **Pi Durable（`src/main/ai/runtime/piDurable/durableMediaExtension.ts`）：** `createDurableMediaTasksExtension()` 在 `DurableBackend.ts` 注册一次 `cherry.image_offload` 任务；`createDurableMediaExtension()` 在 `durableDesktop.ts` 安装 `cherry.media` 扩展并在 `reconcile` 与子智能体路由解析时同步包含 `hardBodyLimit` 的策略。`afterTools` 按历史静态图片的压缩后出站字节数核算水位再调度 `cherry.image_offload` 追加不可变 `EntryRecord.edits`（`ContextEdit` `replace`，将最老历史图片原地替换为带 `sourcePath` 的确定性占位符）；`beforeRequest` 执行非视觉切模型降级（`!supportsImage`）、计入 `SystemMessage` 提示词分段与工具 Schema 字节开销，并执行双区压缩、观察截图几何保护硬上限拟合与从旧到新兜底淘汰。
 - **Chat 与 AI SDK 执行层（`src/main/ai/AiService.ts`、`src/main/ai/messages/messageRules.ts`、`src/main/ai/runtime/aiSdk/Agent.ts`、`src/main/ai/utils/requestBodyLimitGuard.ts`）：** 当 `request.contextOwner !== 'caller'` 时，在 `streamText` 前执行 `compactOutboundMedia` + `pruneOutboundMedia`，在 `toModelMessages` 水合外置 `*_ref` 工具输出时按历史压缩后字节与 `hardBodyLimit` 核算预算，在工具循环 `prepareStep` 与 `Agent.generate`（`generateTextWithMode`）中执行 `fitModelMessagesToHardBodyLimit`，并为声明硬上限的上游包裹 `withRequestBodyLimitGuard`（若序列化请求体仍超限，在发包前本地直接抛出不可重试的 HTTP `413` `APICallError`）。
 - **无状态网关兜底（`src/main/features/apiGateway/utils/imageHistoryBudget.ts` + `prepareGatewayMessage.ts`）：** 无状态委派给 `outboundMediaBudget.ts`（含 `hardBodyLimit` 与观察截图几何尺寸保护），为外部 CLI（`claude-code`、`codex`、`acp`）守住请求体红线，同时对已在上游完成预算的进程内 `pi-durable`（`agentContext`）调用跳过冗余软压缩（仅在仍突破硬上限时兜底介入）。
@@ -63,6 +64,7 @@ Status: implemented
 - **分叉 `@earendil-works/pi-durable` 或放大 `objectStream` 的 500/502 重试：** 否决，避免上游维护负担及掩盖大载荷拖慢 prefill 的根因。
 - **在 `L4` 内加入跨调用内存状态表或 Files API 上传：** `L4` 保持纯无状态的 AI SDK 单次调用修复重试，以匹配 `requestRepairs` 语义；Files API 上传继续留给后续独立 Spec。
 - **在阻塞式 SQL migration 或启动期同步流程中外部化历史内联媒体：** 否决，外置需要异步的 `FileManager` 内容寻址文件写入与逐消息失败隔离；migration 会在数 GB 卷上阻塞数据库打开且无法重试或断点续跑。该 Job 改在 `app_state` 中记录扫描游标与待重试失败项。
+- **用按提供商可配置的请求体上限替代端点识别：** 暂缓，需要新增提供商设置项、设置界面以及存量数据的默认值；而目前已知的唯一限体积上游可直接由端点识别，无需用户操作。
 
 ## Consequences
 
@@ -79,3 +81,4 @@ Status: implemented
 - Regression — `pnpm lint`、`pnpm db:migrations:check`、`pnpm docs:check` 与 `git diff --check` 全部 0 警告 0 错误通过。
 - Regression — `vitest run --project main src/main/ai/agentSession/__tests__/toolMediaBackfillJobHandler.test.ts`：7/7 测试通过，覆盖 `dynamic-tool` 与旧式 `tool-*` part 的图片/音频外置、跳过非候选消息的分页游标、仅重试失败消息、有界重试后放弃、abort 与完成标记行为。
 - Regression — `vitest run --project main` 运行 `AgentSessionRuntimeService.test.ts`、`toolMediaStore.test.ts` 与 `AgentSessionMessageService.test.ts`：296 + 27 + 160 测试通过；变更文件的 `tsrs --noEmit --fast -p tsconfig.node.json --composite false` 与 `oxlint --deny-warnings` 全部通过。
+- Regression — `pnpm exec vitest run --project main src/main/ai/messages/__tests__/outboundMediaBudget.test.ts src/main/ai/runtime/piDurable/durableMediaExtension.test.ts src/main/ai/provider/__tests__/config.test.ts`：未设置 `presetProviderId`、base URL 位于 Radeon 上游（`/radeon/v1` 或 `/radeon/api/v1`）的自定义提供商获得 `5 MiB` 上限、`pi-durable` 硬上限与本地 413 拦截，无关及相似端点保持默认值。

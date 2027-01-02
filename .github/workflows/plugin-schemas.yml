@@ -7,21 +7,27 @@ on:
       - .github/workflows/plugin-schemas.yml
       - .github/workflows/plugin-release.yml
       - scripts/official-plugins/**
-      - plugins/**
+      - "!scripts/official-plugins/trial*"
+      - scripts/release/plugin-changesets.mjs
+      - scripts/release/check-changesets.mjs
       - packages/plugin-sdk/src/**
       - packages/plugin-sdk/package.json
       - packages/plugin-cli/**
-      - packages/ui/src/**
-      - vitest.config.ts
+      - packages/agent-plugin-format/**
       - src/main/features/plugins/package/official/**
       - src/main/features/plugins/__tests__/officialManifest.test.ts
       - src/main/features/plugins/__tests__/officialArchive.test.ts
       - src/main/features/plugins/__tests__/officialTrust.test.ts
-      - package.json
-      - pnpm-lock.yaml
+      - src/main/features/plugins/__tests__/officialDownload.test.ts
+      - src/main/features/plugins/__tests__/officialFixture.ts
+      - src/main/features/plugins/__tests__/npmFixture.ts
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   generate:
@@ -34,31 +40,25 @@ jobs:
       - uses: ./.github/actions/setup-validation
       - name: Check offline validation
         run: |
-          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust}.test.ts scripts/official-plugins/{schemas,package,release}.test.ts
-      - name: Check host exports and the optional Vite adapter
+          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust,officialDownload}.test.ts scripts/official-plugins/{schemas,package,release,community,registry}.test.ts
+      - name: Check the plugin CLI and Vite adapter
         run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
+      - name: Build an independent project with the packaged plugin tools
+        run: pnpm --filter @cherrystudio/plugin-cli test:package
+      - name: Check release selection and bilingual Changesets
+        run: bash scripts/official-plugins/changesets.test.sh
       - name: Check plugin selection and reject changed outputs
         run: bash scripts/official-plugins/reproduce.test.sh
-      - name: Reproduce each official plugin and test publication locally
-        run: |
-          for manifest in plugins/*/plugin.json; do
-            id=$(jq -er .name "$manifest")
-            node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned-$id"
-            PLUGIN_ID="$id" bash scripts/official-plugins/publish.test.sh "$RUNNER_TEMP/unsigned-$id/package.tgz"
-          done
-      - name: Compare independent builds and validate both examples
+      - name: Compare independent schema builds and validate both examples
         run: |
           pnpm plugin:schemas "$RUNNER_TEMP/schemas"
-          pnpm plugin:schemas "$RUNNER_TEMP/rebuilt"
-          diff -ru "$RUNNER_TEMP/schemas" "$RUNNER_TEMP/rebuilt"
-          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/minimal.json"
-          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/github.json"
+          bash scripts/official-plugins/publish.sh reproduce-schemas
       - name: Round-trip an unsigned fixture across time zones and umasks
         run: |
           build="$RUNNER_TEMP/fixture"
-          mkdir -p "$build/com.cherryai.studio/ui"
+          mkdir -p "$build/com.cherryai.studio/server"
           cp "$RUNNER_TEMP/schemas/examples/minimal.json" "$build/plugin.json"
-          echo 'throw new Error("package checks must never execute this module"); export default {}' > "$build/com.cherryai.studio/ui/index.mjs"
+          echo 'throw new Error("package checks must never execute this module"); export default {}' > "$build/com.cherryai.studio/server/index.mjs"
           (umask 022; TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first")
           (umask 077; TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second")
           archive=package.tgz
@@ -68,5 +68,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: official-plugin-schemas
+          overwrite: true
           path: ${{ runner.temp }}/schemas
           if-no-files-found: error

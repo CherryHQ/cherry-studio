@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -6,7 +6,11 @@ vi.mock('@logger', () => ({
   }
 }))
 
-const { withReasoningParamFallback } = await import('../reasoningParamFallback')
+const { withReasoningParamFallback, resetReasoningParamRejectionCache } = await import('../reasoningParamFallback')
+
+beforeEach(() => {
+  resetReasoningParamRejectionCache()
+})
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -250,6 +254,7 @@ describe('withReasoningParamFallback', () => {
     { message: 'The ‘top_p’ parameter is not supported.' },
     { message: 'The top_p argument is not supported.' },
     { message: 'The reasoning_effort_extra argument is invalid.' },
+    { code: 'invalid_reasoning_effort', param: 'model', message: 'Invalid model' },
     { param: 'top_p', message: curlySingleMessage },
     { param: 'top_p', message: argumentMessage },
     { message: 'Unsupported parameter for this endpoint.' },
@@ -283,6 +288,31 @@ describe('withReasoningParamFallback', () => {
 
     expect(result).toBe(rejection)
     expect(baseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a Copilot invalid_reasoning_effort rejection even without a parameter path', async () => {
+    const payload = {
+      model: 'CD-PSR/GV_COM/deepseek-v4-pro',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+      temperature: 1
+    }
+    const error = {
+      code: 'invalid_reasoning_effort',
+      message: `reasoning_effort "max" was provided, but model ${payload.model} does not support reasoning effort.`
+    }
+    const ok = jsonResponse(200, {})
+    const baseFetch = vi.fn().mockResolvedValueOnce(jsonResponse(400, { error })).mockResolvedValueOnce(ok)
+    const wrapped = withReasoningParamFallback(baseFetch)
+
+    const result = await wrapped('https://api.githubcopilot.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, reasoning_effort: 'max' })
+    })
+
+    expect(result).toBe(ok)
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(baseFetch.mock.calls[1][1].body)).toEqual(payload)
   })
 
   it('retries on a structured envelope naming reasoning_effort as the rejected parameter', async () => {
@@ -578,5 +608,165 @@ describe('withReasoningParamFallback', () => {
 
     expect(result).toBe(original)
     expect(baseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  const translatedRejection = {
+    error: { message: "output_config.effort: Input should be 'low', 'medium', 'high', 'xhigh' or 'max'" }
+  }
+  const translatedEndpoint = 'http://localhost:8000/v1/chat/completions'
+
+  it.each([
+    {
+      label: 'error message',
+      body: translatedRejection
+    },
+    {
+      label: 'top-level FastAPI detail array',
+      body: {
+        detail: [
+          {
+            type: 'literal_error',
+            loc: ['body', 'output_config', 'effort'],
+            msg: "Input should be 'low', 'medium', 'high', 'xhigh' or 'max'",
+            input: 'none'
+          }
+        ]
+      }
+    },
+    {
+      label: 'error.detail array',
+      body: {
+        error: {
+          detail: [
+            {
+              type: 'literal_error',
+              loc: ['body', 'output_config', 'effort'],
+              msg: "Input should be 'low', 'medium', 'high', 'xhigh' or 'max'"
+            }
+          ]
+        }
+      }
+    },
+    {
+      label: 'structured parameter path',
+      body: { error: { param: 'output_config.effort', message: 'Unsupported value' } }
+    }
+  ])('retries translated output_config.effort rejection from $label', async ({ body }) => {
+    const payload = { model: 'vllm-qwen3', messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'none' }
+    const ok = jsonResponse(200, { choices: [] })
+    const baseFetch = vi.fn().mockResolvedValueOnce(jsonResponse(400, body)).mockResolvedValueOnce(ok)
+
+    const result = await withReasoningParamFallback(baseFetch)(translatedEndpoint, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+
+    expect(result).toBe(ok)
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse((baseFetch.mock.calls[0][1] as RequestInit).body as string)).toEqual(payload)
+    expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+      model: payload.model,
+      messages: payload.messages
+    })
+  })
+
+  it.each([
+    { error: { message: 'output_config.format: Input should be a valid dictionary' } },
+    { error: { param: 'output_config.format', message: 'Unsupported value' } },
+    { detail: [{ loc: ['body', 'output_config', 'format'], msg: 'Input should be a valid dictionary' }] }
+  ])('preserves a 400 that only blames output_config.format', async (responseBody) => {
+    const original = jsonResponse(400, responseBody)
+    const baseFetch = vi.fn(async () => original)
+
+    const result = await withReasoningParamFallback(baseFetch)(translatedEndpoint, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'vllm-qwen3', reasoning_effort: 'none' })
+    })
+
+    expect(result).toBe(original)
+    expect(baseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  async function primeTranslatedNoneRejection(url = translatedEndpoint, model = 'vllm-qwen3'): Promise<void> {
+    const baseFetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(400, translatedRejection))
+      .mockResolvedValueOnce(jsonResponse(200, { choices: [] }))
+    await withReasoningParamFallback(baseFetch)(url, {
+      method: 'POST',
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'none' })
+    })
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+  }
+
+  it('strips a cached rejection signature up front without repeating the 400', async () => {
+    await primeTranslatedNoneRejection()
+    const ok = jsonResponse(200, { choices: [] })
+    const baseFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => ok)
+
+    const result = await withReasoningParamFallback(baseFetch)(translatedEndpoint, {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'vllm-qwen3',
+        messages: [{ role: 'user', content: 'title' }],
+        reasoning_effort: 'none'
+      })
+    })
+
+    expect(result).toBe(ok)
+    expect(baseFetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse((baseFetch.mock.calls[0][1] as RequestInit).body as string)).toEqual({
+      model: 'vllm-qwen3',
+      messages: [{ role: 'user', content: 'title' }]
+    })
+  })
+
+  it('keeps cached rejections scoped to the reasoning value, endpoint, and model', async () => {
+    await primeTranslatedNoneRejection()
+    const cases = [
+      { url: translatedEndpoint, model: 'vllm-qwen3', effort: 'high' },
+      { url: translatedEndpoint, model: 'other-model', effort: 'none' },
+      { url: 'http://localhost:9000/v1/chat/completions', model: 'vllm-qwen3', effort: 'none' }
+    ]
+
+    for (const { url, model, effort } of cases) {
+      const ok = jsonResponse(200, { choices: [] })
+      const baseFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => ok)
+      const result = await withReasoningParamFallback(baseFetch)(url, {
+        method: 'POST',
+        body: JSON.stringify({ model, messages: [], reasoning_effort: effort })
+      })
+
+      expect(result).toBe(ok)
+      expect(baseFetch).toHaveBeenCalledTimes(1)
+      expect(JSON.parse((baseFetch.mock.calls[0][1] as RequestInit).body as string)).toMatchObject({
+        reasoning_effort: effort
+      })
+    }
+  })
+
+  it('does not cache a rejected signature when the stripped retry also fails', async () => {
+    const failedRetry = jsonResponse(400, { error: { message: 'Invalid top_p', param: 'top_p' } })
+    const firstFetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(400, translatedRejection))
+      .mockResolvedValueOnce(failedRetry)
+    const init = {
+      method: 'POST',
+      body: JSON.stringify({ model: 'vllm-qwen3', messages: [], reasoning_effort: 'none' })
+    }
+
+    const firstResult = await withReasoningParamFallback(firstFetch)(translatedEndpoint, init)
+    expect(firstResult).toBe(failedRetry)
+    expect(firstFetch).toHaveBeenCalledTimes(2)
+
+    const ok = jsonResponse(200, { choices: [] })
+    const secondFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => ok)
+    const secondResult = await withReasoningParamFallback(secondFetch)(translatedEndpoint, init)
+    expect(secondResult).toBe(ok)
+    expect(secondFetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse((secondFetch.mock.calls[0][1] as RequestInit).body as string)).toMatchObject({
+      reasoning_effort: 'none'
+    })
   })
 })

@@ -71,6 +71,12 @@ describe('error', () => {
     expect(formatErrorMessageWithPrefix(error, 'Unknown error')).toBe(
       'message.error.stream_admission.model_already_in_live_group'
     )
+
+    const disabledError = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, 'PROVIDER_DISABLED', {
+      reason: aiStreamAdmissionReasons.PROVIDER_DISABLED
+    })
+    expect(getErrorMessage(disabledError)).toBe('error.provider_disabled')
+    expect(formatErrorMessageWithPrefix(disabledError, 'Unknown error')).toBe('error.provider_disabled')
   })
 
   it('maps Agent Session archive busy errors to localized guidance without the internal message', () => {
@@ -409,6 +415,26 @@ describe('error', () => {
           errors: []
         })
       ).toBe('concurrency limit reached')
+    })
+
+    it("does not borrow an earlier attempt's detail when the terminal attempt is opaque", () => {
+      const retry = (lastError: object, errors: object[]) => ({
+        name: 'AI_RetryError',
+        message: 'Failed after 2 attempts. Last error: 429 null',
+        stack: null,
+        cause: null,
+        reason: 'maxRetriesExceeded',
+        lastError,
+        errors
+      })
+      const outage = {
+        name: 'AI_APICallError',
+        statusCode: 503,
+        responseBody: '{"error":{"message":"upstream outage"}}'
+      }
+      const opaque = { name: 'AI_APICallError', statusCode: 429, message: '429 null', responseBody: 'null' }
+      expect(providerErrorText(retry(opaque, [outage, opaque]) as never)).toBe('')
+      expect(providerErrorText(retry(opaque, [opaque, opaque]) as never)).toBe('')
     })
 
     it('prefers a message-only HTTP rejection over unrelated tool diagnostics', () => {

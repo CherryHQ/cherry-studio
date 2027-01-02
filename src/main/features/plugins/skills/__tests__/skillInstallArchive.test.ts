@@ -90,7 +90,11 @@ describe('skillInstallArchive', () => {
       const repoDir = await createTempDir('skill-repo-')
       const targetDir = await createTarget(repoDir)
       await fs.promises.writeFile(path.join(targetDir, 'SKILL.md'), '# target')
-      await fs.promises.symlink(targetDir, path.join(repoDir, 'linked'), 'dir')
+      await fs.promises.symlink(
+        targetDir,
+        path.join(repoDir, 'linked'),
+        process.platform === 'win32' ? 'junction' : 'dir'
+      )
       vi.mocked(findSkillMdPath).mockResolvedValue(path.join(targetDir, 'SKILL.md'))
 
       await expect(skillInstallArchive.resolveSkillDirectory(repoDir, null, 'linked')).rejects.toThrow(
@@ -121,6 +125,27 @@ describe('skillInstallArchive', () => {
       await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'requested-skill', null)).rejects.toThrow(
         'No SKILL.md found for the specified skill: requested-skill'
       )
+    })
+
+    it('prefers a visible skills.sh match over a hidden match by frontmatter name', async () => {
+      const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+      vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+      vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+      vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+
+      const repoDir = await createTempDir('skill-repo-')
+      const skillDir = path.join(repoDir, '.agent-skills', 'folder-name')
+      const descriptor = '---\nname: reviewed-skill\ndescription: Example skill\n---\n# Example\n'
+      await fs.promises.mkdir(skillDir, { recursive: true })
+      await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), descriptor)
+      const resolve = () =>
+        skillInstallArchive.resolveSkillDirectory(repoDir, 'reviewed-skill', null, new Set(['.agent-skills']))
+      await expect(resolve()).resolves.toBe(await fs.promises.realpath(skillDir))
+
+      const duplicate = path.join(repoDir, 'skills', 'second')
+      await fs.promises.mkdir(duplicate, { recursive: true })
+      await fs.promises.writeFile(path.join(duplicate, 'SKILL.md'), descriptor)
+      await expect(resolve()).resolves.toBe(await fs.promises.realpath(duplicate))
     })
 
     it('selects the unique skills.sh candidate whose metadata name matches the reviewed skill id', async () => {
@@ -159,6 +184,172 @@ describe('skillInstallArchive', () => {
       await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'reviewed-skill', null)).rejects.toThrow(
         'Multiple SKILL.md files declare the specified skill: reviewed-skill'
       )
+    })
+
+    it('resolves a skills.sh slug when frontmatter uses a display name or mixed case', async () => {
+      const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+      vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+      vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+      vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+
+      const repoDir = await createTempDir('skill-repo-')
+      const seedanceDir = path.join(repoDir, 'backend', 'app', 'data', 'agent_skills', 'cinedance-seedance')
+      const pastelDir = path.join(repoDir, 'academic-figure-prompt-pastel')
+      const mixedCaseDir = path.join(repoDir, 'de-AI-writing')
+      const nonAsciiDir = path.join(repoDir, 'skills', 'video-director')
+
+      await Promise.all(
+        [seedanceDir, pastelDir, mixedCaseDir, nonAsciiDir].map((dir) => fs.promises.mkdir(dir, { recursive: true }))
+      )
+      await Promise.all([
+        fs.promises.writeFile(path.join(seedanceDir, 'SKILL.md'), '---\nname: CINEDANCE Seedance 镜头导演\n---\n'),
+        fs.promises.writeFile(
+          path.join(pastelDir, 'SKILL.md'),
+          '---\nname: Academic Figure Prompt — Modern ML Airy Style\n---\n'
+        ),
+        fs.promises.writeFile(path.join(mixedCaseDir, 'SKILL.md'), '---\nname: de-AI-writing\n---\n'),
+        fs.promises.writeFile(path.join(nonAsciiDir, 'SKILL.md'), '---\nname: 镜头导演\n---\n')
+      ])
+
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'cinedance-seedance', null)).resolves.toBe(
+        await fs.promises.realpath(seedanceDir)
+      )
+      await expect(
+        skillInstallArchive.resolveSkillDirectory(repoDir, 'academic-figure-prompt-modern-ml-airy-style', null)
+      ).resolves.toBe(await fs.promises.realpath(pastelDir))
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'de-ai-writing', null)).resolves.toBe(
+        await fs.promises.realpath(mixedCaseDir)
+      )
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'video-director', null)).resolves.toBe(
+        await fs.promises.realpath(nonAsciiDir)
+      )
+    })
+
+    it('prefers exact frontmatter matches and fails closed on ambiguous display-name slugs or unrelated folders', async () => {
+      const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+      vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+      vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+      vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+
+      const repoDir = await createTempDir('skill-repo-')
+      const displayDir = path.join(repoDir, 'skills', 'cinedance-seedance')
+      const exactDir = path.join(repoDir, 'skills', 'exact-match')
+      const declaredDir = path.join(repoDir, 'skills', 'unrelated-folder')
+      await Promise.all([displayDir, exactDir, declaredDir].map((dir) => fs.promises.mkdir(dir, { recursive: true })))
+      await Promise.all([
+        fs.promises.writeFile(path.join(displayDir, 'SKILL.md'), '---\nname: CINEDANCE Seedance 镜头导演\n---\n'),
+        fs.promises.writeFile(path.join(exactDir, 'SKILL.md'), '---\nname: cinedance-seedance\n---\n'),
+        fs.promises.writeFile(path.join(declaredDir, 'SKILL.md'), '---\nname: declared-skill\n---\n')
+      ])
+
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'cinedance-seedance', null)).resolves.toBe(
+        await fs.promises.realpath(exactDir)
+      )
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'unrelated-folder', null)).rejects.toThrow(
+        'No SKILL.md found for the specified skill: unrelated-folder'
+      )
+
+      const ambiguousRepo = await createTempDir('skill-repo-ambiguous-')
+      const first = path.join(ambiguousRepo, 'one', 'cinedance-seedance')
+      const second = path.join(ambiguousRepo, 'two', 'director')
+      await Promise.all([fs.promises.mkdir(first, { recursive: true }), fs.promises.mkdir(second, { recursive: true })])
+      await Promise.all([
+        fs.promises.writeFile(path.join(first, 'SKILL.md'), '---\nname: CINEDANCE Seedance 镜头导演\n---\n'),
+        fs.promises.writeFile(path.join(second, 'SKILL.md'), '---\nname: CINEDANCE Seedance 导演\n---\n')
+      ])
+
+      await expect(
+        skillInstallArchive.resolveSkillDirectory(ambiguousRepo, 'cinedance-seedance', null)
+      ).rejects.toThrow('Multiple SKILL.md files declare the specified skill: cinedance-seedance')
+
+      const rootOnlyRepo = await createTempDir('skill-repo-root-')
+      await fs.promises.writeFile(path.join(rootOnlyRepo, 'SKILL.md'), '---\nname: 镜头导演\n---\n')
+      await expect(
+        skillInstallArchive.resolveSkillDirectory(rootOnlyRepo, path.basename(rootOnlyRepo), null)
+      ).rejects.toThrow(`No SKILL.md found for the specified skill: ${path.basename(rootOnlyRepo)}`)
+
+      const duplicateNonAsciiRepo = await createTempDir('skill-repo-dup-nonascii-')
+      const nonAsciiOne = path.join(duplicateNonAsciiRepo, 'one')
+      const nonAsciiTwo = path.join(duplicateNonAsciiRepo, 'two')
+      await Promise.all([
+        fs.promises.mkdir(nonAsciiOne, { recursive: true }),
+        fs.promises.mkdir(nonAsciiTwo, { recursive: true })
+      ])
+      await Promise.all([
+        fs.promises.writeFile(path.join(nonAsciiOne, 'SKILL.md'), '---\nname: 镜头导演\n---\n'),
+        fs.promises.writeFile(path.join(nonAsciiTwo, 'SKILL.md'), '---\nname: 镜头导演\n---\n')
+      ])
+      await expect(skillInstallArchive.resolveSkillDirectory(duplicateNonAsciiRepo, 'one', null)).rejects.toThrow(
+        'No SKILL.md found for the specified skill: one'
+      )
+      await expect(skillInstallArchive.resolveSkillDirectory(duplicateNonAsciiRepo, 'two', null)).rejects.toThrow(
+        'No SKILL.md found for the specified skill: two'
+      )
+      const dupDescriptors = await skillInstallArchive.listNamedSkillDirectories(duplicateNonAsciiRepo)
+      expect([
+        ...skillInstallArchive
+          .selectSkillsShMembers(
+            duplicateNonAsciiRepo,
+            dupDescriptors,
+            skillInstallArchive.indexSkillsByName(duplicateNonAsciiRepo, dupDescriptors)
+          )
+          .keys()
+      ]).toEqual([])
+    })
+
+    it('reports unambiguous mixed-case aliases only when one descriptor owns both handles', async () => {
+      const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+      vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+      vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+      vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+
+      const singleRepo = await createTempDir('skill-repo-mixed-single-')
+      const mixedDir = path.join(singleRepo, 'de-AI-writing')
+      await fs.promises.mkdir(mixedDir, { recursive: true })
+      await fs.promises.writeFile(path.join(mixedDir, 'SKILL.md'), '---\nname: de-AI-writing\n---\n')
+
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(singleRepo, 'de-ai-writing')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(mixedDir),
+        aliasMembers: ['de-AI-writing']
+      })
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(singleRepo, 'de-AI-writing')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(mixedDir),
+        aliasMembers: ['de-ai-writing']
+      })
+
+      const distinctRepo = await createTempDir('skill-repo-mixed-distinct-')
+      const upperDir = path.join(distinctRepo, 'upper')
+      const lowerDir = path.join(distinctRepo, 'lower')
+      await Promise.all([
+        fs.promises.mkdir(upperDir, { recursive: true }),
+        fs.promises.mkdir(lowerDir, { recursive: true })
+      ])
+      await Promise.all([
+        fs.promises.writeFile(path.join(upperDir, 'SKILL.md'), '---\nname: de-AI-writing\n---\n'),
+        fs.promises.writeFile(path.join(lowerDir, 'SKILL.md'), '---\nname: de-ai-writing\n---\n')
+      ])
+
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(distinctRepo, 'de-AI-writing')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(upperDir),
+        aliasMembers: []
+      })
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(distinctRepo, 'de-ai-writing')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(lowerDir),
+        aliasMembers: []
+      })
+
+      const punctRepo = await createTempDir('skill-repo-punct-alias-')
+      const punctDir = path.join(punctRepo, 'Foo--Bar')
+      await fs.promises.mkdir(punctDir, { recursive: true })
+      await fs.promises.writeFile(path.join(punctDir, 'SKILL.md'), '---\nname: Foo--Bar\n---\n')
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(punctRepo, 'foo-bar')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(punctDir),
+        aliasMembers: ['Foo--Bar']
+      })
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(punctRepo, 'Foo--Bar')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(punctDir),
+        aliasMembers: ['foo-bar']
+      })
     })
   })
 

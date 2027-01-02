@@ -259,20 +259,20 @@ export async function parsePluginMetadata(
  *
  * @param dirPath - Directory to search in
  * @param basePath - Base path for calculating relative source paths
- * @param maxDepth - Maximum depth to search (default: 10 to prevent infinite loops)
+ * @param options - Limit search depth (default 10), include nested members or allow extra hidden root directories
  * @param currentDepth - Current search depth (used internally)
  * @returns Array of objects with absolute folder path and relative source path
  */
 export async function findAllSkillDirectories(
   dirPath: string,
   basePath: string,
-  maxDepth = 10,
+  options: { maxDepth?: number; includeNested?: boolean; additionalRootDirs?: ReadonlySet<string> } = {},
   currentDepth = 0
 ): Promise<Array<{ folderPath: string; sourcePath: string }>> {
   const results: Array<{ folderPath: string; sourcePath: string }> = []
 
   // Prevent excessive recursion
-  if (currentDepth > maxDepth) {
+  if (currentDepth > (options.maxDepth ?? 10)) {
     return results
   }
 
@@ -285,21 +285,23 @@ export async function findAllSkillDirectories(
       folderPath: dirPath,
       sourcePath: relativePath
     })
-    return results
+    // Repository members can have their own descriptors inside another skill's directory.
+    if (!options.includeNested) return results
   }
 
-  // Only search subdirectories if current directory doesn't have SKILL.md
   try {
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
 
     const isRoot = path.relative(basePath, dirPath) === ''
     for (const entry of entries) {
       if (entry.name === 'node_modules') continue
-      if (entry.name.startsWith('.') && !(isRoot && ALLOWED_HIDDEN_DIRS.has(entry.name))) continue
+      if (entry.name.startsWith('.')) {
+        if (!isRoot || !(ALLOWED_HIDDEN_DIRS.has(entry.name) || options.additionalRootDirs?.has(entry.name))) continue
+      }
       // Support both directories and symlinks pointing to directories
       if (await isDirectoryOrSymlinkToDirectory(entry, dirPath)) {
         const subDirPath = path.join(dirPath, entry.name)
-        const subResults = await findAllSkillDirectories(subDirPath, basePath, maxDepth, currentDepth + 1)
+        const subResults = await findAllSkillDirectories(subDirPath, basePath, options, currentDepth + 1)
         results.push(...subResults)
       }
     }
@@ -327,8 +329,8 @@ export async function parseSkillMetadata(
   skillFolderPath: string,
   sourcePath: string,
   category: string,
-  options: { calculateSize?: boolean } = {}
-): Promise<PluginMetadata> {
+  options: { calculateSize?: boolean; fallbackName?: string } = {}
+): Promise<PluginMetadata & { declaredName?: string }> {
   // Input validation
   if (!skillFolderPath || !path.isAbsolute(skillFolderPath)) {
     throw new PluginError('INVALID_METADATA', skillFolderPath, 'Skill folder path must be absolute')
@@ -407,8 +409,9 @@ export async function parseSkillMetadata(
   const tags = toStringArray(data.tags)
 
   // Validate and sanitize name
-  const rawName = toString(data.name)
-  const name = rawName && rawName.trim() ? rawName.trim() : folderName
+  const declaredName = toString(data.name)?.trim() || undefined
+  const fallbackName = options.fallbackName?.trim()
+  const name = declaredName || fallbackName || folderName
   const slug = toString(data.slug)
 
   // Validate and sanitize description
@@ -433,6 +436,7 @@ export async function parseSkillMetadata(
     sourcePath, // e.g., "skills/my-skill"
     filename: folderName, // e.g., "my-skill" (folder name, NO .md extension)
     name,
+    declaredName,
     slug,
     description,
     allowed_tools: allowedTools,

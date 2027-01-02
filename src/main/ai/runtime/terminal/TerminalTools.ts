@@ -493,7 +493,7 @@ export class TerminalTools {
                 return (command: string | readonly string[], options: ShellExecOptions | undefined, ctx: Context) =>
                   this.durableExec(command, options, ctx, call).then((result) => {
                     if (!result.ok) return result
-                    if ('status' in result.value) throw new Error('Unexpected background shell result')
+                    if ('status' in result.value) return this.awaitPromoted(call, result.value, ctx, options?.timeout)
                     return { ok: true as const, value: result.value }
                   })
               const value = Reflect.get(target, key)
@@ -562,17 +562,25 @@ export class TerminalTools {
     try {
       let argv: string[]
       let stdin = ''
+      let commandEnv: Record<string, string> | undefined
       if (typeof command === 'string') {
-        const config = (await loadPiSdk()).getShellConfig(
+        const sdk = await loadPiSdk()
+        const config = sdk.getShellConfig(
           process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined
         )
         argv =
-          config.commandTransport === 'stdin' ? [config.shell, ...config.args] : [config.shell, ...config.args, command]
+          config.commandTransport === 'stdin' || config.commandTransport === 'env'
+            ? [config.shell, ...config.args]
+            : [config.shell, ...config.args, command]
         if (config.commandTransport === 'stdin') stdin = command
+        if (config.commandTransport === 'env') commandEnv = { [sdk.SHELL_COMMAND_ENV_VAR]: command }
       } else argv = [...command]
       const program = argv[0]
       if (!program) throw new Error('Shell command is empty')
-      const env = options?.inheritEnv === false ? (options.env ?? {}) : { ...process.env, ...this.env, ...options?.env }
+      const env = {
+        ...(options?.inheritEnv === false ? (options.env ?? {}) : { ...process.env, ...this.env, ...options?.env }),
+        ...commandEnv
+      }
       const result = await this.pipe(
         call,
         argv.slice(1),
@@ -615,6 +623,39 @@ export class TerminalTools {
     } finally {
       output.close()
     }
+  }
+
+  /**
+   * A tool wrapped here that cannot carry a running receipt (the PowerShell tool's structured output is
+   * `{ output, truncated, exitCode }`) still has its call promoted to the background. Keep that call running until the
+   * task settles and return the real outcome, so a move to the background is never recorded as an execution failure.
+   * The trade-off is that the turn waits for the command in this case.
+   */
+  private async awaitPromoted(
+    call: Call,
+    running: { executionId: string; outputCursor: number; spillPath?: string },
+    context: Context,
+    timeoutSeconds?: number
+  ): Promise<Result<ShellExecResult, ExecutionError>> {
+    const { ok, err, ExecutionError } = await import('@earendil-works/pi-durable/env')
+    const lease = await this.lease(call.thread)
+    const state = this.service.list(lease.conversationId).find((item) => item.id === running.executionId)
+    if (!state) return err(new ExecutionError('unknown', 'Background shell execution is unavailable'))
+    const ref = { host: state.host, id: state.id }
+    const settled = await this.service.wait(ref, { signal: context.abortSignal })
+    if (settled.status === 'cancelled') throw new Error('aborted')
+    if (settled.status === 'control_transferred')
+      throw new Error('Shell control transferred; execution remains available in Terminal')
+    if (settled.status === 'timeout_unconfirmed') throw new Error('Shell timed out; cleanup unconfirmed')
+    // A deadline that cleaned up successfully reaches here as an ordinary exit. Classify it the way the
+    // foreground path does, so a promoted command that timed out is not reported as a normal failure.
+    if (settled.resource.stopReason === 'deadline')
+      return err(new ExecutionError('timeout', `timeout:${timeoutSeconds}`))
+    const process = settled.resource.process
+    if (process.kind !== 'exited') throw new Error('Shell execution outcome is unknown')
+    const exitCode = process.signal ? 128 + process.signal : process.exitCode
+    if (exitCode === null) throw new Error('Shell exit code is unknown')
+    return ok({ exitCode, spillPath: running.spillPath })
   }
 
   async close(): Promise<void> {

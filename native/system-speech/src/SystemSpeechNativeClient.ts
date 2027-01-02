@@ -5,16 +5,35 @@ import {
   type NativeRequest,
   type NativeSpeechStreamRequest,
   type NativeSuccess,
+  type NativeTranscriptionStreamRequest,
   nativeResponseSchema,
   SystemSpeechError,
   type SystemSpeechErrorCode
 } from './contracts'
 import { openSpeechStream } from './speechStream'
+import { openTranscriptionStream } from './transcriptionStream'
 
 export interface SystemSpeechNativeClientOptions {
   helperPath: string
   timeoutMs?: number
   killGraceMs?: number
+}
+
+// Third-party Windows SAPI engines may print diagnostic lines to stdout before the final JSON envelope.
+function parseNativeResponse(stdout: string) {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    const lastLine = stdout
+      .split(/\r?\n/)
+      .findLast((line) => line.trim().length > 0)
+      ?.trim()
+    if (!lastLine) throw error
+    parsed = JSON.parse(lastLine)
+  }
+  return nativeResponseSchema.parse(parsed)
 }
 
 export class SystemSpeechNativeClient {
@@ -61,7 +80,7 @@ export class SystemSpeechNativeClient {
           return
         }
         try {
-          const response = nativeResponseSchema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+          const response = parseNativeResponse(Buffer.concat(chunks).toString('utf8'))
           if (!response.ok) throw new SystemSpeechError(response.error.code)
           if (response.value.operation !== request.operation) throw new SystemSpeechError('native_helper_failed')
           if (
@@ -85,6 +104,11 @@ export class SystemSpeechNativeClient {
   async stream(request: NativeSpeechStreamRequest, options: { signal?: AbortSignal } = {}) {
     await this.requireHelper(options.signal)
     return openSpeechStream(this.options, request, options.signal)
+  }
+
+  async transcribeStream(request: NativeTranscriptionStreamRequest, options: { signal?: AbortSignal } = {}) {
+    await this.requireHelper(options.signal)
+    return openTranscriptionStream(this.options, request, options.signal)
   }
 
   private async requireHelper(signal?: AbortSignal): Promise<void> {

@@ -19,12 +19,14 @@ import {
   MarketplaceCard,
   MarketplaceCardAction,
   MarketplaceGrid,
-  MarketplaceLoadState
+  MarketplaceEmpty,
+  MarketplaceError
 } from './MarketplaceComponents'
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 import {
   catalogEntries,
+  displaySkillAliasKeys,
   skillKey,
   type DisplayRegistryItem,
   type RegistryEntry,
@@ -274,7 +276,10 @@ export function RegistrySkillsCatalog({
       ) : (
         <RegistrySkillCard
           item={item}
-          added={installedSources.has(item.id)}
+          added={
+            installedSources.has(item.id) ||
+            displaySkillAliasKeys(item).some((aliasKey) => installedSources.has(aliasKey))
+          }
           busy={isInstalling(item.installSource)}
           installedUnavailable={installedUnavailable}
           language={i18n.language}
@@ -324,7 +329,13 @@ export function RegistrySkillsCatalog({
       ? parseRepositorySkillSource(displayedSelection.installSource)
       : null
   const scan = useSkillRepository(scanSource)
-  const descriptor = scanSource && scan.data?.find((member) => skillKey(member.installSource) === scanSource.key)
+  const descriptor =
+    scanSource &&
+    scan.data?.find(
+      (member) =>
+        skillKey(member.installSource) === scanSource.key ||
+        Boolean(member.aliasInstallSources?.some((alias) => skillKey(alias) === scanSource.key))
+    )
   const selectedSkill: MarketplaceSkill | null = displayedSelection
     ? {
         id: displayedSelection.installSource,
@@ -355,7 +366,11 @@ export function RegistrySkillsCatalog({
       }
     : null
   const selectedInstalled = displayedSelection
-    ? installedSources.has(skillKey(displayedSelection.installSource))
+    ? descriptor
+      ? installedSources.has(skillKey(descriptor.installSource)) ||
+        Boolean(descriptor.aliasInstallSources?.some((alias) => installedSources.has(skillKey(alias))))
+      : installedSources.has(skillKey(displayedSelection.installSource)) ||
+        displaySkillAliasKeys(displayedSelection).some((aliasKey) => installedSources.has(aliasKey))
     : false
   const selectedBusy = displayedSelection ? isInstalling(displayedSelection.installSource) : false
 
@@ -370,13 +385,11 @@ export function RegistrySkillsCatalog({
         />
       ) : loading && !displayItems.length ? (
         <MarketplaceSkeleton count={16} />
-      ) : (
-        <MarketplaceLoadState
-          error={keyword ? search.error : error}
-          empty={!displayItems.length}
-          retry={() => (keyword ? search.mutate() : mutate())}
-        />
-      )}
+      ) : (keyword ? search.error : error) ? (
+        <MarketplaceError retry={() => (keyword ? search.mutate() : mutate())} />
+      ) : !displayItems.length ? (
+        <MarketplaceEmpty />
+      ) : null}
       {isVirtualized ? (
         <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
           {rows.getVirtualItems().map((row) => (

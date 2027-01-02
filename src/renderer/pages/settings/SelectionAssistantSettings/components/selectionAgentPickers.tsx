@@ -54,7 +54,7 @@ export const SelectionAgentPicker: FC<SelectionAgentPickerProps> = ({ value, onC
           </Button>
         }
       />
-      {issue && <div className="text-warning text-xs">{t(SELECTION_AGENT_ISSUE_HINT_KEYS[issue])}</div>}
+      {issue && <div className="text-xs text-warning">{t(SELECTION_AGENT_ISSUE_HINT_KEYS[issue])}</div>}
     </>
   )
 }

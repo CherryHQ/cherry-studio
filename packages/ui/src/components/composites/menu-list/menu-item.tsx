@@ -1,5 +1,5 @@
-import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
+import { Slot } from 'radix-ui/slot'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -11,7 +11,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 const menuItemVariants = cva(
   cn(
     'group relative flex w-full items-center gap-2.5 rounded-lg font-normal',
-    'border border-transparent',
+    'border border-transparent forced-colors:border-[ButtonFace]',
     'transition-[color] duration-150',
     'select-none',
     'focus-visible:bg-accent',
@@ -21,12 +21,7 @@ const menuItemVariants = cva(
   {
     variants: {
       variant: {
-        default: cn(
-          'text-foreground',
-          'hover:bg-accent',
-          'data-[active=true]:bg-accent',
-          'data-[active=true]:border-transparent'
-        ),
+        default: cn('text-foreground', 'hover:bg-accent', 'data-[active=true]:bg-accent'),
         ghost: cn('text-foreground', 'hover:bg-accent', 'data-[active=true]:bg-accent')
       },
       size: {

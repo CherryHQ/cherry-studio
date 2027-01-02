@@ -15,6 +15,7 @@ import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNot
 import { TerminalHost } from '@main/services/terminal/utilityEntries/TerminalHost'
 
 import { withDurableShellTimeout } from '../../piDurable/durableShellTimeout'
+import * as piSdk from '../../piDurable/piSdk'
 import { TerminalTools } from '../TerminalTools'
 
 describe.skipIf(process.platform === 'win32')('native terminal tool adapters', { tags: ['native/macos'] }, () => {
@@ -59,6 +60,22 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
       diagnostic: vi.fn()
     } as unknown as ToolExecutionApi
     return bashTool.execute({ command, ...args }, api, BACKGROUND_CONTEXT)
+  }
+
+  // A tool wrapped without the background option cannot return a running receipt, so a promoted call has to settle
+  // before the tool row does. This is the shape the PowerShell tool is installed with on Windows.
+  const unmanagedBash = (command: string) => {
+    const bashTool = tools.bindDurable(createBashTool())
+    const api = {
+      env: new NodeExecutionEnv({ cwd: root }),
+      conversationId: 'native-root',
+      taskId: 'unmanaged-task',
+      callId: 'unmanaged-call',
+      output: vi.fn(),
+      retainedOutput: () => ({ text: '', truncated: false }),
+      diagnostic: vi.fn()
+    } as unknown as ToolExecutionApi
+    return bashTool.execute({ command }, api, BACKGROUND_CONTEXT)
   }
 
   it('promotes one live command and reports its actual nonzero exit once to its owner', async () => {
@@ -224,6 +241,21 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
       retention: { kind: 'session' }
     })
   })
+  it('keeps a promoted call on a tool without background support running until it settles', async () => {
+    const pending = unmanagedBash('printf START; sleep 0.4; printf DONE; exit 5')
+    await vi.waitFor(() =>
+      expect(
+        service.listForView(tools.conversationId).resources.find((item) => item.toolCallId === 'unmanaged-call')
+          ?.process.kind
+      ).toBe('running')
+    )
+    const resource = service.list(tools.conversationId)[0]
+    await service.mutate(
+      { host: resource.host, id: resource.id },
+      { kind: 'promote', id: resource.id, context: resource.context, cancelRevision: resource.cancelRevision }
+    )
+    expect(await pending).toMatchObject({ structuredOutput: { exitCode: 5 } })
+  })
   it('returns a typed running receipt and survives cancellation of its former foreground signal', async () => {
     const abort = new AbortController()
     const { result } = await bash('background', 'printf BACKGROUND; sleep 1; printf FINISHED', abort.signal, true)
@@ -372,5 +404,25 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.shellFacts?.kind).toBe('prompt'))
     expect(await send('exit\n', 'late')).toMatchObject({ kind: 'rejected' })
     expect(service.list(tools.conversationId)[0]?.process.kind).toBe('running')
+  })
+
+  it('passes commands via SHELL_COMMAND_ENV_VAR when getShellConfig uses env transport', async () => {
+    const realSdk = await piSdk.loadPiSdk()
+    // Omit `--` because dash (/bin/sh on Ubuntu) treats it as a command name; `unset` never starts with `-`.
+    const runner = `: "\${${realSdk.SHELL_COMMAND_ENV_VAR}?missing}"; eval "unset ${realSdk.SHELL_COMMAND_ENV_VAR}; \$${realSdk.SHELL_COMMAND_ENV_VAR}"`
+    const start = vi.spyOn(service, 'start')
+    vi.spyOn(piSdk, 'loadPiSdk').mockResolvedValue({
+      ...realSdk,
+      getShellConfig: () => ({ shell: '/bin/sh', args: ['-c', runner], commandTransport: 'env' })
+    })
+
+    const result = await managedBash(10, 'printf env-transport-ok')
+    expect(result.structuredOutput).toMatchObject({ exitCode: 0, output: 'env-transport-ok' })
+    expect(start.mock.calls[0][0].launch).toMatchObject({
+      kind: 'pipe',
+      file: '/bin/sh',
+      args: ['-c', runner],
+      env: expect.objectContaining({ [realSdk.SHELL_COMMAND_ENV_VAR]: 'printf env-transport-ok' })
+    })
   })
 })

@@ -89,16 +89,16 @@ function MessageKnowledgeSearchToolLabel({
 
   if (isToolCallError(view) || parsed.kind === 'error') {
     return (
-      <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5">
+      <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] leading-5 text-muted-foreground">
         <span className="min-w-0 truncate">{query}</span>
-        <span className="shrink-0 text-danger">{t('message.tools.error')}</span>
+        <span className="text-danger shrink-0">{t('message.tools.error')}</span>
       </span>
     )
   }
 
   if (view.turnEnded && view.execution.phase !== 'done') {
     return (
-      <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5">
+      <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] leading-5 text-muted-foreground">
         <span className="min-w-0 truncate">{query}</span>
         <span className="shrink-0 text-xs text-muted-foreground">{t('local_agents.tool_result_unknown')}</span>
       </span>
@@ -162,8 +162,8 @@ export function MessageKnowledgeSearchToolBody({ view }: { view: ToolCallView })
       <p
         className={
           parsed.kind === 'error'
-            ? 'm-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-danger'
-            : 'm-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-muted-foreground'
+            ? 'text-danger m-0 text-[13px] leading-5 break-words whitespace-pre-wrap'
+            : 'm-0 text-[13px] leading-5 break-words whitespace-pre-wrap text-muted-foreground'
         }>
         {message}
       </p>

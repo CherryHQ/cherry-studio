@@ -47,6 +47,7 @@ import type {
   KnowledgeSearchResult
 } from '@shared/data/types/knowledge'
 import { KnowledgeAddItemInputSchema } from '@shared/data/types/knowledge'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('KnowledgeLookup')
 
@@ -103,8 +104,8 @@ type KnowledgeTreeResultOrError = KbTreeOutput | KnowledgeLookupError
 export type KnowledgeManageResultOrError = KbManageOutput | KnowledgeLookupError
 
 /**
- * Every targeted base failed (revoked embedding key, corrupt vector DB, deleted base): a real
- * infrastructure error, NOT "no matches". Steer the model to tell the user rather than retry.
+ * At least one targeted base failed and no matches were returned. Steer the model to report
+ * the incomplete lookup to the user.
  */
 export const KNOWLEDGE_LOOKUP_ERROR_NOTE =
   'Knowledge base search failed (the embedding provider or vector store errored); tell the user instead of retrying.'
@@ -174,14 +175,12 @@ export async function searchKnowledge(
     })
   )
 
-  // Every targeted base errored → surface the failure so the model doesn't claim the KB has nothing
-  // on the topic (and waste retries). A partial failure still returns whatever bases succeeded.
-  if (perBase.every((r) => !r.ok)) {
-    const firstError = perBase.find((r): r is { ok: false; error: string } => !r.ok)
-    return { error: firstError?.error ?? 'All targeted knowledge bases failed to search.' }
+  const merged = perBase.flatMap((r) => (r.ok ? r.results : []))
+  if (merged.length === 0) {
+    const failure = perBase.find((r) => !r.ok)
+    return failure ? { error: failure.error } : []
   }
 
-  const merged = perBase.flatMap((r) => (r.ok ? r.results : []))
   const dedupedByContent = new Map<string, { result: KnowledgeSearchResult; baseId: string }>()
   for (const hit of merged) {
     const existing = dedupedByContent.get(hit.result.pageContent)
@@ -219,7 +218,10 @@ export function knowledgeSearchModelOutput(
   if (output.length === 0) {
     return {
       type: 'text',
-      value: `${KB_SEARCH_NO_MATCHES_PREFIX} If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.`
+      value:
+        `${KB_SEARCH_NO_MATCHES_PREFIX} If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query. ` +
+        'Try restating the core claim in domain-neutral terms without domain-specific nouns, since embedding recall clusters by topic domain. ' +
+        'You can also try alternate access paths such as concept names, author names, or synonyms rather than one keyword set.'
     }
   }
   return { type: 'json', value: output }
@@ -649,7 +651,9 @@ function deriveNoteSource(content: string, title?: string | null): string {
   // vs a display sample, ellipsised), so only the first-non-empty-line extraction is shared.
   const firstLine = firstNonEmptyLine(content)
   if (!firstLine) return 'Untitled note'
-  return firstLine.length > NOTE_TITLE_MAX_CHARS ? firstLine.slice(0, NOTE_TITLE_MAX_CHARS) : firstLine
+  return firstLine.length > NOTE_TITLE_MAX_CHARS
+    ? firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_TITLE_MAX_CHARS))
+    : firstLine
 }
 
 async function listKnowledgeBases(
@@ -807,7 +811,7 @@ function deriveSampleSource(item: KnowledgeItem): string | null {
       const firstLine = firstNonEmptyLine(item.data.content)
       if (!firstLine) return null
       return firstLine.length > NOTE_SNIPPET_MAX_CHARS
-        ? `${firstLine.slice(0, NOTE_SNIPPET_MAX_CHARS - 1)}…`
+        ? `${firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_SNIPPET_MAX_CHARS - 1))}…`
         : firstLine
     }
     default:

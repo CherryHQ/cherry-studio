@@ -22,6 +22,8 @@ import {
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
@@ -38,6 +40,17 @@ import {
 } from '../shared/MessageFileCard'
 
 const FILE_MANAGER_TARGET = { id: 'file_manager', kind: 'file_manager' } satisfies ExternalOpenTarget
+
+function isMissingOpenTargetError(error: unknown): boolean {
+  return (
+    error instanceof IpcError &&
+    error.code === fileErrorCodes.OPEN_TARGET_UNAVAILABLE &&
+    typeof error.data === 'object' &&
+    error.data !== null &&
+    'reason' in error.data &&
+    error.data.reason === 'missing'
+  )
+}
 
 export type ReportArtifactsToolResponse = ToolCallView
 
@@ -301,8 +314,11 @@ function ReportArtifactFileCard({
   const handleReveal = useCallback(async () => {
     try {
       await ipcApi.request('file.show_in_folder', createFilePathHandle(AbsoluteFilePathSchema.parse(targetPath)))
-    } catch {
-      notifyError?.(t('chat.input.tools.open_file_error', { path: targetPath }))
+    } catch (error) {
+      const messageKey = isMissingOpenTargetError(error)
+        ? 'chat.input.tools.file_not_found'
+        : 'chat.input.tools.open_file_error'
+      notifyError?.(t(messageKey, { path: targetPath }))
     }
   }, [notifyError, t, targetPath])
 

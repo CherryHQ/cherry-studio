@@ -17,6 +17,19 @@ it('does not attach to a projection for command-only consumers', async () => {
   hook.unmount()
 })
 
+it.each(['paused', 'rejected'])('reports a %s submit without waiting for a stream', async (reason) => {
+  const ipc = projectionIpc()
+  ipc.request.mockImplementationOnce(async () => {
+    if (reason === 'rejected') throw new Error('No model configured')
+    return { ok: true, data: { mode: 'blocked', reason: 'paused' } }
+  })
+  const onError = vi.fn()
+  const hook = renderHook(() => useStreamCommands('quick', onError))
+  expect(await hook.result.current.sendMessage({ text: 'question' })).toBe(false)
+  expect(onError).toHaveBeenCalledWith(expect.any(Error))
+  hook.unmount()
+})
+
 it('updates the visible reply without replacing the current topic commands', async () => {
   const ipc = projectionIpc()
   const hook = renderHook(() => useChatWithHistory('visible', async () => {}))
@@ -97,7 +110,7 @@ it('fences old dispatch errors and waits for the Main stop barrier', async () =>
   const hook = renderHook(({ topic }) => useStreamCommands(topic, onError), {
     initialProps: { topic: 'old-command' }
   })
-  let sent!: Promise<void>
+  let sent!: Promise<boolean>
   act(() => {
     sent = hook.result.current.sendMessage({ text: 'old input' })
   })

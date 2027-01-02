@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronRight, X } from 'lucide-react'
 import React, { useCallback, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
+import { executionFailureSchema } from '@cherrystudio/remote-protocol/failure'
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
@@ -20,7 +21,8 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
-  isUnattributedClaudeCodeExit
+  isUnattributedClaudeCodeExit,
+  isUpstreamGatewayRejection
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
@@ -69,7 +71,8 @@ const ErrorMessage: React.FC<{
   category: ErrorCategory
   providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
+  diagnosisKey: string
+}> = ({ error, category, providerId, headingUsesAppOwnedKey, diagnosisKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
   // Custom providers have no built-in label, so fall back to the id only when settings have no name.
@@ -82,11 +85,25 @@ const ErrorMessage: React.FC<{
   const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
   const errorKey = `error.${error?.message}`
   const localModelFailure = getLocalModelResolutionFailure(error)
-  const errorStatus =
+  const outerStatus =
     error && ('status' in error || 'statusCode' in error)
       ? ((error as Record<string, unknown>).status as number | undefined) ||
         ((error as Record<string, unknown>).statusCode as number | undefined)
       : undefined
+  // Older saved error parts keep the HTTP status only in the validated execution failure.
+  const storedFailure = error ? executionFailureSchema.safeParse(error.executionFailure) : undefined
+  // A retry error carries no status of its own: the terminal attempt's status is the one that applies.
+  const retryRecord = error as Record<string, unknown> | undefined
+  const retryAttempts = Array.isArray(retryRecord?.errors) ? (retryRecord.errors as unknown[]) : []
+  const terminalAttempt = retryRecord?.lastError ?? retryAttempts[retryAttempts.length - 1]
+  const terminalStatus =
+    typeof terminalAttempt === 'object' && terminalAttempt !== null
+      ? ((terminalAttempt as Record<string, unknown>).statusCode as number | undefined)
+      : undefined
+  const errorStatus =
+    outerStatus ??
+    (storedFailure?.success ? storedFailure.data.failure.context?.statusCode : undefined) ??
+    (typeof terminalStatus === 'number' ? terminalStatus : undefined)
 
   if (i18n.exists(i18nKey)) {
     const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
@@ -154,17 +171,21 @@ const ErrorMessage: React.FC<{
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
+    !isUpstreamGatewayRejection(error) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
+    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&
+    !(errorStatus === 400 && diagnosisKey === 'error.diagnosis.image_count_limit')
   ) {
+    const providerMessage = providerErrorText(error)
     return (
       <span>
-        {t(getHttpMessageLabelKey(errorStatus.toString()))} {providerErrorText(error)}
+        {t(getHttpMessageLabelKey(errorStatus.toString()))}
+        {providerMessage ? ` ${providerMessage}` : ''}
       </span>
     )
   }
 
-  return providerErrorText(error)
+  return providerErrorText(error) || t('error.unknown')
 }
 
 const MessageErrorInfo: React.FC<{
@@ -178,7 +199,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    renderCompactionRecoveryActions
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -226,6 +248,8 @@ const MessageErrorInfo: React.FC<{
     errorProviderId ??
     getMessageListItemModel(message)?.provider ??
     attributedFailureProviderId
+  // A custom provider id is not a translation key; its configured name comes from settings.
+  const providerDisplayName = useProviderDisplayName(providerId)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.
@@ -277,7 +301,11 @@ const MessageErrorInfo: React.FC<{
         affordable: String(creditReservation.affordable)
       })
     }
-    return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
+    if (!providerId) return t(classification.i18nKey)
+    const labelKey = getProviderLabelKey(providerId, '')
+    return t(classification.i18nKey, {
+      provider: providerDisplayName || (labelKey ? t(labelKey) : providerId)
+    })
   }, [
     cherryCloudQuotaRejection,
     useAppOwnedHeading,
@@ -286,6 +314,7 @@ const MessageErrorInfo: React.FC<{
     creditReservation,
     error,
     localModelFailure,
+    providerDisplayName,
     providerId,
     t
   ])
@@ -360,7 +389,7 @@ const MessageErrorInfo: React.FC<{
   return (
     <div
       className={cn(
-        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-all duration-200',
+        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-colors duration-200',
         canOpenDetail && 'cursor-pointer'
       )}
       onClick={canOpenDetail ? showErrorDetail : undefined}>
@@ -368,7 +397,7 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-[color,background-color,opacity] duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
           onClick={onRemoveErrorPart}
           aria-label={t('common.close')}>
           <X size={14} />
@@ -395,6 +424,7 @@ const MessageErrorInfo: React.FC<{
               error={error}
               providerId={providerId}
               category={classification.category}
+              diagnosisKey={classification.i18nKey}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />
           )}
@@ -410,6 +440,8 @@ const MessageErrorInfo: React.FC<{
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
+        {classification.i18nKey === 'error.diagnosis.compaction_content_filtered' &&
+          renderCompactionRecoveryActions?.(message)}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

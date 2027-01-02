@@ -281,9 +281,10 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       {isHorizontalMultiModelLayout ? (
         <ScrollArea
           data-ui="part:message-content"
+          orientation={isMultiSelectMode ? 'none' : 'vertical'}
           className={messageContentClassName}
           style={messageContentStyle}
-          viewportProps={{ tabIndex: 0, style: { overflowY: 'auto' } }}>
+          viewportProps={{ tabIndex: 0, style: isMultiSelectMode ? undefined : { overflowY: 'auto' } }}>
           {messageBody}
         </ScrollArea>
       ) : (
@@ -377,7 +378,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         key={message.id}
         className={cn(
           classNames({
-            'message group/message transform-[translateZ(0)] relative flex w-full flex-col rounded-[10px] pt-2.5 pb-0 transition-colors duration-300 will-change-transform [&:hover_.menubar]:opacity-100 [&_.menubar.show]:opacity-100 [&_.menubar]:opacity-0 [&_.menubar]:transition-opacity [&_.menubar]:duration-200 [&_.menubar:focus-within]:opacity-100 no-hover:[&_.menubar]:opacity-100': true,
+            'message group/message relative flex w-full flex-col rounded-[10px] pt-2.5 pb-0 transition-colors duration-300 [&:hover_.menubar]:opacity-100 [&_.menubar.show]:opacity-100 [&_.menubar]:opacity-0 [&_.menubar]:transition-opacity [&_.menubar]:duration-200 [&_.menubar:focus-within]:opacity-100 no-hover:[&_.menubar]:opacity-100': true,
             'message-assistant': isAssistantMessage,
             'message-user': isUserMessage && !isDeliveredAgentMessage,
             'message-delivered': isDeliveredAgentMessage,
@@ -487,7 +488,7 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
     )
   if (message.role !== 'user' || message.status !== 'paused' || !resendUnsentMessage || !editUnsentMessage) return null
   return (
-    <div className="mt-1 flex max-w-full flex-wrap items-center gap-1 text-foreground-tertiary text-xs">
+    <div className="mt-1 flex max-w-full flex-wrap items-center gap-1 text-xs text-foreground-tertiary">
       <span>{t('agent.unsent_message.label')}</span>
       <Button variant="ghost" size="sm" onClick={() => resendUnsentMessage(message)}>
         {t('agent.unsent_message.resend')}

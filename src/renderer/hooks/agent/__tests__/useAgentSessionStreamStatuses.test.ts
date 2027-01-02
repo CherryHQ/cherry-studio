@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cacheService } from '@data/CacheService'
 import { resolveAgentSessionStatusBucket } from '@renderer/utils/chat/sessionListHelpers'
 import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { TopicStatusSnapshotEntry, TopicStreamStatus } from '@shared/ai/transport'
 
@@ -177,5 +178,50 @@ describe('useAgentSessionStreamStatuses', () => {
       isAwaitingApproval: false,
       status: 'streaming'
     })
+  })
+
+  it('surfaces readiness pending approval without fabricating an active turn', () => {
+    const readinessKey = AGENT_SESSION_READINESS_CACHE_KEY(SESSION_ID)
+    const { result, unmount } = renderHook(() => useAgentSessionStreamStatuses([SESSION_ID]))
+    try {
+      act(() => {
+        cacheService.setShared(readinessKey, { busy: true, reason: 'pending_approval' })
+      })
+      expect(result.current.get(SESSION_ID)).toEqual({
+        isPending: false,
+        isStreaming: false,
+        isAwaitingApproval: true,
+        status: undefined
+      })
+
+      act(() => {
+        cacheService.setShared(readinessKey, { busy: true, reason: 'background_work' })
+      })
+      expect(result.current.get(SESSION_ID)).toBeUndefined()
+
+      act(() => {
+        cacheService.setShared(readinessKey, { busy: true, reason: 'pending_approval' })
+        cacheService.setShared(KEY, makeEntry('streaming', 1))
+      })
+      expect(result.current.get(SESSION_ID)).toEqual({
+        isPending: true,
+        isStreaming: true,
+        isAwaitingApproval: true,
+        status: 'streaming'
+      })
+
+      act(() => {
+        cacheService.deleteShared(readinessKey)
+      })
+      expect(result.current.get(SESSION_ID)).toEqual({
+        isPending: true,
+        isStreaming: true,
+        isAwaitingApproval: false,
+        status: 'streaming'
+      })
+    } finally {
+      unmount()
+      cacheService.deleteShared(readinessKey)
+    }
   })
 })

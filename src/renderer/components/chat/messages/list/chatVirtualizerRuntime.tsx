@@ -82,6 +82,8 @@ interface ScrollerEventHandlers {
   /** Wired into virtua's `onScroll(offset)` callback. */
   onScroll(offset: number): void
   onScrollEnd(): void
+  /** Wired into virtua's `onResize()` callback so freeze slack updates before paint. */
+  onResize(): void
 }
 
 /** Data item enriched with stable identity for virtua and DOM navigation. */
@@ -100,6 +102,12 @@ interface FreezeAnchor {
   element: HTMLElement | null
   /** Element top relative to the scroller viewport at capture time. */
   elementViewportTop: number | null
+}
+
+interface TransientExpansion {
+  recoveryHeight: number
+  minHeight: number | null
+  timer: ReturnType<typeof setTimeout> | null
 }
 
 interface ExplicitNavigationBase {
@@ -176,6 +184,38 @@ const AUTOSCROLL_IDLE_MS = 250
 // anchor when a layout change drifts it by more than this. Kept above
 // subpixel/rounding noise so an already-stable viewport never churns.
 const FREEZE_REASSERT_TOLERANCE_PX = 2
+// Expanding a disclosure can momentarily shrink its row before the opening
+// content renders; allow that bounded slack until the row grows back.
+const EXPANSION_TRANSIENT_MS = 400
+
+function clearTransientExpansionState(transientRef: { current: TransientExpansion | null }): void {
+  const transient = transientRef.current
+  if (transient?.timer != null) clearTimeout(transient.timer)
+  transientRef.current = null
+}
+
+function readNaturalScrollHeight(scroller: HTMLElement, spacerHeight: number): number {
+  return Math.max(scroller.clientHeight, scroller.scrollHeight - spacerHeight)
+}
+
+function startTransientExpansionState(
+  transientRef: { current: TransientExpansion | null },
+  reconcileRef: { current: ((allowReassert: boolean) => void) | null },
+  recoveryHeight: number
+): void {
+  clearTransientExpansionState(transientRef)
+  const transient: TransientExpansion = {
+    recoveryHeight,
+    minHeight: null,
+    timer: null
+  }
+  transient.timer = setTimeout(() => {
+    if (transientRef.current !== transient) return
+    transientRef.current = null
+    reconcileRef.current?.(true)
+  }, EXPANSION_TRANSIENT_MS)
+  transientRef.current = transient
+}
 const FREEZE_SEMANTIC_ANCHOR_SELECTOR =
   'button,[role="button"],a,input,textarea,select,h1,h2,h3,h4,h5,h6,.block-wrapper,[data-message-id],p,pre,li,table'
 
@@ -207,10 +247,17 @@ export function useChatVirtualizerRuntime<T>({
   const smoothScroll = useSmoothScrollAnimation(scrollerRef)
   const bottomScrollAnimatingRef = useRef(false)
   const cancelBottomScroll = useCallback(() => {
-    if (!bottomScrollAnimatingRef.current) return
+    const wasAnimating = bottomScrollAnimatingRef.current
     bottomScrollAnimatingRef.current = false
+    /**
+     * @quirk virtua-cancel-scroll-on-reading: Cancel Virtua's 150ms scrollToIndex retry loop via patched VirtualizerHandle.cancelScroll()
+     * @why Virtua's scrollToIndex stays subscribed to UPDATE_SIZE_EVENT for 150ms (resetting on each resize) and scrollTo(scrollTop) starts a new 150ms loop instead of cancelling
+     * @revisit When upstream virtua exposes VirtualizerHandle.cancelScroll()
+     */
+    vlistHandleRef.current?.cancelScroll?.()
+    if (!wasAnimating) return
     const scroller = scrollerRef.current
-    if (scroller) vlistHandleRef.current?.scrollTo(scroller.scrollTop)
+    if (scroller) scroller.scrollTo?.({ top: scroller.scrollTop, behavior: 'instant' })
   }, [])
   const [isScrollToBottomButtonVisible, setIsScrollToBottomButtonVisible] = useState(false)
   const isScrollToBottomButtonVisibleRef = useRef(false)
@@ -224,6 +271,8 @@ export function useChatVirtualizerRuntime<T>({
   // or late render makes content shorter while the user owns the viewport.
   const freezeSpacerHeightRef = useRef(0)
   const freezeBaselineScrollHeightRef = useRef<number | null>(null)
+  const transientExpansionRef = useRef<TransientExpansion | null>(null)
+  const reconcileFreezeRef = useRef<((allowReassert: boolean) => void) | null>(null)
   // Pending input only starts a genuine scroll gesture when a matching scroll arrives.
   // Trackpad/keyboard motion then remains active until scrollend; a native drag has its own latch.
   const pendingUserInputRef = useRef<PendingUserInput | null>(null)
@@ -313,7 +362,7 @@ export function useChatVirtualizerRuntime<T>({
   }, [])
   const getNaturalScrollHeight = useCallback(() => {
     const el = scrollerRef.current
-    return el ? Math.max(el.clientHeight, el.scrollHeight - freezeSpacerHeightRef.current) : 0
+    return el ? readNaturalScrollHeight(el, freezeSpacerHeightRef.current) : 0
   }, [])
   const maintainFreezeScrollRange = useCallback(() => {
     const naturalHeight = getNaturalScrollHeight()
@@ -326,6 +375,7 @@ export function useChatVirtualizerRuntime<T>({
     freezeBaselineScrollHeightRef.current = null
     pendingUserInputRef.current = null
     userScrollGestureRef.current = false
+    clearTransientExpansionState(transientExpansionRef)
     setFreezeSpacerHeight(0)
   }, [setFreezeSpacerHeight])
 
@@ -432,14 +482,16 @@ export function useChatVirtualizerRuntime<T>({
   // findItemIndex expects the raw scroller-relative offset and applies
   // startMargin internally, so topPadding must not be subtracted here.
   const captureFreezeAnchor = useCallback(
-    (preferredAnchor?: Element | null) => {
+    (preferredAnchor?: Element | null): { expanding: boolean } | undefined => {
       const el = scrollerRef.current
       const handle = vlistHandleRef.current
-      if (!el || !handle) return
+      if (!el || !handle) return undefined
+      clearTransientExpansionState(transientExpansionRef)
       // A user message grows above its bottom toggle. Only top disclosures reveal a row below.
       const trigger = preferredAnchor?.hasAttribute('data-expands-down')
         ? preferredAnchor.querySelector<HTMLElement>('[aria-expanded]')
         : null
+      const expanding = trigger?.getAttribute('aria-expanded') === 'false'
       const semantic = resolveSemanticAnchor(trigger ?? preferredAnchor)
       const visibleIndex = handle.findItemIndex(el.scrollTop)
       const fallbackIndex = Math.min(Math.max(visibleIndex, 0), itemsRef.current.length - 1)
@@ -448,7 +500,7 @@ export function useChatVirtualizerRuntime<T>({
       const itemKey = getDataKeyAtIndex(itemIndex)
       if (!itemKey) {
         freezeAnchorRef.current = null
-        return
+        return undefined
       }
       const scrollerTop = el.getBoundingClientRect().top
       const element = semantic?.element ?? null
@@ -464,58 +516,121 @@ export function useChatVirtualizerRuntime<T>({
         element,
         elementViewportTop: top
       }
+      return { expanding }
     },
     [findDataIndexByKey, getDataKeyAtIndex, resolveSemanticAnchor, topPadding]
   )
 
-  // Re-assert the semantic element first so reflow inside one large virtual item
-  // is covered. If React replaced that element, fall back to the stable item key
-  // and its current virtua offset. Active user scrolling is never fought; the
-  // resting semantic anchor is captured once at scrollend.
-  const reassertFreeze = useCallback(() => {
-    const frozen = freezeAnchorRef.current
-    const el = scrollerRef.current
-    const content = contentRef.current
-    const handle = vlistHandleRef.current
-    if (!frozen || !el || !handle) return
-    if (
-      smoothScroll.isAnimating() ||
-      userScrollGestureRef.current ||
-      scrollbarDragActiveRef.current ||
-      autoscrollActiveRef.current
-    )
-      return
-
-    const itemIndex = findDataIndexByKey(frozen.itemKey)
-    if (itemIndex < 0) {
-      freezeAnchorRef.current = null
-      return
-    }
-
-    const elementItemKey = frozen.element?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
-    if (
-      frozen.element &&
-      frozen.elementViewportTop != null &&
-      frozen.element.isConnected &&
-      content?.contains(frozen.element) &&
-      frozen.element.getClientRects().length > 0 &&
-      elementItemKey === frozen.itemKey
-    ) {
-      const currentTop = frozen.element.getBoundingClientRect().top - el.getBoundingClientRect().top
-      const drift = currentTop - frozen.elementViewportTop
-      if (Math.abs(drift) > FREEZE_REASSERT_TOLERANCE_PX) {
-        suppressNextAutoscrollConfirm()
-        el.scrollTop += drift
+  // Re-assert the frozen anchor while its target stays within the real content
+  // range. When a collapse leaves the viewport past the new natural bottom,
+  // release phantom slack and clamp back to the real content edge.
+  const reconcileFrozenViewport = useCallback(
+    (allowReassert: boolean) => {
+      const frozen = freezeAnchorRef.current
+      const el = scrollerRef.current
+      const content = contentRef.current
+      const handle = vlistHandleRef.current
+      if (!frozen || !el || !handle) {
+        maintainFreezeScrollRange()
+        return
       }
-      return
-    }
+      if (
+        smoothScroll.isAnimating() ||
+        userScrollGestureRef.current ||
+        scrollbarDragActiveRef.current ||
+        autoscrollActiveRef.current
+      )
+        return
+      if (!allowReassert) {
+        maintainFreezeScrollRange()
+        return
+      }
 
-    const target = Math.max(0, topPadding) + handle.getItemOffset(itemIndex) + frozen.offsetInItem
-    if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
-      suppressNextAutoscrollConfirm()
-      el.scrollTop = target
-    }
-  }, [findDataIndexByKey, smoothScroll, suppressNextAutoscrollConfirm, topPadding])
+      const itemIndex = findDataIndexByKey(frozen.itemKey)
+      if (itemIndex < 0) {
+        freezeAnchorRef.current = null
+        freezeBaselineScrollHeightRef.current = null
+        clearTransientExpansionState(transientExpansionRef)
+        setFreezeSpacerHeight(0)
+        return
+      }
+
+      const elementItemKey = frozen.element?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
+      const semanticElement =
+        frozen.element &&
+        frozen.elementViewportTop != null &&
+        frozen.element.isConnected &&
+        content?.contains(frozen.element) &&
+        frozen.element.getClientRects().length > 0 &&
+        elementItemKey === frozen.itemKey
+          ? frozen.element
+          : null
+      let target: number
+      if (semanticElement && frozen.elementViewportTop != null) {
+        const currentTop = semanticElement.getBoundingClientRect().top - el.getBoundingClientRect().top
+        const drift = currentTop - frozen.elementViewportTop
+        target = el.scrollTop + drift
+      } else {
+        target = Math.max(0, Math.max(0, topPadding) + handle.getItemOffset(itemIndex) + frozen.offsetInItem)
+      }
+
+      const naturalHeight = readNaturalScrollHeight(el, freezeSpacerHeightRef.current)
+      const naturalMax = Math.max(0, naturalHeight - el.clientHeight)
+
+      const transient = transientExpansionRef.current
+      if (transient) {
+        if (naturalHeight >= transient.recoveryHeight) {
+          clearTransientExpansionState(transientExpansionRef)
+          freezeBaselineScrollHeightRef.current = naturalHeight
+        } else if (transient.minHeight !== null && naturalHeight < transient.minHeight - FREEZE_REASSERT_TOLERANCE_PX) {
+          // A deeper unrelated shrink ends the expansion exception instead of
+          // preserving more bottom slack.
+          clearTransientExpansionState(transientExpansionRef)
+        } else {
+          transient.minHeight =
+            transient.minHeight === null ? naturalHeight : Math.min(transient.minHeight, naturalHeight)
+          const slack = Math.max(0, target - naturalMax)
+          setFreezeSpacerHeight(slack)
+          if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
+            suppressNextAutoscrollConfirm()
+            el.scrollTop = target
+          }
+          return
+        }
+      }
+
+      if (target > naturalMax + FREEZE_REASSERT_TOLERANCE_PX) {
+        setFreezeSpacerHeight(0)
+        freezeBaselineScrollHeightRef.current = naturalHeight
+        if (Math.abs(el.scrollTop - naturalMax) > FREEZE_REASSERT_TOLERANCE_PX) {
+          suppressNextAutoscrollConfirm()
+          el.scrollTop = naturalMax
+        }
+        if (semanticElement) {
+          frozen.elementViewportTop = semanticElement.getBoundingClientRect().top - el.getBoundingClientRect().top
+        }
+        frozen.offsetInItem = el.scrollTop - (Math.max(0, topPadding) + handle.getItemOffset(itemIndex))
+        return
+      }
+
+      maintainFreezeScrollRange()
+      if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
+        suppressNextAutoscrollConfirm()
+        el.scrollTop = target
+      }
+    },
+    [
+      findDataIndexByKey,
+      maintainFreezeScrollRange,
+      setFreezeSpacerHeight,
+      smoothScroll,
+      suppressNextAutoscrollConfirm,
+      topPadding
+    ]
+  )
+  useLayoutEffect(() => {
+    reconcileFreezeRef.current = reconcileFrozenViewport
+  }, [reconcileFrozenViewport])
 
   // Explicit reading actions freeze the current semantic anchor. Passive DOM
   // events, ordinary clicks and virtualizer compensation never call this path.
@@ -528,13 +643,17 @@ export function useChatVirtualizerRuntime<T>({
       readNavigationActiveRef.current = false
       cancelBottomScroll()
       smoothScroll.cancel()
+      const naturalBeforeToggle = getNaturalScrollHeight()
       const wasFollowing = viewportFollow.isFollowing()
       viewportFollow.enterReading(reason)
       if (wasFollowing || freezeBaselineScrollHeightRef.current === null) {
         setFreezeSpacerHeight(0)
-        freezeBaselineScrollHeightRef.current = getNaturalScrollHeight()
+        freezeBaselineScrollHeightRef.current = naturalBeforeToggle
       }
-      captureFreezeAnchor(preferredAnchor)
+      const captured = captureFreezeAnchor(preferredAnchor)
+      if (captured?.expanding) {
+        startTransientExpansionState(transientExpansionRef, reconcileFreezeRef, naturalBeforeToggle)
+      }
       updateScrollToBottomButtonVisibility()
     },
     [
@@ -564,12 +683,14 @@ export function useChatVirtualizerRuntime<T>({
   const beginUserScrollGesture = useCallback(() => {
     if (userScrollGestureRef.current) return
     explicitNavigationBaseRef.current = null
+    cancelBottomScroll()
+    clearTransientExpansionState(transientExpansionRef)
     // Any slack belongs to the old resting position. Once the user moves the
     // native thumb, its live scroll range must be the only range in play.
     setFreezeSpacerHeight(0)
     freezeBaselineScrollHeightRef.current = getNaturalScrollHeight()
     userScrollGestureRef.current = true
-  }, [getNaturalScrollHeight, setFreezeSpacerHeight])
+  }, [cancelBottomScroll, getNaturalScrollHeight, setFreezeSpacerHeight])
 
   const settleUserScrollGesture = useCallback(() => {
     // Native wheel/key input can produce several scroll frames before settling.
@@ -685,6 +806,7 @@ export function useChatVirtualizerRuntime<T>({
       clearAutoscrollCandidateTimer()
       clearAutoscrollIdleTimer()
       clearAutoscrollSuppressTimer()
+      clearTransientExpansionState(transientExpansionRef)
     }
   }, [clearAutoscrollCandidateTimer, clearAutoscrollIdleTimer, clearAutoscrollSuppressTimer])
 
@@ -787,36 +909,32 @@ export function useChatVirtualizerRuntime<T>({
 
   // ---- ResizeObserver: viewport freeze + auto-stick --------------------
 
+  const handleContentResize = useCallback(() => {
+    const isReading = !viewportFollow.isFollowing()
+    const shouldHoldRestingViewport =
+      isReading && !userScrollGestureRef.current && !scrollbarDragActiveRef.current && !autoscrollActiveRef.current
+    if (shouldHoldRestingViewport) {
+      // A fresh keyboard/pointer intent means a native scroll is in flight
+      // but the gesture latch is not set yet (onScroll hasn't fired).
+      // Suppress the snap-back so the native scroll can land; onScroll will
+      // call beginUserScrollGesture() once it observes the real offset.
+      reconcileFrozenViewport(!isUserScrollIntentPending())
+    }
+    flushAutoStick()
+    if (!viewportFollow.isFollowing()) updateScrollToBottomButtonVisibility()
+  }, [
+    flushAutoStick,
+    isUserScrollIntentPending,
+    reconcileFrozenViewport,
+    updateScrollToBottomButtonVisibility,
+    viewportFollow
+  ])
+
   useLayoutEffect(() => {
     const content = contentRef.current
     const scroller = scrollerRef.current
     if (!content || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      const isReading = !viewportFollow.isFollowing()
-      const shouldHoldRestingViewport =
-        isReading && !userScrollGestureRef.current && !scrollbarDragActiveRef.current && !autoscrollActiveRef.current
-      if (shouldHoldRestingViewport) {
-        // Restore range from the currently committed DOM before re-asserting
-        // scrollTop. Disclosure collapse may already have let the browser clamp
-        // the frozen viewport.
-        maintainFreezeScrollRange()
-      }
-      flushAutoStick()
-      if (shouldHoldRestingViewport) {
-        // The single writer while the user drives: hold the frozen viewport
-        // against whatever just resized (streaming growth, block toggles,
-        // composer/viewport changes, async renders).
-        maintainFreezeScrollRange()
-        // A fresh keyboard/pointer intent means a native scroll is in flight
-        // but the gesture latch is not set yet (onScroll hasn't fired).
-        // Suppress the snap-back so the native scroll can land; onScroll will
-        // call beginUserScrollGesture() once it observes the real offset.
-        if (!isUserScrollIntentPending()) {
-          reassertFreeze()
-        }
-      }
-      if (!viewportFollow.isFollowing()) updateScrollToBottomButtonVisibility()
-    })
+    const observer = new ResizeObserver(handleContentResize)
     observer.observe(content)
     // Also observe the scroller — the composer can expand (long paste) and
     // shrink the viewport without changing content height. Without this, the
@@ -824,14 +942,7 @@ export function useChatVirtualizerRuntime<T>({
     // room below the messages.
     if (scroller) observer.observe(scroller)
     return () => observer.disconnect()
-  }, [
-    flushAutoStick,
-    isUserScrollIntentPending,
-    maintainFreezeScrollRange,
-    reassertFreeze,
-    updateScrollToBottomButtonVisibility,
-    viewportFollow
-  ])
+  }, [handleContentResize])
 
   useLayoutEffect(() => {
     const content = contentRef.current
@@ -983,11 +1094,9 @@ export function useChatVirtualizerRuntime<T>({
       } else {
         // A content shrink can clamp scrollTop before this runtime's
         // ResizeObserver runs, and virtua may apply its own remeasure
-        // compensation after that observer. Close both ordering windows at the
-        // scroll boundary: restore any lost range, then re-assert the viewport
-        // anchor synchronously before the browser paints the drift.
-        maintainFreezeScrollRange()
-        reassertFreeze()
+        // compensation after that observer. Reconcile the frozen viewport at
+        // the scroll boundary so the anchor is held or clamped before paint.
+        reconcileFrozenViewport(true)
         updateScrollToBottomButtonVisibility()
         saveScrollPosition()
         maybeNotifyReachTop(offset)
@@ -1005,9 +1114,8 @@ export function useChatVirtualizerRuntime<T>({
     cancelBottomScroll,
     enterFollowingMode,
     isUserScrollIntentPending,
-    maintainFreezeScrollRange,
     maybeNotifyReachTop,
-    reassertFreeze,
+    reconcileFrozenViewport,
     saveScrollPosition,
     smoothScroll,
     stickToEffectiveBottom,
@@ -1035,7 +1143,10 @@ export function useChatVirtualizerRuntime<T>({
     // throttle that paces the in-flight `onScroll` saves.
     saveScrollPosition(true)
   }, [captureFreezeAnchor, saveScrollPosition, settleUserScrollGesture, stickToEffectiveBottom, viewportFollow])
-  const scrollerProps = useMemo(() => ({ onWheel, onScroll, onScrollEnd }), [onScroll, onScrollEnd, onWheel])
+  const scrollerProps = useMemo(
+    () => ({ onWheel, onScroll, onScrollEnd, onResize: handleContentResize }),
+    [handleContentResize, onScroll, onScrollEnd, onWheel]
+  )
 
   // ---- selection-survival keepMounted --------------------------------
 

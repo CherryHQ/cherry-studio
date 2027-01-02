@@ -292,4 +292,129 @@ describe('ApiGateway server lifecycle', () => {
     await expect(gateway.stop()).resolves.toBeUndefined()
     expect(gateway.isRunning()).toBe(false)
   })
+
+  it('keeps the shared internal MCP gateway registry open after a retried IPv6 bind refusal', async () => {
+    const listen = Server.prototype.listen
+    let refusals = 0
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (
+      this: Server,
+      ...args: Parameters<Server['listen']>
+    ) {
+      const options = args[0] as ListenOptions
+      if (options.host === '::1' && refusals < 1) {
+        refusals += 1
+        const error = Object.assign(new Error('controlled IPv6 listen refusal'), {
+          code: 'EACCES',
+          syscall: 'listen',
+          address: '::1',
+          port: options.port
+        })
+        queueMicrotask(() => this.emit('error', error))
+        return this
+      }
+      return Reflect.apply(listen, this, args)
+    })
+
+    const stubProvider = {
+      id: 'stub',
+      hasPotentialTools: () => true,
+      listTools: async () => [],
+      callTool: async () => ({ content: [{ type: 'text' as const, text: 'ok' }] })
+    }
+    const ac = new AbortController()
+    service = new ApiGatewayService()
+
+    const lease1 = await service.issueSessionMcpGateway({
+      sessionId: 'sess-retry-1',
+      agentId: 'agent-retry',
+      headless: false,
+      signal: ac.signal,
+      forceCreate: true,
+      providers: [stubProvider]
+    })
+    expect(refusals).toBe(1)
+    expect(lease1).toBeDefined()
+    expect(lease1?.url).toContain('/v1/internal/mcp/')
+
+    const lease2 = await service.issueSessionMcpGateway({
+      sessionId: 'sess-retry-2',
+      agentId: 'agent-retry',
+      headless: false,
+      signal: ac.signal,
+      forceCreate: true,
+      providers: [stubProvider]
+    })
+    expect(lease2).toBeDefined()
+
+    await service._doStop()
+    const afterStop = await service.issueSessionMcpGateway({
+      sessionId: 'sess-after-stop',
+      agentId: 'agent-retry',
+      headless: false,
+      signal: ac.signal,
+      forceCreate: true,
+      providers: [stubProvider]
+    })
+    expect(afterStop).toBeUndefined()
+  })
+
+  it('keeps the shared internal MCP gateway registry open after exhausted IPv6 bind retries so later calls recover', async () => {
+    const listen = Server.prototype.listen
+    let refusals = 0
+    const spy = vi.spyOn(Server.prototype, 'listen').mockImplementation(function (
+      this: Server,
+      ...args: Parameters<Server['listen']>
+    ) {
+      const options = args[0] as ListenOptions
+      if (options.host === '::1' && refusals < 3) {
+        refusals += 1
+        const error = Object.assign(new Error('controlled IPv6 listen refusal'), {
+          code: 'EACCES',
+          syscall: 'listen',
+          address: '::1',
+          port: options.port
+        })
+        queueMicrotask(() => this.emit('error', error))
+        return this
+      }
+      return Reflect.apply(listen, this, args)
+    })
+
+    const stubProvider = {
+      id: 'stub',
+      hasPotentialTools: () => true,
+      listTools: async () => [],
+      callTool: async () => ({ content: [{ type: 'text' as const, text: 'ok' }] })
+    }
+    const ac = new AbortController()
+    service = new ApiGatewayService()
+
+    await expect(
+      service.issueSessionMcpGateway({
+        sessionId: 'sess-exhaust-1',
+        agentId: 'agent-exhaust',
+        headless: false,
+        signal: ac.signal,
+        forceCreate: true,
+        providers: [stubProvider]
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('internal Unified Gateway'),
+      cause: expect.objectContaining({ code: 'EACCES', address: '::1' })
+    })
+    expect(refusals).toBe(3)
+
+    spy.mockRestore()
+
+    const recovered = await service.issueSessionMcpGateway({
+      sessionId: 'sess-exhaust-2',
+      agentId: 'agent-exhaust',
+      headless: false,
+      signal: ac.signal,
+      forceCreate: true,
+      providers: [stubProvider]
+    })
+    expect(recovered).toBeDefined()
+    expect(recovered?.url).toContain('/v1/internal/mcp/')
+  })
 })

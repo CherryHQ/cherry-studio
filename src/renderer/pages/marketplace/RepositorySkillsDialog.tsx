@@ -47,10 +47,13 @@ export function RepositorySkillsDialog({
   const visible = members.filter(
     (m) => m.name.toLowerCase().includes(filter) || m.directory?.toLowerCase().includes(filter)
   )
-  const added = (key: string) => installed.has(key) || completed.has(key)
-  const available = visible.filter((m) => !added(m.key) && !isInstalling(m.installSource))
+  const added = (member: { key: string; aliasKeys: string[] }) =>
+    installed.has(member.key) ||
+    completed.has(member.key) ||
+    member.aliasKeys.some((aliasKey) => installed.has(aliasKey) || completed.has(aliasKey))
+  const available = visible.filter((m) => !added(m) && !isInstalling(m.installSource))
   const all = available.length > 0 && available.every((m) => selected.has(m.installSource))
-  const picks = members.filter((m) => selected.has(m.installSource) && !added(m.key) && !isInstalling(m.installSource))
+  const picks = members.filter((m) => selected.has(m.installSource) && !added(m) && !isInstalling(m.installSource))
   async function submit() {
     if (busy || unavailable || !picks.length) return
     setBusy(true)
@@ -125,25 +128,28 @@ export function RepositorySkillsDialog({
                 {t('library.skill_marketplace.no_results_title')}
               </p>
             )}
-            {visible.map(({ key, installSource: id, name, downloads, directory, description }) => (
-              <SkillMemberRow
-                key={id}
-                name={name}
-                directory={directory}
-                downloads={downloads}
-                description={description}
-                installed={added(key)}
-                checked={selected.has(id)}
-                disabled={busy || unavailable || isInstalling(id)}
-                onCheck={(checked) => toggle([id], checked)}
-                expanded={expanded === id}
-                onExpand={() => setExpanded(expanded === id ? null : id)}
-                failure={failures.get(id)}
-                installing={isInstalling(id)}
-                loading={isValidating}
-                failed={Boolean(error)}
-              />
-            ))}
+            {visible.map((member) => {
+              const { installSource: id, name, downloads, directory, description } = member
+              return (
+                <SkillMemberRow
+                  key={id}
+                  name={name}
+                  directory={directory}
+                  downloads={downloads}
+                  description={description}
+                  installed={added(member)}
+                  checked={selected.has(id)}
+                  disabled={busy || unavailable || isInstalling(id)}
+                  onCheck={(checked) => toggle([id], checked)}
+                  expanded={expanded === id}
+                  onExpand={() => setExpanded(expanded === id ? null : id)}
+                  failure={failures.get(id)}
+                  installing={isInstalling(id)}
+                  loading={isValidating}
+                  failed={Boolean(error)}
+                />
+              )
+            })}
           </div>
         </MarketplaceDetailBody>
         <MarketplaceDetailFooter>

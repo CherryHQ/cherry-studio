@@ -3090,6 +3090,45 @@
           "baseUrl": "https://api.commandcode.ai/provider/v1",
           "modelsApiUrls": {
             "default": "https://api.commandcode.ai/provider/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat",
+            "wire": {
+              "auto": {
+                "effortMap": {
+                  "auto": "medium"
+                },
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "effort": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "effort"
+                    }
+                  }
+                ]
+              },
+              "off": {
+                "operations": [
+                  {
+                    "target": "reasoningEffort",
+                    "value": {
+                      "source": "literal",
+                      "value": "off"
+                    }
+                  }
+                ]
+              }
+            }
           }
         },
         "openai-responses": {
@@ -3148,5 +3187,5 @@
       "name": "Ace Data Cloud"
     }
   ],
-  "version": "73e4da1674ac8f1c"
+  "version": "4ac938b1144d7127"
 }

@@ -36,3 +36,38 @@ it('finds an enabled model service and opens its settings instead of restarting 
   await user.click(within(dialog).getByRole('button', { name: t('common.open') }))
   expect(openedProviderId).toBe('custom-ready')
 })
+
+it('finds a system provider by curated alias in the minimal connection picker', async () => {
+  const user = userEvent.setup()
+  const { t } = getI18n()
+  const providers = [
+    {
+      id: 'dashscope',
+      presetProviderId: 'dashscope',
+      name: 'Qianwen AI platform - CN',
+      isEnabled: false,
+      authType: 'api-key',
+      apiKeys: []
+    }
+  ] as unknown as Provider[]
+  let openedProviderId: string | undefined
+
+  render(
+    <MinimalModelConnection
+      providers={providers}
+      onClose={() => {}}
+      onOpenProviders={(providerId) => {
+        openedProviderId = providerId
+      }}
+    />
+  )
+
+  const dialog = screen.getByRole('dialog')
+  await user.click(within(dialog).getByRole('button', { name: t('settings.provider.title'), expanded: false }))
+  await user.type(screen.getByPlaceholderText(t('settings.provider.search')), '阿里云百炼')
+  const option = await screen.findByRole('option')
+  await user.click(option)
+  const next = within(dialog).getByRole('button', { name: t('settings.provider.api_setup.next') })
+  expect(next).toBeEnabled()
+  expect(openedProviderId).toBeUndefined()
+})

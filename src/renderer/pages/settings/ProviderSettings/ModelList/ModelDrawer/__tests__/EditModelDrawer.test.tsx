@@ -269,6 +269,24 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
   })
 
+  it('retries a rejected per-image price without requiring another edit', async () => {
+    const user = userEvent.setup()
+    const model = makeTieredPricingModel()
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const field = screen.getByLabelText('models.price.per_image')
+    await user.clear(field)
+    await user.type(field, '0.08')
+    await user.tab()
+    await user.click(field)
+    await user.tab()
+    await user.click(field)
+    await user.tab()
+
+    const expected = { ...model.pricing, perImage: { price: 0.08, unit: 'image' } }
+    expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing)).toEqual([expected, expected])
+  })
+
   it('keeps an unset token rate unknown on underflow and saves an explicit zero', async () => {
     const user = userEvent.setup()
     render(

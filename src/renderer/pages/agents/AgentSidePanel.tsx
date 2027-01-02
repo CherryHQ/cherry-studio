@@ -8,21 +8,26 @@ import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 import { MinimalAgentList } from './components/MinimalAgentList'
 import { Sessions } from './components/sessions'
 import type { CreateAgentSessionDefaults } from './types'
+import type { useMinimalAgentSessionNavigation } from './useMinimalAgentSessionNavigation'
 
 interface AgentSidePanelProps {
   activeSessionId: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
+  manageAgentsActive?: boolean
   agentSessionsSource: AgentSessionsSource
   onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
+  onManageAgents?: () => void
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onCreateSession?: (
     defaults: CreateAgentSessionDefaults
   ) => AgentSessionEntity | null | void | Promise<AgentSessionEntity | null | void>
-  onCreateSessionForAgent: (agentId: string) => Promise<AgentSessionEntity>
-  onActivateMinimalSession: (session: AgentSessionEntity, created: boolean) => void
+  minimalNavigation: Pick<
+    ReturnType<typeof useMinimalAgentSessionNavigation>,
+    'opening' | 'openLatestSession' | 'openSessionList'
+  >
   onShowMissingAgentSelection?: () => void | Promise<void>
   panePosition?: TopicTabPosition
   onLocalPermanentDeletePendingChange?: (id: string | null) => void
@@ -34,14 +39,15 @@ const AgentSidePanel = ({
   activeSessionId,
   dataEnabled,
   historyRecordsActive,
+  manageAgentsActive,
   agentSessionsSource,
   onActiveAgentDeleted,
   onAddAgent,
   onOpenHistoryRecords,
+  onManageAgents,
   onSetPanePosition,
   onCreateSession,
-  onCreateSessionForAgent,
-  onActivateMinimalSession,
+  minimalNavigation,
   onShowMissingAgentSelection,
   onLocalPermanentDeletePendingChange,
   panePosition,
@@ -53,17 +59,17 @@ const AgentSidePanel = ({
     <ConversationNavigationPane
       className={
         minimalMode
-          ? 'border-r-[0.5px] border-border-subtle [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag] [&_[data-slot=scroll-area-scrollbar]]:[-webkit-app-region:no-drag]'
+          ? 'border-r-[0.5px] border-border [-webkit-app-region:drag] [&_[data-slot=scroll-area-scrollbar]]:[-webkit-app-region:no-drag] [&_button]:[-webkit-app-region:no-drag]'
           : undefined
       }>
       {minimalMode?.renderSidebarHeader?.(onAddAgent)}
       {minimalMode ? (
         <MinimalAgentList
           source={agentSessionsSource}
-          dataEnabled={dataEnabled}
           activeSessionId={activeSessionId}
-          onSelect={onActivateMinimalSession}
-          onCreate={onCreateSessionForAgent}
+          opening={minimalNavigation.opening}
+          onOpenLatestSession={minimalNavigation.openLatestSession}
+          onOpenSessionList={minimalNavigation.openSessionList}
           onActiveAgentDeleted={onActiveAgentDeleted}
         />
       ) : (
@@ -72,10 +78,12 @@ const AgentSidePanel = ({
           activeSessionId={activeSessionId}
           dataEnabled={dataEnabled}
           historyRecordsActive={historyRecordsActive}
+          manageAgentsActive={manageAgentsActive}
           setActiveSessionId={setActiveSessionId}
           onActiveAgentDeleted={onActiveAgentDeleted}
           onAddAgent={onAddAgent}
           onOpenHistoryRecords={onOpenHistoryRecords}
+          onManageAgents={onManageAgents}
           onSetPanePosition={onSetPanePosition}
           panePosition={panePosition}
           revealRequest={revealRequest}

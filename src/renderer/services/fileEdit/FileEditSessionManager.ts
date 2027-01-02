@@ -49,6 +49,7 @@ interface Session {
   binding?: symbol
   queue: Promise<void>
   pending: number
+  queuedDraft?: string
   timer?: ReturnType<typeof setTimeout>
   readGeneration: number
   transition: boolean
@@ -405,7 +406,11 @@ export class FileEditSessionManager {
         ? session.snapshot.bindingEpoch + 1
         : (patch.bindingEpoch ?? session.snapshot.bindingEpoch)
     session.snapshot = { ...session.snapshot, ...patch, bindingEpoch }
-    session.snapshot = { ...session.snapshot, isDirty: session.snapshot.draft !== session.disk.content }
+    // Undo can match the disk while a queued save is about to replace it with different text.
+    const { draft } = session.snapshot
+    const isDirty =
+      draft !== session.disk.content || (session.queuedDraft !== undefined && draft !== session.queuedDraft)
+    session.snapshot = { ...session.snapshot, isDirty }
     if (!this.canAutoSave(session)) this.cancelTimer(session)
     for (const listener of session.listeners) listener()
     this.publishInventory()
@@ -458,6 +463,7 @@ export class FileEditSessionManager {
       .catch(() => {})
       .then(() => {
         session.pending--
+        if (!session.pending) session.queuedDraft = undefined
         this.publish(session, { isSaving: session.pending > 0 })
         this.evict(session)
         if (!session.attachments.size && !session.pending) this.releaseObservationLater(session)
@@ -475,6 +481,7 @@ export class FileEditSessionManager {
   private flush(session: Session): Promise<void> {
     this.cancelTimer(session)
     const { draft } = session.snapshot
+    session.queuedDraft = draft
     const resource = session.resource
     return this.enqueue(session, async () => {
       try {

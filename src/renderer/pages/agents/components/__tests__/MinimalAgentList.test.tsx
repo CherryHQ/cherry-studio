@@ -14,11 +14,14 @@ import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import { RightPanel, type RightPanelCapability, RightPanelProvider } from '@renderer/components/chat/panes/Shell'
 import { PopupHost } from '@renderer/components/PopupHost'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
+import { useMinimalAgentSessionNavigation } from '../../useMinimalAgentSessionNavigation'
 import { MinimalAgentList } from '../MinimalAgentList'
+import { MinimalAgentSessionDrawer } from '../MinimalAgentSessionDrawer'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
@@ -35,10 +38,17 @@ vi.mock('@cherrystudio/ui/components/composites/sortable/drag-drop-root', async 
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
   useAgents: () => ({
     agents: [
-      { id: 'b', name: 'Researcher', type: 'pi-durable', orderKey: 'a1' },
+      {
+        id: 'b',
+        name: 'Researcher',
+        type: 'local',
+        orderKey: 'a1',
+        localRuntime: { providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
+      },
       { id: 'a', name: 'Writer', type: 'pi-durable', orderKey: 'a0' },
       { id: 'c', name: 'Planner', type: 'pi-durable', orderKey: 'a2' },
       { id: 'd', name: 'Reviewer', type: 'claude-code', orderKey: 'a3', configuration: { builtin_role: 'support' } },
+      { id: 'e', name: 'Advisor', type: 'pi-durable', orderKey: 'a31', configuration: { builtin_role: 'assistant' } },
       { id: 'legacy', name: 'Unavailable', type: 'legacy', orderKey: 'a4' }
     ],
     refetch: async () => undefined
@@ -57,34 +67,46 @@ const sessions = [
 
 function Harness({
   loadLatestSession,
-  createSession = async (agentId) => session(`new:${agentId}`, agentId, '2026-03-01'),
   initialSessionId = 'none',
-  dataEnabled = true,
   externalDestination
 }: {
   loadLatestSession: (agentId?: string | null) => Promise<AgentSessionEntity | null>
-  createSession?: (agentId: string) => Promise<AgentSessionEntity>
   initialSessionId?: string
-  dataEnabled?: boolean
   externalDestination?: string
 }) {
   const [selection, setSelection] = useState(initialSessionId)
+  const activeSessionId = selection === 'none' ? null : selection
+  const source = {
+    sessions,
+    isFullyLoaded: true,
+    error: undefined,
+    refreshError: undefined,
+    reload: async () => undefined
+  }
+  const { agents } = useAgents()
+  const navigation = useMinimalAgentSessionNavigation({
+    enabled: true,
+    activeSessionId,
+    loadLatestSession,
+    onCreate: async (agentId) => session(`new:${agentId}`, agentId, '2026-03-01'),
+    onSelect: (selected) => setSelection(selected.id)
+  })
   return (
     <>
       <MinimalAgentList
-        source={{
-          sessions,
-          loadLatestSession,
-          isFullyLoaded: true,
-          error: undefined,
-          refreshError: undefined,
-          reload: async () => {}
-        }}
-        dataEnabled={dataEnabled}
-        activeSessionId={selection === 'none' ? null : selection}
-        onSelect={(selected) => setSelection(selected.id)}
-        onCreate={createSession}
+        source={source}
+        activeSessionId={activeSessionId}
+        opening={navigation.opening}
+        onOpenLatestSession={navigation.openLatestSession}
+        onOpenSessionList={navigation.openSessionList}
         onActiveAgentDeleted={() => setSelection('other')}
+      />
+      <MinimalAgentSessionDrawer
+        agent={agents.find((agent) => agent.id === navigation.drawerAgentId)}
+        source={source}
+        activeSessionId={activeSessionId}
+        onClose={navigation.closeSessionList}
+        onOpen={navigation.selectFromSessionList}
       />
       {externalDestination && (
         <button type="button" onClick={() => setSelection(externalDestination)}>
@@ -96,9 +118,14 @@ function Harness({
   )
 }
 
+function getAgentButton(name: string) {
+  // The keyboard reorder stop can share the activation button’s accessible name.
+  return screen.getByLabelText(name, { selector: 'button' })
+}
+
 async function openSessionList(user: ReturnType<typeof userEvent.setup>, name: string) {
   const { t } = getI18n()
-  await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name }) })
+  await user.pointer({ keys: '[MouseRight]', target: getAgentButton(name) })
   await user.click(screen.getByRole('menuitem', { name: t('minimal.session_list') }))
   return screen.findByRole('dialog', { name: `${t('minimal.session_list')} ${name}` })
 }
@@ -115,46 +142,17 @@ it('lists only this agent’s conversations newest first and opens the selected 
   await waitFor(() => expect(drawer).not.toBeInTheDocument())
 })
 
-it('filters the session list by title, hides empty time groups and clears the search', async () => {
+it('shows one ungrouped conversation list without a search or create toolbar', async () => {
   const user = userEvent.setup()
   const { t } = getI18n()
   render(<Harness initialSessionId="latest" loadLatestSession={async () => sessions[1]} />)
   const drawer = await openSessionList(user, 'Writer')
-  const search = within(drawer).getByRole('searchbox')
-  expect(within(drawer).getByText(t('agent.session.group.today'))).toBeVisible()
-  await user.type(search, 'OLD')
-  expect(within(drawer).queryByText(t('agent.session.group.today'))).not.toBeInTheDocument()
-  expect(within(drawer).getByText(t('agent.session.group.earlier'))).toBeVisible()
-  expect(within(drawer).getByRole('button', { name: 'old' })).toBeVisible()
-  await user.type(search, 'x')
-  expect(within(drawer).getByRole('status')).toHaveTextContent(t('common.no_results'))
-  await user.click(within(drawer).getByRole('button', { name: t('globalSearch.clear') }))
-  expect(within(drawer).getAllByRole('listitem')).toHaveLength(2)
-})
-
-it('keeps a later sidebar selection after an earlier drawer creation finishes', async () => {
-  const user = userEvent.setup()
-  const creation = Promise.withResolvers<AgentSessionEntity>()
-  const started = Promise.withResolvers<void>()
-  render(
-    <Harness
-      initialSessionId="latest"
-      loadLatestSession={async (id) => (id === 'b' ? sessions[2] : null)}
-      createSession={() => {
-        started.resolve()
-        return creation.promise
-      }}
-    />
-  )
-  const drawer = await openSessionList(user, 'Writer')
-  await user.click(within(drawer).getByRole('button', { name: getI18n().t('chat.add.topic.title') }))
-  await started.promise
-  await waitFor(() => expect(drawer).not.toBeInTheDocument())
-  await user.click(screen.getByRole('button', { name: 'Researcher' }))
-  await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other'))
-
-  await act(async () => creation.resolve(session('new:a', 'a', '2026-03-01')))
-  expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other')
+  const list = within(drawer)
+  expect(list.queryByRole('searchbox')).not.toBeInTheDocument()
+  expect(list.queryByRole('button', { name: t('chat.add.topic.title') })).not.toBeInTheDocument()
+  expect(list.queryByRole('heading', { name: t('agent.session.group.today') })).not.toBeInTheDocument()
+  expect(list.queryByRole('heading', { name: t('agent.session.group.earlier') })).not.toBeInTheDocument()
+  expect(within(list.getByRole('list')).getAllByRole('listitem')).toHaveLength(2)
 })
 
 it('resumes the latest conversation without opening the profile when the selected agent is clicked', async () => {
@@ -185,24 +183,21 @@ it.each([null, sessions[1]])('ignores an old latest-session lookup after externa
   const user = userEvent.setup()
   const latest = Promise.withResolvers<AgentSessionEntity | null>()
   render(<Harness initialSessionId="latest" externalDestination="other" loadLatestSession={() => latest.promise} />)
-  await user.click(screen.getByRole('button', { name: 'Writer' }))
+  await user.click(getAgentButton('Writer'))
   await user.click(screen.getByRole('button', { name: 'Navigate outside the sidebar' }))
 
   await act(async () => latest.resolve(result))
   expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other')
 })
 
-it('saves keyboard reordering without another interactive row or a duplicate preview ID', async () => {
+it('saves keyboard reordering without adding an interactive drag overlay', async () => {
   render(<Harness loadLatestSession={async () => null} />)
-  const descriptionId = screen.getByRole('button', { name: 'Writer' }).getAttribute('aria-describedby')
-  expect(descriptionId).toBeTruthy()
   await startRowDrag('a')
   let dropped = false
   try {
     const overlay = document.querySelector<HTMLElement>('[data-dnd-overlay]')!
     expect(within(overlay).getByText('Writer')).toBeInTheDocument()
     expect(within(overlay).queryByRole('button', { hidden: true })).not.toBeInTheDocument()
-    expect(document.querySelectorAll(`[id="${descriptionId}"]`)).toHaveLength(1)
     await hoverRow('b', 'after')
     await dropRow()
     dropped = true
@@ -223,67 +218,39 @@ it('shows available agents in their saved order and resumes their latest convers
   expect(
     screen
       .getAllByRole('button')
-      .filter((button) => button.hasAttribute('aria-pressed'))
+      .filter((button) => button instanceof HTMLButtonElement && button.hasAttribute('aria-pressed'))
       .map((button) => button.getAttribute('aria-label'))
-  ).toEqual(['Writer', 'Researcher', 'Planner', 'Reviewer'])
-  await user.click(screen.getByRole('button', { name: 'Writer' }))
+  ).toEqual(['Writer', 'Researcher', 'Planner', 'Reviewer', 'Advisor'])
+  await user.click(getAgentButton('Writer'))
   await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest'))
-  await user.click(screen.getByRole('button', { name: 'Planner' }))
+  await user.click(getAgentButton('Planner'))
   expect(screen.getByLabelText('Current conversation')).toHaveTextContent('new:c')
 })
 
-it('refreshes completed reply previews only while the sidebar is open', async () => {
+it('distinguishes local agents by an accessible label without changing the row name', () => {
+  const { t } = getI18n()
+  render(<Harness loadLatestSession={async () => null} />)
+  const badge = { name: t('local_agents.badge') }
+  const researcher = getAgentButton('Researcher')
+  expect(researcher).toHaveAccessibleName('Researcher')
+  expect(within(researcher).getByRole('img', badge)).toBeVisible()
+  expect(within(getAgentButton('Writer')).queryByRole('img', badge)).not.toBeInTheDocument()
+})
+
+it('does not request conversation messages just to display the agent list', async () => {
   const { Wrapper } = createSWRTestWrapper()
-  const message = (role: 'assistant' | 'user', status: 'success' | 'pending', text: string) => ({
-    role,
-    status,
-    data: { parts: [{ type: 'text', text }] }
-  })
-  const earlierReplies = [
-    message('user', 'success', 'Do another draft'),
-    message('assistant', 'pending', 'Draft in progress'),
-    message('assistant', 'success', ''),
-    message('assistant', 'success', '**Draft ready.**\n\nThree intros included.')
-  ]
-  let items = earlierReplies
-  const readPreview = vi.fn((path: string) => {
-    if (path === '/agent-sessions/latest/messages') return { items }
-    if (path === '/agent-sessions/other/messages') return { items: [message('user', 'success', 'Start some research')] }
-    return { items: [message('assistant', 'success', 'Results from another session')] }
-  })
-  const notifyWriterReply = () =>
-    mockDataApiService._emitDataChange([
-      { endpoint: '/agent-sessions/:sessionId/messages', routeParams: { sessionId: 'latest' }, kind: 'projection' }
-    ])
-  const list = (open: boolean) => <Harness dataEnabled={open} loadLatestSession={async () => null} />
+  const readMessages = vi.fn()
   await mockDataApiService.get.withImplementation(
-    async (path) => readPreview(path),
+    async (path) => {
+      if (/^\/agent-sessions\/[^/]+\/messages$/.test(path)) readMessages(path)
+      return { items: [] }
+    },
     async () => {
-      const { rerender } = render(list(false), { wrapper: Wrapper })
-      expect(readPreview).not.toHaveBeenCalled()
-
-      rerender(list(true))
-      const writer = screen.getByRole('button', { name: 'Writer' })
-      const placeholder = getI18n().t('minimal.start_chat_prompt')
-      await waitFor(() => expect(writer).toHaveAccessibleDescription('Draft ready. Three intros included.'))
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Researcher' })).toHaveAccessibleDescription(placeholder)
-      )
-      expect(screen.getByRole('button', { name: 'Planner' })).toHaveAccessibleDescription(placeholder)
-
-      items = [message('assistant', 'success', 'Second draft ready.'), ...items]
-      await act(async () => notifyWriterReply())
-      await waitFor(() => expect(writer).toHaveAccessibleDescription('Second draft ready.'))
-
-      rerender(list(false))
-      readPreview.mockClear()
-      items = [message('assistant', 'success', 'Reply received while closed'), ...items]
-      await act(async () => notifyWriterReply())
-      expect(readPreview).not.toHaveBeenCalled()
-      expect(writer).toHaveAccessibleDescription('Second draft ready.')
-
-      rerender(list(true))
-      await waitFor(() => expect(writer).toHaveAccessibleDescription('Reply received while closed'))
+      await act(async () => {
+        render(<Harness loadLatestSession={async () => null} />, { wrapper: Wrapper })
+      })
+      expect(getAgentButton('Writer')).toBeVisible()
+      expect(readMessages).not.toHaveBeenCalled()
     }
   )
 })
@@ -294,7 +261,7 @@ it('opens actions for the right-clicked agent without changing the current conve
   const unsubscribe = EventEmitter.on(EVENT_NAMES.OPEN_RESOURCE_EDIT_DIALOG, editing.resolve)
   try {
     render(<Harness initialSessionId="latest" loadLatestSession={async () => null} />)
-    const researcher = screen.getByRole('button', { name: 'Researcher' })
+    const researcher = getAgentButton('Researcher')
     const { t } = getI18n()
 
     await user.pointer({ keys: '[MouseRight]', target: researcher })
@@ -306,8 +273,8 @@ it('opens actions for the right-clicked agent without changing the current conve
     const drawer = await openSessionList(user, 'Researcher')
     expect(within(drawer).getByRole('button', { name: /other/ })).toBeVisible()
     expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest')
-    await user.click(within(drawer).getByRole('button', { name: t('chat.add.topic.title') }))
-    await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('new:b'))
+    await user.click(within(drawer).getByRole('button', { name: 'other' }))
+    await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other'))
     await waitFor(() => expect(drawer).not.toBeInTheDocument())
   } finally {
     unsubscribe()
@@ -359,12 +326,16 @@ it.each(['cancel', 'archive'] as const)(
   }
 )
 
-it('protects a built-in Agent from being archived', async () => {
+it.each([
+  { role: 'support', name: 'Reviewer' },
+  { role: 'assistant', name: 'Advisor' }
+])('offers Archive for the built-in $role', async ({ name }) => {
   const user = userEvent.setup()
   const { t } = getI18n()
   render(<Harness loadLatestSession={async () => null} />)
-  await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: 'Reviewer' }) })
-  expect(screen.queryByRole('menuitem', { name: t('common.archive') })).not.toBeInTheDocument()
+  await user.pointer({ keys: '[MouseRight]', target: getAgentButton(name) })
+  expect(screen.getByRole('menuitem', { name: t('agent.edit.title') })).toBeVisible()
+  expect(screen.getByRole('menuitem', { name: t('common.archive') })).toBeVisible()
 })
 
 it('does not create another conversation while a switch is waiting for the target history', async () => {
@@ -384,10 +355,12 @@ it('does not create another conversation while a switch is waiting for the targe
       render(<Harness initialSessionId="other" loadLatestSession={async (id) => (id === 'a' ? sessions[1] : null)} />, {
         wrapper: Wrapper
       })
-      await user.click(screen.getByRole('button', { name: 'Writer' }))
+      await user.click(getAgentButton('Writer'))
       expect(screen.getByRole('button', { name: 'Researcher', pressed: true })).toBeVisible()
       await historyRequested.promise
-      await user.click(screen.getByRole('button', { name: 'Planner' }))
+      const planner = getAgentButton('Planner')
+      expect(planner).toHaveAttribute('aria-disabled', 'true')
+      await user.click(planner)
       expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other')
 
       await act(async () => history.resolve({ items: [] }))

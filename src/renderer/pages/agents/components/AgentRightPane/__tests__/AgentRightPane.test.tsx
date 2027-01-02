@@ -15,17 +15,8 @@ import type {
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourcePoint,
-  agentRightPanelSlot,
-  agentSessionDetailsSlot,
-  agentSessionHeaderSlot,
-  type AgentSessionScope,
-  type DiffReviewTarget,
-  useAgentSessionActions
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -41,10 +32,23 @@ import type { StyledDiffViewProps } from '@renderer/components/diff/StyledDiffVi
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import type * as CommandHooks from '@renderer/hooks/command'
+import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import {
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
+  usePluginTranslation
+} from '@renderer/hooks/plugins/pluginScope'
 import type * as RendererIpc from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { FileLocation } from '@renderer/types/fileLocation'
+import {
+  agentDiffSourcePoint,
+  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot
+} from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -532,9 +536,13 @@ vi.mock('@renderer/components/command', async (importOriginal) => ({
   CommandTooltip: ({ children }: PropsWithChildren) => <>{children}</>
 }))
 
-vi.mock('@renderer/data/hooks/usePreference', async () => ({
-  usePreference: (await import('@test-mocks/renderer/usePreference')).mockUsePreference
-}))
+vi.mock('@renderer/data/hooks/usePreference', async () => {
+  const mocks = await import('@test-mocks/renderer/usePreference')
+  return {
+    usePreference: mocks.mockUsePreference,
+    useMultiplePreferences: mocks.mockUseMultiplePreferences
+  }
+})
 
 vi.mock('@renderer/hooks/agent/useAgentSessionCompaction', () => ({
   useAgentSessionCompaction: () => ({ status: 'idle' })
@@ -690,17 +698,21 @@ function OpenFlowButton({
   label = 'open flow',
   title = 'Inspect flow',
   toolCallId = 'flow-1',
+  taskId,
   nested = false
 }: {
   label?: string
   title?: string
   toolCallId?: string
+  taskId?: string
   nested?: boolean
 }) {
   const { openAgentToolFlow } = useAgentRightPaneActions()
 
   return (
-    <button type="button" onClick={() => openAgentToolFlow({ toolCallId, toolName: 'task', title }, nested)}>
+    <button
+      type="button"
+      onClick={() => openAgentToolFlow({ toolCallId, ...(taskId && { taskId }), toolName: 'task', title }, nested)}>
       {label}
     </button>
   )
@@ -977,6 +989,7 @@ describe('AgentRightPane', () => {
     const hostBridge: PluginUiHostBridge = {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
@@ -2807,6 +2820,122 @@ describe('AgentRightPane', () => {
     })
   })
 
+  it('normalizes a continuation flow to the subagent spawn anchor with the unified title', async () => {
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'child-archive',
+            contextId: 'child-context',
+            revision: 1,
+            messages: [],
+            active: true,
+            available: true,
+            canSubmit: false
+          }
+        : undefined
+    )
+    const spawnPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'spawn-1',
+      toolName: 'Agent',
+      state: 'output-available',
+      input: { description: 'Inspect renderer', prompt: 'Check the renderer' },
+      output: { status: 'async_launched', agentId: 'agent-1' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent',
+            rawName: 'Agent',
+            description: 'Inspect renderer',
+            prompt: 'Check the renderer'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const sendMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'send-1',
+      toolName: 'SendMessage',
+      state: 'output-available',
+      input: { to: 'agent-1', message: 'Continue checking' },
+      output: 'Resuming agent a6c7068',
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent_control',
+            rawName: 'SendMessage',
+            action: 'message',
+            targetIds: ['agent-1'],
+            targetLabel: 'agent-1'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const spawnEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'in_progress',
+        title: 'Inspect renderer',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const spawnDone = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'notification',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'completed'
+      }
+    } as unknown as CherryMessagePart
+    const resumedEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'send-1',
+        runId: 'run-2',
+        status: 'in_progress',
+        title: 'Resuming agent a6c7068',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const m1 = [spawnPart, spawnEvent, spawnDone]
+    const m2 = [sendMessagePart, resumedEvent]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: m1, metadata: { status: 'success' } },
+      { id: 'm2', role: 'assistant', parts: m2, metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="claude-owner"
+        runtimeType="claude-code"
+        messages={messages}
+        partsByMessageId={{ m1, m2 }}>
+        <OpenFlowButton label="open continuation" toolCallId="send-1" taskId="agent-1" title="agent-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'open continuation' }))
+
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect renderer')
+    expect(activeWorkbenchTab()).toHaveTextContent('message.tools.status.running')
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
+        target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'spawn-1' },
+        subscriptionId: expect.any(String)
+      })
+    )
+  })
+
   it('shows the child context usage meter in the flow header and refreshes it on hover', async () => {
     ipcRequestMock.mockImplementation(async (route: string) =>
       route === 'ai.projection.attach'
@@ -3353,6 +3482,214 @@ describe('AgentRightPane', () => {
       MockUseDataApiUtils.resetMocks()
     }
   })
+
+  it('renders a running background shell task with command and running status instead of a thinking message list', () => {
+    const shellPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'cmd-bg-1',
+      toolName: 'run_command',
+      state: 'input-available',
+      input: { CommandLine: 'PATH="/opt/node/bin:$PATH" pnpm test', Cwd: '/workspace' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'shell',
+            command: 'PATH="/opt/node/bin:$PATH" pnpm test',
+            cwd: '/workspace'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const taskEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'task-bg-1',
+        toolUseId: 'cmd-bg-1',
+        taskType: 'local_bash',
+        title: 'PATH="/opt/node/bin:$PATH" pnpm test',
+        status: 'in_progress',
+        canStop: true
+      }
+    } as unknown as CherryMessagePart
+    backgroundTasksState.value = [
+      {
+        id: 'task-bg-1',
+        type: 'local_bash',
+        description: 'PATH="/opt/node/bin:$PATH" pnpm test',
+        toolCallId: 'cmd-bg-1'
+      }
+    ]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [shellPart, taskEvent], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ m1: [shellPart, taskEvent] }}>
+        <OpenFlowButton label="open bg shell" title='PATH="/opt/node/bin:$PATH" pnpm test' toolCallId="cmd-bg-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open bg shell' }))
+
+    const shellView = screen.getByTestId('agent-shell-flow-view')
+    expect(shellView).toHaveTextContent('message.tools.agent_background')
+    expect(shellView).toHaveTextContent('PATH="/opt/node/bin:$PATH" pnpm test')
+    expect(shellView).toHaveTextContent('/workspace')
+    expect(within(shellView).getByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeVisible()
+    expect(screen.queryByTestId('message-list')).toBeNull()
+    expect(screen.queryByText('stream.thinking')).toBeNull()
+  })
+
+  it('renders a running background workflow without child messages using workflow status instead of thinking', () => {
+    const workflowPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'wf-1',
+      toolName: 'run_workflow',
+      state: 'input-available',
+      input: {}
+    } as unknown as CherryMessagePart
+    const taskEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'task-wf-1',
+        toolUseId: 'wf-1',
+        taskType: 'local_workflow',
+        workflowName: 'Nightly audit',
+        title: 'Nightly audit',
+        activeText: 'Scanning modules',
+        status: 'in_progress',
+        canStop: true
+      }
+    } as unknown as CherryMessagePart
+    backgroundTasksState.value = [
+      { id: 'task-wf-1', type: 'local_workflow', description: 'Nightly audit', toolCallId: 'wf-1' }
+    ]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [workflowPart, taskEvent], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ m1: [workflowPart, taskEvent] }}>
+        <OpenFlowButton label="open bg workflow" title="Nightly audit" toolCallId="wf-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open bg workflow' }))
+
+    const workflowView = screen.getByTestId('agent-workflow-flow-view')
+    expect(workflowView).toHaveTextContent('message.tools.agent_background')
+    expect(workflowView).toHaveTextContent('Nightly audit')
+    expect(workflowView).toHaveTextContent('Scanning modules')
+    expect(screen.queryByTestId('message-list')).toBeNull()
+  })
+
+  it.each([
+    {
+      label: 'running empty',
+      state: 'input-available',
+      taskStatus: 'in_progress' as const,
+      expectedStatus: 'message.tools.agent_background',
+      expectedTabStatus: 'message.tools.status.running'
+    },
+    {
+      label: 'completed empty',
+      state: 'output-available',
+      taskStatus: 'completed' as const,
+      expectedStatus: 'common.completed',
+      expectedTabStatus: 'common.completed'
+    },
+    {
+      label: 'stopped',
+      state: 'cancelled',
+      taskStatus: 'stopped' as const,
+      expectedStatus: 'message.tools.cancelled',
+      expectedTabStatus: 'message.tools.cancelled'
+    },
+    {
+      label: 'error',
+      state: 'output-error',
+      taskStatus: 'error' as const,
+      errorText: 'Command exited with code 2',
+      expectedStatus: 'message.tools.status.error',
+      expectedTabStatus: 'message.tools.status.error'
+    }
+  ])(
+    'keeps tab chrome and shell inspector aligned for $label without mounting MessageList or thinking',
+    ({ state, taskStatus, errorText, expectedStatus, expectedTabStatus }) => {
+      const shellPart = {
+        type: 'dynamic-tool',
+        toolCallId: `cmd-matrix-${taskStatus}`,
+        toolName: 'run_command',
+        state,
+        input: { CommandLine: 'pnpm build' },
+        ...(errorText ? { errorText } : {})
+      } as unknown as CherryMessagePart
+      const taskEvent = {
+        type: 'data-agent-task-event',
+        data: {
+          event: taskStatus === 'in_progress' ? 'started' : 'notification',
+          taskId: `task-matrix-${taskStatus}`,
+          toolUseId: `cmd-matrix-${taskStatus}`,
+          taskType: 'local_bash',
+          title: 'pnpm build',
+          status: taskStatus,
+          canStop: taskStatus === 'in_progress'
+        }
+      } as unknown as CherryMessagePart
+      backgroundTasksState.value =
+        taskStatus === 'in_progress'
+          ? [
+              {
+                id: `task-matrix-${taskStatus}`,
+                type: 'local_bash',
+                description: 'pnpm build',
+                toolCallId: `cmd-matrix-${taskStatus}`
+              }
+            ]
+          : []
+      const messages = [
+        {
+          id: 'm1',
+          role: 'assistant',
+          parts: [shellPart, taskEvent],
+          metadata: { status: taskStatus === 'in_progress' ? 'pending' : 'success' }
+        }
+      ] as CherryUIMessage[]
+
+      render(
+        <TestAgentRightPane
+          sessionId="session-a"
+          workspacePath="/workspace"
+          messages={messages}
+          partsByMessageId={{ m1: [shellPart, taskEvent] }}>
+          <OpenFlowButton label="open shell matrix" title="pnpm build" toolCallId={`cmd-matrix-${taskStatus}`} />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'open shell matrix' }))
+
+      expect(activeWorkbenchTab()).toHaveTextContent(expectedTabStatus)
+      const shellView = screen.getByTestId('agent-shell-flow-view')
+      expect(shellView).toHaveTextContent(expectedStatus)
+      expect(shellView).toHaveTextContent('pnpm build')
+      if (errorText) expect(shellView).toHaveTextContent(errorText)
+      expect(screen.queryByTestId('message-list')).toBeNull()
+      expect(screen.queryByText('stream.thinking')).toBeNull()
+    }
+  )
 
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
     const initialPlan = planPart(
@@ -4499,6 +4836,82 @@ describe('AgentRightPane', () => {
     }
   })
 
+  it('clears consumed tool-call targets before remount and opens preferred diff scope from host Overview changes summary', async () => {
+    const user = userEvent.setup()
+
+    function ToolCallTrigger() {
+      const { openDiffReview } = useAgentRightPaneActions()
+      return (
+        <button
+          type="button"
+          onClick={() => openDiffReview({ kind: 'tool-call', toolCallId: 'tc-edit-1', filePath: 'src/main.ts' })}>
+          Open tool diff
+        </button>
+      )
+    }
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/workspace/src/main.ts',
+        old_string: 'const a = 1',
+        new_string: 'const a = 2'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-overview-changes"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ 'turn-1': [editPart] }}>
+        <ToolCallTrigger />
+        <ActivePanelProbe />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    // 1. Open explicit tool-call diff -> shows "Tool edit" scope.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+
+    // 2. Open Overview -> host built-in changes summary shows tool-edit totals and clicking it exits Tool edit.
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    const summaryButton = await screen.findByTestId('agent-session-changes-summary')
+    expect(summaryButton).toHaveTextContent('+1')
+    expect(summaryButton).toHaveTextContent('−1')
+    await user.click(summaryButton)
+    expect(screen.queryByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
+
+    // 3. Re-open tool-call diff, then close and reopen the Changes tab -> stale tool-call must not replay.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+    const changesTab = document.querySelector<HTMLElement>('[data-workbench-tab-key="changes"]')
+    expect(changesTab).toBeTruthy()
+    await user.click(within(changesTab!).getByRole('button', { name: /common\.close/i }))
+    await openWorkbenchTool(user, 'changes')
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
+  })
+
   it('scopes plugin right-panel shortcut icons to their pluginId and isolates throwing shortcut icons', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const user = userEvent.setup()
@@ -4516,6 +4929,7 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4626,6 +5040,20 @@ describe('AgentRightPane', () => {
     }))
     const user = userEvent.setup()
 
+    const environment = {
+      id: 'env-1',
+      name: 'Review',
+      path: '/user-repo',
+      pluginId: 'builtin.vcs',
+      provisionerId: 'worktree'
+    }
+    const binding = {
+      ...environment,
+      workspaceId: 'user-ws',
+      releasedAt: null,
+      createdAt: '2026-11-11T00:00:00.000Z',
+      updatedAt: '2026-11-11T00:00:00.000Z'
+    }
     const rightPanelScopes: AgentSessionScope[] = []
     const headerScopes: AgentSessionScope[] = []
     const detailsScopes: AgentSessionScope[] = []
@@ -4635,6 +5063,7 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4714,6 +5143,7 @@ describe('AgentRightPane', () => {
         <PluginUiHostProvider bridge={hostBridge}>
           <TestAgentRightPane
             sessionId="sys-sess"
+            environment={binding}
             workspaceId="sys-ws"
             workspacePath="/system-workspace"
             workspaceType="system"
@@ -4728,6 +5158,7 @@ describe('AgentRightPane', () => {
       expect(rightPanelScopes.length).toBeGreaterThan(0)
       expect(rightPanelScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4741,12 +5172,14 @@ describe('AgentRightPane', () => {
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       expect(headerScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
       })
       expect(detailsScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4759,6 +5192,7 @@ describe('AgentRightPane', () => {
       await waitFor(() => expect(diffScopes.length).toBeGreaterThan(0))
       expect(diffScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4769,6 +5203,7 @@ describe('AgentRightPane', () => {
         <PluginUiHostProvider bridge={hostBridge}>
           <TestAgentRightPane
             sessionId="user-sess"
+            environment={binding}
             workspaceId="user-ws"
             workspacePath="/user-repo"
             workspaceType="user"
@@ -4783,6 +5218,7 @@ describe('AgentRightPane', () => {
       await waitFor(() =>
         expect(rightPanelScopes.at(-1)).toEqual({
           sessionId: 'user-sess',
+          environment,
           workspaceId: 'user-ws',
           workspacePath: '/user-repo',
           isStreaming: false
@@ -4791,11 +5227,14 @@ describe('AgentRightPane', () => {
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       expect(await screen.findByRole('button', { name: 'Git Header Action' })).toBeInTheDocument()
       expect(screen.getByText('Git Details Section')).toBeInTheDocument()
+      expect(detailsScopes.at(-1)?.environment).toEqual(environment)
+      expect(headerScopes.at(-1)?.environment).toEqual(environment)
 
       await openWorkbenchTool(user, 'changes')
       await waitFor(() =>
         expect(diffScopes.at(-1)).toEqual({
           sessionId: 'user-sess',
+          environment,
           workspaceId: 'user-ws',
           workspacePath: '/user-repo',
           isStreaming: false

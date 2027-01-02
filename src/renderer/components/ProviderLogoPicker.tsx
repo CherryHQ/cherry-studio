@@ -9,6 +9,8 @@ import { loadProviderIconCatalog, PROVIDER_ICON_META_CATALOG, type ProviderIconK
 import { loggerService } from '@logger'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import { getProviderLabelKey } from '@renderer/i18n/label'
+import { getProviderSearchAliases } from '@renderer/utils/providerAliases'
+import { matchesProviderQuery } from '@renderer/utils/providerSearch'
 import { isSystemProviderId } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('ProviderLogoPicker')
@@ -48,8 +50,9 @@ const ProviderLogoPicker: FC<Props> = ({ onProviderClick }) => {
 
     if (!searchText) return providers
 
-    const searchLower = searchText.toLowerCase()
-    return providers.filter((p) => p.name.toLowerCase().includes(searchLower))
+    return providers.filter((p) =>
+      matchesProviderQuery([p.id, p.name, ...getProviderSearchAliases(p.id)].join(' '), searchText)
+    )
   }, [searchText, t, iconCatalog])
 
   const handleProviderClick = (event: React.MouseEvent, providerId: string) => {
@@ -75,7 +78,7 @@ const ProviderLogoPicker: FC<Props> = ({ onProviderClick }) => {
             <button
               type="button"
               aria-label={name}
-              className="flex size-[52px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-muted/50 transition-all hover:scale-105 hover:border-primary hover:bg-muted"
+              className="flex size-[52px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-muted/50 transition-[transform,border-color,background-color] hover:scale-105 hover:border-primary hover:bg-muted"
               onClick={(event) => handleProviderClick(event, id)}>
               <ProviderAvatarPrimitive
                 providerId={id}

@@ -220,7 +220,7 @@ const ToolInspectBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view,
 // ── tool_invoke ────────────────────────────────────────────────────
 
 /**
- * `tool_invoke` wraps an inner tool call (`{ name, params }`). The outer card
+ * `tool_invoke` wraps an inner tool call (`{ name, arguments }` or `{ name, params }`). The outer card
  * header already names the inner tool (`tool_invoke · <name>`), so the body
  * shows the call's input + output flat — not a second nested collapsible card,
  * which duplicated the name/status and buried the params an extra expand deep.
@@ -229,7 +229,8 @@ const ToolInvokeBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, 
   const { t } = useTranslation()
   const args = isRecord(view.input) ? view.input : undefined
   const innerName = typeof args?.name === 'string' ? args.name : undefined
-  const innerParams = isRecord(args?.params) ? args.params : undefined
+  const rawInnerParams = args?.arguments !== undefined ? args.arguments : args?.params
+  const innerParams = isRecord(rawInnerParams) ? rawInnerParams : undefined
 
   if (!innerName) {
     return (
@@ -397,7 +398,7 @@ const CopyButton = ({ className, type = 'button', ...props }: ComponentPropsWith
   <button
     type={type}
     className={[
-      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
+      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-[color,background-color,opacity] duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
       className
     ]
       .filter(Boolean)

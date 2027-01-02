@@ -1,5 +1,12 @@
 import { GatewayInternalServerError } from '@ai-sdk/gateway'
-import { APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeValidationError } from 'ai'
+import {
+  APICallError,
+  EmptyResponseBodyError,
+  InvalidToolInputError,
+  JSONParseError,
+  RetryError,
+  TypeValidationError
+} from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '../../types/error'
@@ -7,8 +14,12 @@ import { toExecutionFailure } from '../executionFailure'
 import {
   extractProviderErrorFromValidationValue,
   getSafeProviderErrorMessage,
+  parseClaudeCodeSyntheticRefusal,
+  PROXY_403_ERROR_MESSAGE,
+  PROXY_403_LARGE_REQUEST_ERROR_MESSAGE,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
+  stripAnthropicAupAttribution,
   stripClaudeCodeRejectionPrefix
 } from '../providerError'
 
@@ -200,6 +211,13 @@ describe('getSafeProviderErrorMessage', () => {
     ).toBe('Service temporarily unavailable')
   })
 
+  it.each(['400 null', '429 null', 'API Error: 400 null (request id: 20251128abcdef)', 'API Error: 429 null'])(
+    'rejects status-only SDK wrapper text: %s',
+    (message) => {
+      expect(getSafeProviderErrorMessage({ message })).toBe('')
+    }
+  )
+
   it.each([
     'Template variable {name} is required',
     'Input [0] must be a string',
@@ -287,6 +305,69 @@ describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
     `API Error: 413 ${PROXY_413_ERROR_MESSAGE}`
   ])('keeps %j intact', (message) => {
     expect(stripClaudeCodeRejectionPrefix(message)).toBe(message)
+  })
+})
+
+describe('parseClaudeCodeSyntheticRefusal', () => {
+  it('parses CLI 0.3.311 refusal text with [1m] suffix and Message ID', () => {
+    const text = [
+      "API Error: cherryin:google/gemini-3.6-flash[1m] can't help with this. Start a new session to continue.",
+      '',
+      'Learn more: https://www.anthropic.com/legal/aup',
+      '',
+      'Message ID: msg_mock_30628'
+    ].join('\n')
+    expect(parseClaudeCodeSyntheticRefusal(text)).toEqual({
+      rawModel: 'cherryin:google/gemini-3.6-flash',
+      messageId: 'msg_mock_30628'
+    })
+  })
+
+  it('parses CLI 0.3.355 refusal wording with safeguards banner and parenthetical AUP URL', () => {
+    const text = [
+      "API Error: cherryin:google/gemini-3.6-flash[1m]'s safeguards flagged this message (https://www.anthropic.com/legal/aup). This sometimes happens with safe, normal conversations. Claude Code can't respond to this message with cherryin:google/gemini-3.6-flash[1m].",
+      '',
+      'Try rephrasing the request in a new session or change your model.',
+      '',
+      'Request ID: req_30628'
+    ].join('\n')
+    expect(parseClaudeCodeSyntheticRefusal(text)).toEqual({
+      rawModel: 'cherryin:google/gemini-3.6-flash',
+      messageId: 'req_30628'
+    })
+  })
+
+  it('parses CLI 0.3.355 "can\'t respond to your last message with" variant', () => {
+    const text =
+      "Claude Code can't respond to your last message with cherryin:google/gemini-3.6-flash[1m]. Safeguards sometimes flag harmless images (https://www.anthropic.com/legal/aup)."
+    expect(parseClaudeCodeSyntheticRefusal(text)).toEqual({
+      rawModel: 'cherryin:google/gemini-3.6-flash'
+    })
+  })
+
+  it.each([
+    'API Error: 400 Bad request',
+    'API Error: 401 Authentication Fails',
+    'API Error: Request rejected (429) · 套餐额度已耗尽。',
+    `API Error: 400 ${PROXY_413_ERROR_MESSAGE}`
+  ])('returns undefined for non-refusal error %j', (text) => {
+    expect(parseClaudeCodeSyntheticRefusal(text)).toBeUndefined()
+  })
+
+  it('does not treat an HTTP 403 AUP policy ban as a synthetic refusal', () => {
+    expect(
+      parseClaudeCodeSyntheticRefusal(
+        'API Error: 403 Account suspended for violating https://www.anthropic.com/legal/aup'
+      )
+    ).toBeUndefined()
+  })
+
+  it('strips Anthropic AUP links cleanly', () => {
+    expect(
+      stripAnthropicAupAttribution(
+        'Refused (https://www.anthropic.com/legal/aup)\n\nLearn more: https://www.anthropic.com/legal/aup\n\nNext step.'
+      )
+    ).toBe('Refused\n\nNext step.')
   })
 })
 
@@ -1193,5 +1274,137 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
         message: 'not an error'
       })
     ).toBeUndefined()
+  })
+})
+
+describe('serializeNestedProviderError for HTTP 403', () => {
+  const html = '<!DOCTYPE html><html><body><h1>403 Forbidden</h1></body></html>'
+  const serialize = (responseBody: string, requestBodyValues: unknown = {}) =>
+    serializeNestedProviderError(
+      new APICallError({
+        message: 'Forbidden',
+        url: 'https://private.invalid',
+        requestBodyValues,
+        statusCode: 403,
+        responseBody
+      })
+    )
+
+  it('names the gateway for an HTML page and the size only when the request was large', () => {
+    expect(serialize(html)).toMatchObject({
+      statusCode: 403,
+      message: PROXY_403_ERROR_MESSAGE,
+      providerErrorCategory: 'permission'
+    })
+    expect(serialize(html, { image: 'a'.repeat(1024 * 1024) })).toMatchObject({
+      statusCode: 403,
+      message: PROXY_403_LARGE_REQUEST_ERROR_MESSAGE,
+      providerErrorCategory: 'payload'
+    })
+  })
+
+  it('measures the request in bytes, so 400,000 Chinese characters count as large', () => {
+    expect(serialize(html, { text: '中'.repeat(400_000) })).toMatchObject({
+      message: PROXY_403_LARGE_REQUEST_ERROR_MESSAGE
+    })
+    expect(serialize(html, { text: 'a'.repeat(400_000) })).toMatchObject({ message: PROXY_403_ERROR_MESSAGE })
+  })
+
+  it('names the gateway when the request size cannot be measured', () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    expect(serialize(html, circular)).toMatchObject({ message: PROXY_403_ERROR_MESSAGE })
+  })
+
+  it('keeps a provider JSON 403 after a large request', () => {
+    expect(serialize('{"error":{"message":"Invalid API key"}}', { image: 'a'.repeat(1024 * 1024) })).toMatchObject({
+      statusCode: 403,
+      message: 'Invalid API key',
+      providerErrorCategory: 'auth'
+    })
+  })
+})
+
+describe('tool-input parse diagnostics (#25237, #25401)', () => {
+  it('preserves the tool name and parse reason without leaking embedded payload text', () => {
+    const longMarkdown = `# Private Plan\n${'x'.repeat(20_000)}`
+    const writeMessage = `Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/secret.md", "content": "${longMarkdown}`
+    const askMessage =
+      'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "private novel draft'
+    const validationMessage =
+      'Invalid input for tool write: Type validation failed: Value: {"path": 123, "content": "private"}.\nError message: Expected string'
+
+    expect(getSafeProviderErrorMessage({ message: writeMessage })).toBe(
+      'Invalid input for tool write: JSON parsing failed.'
+    )
+    expect(getSafeProviderErrorMessage({ message: askMessage })).toBe(
+      'Invalid input for tool AskUserQuestion: JSON parsing failed.'
+    )
+    expect(getSafeProviderErrorMessage({ message: validationMessage })).toBe(
+      'Invalid input for tool write: Type validation failed.'
+    )
+    expect(getSafeProviderErrorMessage({ message: JSON.stringify(askMessage) })).toBe(
+      'Invalid input for tool AskUserQuestion: JSON parsing failed.'
+    )
+  })
+
+  it('falls back to a generic parse diagnostic for container-shaped or path-like tool names without flipping HTTP 400', () => {
+    for (const toolName of [
+      '{"secret":"value"}',
+      '/Users/alice/workspace/secret.ts',
+      'C:\\Users\\alice\\repo\\secret.ts',
+      'tool with spaces'
+    ]) {
+      const jsonMessage = getSafeProviderErrorMessage({
+        message: `Invalid input for tool ${toolName}: JSON parsing failed: Text: {"a":1`
+      })
+      expect(jsonMessage).toBe('Invalid input for tool: JSON parsing failed.')
+      expect(jsonMessage).not.toContain('alice')
+      expect(jsonMessage).not.toContain('secret')
+
+      const validationMessage = getSafeProviderErrorMessage({
+        message: `Invalid input for tool ${toolName}: Type validation failed: Value: {"a":1}`
+      })
+      expect(validationMessage).toBe('Invalid input for tool: Type validation failed.')
+      expect(validationMessage).not.toContain('alice')
+      expect(validationMessage).not.toContain('secret')
+    }
+  })
+
+  it('serializes nested InvalidToolInputError as a payload-free parse diagnostic', () => {
+    const sentinel = 'PRIVATE_MARKDOWN_9f3'
+    const cause = new JSONParseError({
+      text: `{"path":"/workspace/secret.md","content":"${sentinel}`,
+      cause: new SyntaxError(`Unterminated string near ${sentinel}`)
+    })
+    const toolError = new InvalidToolInputError({ toolName: 'write', toolInput: cause.text, cause })
+    const retry = new RetryError({
+      message: `Failed after 1 attempt. Last error: ${toolError.message}`,
+      reason: 'maxRetriesExceeded',
+      errors: [toolError]
+    })
+
+    const serializedDirect = serializeNestedProviderError(toolError)
+    expect(serializedDirect).toMatchObject({
+      name: 'AI_InvalidToolInputError',
+      message: 'Invalid input for tool write: JSON parsing failed.',
+      providerErrorCategory: 'parse',
+      toolName: 'write',
+      stack: null,
+      cause: null
+    })
+    expect(serializedDirect).not.toHaveProperty('toolInput')
+    expect(JSON.stringify(serializedDirect)).not.toContain(sentinel)
+
+    const serializedRetry = serializeNestedProviderError(retry)
+    expect(serializedRetry).toMatchObject({
+      lastError: {
+        name: 'AI_InvalidToolInputError',
+        message: 'Invalid input for tool write: JSON parsing failed.',
+        providerErrorCategory: 'parse',
+        toolName: 'write'
+      }
+    })
+    expect(JSON.stringify(serializedRetry)).not.toContain(sentinel)
   })
 })

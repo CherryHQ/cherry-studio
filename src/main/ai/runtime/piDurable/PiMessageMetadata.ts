@@ -7,9 +7,20 @@ import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/
 import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
+import {
+  GENERATE_IMAGE_TOOL_NAME,
+  type GenerateImageOutput,
+  generateImageOutputSchema,
+  REPORT_ARTIFACTS_TOOL_NAME,
+  reportArtifactsInputSchema
+} from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
-import { CHERRY_MCP_SERVER, matchesCherryServer, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import {
+  CHERRY_MCP_SERVER,
+  matchesCherryServer,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -210,6 +221,12 @@ function asToolResult(result: unknown): AgentToolResult<unknown> | undefined {
   return candidate && Array.isArray(candidate.content) ? candidate : undefined
 }
 
+function extractGeneratedImageDetails(details: unknown): GenerateImageOutput | undefined {
+  if (!isPlainRecord(details)) return undefined
+  const parsed = generateImageOutputSchema.safeParse(details.generatedImages)
+  return parsed.success && parsed.data.length > 0 ? parsed.data : undefined
+}
+
 function projectPiToolOutput(toolName: string, result: unknown): unknown {
   const toolResult = asToolResult(result)
   if (!toolResult) return result ?? null
@@ -218,6 +235,10 @@ function projectPiToolOutput(toolName: string, result: unknown): unknown {
     return toolResult.details ?? toolResult
   }
   if (toolName.startsWith('mcp__')) {
+    if (stripCherryBuiltinPrefixes(toolName) === GENERATE_IMAGE_TOOL_NAME) {
+      const generatedImages = extractGeneratedImageDetails(toolResult.details)
+      if (generatedImages) return generatedImages
+    }
     const mcpResult = toolResult.structuredContent as { structuredContent?: unknown } | undefined
     // The automation card renders the REPL's content blocks; its structuredContent is metadata only.
     if (toolName.startsWith('mcp__automation__')) return mcpResult ?? toolResult

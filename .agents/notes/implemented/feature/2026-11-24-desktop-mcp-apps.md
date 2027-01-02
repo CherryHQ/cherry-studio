@@ -42,7 +42,9 @@ Close the bridge and cancel pending approvals or requests when the surface unmou
 
 ### Presentation and additional capabilities
 
-Report `inline` as the supported display mode. Bound the height of the View as it reports size changes and update host context when the container, theme or locale changes. Keep the result available when the View fails to initialize or needs a display mode or capability the host does not offer.
+Report `inline` as the supported display mode. Bound the height of the View as it reports size changes and update host context when the container, theme or locale changes. Send standardized `hostContext.styles.variables` mapped from Cherry Studio's light and dark design tokens using CSS `light-dark()`, and honor resource `_meta.ui.prefersBorder` (defaulting to a bordered card container when omitted). Keep the result available when the View fails to initialize or needs a display mode or capability the host does not offer.
+
+In a dark host, Chromium paints an opaque white canvas behind an `<iframe>` whose embedded page declares no `color-scheme` whenever the embedding `<iframe>` element has a `dark` used color scheme. The guest shell sets `:root { color-scheme: light dark }` with Cherry Studio's light/dark card or conversation surface background and sets `iframe { background: transparent; color-scheme: normal }` (matching LobeHub's wrapper pattern). Because `normal` resolves to `light`, an App that omits `color-scheme` (such as the GitHub MCP server's cards) matches the iframe's color scheme and renders with a transparent canvas over the host's dark surface, while an App that declares `color-scheme: dark` or `light dark` keeps a dark canvas and receives Cherry Studio's `hostContext.styles.variables`. The guest preload stays restricted to the shell frame (`nodeIntegrationInSubFrames: false`), and the App's HTML, `document.styleSheets`, and text colors remain untouched. Trade-off: an unstyled page with no `color-scheme`, no background, and default black text renders transparent over the dark shell surface.
 
 Treat full screen and picture-in-picture as separate standard display capabilities. [Claude's side panel](https://claude.com/docs/connectors/building/mcp-apps/display-modes), [tools registered by the live View](https://claude.com/docs/connectors/building/mcp-apps/app-tools), global entry points, nested websites, sandbox origins tied to vendor domains, and downloads require separate product and permission decisions. Exposing tools registered by the View to the model would require a live registry and separate lifecycle. Defer `ui/update-model-context`, automatic turns and persistent App state.
 
@@ -58,6 +60,8 @@ Treat full screen and picture-in-picture as separate standard display capabiliti
 - Render App HTML inside the chat document or route bridge calls through a generic MCP client. A separate host and explicit routing keep third-party code isolated and make conversation and source policy enforceable for each request.
 - Use the existing Mobile WebView shell directly. Its interaction and permission decisions are a reference. Electron owns frame identity, request policy and native capability handling on desktop.
 - Emulate the legacy ChatGPT widget runtime. [Pizzaz](https://github.com/openai/openai-apps-sdk-examples/tree/main/pizzaz_server_node) uses the `openai/outputTemplate` alias and `text/html+skybridge`. The host accepts standard declarations and the standard HTML MIME type. It does not inject `window.openai` or recognize OpenAI-only launch metadata.
+- Declare `light dark` or inject a `<style>` tag into the App's HTML. Mutating third-party HTML can override runtime `<meta name="color-scheme">` tags, shift `document.styleSheets` indices, or flip default text on fixed white cards to white.
+- Enable `nodeIntegrationInSubFrames: true` and scan the App DOM in a subframe preload to insert user CSS dynamically. Running preload logic inside untrusted third-party frames weakens the main-frame-only preload isolation boundary, incurs full-document style/layout scans, and cannot reliably model all CSS/SVG paint rules (`display: contents`, CSSOM stylesheet mutations, SVG paint servers, stacking contexts).
 
 ## Verification
 
@@ -72,6 +76,7 @@ Treat full screen and picture-in-picture as separate standard display capabiliti
 - AC9 — `src/main/ai/mcp/mcpAppNetwork.ts`, `src/main/ai/mcp/mcpAppResource.ts`, and `src/main/ai/mcp/__tests__/mcpAppResource.test.ts` enforce `resourceDomains` asset allowlisting and ordinary-result fallback when blocked.
 - AC10 — `src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx` and `src/renderer/components/chat/messages/tools/mcp/McpAppResultCards.tsx` auto-render Apps without external origins, gate external-origin Apps behind confirmation, and keep open views mounted across collapse/resize/scroll.
 - AC11 — `src/main/ai/mcp/mcpAppTool.ts`, `src/main/ai/mcp/mcpAppResource.ts`, and `src/preload/mcpAppGuest.ts` accept only standard MCP Apps declarations/HTML MIME types and never inject `window.openai`.
+- Regression — `src/main/ai/mcp/__tests__/McpAppViewService.test.ts`, `src/main/ai/mcp/__tests__/mcpAppResource.test.ts`, and `src/renderer/components/chat/messages/tools/mcp/__tests__/McpAppResultCards.test.tsx`: catch missing live theme updates when app and OS themes differ, missing standard `hostContext.styles.variables`, broken `prefersBorder` propagation and container framing, shell `iframe` color-scheme regressions, or weakened subframe isolation (`nodeIntegrationInSubFrames`).
 
 ## Consequences
 

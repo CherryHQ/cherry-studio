@@ -16,6 +16,8 @@ Status: implemented
 
 本说明扩展并部分取代[线程与 Harness 归属规范](2026-12-02-agent-thread-harness-ownership.md)：将第 4 节与 AC4 中整会话粒度的 `supersedeIncompatibleRootsTx` 替换为按后端与未引用保留的 `supersedeUnreferencedSameBackendRootsTx`，为 `ExecutionPlan` 新增 `resume_with_delta` 变体，将运行时连接切换延后至实际轮次触发，并补充渠道解绑、切换预览与时间线交接交互。本文同时细化[时间线与上下文迁移提案](2026-11-19-agent-session-timeline-and-context-transfer.md)第 5 节，使 `A -> B -> A` 通过有上限的增量补齐原生复用 `A1`，而非总是新建 `A2`。
 
+> **后续演进：** [统一智能体交接生命周期、容量预算与内联投递防护架构](2026-12-29-agent-handoff-lifecycle-and-budgeting.md)在此架构上补充了跨后端手动 `/compact` 分支级退役与接近满窗 `resume_with_delta` 的分支安全发送前容量滚动，同时完整保留本文定义的按后端保留、兄弟分支保留、惰性切换、预览 IPC 与时间线标记。
+
 ## 决策
 
 ### 1. 按后端保留活跃上下文（`supersedeUnreferencedSameBackendRootsTx`）
@@ -74,7 +76,7 @@ export type ExecutionPlan =
 
 ### 3. Pi Durable 按触发消息生成唯一 `requestId`（`cherry.context-sync:<userMessageId>`）
 
-更新 `packages/agent-runtime-pi-durable/src/runtime.ts` 与 `PiDurableRuntimeConnection` 中的 `initializeContext(text, requestId?)`，使按轮次触发的参考历史或增量同步写入使用：
+更新 `packages/agent-runtime-pi-durable/src/runtime.ts` 与 `PiDurableRuntimeConnection` 中的增量上下文写入（现为 `syncDelta(deltaId, text)`；参见 [seed 交接说明](../bug-fix/2026-12-27-context-seed-handoff-state.md)），使按轮次触发的增量同步写入使用：
 
 ```text
 requestId = `cherry.context-sync:${userMessageId}`

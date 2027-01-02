@@ -42,7 +42,9 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 
 ### 展示和扩展能力
 
-对 App 宣告支持 `inline` 展示模式。根据界面报告的尺寸调整高度，并限制最大高度。容器、主题或语言变化时更新宿主上下文。界面初始化失败，或需要宿主尚未提供的展示模式和能力时，工具结果仍可查看。
+对 App 宣告支持 `inline` 展示模式。根据界面报告的尺寸调整高度，并限制最大高度。容器、主题或语言变化时更新宿主上下文。使用 CSS `light-dark()` 将 Cherry Studio 的明暗设计令牌映射为标准 `hostContext.styles.variables` 下发，并遵守资源的 `_meta.ui.prefersBorder`（未声明时默认提供带边框的卡片容器）。界面初始化失败，或需要宿主尚未提供的展示模式和能力时，工具结果仍可查看。
+
+宿主为深色时，若承载 `<iframe>` 的元素计算配色方案为深色而内嵌页面未声明 `color-scheme`，Chromium 会在内嵌页面后绘制不透明的白色画布。宿主外壳对 `:root` 设置 `color-scheme: light dark` 及 Cherry Studio 对应的明暗卡片/对话底色，并对 `iframe` 设置 `background: transparent; color-scheme: normal`（借鉴 LobeHub 的外壳做法）。由于 `normal` 解析为浅色，未声明 `color-scheme` 的 App（如 GitHub MCP Server 的卡片）与 iframe 配色方案一致，画布保持透明并直接透出宿主深色表面；声明了 `color-scheme: dark` 或 `light dark` 的 App 保持深色画布并接收 Cherry Studio 的 `hostContext.styles.variables`。访客预加载脚本保持仅在宿主外壳主框架运行（`nodeIntegrationInSubFrames: false`），不修改 App 的 HTML、`document.styleSheets` 或文字颜色。已知权衡：既未声明 `color-scheme`、也无任何背景与文字颜色声明的纯裸 HTML 页面会在深色外壳上透明透底。
 
 全屏和画中画是可单独支持的标准展示能力。[Claude 侧栏](https://claude.com/docs/connectors/building/mcp-apps/display-modes)、[由运行中的界面注册的工具](https://claude.com/docs/connectors/building/mcp-apps/app-tools)、全局入口、嵌套网站、绑定到厂商域名的沙箱来源和文件下载，需要单独确定产品行为和权限。若要让模型调用界面注册的工具，还需跟踪运行中的工具目录及其生命周期。`ui/update-model-context`、自动开启对话轮次和持久化 App 状态留待后续支持。
 
@@ -58,6 +60,8 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 - 在对话文档中渲染 App HTML，或用通用 MCP 客户端转发桥接调用。独立宿主与显式转发可隔离第三方代码，并对每次请求执行对话和来源策略。
 - 直接使用移动端 WebView 外壳。其交互和权限设计可作参考。桌面端由 Electron 管理框架身份、请求策略和原生能力。
 - 模拟旧版 ChatGPT 组件运行时。[Pizzaz](https://github.com/openai/openai-apps-sdk-examples/tree/main/pizzaz_server_node)使用 `openai/outputTemplate` 别名和 `text/html+skybridge`。宿主接受标准声明和标准 HTML MIME 类型，不注入 `window.openai`，也不识别仅 OpenAI 使用的启动元数据。
+- 向 App 的 HTML 注入 `light dark` meta 标签或 `<style>` 规则。篡改第三方 HTML 会覆盖脚本动态设置的 `<meta name="color-scheme">`、使 `document.styleSheets` 索引后移，或在固定白色背景的卡片上将默认文字翻转为白色。
+- 开启 `nodeIntegrationInSubFrames: true` 并在子帧预加载脚本中扫描 App DOM 动态插拔用户样式表。在不可信第三方子帧中运行预加载逻辑会削弱仅主框架运行预加载脚本的隔离边界，引入全树样式与布局扫描开销，且无法在 JS 中完备建模 CSS/SVG 绘制规则（如 `display: contents`、CSSOM 样式表变更、SVG 渐变填充、层叠上下文）。
 
 ## 验证
 
@@ -72,6 +76,7 @@ App 完成握手后，发送该次调用的输入和结果，以及语言、尺�
 - AC9 — `src/main/ai/mcp/mcpAppNetwork.ts`、`src/main/ai/mcp/mcpAppResource.ts` 和 `src/main/ai/mcp/__tests__/mcpAppResource.test.ts` 实施 `resourceDomains` 静态资源白名单并在拦截时回退至普通结果。
 - AC10 — `src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx` 和 `src/renderer/components/chat/messages/tools/mcp/McpAppResultCards.tsx` 自动渲染无外部来源的 App、对声明外部来源的 App 等待确认，并在折叠/缩放/滚动期间保持已打开界面挂载。
 - AC11 — `src/main/ai/mcp/mcpAppTool.ts`、`src/main/ai/mcp/mcpAppResource.ts` 和 `src/preload/mcpAppGuest.ts` 仅接受标准 MCP Apps 声明与 HTML MIME 类型，且不注入 `window.openai`。
+- Regression — `src/main/ai/mcp/__tests__/McpAppViewService.test.ts`、`src/main/ai/mcp/__tests__/mcpAppResource.test.ts` 和 `src/renderer/components/chat/messages/tools/mcp/__tests__/McpAppResultCards.test.tsx`：可发现应用主题与系统主题不一致时未实时同步、标准 `hostContext.styles.variables` 缺失、`prefersBorder` 传递或边框容器失效、外壳 `iframe` 配色方案回归，以及子帧隔离（`nodeIntegrationInSubFrames`）被放宽。
 
 ## 后果
 

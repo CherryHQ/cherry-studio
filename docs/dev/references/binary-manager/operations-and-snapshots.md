@@ -19,8 +19,12 @@ This companion guide holds the full operational reference for `BinaryManager` �
 ## Scope
 
 Agent Services installation is a domain-owned exception: `LocalAgentInstallService`
-installs Code CLI presets into the user system using their supported recipes.
-Do not route those installs through `installByName()` or create a shadow mise copy.
+installs Code CLI presets into the user system first using their supported recipes.
+Do not route those installs through `installByName()` or create a shadow mise copy;
+only when system `npm` is missing or rejects an npm Code CLI preset with `EBADENGINE`,
+or when upgrading an existing mise-managed npm Code CLI, may it call the controlled
+`BinaryManager.installManagedNpmCli()` fallback (isolated Node 24 runtime with
+`NPM_CONFIG_ENGINE_STRICT=true`).
 BinaryManager snapshots still discover their runnable `availability`; managed-only
 inventory is not proof of system installation. MCP CLI listing and post-install
 checks combine that inventory with live Code CLI availability.
@@ -62,7 +66,7 @@ Backup and restore transport `feature.binary.tools` as portable custom definitio
 
 The returned record is intentionally a superset of the requested names. It also includes custom registry entries, active operation entries, and discovered `node`/`python` runtime dependencies from mise. Candidate recipes come from the fixed catalog and the custom registry only — an operation-only name carries no recipe and so omits its `application` fact. This lets a newly mounted settings window render a complete management view.
 
-A snapshot obtains live mise data with one `mise ls --json` query and reports a mise executable only after its shim passes the platform-appropriate access check and `mise which` resolves an accessible target; the per-recipe `mise bin-paths --json` fallback above runs only for an installed tool that has no shim of its own. Post-install validation, prune verification, and snapshot derivation share that one runnable proof; they differ only in where the active install entry comes from (a per-recipe `mise ls` for the former two, the batched listing for the latter). System discovery uses the raw login-shell environment so Cherry's directories and `MISE_*` settings cannot make a Cherry executable look like a system executable.
+A snapshot obtains live mise data with one fresh `mise ls --json` query and reports a mise executable only after its shim passes the platform-appropriate access check and `mise which` resolves an accessible target; the per-recipe `mise bin-paths --json` fallback above runs only for an installed tool that has no shim of its own. Separate CLI inventory discovery (`getToolInventory()`) opts into a 30-second in-memory TTL cache with in-flight deduplication that is bypassed during active mutations and invalidated on every mutation revision bump. Post-install validation, prune verification, and snapshot derivation share that one runnable proof; they differ only in where the active install entry comes from (a per-recipe `mise ls` for the former two, the batched listing for the latter). System discovery uses the raw login-shell environment so Cherry's directories and `MISE_*` settings cannot make a Cherry executable look like a system executable.
 
 Snapshots are weakly consistent by design: they do not wait on the mutation mutex. The custom registry, operation cache, mise output, and filesystem may change while a snapshot is assembled. Consumers must treat a snapshot as a display/execution decision for that moment, refresh on `binary.availability_changed`, and drive update/uninstall/repair from `application`, never from `availability` alone.
 
@@ -128,6 +132,8 @@ Python is the one runtime BinaryManager does not ask mise for. mise installs Pyt
 
 After a successful `pipx:` install, BinaryManager drops the global `python` selection with `mise unuse -g --no-prune python`: earlier versions wrote that entry for themselves and leaving it behind keeps mise reporting a runtime it no longer owns as active. `--no-prune` is required, not cosmetic — plain `mise unuse` uninstalls the version as well, and a `pipx:` tool installed by an earlier version has a `pyvenv.cfg` pointing straight into that install directory. The step is skipped when the user added Python as a custom tool, since that selection is theirs, and a failure is logged rather than failing an install that already succeeded.
 
+On Intel macOS (`darwin-x64`), `pipx:babeldoc-stream` installs set `UV_NO_BUILD=1` on `mise use` (including China mirror retries) and pass `--no-build` to post-install `uv pip install`. Because recent `cryptography` and `pymupdf` releases dropped macOS `x86_64` wheels, disallowing sdist builds forces `uv` to select versions with prebuilt `x86_64` or `universal2` wheels instead of falling back to failing native source builds.
+
 ### Failure outcomes
 
 | Failure point | Authoritative outcome |
@@ -170,7 +176,7 @@ export CHERRY_GITHUB_TOKEN=ghp_xxx
 
 When the region service identifies China, BinaryManager supplies npm and pip mirror defaults to its isolated mise subprocess. An explicit user value wins over a regional default.
 
-Settings → Tools → Local Tools → Advanced install settings persists the GitHub mirror, GitHub token, npm registry, pip index URL, and signature-verification fields together under `feature.binary.install_settings`. These values affect only the isolated install subprocess, never the execution environment of installed CLIs. Empty URL/token values retain default behavior, and signature verification defaults to enabled.
+Settings → Built-in Tools → Local Tools → Advanced install settings persists the GitHub mirror, GitHub token, npm registry, pip index URL, and signature-verification fields together under `feature.binary.install_settings`. These values affect only the isolated install subprocess, never the execution environment of installed CLIs. Empty URL/token values retain default behavior, and signature verification defaults to enabled.
 
 ## Adding a tool
 

@@ -77,6 +77,124 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   )
 
+  it('keeps HypePaper opt-in and prompts before spending AI credits or changing account state', () => {
+    const server = preset('@cherry/hypepaper')!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://api.hypepaper.app/api/v1/mcp/oauth',
+      isActive: false
+    })
+    const installed = { ...server, id: 'hypepaper', isActive: true }
+    for (const tool of [
+      'expert_ask',
+      'api_get_llm',
+      'library_synthesize_papers',
+      'library_compare_methods',
+      'sota_alarm_watch',
+      'sota_alarm_unwatch',
+      'sota_alarm_ack'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'search' })).toEqual({ enabled: true, approval: 'auto' })
+  })
+
+  it('keeps SupaBird opt-in and prompts before publishing, scheduling, deleting or spending credits', () => {
+    const server = preset(BuiltinMcpServerNames.supabird)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://api.supabird.io/mcp', isActive: false })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'supabird', isActive: true }
+    for (const tool of [
+      'schedule_post',
+      'schedule_saved_post',
+      'cross_post',
+      'unschedule_post',
+      'edit_post',
+      'save_draft',
+      'reply_to_comment',
+      'reply_to_discover_post',
+      'set_comment_rules',
+      'remove_posting_slot',
+      'delete_content_machine_search',
+      'generate_ideas',
+      'search_tweets'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'get_drafts',
+      'get_scheduled_posts',
+      'get_connected_socials',
+      'get_posting_slots',
+      'check_job_status'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
+  it('keeps Brewser opt-in on the local address and prompts before scripts, signed-in requests and files', () => {
+    const server = preset(BuiltinMcpServerNames.brewser)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'http://127.0.0.1:8080/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'brewser', isActive: true }
+    for (const tool of ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['space_create', 'page_navigate', 'page_snapshot', 'run_hand_off']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
+  it('keeps Markdown Registry opt-in, sends no credentials and prompts before a file or draft is sent', () => {
+    const server = preset(BuiltinMcpServerNames.markdownregistry)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://markdownregistry.com/mcp/registry',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'markdownregistry', isActive: true }
+    for (const tool of ['trace_file', 'check_writing']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'find_files',
+      'file_history',
+      'what_changed',
+      'get_file',
+      'check_installed',
+      'skill_files',
+      'check_folder',
+      'listing_cost'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
+  it('keeps Automatio opt-in, sends no preset credentials and prompts before credits are spent or something is changed', () => {
+    const server = preset(BuiltinMcpServerNames.automatio)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://automatio.ai/api/v1/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'automatio', isActive: true }
+    for (const tool of ['web_read_url', 'browse_web', 'run_task', 'publish_website', 'email_send', 'send_message']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['get_browse_job', 'get_task', 'list_website_jobs', 'browser_batch_status', 'list_chats']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({

@@ -142,7 +142,7 @@ const MathInputDialog: React.FC<MathInputDialogProps> = ({
       ref={containerRef}
       inert={!visible}
       data-state={visible ? 'open' : 'closed'}
-      className="data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 animation-duration-[120ms] fill-mode-both motion-reduce:animate-none motion-reduce:data-[state=closed]:hidden">
+      className="animation-duration-[120ms] fill-mode-both data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none motion-reduce:data-[state=closed]:hidden">
       <Textarea.Input
         value={value}
         rows={4}

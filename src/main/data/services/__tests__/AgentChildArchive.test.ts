@@ -92,7 +92,9 @@ describe('child archive ownership', () => {
       message: { id: messageId, role: 'assistant', data: { parts: [{ type: 'text', text: 'Child output' }] } }
     })
     expect(contexts.child(parent.id, 'native-child', 'spawn', 'Child').id).toBe(child.id)
-    expect(contexts.child(parent.id, 'native-child', 'continuation', 'Child').sessionId).toBe(child.sessionId)
+    const continued = contexts.child(parent.id, 'native-child', 'continuation', 'Child')
+    expect(continued.sessionId).toBe(child.sessionId)
+    expect(continued.spawnToolCallId).toBe('spawn')
     expect(child.sessionId).not.toBe(root)
     expect(child.status).toBe('active')
     expect(() => sessions.assertIndependentSession(child.sessionId)).toThrow('native owner')

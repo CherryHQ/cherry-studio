@@ -45,6 +45,8 @@ import { profileRequestSchemas } from './profile'
 import { providerRequestSchemas } from './provider'
 import { proxyRequestSchemas } from './proxy'
 import { type QuickAssistantEventSchemas, quickAssistantRequestSchemas } from './quickAssistant'
+import { type RedactionEventSchemas, redactionRequestSchemas } from './redaction'
+import { runtimeProvenanceRequestSchemas } from './runtimeProvenance'
 import { type ScreenshotEventSchemas, screenshotRequestSchemas } from './screenshot'
 import { screenshotChatRequestSchemas, type ScreenshotChatEventSchemas } from './screenshotChat'
 import { type SelectionEventSchemas, selectionRequestSchemas } from './selection'
@@ -57,6 +59,7 @@ import { toolResultRequestSchemas } from './toolResult'
 import { traceRequestSchemas } from './trace'
 import { type TranslateEventSchemas, translateRequestSchemas } from './translate'
 import { trashRequestSchemas } from './trash'
+import { vaultRequestSchemas } from './vault'
 import { type VoiceEventSchemas, voiceRequestSchemas } from './voice'
 import { type WebSearchEventSchemas, webSearchRequestSchemas } from './webSearch'
 import { type WebviewEventSchemas, webviewRequestSchemas } from './webview'
@@ -74,6 +77,7 @@ export const ipcRequestSchemas = {
   ...aiRequestSchemas,
   ...agentRequestSchemas,
   ...voiceRequestSchemas,
+  ...vaultRequestSchemas,
   ...apiGatewayRequestSchemas,
   ...analyticsRequestSchemas,
   ...appRequestSchemas,
@@ -117,6 +121,8 @@ export const ipcRequestSchemas = {
   ...proxyRequestSchemas,
   ...providerRequestSchemas,
   ...quickAssistantRequestSchemas,
+  ...redactionRequestSchemas,
+  ...runtimeProvenanceRequestSchemas,
   ...screenshotRequestSchemas,
   ...screenshotChatRequestSchemas,
   ...selectionRequestSchemas,
@@ -160,6 +166,7 @@ export type IpcEventSchemas = AgentEventSchemas &
   NotificationEventSchemas &
   PluginEventSchemas &
   QuickAssistantEventSchemas &
+  RedactionEventSchemas &
   ScreenshotEventSchemas &
   ScreenshotChatEventSchemas &
   SelectionEventSchemas &

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   )),
   mermaidDialog: vi.fn(),
   runScript: vi.fn(),
+  terminal: null as { canRunCommand: boolean; runCommand: ReturnType<typeof vi.fn> } | null,
   t: (key: string) => key,
   writeText: vi.fn()
 }))
@@ -49,6 +50,10 @@ vi.mock('@renderer/services/PyodideService', () => ({
   pyodideService: {
     runScript: mocks.runScript
   }
+}))
+
+vi.mock('@renderer/components/terminal/TerminalResourcesProvider', () => ({
+  useOptionalTerminalResources: () => mocks.terminal
 }))
 
 vi.mock('@renderer/components/Preview/MermaidPreview', () => ({
@@ -87,6 +92,7 @@ describe('CodeBlockView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.terminal = null
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: mocks.writeText }
@@ -340,5 +346,87 @@ describe('CodeBlockView', () => {
     )
 
     expect(screen.queryByRole('button', { name: 'preview.dialog' })).not.toBeInTheDocument()
+  })
+
+  it('shows a direct Run in Terminal toolbar button for shell code blocks in Agent sessions and runs the command', async () => {
+    const user = userEvent.setup()
+    const runCommand = vi.fn().mockResolvedValue(true)
+    mocks.terminal = { canRunCommand: true, runCommand }
+
+    render(
+      <CodeBlockView language="bash" editable={false}>
+        {'gh workflow run preview-release.yml \\\n  --ref main'}
+      </CodeBlockView>
+    )
+
+    const runButton = screen.getByRole('button', { name: 'code_block.run_in_terminal' })
+    expect(runButton).toBeInTheDocument()
+    // Remains directly visible on the toolbar rather than collapsing behind the More overflow button.
+    expect(screen.queryByRole('button', { name: 'code_block.more' })).not.toBeInTheDocument()
+
+    await user.click(runButton)
+    expect(runCommand).toHaveBeenCalledWith('gh workflow run preview-release.yml \\\n  --ref main', {
+      language: 'bash'
+    })
+  })
+
+  it('supports powershell, pwsh, zsh, sh, shell, cmd, and bat blocks in Agent sessions', () => {
+    mocks.terminal = { canRunCommand: true, runCommand: vi.fn().mockResolvedValue(true) }
+
+    for (const lang of ['sh', 'shell', 'zsh', 'powershell', 'pwsh', 'cmd', 'bat']) {
+      const { unmount } = render(
+        <CodeBlockView language={lang} editable={false}>
+          echo hello
+        </CodeBlockView>
+      )
+      expect(screen.getByRole('button', { name: 'code_block.run_in_terminal' })).toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('hides Run in Terminal outside Agent terminal context, during streaming, when execution is disallowed, for empty blocks, or for non-shell languages', () => {
+    const { rerender } = render(
+      <CodeBlockView language="bash" editable={false}>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    mocks.terminal = { canRunCommand: false, runCommand: vi.fn() }
+    rerender(
+      <CodeBlockView language="bash" editable={false}>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    mocks.terminal = { canRunCommand: true, runCommand: vi.fn() }
+    rerender(
+      <CodeBlockView language="bash" editable={false} isStreaming>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    rerender(
+      <CodeBlockView language="bash" editable={false} allowExecution={false}>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    rerender(
+      <CodeBlockView language="bash" editable={false}>
+        {'   \n  '}
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    rerender(
+      <CodeBlockView language="javascript" editable={false}>
+        console.log(1)
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
   })
 })

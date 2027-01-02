@@ -1,12 +1,18 @@
+import { ipcApi } from '@renderer/ipc'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { readTextFile } from '@renderer/utils/file'
+import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
 import { markdownToPlainText } from '@renderer/utils/markdown'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
 import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
 import { getNamingTextContent, getToolCitationExport } from '@renderer/utils/message/find'
-import type { ComposerMessageToken } from '@shared/data/types/uiParts'
+import type { FileHandle } from '@shared/data/types/file'
 import { readCherryMeta } from '@shared/data/types/uiParts'
-import { tryFileUrlToPath } from '@shared/utils/file'
+
+// A period inside "Node.js" or "3.12", or after a leading list number, does not end the sentence.
+const TITLE_PERIOD_REGEX = /(?<!^\d+(?:\.\d+)*)(?:(?<![A-Za-z0-9])\.|\.(?![A-Za-z0-9]))/
+// A comma inside "1,500" is a digit separator.
+const TITLE_COMMA_REGEX = /(?<!\d),|,(?!\d)/
 
 /**
  * 从消息内容中提取标题，限制长度并处理换行和标点符号。用于导出功能。
@@ -21,10 +27,10 @@ export function getTitleFromString(str: string, length: number = 80): string {
     title = title.split('。')[0]
   } else if (title.includes('，')) {
     title = title.split('，')[0]
-  } else if (title.includes('.')) {
-    title = title.split('.')[0]
-  } else if (title.includes(',')) {
-    title = title.split(',')[0]
+  } else if (TITLE_PERIOD_REGEX.test(title)) {
+    title = title.split(TITLE_PERIOD_REGEX)[0]
+  } else if (TITLE_COMMA_REGEX.test(title)) {
+    title = title.split(TITLE_COMMA_REGEX)[0]
   }
 
   if (title.length > length) {
@@ -168,30 +174,34 @@ export const processCitations = (
 
 /**
  * Reads each pasted-text file part's stored content, keyed by `fileTokenSourceId`, so
- * copy reproduces the pasted text. An unreadable file, or a URL that is not a file path,
- * falls back to the token label.
- * Distinct source IDs are read concurrently; duplicate IDs retry later paths until one succeeds.
+ * copy reproduces the pasted text. Resolve managed files by ID because a saved URL
+ * may point to an old data directory. Unreadable files fall back to the token label.
+ * Distinct source IDs are read concurrently; duplicate IDs retry later handles until one succeeds.
  */
 async function readPastedTextFileContents(messages: readonly ExportableMessage[]): Promise<Map<string, string>> {
-  const candidatesBySourceId = new Map<string, string[]>()
+  const candidatesBySourceId = new Map<string, FileHandle[]>()
   for (const message of messages) {
     for (const part of message.parts ?? []) {
       if (part.type !== 'file') continue
       const meta = readCherryMeta(part)
       if (meta?.composerFileKind !== 'pasted-text' || !meta.fileTokenSourceId) continue
-      const path = part.url ? tryFileUrlToPath(part.url) : undefined
-      if (path === undefined) continue
+      const handle = fileHandleFromPart(part)
+      if (!handle) continue
       const existing = candidatesBySourceId.get(meta.fileTokenSourceId)
-      if (existing) existing.push(path)
-      else candidatesBySourceId.set(meta.fileTokenSourceId, [path])
+      if (existing) existing.push(handle)
+      else candidatesBySourceId.set(meta.fileTokenSourceId, [handle])
     }
   }
 
   const contents = new Map<string, string>()
   await Promise.all(
-    [...candidatesBySourceId].map(async ([sourceId, paths]) => {
-      for (const path of paths) {
+    [...candidatesBySourceId].map(async ([sourceId, handles]) => {
+      for (const handle of handles) {
         try {
+          const path =
+            handle.kind === 'entry'
+              ? await ipcApi.request('file.get_physical_path', { id: handle.entryId })
+              : handle.path
           contents.set(sourceId, await readTextFile(path, { detectEncoding: true }))
           return
         } catch {
@@ -203,28 +213,18 @@ async function readPastedTextFileContents(messages: readonly ExportableMessage[]
   return contents
 }
 
-function createPastedTextTokenTextResolver(
-  contents: ReadonlyMap<string, string>
-): (token: ComposerMessageToken, index: number) => string {
-  return (token) => {
-    if (token.kind === 'file') {
-      const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
-      const content = sourceId ? contents.get(sourceId) : undefined
-      if (content !== undefined) return content
-    }
-    return getComposerTokenClipboardText(token)
-  }
-}
+/**
+ * `markdownToPlainText` takes `[1][2]` for a reference link and keeps only `1`, so the numbers
+ * `copyableTextContent` produces are masked while it runs. A linked `[1](url)` is not masked.
+ */
+const citedTextToPlainText = (content: string): string =>
+  markdownToPlainText(content.replace(/\[(\d+)\](?![(:])/g, '\uE001$1\uE002')).replace(/\uE001(\d+)\uE002/g, '[$1]')
 
-const formatMessageAsPlainText = (
-  message: ExportableMessage,
-  getTokenText?: (token: ComposerMessageToken, index: number) => string
-): string => {
+const formatMessageAsPlainText = (message: ExportableMessage, contents: ReadonlyMap<string, string>): string => {
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  const plainTextContent = markdownToPlainText(copyableTextContent(message, getTokenText)).trim()
-  return `${roleText}\n${plainTextContent}`
+  return `${roleText}\n${copyableTextContent(message, contents)}`
 }
 
 /**
@@ -236,21 +236,49 @@ const formatMessageAsPlainText = (
  * runs: left in, `remove-markdown` mangles a chain of them down to a bare
  * `cite:<id>` and the internal id ends up on the clipboard.
  */
-const copyableTextContent = (
-  message: ExportableMessage,
-  getTokenText?: (token: ComposerMessageToken, index: number) => string
-): string => {
-  const content = getComposerTextFromMessage(message, getNamingTextContent(message), getTokenText)
-  return getToolCitationExport(message, content).content
+const copyableTextContent = (message: ExportableMessage, contents: ReadonlyMap<string, string>): string => {
+  // Pasted files are literal text. Expanding them before citation and Markdown cleanup can erase entire XML files.
+  const text = getNamingTextContent(message)
+  const pastes: string[] = []
+  let sentinel = '\uE003'
+  while (text.includes(sentinel)) sentinel += '\uE003'
+  const content = getComposerTextFromMessage(message, text, (token) => {
+    if (token.kind === 'file') {
+      const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
+      const pasted = sourceId ? contents.get(sourceId) : undefined
+      if (pasted !== undefined) {
+        pastes.push(pasted)
+        return `${sentinel}${pastes.length - 1}${sentinel}`
+      }
+    }
+    return getComposerTokenClipboardText(token)
+  })
+  const format = (value: string) => citedTextToPlainText(getToolCitationExport(message, value).content)
+  const plain = format(content).trim()
+  if (!pastes.length) return plain
+  const markers = new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g')
+  if (plain.match(markers)?.length === pastes.length) {
+    return plain.replace(markers, (_, index) => pastes[Number(index)])
+  }
+
+  // A citation or reference definition can consume a marker. Format the original prose on each side separately.
+  return content
+    .trim()
+    .split(markers)
+    .map((part, index) => {
+      if (index % 2) return pastes[Number(part)]
+      if (!part) return ''
+      return format(part.replaceAll(']: ', `]${sentinel}: `)).replaceAll(sentinel, '')
+    })
+    .join('')
 }
 
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
   const contents = await readPastedTextFileContents([message])
-  return markdownToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
+  return copyableTextContent(message, contents)
 }
 
 export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {
   const contents = await readPastedTextFileContents(messages)
-  const getTokenText = createPastedTextTokenTextResolver(contents)
-  return messages.map((message) => formatMessageAsPlainText(message, getTokenText)).join('\n\n')
+  return messages.map((message) => formatMessageAsPlainText(message, contents)).join('\n\n')
 }

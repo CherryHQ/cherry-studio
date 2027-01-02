@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -9,6 +10,7 @@ import type * as FileUtils from '@main/utils/file'
 
 import {
   DOWNLOAD_IDLE_TIMEOUT_MS,
+  downloadFile,
   fetchTextVerified,
   rankMirrorsBySpeed,
   resumablePartialBytesSync,
@@ -696,6 +698,51 @@ describe('parallel Range downloads', () => {
     expect(atomicTempFilesFor(dest)).toEqual([])
     expect(fractions).toEqual([...fractions].sort((a, b) => a - b))
     expect(fractions.at(-1)).toBe(1)
+  })
+
+  it('leaves no copy of a model in the browser cache, whichever way it is downloaded', async () => {
+    const MiB = 1024 * 1024
+    const model = Buffer.alloc(5 * MiB, 'model')
+    const url = 'https://huggingface.co/org/repo/resolve/main/model.gguf'
+    const token = 'https://huggingface.co/api/models/org/repo/xet-read-token/main'
+    const request = Object.assign(new EventEmitter(), {
+      abort: vi.fn(),
+      end: (): void => {
+        const link = `<${token}>; rel="xet-auth", <https://cas-server.xethub.hf.co/v1/reconstructions/hash>; rel="xet-reconstruction-info"`
+        request.emit('redirect', 302, 'HEAD', '', { 'x-xet-hash': 'hash', link })
+      }
+    })
+    vi.mocked(net.request).mockReturnValueOnce(request as unknown as ReturnType<typeof net.request>)
+    const cacheModes = new Map<string, RequestCache | undefined>()
+    vi.mocked(net.fetch).mockImplementation((async (input: unknown, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get('range')
+      cacheModes.set(`${String(input)} ${range}`, init?.cache)
+      // Without a token the Xet download gives up, and plain ranges take over.
+      if (input === token) return new Response(null, { status: 503 })
+      if (input !== url) throw new Error('net::ERR_CONNECTION_REFUSED')
+      const [start, end] = range!.slice('bytes='.length).split('-').map(Number)
+      return partialResponse(model, start, end, model.length)
+    }) as unknown as typeof net.fetch)
+
+    const destination = path.join(workDir, 'model.gguf')
+    await downloadFile({
+      urls: ['https://mirror.example/model.gguf', url],
+      destination,
+      target: 'model',
+      sha256: await sha256Of(model),
+      sizeBytes: model.length,
+      signal: new AbortController().signal,
+      rangeOptions: { minBytes: MiB, chunkBytes: 3 * MiB }
+    })
+
+    expect(readFileSync(destination).equals(model)).toBe(true)
+    expect(Object.fromEntries(cacheModes)).toEqual({
+      [`https://mirror.example/model.gguf bytes=0-${MiB - 1}`]: 'no-store',
+      [`${url} bytes=0-${MiB - 1}`]: 'no-store',
+      [`${token} null`]: 'no-store',
+      [`${url} bytes=0-${3 * MiB - 1}`]: 'no-store',
+      [`${url} bytes=${3 * MiB}-${5 * MiB - 1}`]: 'no-store'
+    })
   })
 
   it('falls back seamlessly to a single stream on 200 OK with only one request', async () => {

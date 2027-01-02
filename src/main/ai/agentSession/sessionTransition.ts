@@ -301,14 +301,7 @@ export function resolveTurnHandover(
     return { history: { kind: 'none' } }
   }
 
-  if (
-    effectiveContext &&
-    !agentSessionMessageService.hasContextModelInput(input.sessionId, effectiveContext.id) &&
-    (effectiveContext.handoffStatus === 'pending' ||
-      (effectiveContext.status !== 'active' &&
-        effectiveContext.handoffStatus !== 'delivered' &&
-        Boolean(effectiveContext.projectionState?.referenceHistory)))
-  ) {
+  if (effectiveContext?.handoffStatus === 'pending' && effectiveContext.handoffCutoffMessageId !== null) {
     return {
       history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
       handoff: buildContextHandoffData('full', lastCommittedAgent, latestContext, input.agent)
@@ -318,8 +311,7 @@ export function resolveTurnHandover(
   if (
     effectiveContext &&
     (userRow?.contextId === effectiveContext.id || userRow?.inputContextId === effectiveContext.id) &&
-    effectiveContext.handoffStatus === 'none' &&
-    !effectiveContext.projectionState?.referenceHistory
+    effectiveContext.handoffStatus === 'none'
   ) {
     return {
       history: { kind: 'none' },
@@ -344,7 +336,7 @@ export function resolveTurnHandover(
   if (
     plan.kind === 'create_fresh' &&
     plan.handoffCutoffMessageId !== null &&
-    (!effectiveContext || effectiveContext.status !== 'active')
+    (!effectiveContext || (effectiveContext.status !== 'active' && effectiveContext.handoffStatus !== 'delivered'))
   ) {
     return {
       history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },

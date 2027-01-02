@@ -122,4 +122,6 @@ export type ChannelFormProps = {
   agentPermissionMode?: AgentPermissionMode
   /** Modes the owning Agent's runtime supports; every mode when omitted. */
   permissionModes?: readonly AgentPermissionMode[]
+  /** The owning Agent is Cherry Assistant, so the permission setting says who can have it run commands. */
+  isCherryAssistant?: boolean
 }

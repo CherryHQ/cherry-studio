@@ -11,6 +11,7 @@ import { getToolCallRawOutput, isToolCallActive, isToolCallError, type ToolCallV
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { TruncatedIndicator } from '../shared/GenericTools'
 import { WebProviderMark } from '../shared/ProviderMark'
+import { extractToolErrorText } from '../toolError'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { SourceLink } from '../webSearch/SourceLink'
 import { sourceUrl } from './sourceUrl'
@@ -184,9 +185,14 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
     ((display.items === null && Boolean(deferredOutput)) ||
       (display.items?.length ?? 0) > 0 ||
       Boolean(display.fallbackText))
+  // Only the normalized error envelope carries the failure text; a foreign opaque payload must keep its own label.
+  const failureText =
+    view.execution.phase === 'error' && isRecord(rawOutput) && rawOutput.isError === true
+      ? extractToolErrorText(rawOutput)
+      : undefined
   const label = <MessageWebSearchToolLabel view={view} rawOutput={rawOutput} display={display} />
 
-  if (!hasResults) return label
+  if (!hasResults && !failureText) return label
 
   return (
     <div className="group/tool my-px first:mt-0 first:pt-0">
@@ -201,8 +207,10 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
         renderBody={() =>
           deferredOutput && display.items === null ? (
             <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} fallbackText={display.fallbackText} />
-          ) : (
+          ) : hasResults ? (
             <MessageWebSearchToolBody display={display} />
+          ) : (
+            <pre className="m-0 font-mono text-xs break-words whitespace-pre-wrap text-foreground">{failureText}</pre>
           )
         }
       />
@@ -224,7 +232,7 @@ export const MessageWebSearchToolBody = ({ display }: { display: ExtractedWebSea
         const content = (
           <>
             <span className="flex min-w-0 items-baseline gap-2">
-              <span aria-hidden className="text-xs tabular-nums text-muted-foreground">
+              <span aria-hidden className="text-xs text-muted-foreground tabular-nums">
                 {index + 1}
               </span>
               <span className="min-w-0 flex-1 truncate">{title || result.url.split(/[?#]/)[0].replace(/.*@/, '')}</span>
@@ -262,7 +270,7 @@ function WebSearchText({ text }: { text: string }) {
   const truncated = end < text.length
   return (
     <div>
-      <pre className="m-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">
+      <pre className="m-0 text-[13px] leading-5 break-words whitespace-pre-wrap text-foreground">
         {text.slice(offset, end)}
       </pre>
       {truncated && <TruncatedIndicator originalLength={new TextEncoder().encode(text).byteLength} />}

@@ -9,6 +9,11 @@ describe('DefaultPreferences', () => {
     expect(DefaultPreferences.default['chat.code.html_artifact.default_view']).toBe('preview')
   })
 
+  it('defaults chat stream idle and tool-approval wait timeouts to 120 minutes', () => {
+    expect(DefaultPreferences.default['chat.stream.idle_timeout_minutes']).toBe(120)
+    expect(DefaultPreferences.default['chat.stream.approval_idle_timeout_minutes']).toBe(120)
+  })
+
   it('keeps notification history enabled while sound, usage popups and an unset budget remain opt-in', () => {
     const defaults = DefaultPreferences.default as Record<string, unknown>
     expect({

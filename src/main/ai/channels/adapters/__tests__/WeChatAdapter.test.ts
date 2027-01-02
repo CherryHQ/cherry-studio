@@ -1,14 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { t } from '@main/i18n'
+
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
-  }
-}))
-
-vi.mock('electron', () => ({
-  app: {
-    getPath: () => '/mock/userData'
   }
 }))
 
@@ -46,6 +42,7 @@ vi.mock('../wechat/WeChatProtocol', () => ({
 
 import { createWeChatAdapter } from '../wechat/WeChatAdapter'
 import { WeixinBot } from '../wechat/WeChatProtocol'
+import { connectWithRuntime } from './connectWithRuntime'
 
 describe('WeChatAdapter', () => {
   beforeEach(() => {
@@ -100,6 +97,24 @@ describe('WeChatAdapter', () => {
       type: 'wechat',
       data: { channelId: 'ch-1', url: '', status: expected, userId: undefined }
     })
+  })
+
+  it('leaves an expired interactive login waiting for the user', async () => {
+    vi.useFakeTimers()
+    mockBot.hasCredentials.mockResolvedValue(false)
+    mockBot.login.mockRejectedValue(
+      new Error('QR login failed after 3 expired QR codes. Use config tool to reconnect.')
+    )
+    const adapter = createAdapter()
+    const status = vi.fn()
+    adapter.on('qrLogin', status)
+
+    await connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(status).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'expired' }) })
+    )
+    expect(mockBot.login).toHaveBeenCalledOnce()
   })
 
   it('disconnect() stops the bot', async () => {
@@ -197,6 +212,56 @@ describe('WeChatAdapter', () => {
         text: 'Hello bot'
       })
     )
+  })
+
+  it('asks the sender to retry when no media arrives and keeps usable parts on partial failure', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const message = vi.fn()
+    adapter.on('message', message)
+    const incoming = { userId: 'user-1', text: '', _imageItems: [{}], _fileItems: [{}] }
+
+    await messageHandler!(incoming)
+    expect(message).not.toHaveBeenCalled()
+    expect(mockBot.reply).toHaveBeenCalledWith(incoming, t('common.channel_message_dropped'))
+
+    mockBot.downloadImage.mockResolvedValueOnce('data:image/png;base64,YQ==')
+    mockBot.reply.mockRejectedValueOnce(new Error('offline'))
+    await messageHandler!({ ...incoming, text: '[video]' })
+    expect(mockBot.reply).toHaveBeenLastCalledWith(expect.anything(), t('common.channel_attachment_dropped'))
+    expect(message).toHaveBeenCalledWith(
+      expect.objectContaining({ text: '[video]', images: [{ media_type: 'image/png', data: 'YQ==' }] })
+    )
+  })
+
+  it.each(['_imageItems', '_fileItems'])('drops quoted media when all %s downloads fail', async (field) => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const delivered = vi.fn()
+    adapter.on('message', delivered)
+    const incoming = { userId: 'user-1', text: '[quote: Earlier message]', hasBodyText: false, [field]: [{}] }
+
+    await messageHandler!(incoming)
+
+    expect(delivered).not.toHaveBeenCalled()
+    expect(mockBot.reply).toHaveBeenCalledExactlyOnceWith(incoming, t('common.channel_message_dropped'))
+  })
+
+  it('preserves quote-only text without attachments and messages from callers without body metadata', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const delivered = vi.fn()
+    adapter.on('message', delivered)
+    const text = '[quote: Earlier message]'
+
+    await messageHandler!({ userId: 'user-1', type: 'text', text, hasBodyText: false })
+    expect(delivered).toHaveBeenLastCalledWith(expect.objectContaining({ text }))
+    expect(mockBot.reply).not.toHaveBeenCalled()
+
+    delivered.mockClear()
+    await messageHandler!({ userId: 'user-1', type: 'text', text: 'new body', _imageItems: [{}] })
+    expect(delivered).toHaveBeenCalledWith(expect.objectContaining({ text: 'new body' }))
+    expect(mockBot.reply).toHaveBeenCalledWith(expect.anything(), t('common.channel_attachment_dropped'))
   })
 
   it('message handler emits command events for /new', async () => {

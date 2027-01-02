@@ -57,7 +57,7 @@ interface KnowledgePageContextValue {
   editingGroup: EditableKnowledgeGroup | null
   restoringBase: KnowledgeBase | null
   restoreBaseInitialValues: KnowledgeRestoreBaseInitialValues | undefined
-  isAddSourceDialogOpen: boolean
+  pendingAddId: number | undefined
   pendingAddSource: KnowledgeItemType | undefined
   pendingAddFiles: File[] | undefined
   pendingAddDirectoryPaths: AbsoluteFilePath[] | undefined
@@ -140,10 +140,14 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
   const [restoreBaseInitialValues, setRestoreBaseInitialValues] = useState<
     KnowledgeRestoreBaseInitialValues | undefined
   >()
-  const [isAddSourceDialogOpen, setIsAddSourceDialogOpen] = useState(false)
-  const [pendingAddSource, setPendingAddSource] = useState<KnowledgeItemType | undefined>()
-  const [pendingAddFiles, setPendingAddFiles] = useState<File[] | undefined>()
-  const [pendingAddDirectoryPaths, setPendingAddDirectoryPaths] = useState<AbsoluteFilePath[] | undefined>()
+  const nextAddId = useRef(0)
+  const [pendingAdd, setPendingAdd] = useState<{
+    id: number
+    baseId: string
+    source?: KnowledgeItemType
+    files?: File[]
+    directoryPaths?: AbsoluteFilePath[]
+  }>()
   const [isRagConfigDrawerOpen, setIsRagConfigDrawerOpen] = useState(false)
   const [isRecallTestDrawerOpen, setIsRecallTestDrawerOpen] = useState(false)
   const [isCreateBaseDialogOpen, setIsCreateBaseDialogOpen] = useState(false)
@@ -234,6 +238,7 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
   useEffect(() => {
     resetBaseNavigation()
     setSelectedItemId(null)
+    setPendingAdd((current) => (current?.baseId === selectedBaseId ? current : undefined))
   }, [selectedBaseId, resetBaseNavigation])
 
   useEffect(() => {
@@ -273,12 +278,15 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
 
   const openAddSourceDialog = useCallback(
     (source?: KnowledgeItemType, files?: File[], directoryPaths?: AbsoluteFilePath[]) => {
-      setPendingAddSource(source)
-      setPendingAddFiles(files?.length ? files : undefined)
-      setPendingAddDirectoryPaths(directoryPaths?.length ? directoryPaths : undefined)
-      setIsAddSourceDialogOpen(true)
+      setPendingAdd({
+        id: ++nextAddId.current,
+        baseId: selectedBaseId,
+        source,
+        files: files?.length ? files : undefined,
+        directoryPaths: directoryPaths?.length ? directoryPaths : undefined
+      })
     },
-    []
+    [selectedBaseId]
   )
 
   const openRagConfigDrawer = useCallback(() => {
@@ -326,14 +334,13 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
     }
   }, [])
 
-  const handleAddSourceDialogOpenChange = useCallback((open: boolean) => {
-    setIsAddSourceDialogOpen(open)
-    if (!open) {
-      setPendingAddSource(undefined)
-      setPendingAddFiles(undefined)
-      setPendingAddDirectoryPaths(undefined)
-    }
-  }, [])
+  const handleAddSourceDialogOpenChange = useCallback(
+    (open: boolean) => {
+      // A previous import can finish after another dialog has opened.
+      if (!open) setPendingAdd((current) => (current === pendingAdd ? undefined : current))
+    },
+    [pendingAdd]
+  )
 
   const handleCreateGroupDialogOpenChange = useCallback((open: boolean) => {
     setIsCreateGroupDialogOpen(open)
@@ -479,10 +486,10 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
       editingGroup,
       restoringBase,
       restoreBaseInitialValues,
-      isAddSourceDialogOpen,
-      pendingAddSource,
-      pendingAddFiles,
-      pendingAddDirectoryPaths,
+      pendingAddId: pendingAdd?.baseId === selectedBaseId ? pendingAdd.id : undefined,
+      pendingAddSource: pendingAdd?.source,
+      pendingAddFiles: pendingAdd?.files,
+      pendingAddDirectoryPaths: pendingAdd?.directoryPaths,
       isRagConfigDrawerOpen,
       isRecallTestDrawerOpen,
       isCreateBaseDialogOpen,
@@ -548,10 +555,7 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
       handleRenameGroupDialogOpenChange,
       handleRestoreBaseDialogOpenChange,
       handleRestoreBaseRestored,
-      isAddSourceDialogOpen,
-      pendingAddFiles,
-      pendingAddDirectoryPaths,
-      pendingAddSource,
+      pendingAdd,
       isRagConfigDrawerOpen,
       isRecallTestDrawerOpen,
       handleRagConfigDrawerOpenChange,

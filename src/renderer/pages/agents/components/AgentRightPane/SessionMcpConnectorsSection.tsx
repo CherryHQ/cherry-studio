@@ -2,7 +2,8 @@ import { AlertCircle, CheckCircle2, Loader2, X, XCircle } from 'lucide-react'
 import { createContext, type ReactNode, use, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import type { McpEventSubscriptionSummary, McpTaskDetail, McpTaskSummary } from '@cherrystudio/protocol/domain/mcp'
+import { Button, Icon } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
@@ -14,8 +15,6 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
-import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
 
 const logger = loggerService.withContext('SessionMcpConnectors')
 const MAX_RETAINED_SETTLED_TASKS = 3
@@ -70,18 +69,18 @@ function taskStatusLabelKey(status: McpTaskSummary['status']): string {
 
 function renderTaskIcon(status: McpTaskSummary['status']) {
   if (status === 'input_required') {
-    return <AlertCircle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+    return <Icon icon={AlertCircle} size="sm" tone="warning" />
   }
   if (status === 'working') {
-    return <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
+    return <Icon icon={Loader2} size="sm" tone="primary" className="animate-spin" />
   }
   if (status === 'completed') {
-    return <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+    return <Icon icon={CheckCircle2} size="sm" tone="success" />
   }
   if (status === 'failed') {
-    return <XCircle aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
+    return <Icon icon={XCircle} size="sm" tone="destructive" />
   }
-  return <XCircle aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+  return <Icon icon={XCircle} size="sm" tone="muted" />
 }
 
 export const WATCH_STATUS_LABEL_KEYS: Record<McpEventSubscriptionSummary['status'], string> = {
@@ -187,7 +186,7 @@ export function SessionMcpActivityProvider({
     void Promise.all(
       vanished.map((item) =>
         dataApiService
-          .get(`/mcp-tasks/${item.id}`)
+          .get(`/mcp-tasks/${item.id}`, { query: { sessionId } })
           .then((detail) => detail ?? null)
           .catch(() => null)
       )
@@ -210,7 +209,7 @@ export function SessionMcpActivityProvider({
     return () => {
       cancelled = true
     }
-  }, [queryEnabled, tasks])
+  }, [queryEnabled, sessionId, tasks])
 
   const runAction = async (
     id: string,
@@ -263,7 +262,7 @@ export function SessionMcpActivityProvider({
   const openRespondTask = async (taskId: string) => {
     setBusyId(taskId)
     try {
-      const detail = await dataApiService.get(`/mcp-tasks/${taskId}`)
+      const detail = await dataApiService.get(`/mcp-tasks/${taskId}`, { query: { sessionId } })
       if (detail && detail.status === 'input_required') setReviewDetail(detail)
     } catch (error) {
       logger.warn('Failed to inspect MCP task details', error as Error)
@@ -353,7 +352,7 @@ export function SessionMcpActivityProvider({
         cancelTask: (taskId) =>
           runAction(
             taskId,
-            () => ipcApi.request('mcp.task.cancel', { taskId }),
+            () => ipcApi.request('mcp.task.cancel', { taskId, sessionId }),
             'Failed to cancel MCP task',
             refetchTasks
           ),

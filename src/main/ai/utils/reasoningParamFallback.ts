@@ -22,8 +22,11 @@ const logger = loggerService.withContext('aiCore.utils.reasoningParamFallback')
  *     diagnosis layer.
  *   - Retries at most once: if the stripped request is rejected too, that
  *     second response is returned as-is.
+ *   - A successful retry is cached per endpoint, model, and value signature,
+ *     so later matching requests strip up front without repeating the 400.
+ *     The cache never stores URLs.
  *   - Non-400 responses return before the request body is parsed, so the
- *     success path pays no parse/serialize cost.
+ *     success path pays no parse/serialize cost until a signature is cached.
  *   - Non-JSON or non-string bodies (model listing GETs, multipart uploads)
  *     are never inspected or rewritten.
  *   - The fallback warning never logs the request URL: custom gateways can
@@ -34,7 +37,7 @@ const logger = loggerService.withContext('aiCore.utils.reasoningParamFallback')
 const REASONING_BODY_KEYS = ['reasoning_effort', 'reasoning'] as const
 
 /** Structured error fields naming the rejected parameter (OpenAI-style envelopes). */
-const STRUCTURED_PARAM_PATTERN = /^reasoning(?:_effort)?(?:\.[A-Za-z_]\w*|\[\d+\])*$/
+const STRUCTURED_PARAM_PATTERN = /^(?:reasoning(?:_effort)?|output_config\.effort)(?:\.[A-Za-z_]\w*|\[\d+\])*$/
 
 /** Keep model-subject diagnostics intact even when a model's name equals a field. */
 const MODEL_SUBJECT_PATTERN =
@@ -42,17 +45,22 @@ const MODEL_SUBJECT_PATTERN =
 
 /** Message-only rejection must identify the complete field or its effort value. */
 const MESSAGE_REJECTION_PATTERN =
-  /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*)?["'`]?reasoning(?:_effort|\.effort)?["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)|(?:(?<!\w)(["'`])reasoning(?:_effort|\.effort)?\1|(?:^|\s)reasoning(?:_effort|\.effort)?)\s+(?:(?:(?:request\s+)?(?:argument|parameter)|field)\s+|value\s+["'`][^"'`\r\n]+["'`]\s+)?(?:is\s+)?(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\b|(?:^|[\s"'`])reasoning(?:_effort|\.effort)?["'`]?\s+does not support\s+(?:["'`][^"'`\r\n]+["'`]|null\b)/i
+  /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*)?["'`]?(?:reasoning(?:_effort|\.effort)?|output_config\.effort)["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)|(?:(?<!\w)(["'`])(?:reasoning(?:_effort|\.effort)?|output_config\.effort)\1|(?:^|\s)(?:reasoning(?:_effort|\.effort)?|output_config\.effort))\s+(?:(?:(?:request\s+)?(?:argument|parameter)|field)\s+|value\s+["'`][^"'`\r\n]+["'`]\s+)?(?:is\s+)?(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\b|(?:^|[\s"'`])(?:reasoning(?:_effort|\.effort)?|output_config\.effort)["'`]?\s+does not support\s+(?:["'`][^"'`\r\n]+["'`]|null\b)/i
+
+/** Gateways that translate `reasoning_effort` to `output_config.effort` reject the translated value. */
+const OUTPUT_CONFIG_EFFORT_VALUE_REJECTION_PATTERN =
+  /(?:^|[\s"'`])output_config\.effort["'`]?\s*(?::\s*(?:input should be|value error|literal_error|extra inputs are not permitted|not a valid|must be|should be)|(?:is\s+|was\s+)?(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\b|does not support\b)|(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:value\s*[:=]?\s*)?(?:for\s+|of\s+)?["'`]?output_config\.effort["'`]?(?=\s|[.,:;]|$)/i
 
 function isReasoningMessage(message: string): boolean {
   const matchingMessage = message
     .replace(/“(reasoning(?:_effort|\.effort)?)”(?=\s+(?:(?:request\s+)?(?:argument|parameter)|field)\s+)/gi, '"$1"')
     .replace(/‘(reasoning(?:_effort|\.effort)?)’(?=\s+(?:(?:request\s+)?(?:argument|parameter)|field)\s+)/gi, "'$1'")
+  if (OUTPUT_CONFIG_EFFORT_VALUE_REJECTION_PATTERN.test(matchingMessage)) return true
   const rejection = MESSAGE_REJECTION_PATTERN.exec(matchingMessage)
   if (!rejection) return false
   // An explicit parameter subject can follow a model-ID context prefix.
   const explicitParameterRejection =
-    /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*["'`]?reasoning(?:_effort|\.effort)?["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)/i
+    /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*["'`]?(?:reasoning(?:_effort|\.effort)?|output_config\.effort)["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)/i
   if (explicitParameterRejection.test(matchingMessage)) return true
   const modelSubject = MODEL_SUBJECT_PATTERN.exec(matchingMessage)
   return !modelSubject || rejection.index < modelSubject.index
@@ -62,6 +70,42 @@ function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : undefined
+}
+
+function locBlamesReasoningField(loc: unknown): boolean {
+  if (!Array.isArray(loc) || loc.length === 0) return false
+  const last = loc[loc.length - 1]
+  if (typeof last !== 'string') return false
+  if (
+    last === 'reasoning' ||
+    last === 'reasoning_effort' ||
+    last === 'reasoning.effort' ||
+    last === 'output_config.effort'
+  ) {
+    return true
+  }
+  return loc.length >= 2 && loc[loc.length - 2] === 'output_config' && last === 'effort'
+}
+
+function detailEntryRejection(entry: unknown): boolean | undefined {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined
+  const loc = (entry as Record<string, unknown>).loc
+  if (!Array.isArray(loc) || loc.length === 0) return undefined
+  return locBlamesReasoningField(loc)
+}
+
+function detailRejection(details: unknown): boolean | undefined {
+  if (Array.isArray(details)) {
+    let sawLoc = false
+    for (const entry of details) {
+      const result = detailEntryRejection(entry)
+      if (result === undefined) continue
+      sawLoc = true
+      if (result) return true
+    }
+    return sawLoc ? false : undefined
+  }
+  return detailEntryRejection(details)
 }
 
 /**
@@ -84,6 +128,10 @@ function isReasoningRejection(errorText: string): boolean {
     envelope && typeof envelope === 'object' && !Array.isArray(envelope)
       ? (envelope as Record<string, unknown>)
       : undefined
+  if (record) {
+    const recordDetailResult = detailRejection(record.detail)
+    if (recordDetailResult !== undefined) return recordDetailResult
+  }
   const errorField = record?.error
   const detail =
     (errorField && typeof errorField === 'object' && !Array.isArray(errorField)) || nonEmptyString(errorField)
@@ -98,6 +146,9 @@ function isReasoningRejection(errorText: string): boolean {
     const obj = detail as Record<string, unknown>
     const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
     if (param !== undefined) return STRUCTURED_PARAM_PATTERN.test(param)
+    if (obj.code === 'invalid_reasoning_effort') return true
+    const detailArrayResult = detailRejection(obj.detail)
+    if (detailArrayResult !== undefined) return detailArrayResult
     const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail)
     if (message !== undefined) {
       return isReasoningMessage(message)
@@ -107,14 +158,34 @@ function isReasoningRejection(errorText: string): boolean {
   return isReasoningMessage(errorText)
 }
 
+interface StrippedReasoningFields {
+  body: string
+  stripped: string[]
+  model: string
+  signature: string
+}
+
+function canonicalSignatureValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalSignatureValue)
+  if (value !== null && typeof value === 'object') {
+    const recordValue = value as Record<string, unknown>
+    return Object.fromEntries(
+      Object.keys(recordValue)
+        .sort()
+        .map((key) => [key, canonicalSignatureValue(recordValue[key])])
+    )
+  }
+  return value
+}
+
 /**
  * Reads the JSON request body and reports whether it carries a reasoning
- * field, returning the stripped serialization and the removed keys when it
- * does. Returns null when the body is absent, not a string, not JSON, or has
- * no reasoning field.
+ * field, returning the stripped serialization, removed keys, model id, and a
+ * value signature for the removed fields. Returns null when the body is
+ * absent, not a string, not JSON, or has no reasoning field.
  * The stripped body also drops `reasoning.encrypted_content` from `include`.
  */
-function stripReasoningFields(body: BodyInit | null | undefined): { body: string; stripped: string[] } | null {
+function stripReasoningFields(body: BodyInit | null | undefined): StrippedReasoningFields | null {
   if (typeof body !== 'string') return null
 
   let parsed: unknown
@@ -129,6 +200,8 @@ function stripReasoningFields(body: BodyInit | null | undefined): { body: string
   const present = REASONING_BODY_KEYS.filter((key) => key in record)
   if (present.length === 0) return null
 
+  const model = typeof record.model === 'string' ? record.model : ''
+  const signature = JSON.stringify(present.map((key) => [key, canonicalSignatureValue(record[key])]))
   for (const key of present) delete record[key]
   if (Array.isArray(record.include)) {
     const remaining = record.include.filter((entry) => entry !== 'reasoning.encrypted_content')
@@ -137,20 +210,67 @@ function stripReasoningFields(body: BodyInit | null | undefined): { body: string
       else delete record.include
     }
   }
-  return { body: JSON.stringify(record), stripped: present }
+  return { body: JSON.stringify(record), stripped: present, model, signature }
+}
+
+const MAX_REJECTED_SIGNATURES = 64
+const rejectedSignatures = new Map<string, true>()
+
+function isRejectedSignature(key: string): boolean {
+  if (!rejectedSignatures.has(key)) return false
+  rejectedSignatures.delete(key)
+  rejectedSignatures.set(key, true)
+  return true
+}
+
+function rememberRejectedSignature(key: string): void {
+  if (rejectedSignatures.has(key)) rejectedSignatures.delete(key)
+  rejectedSignatures.set(key, true)
+  while (rejectedSignatures.size > MAX_REJECTED_SIGNATURES) {
+    const oldest = rejectedSignatures.keys().next().value
+    if (oldest !== undefined) rejectedSignatures.delete(oldest)
+  }
+}
+
+export function resetReasoningParamRejectionCache(): void {
+  rejectedSignatures.clear()
+}
+
+function rejectionKey(input: RequestInfo | URL, stripped: StrippedReasoningFields): string | undefined {
+  let url: URL
+  try {
+    url = new URL(input instanceof Request ? input.url : input.toString())
+  } catch {
+    return undefined
+  }
+  const endpoint = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+  return `${endpoint}\0${stripped.model}\0${stripped.signature}`
 }
 
 /**
  * Wraps a provider fetch with the one-shot reasoning-parameter fallback. The
  * wrapped fetch is otherwise identical: same input, same init, same response
- * object for every request that does not hit the fallback path.
+ * object for every request that does not hit the fallback path. A successful
+ * retry is remembered per endpoint, model, and reasoning value signature so
+ * later matching requests skip the rejected fields up front.
  */
 export function withReasoningParamFallback(baseFetch: FetchLike): FetchLike {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const cachedStrip =
+      rejectedSignatures.size > 0 && typeof init?.body === 'string' && init.body.includes('reasoning')
+        ? stripReasoningFields(init.body)
+        : null
+    if (cachedStrip !== null) {
+      const key = rejectionKey(input, cachedStrip)
+      if (key !== undefined && isRejectedSignature(key)) {
+        return baseFetch(input, { ...init, body: cachedStrip.body })
+      }
+    }
+
     const response = await baseFetch(input, init)
     if (response.status !== 400) return response
 
-    const stripped = stripReasoningFields(init?.body)
+    const stripped = cachedStrip ?? stripReasoningFields(init?.body)
     if (stripped === null) return response
 
     // Inspect a clone so an unrelated 400 keeps its body for the caller.
@@ -166,7 +286,12 @@ export function withReasoningParamFallback(baseFetch: FetchLike): FetchLike {
       status: response.status,
       strippedKeys: stripped.stripped
     })
-    return baseFetch(input, { ...init, body: stripped.body })
+    const retry = await baseFetch(input, { ...init, body: stripped.body })
+    if (retry.ok) {
+      const key = rejectionKey(input, stripped)
+      if (key !== undefined) rememberRejectedSignature(key)
+    }
+    return retry
   }
 }
 

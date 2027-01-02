@@ -5,6 +5,7 @@ sources:
   - packages/aiCore/src/core/context
   - src/renderer/components/chat
   - src/renderer/components/composer
+  - src/renderer/services/ComposerDraftService.ts
   - src/renderer/pages/home/messages
   - src/renderer/pages/agents/messages
   - src/main/data/services/MessageService.ts
@@ -40,6 +41,7 @@ sources:
 
 - **渲染进程共享聊天模块（`src/renderer/components/chat/`）**：`messages/` 负责共享消息列表契约、渲染、工具、Markdown 与流式行为；`actions/` 负责动作描述符与话题/会话动作集；`{resourceList,shell,panes,flow}/` 负责资源导航、对话外壳、辅助面板与话题树可视化。调用方直接从归属模块导入，不存在根级 `@renderer/components/chat` barrel。
 - **输入框（`src/renderer/components/composer/`）**：负责共享输入框界面、Chat/Agent 变体、私有富剪贴板 token、智能体 Plan/Goal 控制、斜杠命令补全以及下一句提示词建议展示。
+- **未发送的草稿**在同一窗口内按 Chat 话题或智能体会话各保留一份内存快照，由 `ComposerDraftService` 写入 `CacheService`。编辑器立即提交改动，退出历史预览或临时编辑时读取最新快照。隐藏的编辑器仍会保留草稿。最后一个编辑器关闭后，或没有编辑器时写入草稿后，才开始计算 24 小时有效期。
 - **页面级投影（`src/renderer/pages/{home,agents}/messages/`）**：负责将业务状态投影到共享消息列表契约，包括首页的 `maxMessages` 截断预览（`contextWindowBoundary.ts`）与错误提示的 `trimContext` 处理。
 - **消息树（`@ref src/main/data/services/MessageService.ts#MessageService`）**：SQLite 话题消息邻接表树、兄弟节点组、压缩标记与删除语义的唯一权威。
 - **普通聊天上下文（`src/main/ai/contextBuild/`、`PersistentChatContextProvider.ts`）**：负责普通持久化聊天的助手/全局上下文设置合并、token 预算、轮次起始持久压缩、循环内压缩与超长恢复。智能体会话的上下文解析独立于本层。

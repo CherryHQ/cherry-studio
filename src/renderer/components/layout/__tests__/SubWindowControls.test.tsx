@@ -1,14 +1,16 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   readChatDraftCache,
-  registerChatDraftPresence,
+  getChatDraftCacheKey,
   writeChatDraftCache
 } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import type { Tab } from '@renderer/hooks/tab'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 
 import { SubWindowControls } from '../SubWindowControls'
 
@@ -78,11 +80,12 @@ describe('SubWindowControls', () => {
     expect(screen.getByRole('button', { name: 'subWindow.pin' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('re-attaches the active tab to the main window via tab.attach', () => {
+  it('re-attaches the active tab to the main window via tab.attach', async () => {
+    const user = userEvent.setup()
     render(<SubWindowControls />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
-    expect(mocks.request).toHaveBeenCalledWith('tab.attach', tab)
+    await user.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+    expect(mocks.request).toHaveBeenCalledWith('tab.attach', { ...tab, paintingDraft: null })
   })
 
   it('keeps the draft and detached window when returning is cancelled', () => {
@@ -106,25 +109,26 @@ describe('SubWindowControls', () => {
     { tokens: [{ id: 'quote-1', kind: 'quote', label: 'Quote', index: 0, textOffset: 0 }] },
     { knowledgeBaseIds: ['knowledge-1'] },
     { mentionedModelIds: ['provider::model'] }
-  ])('requires explicit discard before returning with draft content %o', (content) => {
+  ])('requires explicit discard before returning with draft content %o', async (content) => {
+    const user = userEvent.setup()
     writeChatDraftCache('topic-1', { ...readChatDraftCache('topic-1'), ...content } as Parameters<
       typeof writeChatDraftCache
     >[1])
     render(<SubWindowControls />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+    await user.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(mocks.request).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'common.discard_changes' }))
+    await user.click(screen.getByRole('button', { name: 'common.discard_changes' }))
 
-    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', tab)
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', { ...tab, paintingDraft: null })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('requires confirmation for a mounted draft even after the cache expires', () => {
+  it('requires confirmation for a temporary edit even after the ordinary draft expires', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     writeChatDraftCache('topic-1', { ...readChatDraftCache('topic-1'), text: 'Unsent draft' })
-    const release = registerChatDraftPresence('topic-1', () => true)
+    const release = composerDraftService.protectEdit(getChatDraftCacheKey('topic-1'))
     try {
       render(<SubWindowControls />)
       clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
@@ -140,14 +144,15 @@ describe('SubWindowControls', () => {
     }
   })
 
-  it('returns immediately when only another topic has a draft', () => {
+  it('returns immediately when only another topic has a draft', async () => {
+    const user = userEvent.setup()
     writeChatDraftCache('other-topic', { ...readChatDraftCache('other-topic'), text: 'Other draft' })
     render(<SubWindowControls />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+    await user.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', tab)
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', { ...tab, paintingDraft: null })
     expect(readChatDraftCache('other-topic').text).toBe('Other draft')
   })
 

@@ -106,7 +106,7 @@ export function PermissionModeSelectItem({
     <SelectItem
       value={card.mode}
       className={cn(
-        '[&_.lucide-check]:text-muted-foreground! py-2 data-[state=checked]:bg-accent! data-[state=checked]:text-accent-foreground!',
+        'py-2 data-[state=checked]:bg-accent! data-[state=checked]:text-accent-foreground! [&_.lucide-check]:text-muted-foreground!',
         warning && 'pr-14 [&>span:first-child]:right-8!'
       )}>
       <div className="flex w-full min-w-0 items-center gap-2">
@@ -184,7 +184,7 @@ export function FullAccessConfirmDialog({
             </p>
           ) : null}
           {!localHost && (
-            <p className="text-muted-foreground text-sm">
+            <p className="text-sm text-muted-foreground">
               {t(
                 'agent.settings.tooling.permissionMode.fullAccessConfirm.protections',
                 'Explicit safety blocks still apply, and you can switch back to another mode at any time.'

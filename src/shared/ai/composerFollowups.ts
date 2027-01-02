@@ -19,6 +19,7 @@ export interface ComposerFollowupDraft {
 
 export interface ComposerFollowupQueueItem {
   id: string
+  revision?: number
   draft: ComposerFollowupDraft
   payload: ComposerQueuedMessagePayload
   sending?: true
@@ -28,6 +29,7 @@ export interface ComposerFollowupQueueItem {
 export interface ComposerFollowupQueueSnapshot {
   items: ComposerFollowupQueueItem[]
   paused: boolean
+  queueRevision?: number
 }
 
 export const COMPOSER_FOLLOWUPS_CACHE_KEY = (topicId: string) => `composer.followups.${topicId}` as const

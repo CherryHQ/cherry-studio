@@ -50,7 +50,7 @@ export const authorizeApiRequest = (
   return apiKey && isValidToken(token, apiKey) ? undefined : { status: 403, error: 'Forbidden' }
 }
 
-/** A scoped internal credential may only call its own path with its own model. */
+/** A scoped internal credential may only call its authorized path (and model for model scopes). */
 export const authorizeCredentialScope = (
   request: Request,
   body: unknown,
@@ -59,8 +59,12 @@ export const authorizeCredentialScope = (
   if (surface !== 'internal') return undefined
   const scope = application.get('ApiGatewayService').getCredentialScope(request.headers)
   if (!scope) return undefined
+  const pathname = new URL(request.url).pathname
+  if (scope.kind === 'mcp-session') {
+    const allowedMethod = request.method === 'POST' || request.method === 'GET' || request.method === 'DELETE'
+    return allowedMethod && pathname === scope.path ? undefined : { status: 403, error: 'Forbidden' }
+  }
   const model = body && typeof body === 'object' && 'model' in body ? body.model : undefined
-  const allowed =
-    request.method === 'POST' && scope.paths.includes(new URL(request.url).pathname) && model === scope.model
+  const allowed = request.method === 'POST' && scope.paths.includes(pathname) && model === scope.model
   return allowed ? undefined : { status: 403, error: 'Forbidden' }
 }

@@ -6,6 +6,7 @@ import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { messagePartsAt, type MessagePartRows, PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 import type { ToolStatus } from '../tools/shared/GenericTools'
@@ -52,6 +53,14 @@ function isSubagentLifecyclePart(part: CherryMessagePart): boolean {
       : partType.slice(5)
   const trimmedName = rawName.trim()
   return trimmedName === 'Agent' || trimmedName === 'Task'
+}
+
+function didSubagentStopTakeEffect(output: unknown): boolean {
+  if (!isPlainRecord(output)) return true
+  if (output.isError === true) return false
+  if (output.stopped === false) return false
+  if (isPlainRecord(output.details) && output.details.stopped === false) return false
+  return true
 }
 
 export const SubagentStatusContext = createContext<TaskStatusLookup>(() => undefined)
@@ -112,6 +121,11 @@ function buildSubagentLedger(
       if (canonical?.kind !== 'subagent_control') {
         const rawName = getSubagentRawToolName(part)
         if (isSubagentCanonicalTool(canonical) || rawName === 'Agent' || rawName === 'Task') {
+          const isResumeCall =
+            'input' in part &&
+            isPlainRecord(part.input) &&
+            typeof part.input.resume === 'string' &&
+            part.input.resume.trim().length > 0
           const title =
             canonical?.kind === 'subagent'
               ? canonical.title?.trim() || canonical.description?.trim() || undefined
@@ -120,9 +134,11 @@ function buildSubagentLedger(
           const target = toolCallId
             ? { toolCallId, title, ...(agentId ? { agentId } : {}), ...(role ? { role } : {}) }
             : undefined
-          if (toolCallId && target) spawnTargetByCallId.set(toolCallId, target)
-          for (const id of identifiers) {
-            if (target && !linksBySessionId.has(id)) linksBySessionId.set(id, target)
+          if (!isResumeCall && toolCallId && target) spawnTargetByCallId.set(toolCallId, target)
+          if (!isResumeCall) {
+            for (const id of identifiers) {
+              if (target && !linksBySessionId.has(id)) linksBySessionId.set(id, target)
+            }
           }
         }
         continue
@@ -147,8 +163,12 @@ function buildSubagentLedger(
         }
         case 'stop':
         case 'interrupt': {
-          if (part.state === 'output-available') {
-            for (const targetId of targetIds) recordStatus(targetId, 'stopped')
+          const isPreliminary = 'preliminary' in part && part.preliminary === true
+          if (part.state === 'output-available' && !isPreliminary) {
+            const output = ('output' in part ? part.output : undefined) ?? canonical.output
+            if (didSubagentStopTakeEffect(output)) {
+              for (const targetId of targetIds) recordStatus(targetId, 'stopped')
+            }
           }
           break
         }
@@ -167,10 +187,14 @@ function buildSubagentLedger(
     const { toolUseId, taskId } = event.data
     if (!toolUseId || !taskId) continue
     const spawnTarget = spawnTargetByCallId.get(toolUseId)
-    if (!spawnTarget || linksBySessionId.has(taskId)) continue
+    if (!spawnTarget) continue
+    const title = spawnTarget.title || event.data.title?.trim() || event.data.description?.trim() || undefined
+    const existing = linksBySessionId.get(taskId)
+    if (existing?.toolCallId === spawnTarget.toolCallId && existing.title === title) continue
     linksBySessionId.set(taskId, {
+      ...(existing?.toolCallId === spawnTarget.toolCallId ? existing : {}),
       ...spawnTarget,
-      title: spawnTarget.title || event.data.title?.trim() || event.data.description?.trim() || undefined
+      ...(title && { title })
     })
   }
 
