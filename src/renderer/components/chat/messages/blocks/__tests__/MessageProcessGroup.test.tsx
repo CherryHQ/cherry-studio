@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 
+import type { ToolExecutionState } from '../../tools/model/toolCallView'
+import type { ToolRenderItem } from '../../tools/toolResponse'
 import type { MessageListItem } from '../../types'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessageProcessGroup from '../MessageProcessGroup'
@@ -12,6 +15,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => {
       if (key === 'message.processing') return 'Processing...'
+      if (key === 'message.tools.processed') return 'Processed'
+      if (key === 'message.tools.cancelled') return 'Cancelled'
+      if (key === 'message.tools.digest.failedCount') return `${options?.count} failed`
+      if (key === 'agent.toolPermission.decisionDenied') return 'Denied'
       if (key === 'message.tools.placeholder.elapsed.seconds') return `${options?.seconds ?? '0'} seconds`
       return key
     }
@@ -44,6 +51,95 @@ describe('MessageProcessGroup', () => {
     )
     expect(screen.queryByText('message.tools.error')).not.toBeInTheDocument()
     expect(screen.getByText('Cancelled tool detail')).toBeVisible()
+  })
+
+  // A message pause must not overwrite the outcomes of its earlier tool groups.
+  it.each(['active', 'completed'] as const)(
+    'preserves a successful %s group when a later group is interrupted',
+    async (phase) => {
+      vi.useRealTimers()
+      const user = userEvent.setup()
+      const tool = (id: string, execution: ToolExecutionState): ToolRenderItem => ({
+        id,
+        view: {
+          id,
+          identity: { toolCallId: id, wireName: 'mcp__test', displayName: 'Test tool', toolType: 'mcp' },
+          input: {},
+          execution,
+          turnEnded: false
+        }
+      })
+      const first = tool('first', {
+        phase: 'done',
+        output: { storage: 'inline', raw: 'First tool succeeded', isError: false }
+      })
+      const message = {
+        id: 'message-1',
+        role: 'assistant',
+        topicId: 'topic-1',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: 'pending'
+      } as MessageListItem
+      const groups = (paused: boolean) => {
+        const current = { ...message, status: paused ? 'paused' : 'pending' } as MessageListItem
+        return (
+          <>
+            <MessageProcessGroup
+              groupId="first"
+              phase={phase}
+              showElapsed={false}
+              message={current}
+              toolItems={[first]}>
+              {() => <div>First tool succeeded</div>}
+            </MessageProcessGroup>
+            <p>Now running the second tool</p>
+            <MessageProcessGroup
+              groupId="second"
+              phase={paused ? 'completed' : 'active'}
+              showElapsed={false}
+              message={current}
+              toolItems={[tool('second', { phase: paused ? 'aborted' : 'running' })]}>
+              {() => <div>Second tool interrupted</div>}
+            </MessageProcessGroup>
+          </>
+        )
+      }
+      const { rerender } = render(groups(false))
+      expect(screen.getByRole('button', { name: 'Processed' })).toBeVisible()
+      expect(screen.getByRole('button', { name: /Processing/ })).toBeVisible()
+      rerender(groups(true))
+      const completed = screen.getByRole('button', { name: 'Processed' })
+      expect(screen.getAllByRole('button', { name: 'Cancelled' })).toHaveLength(1)
+      await user.click(completed)
+      expect(screen.getByText('First tool succeeded')).toBeVisible()
+      expect(completed).toHaveTextContent('Processed')
+    }
+  )
+
+  it.each([
+    [{ phase: 'error', errorText: 'Tool failed' }, '1 failed'],
+    [{ phase: 'denied' }, 'Denied']
+  ] as const)('preserves a settled tool outcome after a pause: %s', (execution, label) => {
+    render(
+      <MessageProcessGroup
+        phase="completed"
+        message={{ id: 'message-1', status: 'paused', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem}
+        toolItems={[
+          {
+            id: 'settled',
+            view: {
+              id: 'settled',
+              identity: { toolCallId: 'settled', wireName: 'mcp__test', displayName: 'Test tool', toolType: 'mcp' },
+              input: {},
+              execution,
+              turnEnded: false
+            }
+          }
+        ]}>
+        {() => <div>Tool detail</div>}
+      </MessageProcessGroup>
+    )
+    expect(screen.getByRole('button', { name: label })).toBeVisible()
   })
 
   it('updates elapsed time at each whole second after the request starts', () => {
