@@ -35,6 +35,7 @@ vi.mock('@cherrystudio/ui', async (original) => {
     AvatarFallback: actual.AvatarFallback,
     AvatarImage: actual.AvatarImage,
     EmojiIcon: actual.EmojiIcon,
+    ScrollArea: actual.ScrollArea,
     Badge: ({ asChild, children }: { asChild?: boolean; children?: ReactNode }) =>
       asChild ? <>{children}</> : <span>{children}</span>,
     Button: actual.Button,
@@ -159,6 +160,20 @@ describe('MessageHeader', () => {
       />
     )
     expect(document.querySelector('[data-cherry-ip-state="paused"]')).not.toBeNull()
+  })
+
+  it('shows the producing model and only its own stored prompt on history readback', () => {
+    const message = createMessage('assistant', {
+      modelId: 'p::a',
+      model: { id: 'a', name: 'Model A', provider: 'p' },
+      modelPrompts: [
+        { modelId: 'p::a' as any, systemPrompt: 'Frozen A prompt' },
+        { modelId: 'p::b' as any, systemPrompt: 'B must stay hidden' }
+      ]
+    })
+    render(<MessageHeader message={message} />)
+    expect(screen.getByText('Frozen A prompt')).toBeDefined()
+    expect(screen.queryByText('B must stay hidden')).toBeNull()
   })
 
   it('attributes historical system records to the system instead of the user', () => {

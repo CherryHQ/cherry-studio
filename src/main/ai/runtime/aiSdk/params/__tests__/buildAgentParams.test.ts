@@ -172,6 +172,33 @@ it('keeps custom wire parameters with the selected provider model on an A → B 
 })
 
 describe('buildAgentParams provider resolution', () => {
+  it('passes per-model prompt overrides through production parameter building while retaining runtime guidance', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const assistant = makeAssistant({ prompt: 'Assistant fallback' })
+    const first = await buildAgentParams({
+      request: { conversation: CONVERSATION, systemPromptOverride: 'Prompt A' },
+      assistant,
+      signal: undefined,
+      provider: makeProvider(),
+      model: makeModel()
+    })
+    const second = await buildAgentParams({
+      request: { conversation: CONVERSATION, systemPromptOverride: 'Prompt B' },
+      assistant,
+      signal: undefined,
+      provider: makeProvider(),
+      model: makeModel()
+    })
+    expect(first.system).toContain('Prompt A')
+    expect(first.system).not.toContain('Prompt B')
+    expect(first.system).not.toContain('Assistant fallback')
+    expect(second.system).toContain('Prompt B')
+    expect(assistant.prompt).toBe('Assistant fallback')
+  })
+
   it.each([false, true])(
     'uses the stock Qwen Responses route at request construction (native search: %s)',
     async (search) => {

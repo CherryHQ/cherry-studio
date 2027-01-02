@@ -71,7 +71,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import type { AssistantTurnOptions, CherryMessagePart } from '@shared/data/types/message'
+import type { AssistantTurnOptions, CherryMessagePart, ModelPromptPair } from '@shared/data/types/message'
 import {
   type Model,
   parseUniqueModelId,
@@ -128,6 +128,7 @@ import {
   getEditableKnowledgeBases,
   replaceEditedMessageParts
 } from './chat/messageEditingDraft'
+import { ModelPromptOverrides } from './chat/ModelPromptOverrides'
 import { useChatMentionedModels } from './chat/useChatMentionedModels'
 import { useNoteReferenceMentionItems } from './chat/useNoteReferenceMentionItems'
 import {
@@ -231,6 +232,7 @@ export interface ChatComposerProps {
   onSend: (
     text: string,
     options?: {
+      modelPrompts?: ModelPromptPair[]
       mentionedModels?: UniqueModelId[]
       userMessageParts?: CherryMessagePart[]
       reasoningEffort?: ReasoningEffortOption
@@ -253,6 +255,8 @@ export interface ChatComposerProps {
 interface InputHistoryToolSnapshot {
   files: ComposerAttachment[]
   mentionedModels: Model[]
+  /** Per-model prompt overrides survive a history-preview round trip. */
+  modelPrompts?: ModelPromptPair[]
   selectedKnowledgeBases: KnowledgeBase[]
 }
 
@@ -658,6 +662,10 @@ const ChatComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
+  // Seeded from the draft this composer opened on, like the mentioned-model selection above;
+  // projectDraft keeps it in step with later projections.
+  const [modelPrompts, setModelPrompts] = useState<ModelPromptPair[]>(() => [...(ordinaryDraft.modelPrompts ?? [])])
+  const modelPromptsRef = useLatest(modelPrompts)
   const filesRef = useLatest(files)
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases)
   const mentionedModelsRef = useLatest(mentionedModels)
@@ -675,6 +683,7 @@ const ChatComposerInner = ({
           inputHistoryToolsRef.current ??= {
             files: filesRef.current,
             mentionedModels: mentionedModelsRef.current,
+            modelPrompts: modelPromptsRef.current,
             selectedKnowledgeBases: selectedKnowledgeBasesRef.current
           }
         setFiles([])
@@ -687,6 +696,7 @@ const ChatComposerInner = ({
       if (!savedTools) return
       setFiles(savedTools.files)
       setMentionedModels(savedTools.mentionedModels)
+      setModelPrompts(savedTools.modelPrompts ?? [])
       setSelectedKnowledgeBases(savedTools.selectedKnowledgeBases)
     },
     [
@@ -696,6 +706,7 @@ const ChatComposerInner = ({
       queuedEditId,
       filesRef,
       mentionedModelsRef,
+      modelPromptsRef,
       selectedKnowledgeBasesRef,
       setFiles,
       setMentionedModels,
@@ -904,13 +915,28 @@ const ChatComposerInner = ({
         else restoreMentionedModelSelector()
       }
       setFiles(nextDraft.files)
+      // projectDraft runs from the draft binding on every change, so it must not dispatch when the
+      // projected overrides already match: a fresh array each time re-triggers the binding.
+      const projectedPrompts = nextDraft.modelPrompts ?? []
+      const currentPrompts = modelPromptsRef.current
+      const promptsChanged =
+        currentPrompts.length !== projectedPrompts.length ||
+        currentPrompts.some(
+          (pair, index) =>
+            pair.modelId !== projectedPrompts[index].modelId ||
+            pair.systemPrompt !== projectedPrompts[index].systemPrompt
+        )
+      if (promptsChanged) setModelPrompts(projectedPrompts)
       actionsRef.current.replaceDraft(
         { text: nextDraft.text, tokens: nextDraft.tokens },
         { emitUpdate: false, resetHistory: true }
       )
-      setTemporaryDraft(null)
+      // setTemporaryDraft bumps the draft revision, so an unconditional clear makes the binding
+      // project again and again; only clear when a temporary draft is actually showing.
+      if (temporaryDraft !== null) setTemporaryDraft(null)
     },
     [
+      temporaryDraft,
       setTemporaryDraft,
       actionsRef,
       editingMessage,
@@ -919,6 +945,7 @@ const ChatComposerInner = ({
       restoreKnowledgeBaseSelection,
       restoreMentionedModelSelector,
       setFiles,
+      modelPromptsRef,
       useMentionedModelSelector
     ]
   )
@@ -1337,6 +1364,7 @@ const ChatComposerInner = ({
           tokens: draft.tokens,
           files: nextFiles,
           knowledgeBaseIds: knowledgeBaseIdsRef.current,
+          ...(modelPromptsRef.current.length ? { modelPrompts: modelPromptsRef.current } : {}),
           ...mentionedModelDraftRef.current
         })
       )
@@ -1349,6 +1377,7 @@ const ChatComposerInner = ({
       isMentionedModelDraftHydrated,
       knowledgeBaseIdsRef,
       mentionedModelMultiSelectModeRef,
+      modelPromptsRef,
       queuedEditId,
       resolveDraftModels,
       syncKnowledgeBaseIds,
@@ -1846,6 +1875,11 @@ const ChatComposerInner = ({
         // Allow attachment-only sends (matches v1 Inputbar + the send-enabled condition above).
         requireText: false,
         extra: () => ({
+          modelPrompts: modelPrompts.filter((pair) =>
+            (submittedMentionedModels.length ? submittedMentionedModels : runtimeModel ? [runtimeModel] : []).some(
+              (model) => model.id === pair.modelId
+            )
+          ),
           mentionedModels: submittedMentionedModels.length
             ? submittedMentionedModels.map((currentModel) => currentModel.id)
             : undefined,
@@ -1877,7 +1911,9 @@ const ChatComposerInner = ({
       files,
       reasoningEffort,
       selectedKnowledgeBasesInScope,
-      submittedMentionedModels
+      submittedMentionedModels,
+      runtimeModel,
+      modelPrompts
     ]
   )
 
@@ -1906,6 +1942,7 @@ const ChatComposerInner = ({
         const attachments = payload.attachments ?? []
         const fileParts = await buildFilePartsForAttachments(attachments)
         const sent = await onSend(payload.text, {
+          modelPrompts: payload.modelPrompts,
           mentionedModels: payload.mentionedModels,
           userMessageParts: [...payload.userMessageParts, ...fileParts],
           reasoningEffort: payload.reasoningEffort,
@@ -1993,6 +2030,7 @@ const ChatComposerInner = ({
       inputHistoryToolsRef.current = null
       actionsRef.current.replaceDraft(item.draft)
       setTemporaryDraft(item.draft)
+      setModelPrompts(item.payload.modelPrompts ?? [])
       setFiles(item.payload.attachments ?? [])
       restoreKnowledgeBaseSelection(getKnowledgeBaseIdsFromParts(item.payload.userMessageParts) ?? [])
       const queuedModels = (item.payload.mentionedModels ?? [])
@@ -2513,6 +2551,18 @@ const ChatComposerInner = ({
         assistant={displayAssistant}
         model={effectiveSubmittedModel ?? runtimeModel}
       />
+      {!editingMessageForCurrentTopic &&
+      (effectiveSubmittedModels.length > 1 ||
+        // Keep a saved override editable after the selection narrows to one model; otherwise the
+        // editor disappears while the payload still dispatches the hidden override.
+        modelPrompts.some((pair) => effectiveSubmittedModels.some((model) => model.id === pair.modelId))) ? (
+        <ModelPromptOverrides
+          models={effectiveSubmittedModels}
+          value={modelPrompts}
+          onChange={setModelPrompts}
+          disabled={isSending}
+        />
+      ) : null}
       <ComposerPinnedToolsProvider value={pinnedToolIds}>
         <ComposerSurface
           focusOnTabActivation
