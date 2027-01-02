@@ -551,6 +551,22 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
       return withGoogleImageOptions(googleImageModel, CHERRYIN_PROVIDER_NAME, isGeminiImage)
     }
 
+    const imageFetch: FetchFunction = (input, init) => {
+      if (
+        modelId.startsWith('openai/gpt-image-') &&
+        input === url({ path: '/images/generations', modelId }) &&
+        typeof init?.body === 'string' &&
+        new Headers(init.headers).get('content-type')?.startsWith('application/json')
+      ) {
+        // The SDK's default-format check only recognizes unprefixed GPT Image IDs.
+        const body = JSON.parse(init.body)
+        if (body.response_format === 'b64_json') {
+          delete body.response_format
+          init = { ...init, body: JSON.stringify(body) }
+        }
+      }
+      return (fetch ?? globalThis.fetch)(input, init)
+    }
     const config = {
       provider: `${CHERRYIN_PROVIDER_NAME}.image`,
       url,
@@ -558,7 +574,7 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
         ...getJsonHeaders(),
         ...settings.headers
       }),
-      fetch
+      fetch: imageFetch
     }
     return isQwenImageModel(modelId)
       ? new OpenAICompatibleImageModel(modelId, config)
