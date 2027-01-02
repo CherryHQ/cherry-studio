@@ -59,8 +59,13 @@ export function findCaseOnlyStemCollisions(files: readonly string[]): string[][]
   )
 }
 
+/** The names of all files are about 1 MB long, which is as much as Node takes by default. */
+const MAX_GIT_OUTPUT = 32 * 1024 * 1024
+
 function main(): void {
-  const files = execFileSync('git', ['ls-files'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+  const files = execFileSync('git', ['ls-files'], { encoding: 'utf8', maxBuffer: MAX_GIT_OUTPUT })
+    .split('\n')
+    .filter(Boolean)
   const collisions = findCaseOnlyStemCollisions(files)
   if (collisions.length === 0) {
     console.log(`check:case-collisions passed (${files.length} tracked files)`)
