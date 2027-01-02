@@ -204,6 +204,16 @@ export async function nestedCodeBlockEdit(app: RegressionApp, page: Page, testIn
       await expect(indentBlock.locator('.code-block-header')).toHaveText('TEXT')
       await expect(blocks).toHaveCount(3)
     }
+    // CodeViewer is virtualized: a block outside the message viewport renders no rows (run 53232546918, macOS), so bring
+    // the block into view and check every rendered line rather than the viewer's text.
+    const expectRenderedCode = async (block: Locator, lines: string[]) => {
+      await block.scrollIntoViewIfNeeded()
+      const rows = block.locator('.code-viewer [data-index]')
+      await expect(rows).toHaveCount(lines.length)
+      for (const [index, line] of lines.entries()) {
+        await expect(rows.nth(index).locator('.line-content')).toHaveText(line)
+      }
+    }
     const expectPreview = async (block: Locator, lines: string[]) => {
       // The edit session outlives the saved message; return to the preview to read the rendered code.
       await block.hover()
@@ -211,25 +221,16 @@ export async function nestedCodeBlockEdit(app: RegressionApp, page: Page, testIn
         await block.getByRole('button', { name: PREVIEW, exact: true }).click()
       }
       await expect(block.locator('.cm-editor')).toHaveCount(0)
-      const viewer = block.locator('.code-viewer')
-      await expect(viewer).toBeVisible()
-      const rows = viewer.locator('[data-index]')
-      await expect(rows).toHaveCount(lines.length)
-      for (const [index, line] of lines.entries()) {
-        await expect(rows.nth(index).locator('.line-content')).toHaveText(line)
-      }
+      await expectRenderedCode(block, lines)
     }
     const editAndSave = async (block: Locator, lines: string[]) => {
       await block.hover()
       await block.getByRole('button', { name: EDIT, exact: true }).click()
       const editor = block.locator('.cm-content')
       await expect(editor).toBeVisible()
-      await editor.click()
-      await editor.press(app.record.platform === 'macos' ? 'Meta+A' : 'Control+A')
-      for (const [index, line] of lines.entries()) {
-        if (index > 0) await editor.press('Enter')
-        await page.keyboard.insertText(line)
-      }
+      // Enter and then more text at machine speed lets the height-driven re-render capture the previous document, which
+      // the editor's value sync then restores over the new line (run 53232546918). One replacement has nothing to revert.
+      await editor.fill(lines.join('\n'))
       await expect(block.locator('.cm-content .cm-line')).toHaveText(lines)
       await block.hover()
       await block.getByRole('button', { name: SAVE_CHANGES, exact: true }).click()
@@ -238,30 +239,30 @@ export async function nestedCodeBlockEdit(app: RegressionApp, page: Page, testIn
 
     await expect(blocks).toHaveCount(3)
     await expectPreservedMarkup()
-    await expect(quoteBlock.locator('.code-viewer')).toContainText(QUOTE_OLD[0]!)
-    await expect(listBlock.locator('.code-viewer')).toContainText(LIST_OLD[0]!)
-    await expect(indentBlock.locator('.code-viewer')).toContainText(INDENT_OLD[0]!)
+    await expectRenderedCode(quoteBlock, QUOTE_OLD)
+    await expectRenderedCode(listBlock, LIST_OLD)
+    await expectRenderedCode(indentBlock, INDENT_OLD)
 
     await editAndSave(quoteBlock, QUOTE_NEW)
     await expect.poll(readSavedText).toBe(AFTER_QUOTE_EDIT)
     await expectPreview(quoteBlock, QUOTE_NEW)
     await expectPreservedMarkup()
-    await expect(listBlock.locator('.code-viewer')).toContainText(LIST_OLD[0]!)
+    await expectRenderedCode(listBlock, LIST_OLD)
     await attachScreenshot('MP-241 quoted code block saved with surrounding markup intact')
 
     await editAndSave(listBlock, LIST_NEW)
     await expect.poll(readSavedText).toBe(AFTER_LIST_EDIT)
     await expectPreview(listBlock, LIST_NEW)
     await expectPreservedMarkup()
-    await expect(indentBlock.locator('.code-viewer')).toContainText(INDENT_OLD[0]!)
+    await expectRenderedCode(indentBlock, INDENT_OLD)
     await attachScreenshot('MP-241 list-item code block saved with surrounding markup intact')
 
     await editAndSave(indentBlock, INDENT_NEW)
     await expect.poll(readSavedText).toBe(AFTER_INDENT_EDIT)
     await expectPreview(indentBlock, INDENT_NEW)
     await expectPreservedMarkup()
-    await expect(quoteBlock.locator('.code-viewer')).toContainText(QUOTE_NEW[0]!)
-    await expect(listBlock.locator('.code-viewer')).toContainText(LIST_NEW[0]!)
+    await expectRenderedCode(quoteBlock, QUOTE_NEW)
+    await expectRenderedCode(listBlock, LIST_NEW)
     await attachScreenshot('MP-241 indented code block saved with surrounding markup intact')
   } finally {
     await server.close()

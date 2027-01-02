@@ -31,7 +31,14 @@ interface SeededTasks {
 
 const ARCHIVE = en['common.archive']
 const DELETE_PERMANENTLY = en['common.delete_permanently']
-const TODAY = en['agent.session.group.today']
+/** Time bucket headers in list order, as the en-US list renders them. */
+const TIME_BUCKETS = [
+  en['agent.session.group.today'],
+  en['agent.session.group.yesterday'],
+  en['agent.session.group.this_week'],
+  en['agent.session.group.earlier']
+]
+const [TODAY] = TIME_BUCKETS
 
 const FLOWS: ReadonlyArray<{ grouping: 'agent' | 'time'; removal: Removal }> = [
   { grouping: 'agent', removal: 'archive' },
@@ -84,8 +91,10 @@ export async function agentSessionArchiveReplacement(
 
   const list = () => page.getByTestId('resource-list-session').filter({ visible: true }).last()
   // ResourceList.Item stamps each row with `id="resource-list-option-<session id>"`.
-  const rowOf = (session: AgentSessionEntity) =>
-    list().locator(`[data-testid="agent-session-row"][id="resource-list-option-${encodeURIComponent(session.id)}"]`)
+  const rowSelector = (session: AgentSessionEntity) =>
+    `[data-testid="agent-session-row"][id="resource-list-option-${encodeURIComponent(session.id)}"]`
+  const rowOf = (session: AgentSessionEntity) => list().locator(rowSelector(session))
+  const timeBucketHeader = (name: string) => list().getByRole('button', { name, exact: true })
   const reveal = (target: Locator) => revealVirtualized(page, list().getByRole('listbox'), target)
   const expectRow = async (session: AgentSessionEntity) => {
     await reveal(rowOf(session))
@@ -132,10 +141,24 @@ export async function agentSessionArchiveReplacement(
     if ((await chevron.getAttribute('aria-expanded')) === 'false') await chevron.click()
     await expect(chevron, `${name}: the group must be expanded`).toHaveAttribute('aria-expanded', 'true')
   }
-  const expandToday = async () => {
-    const today = list().getByRole('button', { name: TODAY, exact: true })
+  // Time grouping hides the header of the only bucket, so an all-Today list has no toggle and nothing to expand;
+  // with several buckets each header is a toggle named after its label; toggle or rows prove the list has loaded.
+  const expandToday = async (seeded: SeededTasks) => {
+    const today = timeBucketHeader(TODAY)
     await reveal(today)
-    await expect(today).toHaveCount(1)
+    const seededRows = list().locator([seeded.remaining, seeded.other, seeded.active].map(rowSelector).join(', '))
+    await expect
+      .poll(async () => (await today.count()) + (await seededRows.count()), {
+        message: 'Time grouping must render the Today toggle or the seeded tasks'
+      })
+      .toBeGreaterThan(0)
+    if ((await today.count()) === 0) {
+      // No Today toggle is only the sole-bucket state, so no other bucket toggle may exist either.
+      for (const name of TIME_BUCKETS) {
+        await expect(timeBucketHeader(name), `${name} toggle without a Today toggle`).toHaveCount(0)
+      }
+      return
+    }
     if ((await today.getAttribute('aria-expanded')) !== 'true') await today.click()
     await expect(today).toHaveAttribute('aria-expanded', 'true')
   }
@@ -171,7 +194,7 @@ export async function agentSessionArchiveReplacement(
     if (grouping === 'agent') {
       for (const name of agentNames) await expandAgentGroup(name)
     } else {
-      await expandToday()
+      await expandToday(seeded)
     }
     for (const session of [seeded.remaining, seeded.other, seeded.active]) await expectRow(session)
   }

@@ -2,7 +2,11 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 
-import { ScheduledTaskEntitySchema, type ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
+import {
+  ScheduledTaskEntitySchema,
+  type ScheduledTaskDetail,
+  type ScheduledTaskEntity
+} from '@shared/data/api/schemas/agents'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
@@ -70,13 +74,17 @@ export async function scheduledTaskIntervalPrecision(
   )
   const agent = await builtinAssistantAgent(page)
   const tasks: SeededTask[] = []
-  const readTask = async (taskId: string): Promise<ScheduledTaskEntity> => {
+  /**
+   * `GET /agent-tasks/:taskId` answers the task detail, which adds `runSummary` and `recentOutcomes` to the keys
+   * the strict `ScheduledTaskEntitySchema` accepts, so the response is cast, as the other task scenarios do.
+   */
+  const readTask = async (taskId: string): Promise<ScheduledTaskDetail> => {
     const response = await page.evaluate(
       (taskId) => window.api.dataApi.request({ id: 'mp242-read', method: 'GET', path: `/agent-tasks/${taskId}` }),
       taskId
     )
     expect(response.status, `task ${taskId} must be readable`).toBe(200)
-    return ScheduledTaskEntitySchema.parse(response.data)
+    return response.data as ScheduledTaskDetail
   }
   try {
     // Step 1: seed one paused task per interval through the command the cron tool's task creation ends in.

@@ -48,6 +48,7 @@ const citedAnswer = (text: string, { title, url }: Source): CherryMessagePart[] 
 
 const textOf = (message: Message) =>
   (message.data.parts ?? []).flatMap((part) => (part.type === 'text' ? [part.text] : []))
+const headingOf = (role: 'user' | 'assistant') => (role === 'user' ? '## 🧑‍💻 User' : '## 🤖 Assistant')
 
 export async function markdownExportFootnoteScopes(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
   const attachScreenshot = async (name: string) => {
@@ -207,10 +208,17 @@ export async function markdownExportFootnoteScopes(app: RegressionApp, page: Pag
       await page.getByRole('menuitem', { name: 'Export', exact: true }).hover()
       await page.getByRole('menuitem', { name: 'Export as Markdown', exact: true }).click()
       const markdown = await exportedMarkdown(directories.topic, 'MP-240 topic Markdown export')
-      expect(markdown, 'the topic title leads the document').toContain(`# ${topicName}\n`)
-      // The title, then one block per exported message in conversation order.
-      const [, ...blocks] = markdown.split('\n---\n')
+      // The topic title leads the document and the first message follows it directly: the export joins the
+      // messages with a '---' line, so a separator only appears between two messages.
+      const title = `# ${topicName}\n`
+      expect(markdown.startsWith(title), 'the topic title leads the document').toBe(true)
+      const blocks = markdown
+        .slice(title.length)
+        .split(/^---$/m)
+        .map((block) => block.trim())
+      // One block per exported message in conversation order, each opened by its role heading.
       expect(blocks).toHaveLength(turns.length)
+      expect(blocks.map((block) => block.split('\n')[0])).toEqual(turns.map(({ role }) => headingOf(role)))
       expect(blocks[0]).toContain(NORTH_PROMPT)
       expect(blocks[2]).toContain(SOUTH_PROMPT)
       expect(blocks[NORTH_MESSAGE]).toContain(cited(NORTH_ANSWER, NORTH_LABEL))
