@@ -52,6 +52,12 @@ import type {
   SkillRemoteUpdateCheck
 } from '@shared/types/skill'
 import type { MarketplaceInstallResult, MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
+import {
+  isGithubRepositoryPart,
+  parseRepositorySkillSource,
+  parseSkillSourceUrl,
+  repositorySkillSource
+} from '@shared/utils/skillMarketplace'
 
 import {
   computeDirectoryDigest,
@@ -93,6 +99,7 @@ import {
   installSkillFromZip,
   installSubscriptionSkill
 } from './skills/PluginSkillDistribution'
+import { toSkillsShSlug } from './skills/skillInstallArchive'
 import { SkillRepositoryCheckout } from './skills/SkillRepositoryCheckout'
 
 const logger = loggerService.withContext('PluginManagerService')
@@ -204,6 +211,11 @@ function normalizeIdentityUrl(rawUrl?: string | null): string | undefined {
 function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefined {
   const trimmed = sourceUrl?.trim()
   if (!trimmed) return undefined
+  const parsedSkill = parseSkillSourceUrl(trimmed)
+  const repoSkill = parsedSkill ? parseRepositorySkillSource(parsedSkill.installSource) : null
+  if (repoSkill?.registry === 'skills.sh') {
+    return repoSkill.key
+  }
   try {
     const parsed = new URL(trimmed)
     if (parsed.hostname.toLowerCase() === 'github.com') {
@@ -225,6 +237,53 @@ function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefine
     // Fall back to general URL normalization
   }
   return normalizeIdentityUrl(trimmed)
+}
+
+function hasCompatibleSkillsShHistoricalIdentity(
+  existingRow: InstalledPlugin,
+  existingParsed: ParsedPluginPackage,
+  incomingParsed: ParsedPluginPackage,
+  incomingFetched: FetchedPluginSource,
+  acceptedIdentities: ReadonlySet<string>
+): boolean {
+  if (!existingRow.sourceUrl || !incomingFetched.sourceUrl) return true
+  const existingParsedSource = parseSkillSourceUrl(existingRow.sourceUrl)
+  const existingRepo = existingParsedSource ? parseRepositorySkillSource(existingParsedSource.installSource) : null
+  if (existingRepo?.registry !== 'skills.sh') return true
+
+  const existingSkill = existingParsed.skills.length === 1 ? existingParsed.skills[0] : null
+  const incomingSkill = incomingParsed.skills.length === 1 ? incomingParsed.skills[0] : null
+  if (!existingSkill || !incomingSkill) return true
+
+  const labels = [...new Set([existingSkill.name, incomingSkill.name])]
+  const acceptedUrls = [incomingFetched.sourceUrl, ...(incomingFetched.equivalentSourceUrls ?? [])]
+  const repoVariants = new Set([existingRepo.repository, existingRepo.repository.toLowerCase()])
+  for (const url of acceptedUrls) {
+    for (const label of labels) {
+      if (deriveDeterministicPluginId('skill', url, label) === existingRow.id) return true
+    }
+    const parsedUrl = parseSkillSourceUrl(url)
+    const repoSource = parsedUrl ? parseRepositorySkillSource(parsedUrl.installSource) : null
+    if (repoSource?.registry !== 'skills.sh') continue
+    for (const repo of new Set([...repoVariants, repoSource.repository, repoSource.repository.toLowerCase()])) {
+      const candidateUrl = `https://skills.sh/${repo}/${repoSource.member}`
+      for (const label of labels) {
+        if (deriveDeterministicPluginId('skill', candidateUrl, label) === existingRow.id) return true
+      }
+    }
+  }
+
+  // Allow repeat upgrades after earlier owner/repo casing normalization when the descriptor still owns its handle.
+  if (existingSkill.name !== incomingSkill.name) return false
+  if (isGithubRepositoryPart(existingSkill.name)) {
+    return acceptedIdentities.has(
+      repositorySkillSource('skills.sh', existingRepo.repository.toLowerCase(), existingSkill.name)
+    )
+  }
+  const slug = toSkillsShSlug(existingSkill.name)
+  return Boolean(
+    slug && acceptedIdentities.has(repositorySkillSource('skills.sh', existingRepo.repository.toLowerCase(), slug))
+  )
 }
 
 function extractCatalogMcpEnv(
@@ -2264,10 +2323,28 @@ export class PluginManagerService extends BaseService {
       existingRow.source === 'remote' &&
       incomingFetched.sourceKind === 'remote' &&
       existingRow.sourceUrl &&
-      incomingFetched.sourceUrl &&
-      extractRemoteRepoIdentity(existingRow.sourceUrl) !== extractRemoteRepoIdentity(incomingFetched.sourceUrl)
+      incomingFetched.sourceUrl
     ) {
-      mismatch()
+      const existingIdentity = extractRemoteRepoIdentity(existingRow.sourceUrl)
+      const acceptedIdentities = new Set(
+        [incomingFetched.sourceUrl, ...(incomingFetched.equivalentSourceUrls ?? [])]
+          .map((url) => extractRemoteRepoIdentity(url))
+          .filter((identity): identity is string => Boolean(identity))
+      )
+      if (existingIdentity && acceptedIdentities.size > 0 && !acceptedIdentities.has(existingIdentity)) {
+        mismatch()
+      }
+      if (
+        !hasCompatibleSkillsShHistoricalIdentity(
+          existingRow,
+          existingParsed,
+          incomingParsed,
+          incomingFetched,
+          acceptedIdentities
+        )
+      ) {
+        mismatch()
+      }
     }
   }
 

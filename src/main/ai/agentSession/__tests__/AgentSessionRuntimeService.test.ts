@@ -4939,6 +4939,48 @@ describe('AgentSessionRuntimeService', () => {
       })
     })
 
+    it('keeps the newer run when a late older-run task event arrives', () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const cacheStore: Record<string, any> = {}
+      mocks.cacheSetShared.mockImplementation((key: string, value: unknown) => {
+        cacheStore[key] = value
+      })
+      mocks.cacheGetShared.mockImplementation((key: string) => cacheStore[key])
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'background-task-event',
+        data: {
+          event: 'started',
+          taskId: 'child-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'in_progress',
+          title: 'Inspect renderer',
+          taskType: 'local_agent'
+        }
+      })
+      mocks.cacheSetShared.mockClear()
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'background-task-event',
+        data: {
+          event: 'notification',
+          taskId: 'child-1',
+          toolUseId: 'spawn-1',
+          runId: 'run-1',
+          status: 'completed'
+        }
+      })
+
+      const key = 'agent.session.task_events.session-1'
+      expect(cacheStore[key]['child-1']).toMatchObject({
+        status: 'in_progress',
+        runId: 'run-2',
+        toolUseId: 'continue-1'
+      })
+      expect(mocks.cacheSetShared).not.toHaveBeenCalled()
+    })
+
     describe('terminal task approval retirement', () => {
       it.each([
         ['completed', false],

@@ -13,7 +13,12 @@ interface Props {
   sessionId: string
   /** Foreground generation owns the single active shimmer; keep the capsule calm while it runs. */
   streaming?: boolean
-  onOpenToolFlow?: (input: { toolCallId: string; title?: string; flowKind?: AgentTaskFlowKind }) => void
+  onOpenToolFlow?: (input: {
+    toolCallId: string
+    taskId?: string
+    title?: string
+    flowKind?: AgentTaskFlowKind
+  }) => void
 }
 
 /** One composer-capsule segment. The unified status capsule places it beside the task-step segment. */
@@ -67,6 +72,7 @@ export function AgentBackgroundTaskSegment({ sessionId, streaming = false, onOpe
                   onClick={() =>
                     onOpenToolFlow({
                       toolCallId,
+                      taskId: task.id,
                       title: task.description,
                       ...(flowKind ? { flowKind } : {})
                     })

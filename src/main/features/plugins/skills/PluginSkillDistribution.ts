@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 
 import { application } from '@application'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
 import { skillService } from '@main/ai/skills/SkillService'
 import { isOutsidePath } from '@main/utils/file'
@@ -31,6 +32,7 @@ import {
 import {
   hasSkillRemoteUpdateProvenance,
   parseGithubSkillUrl,
+  parseRepositorySkillSource,
   parseSkillSourceUrl
 } from '@shared/utils/skillMarketplace'
 import { skillInstallIdentity, subscriptionMemberSource } from '@shared/utils/skillSubscription'
@@ -94,6 +96,37 @@ export async function installRemoteSkill(
   }
 }
 
+function resolveRemoteSkillPluginId(
+  fetched: Pick<FetchedSkill, 'sourceUrl' | 'aliasSourceUrls'>,
+  skillName: string
+): string {
+  const primaryId = deriveDeterministicPluginId('skill', fetched.sourceUrl, skillName)
+  if (pluginInstallationService.getById(primaryId)) return primaryId
+
+  const aliases = fetched.aliasSourceUrls ?? []
+  for (const aliasUrl of aliases) {
+    const aliasId = deriveDeterministicPluginId('skill', aliasUrl, skillName)
+    if (pluginInstallationService.getById(aliasId)) return aliasId
+  }
+
+  const candidateKeys = new Set(
+    [fetched.sourceUrl, ...aliases].flatMap((url) => {
+      const parsed = parseSkillSourceUrl(url)
+      const repoSource = parsed ? parseRepositorySkillSource(parsed.installSource) : null
+      return repoSource?.registry === 'skills.sh' ? [repoSource.key] : []
+    })
+  )
+  if (!candidateKeys.size) return primaryId
+
+  const matchingRow = pluginInstallationService.listAll().find((row) => {
+    if (row.source !== 'remote' || !row.sourceUrl) return false
+    const parsed = parseSkillSourceUrl(row.sourceUrl)
+    const repoSource = parsed ? parseRepositorySkillSource(parsed.installSource) : null
+    return Boolean(repoSource?.registry === 'skills.sh' && candidateKeys.has(repoSource.key))
+  })
+  return matchingRow?.id ?? primaryId
+}
+
 export async function installFetchedSkill(
   manager: PluginManagerService,
   fetched: Omit<FetchedSkill, 'tempDir'>
@@ -102,12 +135,13 @@ export async function installFetchedSkill(
 
   try {
     const meta = await parseSkillMetadata(fetched.skillDir, path.basename(fetched.skillDir), 'skills')
-    const pluginId = deriveDeterministicPluginId('skill', fetched.sourceUrl, meta.name)
+    const pluginId = resolveRemoteSkillPluginId(fetched, meta.name)
     const packageRoot = await stageSingleSkillTree(fetched.skillDir, stagingRoot)
     const { projectedSkills } = await manager.installStagedDirectoryDirect({
       fetched: {
         sourceKind: 'remote',
         sourceUrl: fetched.sourceUrl,
+        ...(fetched.aliasSourceUrls?.length ? { equivalentSourceUrls: fetched.aliasSourceUrls } : {}),
         commitSha: null,
         packageRoot,
         fallbackName: meta.name
@@ -146,7 +180,9 @@ export async function installSkillFromZip(
     await extractZip(canonicalZipPath, tempDir)
     const skillDir = await resolveSkillDirectory(tempDir, null, null)
     await assertSkillDirectoryWithinLimits(skillDir)
-    const meta = await parseSkillMetadata(skillDir, path.basename(skillDir), 'skills')
+    // Extraction roots are random. Use the archive stem as a label, never as a filesystem component.
+    const rootName = skillDir === (await fs.promises.realpath(tempDir)) ? path.parse(canonicalZipPath).name : undefined
+    const meta = await parseSkillMetadata(skillDir, path.basename(skillDir), 'skills', { fallbackName: rootName })
     const pluginId = deriveDeterministicPluginId('skill-zip', canonicalZipPath, meta.name)
     const packageRoot = await stageSingleSkillTree(skillDir, stagingRoot)
 
@@ -158,6 +194,7 @@ export async function installSkillFromZip(
         packageRoot,
         fallbackName: meta.name
       },
+      ...(rootName && { skillOverrides: new Map([['.', { fallbackName: rootName }]]) }),
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',

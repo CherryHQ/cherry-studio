@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2027-01-02-code-editor-text-selection.md
+2027-01-02-code-editor-text-selection.md: 1445f8a6fda2dbd09930755ef8ee9da2a9eb5247
+2027-01-02-code-editor-text-selection.zh.md: ab9f37714379d25f1879288468656b1610977adf
