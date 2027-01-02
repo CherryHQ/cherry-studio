@@ -662,7 +662,8 @@ const ChatComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
-  const [modelPrompts, setModelPrompts] = useState(initialDraft.modelPrompts ?? [])
+  // Restored from the draft cache by projectDraft(); the cache is the single owner.
+  const [modelPrompts, setModelPrompts] = useState<ModelPromptPair[]>([])
   const modelPromptsRef = useLatest(modelPrompts)
   const filesRef = useLatest(files)
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases)
@@ -704,6 +705,7 @@ const ChatComposerInner = ({
       queuedEditId,
       filesRef,
       mentionedModelsRef,
+      modelPromptsRef,
       selectedKnowledgeBasesRef,
       setFiles,
       setMentionedModels,
@@ -1360,6 +1362,7 @@ const ChatComposerInner = ({
       isMentionedModelDraftHydrated,
       knowledgeBaseIdsRef,
       mentionedModelMultiSelectModeRef,
+      modelPromptsRef,
       queuedEditId,
       resolveDraftModels,
       syncKnowledgeBaseIds,
@@ -1893,8 +1896,6 @@ const ChatComposerInner = ({
       files,
       reasoningEffort,
       selectedKnowledgeBasesInScope,
-      speedControlModel,
-      unavailableReasoningEfforts,
       submittedMentionedModels,
       runtimeModel,
       modelPrompts
