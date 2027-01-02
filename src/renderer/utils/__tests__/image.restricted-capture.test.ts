@@ -177,25 +177,45 @@ describe('captureScrollableIframe restricted capture of srcset images with the r
   const RED = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3Cpath%20d='M0,0H9V9H0z'/%3E%3C/svg%3E"
   const BLUE = 'data:image/png;base64,Qk0='
 
-  /** Captures `bodyHtml` and returns the images html-to-image serialized; jsdom never picks a candidate, so pin it. */
-  async function exportedImages(bodyHtml: string, currentSrc: string, headHtml = '') {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
-    vi.stubGlobal('fetch', fetchMock)
-    const ref = createIframeRef(bodyHtml, headHtml)
+  /** Captures `ref` and returns the images and `<source>` nodes html-to-image serialized; jsdom never picks a candidate, so pin it. */
+  async function captureExportedSvg(
+    ref: { current: HTMLIFrameElement },
+    currentSrc: string,
+    fetchMock: ReturnType<typeof vi.fn>
+  ) {
     const doc = ref.current.contentDocument!
-    stubImageSurface(ref.current.contentWindow!)
     const image = doc.querySelector('img')!
     Object.defineProperty(image, 'currentSrc', { configurable: true, value: currentSrc })
     const before = doc.body.innerHTML
     const setSrc = vi.spyOn(HTMLImageElement.prototype, 'src', 'set')
-    await captureScrollableIframe(ref, { restrictToLocalResources: true })
-    expect(doc.body.innerHTML).toBe(before)
+    try {
+      await captureScrollableIframe(ref, { restrictToLocalResources: true })
+      expect(doc.body.innerHTML).toBe(before)
 
-    const prefix = 'data:image/svg+xml;charset=utf-8,'
-    const exported = setSrc.mock.calls.map(([value]) => value).find((value) => value.startsWith(prefix))
-    expect(exported).toBeDefined()
-    const svg = new DOMParser().parseFromString(decodeURIComponent(exported!.slice(prefix.length)), 'image/svg+xml')
-    return { images: Array.from(svg.getElementsByTagName('img')), fetchMock }
+      const prefix = 'data:image/svg+xml;charset=utf-8,'
+      const exported = setSrc.mock.calls
+        .map(([value]) => value)
+        .filter((value) => value.startsWith(prefix))
+        .at(-1)
+      expect(exported).toBeDefined()
+      const svg = new DOMParser().parseFromString(decodeURIComponent(exported!.slice(prefix.length)), 'image/svg+xml')
+      return {
+        images: Array.from(svg.getElementsByTagName('img')),
+        sources: Array.from(svg.getElementsByTagName('source')),
+        fetchMock
+      }
+    } finally {
+      setSrc.mockRestore()
+    }
+  }
+
+  /** Captures `bodyHtml` and returns the images and `<source>` nodes html-to-image serialized; jsdom never picks a candidate, so pin it. */
+  async function exportedImages(bodyHtml: string, currentSrc: string, headHtml = '') {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const ref = createIframeRef(bodyHtml, headHtml)
+    stubImageSurface(ref.current.contentWindow!)
+    return captureExportedSvg(ref, currentSrc, fetchMock)
   }
 
   it.each([
@@ -222,6 +242,108 @@ describe('captureScrollableIframe restricted capture of srcset images with the r
   it('does not fail the export when the browser rejects every candidate', async () => {
     const { images, fetchMock } = await exportedImages(`<p>text</p><img srcset="${RED} invalid">`, '')
     expect(images[0].getAttribute('src')).toMatch(/^data:image\/gif;base64,/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('exports the selected source candidate for a wide picture media query and strips source srcset', async () => {
+    const { images, sources, fetchMock } = await exportedImages(
+      `<picture><source media="(min-width: 600px)" srcset="${BLUE}"><img src="${RED}"></picture>`,
+      BLUE
+    )
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([BLUE])
+    expect(sources.every((source) => !source.hasAttribute('srcset'))).toBe(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('matches the active candidate across wide, narrow, and wide exports while restoring attributes', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const ref = createIframeRef(
+      `<picture><source media="(min-width: 600px)" srcset="${BLUE}"><img src="${RED}"></picture>`
+    )
+    const doc = ref.current.contentDocument!
+    stubImageSurface(ref.current.contentWindow!)
+    const sourceEl = doc.querySelector('source')!
+    const imageEl = doc.querySelector('img')!
+
+    for (const active of [BLUE, RED, BLUE]) {
+      const { images, sources } = await captureExportedSvg(ref, active, fetchMock)
+      expect(images.map((image) => image.getAttribute('src'))).toEqual([active])
+      expect(sources.every((source) => !source.hasAttribute('srcset'))).toBe(true)
+      expect(sourceEl.getAttribute('srcset')).toBe(BLUE)
+      expect(sourceEl.getAttribute('media')).toBe('(min-width: 600px)')
+      expect(imageEl.getAttribute('src')).toBe(RED)
+      expect(imageEl.getAttribute('style')).toBeNull()
+      expect(imageEl.getAttribute('loading')).toBeNull()
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('strips a reverse max-width source srcset so SVG-as-image cannot override the wide img src', async () => {
+    const { images, sources, fetchMock } = await exportedImages(
+      `<picture><source media="(max-width: 599px)" srcset="${RED}"><img src="${BLUE}"></picture>`,
+      BLUE
+    )
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([BLUE])
+    expect(sources[0].hasAttribute('srcset')).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('exports a local picture element nested in an SVG foreignObject', async () => {
+    const { images, sources, fetchMock } = await exportedImages(
+      `<svg width="10" height="10"><foreignObject width="10" height="10"><picture><source media="(min-width: 600px)" srcset="${BLUE}"><img src="${RED}"></picture></foreignObject></svg>`,
+      BLUE
+    )
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([BLUE])
+    expect(sources[0].hasAttribute('srcset')).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('drops a picture whose source media candidate is remote when currentSrc is remote or local', async () => {
+    const remoteSelected = uniqueRemote()
+    const first = await exportedImages(
+      `<picture><source media="(min-width: 600px)" srcset="${remoteSelected}"><img src="${RED}"></picture>`,
+      remoteSelected
+    )
+    expect(first.images).toEqual([])
+    expect(first.fetchMock).not.toHaveBeenCalled()
+
+    const remoteUnselected = uniqueRemote()
+    const second = await exportedImages(
+      `<picture><source media="(min-width: 600px)" srcset="${remoteUnselected}"><img src="${RED}"></picture>`,
+      RED
+    )
+    expect(second.images).toEqual([])
+    expect(second.fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('drops a picture with mixed local and remote candidates in a source srcset', async () => {
+    const { images, fetchMock } = await exportedImages(
+      `<picture><source srcset="${RED} 1x, ${uniqueRemote()} 2x"><img src="${RED}"></picture>`,
+      RED,
+      '<base href="file:///tmp/">'
+    )
+    expect(images).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('drops a picture whose img src is remote even when source srcset is local', async () => {
+    const { images, fetchMock } = await exportedImages(
+      `<picture><source media="(min-width: 600px)" srcset="${BLUE}"><img src="${uniqueRemote()}"></picture>`,
+      BLUE
+    )
+    expect(images).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('never pins a remote currentSrc from a picture source inside an SVG foreignObject', async () => {
+    const remote = uniqueRemote()
+    const { images, sources, fetchMock } = await exportedImages(
+      `<svg width="10" height="10"><foreignObject width="10" height="10"><picture><source media="(min-width: 600px)" srcset="${remote}"><img src="${RED}"></picture></foreignObject></svg>`,
+      remote
+    )
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([RED])
+    expect(sources[0].hasAttribute('srcset')).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
