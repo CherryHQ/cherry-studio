@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyMigrations } from '@data/db/applyMigrations'
 import { hasPendingDatabaseUpgrade } from '@data/db/databaseUpgrade'
 import { readAppliedChain } from '@data/db/restore/appliedChain'
+import * as chromiumStorageQuiesce from '@data/db/restore/chromiumStorageQuiesce'
 import { hashDbFile } from '@data/db/restore/hashDbFile'
 import type * as RestoreJournalModule from '@data/db/restore/restoreJournal'
 import type { RestoreJournal } from '@data/db/restore/restoreJournal'
@@ -271,6 +272,8 @@ const liveKbDir = () => join(userData, 'Data', 'KnowledgeBase', 'base-1')
 const liveAddedNote = () => join(userData, 'Notes', 'added.md')
 const liveNote = () => join(userData, 'Notes', 'note.md')
 const noteAside = () => join(userData, 'restore-aside', RID, 'note.md')
+const liveLocalStorageDir = () => join(userData, 'Local Storage')
+const stagedLocalStorageDir = () => join(stagingDir(), 'resources', 'Local Storage')
 
 /** Crash arrangement helper: the additive step (blob + KB dir moved staging→live) already ran. */
 function arrangeAdditiveMoved(): void {
@@ -1278,6 +1281,122 @@ describe('runRestorePromotion', () => {
       expect(existsSync(stagingDir())).toBe(true)
       expect(readMarker(livePath())).toBe('new')
       expect(readMarker(asidePath())).toBe('old')
+    })
+  })
+
+  describe('Chromium runtime directory overwrites', () => {
+    function localStorageManifest(): RestoreJournal['fileResources'] {
+      return [
+        {
+          kind: 'overwrite',
+          stagingPath: `restore-staging/${RID}/resources/Local Storage`,
+          livePath: 'Local Storage',
+          asidePath: `restore-staging/${RID}/aside/Local Storage`
+        }
+      ]
+    }
+
+    function seedLocalStorageFixtures(): void {
+      mkdirSync(liveLocalStorageDir(), { recursive: true })
+      writeFileSync(join(liveLocalStorageDir(), 'leveldb-live'), 'LIVE')
+      mkdirSync(stagedLocalStorageDir(), { recursive: true })
+      writeFileSync(join(stagedLocalStorageDir(), 'leveldb-restored'), 'RESTORED')
+    }
+
+    it('skips Chromium quiesce when live path is absent after aside on Windows', async () => {
+      if (process.platform !== 'win32') {
+        return
+      }
+
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      seedLocalStorageFixtures()
+      writeRestoreJournal(await buildJournal({ fileResources: localStorageManifest() }))
+      const quiesceSpy = vi.spyOn(chromiumStorageQuiesce, 'quiesceChromiumStorageForRestore').mockResolvedValue()
+
+      await runRestorePromotion()
+
+      expect(quiesceSpy).not.toHaveBeenCalled()
+      expect(readFileSync(join(liveLocalStorageDir(), 'leveldb-restored'), 'utf8')).toBe('RESTORED')
+      expect(journalState()).toBe('completed')
+      expect(existsSync(stagingDir())).toBe(false)
+      quiesceSpy.mockRestore()
+    })
+
+    it('preserves Chromium aside data when promotion fails after quiesce on Windows', async () => {
+      if (process.platform !== 'win32') {
+        return
+      }
+
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      seedLocalStorageFixtures()
+      const journal = await buildJournal({ fileResources: localStorageManifest() })
+      renameSync(livePath(), asidePath())
+      renameSync(workPath(), livePath())
+      writeRestoreJournal({ ...journal, state: 'promoting', step: 'work-promoted' })
+      vi.spyOn(chromiumStorageQuiesce, 'quiesceChromiumStorageForRestore').mockResolvedValue()
+      renameFailure.shouldFail = (source) => (source === stagedLocalStorageDir() ? 'EACCES' : false)
+
+      await runRestorePromotion()
+
+      expect(readMarker(livePath())).toBe('old')
+      expect(readFileSync(join(liveLocalStorageDir(), 'leveldb-live'), 'utf8')).toBe('LIVE')
+      expect(existsSync(join(liveLocalStorageDir(), 'leveldb-restored'))).toBe(false)
+      expect(journalState()).toBe('failed')
+      vi.restoreAllMocks()
+    })
+
+    it('retries transient EPERM on Windows directory renames during promotion', async () => {
+      if (process.platform !== 'win32') {
+        return
+      }
+
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      seedLocalStorageFixtures()
+      writeRestoreJournal(await buildJournal({ fileResources: localStorageManifest() }))
+      vi.spyOn(chromiumStorageQuiesce, 'quiesceChromiumStorageForRestore').mockResolvedValue()
+      let injected = false
+      renameFailure.shouldFail = (source) => {
+        if (source === liveLocalStorageDir() && !injected) {
+          injected = true
+          return 'EPERM'
+        }
+        return false
+      }
+
+      await runRestorePromotion()
+
+      expect(readFileSync(join(liveLocalStorageDir(), 'leveldb-restored'), 'utf8')).toBe('RESTORED')
+      expect(journalState()).toBe('completed')
+      vi.restoreAllMocks()
+    })
+
+    it('skips quiesce when Chromium staging move already landed before marker write on Windows', async () => {
+      if (process.platform !== 'win32') {
+        return
+      }
+
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      const asideLocalStorageDir = join(stagingDir(), 'aside', 'Local Storage')
+      mkdirSync(asideLocalStorageDir, { recursive: true })
+      writeFileSync(join(asideLocalStorageDir, 'leveldb-live'), 'LIVE')
+      mkdirSync(liveLocalStorageDir(), { recursive: true })
+      writeFileSync(join(liveLocalStorageDir(), 'leveldb-restored'), 'RESTORED')
+      const journal = await buildJournal({ fileResources: localStorageManifest() })
+      renameSync(livePath(), asidePath())
+      renameSync(workPath(), livePath())
+      writeRestoreJournal({ ...journal, state: 'promoting', step: 'work-promoted' })
+      const quiesceSpy = vi.spyOn(chromiumStorageQuiesce, 'quiesceChromiumStorageForRestore').mockResolvedValue()
+
+      await runRestorePromotion()
+
+      expect(quiesceSpy).not.toHaveBeenCalled()
+      expect(readFileSync(join(liveLocalStorageDir(), 'leveldb-restored'), 'utf8')).toBe('RESTORED')
+      expect(journalState()).toBe('completed')
+      quiesceSpy.mockRestore()
     })
   })
 
