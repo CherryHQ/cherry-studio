@@ -33,9 +33,11 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
 
 function Catalog({
   presets = [],
+  query = '',
   moreSources = true
 }: {
   presets?: ReturnType<typeof useBuiltinMcpCatalog>['presets']
+  query?: string
   moreSources?: boolean
 }) {
   const [providerKey, setProviderKey] = useState<McpProviderKey>()
@@ -54,7 +56,7 @@ function Catalog({
   return (
     <MarketplaceMcp
       catalog={catalog}
-      query=""
+      query={query}
       moreSources={moreSources}
       active
       providerKey={providerKey}
@@ -141,4 +143,73 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
   }
 
   expect(findCard(BuiltinMcpServerNames.difyKnowledge)?.querySelector('svg')).toHaveClass('size-full')
+})
+
+it('matches featured MCP presets by provider display name across casing, whitespace, and locales and opens details', async () => {
+  const user = userEvent.setup()
+  const markdownRegistry = PRESET_MCP_SERVERS.find((preset) => preset.name === BuiltinMcpServerNames.markdownregistry)!
+  const filesystem = PRESET_MCP_SERVERS.find((preset) => preset.name === BuiltinMcpServerNames.filesystem)!
+
+  const { rerender } = render(
+    <Catalog presets={[markdownRegistry, filesystem]} query="  markdown registry  " moreSources={false} />
+  )
+  expect(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
+  expect(screen.queryByText('No resources found')).not.toBeInTheDocument()
+
+  rerender(<Catalog presets={[markdownRegistry, filesystem]} query="Markdown Registry" moreSources={false} />)
+  expect(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
+
+  await user.click(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true }))
+  expect(screen.getByRole('dialog', { name: BuiltinMcpServerNames.markdownregistry })).toBeVisible()
+
+  cleanup()
+  await i18next.changeLanguage('zh-cn')
+
+  render(<Catalog presets={[markdownRegistry, filesystem]} query="Markdown Registry" moreSources={false} />)
+  expect(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
+  expect(screen.queryByText('未找到资源')).not.toBeInTheDocument()
+
+  await user.click(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true }))
+  expect(screen.getByRole('dialog', { name: BuiltinMcpServerNames.markdownregistry })).toBeVisible()
+})
+
+it('preserves internal name and localized description matching, empty state, and query reset', async () => {
+  const markdownRegistry = PRESET_MCP_SERVERS.find((preset) => preset.name === BuiltinMcpServerNames.markdownregistry)!
+  const filesystem = PRESET_MCP_SERVERS.find((preset) => preset.name === BuiltinMcpServerNames.filesystem)!
+
+  const { rerender } = render(
+    <Catalog presets={[markdownRegistry, filesystem]} query="markdownregistry" moreSources={false} />
+  )
+  expect(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
+
+  rerender(<Catalog presets={[markdownRegistry, filesystem]} query="agent skills" moreSources={false} />)
+  expect(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
+
+  rerender(<Catalog presets={[markdownRegistry, filesystem]} query="no-such-mcp-server" moreSources={false} />)
+  expect(screen.getByText('No resources found')).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).not.toBeInTheDocument()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
+
+  rerender(<Catalog presets={[markdownRegistry, filesystem]} query="" moreSources={false} />)
+  expect(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).toBeVisible()
+  expect(screen.getByText(BuiltinMcpServerNames.filesystem, { exact: true })).toBeVisible()
+
+  cleanup()
+  await i18next.changeLanguage('zh-cn')
+
+  const { rerender: rerenderZh } = render(
+    <Catalog presets={[markdownRegistry, filesystem]} query="智能体技能" moreSources={false} />
+  )
+  expect(screen.getByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
+
+  rerenderZh(<Catalog presets={[markdownRegistry, filesystem]} query="no-such-mcp-server" moreSources={false} />)
+  expect(screen.getByText('未找到资源')).toBeVisible()
+  expect(screen.queryByText(BuiltinMcpServerNames.markdownregistry, { exact: true })).not.toBeInTheDocument()
+  expect(screen.queryByText(BuiltinMcpServerNames.filesystem, { exact: true })).not.toBeInTheDocument()
 })
