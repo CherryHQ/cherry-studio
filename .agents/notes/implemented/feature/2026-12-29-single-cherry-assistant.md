@@ -114,7 +114,7 @@ The default is written only at the moment of binding. Channels already bound to 
 | Channel created for the Assistant from either page | New | Ask Before Acting |
 | Channel already bound to the Assistant, after an upgrade or an edit that keeps the Agent | Existing | Unchanged |
 | Channel moved to the Assistant from another Agent, or from none | New | A stored mode is kept. Null becomes Ask Before Acting, even if the user had picked Inherit from Agent. So does a mode the Assistant's runtime cannot run, such as Plan Mode on Pi Durable, which a move resets to null. |
-| Channel moved from the Assistant to another Agent | Outside this rule | Keeps its stored mode. A channel that received this default stays at Ask Before Acting until the user changes it. |
+| Channel moved from the Assistant to another Agent | Outside this rule | Keeps its stored mode if the new Agent's runtime supports it. Otherwise the mode is cleared, and the channel inherits the new Agent's setting. The same applies to a channel that received this default: where Ask Before Acting is supported, it stays until the user changes it. |
 | Copied channel | New | There is no copy action. A future one must use the same creation path. |
 | Channel restored from a backup | Existing | As stored in the backup. A restore replaces the whole database. |
 | Assistant archived and then restored or added back | Existing | Unchanged |

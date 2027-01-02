@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-29-single-cherry-assistant.md
-2026-12-29-single-cherry-assistant.md: bcc9c5ec02be04b3d2b6f535c3a13b974dcd7216
-2026-12-29-single-cherry-assistant.zh.md: 784c59cfe463cb0961d2f689e0c12ae30c043d51
+2026-12-29-single-cherry-assistant.md: dd757821737e5aad840fe9b4e62e1b16a33ea6b0
+2026-12-29-single-cherry-assistant.zh.md: 8606a8f09e3145deb35b34981c2fc39bc8ac4474
