@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { mergeMeta, parseOrEntry, parseOrImageGeneration } from '../upstream'
+import { mergeMeta, overlayManualModel, parseOrEntry, parseOrImageGeneration } from '../upstream'
 
 describe('mergeMeta', () => {
   it('does not widen an earlier reasoning vocabulary with later source values', () => {
@@ -47,6 +47,41 @@ describe('mergeMeta', () => {
   })
 })
 
+describe('overlayManualModel', () => {
+  it('drops an upstream output limit that no longer fits the hand-listed context window', () => {
+    // Grok 4.7: Amazon Bedrock lists 524,288 for both limits, xAI's own page says 500,000 context.
+    const upstream = mergeMeta(
+      { contextWindow: 500_000, maxOutputTokens: 500_000 },
+      { contextWindow: 524_288, maxOutputTokens: 524_288 }
+    )
+
+    const model = overlayManualModel(upstream, { name: 'Grok 4.7', contextWindow: 500_000 })
+
+    expect(model).toEqual({ name: 'Grok 4.7', contextWindow: 500_000 })
+  })
+
+  it('keeps an upstream output limit equal to the hand-listed context window', () => {
+    expect(
+      overlayManualModel({ contextWindow: 524_288, maxOutputTokens: 500_000 }, { contextWindow: 500_000 })
+    ).toEqual({ contextWindow: 500_000, maxOutputTokens: 500_000 })
+  })
+
+  it('keeps both upstream limits when the hand-listed model declares none', () => {
+    expect(
+      overlayManualModel({ contextWindow: 1_000_000, maxOutputTokens: 128_000 }, { name: 'Hand-listed name' })
+    ).toEqual({ name: 'Hand-listed name', contextWindow: 1_000_000, maxOutputTokens: 128_000 })
+  })
+
+  it('lets hand-listed limits win over the upstream ones', () => {
+    expect(
+      overlayManualModel(
+        { contextWindow: 524_288, maxOutputTokens: 128_000 },
+        { contextWindow: 500_000, maxOutputTokens: 64_000 }
+      )
+    ).toEqual({ contextWindow: 500_000, maxOutputTokens: 64_000 })
+  })
+})
+
 describe('parseOrEntry', () => {
   it('parses dedicated OpenRouter image-model entries with parameter descriptors', () => {
     expect(
@@ -67,6 +102,16 @@ describe('parseOrEntry', () => {
       inputModalities: ['text', 'image'],
       outputModalities: ['image']
     })
+  })
+
+  it.each([
+    ['a router without a fixed price', { prompt: '-1', completion: '-1' }, undefined],
+    ['a free model', { prompt: '0', completion: '0' }, [0, 0]],
+    ['a paid model', { prompt: '0.000005', completion: '0.00003' }, [5, 30]]
+  ])('reads the price of %s', (_, pricing, expected) => {
+    const price = parseOrEntry({ pricing })?.pricing
+
+    expect(price && [price.input.perMillionTokens, price.output.perMillionTokens]).toEqual(expected)
   })
 })
 

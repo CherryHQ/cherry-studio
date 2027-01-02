@@ -1420,7 +1420,6 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'glm-4-7',
           'glm-4-7-flash',
           'glm-4-7-flashx',
-          'glm-4-7-maas',
           'glm-4-air',
           'glm-4-airx',
           'glm-4-flash',
@@ -1436,7 +1435,6 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'glm-5-3-flash',
           'glm-5-3-flashx',
           'glm-5-4',
-          'glm-5-maas',
           'glm-5-turbo'
         ]
       }
