@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, type MockInstance, vi } fro
 import '@main/ai/provider/factory'
 import { resolveProviderAiSdkConfig } from '@main/ai/provider/config'
 import { Agent } from '@main/ai/runtime/aiSdk/Agent'
-import type { AgentOptions } from '@main/ai/runtime/aiSdk/loop/types'
+import type { AgentLoopParams, AgentOptions } from '@main/ai/runtime/aiSdk/loop/types'
 import { pipeStreamLoop, type PipeStreamLoopResult } from '@main/ai/streamManager/pipeStreamLoop'
 import type { ContextOwner } from '@main/ai/types'
 import { providerService } from '@main/data/services/ProviderService'
@@ -104,7 +104,7 @@ export interface AiPipelineHandle {
    * Executes the real Cherry streaming chain:
    * `resolveProviderAiSdkConfig -> Agent.stream -> pipeStreamLoop` over live HTTP to aimock.
    */
-  stream(options: PipelineCallOptions): Promise<PipelineStreamRun>
+  stream(options: PipelineCallOptions & Pick<AgentLoopParams, 'wrapModel'>): Promise<PipelineStreamRun>
   /**
    * Executes the real Cherry non-streaming chain:
    * `resolveProviderAiSdkConfig -> Agent.generate` over live HTTP to aimock.
@@ -272,6 +272,7 @@ export function setupAiPipeline(options: SetupAiPipelineOptions = {}): AiPipelin
         ...config,
         modelId: callOptions.modelId,
         messageId: 'assistant-msg',
+        wrapModel: callOptions.wrapModel,
         ...(callOptions.tools ? { tools: callOptions.tools } : {}),
         ...(callOptions.contextOwner ? { contextOwner: callOptions.contextOwner } : {}),
         options: { maxRetries: 0, ...callOptions.options },

@@ -12,6 +12,7 @@ import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, 
 import { omit } from 'es-toolkit'
 
 import { readToolMediaAsBase64 } from '@main/ai/contextBuild/toolMediaStore'
+import { readReplayBinding } from '@main/ai/replay/types'
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
 import {
   forEachRecognizedToolMediaNode,
@@ -161,6 +162,16 @@ function hasOpaqueReasoningReplayState(metadata: Record<string, unknown> | undef
       (typeof record.itemId === 'string' && record.itemId.length > 0)
     )
   })
+}
+
+/**
+ * Reasoning `@ai-sdk/anthropic` silently drops: no signature field and no redacted data, as
+ * left by a reply stopped before `signature_delta`. Edited reasoning is replayed as text instead.
+ */
+function isUnsendableAnthropicThinking(metadata: Record<string, unknown> | undefined): boolean {
+  const anthropic = metadata?.anthropic as Record<string, unknown> | undefined
+  const cherry = metadata?.cherry as Record<string, unknown> | undefined
+  return anthropic?.signature == null && anthropic?.redactedData == null && cherry?.editedReasoningReplay !== 'think'
 }
 
 /** Intersection of the provider rules: OpenAI `^[a-zA-Z0-9_-]{1,64}$`, Gemini's leading letter/underscore. */
@@ -1058,7 +1069,9 @@ export async function toModelMessages(
   )
   // Anthropic Messages needs signed blocks even without display text. Keep the existing
   // blank-reasoning filter for other adapters, which can reject those blocks.
-  const replayable = shaped.map((message) => {
+  const lastUser = shaped.findLastIndex((message) => message.role === 'user')
+  const replayable = shaped.map((message, index) => {
+    const continuesTool = index > lastUser && message.parts.some(isToolUIPart)
     const parts = message.parts.filter((part) => {
       if (message.role === 'assistant' && part.type === 'text') {
         return (
@@ -1066,7 +1079,13 @@ export async function toModelMessages(
           (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata))
         )
       }
-      if (part.type !== 'reasoning' || part.text.trim().length > 0) return true
+      if (part.type !== 'reasoning') return true
+      if (options.preserveEmptyAnthropicThinking && isUnsendableAnthropicThinking(part.providerMetadata)) {
+        // The selected model can be Anthropic while a fallback owns the tool call.
+        // Keep its binding until the retry wrapper selects the continuation route.
+        return continuesTool && readReplayBinding(part.providerMetadata?.cherry) !== 'none'
+      }
+      if (part.text.trim().length > 0) return true
       return (
         (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||
         (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata)) ||
