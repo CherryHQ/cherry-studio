@@ -543,7 +543,8 @@ describe('InterpretationMinutesService', () => {
       const { sessionId, savedMinutes } = await savedLongMinutes()
       const aborted = vi.fn()
       serve(long, ({ kind }, signal) => {
-        if (kind === 'merge') return new Promise<Response>(() => signal?.addEventListener('abort', aborted))
+        if (kind !== 'merge') return undefined
+        return new Promise<Response>(() => signal?.addEventListener('abort', aborted))
       })
       await start(sessionId)
       await vi.waitFor(() => expect(requests.at(-1)?.kind).toBe('merge'))
@@ -561,15 +562,14 @@ describe('InterpretationMinutesService', () => {
       const { sessionId, savedMinutes } = await savedLongMinutes()
       serve(long, (request) => {
         if (request.kind === 'correction') return refuse(402, 'Insufficient balance')()
-        if (requests.length === 1) {
-          return reply(
-            lines(
-              ...answerLikeAModel(long, request).slice(0, -1),
-              { section: 'decisions', text: 'They pay 77 million', sources: [1] },
-              { section: 'end' }
-            )
+        if (requests.length !== 1) return undefined
+        return reply(
+          lines(
+            ...answerLikeAModel(long, request).slice(0, -1),
+            { section: 'decisions', text: 'They pay 77 million', sources: [1] },
+            { section: 'end' }
           )
-        }
+        )
       })
       await start(sessionId)
       expect(await ended()).toMatchObject({ phase: 'failed', reason: 'no_credit' })
