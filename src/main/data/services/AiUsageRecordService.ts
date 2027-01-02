@@ -2854,6 +2854,14 @@ export class AiUsageRecordService {
               WHERE r.message_kind = 'agent-session'
                 AND r.message_id = m.id
             )
+            -- A paused non-gateway local turn keeps its usage in the message itself, so the
+            -- aggregate bills its tokens while no usage record exists for it: the same eligibility
+            -- test the local aggregate uses has to admit it here.
+            OR (
+              json_valid(m.data)
+              AND json_type(m.data, '$.localTurnUsage') = 'object'
+              AND COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') != 'gateway'
+            )
           )
       )
     `)

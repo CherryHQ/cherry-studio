@@ -1477,6 +1477,7 @@ describe('AiUsageRecordService', () => {
     const root = '33333333-3333-4333-8333-333333333330'
     const completed = '33333333-3333-4333-8333-333333333331'
     const paused = '33333333-3333-4333-8333-333333333332'
+    const pausedLocal = '33333333-3333-4333-8333-333333333333'
     dbh.db
       .insert(agentSessionMessageTable)
       .values([
@@ -1484,7 +1485,31 @@ describe('AiUsageRecordService', () => {
         { id: completed, sessionId: 'session-stats-3', role: 'assistant', parentId: root, data: {}, status: 'success' },
         // A cancelled turn that still recorded its usage: it feeds the aggregates, so it has to count
         // towards coverage as well.
-        { id: paused, sessionId: 'session-stats-3', role: 'assistant', parentId: completed, data: {}, status: 'paused' }
+        {
+          id: paused,
+          sessionId: 'session-stats-3',
+          role: 'assistant',
+          parentId: completed,
+          data: {},
+          status: 'paused'
+        },
+        {
+          id: pausedLocal,
+          sessionId: 'session-stats-3',
+          role: 'assistant',
+          parentId: paused,
+          status: 'paused',
+          // A non-gateway local turn keeps its usage in the message, with no cache breakdown at all.
+          data: {
+            localTurnUsage: {
+              nativeSessionId: 'native-paused',
+              model: 'claude-sonnet',
+              reportedAt: 3_000,
+              correlation: 'unknown',
+              usage: { inputTokens: 9_000, outputTokens: 10, totalTokens: 9_010 }
+            }
+          }
+        }
       ])
       .run()
 
@@ -1513,7 +1538,9 @@ describe('AiUsageRecordService', () => {
 
     const stats = aiUsageRecordService.getAgentSessionStats('session-stats-3')
     expect(stats.turnCount).toBe(1)
-    expect(stats.usageMessageCount).toBe(2)
+    // The completed turn, the paused turn with a usage record, and the paused local turn whose usage
+    // never touches ai_usage_record.
+    expect(stats.usageMessageCount).toBe(3)
     expect(stats.cacheCoveredMessageCount).toBe(0)
     expect(stats.cacheReadMeasurementCount).toBe(1)
     expect(stats.cacheWriteMeasurementCount).toBe(0)
