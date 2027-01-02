@@ -126,7 +126,8 @@ export function nativeOutcomeTerminal(
       return { status: 'paused' }
     case 'failed':
     case 'unanswered': {
-      const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const errorCode = input.error?.code
+      const outputLimited = errorCode === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
       const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
       const statusCode = extractHttpStatus(failure.message)
@@ -140,7 +141,7 @@ export function nativeOutcomeTerminal(
         serverStatus === undefined &&
         !outputLimited &&
         !compactionFiltered &&
-        input.error?.code === 'invalid_request'
+        errorCode === 'invalid_request'
           ? 400
           : undefined
       const providerFailure =
@@ -158,7 +159,7 @@ export function nativeOutcomeTerminal(
         error:
           transport ??
           Object.assign(providerFailure ?? failure, {
-            reason: input.error?.code,
+            reason: errorCode,
             ...(statusCode === 402 ? { statusCode } : {}),
             ...(requestStatus === undefined ? {} : { statusCode: requestStatus }),
             ...(outputLimited && outputLimit),
