@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | 中文
 
+## 1.2.4
+
+- 文件与目录互相替换时使用临时索引安全提交，避免误将删除操作留在暂存区，并为不完整的替换冲突提供本地化提示。
+- 在 Linux 上保持克隆目标路径区分大小写，使仅大小写不同的检出目录可以同时克隆。
+
 ## 1.2.3
 
 - 复用 `@cherrystudio/plugin-sdk` 中的共享 `WorkspaceProgress` 类型作为 `CloneProgressUpdate`。
