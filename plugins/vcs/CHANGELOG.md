@@ -2,6 +2,11 @@
 
 English | [中文](CHANGELOG.zh.md)
 
+## 1.2.4
+
+- Commit file and directory replacements safely using a temporary index without leaving unintended deletions staged, and localize partial-replacement conflicts.
+- Keep Linux clone target paths case-sensitive so repositories whose checkout directories differ only by case can be cloned at the same time.
+
 ## 1.2.3
 
 - Reuse the shared `WorkspaceProgress` type from `@cherrystudio/plugin-sdk` for `CloneProgressUpdate`.

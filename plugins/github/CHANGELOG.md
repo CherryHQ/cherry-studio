@@ -2,6 +2,10 @@
 
 English | [中文](CHANGELOG.zh.md)
 
+## 1.1.7
+
+- Carry the mergeable and merge state of a worktree's pull request, so a PR with conflicts shows "has conflicts" in the session instead of a success-coloured "In Progress".
+
 ## 1.1.6
 
 - Fix opening the pinned commit diff from a PR badge for a logged-in non-default GitHub Enterprise PR when another host is configured as default.

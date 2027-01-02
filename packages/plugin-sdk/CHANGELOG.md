@@ -1,5 +1,11 @@
 # @cherrystudio/plugin-sdk
 
+## 0.4.1
+
+### Patch Changes
+
+- [#31663](https://github.com/CherryHQ/cherry-studio/pull/31663) [`9ccce17`](https://github.com/CherryHQ/cherry-studio/commit/9ccce17d5c4bdd6da068ac340de59aa681a78057) Thanks [@DeJeune](https://github.com/DeJeune)! - Make `SurfacePageAction` command `preview` optional to match gesture-gated isolated page action execution without a host confirmation bar.
+
 ## 0.4.0
 
 ### Minor Changes
