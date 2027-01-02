@@ -1,5 +1,5 @@
 import { loggerService } from '@logger'
-import type { VoiceActivityStream } from '@main/ai/localModel'
+import type { VoiceActivityOpening, VoiceActivityStream } from '@main/ai/localModel'
 import type { CaptionSegment } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
@@ -11,7 +11,6 @@ const logger = loggerService.withContext('InterpretationSpeakerRun')
 const FRAMES_PER_MS = 16
 /** Further behind, a label would come for a caption that nobody looks at any more. */
 const MAX_WAITING_FRAMES = 30_000 * FRAMES_PER_MS
-const FINISH_TIMEOUT_MS = 5_000
 /** A caption ends with the beginning of its last word. */
 const LAST_WORD_MS = 250
 /** Measured with 1,701 captions of three meetings: 87.4% get the right speaker, 2.3% a wrong one, the others none. */
@@ -26,11 +25,12 @@ export interface SpeakerListener {
   turn(atMs: number): void
 }
 
-/** Listens to one session and finds the speaker of each caption. Nothing waits for it, and it never starts again. */
+/** Listens to one session and finds the speaker of each caption. A failed run never starts again. */
 export class SpeakerRun {
   private readonly controller = new AbortController()
-  private readonly stream: Promise<VoiceActivityStream>
-  private readonly record = new VoiceRecord()
+  private readonly stream: VoiceActivityOpening
+  private record: VoiceRecord | undefined = new VoiceRecord()
+  private closing?: Promise<void>
   private readonly turns = new VoiceTurns()
   private readonly captions = new Map<string, { startMs: number; endMs?: number; done: boolean }>()
   /** Tail of the calls to the stream, which run one at a time. */
@@ -46,7 +46,7 @@ export class SpeakerRun {
   private settled = true
 
   constructor(
-    openStream: (signal: AbortSignal) => Promise<VoiceActivityStream>,
+    openStream: (signal: AbortSignal) => VoiceActivityOpening,
     private readonly listener: SpeakerListener
   ) {
     this.stream = openStream(this.controller.signal)
@@ -72,6 +72,7 @@ export class SpeakerRun {
   }
 
   caption({ id, startMs, endMs }: CaptionSegment): void {
+    if (this.controller.signal.aborted) return
     const current = this.captions.get(id)
     if (current?.startMs === startMs && current.endMs === endMs) return
     this.captions.set(id, { startMs, endMs, done: false })
@@ -79,27 +80,21 @@ export class SpeakerRun {
   }
 
   /** No sound follows for now, so the model may not wait for more of it. */
-  settle(): void {
-    this.enqueue((stream) => this.answerAll(stream))
+  settle(): Promise<void> {
+    if (!this.controller.signal.aborted) this.enqueue((stream) => this.answerAll(stream))
+    return this.work
   }
 
-  /** The session ended. Labels its last captions if that does not take long, and forgets the voices. */
-  async finish(): Promise<void> {
-    this.settle()
-    const timer = setTimeout(() => this.end(), FINISH_TIMEOUT_MS)
-    await this.work
-    clearTimeout(timer)
-    this.givenMs = Infinity
-    this.labelCaptions()
-    this.end()
-  }
-
-  /** Ends the model's process, and with it everything that is known about the voices. */
-  end(): void {
-    if (this.controller.signal.aborted) return
+  /** Cancels pending work and waits for the operating system to report the process exit. */
+  end(): Promise<void> {
+    if (this.closing) return this.closing
+    this.closing = Promise.all([this.stream.closed, this.work]).then(() => undefined)
     this.controller.abort()
     // An early label is only a first guess, and nothing can confirm it any more.
     for (const [id, { done }] of this.captions) if (!done) this.listener.label(id, undefined)
+    this.captions.clear()
+    this.record = undefined
+    return this.closing
   }
 
   private enqueue(work: (stream: VoiceActivityStream) => Promise<void>): void {
@@ -114,6 +109,7 @@ export class SpeakerRun {
   private async read(): Promise<void> {
     try {
       for await (const activity of (await this.stream).activity) {
+        if (!this.record) return
         const turns = this.turns.add(this.answeredMs, activity)
         this.answeredMs = this.record.add(this.answeredMs, activity)
         for (const atMs of turns) this.listener.turn(atMs)
@@ -134,7 +130,7 @@ export class SpeakerRun {
   }
 
   private labelCaptions(): void {
-    if (this.controller.signal.aborted) return
+    if (!this.record) return
     // Nothing follows the last word of a caption when the sound ends there.
     const heardMs = this.settled && !this.waitingFrames ? this.givenMs + LAST_WORD_MS : this.answeredMs
     for (const [id, caption] of this.captions) {
@@ -154,6 +150,6 @@ export class SpeakerRun {
   private fail(error: unknown): void {
     if (this.controller.signal.aborted) return
     logger.warn('Stopped telling speakers apart', { error })
-    this.end()
+    void this.end()
   }
 }
