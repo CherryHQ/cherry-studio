@@ -11,14 +11,6 @@ import {
 
 import { defineRoute } from '../define'
 
-const FileProcessorOverrideSchema = z
-  .object({
-    apiKeys: z.array(z.string()).optional(),
-    capabilities: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
-    options: z.record(z.string(), z.unknown()).optional()
-  })
-  .strict()
-
 /**
  * File-processing IPC schemas — caller-facing runtime operations that delegate to
  * the stateful FileProcessingService in main.
@@ -51,10 +43,7 @@ const startTaskInputSchema = z
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const fileProcessingRequestSchemas = {
-  'file_processing.start_task': defineRoute({
-    input: startTaskInputSchema,
-    output: FileProcessingTaskSchema
-  }),
+  'file_processing.start_task': defineRoute({ input: startTaskInputSchema, output: FileProcessingTaskSchema }),
   /** Null when no such task exists. */
   'file_processing.get_task': defineRoute({
     input: z.object({ taskId: FileProcessingTaskIdSchema }).strict(),
@@ -71,22 +60,6 @@ export const fileProcessingRequestSchemas = {
   'file_processing.reset_processor_options': defineRoute({
     input: z.object({ processorId: z.enum(FILE_PROCESSOR_IDS) }).strict(),
     output: z.void()
-  }),
-  /**
-   * Write one processor's saved override against the snapshot the window last read. The overrides
-   * live in one preference shared by every settings window, so a whole-map write from a stale
-   * snapshot can restore fields a reset in another window just cleared. Main compares `previous`
-   * with what is stored now and drops the write when they differ.
-   */
-  'file_processing.set_processor_override': defineRoute({
-    input: z
-      .object({
-        processorId: z.enum(FILE_PROCESSOR_IDS),
-        previous: FileProcessorOverrideSchema.nullable(),
-        next: FileProcessorOverrideSchema.nullable()
-      })
-      .strict(),
-    output: z.object({ applied: z.boolean() })
   }),
   /**
    * Is the configured Open MinerU host answering? A probe that cannot reach the

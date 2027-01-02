@@ -2,34 +2,29 @@ import { act, renderHook } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
 import type { FileProcessorOverrides } from '@shared/data/preference/preferenceTypes'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 vi.unmock('@data/PreferenceService')
 vi.unmock('@data/hooks/usePreference')
-
-const requestMock = vi.hoisted(() => vi.fn())
-
-vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: requestMock }
-}))
 
 it('retains the server and model when both are edited during an API key save', async ({ onTestFinished }) => {
   const key = 'feature.file_processing.overrides'
   const firstSave = Promise.withResolvers<void>()
   const started = Promise.withResolvers<void>()
-  requestMock
+  const set = vi
+    .fn(async (_key: string, value: FileProcessorOverrides) => value)
     .mockImplementationOnce(async () => {
       started.resolve()
       await firstSave.promise
-      return { applied: true }
+      return { minicpm: { apiKeys: [MASKED_VAULT_SECRET] } }
     })
-    .mockResolvedValue({ applied: true })
   vi.stubGlobal('api', {
     preference: {
       get: async () => ({}),
       getMultipleRaw: async () => ({}),
       onChanged: () => () => {},
       subscribe: async () => {},
-      set: vi.fn(async (_key: string, value: FileProcessorOverrides) => value)
+      set
     }
   })
   onTestFinished(() => {
@@ -51,24 +46,8 @@ it('retains the server and model when both are edited during an API key save', a
     await Promise.all([keys, host, model])
   })
 
-  // Each write carries only this processor's slice and the snapshot it was built from, so the
-  // second and third edits merge onto the first instead of onto a stale whole map.
-  expect(requestMock).toHaveBeenNthCalledWith(1, 'file_processing.set_processor_override', {
-    processorId: 'minicpm',
-    previous: null,
-    next: { apiKeys: ['key'] }
-  })
-  expect(requestMock).toHaveBeenNthCalledWith(2, 'file_processing.set_processor_override', {
-    processorId: 'minicpm',
-    previous: { apiKeys: ['key'] },
-    next: { apiKeys: ['key'], capabilities: { image_to_text: { apiHost } } }
-  })
-  expect(requestMock).toHaveBeenNthCalledWith(3, 'file_processing.set_processor_override', {
-    processorId: 'minicpm',
-    previous: { apiKeys: ['key'], capabilities: { image_to_text: { apiHost } } },
-    next: {
-      apiKeys: ['key'],
-      capabilities: { image_to_text: { apiHost, modelId } }
-    }
-  })
+  expect(set).toHaveBeenNthCalledWith(1, key, { minicpm: { apiKeys: ['key'] } })
+  const saved = { minicpm: { apiKeys: [MASKED_VAULT_SECRET], capabilities: { image_to_text: { apiHost, modelId } } } }
+  expect(set).toHaveBeenLastCalledWith(key, saved)
+  expect(result.current.overrides).toEqual(saved)
 })

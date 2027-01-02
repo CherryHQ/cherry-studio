@@ -33,8 +33,6 @@ describe('useFileProcessingPreferences', () => {
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
     setOverridesMock.mockResolvedValue(undefined)
-    ipcRequestMock.mockReset()
-    ipcRequestMock.mockResolvedValue({ applied: true })
   })
 
   it('writes API keys by merging into the current overrides', async () => {
@@ -52,10 +50,17 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setApiKeys('mistral', ['mistral-key'])
 
-    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.set_processor_override', {
-      processorId: 'mistral',
-      previous: null,
-      next: { apiKeys: ['mistral-key'] }
+    expect(setOverridesMock).toHaveBeenCalledWith({
+      paddleocr: {
+        capabilities: {
+          document_to_markdown: {
+            modelId: 'PP-StructureV3'
+          }
+        }
+      },
+      mistral: {
+        apiKeys: ['mistral-key']
+      }
     })
   })
 
@@ -75,17 +80,8 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setCapabilityField('paddleocr', 'document_to_markdown', 'modelId', 'PP-StructureV3')
 
-    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.set_processor_override', {
-      processorId: 'paddleocr',
-      previous: {
-        apiKeys: ['paddle-key'],
-        capabilities: {
-          image_to_text: {
-            modelId: 'PP-OCRv5'
-          }
-        }
-      },
-      next: {
+    expect(setOverridesMock).toHaveBeenCalledWith({
+      paddleocr: {
         apiKeys: ['paddle-key'],
         capabilities: {
           image_to_text: {
@@ -100,12 +96,12 @@ describe('useFileProcessingPreferences', () => {
   })
 
   it('runs a reset behind an option write that is still in flight', async () => {
+    const reset = ipcRequestMock.mockResolvedValue(undefined)
     let releaseWrite: () => void = () => {}
-    ipcRequestMock.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          releaseWrite = () => resolve()
-        })
+    setOverridesMock.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        releaseWrite = () => resolve()
+      })
     )
     const { result } = renderHook(() => useFileProcessingPreferences())
 
@@ -113,15 +109,12 @@ describe('useFileProcessingPreferences', () => {
     const resetPromise = result.current.resetProcessorOptions('minicpm')
     await Promise.resolve()
     // The reset waits for the queued write instead of racing it.
-    expect(ipcRequestMock).not.toHaveBeenCalledWith('file_processing.reset_processor_options', expect.anything())
+    expect(reset).not.toHaveBeenCalled()
 
     releaseWrite()
     await Promise.all([write, resetPromise])
-    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.reset_processor_options', {
-      processorId: 'minicpm'
-    })
+    expect(reset).toHaveBeenCalledWith('file_processing.reset_processor_options', { processorId: 'minicpm' })
     ipcRequestMock.mockReset()
-    ipcRequestMock.mockResolvedValue({ applied: true })
   })
 
   it('writes language options from the current overrides', async () => {
@@ -135,10 +128,8 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setLanguageOptions('tesseract', ['eng', 'chi_sim'])
 
-    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.set_processor_override', {
-      processorId: 'tesseract',
-      previous: { apiKeys: ['unused-key'] },
-      next: {
+    expect(setOverridesMock).toHaveBeenCalledWith({
+      tesseract: {
         apiKeys: ['unused-key'],
         options: {
           langs: ['eng', 'chi_sim']

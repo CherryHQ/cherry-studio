@@ -19,10 +19,6 @@ import { Sequencer } from '@shared/utils/async'
 const OVERRIDES_KEY = 'feature.file_processing.overrides'
 // All processors share one preference. Serialize the read/merge/write across settings panels.
 const overrideWrites = new Sequencer()
-// The last slice this window wrote, so consecutive edits merge onto it before the preference
-// broadcast comes back. Main still owns the authoritative map; this only orders this window's own
-// writes and is cleared whenever a reset replaces what was stored.
-const writtenOverrides = new Map<FileProcessorId, FileProcessorOverride | null>()
 
 const FILE_PROCESSING_KEYS = {
   defaultDocumentProcessor: 'feature.file_processing.default_document_to_markdown',
@@ -36,7 +32,7 @@ const DEFAULT_KEY_BY_FEATURE = {
 
 export function useFileProcessingPreferences() {
   const [preferences, setPreferences] = useMultiplePreferences(FILE_PROCESSING_KEYS)
-  const [overrides] = usePreference(OVERRIDES_KEY)
+  const [overrides, setOverrides] = usePreference(OVERRIDES_KEY)
 
   const processors = useMemo<FileProcessorMerged[]>(() => {
     return PRESETS_FILE_PROCESSORS.map((preset) => {
@@ -65,24 +61,13 @@ export function useFileProcessingPreferences() {
   const updateProcessor = useCallback(
     (processorId: FileProcessorId, update: (current: FileProcessorOverride) => FileProcessorOverride) =>
       overrideWrites.queue(async () => {
-        const stored = preferenceService.getCachedValue(OVERRIDES_KEY) ?? overrides
-        const previous = writtenOverrides.has(processorId)
-          ? writtenOverrides.get(processorId)!
-          : (stored[processorId] ?? null)
-        const current = previous ?? {}
+        const latest = preferenceService.getCachedValue(OVERRIDES_KEY) ?? overrides
+        const current = latest[processorId] ?? {}
         const next = update(current)
         if (next === current) return
-        // Every settings window shares this one map, so writing the whole map would restore fields
-        // a reset in another window just cleared. Send this processor's slice with the snapshot it
-        // was built from and let main drop it when that snapshot is already out of date.
-        const { applied } = await ipcApi.request('file_processing.set_processor_override', {
-          processorId,
-          previous,
-          next
-        })
-        if (applied) writtenOverrides.set(processorId, Object.keys(next).length ? next : null)
+        await setOverrides({ ...latest, [processorId]: next })
       }),
-    [overrides]
+    [overrides, setOverrides]
   )
 
   const setApiKeys = useCallback(
@@ -150,7 +135,6 @@ export function useFileProcessingPreferences() {
     // cleared override back, so the reset runs in the same order the user made the changes.
     await overrideWrites.queue(async () => {
       await ipcApi.request('file_processing.reset_processor_options', { processorId })
-      writtenOverrides.delete(processorId)
     })
   }, [])
 
