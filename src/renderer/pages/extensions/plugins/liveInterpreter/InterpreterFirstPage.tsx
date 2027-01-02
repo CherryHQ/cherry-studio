@@ -151,12 +151,21 @@ function StartBar({
   receiverEngine
 }: PanelProps & { readonly receiverEngine?: InterpretationEngineIdentity }) {
   const { t } = useTranslation()
-  const { engine, problem } = setup
+  const { enginesFailed, refreshEngines, problem } = setup
   const { active, start, stop } = session
 
   return (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-      {hasProblem({ setup, session, withFailure: true }) ? (
+      {!active && enginesFailed ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-muted-foreground">
+            {t('interpretation.settings.engine_load_failed')}
+          </p>
+          <Button variant="outline" size="sm" onClick={refreshEngines}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : hasProblem({ setup, session, withFailure: true }) ? (
         <ProblemNotice setup={setup} session={session} withFailure />
       ) : (
         receiverEngine && (
@@ -181,7 +190,7 @@ function StartBar({
             {t('interpretation.caption.action.stop')}
           </Button>
         ) : (
-          <Button className="min-w-28" disabled={!engine || problem !== undefined} onClick={() => void start()}>
+          <Button className="min-w-28" disabled={!receiverEngine || problem !== undefined} onClick={() => void start()}>
             <Play aria-hidden className="size-3.5 fill-current" />
             {t('interpretation.settings.start')}
           </Button>

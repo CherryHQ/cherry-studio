@@ -1,4 +1,5 @@
 import type { InterpretationEngineIdentity } from '@shared/ai/interpretation'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
 import { interpretationErrorCodes, type InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -57,7 +58,12 @@ export function settingsFor(
     case 'translation_model_required':
       return TRANSLATION_MODEL_SETTINGS
     case 'translation_refused':
-      return translator && providerSettings(translator.providerId)
+      return (
+        translator &&
+        (isManagedCherryProviderId(translator.providerId)
+          ? TRANSLATION_MODEL_SETTINGS
+          : providerSettings(translator.providerId))
+      )
     case 'key_required':
     case 'key_invalid':
     case 'provider_unsupported':
