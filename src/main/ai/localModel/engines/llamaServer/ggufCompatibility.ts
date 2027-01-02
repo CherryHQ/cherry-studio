@@ -44,8 +44,24 @@ const PRE_TOKENIZER_MIN_VERSION: Readonly<Record<string, string | null>> = {
   qwen4: null
 }
 
-const ARCHITECTURE_MIN_VERSION: Readonly<Record<string, string | null>> = {
-  qwen4exp: null
+// Withdrawn Qwen4-35B-A3B first-shard GGUF weights whose headers use `tokenizer.ggml.pre = 'qwen4'`.
+const INCOMPATIBLE_WEIGHT_SHA256: Readonly<Record<string, { minVersion: string | null; detail: string }>> = {
+  d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433: {
+    minVersion: null,
+    detail: "pre-tokenizer 'qwen4'"
+  },
+  '9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832': {
+    minVersion: null,
+    detail: "pre-tokenizer 'qwen4'"
+  },
+  '790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155': {
+    minVersion: null,
+    detail: "pre-tokenizer 'qwen4'"
+  },
+  '4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee': {
+    minVersion: null,
+    detail: "pre-tokenizer 'qwen4'"
+  }
 }
 
 export interface GgufCompatibilityMetadata {
@@ -198,13 +214,19 @@ function setCached(filePath: string, entry: CachedMetadata): void {
  * Reads `general.architecture` and `tokenizer.ggml.pre` from a GGUF v2/v3 header without loading tensors.
  * Returns `undefined` for missing, non-GGUF, or corrupt files so callers fail open rather than blocking valid models.
  */
-export function readGgufCompatibilityMetadata(filePath: string): GgufCompatibilityMetadata | undefined {
+export function readGgufCompatibilityMetadata(
+  filePath: string,
+  options?: { cache?: boolean }
+): GgufCompatibilityMetadata | undefined {
+  const useCache = options?.cache ?? true
   const stat = fs.statSync(filePath, { throwIfNoEntry: false })
   if (!stat?.isFile()) return undefined
 
   const identity = fileIdentity(stat)
-  const cached = metadataCache.get(filePath)
-  if (cached?.identity === identity) return cached.metadata
+  if (useCache) {
+    const cached = metadataCache.get(filePath)
+    if (cached?.identity === identity) return cached.metadata
+  }
 
   let metadata: GgufCompatibilityMetadata | undefined
   let fd: number | undefined
@@ -214,14 +236,14 @@ export function readGgufCompatibilityMetadata(filePath: string): GgufCompatibili
     const magic = reader.readUInt32LE()
     const version = reader.readUInt32LE()
     if (magic !== GGUF_MAGIC || (version !== 2 && version !== 3)) {
-      setCached(filePath, { identity, metadata: undefined })
+      if (useCache) setCached(filePath, { identity, metadata: undefined })
       return undefined
     }
 
     const tensorCount = reader.readUInt64LE()
     const kvCount = reader.readUInt64LE()
     if (tensorCount === undefined || kvCount === undefined || kvCount > MAX_KV_COUNT) {
-      setCached(filePath, { identity, metadata: undefined })
+      if (useCache) setCached(filePath, { identity, metadata: undefined })
       return undefined
     }
 
@@ -259,8 +281,22 @@ export function readGgufCompatibilityMetadata(filePath: string): GgufCompatibili
     }
   }
 
-  setCached(filePath, { identity, metadata })
+  if (useCache) setCached(filePath, { identity, metadata })
   return metadata
+}
+
+export function checkKnownGgufWeightCompatibility(
+  sha256: string | undefined,
+  runtimeVersion: string
+): GgufCompatibilityResult {
+  if (!sha256) return { compatible: true }
+  const normalized = sha256.toLowerCase()
+  if (!Object.hasOwn(INCOMPATIBLE_WEIGHT_SHA256, normalized)) return { compatible: true }
+  const entry = INCOMPATIBLE_WEIGHT_SHA256[normalized]
+  if (entry.minVersion === null || !isRuntimeVersionAtLeast(runtimeVersion, entry.minVersion)) {
+    return { compatible: false, detail: entry.detail }
+  }
+  return { compatible: true }
 }
 
 export function checkGgufRuntimeCompatibility(
@@ -276,16 +312,13 @@ export function checkGgufRuntimeCompatibility(
     }
   }
 
-  if (metadata.architecture !== undefined && Object.hasOwn(ARCHITECTURE_MIN_VERSION, metadata.architecture)) {
-    const minVersion = ARCHITECTURE_MIN_VERSION[metadata.architecture]
-    if (minVersion === null || !isRuntimeVersionAtLeast(runtimeVersion, minVersion)) {
-      return { compatible: false, detail: `architecture '${metadata.architecture}'` }
-    }
-  }
-
   return { compatible: true }
 }
 
-export function checkGgufFileCompatibility(filePath: string, runtimeVersion: string): GgufCompatibilityResult {
-  return checkGgufRuntimeCompatibility(readGgufCompatibilityMetadata(filePath), runtimeVersion)
+export function checkGgufFileCompatibility(
+  filePath: string,
+  runtimeVersion: string,
+  options?: { cache?: boolean }
+): GgufCompatibilityResult {
+  return checkGgufRuntimeCompatibility(readGgufCompatibilityMetadata(filePath, options), runtimeVersion)
 }

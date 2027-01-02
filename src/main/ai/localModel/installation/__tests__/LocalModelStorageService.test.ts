@@ -407,6 +407,7 @@ describe('scanBundleFiles', () => {
 
     const qwen4 = await installGguf('legacy-qwen4-test', buildGguf('qwen4exp', 'qwen4'))
     const qwen35 = await installGguf('legacy-qwen35-test', buildGguf('qwen35', 'qwen35'))
+    const qwen38 = await installGguf('qwen38-flash-next-test', buildGguf('qwen4exp', 'qwen35'))
     storage.restoreInstallations()
     expect(storage.getInstallation(qwen4.bundle.id)).toBeDefined()
     expect('minRuntimeVersion' in storage.getInstallation(qwen4.bundle.id)!.bundle.release).toBe(false)
@@ -430,6 +431,10 @@ describe('scanBundleFiles', () => {
     expect(resolveChatDependencies(qwen35.bundle, false)).toEqual({ status: 'ready', dir: qwen35.dir })
     expect(chatRuntimeDir(qwen35.bundle, false)).toBe(qwen35.dir)
 
+    expect(getBundleStatus(qwen38.bundle)).toEqual({ status: 'ready' })
+    expect(resolveChatDependencies(qwen38.bundle, false)).toEqual({ status: 'ready', dir: qwen38.dir })
+    expect(chatRuntimeDir(qwen38.bundle, false)).toBe(qwen38.dir)
+
     const futureRelease = materializeChatModel({
       ...source,
       id: 'future-runtime-model',
@@ -441,6 +446,96 @@ describe('scanBundleFiles', () => {
       reason: 'incompatible_runtime',
       detail: 'llama-server >= 0.0.13000'
     })
+  })
+
+  it('blocks withdrawn legacy pending Qwen4 .part download and allows removing retained files', async () => {
+    const chunkBytes = 8 * 1024 * 1024
+    const total = 20 * 1024 * 1024
+    const iq2xsSha256 = '790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155'
+    const storage = localModelStorageService
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')
+    assert(source && source.format === 'gguf' && !('runtime' in source))
+    const { bundle } = materializeChatModel({
+      ...source,
+      id: 'qwen4-35b-a3b-ud-iq2_xs',
+      files: [
+        {
+          ...source.files[0],
+          key: 'weights',
+          relPath: 'UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf',
+          sha256: iq2xsSha256,
+          sizeBytes: total
+        }
+      ]
+    })
+    await storage.beginRelease(bundle)
+    const weightsPath = storage.bundleFilePath(bundle, bundle.files[0])
+    mkdirSync(path.dirname(weightsPath), { recursive: true })
+    writeFileSync(`${weightsPath}.part`, Buffer.alloc(total))
+    writeFileSync(
+      `${weightsPath}.part.json`,
+      JSON.stringify({ sha256: iq2xsSha256, total, chunkBytes, completed: [0] })
+    )
+
+    storage.restoreInstallations()
+    vi.spyOn(runtimeArtifactManager, 'isSupported').mockReturnValue(true)
+    vi.spyOn(runtimeArtifactManager, 'isReady').mockReturnValue(true)
+
+    expect(storage.getPendingInstallation(bundle.id)).toBeDefined()
+    expect(storage.keptBundleBytes(bundle)).toBe(chunkBytes)
+    expect(getBundleStatus(bundle)).toEqual({ status: 'unsupported', hintCode: 'incompatible_runtime' })
+
+    await storage.removeBundle(bundle)
+    expect(storage.getPendingInstallation(bundle.id)).toBeUndefined()
+    expect(existsSync(storage.bundleRootDir(bundle))).toBe(false)
+  })
+
+  it('blocks unknown-sha256 pending .part download when its GGUF header declares qwen4 pre-tokenizer', async () => {
+    const encodeString = (value: string) => {
+      const bytes = Buffer.from(value, 'utf8')
+      const len = Buffer.alloc(8)
+      len.writeBigUInt64LE(BigInt(bytes.length), 0)
+      return Buffer.concat([len, bytes])
+    }
+    const encodeStringKv = (key: string, value: string) => {
+      const type = Buffer.alloc(4)
+      type.writeUInt32LE(8, 0)
+      return Buffer.concat([encodeString(key), type, encodeString(value)])
+    }
+    const header = Buffer.alloc(24)
+    header.write('GGUF', 0, 'ascii')
+    header.writeUInt32LE(3, 4)
+    header.writeBigUInt64LE(0n, 8)
+    header.writeBigUInt64LE(2n, 16)
+    const ggufHeader = Buffer.concat([
+      header,
+      encodeStringKv('general.architecture', 'qwen4exp'),
+      encodeStringKv('tokenizer.ggml.pre', 'qwen4')
+    ])
+
+    const chunkBytes = 8 * 1024 * 1024
+    const total = 20 * 1024 * 1024
+    const unknownSha = 'd'.repeat(64)
+    const storage = localModelStorageService
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')
+    assert(source && source.format === 'gguf' && !('runtime' in source))
+    const { bundle } = materializeChatModel({
+      ...source,
+      id: 'unknown-qwen4-part-test',
+      files: [{ ...source.files[0], key: 'weights', relPath: 'model.gguf', sha256: unknownSha, sizeBytes: total }]
+    })
+    await storage.beginRelease(bundle)
+    const weightsPath = storage.bundleFilePath(bundle, bundle.files[0])
+    const partBuf = Buffer.alloc(total)
+    ggufHeader.copy(partBuf, 0)
+    mkdirSync(path.dirname(weightsPath), { recursive: true })
+    writeFileSync(`${weightsPath}.part`, partBuf)
+    writeFileSync(`${weightsPath}.part.json`, JSON.stringify({ sha256: unknownSha, total, chunkBytes, completed: [0] }))
+
+    vi.spyOn(runtimeArtifactManager, 'isSupported').mockReturnValue(true)
+    vi.spyOn(runtimeArtifactManager, 'isReady').mockReturnValue(true)
+
+    expect(getBundleStatus(bundle)).toEqual({ status: 'unsupported', hintCode: 'incompatible_runtime' })
   })
 
   it('reports not_installed when nothing is on disk', () => {

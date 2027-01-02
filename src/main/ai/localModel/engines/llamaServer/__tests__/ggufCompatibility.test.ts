@@ -25,6 +25,7 @@ vi.mock('node:fs', async (importOriginal) => {
 import {
   checkGgufFileCompatibility,
   checkGgufRuntimeCompatibility,
+  checkKnownGgufWeightCompatibility,
   clearGgufMetadataCache,
   isRuntimeVersionAtLeast,
   readGgufCompatibilityMetadata
@@ -150,16 +151,61 @@ describe('ggufCompatibility', () => {
     expect(checkGgufFileCompatibility(file, '0.0.12892')).toEqual({ compatible: true })
   })
 
-  it('flags qwen4exp architecture even when tokenizer.ggml.pre is absent', () => {
+  it('allows qwen3.8-flash-next (qwen4exp architecture with qwen35 pre-tokenizer) on llama-server 0.0.12892', () => {
     const file = writeTempGguf(
-      'qwen4exp-only.gguf',
-      buildSyntheticGguf([encodeStringKv('general.architecture', 'qwen4exp')])
+      'qwen38-flash-next.gguf',
+      buildSyntheticGguf([
+        encodeStringKv('general.architecture', 'qwen4exp'),
+        encodeStringKv('tokenizer.ggml.pre', 'qwen35')
+      ])
     )
 
-    expect(checkGgufFileCompatibility(file, '0.0.12892')).toEqual({
-      compatible: false,
-      detail: "architecture 'qwen4exp'"
+    expect(readGgufCompatibilityMetadata(file)).toEqual({
+      architecture: 'qwen4exp',
+      preTokenizer: 'qwen35'
     })
+    expect(checkGgufFileCompatibility(file, '0.0.12892')).toEqual({ compatible: true })
+  })
+
+  it('blocks known incompatible Qwen4 weight sha256 values and allows other hashes', () => {
+    const withdrawnHashes = [
+      'd37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433',
+      '9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832',
+      '790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155',
+      '4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee'
+    ]
+    for (const hash of withdrawnHashes) {
+      expect(checkKnownGgufWeightCompatibility(hash, '0.0.12892')).toEqual({
+        compatible: false,
+        detail: "pre-tokenizer 'qwen4'"
+      })
+      expect(checkKnownGgufWeightCompatibility(hash.toUpperCase(), '0.0.12892')).toEqual({
+        compatible: false,
+        detail: "pre-tokenizer 'qwen4'"
+      })
+    }
+    expect(checkKnownGgufWeightCompatibility('a'.repeat(64), '0.0.12892')).toEqual({ compatible: true })
+    expect(checkKnownGgufWeightCompatibility(undefined, '0.0.12892')).toEqual({ compatible: true })
+  })
+
+  it('skips metadata cache when cache option is false', () => {
+    const file = writeTempGguf(
+      'part-qwen4.gguf.part',
+      buildSyntheticGguf([
+        encodeStringKv('general.architecture', 'qwen4exp'),
+        encodeStringKv('tokenizer.ggml.pre', 'qwen4')
+      ])
+    )
+
+    expect(checkGgufFileCompatibility(file, '0.0.12892', { cache: false })).toEqual({
+      compatible: false,
+      detail: "pre-tokenizer 'qwen4'"
+    })
+    expect(checkGgufFileCompatibility(file, '0.0.12892', { cache: false })).toEqual({
+      compatible: false,
+      detail: "pre-tokenizer 'qwen4'"
+    })
+    expect(openSyncMock).toHaveBeenCalledTimes(2)
   })
 
   it('skips large string arrays beyond the 64 KiB read buffer chunk', () => {

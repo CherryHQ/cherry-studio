@@ -1,8 +1,14 @@
+import fs from 'node:fs'
+
 import { loggerService } from '@logger'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
 import { currentPlatformKey, getSharedArtifact } from '../acquisition/runtimeArtifacts'
-import { checkGgufFileCompatibility, isRuntimeVersionAtLeast } from '../engines/llamaServer/ggufCompatibility'
+import {
+  checkGgufFileCompatibility,
+  checkKnownGgufWeightCompatibility,
+  isRuntimeVersionAtLeast
+} from '../engines/llamaServer/ggufCompatibility'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
@@ -34,6 +40,10 @@ export function getBundleCompatibility(bundle: ModelBundle): BundleCompatibility
     }
     const weightsFile = bundle.files.find((file) => file.key === 'weights')
     if (weightsFile) {
+      const knownCheck = checkKnownGgufWeightCompatibility(weightsFile.sha256, runtimeVersion)
+      if (!knownCheck.compatible) {
+        return { supported: false, reason: 'incompatible_runtime', detail: knownCheck.detail }
+      }
       let weightsPath: string | undefined
       try {
         weightsPath = localModelStorageService.bundleFilePath(bundle, weightsFile)
@@ -41,7 +51,10 @@ export function getBundleCompatibility(bundle: ModelBundle): BundleCompatibility
         weightsPath = undefined
       }
       if (weightsPath) {
-        const check = checkGgufFileCompatibility(weightsPath, runtimeVersion)
+        const hasTarget = Boolean(fs.statSync(weightsPath, { throwIfNoEntry: false })?.isFile())
+        const check = hasTarget
+          ? checkGgufFileCompatibility(weightsPath, runtimeVersion)
+          : checkGgufFileCompatibility(`${weightsPath}.part`, runtimeVersion, { cache: false })
         if (!check.compatible) {
           return { supported: false, reason: 'incompatible_runtime', detail: check.detail }
         }

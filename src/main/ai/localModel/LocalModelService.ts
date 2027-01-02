@@ -27,6 +27,7 @@ import { artifactRegistryOrder } from './acquisition/tarballArtifact'
 import { resolveChatSettings, getStoredChatSettings, setChatRecommendations } from './capabilities/llm/chatSettings'
 import { planChatRuntime, probeChatHost } from './capabilities/llm/hardware'
 import type { ChatModelHost } from './capabilities/llm/memoryFit'
+import { LLM_INCOMPATIBLE_RUNTIME } from './capabilities/llm/protocol'
 import {
   type RecommendationHost,
   bestQuants,
@@ -604,6 +605,12 @@ export class LocalModelService extends BaseService {
         if (result.kind === 'failed') throw result.error
         return result.kind === 'cancelled' ? 'cancelled' : 'ready'
       }
+      if (result.kind === 'incompatible') {
+        await this.collectUnusedRuntimes()
+        this.syncRegistration()
+        this.publishStatus(target, { ...getBundleStatus(target), percent: 0 })
+        throw result.error
+      }
       if (result.kind !== 'installed') {
         const revision = bundleRevision(target)
         this.interruptions.set(
@@ -622,6 +629,14 @@ export class LocalModelService extends BaseService {
       if (result.kind === 'cancelled') {
         this.publishStatus(target, { status: 'not_downloaded', percent: 0 })
         return 'cancelled'
+      }
+      const info = getBundleStatus(target)
+      if (info.status !== 'ready') {
+        this.publishStatus(target, { ...info, percent: 0 })
+        throw Object.assign(
+          new Error(`Local model bundle ${target.id} is not ready after installation (${info.status}).`),
+          ...(info.hintCode === 'incompatible_runtime' ? [{ code: LLM_INCOMPATIBLE_RUNTIME }] : [])
+        )
       }
       this.publishStatus(target, { status: 'ready', percent: 100 })
       return 'ready'
