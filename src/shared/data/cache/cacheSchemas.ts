@@ -3,6 +3,7 @@ import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
+import type { InterpretationTranscriptResult } from '@shared/ai/interpretation'
 import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type {
   AiUsageRecordListSortBy,
@@ -377,6 +378,8 @@ export type SharedCacheSchema = {
   'doctor.state.${scope}': CacheValueTypes.CacheDoctorState
   'doctor.agent.${scope}': CacheValueTypes.CacheDoctorAgentState
   'network.online': boolean
+  // Whether the transcript of the last interpretation session could be stored; null until one was tried.
+  'interpretation.transcript.result': InterpretationTranscriptResult | null
   // Runtime-only opt-out shared across windows; resets when the app exits.
   'agent.model_switch_confirmation.skipped': boolean
   'agent.session.compaction.${sessionId}': CacheValueTypes.CacheAgentSessionCompactionState
@@ -485,6 +488,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'doctor.state.${scope}': { status: 'idle' },
   'doctor.agent.${scope}': { status: 'idle' },
   'network.online': true,
+  'interpretation.transcript.result': null,
   'agent.model_switch_confirmation.skipped': false,
   'agent.session.compaction.${sessionId}': null,
   'agent.session.runtime_controls.${sessionId}': null,
