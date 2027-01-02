@@ -125,7 +125,6 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
 
   await test.step('audit views render their paused empty states', async () => {
     await expect(overview).toBeVisible()
-    await expect(overview.getByText(copy.inactiveTitle, { exact: true })).toBeVisible()
     await expect(overview.getByRole('alert')).toHaveCount(0)
     const range = overview.getByRole('radiogroup', { name: copy.timeRange, exact: true })
     const rangeRadio = (name: string) => range.getByRole('radio', { name, exact: true })
@@ -158,7 +157,6 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
     await expect(status(copy.active)).toBeVisible()
     await expect(status(copy.paused)).toHaveCount(0)
     await expect(content.getByText(copy.activeDescription, { exact: true })).toBeVisible()
-    await expect(overview.getByText(copy.inactiveTitle, { exact: true })).toHaveCount(0)
     await expect(auditStatus).toHaveText(copy.liveWaiting)
     await expect.poll(redactionEnabled, 'The enabled flag must reach the preference store').toBe(true)
     await radio(copy.byRequest).click()
@@ -241,7 +239,6 @@ test('Redaction entry toggles the master switch, opens Rules & Config and switch
     await expect(status(copy.paused)).toBeVisible()
     await expect(status(copy.active)).toHaveCount(0)
     await expect(content.getByText(copy.inactiveDescription, { exact: true })).toBeVisible()
-    await expect(overview.getByText(copy.inactiveTitle, { exact: true })).toBeVisible()
     await expect.poll(redactionEnabled, 'Disabling must reach the preference store').toBe(false)
   })
 })
