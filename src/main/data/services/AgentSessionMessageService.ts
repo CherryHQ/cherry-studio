@@ -3709,9 +3709,7 @@ export class AgentSessionMessageService {
       const visibleParts = new Set(this.projectFileParts(row.data))
       const detachedInput = Boolean(row.data.detachedFileEntryIds?.length)
       const entity = this.rowToEntity(row)
-      let partIds = detachedInput
-        ? row.partIds?.filter((_, index) => visibleParts.has(storedParts[index]))
-        : row.partIds
+      let partIds = detachedInput ? row.partIds?.filter((_, index) => visibleParts.has(storedParts[index])) : row.partIds
       let partPositions = detachedInput
         ? row.partPositions?.filter((_, index) => visibleParts.has(storedParts[index]))
         : row.partPositions

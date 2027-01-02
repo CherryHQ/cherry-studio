@@ -2018,7 +2018,7 @@ describe('FilesPage file operations', () => {
 
     fireEvent.contextMenu(name)
     const menu = within(screen.getByTestId('context-menu-content'))
-    const deleteItem = menu.getByRole('button', { name: 'files.delete.label' })
+    const deleteItem = menu.getByRole('button', { name: 'recycle_bin.move.confirm_action' })
     for (const action of ['files.rename', 'files.show_in_folder']) {
       expect(menu.queryByRole('button', { name: action })).not.toBeInTheDocument()
     }

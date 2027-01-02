@@ -136,7 +136,7 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 import { logFailure } from '@main/core/logger/logFailure'
 import { getPathStatus, stat as fsStat } from '@main/utils/file'
 import type { CleanupPolicy, ContentHash, DanglingState, FileEntry, FileEntryId } from '@shared/data/types/file'
-import { chatMessageSourceType, CleanupPolicySchema, FileEntryIdSchema } from '@shared/data/types/file'
+import { chatMessageSourceType } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { CreateInternalEntryInput } from '@shared/ipc/schemas/file'
