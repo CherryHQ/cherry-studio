@@ -1,3 +1,5 @@
+import path from 'path'
+
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
@@ -5,6 +7,8 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { conversationEvidence } from '@main/ai/messages/conversationEvidence'
 import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
@@ -24,6 +28,7 @@ import {
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -72,7 +77,21 @@ const SessionRenameInputSchema = z.strictObject({
 const SessionCreateInputSchema = z.object({
   message: z.string().describe('First message for the new Session.'),
   title: z.string().max(255).optional().describe('Optional Session title.'),
-  target_agent_id: z.string().optional().describe('Optional target Agent id.')
+  target_agent_id: z.string().optional().describe('Optional target Agent id.'),
+  workspace_id: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Existing user workspace id; the Session starts in its project root. Cannot be combined with cwd.'),
+  cwd: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Absolute path of the working directory. Must be the root of an existing project or active worktree, not a subdirectory. Cannot be combined with workspace_id.'
+    )
 })
 
 const AgentDelegateInputSchema = z.strictObject({
@@ -333,6 +352,41 @@ function resolveWorkspaceForNewSession(
   }
 }
 
+/** Resolves the caller's explicit directory choice; a miss fails instead of landing in a default workspace. */
+function resolveExplicitWorkspace(
+  args: Pick<z.output<typeof SessionCreateInputSchema>, 'workspace_id' | 'cwd'>
+): { workspace: AgentSessionWorkspaceSource; environmentId?: string } | undefined {
+  const { workspace_id: workspaceId, cwd } = args
+  if (workspaceId !== undefined && cwd !== undefined) {
+    throw new Error("Provide either 'workspace_id' or 'cwd', not both")
+  }
+  if (workspaceId !== undefined) {
+    try {
+      agentWorkspaceService.getById(workspaceId)
+    } catch (error) {
+      if (!isDataApiError(error) || error.code !== ErrorCode.NOT_FOUND) throw error
+      throw new AgentSessionDeliveryRoutingError(
+        'TARGET_WORKSPACE_NOT_FOUND',
+        `User workspace not found: ${workspaceId}. No Session was created.`
+      )
+    }
+    return { workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId } }
+  }
+  if (cwd === undefined) return undefined
+  if (!path.isAbsolute(cwd)) throw new Error("'cwd' must be an absolute path")
+  const target = agentWorkspaceEnvironmentService.findSessionTargetByDirectory(cwd)
+  if (!target) {
+    throw new AgentSessionDeliveryRoutingError(
+      'TARGET_WORKSPACE_NOT_FOUND',
+      `No project or active worktree is rooted at ${cwd}. No Session was created. Use a project root, or ask the user to add this folder as a project.`
+    )
+  }
+  return {
+    workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: target.workspaceId },
+    ...(target.environmentId ? { environmentId: target.environmentId } : {})
+  }
+}
+
 function delegateAgent(ctx: AutonomyToolsContext, args: z.output<typeof AgentDelegateInputSchema>): CallToolResult {
   const target = agentService.getAgent(args.target_agent_id)
   if (!target || target.type !== 'local' || !target.localRuntime?.enabled) {
@@ -383,7 +437,8 @@ function createSession(ctx: AutonomyToolsContext, args: z.output<typeof SessionC
     }
   }
 
-  const { workspace, environmentId } = resolveWorkspaceForNewSession(ctx, targetAgentId)
+  const { workspace, environmentId } =
+    resolveExplicitWorkspace(args) ?? resolveWorkspaceForNewSession(ctx, targetAgentId)
   const created = application.get('AgentSessionDeliveryService').acceptWithNewSession({
     senderAgentId: ctx.agentId,
     senderSessionId: ctx.sessionId,
@@ -491,7 +546,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
     {
       title: 'Create session',
       description:
-        "Create a Session and send its first message. Omit target_agent_id for this Agent; it inherits the current workspace. With target_agent_id, the Session uses that Agent's own most recent workspace, falling back to the current workspace when the Agent has no Session.",
+        "Create a Session and send its first message. Omit target_agent_id for this Agent; it inherits the current workspace. With target_agent_id, the Session uses that Agent's own most recent workspace, falling back to the current workspace when the Agent has no Session. Set workspace_id or cwd to choose the working directory instead; do so when the message uses relative paths.",
       inputSchema: SessionCreateInputSchema
     },
     (args) => runSessionTool(ctx, () => createSession(ctx, args))

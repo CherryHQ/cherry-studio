@@ -1,3 +1,7 @@
+import { mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
 import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -206,5 +210,121 @@ describe('agent_delegate project and admission contract', () => {
     expect(newSession.workspaceId).toBe(parentWorkspaceId)
     expect(newSession.environmentId).toBe(environment.id)
     expect(newSession.environment?.path).toBe('/tmp/delegate-caller-project-worktree')
+  })
+  describe('session_create explicit working directory', () => {
+    const callerWorkspaceId = () => (context.workspaceSource.type === 'user' ? context.workspaceSource.workspaceId : '')
+
+    async function create(args: Record<string, unknown>) {
+      return callBuiltinTool(createServer, 'session_create', { message: 'Read data.csv', ...args })
+    }
+
+    async function createdSession(args: Record<string, unknown>) {
+      const result = await create(args)
+      expect(result.isError, toolText(result)).not.toBe(true)
+      return agentSessionService.getById(JSON.parse(toolText(result)).sessionId)
+    }
+
+    async function expectRejected(args: Record<string, unknown>, detail: string) {
+      const before = dbh.db.select().from(agentSessionTable).all().length
+      const workspacesBefore = agentWorkspaceService.list({ includeSystem: true }).length
+      const result = await create(args)
+      expect(result.isError).toBe(true)
+      expect(toolText(result)).toContain(detail)
+      expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(before)
+      expect(agentWorkspaceService.list({ includeSystem: true })).toHaveLength(workspacesBefore)
+    }
+
+    function createCallerEnvironment(envPath: string) {
+      return dbh.db.transaction((tx) => {
+        const env = agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: callerWorkspaceId(),
+          path: envPath,
+          pluginId: 'builtin.vcs',
+          provisionerId: 'worktree'
+        })
+        agentSessionService.setEnvironmentTx(tx, context.sessionId, env.id)
+        return env
+      })
+    }
+
+    it.each(['workspace_id', 'cwd'])(
+      'pins a cross-Agent Session with %s even after the target Agent moves to another project',
+      async (field) => {
+        const pinned = agentWorkspaceService.findOrCreateByPath('/tmp/delegate-pinned-project')
+        const args = {
+          target_agent_id: 'local-target',
+          [field]: field === 'cwd' ? pinned.path : pinned.id
+        }
+        expect((await createdSession(args)).workspaceId).toBe(pinned.id)
+
+        const elsewhere = agentWorkspaceService.findOrCreateByPath('/tmp/delegate-moved-project')
+        agentSessionService.create({
+          agentId: 'local-target',
+          name: 'Opened by the user',
+          workspace: { type: 'user', workspaceId: elsewhere.id }
+        })
+        expect((await createdSession({ target_agent_id: 'local-target' })).workspaceId).toBe(elsewhere.id)
+        expect((await createdSession(args)).workspaceId).toBe(pinned.id)
+      }
+    )
+
+    it('pins a same-Agent Session instead of inheriting the caller workspace', async () => {
+      const pinned = agentWorkspaceService.findOrCreateByPath('/tmp/delegate-pinned-project')
+      const session = await createdSession({ cwd: `${pinned.path}/` })
+      expect(session).toMatchObject({ agentId: 'caller', workspaceId: pinned.id })
+    })
+
+    it('starts at the project root for workspace_id and in the worktree for its cwd', async () => {
+      const environment = createCallerEnvironment('/tmp/delegate-caller-project-worktree')
+
+      const atRoot = await createdSession({ workspace_id: callerWorkspaceId() })
+      expect(atRoot.workspaceId).toBe(callerWorkspaceId())
+      expect(atRoot.environmentId ?? null).toBeNull()
+
+      const inWorktree = await createdSession({ target_agent_id: 'local-target', cwd: environment.path })
+      expect(inWorktree).toMatchObject({ workspaceId: callerWorkspaceId(), environmentId: environment.id })
+    })
+
+    it('rejects the cwd of a released worktree', async () => {
+      const environment = createCallerEnvironment('/tmp/delegate-caller-project-worktree')
+      dbh.db.transaction((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, environment.id))
+      await expectRejected({ cwd: environment.path }, 'TARGET_WORKSPACE_NOT_FOUND')
+    })
+
+    it('matches a project registered through a symlink by its real path', async () => {
+      const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'cherry-session-cwd-')))
+      const link = `${directory}-link`
+      try {
+        symlinkSync(directory, link, 'junction')
+        const linked = agentWorkspaceService.findOrCreateByPath(link)
+        expect((await createdSession({ cwd: directory })).workspaceId).toBe(linked.id)
+
+        const direct = agentWorkspaceService.findOrCreateByPath(directory)
+        expect((await createdSession({ cwd: directory })).workspaceId).toBe(direct.id)
+        expect((await createdSession({ cwd: link })).workspaceId).toBe(linked.id)
+      } finally {
+        rmSync(link, { force: true })
+        rmSync(directory, { recursive: true, force: true })
+      }
+    })
+
+    it('rejects unknown targets without falling back or registering a project', async () => {
+      await expectRejected({ workspace_id: 'deleted-project' }, 'TARGET_WORKSPACE_NOT_FOUND')
+      await expectRejected({ cwd: '/tmp/delegate-unregistered' }, 'TARGET_WORKSPACE_NOT_FOUND')
+      await expectRejected({ cwd: `${context.workspacePath}/src` }, 'TARGET_WORKSPACE_NOT_FOUND')
+    })
+
+    it('rejects a managed workspace by id and by path', async () => {
+      const managed = agentSessionService.create({ agentId: 'caller', name: '', workspace: { type: 'system' } })
+      await expectRejected({ workspace_id: managed.workspaceId }, 'TARGET_WORKSPACE_NOT_FOUND')
+      await expectRejected({ cwd: managed.workspace.path }, 'TARGET_WORKSPACE_NOT_FOUND')
+    })
+
+    it('rejects ambiguous, relative and blank targets', async () => {
+      await expectRejected({ workspace_id: callerWorkspaceId(), cwd: context.workspacePath }, 'not both')
+      await expectRejected({ cwd: 'delegate-caller-project' }, 'absolute path')
+      await expectRejected({ cwd: '  ' }, 'cwd')
+      await expectRejected({ workspace_id: '' }, 'workspace_id')
+    })
   })
 })

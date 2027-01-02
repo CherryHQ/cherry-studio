@@ -63,8 +63,12 @@ cannot initiate another delegation through Cherry tools.
 - **`session_create`** creates a new Session for the current Agent and submits its first
   completion request. Use it to isolate a substantial task that should have its own
   timeline. The new Session uses the Agent's model; with `target_agent_id` it continues
-  that Agent's own most recent workspace. Do not try to supply a model. The call returns
-  immediately with the new IDs while the work runs.
+  that Agent's own most recent workspace, which can change between calls. When the task
+  depends on a directory, for example because it names files by relative path, set `cwd`
+  to the absolute root of an existing project or active worktree, or set `workspace_id`.
+  Use only one of them. An unknown target fails with `TARGET_WORKSPACE_NOT_FOUND` and
+  creates nothing; do not retry without the target. Do not try to supply a model. The call
+  returns immediately with the new IDs while the work runs.
 - **`session_send`** addresses an existing Session. Use immutable IDs obtained from
   list/search; never guess an ID from a name.
 
