@@ -1491,12 +1491,13 @@ describe('FilesPage file operations', () => {
     renderFilesPage([entry, secondEntry])
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'files.select_all' }))
-    fireEvent.click(screen.getByText(/files.delete.label/))
+    fireEvent.click(screen.getByText(/recycle_bin.move.confirm_action/))
 
     await waitFor(() => {
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [entry.id, secondEntry.id] })
     })
-    expect(popup.confirm).not.toHaveBeenCalled()
+    // Internal files move to the recycle bin, which confirms first.
+    expect(popup.confirm).toHaveBeenCalledTimes(1)
     expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).toHaveBeenCalledWith({
       itemCount: 2,
       onUndo: expect.any(Function)
