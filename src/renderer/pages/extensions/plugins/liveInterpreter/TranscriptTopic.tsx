@@ -29,7 +29,6 @@ export function TranscriptTopic() {
   const { items, failed } = useKeptTranscripts()
   const [openId, setOpenId] = useState<string>()
   const [lastOpened, setLastOpened] = useState<string>()
-  const open = items?.find((item) => item.sessionId === openId)
 
   const live = state !== undefined && isActive(state)
   // Text that someone has followed here stays when its session ends, although it is in the list then.
@@ -39,10 +38,12 @@ export function TranscriptTopic() {
     session !== undefined &&
     (session.segments.some((segment) => chosenTexts(segment).length > 0) || session.gaps.some(isToldGap))
   const isOfSession = (item: InterpretationTranscriptItem) => item.sessionId === state?.sessionId
-  const isKept = !keeping.saveFailed && (items?.some(isOfSession) ?? !failed)
+  const isWhole = keeping.status === 'kept'
+  const isKept = isWhole && (items?.some(isOfSession) ?? !failed)
   const showsSession = live || (hasEntries && (!isKept || followed === state?.sessionId))
-  // What an earlier save has left is not the whole text, which is shown above the list.
-  const listed = showsSession && keeping.saveFailed ? items?.filter((item) => !isOfSession(item)) : items
+  // What an earlier save has left is not listed beside the whole text.
+  const listed = showsSession && !isWhole ? items?.filter((item) => !isOfSession(item)) : items
+  const open = listed?.find((item) => item.sessionId === openId)
 
   // What had the focus is gone with the text.
   const focusPage = () => page.current?.focus()
