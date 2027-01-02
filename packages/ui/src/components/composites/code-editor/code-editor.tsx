@@ -11,6 +11,7 @@ import { memo } from 'react'
 
 import { loadCodeBlockLanguage } from '../../../code-block'
 import { useBlurHandler, useHeightListener, useLanguageExtensions, useSaveKeymap, useScrollToLine } from './hooks'
+import { textSelectionExtension } from './selection-layer'
 import type { CodeEditorProps } from './types'
 import { prepareCodeChanges } from './utils'
 
@@ -91,7 +92,8 @@ const CodeEditor = ({
       foldKeymap: options?.keymap,
       completionKeymap: options?.keymap,
       lintKeymap: options?.keymap,
-      ...(options as BasicSetupOptions)
+      ...(options as BasicSetupOptions),
+      drawSelection: false
     }
   }, [options])
 
@@ -238,6 +240,7 @@ const CodeEditor = ({
       ...(wrapped ? [EditorView.lineWrapping] : []),
       codeEditorGutterTheme,
       codeEditorFocusTheme,
+      textSelectionExtension,
       saveKeymapExtension,
       blurExtension,
       heightListenerExtension
