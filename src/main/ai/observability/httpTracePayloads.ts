@@ -269,7 +269,12 @@ function serializeBody({ chunks, length, status }: BodyCapture) {
         data.push('')
       } else if (line.startsWith('data:')) {
         data.push(line.slice(line.startsWith('data: ') ? 6 : 5))
-      } else if (line === ': keepalive' || line === ': <omitted keepalive>' || line === 'event: error') {
+      } else if (
+        line === ': keepalive' ||
+        line === ': <omitted keepalive>' ||
+        line === ': <omitted sub2api.timing>' ||
+        line === 'event: error'
+      ) {
         lines.push(line)
       } else if (!/^(?::|(?:event|id|retry)(?::|$))/.test(line)) {
         // An ignored continuation can carry a key whose value looks like standalone JSON.
