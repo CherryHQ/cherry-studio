@@ -1457,8 +1457,14 @@ describe('local agent settings navigation', () => {
     })
     // The archived agent still resolves by an explicit deep link, but a route-free visit must not
     // keep the pane on an entry that left the list; it falls back to the user's top entry.
+    vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+      route === 'ai.local_agents.detect'
+        ? [{ presetId: 'codex', source: 'system', path: '/usr/local/bin/codex' }]
+        : { models: [] }
+    )
     render(<LocalAgentDirectory />)
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
+    expect(mockPreferenceState.get('feature.code_cli.selected_agent')).toBe('codex')
   })
 
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {

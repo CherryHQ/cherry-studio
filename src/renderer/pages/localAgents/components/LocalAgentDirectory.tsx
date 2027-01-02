@@ -386,6 +386,9 @@ export function LocalAgentDirectory({
       !initialDetectionSettled ||
       agentsLoading ||
       archivedAgentsLoading ||
+      // Never swap the pane out from under an unsaved draft: an archive that arrives while the
+      // editor is open would otherwise destroy the draft without the discard confirmation.
+      draftDirty ||
       selected === 'custom-new'
     )
       return
@@ -399,6 +402,7 @@ export function LocalAgentDirectory({
     initialDetectionSettled,
     agentsLoading,
     archivedAgentsLoading,
+    draftDirty,
     entries,
     listedEntries,
     selected
