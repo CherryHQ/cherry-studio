@@ -10,7 +10,7 @@ const SWITCH = 'feature.interpretation.speakers.enabled'
 
 /**
  * Numbers the voices of a session when its engine does not, if somebody switched that on and the speaker model is
- * installed. It only adds labels: a session neither waits for it nor ends because of it.
+ * installed. Captions and audio capture run independently of the speaker model.
  */
 @Injectable('InterpretationSpeakerService')
 @ServicePhase(Phase.WhenReady)
@@ -30,36 +30,31 @@ export class InterpretationSpeakerService extends BaseService {
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange(SWITCH, (enabled) => {
         // Switched on again, it waits for the next session: the voices heard so far are forgotten.
-        if (!enabled) this.run?.end()
+        if (!enabled) void this.run?.end()
       })
     )
   }
 
-  protected override onStop(): void {
-    this.run?.end()
+  protected override async onStop(): Promise<void> {
+    const { run } = this
     this.run = undefined
+    await run?.end()
   }
 
   private follow(state: InterpretationSessionState): void {
     switch (state.phase) {
       case 'starting':
-        this.run?.end()
-        this.run = this.listen(state.sessionId)
+        this.run = application
+          .get('InterpretationSessionService')
+          .attachSpeakers(state.sessionId, () => this.listen(state.sessionId))
         return
       case 'paused':
-      case 'stopping':
-        this.run?.settle()
+        void this.run?.settle()
         return
       case 'stopped':
       case 'failed':
-        void this.finish()
+        this.run = undefined
     }
-  }
-
-  private async finish(): Promise<void> {
-    const { run } = this
-    await run?.finish()
-    if (this.run === run) this.run = undefined
   }
 
   private listen(sessionId: string): SpeakerRun | undefined {

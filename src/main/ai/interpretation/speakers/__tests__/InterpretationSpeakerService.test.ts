@@ -80,16 +80,120 @@ describe('InterpretationSpeakerService', () => {
     expect(stream.ended).toBe(false)
   })
 
-  it('labels the last caption after the session has ended', async () => {
+  it('labels the last caption during the stop window and confirms exit before publishing stopped', async () => {
     const id = await running()
     say(id, ...speak(0, [ANNA, 900]))
     engine.run.stop.mockImplementation(async () => caption('last', 0, 800))
     await sessions.stop(id)
 
-    await vi.waitFor(() => expect(numbers()).toEqual([1]))
+    expect(numbers()).toEqual([1])
     const stopped = events.findIndex((event) => event.type === 'state' && event.state.phase === 'stopped')
-    expect(stopped).toBeGreaterThan(0)
-    await vi.waitFor(() => expect(stream.ended).toBe(true))
+    const labelled = events.findIndex((event) => event.type === 'speaker' && event.speaker?.number === 1)
+    expect(labelled).toBeGreaterThan(0)
+    expect(stopped).toBeGreaterThan(labelled)
+    expect(stream.exited).toBe(true)
+  })
+
+  it('shares stop and blocks a new session while a speaker process is still starting', async () => {
+    stream.ready = new Promise(() => {})
+    const exit = Promise.withResolvers<void>()
+    stream.exit = exit.promise
+    engine.ready = new Promise(() => {})
+    const state = await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
+    if (state.phase === 'idle') throw new Error('Expected a starting session')
+    const id = state.sessionId
+    const observedExits: boolean[] = []
+    sessions.onSessionEvent((event) => {
+      if (event.type === 'state' && event.state.phase === 'stopped') observedExits.push(stream.exited)
+    })
+
+    const first = sessions.stop(id)
+    const second = sessions.stop(id)
+    try {
+      await vi.waitFor(() => expect(stream.ended).toBe(true))
+      expect(observedExits).toEqual([])
+      expect(sessions.getSnapshot().state.phase).toBe('stopping')
+      await expect(sessions.start({ engineId: 'engine', directions: [EN_ZH] })).rejects.toMatchObject({
+        reason: 'busy'
+      })
+      expect(sessions.writeAudio(id, speak(0, [ANNA, 100])[0])).toBe(false)
+    } finally {
+      exit.resolve()
+    }
+    expect(await first).toEqual(await second)
+    expect(observedExits).toEqual([true])
+    expect(stream.open).toHaveBeenCalledOnce()
+
+    stream.ready = Promise.resolve()
+    engine.ready = Promise.resolve()
+    await sessions.stop(await running())
+    expect(stream.open).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels audio when the shared five-second stop window closes', async () => {
+    const id = await running()
+    const writeGate = Promise.withResolvers<void>()
+    stream.stuck = writeGate.promise
+    const write = vi.spyOn(stream, 'write')
+    say(id, ...speak(0, [ANNA, 900]))
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+    const exit = Promise.withResolvers<void>()
+    stream.exit = exit.promise
+    vi.useFakeTimers()
+    engine.run.stop.mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 4_000)))
+
+    const stopping = sessions.stop(id)
+    try {
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(stream.ended).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(stream.ended).toBe(true)
+      expect(sessions.getSnapshot().state.phase).toBe('stopping')
+    } finally {
+      writeGate.resolve()
+      exit.resolve()
+      vi.useRealTimers()
+    }
+
+    await stopping
+    expect(stream.exited).toBe(true)
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('withdraws tentative labels and cancels queued audio as soon as the engine fails', async () => {
+    const id = await running()
+    engine.emit({ type: 'segment', segment: segment('early', 1, ['partial']) })
+    say(id, ...speak(0, [ANNA, 2_500]))
+    await vi.waitFor(() => expect(numbers()).toEqual([1]))
+    const writeGate = Promise.withResolvers<void>()
+    const exit = Promise.withResolvers<void>()
+    stream.stuck = writeGate.promise
+    stream.exit = exit.promise
+    const write = vi.spyOn(stream, 'write')
+    const flush = vi.spyOn(stream, 'flush')
+    say(id, ...speak(2_500, [BEN, 900]))
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce())
+    const exits: boolean[] = []
+    sessions.onSessionEvent((event) => {
+      if (event.type === 'state' && event.state.phase === 'failed') exits.push(stream.exited)
+    })
+
+    engine.emit({ type: 'failed', reason: 'engine_failed' })
+    try {
+      expect(stream.ended).toBe(true)
+      expect(exits).toEqual([])
+      expect(numbers()).toEqual([undefined])
+      expect(sessions.writeAudio(id, speak(3_400, [BEN, 100])[0])).toBe(false)
+      await expect(sessions.start({ engineId: 'engine', directions: [EN_ZH] })).rejects.toMatchObject({
+        reason: 'busy'
+      })
+    } finally {
+      writeGate.resolve()
+      exit.resolve()
+    }
+    await vi.waitFor(() => expect(exits).toEqual([true]))
+    expect(write).toHaveBeenCalledOnce()
+    expect(flush).not.toHaveBeenCalled()
   })
 
   it('does not listen when the engine names speakers itself, without the model, or when it is switched off', async () => {
@@ -122,7 +226,9 @@ describe('InterpretationSpeakerService', () => {
   })
 
   it('leaves the session alone when the model cannot be loaded or fails', async () => {
-    stream.open.mockRejectedValueOnce(new Error('no memory'))
+    stream.open.mockImplementationOnce(() =>
+      Object.assign(Promise.reject(new Error('no memory')), { closed: Promise.resolve() })
+    )
     const first = await running()
     say(first, ...speak(0, [ANNA, 1_000]))
     caption('a', 0, 800)

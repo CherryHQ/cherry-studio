@@ -80,13 +80,16 @@ the engine corrects the text. Without a `speakerId` the call takes the label bac
 
 `InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
-is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onSessionEvent` of the
-session service, as anybody else can who must not hold the session up. `SpeakerRun` gives the sound to the model and
-labels a caption when one voice is clear. It can do so early and checks that when the caption is complete; a label that
-it cannot confirm is taken back. Labels come late and can be missing; after a failure none follow in that session. What
-a voice sounds like never leaves the
-[model's process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization),
-which ends once the last captions are labelled, at most five seconds after the session. No sound reaches it in that time.
+is off at first; turning it off forgets the voices at once. `SpeakerRun` gives the sound to the model and
+labels a caption when one voice is clear. It can do so early and checks that when the caption is complete.
+It takes back any unconfirmed label when the run ends.
+
+Once a session is `stopping`, the speaker model can finish labels from audio it already received within
+the same five-second window as the interpretation engine. When the window ends, or immediately on failure,
+the session cancels outstanding speaker work. It waits for the
+[model process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization)
+to exit before publishing `stopped` or `failed`. Only confirmed labels are kept. The next session can
+start after cleanup.
 
 ## Delete what was said
 
