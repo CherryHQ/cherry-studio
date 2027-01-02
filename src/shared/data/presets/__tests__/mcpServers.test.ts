@@ -77,6 +77,17 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   )
 
+  it('prompts before DiDi books or cancels a real ride', () => {
+    const installed = { ...preset(BuiltinMcpServerNames.didiMcp)!, id: 'didi', isActive: true }
+    for (const tool of ['taxi_create_order', 'taxi_cancel_order']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'taxi_estimate' })).toEqual({
+      enabled: true,
+      approval: 'auto'
+    })
+  })
+
   it('keeps HypePaper opt-in and prompts before spending AI credits or changing account state', () => {
     const server = preset('@cherry/hypepaper')!
     expect(server).toMatchObject({
