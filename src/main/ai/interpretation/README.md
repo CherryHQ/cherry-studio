@@ -65,6 +65,10 @@ style panel uses `set_place` as well. Every move, also one made on the screen, s
 preference as the settings page and follows the same rule, `pullCaptionBoxSide`: centred captions stay centred, and
 otherwise the other side stays where it is.
 
+`takeFocus` serves the shortcut that brings the keyboard from another application to the captions. The page then
+focuses them with `focusVisible`, because the toolbar shows only for focus that is visible. There is no way back in
+it: on macOS Electron would have to take a panel off the screen for a moment.
+
 That room is mostly empty, so clicks go to the application behind wherever nothing is visible
 (`caption_window.pass_clicks`). `useClickThrough.ts` decides that from the element under the pointer. Give an
 element that only arranges others the `SEE_THROUGH` attribute, or it will swallow clicks without being seen. Linux

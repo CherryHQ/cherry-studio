@@ -12,7 +12,7 @@ import { captionMetrics, captionStyle } from '@renderer/components/interpretatio
 import { chosenTexts } from '@renderer/components/interpretation/transcript'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { useTranscriptKeeping } from '@renderer/components/interpretation/useTranscriptKeeping'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { isLinux } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
@@ -99,6 +99,17 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
     if (ended && document.hasFocus() && document.activeElement === document.body) content.current?.focus()
   }, [ended, keeping.status])
 
+  useIpcOn('ai.interpretation.caption_window.focused', () => {
+    const show = () => {
+      // Focus from a script shows no ring after a click, and the toolbar would stay away.
+      content.current?.blur()
+      content.current?.focus({ focusVisible: true })
+    }
+    // The page can hear of it before it has the focus.
+    if (document.hasFocus()) show()
+    else window.addEventListener('focus', show, { once: true })
+  })
+
   const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
   const refuse = (error: unknown) => setRefusal(refusalReason(error))
 
@@ -146,7 +157,8 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
         tabIndex={0}
         aria-label={t('interpretation.caption.window')}
         aria-description={t('interpretation.caption.move_hint')}
-        className="relative w-full shrink-0 cursor-grab rounded-xl active:cursor-grabbing"
+        // The window ends where they do, so their halo is inside.
+        className="relative w-full shrink-0 cursor-grab rounded-xl -outline-offset-3 active:cursor-grabbing"
         {...move}>
         {ended ? (
           <CaptionEndCard

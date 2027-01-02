@@ -1297,10 +1297,13 @@ describe('general', () => {
     openAt(GENERAL)
     const panel = within(await screen.findByRole('region', { name: 'Shortcuts' }))
     expect(await panel.findByRole('img')).toHaveAccessibleName(/L$/)
-    expect(panel.getByText('Not set')).toBeInTheDocument()
-    await userEvent.click(panel.getByRole('button', { name: 'Pause or resume interpretation: Set shortcut' }))
+    expect(panel.getAllByText('Not set')).toHaveLength(2)
+    for (const name of ['Pause or resume interpretation', 'Move keyboard focus to the captions']) {
+      await userEvent.click(panel.getByRole('button', { name: `${name}: Set shortcut` }))
+    }
     expect(requestsTo('navigation.open_route_in_main')).toEqual([
-      { path: '/settings/shortcut?command=interpretation.pause' }
+      { path: '/settings/shortcut?command=interpretation.pause' },
+      { path: '/settings/shortcut?command=interpretation.focus' }
     ])
   })
 })

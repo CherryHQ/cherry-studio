@@ -17,12 +17,13 @@ export function GeneralTopic() {
     <SettingPanel title={t('interpretation.settings.shortcuts')} hint={t('interpretation.settings.shortcuts_hint')}>
       <Shortcut command="interpretation.toggle" label={t('settings.shortcuts.interpretation_toggle')} />
       <Shortcut command="interpretation.pause" label={t('settings.shortcuts.interpretation_pause')} />
+      <Shortcut command="interpretation.focus" label={t('settings.shortcuts.interpretation_focus')} />
     </SettingPanel>
   )
 }
 
 interface Props {
-  readonly command: 'interpretation.toggle' | 'interpretation.pause'
+  readonly command: 'interpretation.toggle' | 'interpretation.pause' | 'interpretation.focus'
   readonly label: string
 }
 

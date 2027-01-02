@@ -120,6 +120,9 @@ export class CommandService extends BaseService {
     this.registerHandler('screenshot.capture', () => application.get('ScreenshotChatService').startCapture())
     this.registerHandler('interpretation.toggle', () => application.get('InterpretationSessionService').toggle())
     this.registerHandler('interpretation.pause', () => application.get('InterpretationSessionService').togglePause())
+    this.registerHandler('interpretation.focus', () =>
+      application.get('InterpretationCaptionWindowService').takeFocus()
+    )
   }
 
   private getDefaultContext(): ContextReader {

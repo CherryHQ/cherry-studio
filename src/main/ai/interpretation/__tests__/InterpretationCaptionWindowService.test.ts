@@ -28,6 +28,7 @@ class FakeWindow extends EventEmitter {
   isVisible = () => this.visible
   showInactive = () => (this.visible = true)
   setIgnoreMouseEvents = vi.fn()
+  focus = vi.fn()
   hide() {
     this.visible = false
     this.emit('hide')
@@ -67,7 +68,7 @@ describe('InterpretationCaptionWindowService', () => {
   let manager: FakeWindowManager
   let displays: Rectangle[]
   let cursor: { x: number; y: number }
-  let placed: unknown[]
+  let placed: [id: string, name: string, payload: unknown][]
   let told: CaptionPlace[]
   const displayEvents = new EventEmitter()
 
@@ -213,6 +214,22 @@ describe('InterpretationCaptionWindowService', () => {
       await start()
       await vi.waitFor(() => expect(state().phase).toBe('stopped'))
     })
+  })
+
+  it('brings the keyboard to the captions while they are on the screen', async () => {
+    const told = () => placed.filter(([, name]) => name === 'ai.interpretation.caption_window.focused')
+    captions.takeFocus()
+    const window = await running()
+    expect(window.focus).not.toHaveBeenCalled()
+
+    captions.takeFocus()
+    expect(window.focus).toHaveBeenCalledOnce()
+    expect(told()).toEqual([[WINDOW, 'ai.interpretation.caption_window.focused', undefined]])
+
+    window.hide()
+    captions.takeFocus()
+    expect(window.focus).toHaveBeenCalledOnce()
+    expect(told()).toHaveLength(1)
   })
 
   describe('placing the captions', () => {
