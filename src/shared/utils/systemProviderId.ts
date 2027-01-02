@@ -8,6 +8,7 @@ import * as z from 'zod'
 export const SystemProviderIdSchema = z.enum([
   '302ai',
   'aihubmix',
+  'ainestra',
   'aionly',
   'alayanew',
   'amd-tokenlab',
@@ -85,6 +86,7 @@ export const isSystemProviderId = (id: string): id is SystemProviderId => {
 export const SystemProviderIds = {
   '302ai': '302ai',
   aihubmix: 'aihubmix',
+  ainestra: 'ainestra',
   aionly: 'aionly',
   alayanew: 'alayanew',
   'amd-tokenlab': 'amd-tokenlab',

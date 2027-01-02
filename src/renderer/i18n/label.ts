@@ -41,6 +41,7 @@ const localBuiltinProviderKeyMap = {
 const providerKeyMap = {
   '302ai': 'provider.302ai',
   aihubmix: 'provider.aihubmix',
+  ainestra: 'provider.ainestra',
   alayanew: 'provider.alayanew',
   'amd-tokenlab': 'provider.amd-tokenlab',
   anthropic: 'provider.anthropic',
