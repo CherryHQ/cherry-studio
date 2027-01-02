@@ -1465,18 +1465,19 @@ describe('ChatComposer', () => {
 
   it('keeps a saved prompt override editable after the selection narrows to one model', () => {
     mocks.model = model
+    // The draft binding compares reads by identity, so the stored draft has to be one stable
+    // object rather than a fresh literal per read.
+    const savedDraft = {
+      text: '',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      mentionedModelIds: [],
+      modelPrompts: [{ modelId: 'provider::model-a', systemPrompt: 'Saved A' }],
+      modelMultiSelectMode: false
+    }
     vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'chat.composer_draft.topic-1'
-        ? {
-            text: '',
-            tokens: [],
-            files: [],
-            knowledgeBaseIds: [],
-            mentionedModelIds: [],
-            modelPrompts: [{ modelId: 'provider::model-a', systemPrompt: 'Saved A' }],
-            modelMultiSelectMode: false
-          }
-        : undefined
+      key === 'chat.composer_draft.topic-1' ? savedDraft : undefined
     )
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
     expect(screen.getByDisplayValue('Saved A')).toBeTruthy()
