@@ -58,6 +58,7 @@ import type {
 } from '../types'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
+import { findEnvKeyCaseInsensitive, normalizeToolSearchEnvValue, TOOL_SEARCH_ENV_KEY } from './environment'
 import { resolveClaudeLaunch } from './localClaudeLaunch'
 import { buildLocalClaudeRefusalAttribution } from './refusalPresentation'
 
@@ -282,6 +283,16 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         }
       }
     })
+    const settingsEnv = launch.modelBinding?.settingsEnv
+    const settingsToolSearchKey = findEnvKeyCaseInsensitive(settingsEnv, TOOL_SEARCH_ENV_KEY)
+    const envToolSearchKey = findEnvKeyCaseInsensitive(launch.env, TOOL_SEARCH_ENV_KEY)
+    const rawToolSearch =
+      settingsToolSearchKey !== undefined
+        ? settingsEnv?.[settingsToolSearchKey]
+        : envToolSearchKey !== undefined
+          ? launch.env[envToolSearchKey]
+          : undefined
+    const claudeCapabilityTier = normalizeToolSearchEnvValue(rawToolSearch) === 'false' ? 'on-demand' : 'native-ts'
     const gatewayLease = await this.capabilityHost.acquireGateway({
       sessionId,
       agentId,
@@ -293,7 +304,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       isBrowserAllowed: () => !headless && isHostBrowserControlAllowed(this.config),
       isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.effectivePermissionMode),
       attachedSkills: this.input.attachedSkills,
-      includeSkillBridge: Boolean(this.input.useSkillBridge)
+      includeSkillBridge: Boolean(this.input.useSkillBridge),
+      capabilityTier: claudeCapabilityTier
     })
     if (signal.aborted) {
       await this.disposeSettings()
@@ -304,7 +316,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const systemPromptText =
       typeof this.input.systemPrompt === 'string' ? this.input.systemPrompt : this.input.systemPrompt?.text
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
-    const settingsEnv = launch.modelBinding?.settingsEnv
     if (settingsEnv || gatewayLease) {
       // The bundled installation reports the SDK package version. Check the selected executable itself.
       const minimum = settingsEnv ? '2.1.327' : '2.1.326'

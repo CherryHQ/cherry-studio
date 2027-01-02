@@ -2033,7 +2033,7 @@ describe('useChatVirtualizerRuntime', () => {
     }
   })
 
-  it('keeps disclosure reading intent when shrink creates freeze slack', () => {
+  it('clamps the reading viewport when disclosure shrink outruns its frozen position', () => {
     const callbacks: ResizeObserverCallback[] = []
     const restoreResizeObserver = installResizeObserverMock(callbacks)
     const raf = installQueuedAnimationFrame()
@@ -2075,26 +2075,26 @@ describe('useChatVirtualizerRuntime', () => {
       naturalScrollHeight = 700
       scrollTop = 300
       act(() => callbacks[0]?.([], {} as ResizeObserver))
-      expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
-      expect(scrollTop).toBe(800)
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(300)
 
       raf.tick(2)
 
-      expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
-      expect(scrollTop).toBe(800)
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(300)
       expect(handle!.isFollowing()).toBe(false)
 
       naturalScrollHeight = 900
       act(() => callbacks[0]?.([], {} as ResizeObserver))
       raf.tick(20)
-      expect(scrollTop).toBe(800)
+      expect(scrollTop).toBe(300)
     } finally {
       restoreResizeObserver()
       raf.restore()
     }
   })
 
-  it('keeps reading mode when disclosure shrink passes the viewport', () => {
+  it('clamps the reading viewport to the new bottom when disclosure shrink passes it', () => {
     const callbacks: ResizeObserverCallback[] = []
     const restoreResizeObserver = installResizeObserverMock(callbacks)
     const raf = installQueuedAnimationFrame()
@@ -2139,18 +2139,19 @@ describe('useChatVirtualizerRuntime', () => {
       act(() => runtime!.takeUserControl('disclosure'))
 
       // The collapse moves the new real bottom above the preserved reading
-      // position. Freeze slack restores that position after the browser clamp.
+      // position. Freeze slack is released and the viewport clamps to the new
+      // natural bottom instead of leaving blank space below the content.
       naturalScrollHeight = 700
       scrollTop = 300
       act(() => callbacks[0]?.([], {} as ResizeObserver))
-      expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
-      expect(scrollTop).toBe(600)
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(300)
 
-      // Layout clamp and temporary slack must not reinterpret the mode as
-      // following; only a real user arrival at the bottom can do that.
+      // Clamping must not reinterpret the mode as following; only a real user
+      // arrival at the bottom can do that.
       raf.tick(2)
-      expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
-      expect(scrollTop).toBe(600)
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(300)
       expect(handle!.isFollowing()).toBe(false)
     } finally {
       restoreResizeObserver()
@@ -2158,7 +2159,7 @@ describe('useChatVirtualizerRuntime', () => {
     }
   })
 
-  it('restores a frozen reading viewport when shrink clamps scroll before resize observation', () => {
+  it('clamps a frozen reading viewport when shrink clamps scroll before resize observation', () => {
     const raf = installQueuedAnimationFrame()
     const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(1_000_000)
 
@@ -2200,11 +2201,238 @@ describe('useChatVirtualizerRuntime', () => {
       scrollTop = 300
       act(() => runtime!.scrollerProps.onScroll(300))
 
-      expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
-      expect(scrollTop).toBe(600)
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(300)
     } finally {
       nowSpy.mockRestore()
       raf.restore()
+    }
+  })
+
+  it('clamps a frozen reading viewport to the top when content shrinks below one screen', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    const restoreResizeObserver = installResizeObserverMock(callbacks)
+    const raf = installQueuedAnimationFrame()
+
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let scrollTop = 600
+      let naturalScrollHeight = 1200
+      render(<RuntimeDomProbe items={['message-a']} onRuntime={(nextRuntime) => (runtime = nextRuntime)} />)
+      const scroller = runtime!.scrollerRef.current!
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value) => {
+          scrollTop = value
+        }
+      })
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => {
+        const slack = Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')
+        return naturalScrollHeight + slack
+      })
+      runtime!.vlistHandleRef.current = createHandle(scroller)
+      raf.tick(60)
+
+      act(() => runtime!.takeUserControl('user-scrolled-up'))
+      naturalScrollHeight = 300
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(0)
+    } finally {
+      restoreResizeObserver()
+      raf.restore()
+    }
+  })
+
+  it('clamps to the new bottom when an automatic collapse unmounts the frozen anchor', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    const restoreResizeObserver = installResizeObserverMock(callbacks)
+    const raf = installQueuedAnimationFrame()
+
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let scrollTop = 500
+      let naturalScrollHeight = 1200
+      render(<RuntimeDomProbe items={['message-a']} onRuntime={(nextRuntime) => (runtime = nextRuntime)} />)
+      const scroller = runtime!.scrollerRef.current!
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value) => {
+          scrollTop = value
+        }
+      })
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => {
+        const slack = Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')
+        return naturalScrollHeight + slack
+      })
+      Object.defineProperty(scroller, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => new DOMRect(0, 0, 800, 400)
+      })
+      runtime!.vlistHandleRef.current = createHandle(scroller)
+
+      const item = document.createElement('div')
+      item.dataset.messageKey = 'message-a'
+      const anchor = document.createElement('p')
+      Object.defineProperty(anchor, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => new DOMRect(0, 500 - scrollTop, 200, 24)
+      })
+      setElementLayoutPresence(anchor)
+      item.append(anchor)
+      runtime!.contentRef.current!.prepend(item)
+
+      act(() => runtime!.takeUserControl('disclosure', anchor))
+
+      anchor.remove()
+      naturalScrollHeight = 700
+      scrollTop = 300
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(300)
+    } finally {
+      restoreResizeObserver()
+      raf.restore()
+    }
+  })
+
+  it('bounds expansion transient slack and clamps when a deeper shrink follows', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    const restoreResizeObserver = installResizeObserverMock(callbacks)
+    const raf = installQueuedAnimationFrame()
+
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let scrollTop = 800
+      let naturalScrollHeight = 1200
+      let triggerDocTop = 1100
+      render(<RuntimeDomProbe items={['message-a']} onRuntime={(nextRuntime) => (runtime = nextRuntime)} />)
+      const scroller = runtime!.scrollerRef.current!
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value) => {
+          scrollTop = value
+        }
+      })
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => {
+        const slack = Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')
+        return naturalScrollHeight + slack
+      })
+      Object.defineProperty(scroller, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => new DOMRect(0, 0, 800, 400)
+      })
+      runtime!.vlistHandleRef.current = createHandle(scroller)
+      raf.tick(60)
+
+      const item = document.createElement('div')
+      item.dataset.messageKey = 'message-a'
+      const root = document.createElement('div')
+      root.setAttribute('data-expands-down', '')
+      const trigger = document.createElement('button')
+      trigger.setAttribute('aria-expanded', 'false')
+      Object.defineProperty(trigger, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => new DOMRect(0, triggerDocTop - scrollTop, 200, 28)
+      })
+      setElementLayoutPresence(trigger)
+      root.append(trigger)
+      item.append(root)
+      runtime!.contentRef.current!.prepend(item)
+
+      act(() => runtime!.takeUserControl('disclosure', root))
+
+      // First expansion frame: the preview unmounts before the accordion opens.
+      naturalScrollHeight = 1166
+      scrollTop = 766
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(34)
+      expect(scrollTop).toBe(800)
+
+      // A deeper unrelated shrink ends the exception immediately instead of
+      // preserving stale slack until the timeout.
+      triggerDocTop = 900
+      naturalScrollHeight = 500
+      scrollTop = 100
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(100)
+    } finally {
+      restoreResizeObserver()
+      raf.restore()
+    }
+  })
+
+  it('clamps after the expansion transient window expires without recovery', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    const restoreResizeObserver = installResizeObserverMock(callbacks)
+    const raf = installQueuedAnimationFrame()
+
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      let scrollTop = 800
+      let naturalScrollHeight = 1200
+      const triggerDocTop = 1100
+      render(<RuntimeDomProbe items={['message-a']} onRuntime={(nextRuntime) => (runtime = nextRuntime)} />)
+      const scroller = runtime!.scrollerRef.current!
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value) => {
+          scrollTop = value
+        }
+      })
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => {
+        const slack = Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')
+        return naturalScrollHeight + slack
+      })
+      Object.defineProperty(scroller, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => new DOMRect(0, 0, 800, 400)
+      })
+      runtime!.vlistHandleRef.current = createHandle(scroller)
+      raf.tick(60)
+
+      const item = document.createElement('div')
+      item.dataset.messageKey = 'message-a'
+      const root = document.createElement('div')
+      root.setAttribute('data-expands-down', '')
+      const trigger = document.createElement('button')
+      trigger.setAttribute('aria-expanded', 'false')
+      Object.defineProperty(trigger, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => new DOMRect(0, triggerDocTop - scrollTop, 200, 28)
+      })
+      setElementLayoutPresence(trigger)
+      root.append(trigger)
+      item.append(root)
+      runtime!.contentRef.current!.prepend(item)
+
+      act(() => runtime!.takeUserControl('disclosure', root))
+      naturalScrollHeight = 1166
+      scrollTop = 766
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(34)
+
+      void act(() => vi.advanceTimersByTime(450))
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(766)
+    } finally {
+      restoreResizeObserver()
+      raf.restore()
+      try {
+        vi.useRealTimers()
+      } catch {}
     }
   })
 
@@ -2700,7 +2928,7 @@ describe('useChatVirtualizerRuntime', () => {
     }
   })
 
-  it('adds temporary bottom slack so a frozen viewport survives content shrink', () => {
+  it('clamps a frozen viewport to the new natural bottom when content shrink outruns it', () => {
     const callbacks: ResizeObserverCallback[] = []
     const restoreResizeObserver = installResizeObserverMock(callbacks)
 
@@ -2737,9 +2965,9 @@ describe('useChatVirtualizerRuntime', () => {
       scrollTop = 300 // browser clamp after the collapse
       act(() => callbacks[0]?.([], {} as ResizeObserver))
 
-      expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
-      expect(scrollTop).toBe(800)
-      expect(handleRef.current?.getDistanceToBottom()).toBe(-500)
+      expect(Number.parseFloat(runtime!.freezeSpacerRef.current?.style.height || '0')).toBe(0)
+      expect(scrollTop).toBe(300)
+      expect(handleRef.current?.getDistanceToBottom()).toBe(0)
     } finally {
       restoreResizeObserver()
     }

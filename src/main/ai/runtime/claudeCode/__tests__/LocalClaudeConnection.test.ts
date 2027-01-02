@@ -82,7 +82,12 @@ function linkTaskRunSession(sessionId: string, agentId: string): void {
 async function startLocalClaude(
   nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
   headless = false,
-  options?: { sessionType?: 'conversation' | 'background'; linkedToTaskRun?: boolean; gatewayBound?: boolean }
+  options?: {
+    sessionType?: 'conversation' | 'background'
+    linkedToTaskRun?: boolean
+    gatewayBound?: boolean
+    env?: Record<string, string>
+  }
 ) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
@@ -107,7 +112,7 @@ async function startLocalClaude(
     installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
     cwd,
     args: ['--verbose'],
-    env: {},
+    env: options?.env ?? {},
     ...(options?.gatewayBound
       ? {
           modelBinding: {
@@ -1081,5 +1086,31 @@ describe('LocalClaudeConnection', () => {
     await emitObservation({ events: [{ type: 'closed', reason: 'crash' } as any] })
     expect(beforeClose.aborted).toBe(true)
     expect(capturedTurnSignal!().aborted).toBe(true)
+  })
+
+  it('maps effective ENABLE_TOOL_SEARCH=false to on-demand and auto/unset to native-ts', async () => {
+    const capturedTiers: Array<string | undefined> = []
+    const { MockApplicationUtils: appMocks } = await import('@test-mocks/main/application')
+    appMocks.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async (input: { capabilityTier?: string }) => {
+        capturedTiers.push(input.capabilityTier)
+        return undefined
+      })
+    })
+
+    const cases: Array<{ env?: Record<string, string>; expected: string }> = [
+      { env: undefined, expected: 'native-ts' },
+      { env: { ENABLE_TOOL_SEARCH: 'false' }, expected: 'on-demand' },
+      { env: { Enable_Tool_Search: 'FALSE' }, expected: 'on-demand' },
+      { env: { ENABLE_TOOL_SEARCH: 'auto:5' }, expected: 'native-ts' },
+      { env: { ENABLE_TOOL_SEARCH: '' }, expected: 'native-ts' },
+      { env: { ENABLE_TOOL_SEARCH: 'off' }, expected: 'native-ts' }
+    ]
+    for (const testCase of cases) {
+      const started = await startLocalClaude(undefined, false, testCase.env ? { env: testCase.env } : undefined)
+      await started.connection.close()
+    }
+
+    expect(capturedTiers).toEqual(cases.map((testCase) => testCase.expected))
   })
 })

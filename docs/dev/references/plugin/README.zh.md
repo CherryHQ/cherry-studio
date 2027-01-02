@@ -86,7 +86,7 @@ GitHub [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) 使用 
 
 Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要宿主 SDK `^1.0.0`。从 `v2.2.12` 升级且曾启用内置 Git 或 GitHub 的配置，启动时会自动安装并启用对应官方包（离线重试，卸载不重装）。远程 PR 页面可独立使用。分支、变更、工作树和差异需要启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)保留路径和会话，将归属明确的工作树交给 `cherry.git`。Git 激活时，[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会重试待执行的回滚。安装后需重新配置 Git。
 
-**发现 → 插件**列出[兼容版本](../../../../src/main/features/plugins/PluginManagerService.ts)。插件详情包含作者、许可证、权限摘要、**使用说明**和**版本历史**。未识别的权限会直接显示。**技术详情**列出版本要求和权限标识。安装前请核对插件名称（缺少名称时显示 ID）、版本和权限。新安装的插件默认停用。在插件设置中可**检查更新**。参见[更新与恢复](publishing.md#verify-an-update)。
+**扩展 → 插件 → 获取更多**列出[官方版本](../../../../src/main/features/plugins/PluginManagerService.ts)，不兼容版本提示升级客户端，可用更新显示**更新**。详情内本地预览更新日志、元数据和权限（**技术详情**列出版本要求与权限标识）。安装前核对名称、版本和权限；插件默认停用。参见[更新与恢复](publishing.md#verify-an-update)。
 
 [构建脚本](../../../../plugins/github/vite.config.ts)打包私有依赖，宿主提供 SDK 和 GenUI JSX 运行时。GitHub 通过唯一的[服务端入口](../../../../plugins/github/src/server/official.ts)发布设置、操作和摘要。
 
@@ -96,9 +96,9 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要宿主 SD
 
 [`definePluginConfig`](../../../../plugins/github/vite.config.ts) 接收 `server` 和可选的 `workers`、`page`。[CLI](../../../../packages/plugin-cli/src/vite.ts) 校验 Worker 声明，将脚本、CSS 和字体内联到 `com.cherryai.studio/apps/index.html`。
 
-使用 `page: { react: 'src/ui/GitHubApp.tsx' }` 时，CLI 在 SDK 的 WebView 错误边界内挂载[默认导出的组件](../../../../plugins/github/src/ui/GitHubApp.tsx)，组件按 `route` 选择视图。渲染失败时，[宿主](../../../../src/renderer/components/plugins/PluginPage.tsx)清除待处理审批并提供**重试**。脚本入口自行渲染。
+使用 `page: { react: 'src/ui/GitHubApp.tsx' }` 时，CLI 在 SDK 的 WebView 错误边界内挂载[默认导出的组件](../../../../plugins/github/src/ui/GitHubApp.tsx)，组件按 `route` 选择视图。渲染失败时，[宿主](../../../../src/renderer/components/plugins/PluginPage.tsx)取消进行中的动作并提供**重试**。脚本入口自行渲染。
 
-服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或发起确认前校验方法、输入、路由和目标。
+服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或执行动作前校验方法、输入、路由和目标。
 
 [服务端](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots)在一次激活期间共享 `ctx.query`。[GitHub](../../../../plugins/github/src/server/githubQueries.ts) 写入后让受影响的查询失效。读取器在修订号变化时重新读取。手动刷新使用 `usePageInvalidation`，独立事件使用 [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx)。仅当 `reader.demand` 包含摘要时，[Git](../../../../plugins/vcs/src/server/changesReader.ts) 才与原生控件共享状态和文件读取。
 

@@ -228,4 +228,35 @@ describe('McpRuntimeService.callTool timeout policy', () => {
     await completion
     await client.close()
   })
+
+  it('does not extend the per-server timeout on progress notifications when longRunning is false (#31471)', async () => {
+    getByIdMock.mockReturnValue(serverWith({ timeout: 1, longRunning: false }))
+    const client = await connectRealClient(async (request, extra) => {
+      const token = request.params._meta?.progressToken
+      await new Promise<void>((resolve) => {
+        for (let step = 1; step <= 4; step++) {
+          setTimeout(() => {
+            if (token !== undefined) {
+              extra
+                .sendNotification({
+                  method: 'notifications/progress',
+                  params: { progressToken: token, progress: step, total: 4 }
+                })
+                .catch(() => undefined)
+            }
+          }, step * 330)
+        }
+        setTimeout(resolve, 1_400)
+      })
+      return { content: [{ type: 'text', text: 'Report complete' }] }
+    })
+    const service = new McpRuntimeService()
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue(client)
+
+    const call = service.callTool({ serverId: 'srv', name: 'slow-tool', args: {} })
+    const rejection = expect(call).rejects.toThrow(/timed out/i)
+    await vi.advanceTimersByTimeAsync(1_400)
+    await rejection
+    await client.close()
+  })
 })

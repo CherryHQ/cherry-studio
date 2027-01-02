@@ -638,7 +638,12 @@ export function useAgentChatRuntimeState({
           throw error
         }
       }
-      await refresh()
+      try {
+        await refresh()
+      } catch (error) {
+        // The decision is already delivered; a stale or failed refresh must not report it as unsent.
+        logger.warn('Failed to refresh history after tool approval response', { approvalId, sessionId, error })
+      }
     },
     [refresh, removeOptimisticAskUserQuestionInput, sendMessage, sessionId, streamTopicId]
   )

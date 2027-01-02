@@ -2566,7 +2566,7 @@ export class MessageService {
    *
    * `rows` must be the ordered chain returned by `getPathRowsToNodeTx`; callers
    * should not pass arbitrary or forked message sets. The copy preserves the
-   * renderable message content and message-owned timings, but not usage/cost:
+   * renderable message content, context summaries, and message-owned timings, but not usage/cost:
    * those remain projected from records associated with the original message
    * ids. It also intentionally does not copy `traceId`: trace links describe
    * the original conversation run, while the duplicated topic starts without
@@ -2630,6 +2630,7 @@ export class MessageService {
           siblingsGroupId: 0,
           modelId: sourceMessage.modelId,
           messageSnapshot: sourceMessage.messageSnapshot,
+          compactionSummary: sourceMessage.compactionSummary,
           stats: Object.keys(copiedStats).length > 0 ? copiedStats : null,
           createdAt,
           updatedAt: createdAt

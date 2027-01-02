@@ -5,6 +5,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { binaryArchitectures, currentArch } from '@main/utils/binaryArch'
 
 import { hashFileSha256, PARALLEL_RANGE_MIN_BYTES, resumablePartialBytesSync, writeFileAtomic } from './downloadEngine'
 import {
@@ -299,6 +300,105 @@ export async function installExtractedFiles(
     await fs.promises.rename(path.join(extractDir, file), path.join(installDir, file))
   }
   await recordFiles(artifact, platform, { signal })
+}
+
+type SourceReceipt =
+  | { status: 'verified'; files: VerifiedFiles }
+  | { status: 'absent' }
+  | { status: 'unreadable'; detail: string }
+  | { status: 'other-release'; recordedRelease: string }
+
+/**
+ * The source folder's own receipt. A copied runtime directory carries one from the machine it came
+ * from, and it is the only evidence the copied bytes are the ones this release contains: an absent,
+ * damaged or foreign receipt leaves nothing to compare against, so it is reported rather than skipped.
+ */
+function readSourceReceipt(sourceRoot: string, artifact: SharedArtifact, archive: RuntimeArchive): SourceReceipt {
+  const file = path.join(sourceRoot, receiptName)
+  if (!fs.existsSync(file)) return { status: 'absent' }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    return { status: 'unreadable', detail: error instanceof Error ? error.message : String(error) }
+  }
+  const receipt = receiptSchema.safeParse(parsed)
+  if (!receipt.success) return { status: 'unreadable', detail: 'unexpected shape' }
+  if (receipt.data.release !== releaseKey(artifact, archive)) {
+    return { status: 'other-release', recordedRelease: receipt.data.release }
+  }
+  return { status: 'verified', files: receipt.data.files }
+}
+
+/** Copies a user-supplied copy of one archive into place, for machines that cannot reach the
+ * download sources. `sourceDir` may be the archive folder itself or its parent (for example
+ * `Toolchain/onnxruntime`, which holds the platform subdirectory). */
+export async function importArchiveFiles(
+  artifact: SharedArtifact,
+  sourceDir: string,
+  archive: RuntimeArchive
+): Promise<void> {
+  const files = [...archive.supportFiles, archive.entryFile]
+  const sourceRoots = [sourceDir, path.join(sourceDir, archive.installSubdir)]
+  const sourceRoot = sourceRoots.find((root) => files.every((file) => fs.existsSync(path.join(root, file))))
+  if (!sourceRoot) {
+    // Name only what is genuinely absent: a file that sits in the platform subdirectory is present,
+    // so listing it against the selected root would misreport a half-populated folder.
+    const missing = files.filter((file) => !sourceRoots.some((root) => fs.existsSync(path.join(root, file))))
+    throw new Error(`${artifact.id}: missing ${missing.join(', ')} in ${sourceDir}`)
+  }
+
+  // An imported folder has no tarball checksum behind it. The receipt it was copied with is the only
+  // record of what this release contains, so a folder without one is refused instead of installed:
+  // otherwise unverified bytes would earn an installation receipt of their own and look proven.
+  const sourceReceipt = readSourceReceipt(sourceRoot, artifact, archive)
+  if (sourceReceipt.status === 'absent') {
+    throw new Error(
+      `${artifact.id}: ${sourceRoot} holds no ${receiptName}, so its files cannot be checked against this release. ` +
+        'Copy the whole runtime folder from a machine that has already installed it.'
+    )
+  }
+  if (sourceReceipt.status === 'other-release') {
+    throw new Error(
+      `${artifact.id}: the ${receiptName} in ${sourceRoot} describes ${sourceReceipt.recordedRelease}, not ${releaseKey(artifact, archive)}`
+    )
+  }
+  if (sourceReceipt.status === 'unreadable') {
+    throw new Error(`${artifact.id}: the ${receiptName} in ${sourceRoot} cannot be read (${sourceReceipt.detail})`)
+  }
+
+  // Copy privately on the destination filesystem, then publish completed files by rename with the
+  // loadable entry last, matching the download path. A unique directory also keeps import cleanup
+  // separate from concurrent download staging.
+  const stagingRoot = artifactStagingDir(artifact)
+  await fs.promises.mkdir(stagingRoot, { recursive: true })
+  const stagingDir = await fs.promises.mkdtemp(path.join(stagingRoot, '.import-'))
+  try {
+    for (const file of files) {
+      await fs.promises.copyFile(path.join(sourceRoot, file), path.join(stagingDir, file))
+    }
+    // Every copied file must match the digest the source receipt records: a truncated or half-copied
+    // support library would otherwise be installed and pinned as this runtime, and the arch check
+    // below only reads the entry binary.
+    for (const file of files) {
+      const expected = sourceReceipt.files[file]
+      const actual = await hashFileSha256(path.join(stagingDir, file))
+      if (!expected || expected.sha256 !== actual) {
+        throw new Error(`${artifact.id}: ${file} does not match the runtime receipt in ${sourceRoot}`)
+      }
+    }
+
+    // The download path trusts the tarball's checksum; an imported folder has no such proof, so the
+    // entry binary itself has to show it targets this machine before it earns an installation receipt.
+    const arch = currentArch()
+    if (!binaryArchitectures(path.join(stagingDir, archive.entryFile)).includes(arch)) {
+      throw new Error(`${artifact.id}: ${archive.entryFile} is not a native ${arch} binary for ${currentPlatformKey()}`)
+    }
+    await installExtractedFiles(artifact, stagingDir, archive)
+  } finally {
+    await fs.promises.rm(stagingDir, { recursive: true, force: true })
+  }
+  logger.info('shared runtime archive imported', { artifact: artifact.id, archive: archive.packageName })
 }
 
 export function artifactStagingDir(artifact: SharedArtifact): string {

@@ -21,6 +21,7 @@
   "changes.commit.generating": "Generování zprávy…",
   "changes.commit.manual": "Zprávu se nepodařilo vytvořit. Zadejte ji ručně.",
   "changes.commit.placeholder": "Zpráva commitu",
+  "changes.commit.replacement_conflict": "Při commitu zahrňte obě strany náhrad souborů a adresářů",
   "changes.commit.review": "Všechny místní změny ({{count}} souborů) · {{branch}}",
   "changes.commit.submit": "Commitnout",
   "changes.commit.submit_push": "Commitnout a odeslat",

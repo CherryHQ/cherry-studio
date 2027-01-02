@@ -21,6 +21,7 @@
   "changes.commit.generating": "正在產生提交訊息…",
   "changes.commit.manual": "無法產生提交訊息，請手動輸入。",
   "changes.commit.placeholder": "提交訊息",
+  "changes.commit.replacement_conflict": "提交檔案與目錄取代時，請同時包含取代前後的路徑",
   "changes.commit.review": "全部本機變更（{{count}} 個檔案） · {{branch}}",
   "changes.commit.submit": "提交",
   "changes.commit.submit_push": "提交並推送",

@@ -5,6 +5,7 @@ import {
   CircleDot,
   CircleStop,
   Copy,
+  FileDiff,
   FolderOpen,
   Gauge,
   ChartPie,
@@ -21,7 +22,7 @@ import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { McpEventSubscriptionSummary } from '@cherrystudio/protocol/domain/mcp'
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button, ItemMedia, itemVariants, Tooltip } from '@cherrystudio/ui'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -445,6 +446,7 @@ export function AgentSessionDetailsSections({
   subscription,
   onOpenFlow,
   onOpenArtifact,
+  changesSummary,
   contextUsage,
   desktopControls = [],
   pendingDesktopControls,
@@ -463,6 +465,7 @@ export function AgentSessionDetailsSections({
   onResumeMcpWatch,
   onDeleteMcpWatch
 }: {
+  changesSummary?: ReactNode
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
   pendingDesktopControls?: ReadonlySet<string>
@@ -510,6 +513,20 @@ export function AgentSessionDetailsSections({
       {body}
     </OverviewSection>
   ))
+  const changesReplacers = plugins.filter((item) => item.replacesSection === 'changes')
+  const standalonePlugins = plugins.filter((item) => !item.replacesSection)
+  const replacedChangesPluginIds = new Set<string>([
+    LEGACY_GIT_CHANGES_SECTION_ID,
+    ...changesReplacers.map((item) => item.id)
+  ])
+  const changesContent =
+    changesReplacers.length > 0
+      ? changesReplacers.reduceRight<ReactNode>(
+          (fallback, entry) => entry.renderWithFallback?.(fallback) ?? fallback,
+          changesSummary ?? null
+        )
+      : (changesSummary ?? null)
+  const normalizedPreferences = normalizeReplacedSectionPreferences(preferences, 'changes', replacedChangesPluginIds)
   const defaults = getDefaultValue('agent.details.sections')
   const labels: Record<string, { label: string; icon: ReactNode }> = {
     subscription: { label: t('agent.right_pane.info.subscription_quota'), icon: <ChartPie /> },
@@ -523,6 +540,7 @@ export function AgentSessionDetailsSections({
     shells: { label: t('agent.right_pane.info.shell_tasks'), icon: <Terminal className="size-4" /> },
     other: { label: t('agent.right_pane.info.other_tasks'), icon: <ListChecks className="size-4" /> },
     artifacts: { label: t('agent.right_pane.info.artifacts'), icon: <Package className="size-4" /> },
+    changes: { label: t('agent.right_pane.tabs.changes'), icon: <FileDiff className="size-4" /> },
     context: { label: t('agent.right_pane.info.context'), icon: <Gauge className="size-4" /> }
   }
   const content: Record<string, ReactNode> = {
@@ -533,9 +551,14 @@ export function AgentSessionDetailsSections({
             <Tooltip asChild content={workspaceLabel}>
               <span
                 tabIndex={0}
-                className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-                <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-                <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
+                className={cn(
+                  itemVariants({ size: 'compact' }),
+                  '-ms-2 h-7 min-w-0 flex-1 px-2 text-xs font-normal text-muted-foreground focus-visible:bg-accent'
+                )}>
+                <ItemMedia variant="icon-compact">
+                  <FolderOpen />
+                </ItemMedia>
+                <span className="min-w-0 truncate">{workspaceLabel}</span>
               </span>
             </Tooltip>
             {workspacePath && (
@@ -554,9 +577,14 @@ export function AgentSessionDetailsSections({
           <Tooltip asChild content={workspacePath || environmentName}>
             <span
               tabIndex={0}
-              className="-ms-2 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-              <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-              <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{environmentName}</span>
+              className={cn(
+                itemVariants({ size: 'compact' }),
+                '-ms-2 h-7 min-w-0 px-2 text-xs font-normal text-muted-foreground focus-visible:bg-accent'
+              )}>
+              <ItemMedia variant="icon-compact">
+                <Copy />
+              </ItemMedia>
+              <span className="min-w-0 truncate">{environmentName}</span>
             </span>
           </Tooltip>
         )}
@@ -696,19 +724,20 @@ export function AgentSessionDetailsSections({
       onOpenArtifact && status.artifacts.length > 0 ? (
         <ArtifactsSection artifacts={status.artifacts} onOpenArtifact={onOpenArtifact} />
       ) : null,
+    changes: changesContent,
     context: contextUsage
   }
   const hostSections = defaults.map((item) => ({ ...item, ...labels[item.id], content: content[item.id] }))
   const sectionDefaults = [
     ...hostSections.filter((item) => item.id !== 'context'),
-    ...plugins,
+    ...standalonePlugins,
     ...hostSections.filter((item) => item.id === 'context'),
     ...(subscription ? [{ id: 'subscription', visible: true, ...labels.subscription, content: subscription }] : [])
   ]
-  const navItems = resolveOverviewItems(navigation, preferences)
+  const navItems = resolveOverviewItems(navigation, normalizedPreferences)
   // The preference service also returns the built-in list for an untouched profile.
-  const customized = !sameLayout(preferences, defaults)
-  const sections = customized ? resolveOverviewItems(sectionDefaults, preferences) : sectionDefaults
+  const customized = !sameLayout(normalizedPreferences, defaults)
+  const sections = customized ? resolveOverviewItems(sectionDefaults, normalizedPreferences) : sectionDefaults
   const saveSections = (next: AgentDetailsSectionConfig[]) => {
     void persistSections(next).catch(() => toast.error(t('common.error')))
   }
@@ -725,11 +754,11 @@ export function AgentSessionDetailsSections({
             const details = next.slice(navItems.length)
             restoreUnavailable(
               nav,
-              preferences.filter(({ id }) => id.startsWith('nav:'))
+              normalizedPreferences.filter(({ id }) => id.startsWith('nav:'))
             )
             restoreUnavailable(
               details,
-              preferences.filter(({ id }) => !id.startsWith('nav:'))
+              normalizedPreferences.filter(({ id }) => !id.startsWith('nav:'))
             )
             saveSections([...nav, ...details])
           }}
@@ -751,6 +780,29 @@ export function AgentSessionDetailsSections({
       )}
     </>
   )
+}
+
+const LEGACY_GIT_CHANGES_SECTION_ID = 'plugin:details:cherry.git:plugin.cherry.git.git-changes'
+
+function normalizeReplacedSectionPreferences(
+  preferences: AgentDetailsSectionConfig[],
+  hostSectionId: string,
+  replacedIds: ReadonlySet<string>
+): AgentDetailsSectionConfig[] {
+  const hasHost = preferences.some((item) => item.id === hostSectionId)
+  let migrated = false
+  const result: AgentDetailsSectionConfig[] = []
+  for (const item of preferences) {
+    if (!replacedIds.has(item.id)) {
+      result.push(item)
+      continue
+    }
+    if (!hasHost && !migrated) {
+      result.push({ id: hostSectionId, visible: item.visible })
+      migrated = true
+    }
+  }
+  return result
 }
 
 function restoreUnavailable(next: AgentDetailsSectionConfig[], saved: AgentDetailsSectionConfig[]) {

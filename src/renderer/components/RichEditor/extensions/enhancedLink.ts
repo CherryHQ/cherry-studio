@@ -3,6 +3,8 @@ import Link from '@tiptap/extension-link'
 import type { MarkType, ResolvedPos } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 
+import { formatMarkdownDestination } from './markdownDestination'
+
 // Plugin to handle hover interactions
 const linkHoverPlugin = new PluginKey('linkHover')
 
@@ -310,12 +312,15 @@ export const EnhancedLink = Link.extend<EnhancedLinkOptions>({
   // renames the mark to 'enhancedLink' (and StarterKit's built-in link is disabled), parsing any
   // markdown link would otherwise emit a non-existent 'link' mark — ProseMirror's markFromJSON then
   // throws and drops the entire surrounding text. Re-map the link token onto our mark name.
-  // (renderMarkdown is inherited unchanged — it reads node.attrs generically, no name hardcoding.)
   parseMarkdown(token, helpers) {
     return helpers.applyMark('enhancedLink', helpers.parseInline(token.tokens || []), {
       href: token.href,
       title: token.title || null
     })
+  },
+
+  renderMarkdown(node, helpers) {
+    return `[${helpers.renderChildren(node)}](${formatMarkdownDestination(node.attrs?.href ?? '', node.attrs?.title)})`
   },
 
   addOptions() {

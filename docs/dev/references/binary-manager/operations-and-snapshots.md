@@ -19,8 +19,12 @@ This companion guide holds the full operational reference for `BinaryManager` �
 ## Scope
 
 Agent Services installation is a domain-owned exception: `LocalAgentInstallService`
-installs Code CLI presets into the user system using their supported recipes.
-Do not route those installs through `installByName()` or create a shadow mise copy.
+installs Code CLI presets into the user system first using their supported recipes.
+Do not route those installs through `installByName()` or create a shadow mise copy;
+only when system `npm` is missing or rejects an npm Code CLI preset with `EBADENGINE`,
+or when upgrading an existing mise-managed npm Code CLI, may it call the controlled
+`BinaryManager.installManagedNpmCli()` fallback (isolated Node 24 runtime with
+`NPM_CONFIG_ENGINE_STRICT=true`).
 BinaryManager snapshots still discover their runnable `availability`; managed-only
 inventory is not proof of system installation. MCP CLI listing and post-install
 checks combine that inventory with live Code CLI availability.
@@ -127,6 +131,8 @@ On macOS, isolated install/management subprocesses set `UV_CACHE_DIR` to the reg
 Python is the one runtime BinaryManager does not ask mise for. mise installs Python from GitHub releases, which is unreachable from mainland China, and naming a Python runtime in `mise use` is what triggers that download — so `pythonRuntime.ts` provisions the interpreter with the bundled `uv` into `feature.binary.data.uv_python`, and `mise use` is given the `pipx:` tool alone. `UV_PYTHON` carries the interpreter into mise's pipx backend, which shells out to uv. In China the archive comes from npmmirror's `python-build-standalone` mirror first, the official source second; uv verifies both against its built-in catalog's checksums. Provisioning first asks `uv python find` for an interpreter and spawns it with `--version` — a half-written download is otherwise indistinguishable from a working one. Every install then passes `--reinstall` unconditionally: a plain `uv python install` treats any version uv still lists as already satisfied, and `uv python find` reports an interpreter it cannot inspect exactly as it reports an absent one, so there is no state in which the flag can be skipped safely. On an empty install directory it simply downloads.
 
 After a successful `pipx:` install, BinaryManager drops the global `python` selection with `mise unuse -g --no-prune python`: earlier versions wrote that entry for themselves and leaving it behind keeps mise reporting a runtime it no longer owns as active. `--no-prune` is required, not cosmetic — plain `mise unuse` uninstalls the version as well, and a `pipx:` tool installed by an earlier version has a `pyvenv.cfg` pointing straight into that install directory. The step is skipped when the user added Python as a custom tool, since that selection is theirs, and a failure is logged rather than failing an install that already succeeded.
+
+On Intel macOS (`darwin-x64`), `pipx:babeldoc-stream` installs set `UV_NO_BUILD=1` on `mise use` (including China mirror retries) and pass `--no-build` to post-install `uv pip install`. Because recent `cryptography` and `pymupdf` releases dropped macOS `x86_64` wheels, disallowing sdist builds forces `uv` to select versions with prebuilt `x86_64` or `universal2` wheels instead of falling back to failing native source builds.
 
 ### Failure outcomes
 

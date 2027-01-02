@@ -92,4 +92,29 @@ describe('DropdownMenuContent', () => {
     expect(screen.getByText('Item').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('z-[80]')
     expect(screen.getByText('Sub item').closest('[data-slot="dropdown-menu-sub-content"]')).toHaveClass('z-[80]')
   })
+
+  it('disables pointer events while closed so exit animations cannot intercept clicks (#31509)', () => {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Item</DropdownMenuItem>
+          <DropdownMenuSub open>
+            <DropdownMenuSubTrigger>More</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem>Sub item</DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+
+    // Regression contract for #31509: closed-state pointer hit suppression during the fade-out animation.
+    expect(screen.getByText('Item').closest('[data-slot="dropdown-menu-content"]')).toHaveClass(
+      'data-[state=closed]:pointer-events-none'
+    )
+    expect(screen.getByText('Sub item').closest('[data-slot="dropdown-menu-sub-content"]')).toHaveClass(
+      'data-[state=closed]:pointer-events-none'
+    )
+  })
 })

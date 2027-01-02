@@ -115,6 +115,8 @@ type CallToolArgs = {
   onProgress?: (progress: Progress) => void
   interactionContext?: McpInteractionContext
   timeoutOverride?: McpTimeoutOverride
+  /** Notifies the caller when a desktop elicitation starts; the returned callback signals its end. */
+  onDesktopElicitation?: () => () => void
 }
 type RuntimeToolOutcome = McpCallToolOrTaskResult & { issuingServerKey?: string }
 type RuntimeCallToolArgs = Omit<CallToolArgs, 'serverId'> & { server: McpServer }
@@ -1256,7 +1258,8 @@ export class McpRuntimeService extends BaseService {
       signal,
       onProgress,
       interactionContext,
-      timeoutOverride
+      timeoutOverride,
+      onDesktopElicitation
     }: RuntimeCallToolArgs,
     mode: 'complete' | 'task'
   ): Promise<RuntimeToolOutcome> {
@@ -1303,12 +1306,18 @@ export class McpRuntimeService extends BaseService {
           if (mount && !mount.current(name)) throw new McpConfigurationError('Hosted MCP mount expired')
           checkDispatch()
         }
-        const host: McpInteractionContext | undefined = mount
+        const resolvedHost: McpInteractionContext | undefined = mount
           ? {
               ...this.resolveInteractionContext(server.id, {
                 sessionId: mount.scope.sessionId,
                 agentId: mount.scope.agentId,
-                requestId: toolCallId
+                requestId: toolCallId,
+                ...(interactionContext?.requestElicitation
+                  ? { requestElicitation: interactionContext.requestElicitation }
+                  : {}),
+                ...(interactionContext?.elicitationCapabilities
+                  ? { elicitationCapabilities: interactionContext.elicitationCapabilities }
+                  : {})
               }),
               roots: mount.roots,
               requestRoots: async () => {
@@ -1322,6 +1331,22 @@ export class McpRuntimeService extends BaseService {
               }
             }
           : this.resolveInteractionContext(server.id, { ...interactionContext, requestId: toolCallId })
+        let host = resolvedHost
+        // Desktop agent sessions resolve elicitation here rather than through the gateway caller.
+        if (onDesktopElicitation && resolvedHost?.requestElicitation && !interactionContext?.requestElicitation) {
+          const requestElicitation = resolvedHost.requestElicitation
+          host = {
+            ...resolvedHost,
+            requestElicitation: async (request, requestSignal) => {
+              const finish = onDesktopElicitation()
+              try {
+                return await requestElicitation(request, requestSignal)
+              } finally {
+                finish()
+              }
+            }
+          }
+        }
         const connection = await this.getOrCreateConnection(server, host ?? null, effectiveSignal)
         let appResourceUri: string | undefined
         if (audience) {
@@ -2056,9 +2081,25 @@ export class McpRuntimeService extends BaseService {
   ): McpInteractionContext | undefined {
     if (!context) return undefined
     if (context.sessionId) {
-      const host = application.get('AgentSessionRuntimeService').getMcpInteractionHost(context.sessionId)
-      if (!host) return undefined
-      context = { ...context, ...host }
+      let host: McpInteractionContext | undefined
+      try {
+        const sessionRuntime = application.get('AgentSessionRuntimeService')
+        host =
+          typeof sessionRuntime?.getMcpInteractionHost === 'function'
+            ? sessionRuntime.getMcpInteractionHost(context.sessionId)
+            : undefined
+      } catch {
+        host = undefined
+      }
+      if (!host) {
+        return context.requestElicitation ? context : undefined
+      }
+      context = {
+        ...context,
+        ...host,
+        ...(context.requestElicitation ? { requestElicitation: context.requestElicitation } : {}),
+        ...(context.elicitationCapabilities ? { elicitationCapabilities: context.elicitationCapabilities } : {})
+      }
     }
     if (!context.windowId || !context.topicId || context.requestElicitation) return context
     const host = context

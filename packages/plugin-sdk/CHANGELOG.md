@@ -1,5 +1,17 @@
 # @cherrystudio/plugin-sdk
 
+## 0.4.0
+
+### Minor Changes
+
+- [#31560](https://github.com/CherryHQ/cherry-studio/pull/31560) [`51ce341`](https://github.com/CherryHQ/cherry-studio/commit/51ce341b372ff4d31f0571f5104ab8e5262fde66) Thanks [@DeJeune](https://github.com/DeJeune)! - Allow plugins to bind a session badge to open the panel's summary view via `badge.opensSummary` when the host advertises `reader.supportsBadgeSummary`.
+
+## 0.3.0
+
+### Minor Changes
+
+- [#31405](https://github.com/CherryHQ/cherry-studio/pull/31405) [`47c4b8e`](https://github.com/CherryHQ/cherry-studio/commit/47c4b8ee1abcf5d4dc393973470c61d909aa21f4) Thanks [@DeJeune](https://github.com/DeJeune)! - Allow plugins to add a status icon and a page action to session badges when the host advertises `supportsBadgeAction`, and project an optional panel tab label and icon on page actions via `SurfaceAction.tab`.
+
 ## 0.2.0
 
 ### Minor Changes

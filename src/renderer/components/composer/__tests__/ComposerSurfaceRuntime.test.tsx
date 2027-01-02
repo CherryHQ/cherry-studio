@@ -28,6 +28,8 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
 }))
 
 const COMMANDS = [{ command: '/goal' }]
+const MANAGED_FILE_KINDS = ['file'] as const
+const noop = () => undefined
 
 function ScreenshotShortcut() {
   const { getSnapshot } = useQuickPanelSession()
@@ -879,6 +881,68 @@ it('removes trailing separator spaces when deleting managed file tokens via butt
   fireEvent.click(screen.getByRole('button', { name: 'clear-tokens' }))
   await waitFor(() => expect(actions?.getDraft()).toEqual({ text: '', tokens: [] }))
   expect(latestText).toBe('')
+})
+
+it('keeps newer keystrokes and attachments in place when the parent re-renders with an earlier text', async () => {
+  const user = userEvent.setup({ delay: 20 })
+  const file: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'a.txt' }
+  const reported: string[] = []
+  let actions: ComposerSurfaceActions | undefined
+
+  const composer = (text: string, tokens: readonly ComposerDraftToken[]) => (
+    <QuickPanelProvider>
+      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+        <ComposerSurface
+          text={text}
+          onTextChange={(next) => reported.push(next)}
+          tokens={tokens}
+          managedTokenKinds={MANAGED_FILE_KINDS}
+          onTokensChange={noop}
+          onActionsChange={(next) => (actions = next)}
+          placeholder="Message"
+          sendDisabled
+          isLoading={false}
+          onSendDraft={noop}
+          onPause={noop}
+          supportedExts={[]}
+          setFiles={noop}
+          filesCount={tokens.length}
+          isExpanded={false}
+          onExpandedChange={noop}
+          quickPanelEnabled={false}
+          enableDragDrop={false}
+          enableSpellCheck={false}
+          fontSize={14}
+          narrowMode={false}
+        />
+      </ComposerToolRuntimeProvider>
+    </QuickPanelProvider>
+  )
+
+  const view = render(composer('', [file]))
+  await waitFor(() => expect(view.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+  const attached = actions!.getDraft()
+  view.rerender(composer(attached.text, [file]))
+  reported.length = 0
+
+  act(() => actions?.focus('end'))
+  await waitForEditorFocus()
+  await user.keyboard('we')
+  await waitFor(() => expect(reported).toEqual([`${attached.text}w`, `${attached.text}we`]))
+  const typed = actions!.getDraft()
+
+  // A busy parent renders the first keystroke only after the second one was typed.
+  view.rerender(composer(reported[0], [file]))
+  expect(actions?.getDraft()).toEqual(typed)
+  // An attachment update can arrive while the text is still behind.
+  view.rerender(composer(reported[0], [{ ...file }]))
+  expect(actions?.getDraft()).toEqual(typed)
+  view.rerender(composer(reported[1], [file]))
+  expect(actions?.getDraft()).toEqual(typed)
+
+  // Text the editor never reported still replaces the content.
+  view.rerender(composer('From outside', []))
+  expect(actions?.getDraft()).toEqual({ text: 'From outside', tokens: [] })
 })
 
 it('preserves word boundaries on single and batch removal of managed file tokens beside a filled prompt variable', async () => {

@@ -21,6 +21,7 @@
   "changes.commit.generating": "Đang soạn thông điệp…",
   "changes.commit.manual": "Không thể tạo thông điệp. Hãy nhập thủ công để tiếp tục.",
   "changes.commit.placeholder": "Thông điệp commit",
+  "changes.commit.replacement_conflict": "Bao gồm cả hai phía của việc thay thế tệp và thư mục khi commit",
   "changes.commit.review": "Tất cả thay đổi cục bộ ({{count}} tệp) · {{branch}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit và push",

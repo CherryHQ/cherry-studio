@@ -1,6 +1,11 @@
 import { pathToFileURL } from 'node:url'
 
-import type { CallToolResult, Tool } from '@modelcontextprotocol/server'
+import {
+  type CallToolResult,
+  type InputRequiredResult,
+  isInputRequiredResult,
+  type Tool
+} from '@modelcontextprotocol/server'
 
 import { application } from '@application'
 import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
@@ -10,6 +15,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { stripCatalogFields } from '@main/ai/mcp/createMcpBridgeServer'
 import { bindHostedMount, type HostedMount } from '@main/ai/mcp/hostedMount'
+import { resolveMcpRequestOptions } from '@main/ai/mcp/mcpRequestOptions'
 import { mcpLegacyResult } from '@main/ai/mcp/toolResult'
 import { isLocalExternalMcpToolVisible } from '@main/ai/toolApproval/mcpApproval'
 import { stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
@@ -18,6 +24,7 @@ import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessio
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import { isBrowserMcpServer, isHostedMcpServer } from '@shared/utils/mcp'
 
+import { prefixInputRequiredResult } from '../metaTools'
 import { buildExternalGatewayWirePrefix } from '../toolNameMapper'
 import type {
   GatewayCallContext,
@@ -262,7 +269,7 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
     descriptor: GatewayToolDescriptor,
     args: Record<string, unknown>,
     ctx: GatewayCallContext
-  ): Promise<CallToolResult> {
+  ): Promise<CallToolResult | InputRequiredResult> {
     if (descriptor.target.kind !== 'external') {
       return { isError: true, content: [{ type: 'text', text: 'Invalid external MCP descriptor' }] }
     }
@@ -304,8 +311,10 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
 
     const mcpRuntime = application.get('McpRuntimeService')
     const taskService = application.getExisting('McpTaskService')
-    const idleTimeoutMs = server.timeout ? Math.max(1000, server.timeout * 1000) : DEFAULT_GATEWAY_IDLE_TIMEOUT_MS
-    const maxTotalTimeoutMs = Math.max(DEFAULT_GATEWAY_MAX_TOTAL_TIMEOUT_MS, idleTimeoutMs)
+    const policy = resolveMcpRequestOptions(server)
+    const idleTimeoutMs = server.timeout ? Math.max(1000, policy.timeout) : DEFAULT_GATEWAY_IDLE_TIMEOUT_MS
+    const maxTotalTimeoutMs = Math.max(policy.maxTotalTimeout ?? DEFAULT_GATEWAY_MAX_TOTAL_TIMEOUT_MS, idleTimeoutMs)
+    const resetTimeoutOnProgress = policy.resetTimeoutOnProgress === true
     const waitTimer = new GatewayCallWaitTimer({
       signal: ctx.signal,
       idleTimeoutMs,
@@ -313,16 +322,80 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
       label: `${server.name}:${descriptor.rawToolName}`
     })
     const onProgress = (progress: { progress: number; total?: number; message?: string }) => {
-      waitTimer.touch()
+      if (resetTimeoutOnProgress) waitTimer.touch()
       return ctx.onProgress?.(progress)
     }
+    const useForwardInputRequired =
+      !ctx.elicitInput &&
+      !isHostedMcpServer(server) &&
+      (ctx.inputResponses !== undefined ||
+        ctx.requestState !== undefined ||
+        Boolean(ctx.clientCapabilities && typeof ctx.clientCapabilities.elicitation === 'object')) &&
+      typeof mcpRuntime.forwardRequest === 'function'
+    if (useForwardInputRequired) {
+      try {
+        const result = await mcpRuntime.forwardRequest(
+          serverId,
+          'tools/call',
+          {
+            name: descriptor.rawToolName,
+            arguments: args,
+            ...(ctx.inputResponses !== undefined ? { inputResponses: ctx.inputResponses } : {}),
+            ...(ctx.requestState !== undefined ? { requestState: ctx.requestState } : {})
+          },
+          {
+            signal: waitTimer.signal,
+            capabilities: ctx.clientCapabilities ?? {},
+            callerKey: ctx.callerKey,
+            timeoutOverride: {
+              timeoutMs: maxTotalTimeoutMs,
+              resetTimeoutOnProgress: true,
+              maxTotalTimeoutMs
+            },
+            onProgress: (progress, total) => {
+              if (resetTimeoutOnProgress) waitTimer.touch()
+              void ctx.onProgress?.({ progress, ...(total === undefined ? {} : { total }) })
+            }
+          }
+        )
+        if (isInputRequiredResult(result)) return prefixInputRequiredResult(server.name, result)
+        return mcpLegacyResult(result as CallToolResult)
+      } finally {
+        waitTimer.dispose()
+      }
+    }
+    const enrichedInteractionContext = ctx.elicitInput
+      ? {
+          ...interactionContext,
+          ...(ctx.elicitCapabilities ? { elicitationCapabilities: ctx.elicitCapabilities } : {}),
+          requestElicitation: async (
+            request: Parameters<NonNullable<GatewayCallContext['elicitInput']>>[1],
+            elicitSignal: AbortSignal
+          ) => {
+            waitTimer.pause()
+            try {
+              return await ctx.elicitInput!(server.name, request, elicitSignal)
+            } finally {
+              waitTimer.resume()
+            }
+          }
+        }
+      : interactionContext
     const call = {
       ...(mount && { mount }),
       name: descriptor.rawToolName,
       args,
       audience: 'model' as const,
       signal: waitTimer.signal,
-      interactionContext,
+      interactionContext: enrichedInteractionContext,
+      ...(!ctx.elicitInput
+        ? {
+            onDesktopElicitation: () => {
+              waitTimer.pause()
+              return () => waitTimer.resume()
+            }
+          }
+        : {}),
       onProgress,
       timeoutOverride: {
         timeoutMs: maxTotalTimeoutMs,

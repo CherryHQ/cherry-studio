@@ -152,7 +152,9 @@ export class InternalMcpGatewayRegistry {
       turnSignal: input.turnSignal,
       permissionMode: input.permissionMode ?? (() => undefined),
       providers,
-      wireServerName: input.wireServerName
+      wireServerName: input.wireServerName,
+      capabilityTier: input.capabilityTier,
+      metaToolThreshold: input.metaToolThreshold
     })
 
     let disposePromise: Promise<void> | undefined

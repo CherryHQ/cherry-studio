@@ -1,5 +1,23 @@
 # @cherrystudio/plugin-cli
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [[`51ce341`](https://github.com/CherryHQ/cherry-studio/commit/51ce341b372ff4d31f0571f5104ab8e5262fde66)]:
+  - @cherrystudio/plugin-sdk@0.4.0
+
+## 0.2.0
+
+### Minor Changes
+
+- [#31439](https://github.com/CherryHQ/cherry-studio/pull/31439) [`5d593ea`](https://github.com/CherryHQ/cherry-studio/commit/5d593eacb2a5f4cb47bdf6063512cd0595918f56) Thanks [@DeJeune](https://github.com/DeJeune)! - Enforce minimum `engines.sdk` host contract version for requested `hostAccess` capabilities during validation, packing, and archive verification.
+
+### Patch Changes
+
+- Updated dependencies [[`47c4b8e`](https://github.com/CherryHQ/cherry-studio/commit/47c4b8ee1abcf5d4dc393973470c61d909aa21f4)]:
+  - @cherrystudio/plugin-sdk@0.3.0
+
 ## 0.1.1
 
 ### Patch Changes

@@ -115,6 +115,16 @@ function projectBuiltinToolCallInner(
       fallback: genericFallback(toolName, toolName, 'other', input, output)
     }
   }
+  const gatewayMeta = extractCherryGatewayWireToolName(rawToolName)
+  if (gatewayMeta && isMetaToolName(gatewayMeta)) {
+    return {
+      kind: 'custom',
+      customType: CHERRY_CUSTOM_TOOL_TYPE.META,
+      payload: { toolName: gatewayMeta, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(gatewayMeta, gatewayMeta, 'other', input, output)
+    }
+  }
 
   const baseName = stripCherryBuiltinPrefixes(toolName)
 

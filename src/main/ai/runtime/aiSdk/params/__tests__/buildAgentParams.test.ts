@@ -55,6 +55,7 @@ import {
 } from '../../../../messages/outboundMediaBudget'
 import type * as ProviderConfigModule from '../../../../provider/config'
 import { createDashScopeProvider } from '../../../../provider/custom/dashscope/dashscopeProvider'
+import { createNewApi } from '../../../../provider/custom/newapiProvider'
 
 const CONVERSATION = { id: 'conversation-1', topicId: 'topic-1' }
 import { createAutomationReplToolEntries } from '../../../../tools/adapters/aiSdk/builtin/AutomationReplTools'
@@ -66,6 +67,7 @@ import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
 import type { AppProviderSettingsMap } from '../../../../types'
 import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
 import { resetPromptProgressRejectionCache } from '../../../../utils/promptProgressFetch'
+import { resetReasoningParamRejectionCache } from '../../../../utils/reasoningParamFallback'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
@@ -122,6 +124,7 @@ beforeEach(() => {
   listMcpServers.mockReturnValue({ items: [] })
   getMcpInstructions.mockReturnValue(undefined)
   oauthAuthenticatedFetchMock.mockReset()
+  resetReasoningParamRejectionCache()
 })
 
 it('keeps custom wire parameters with the selected provider model on an A → B → A switch', async () => {
@@ -2566,6 +2569,244 @@ describe('buildAgentParams standard model parameters', () => {
     expect(result.options.maxOutputTokens).toBeUndefined()
   })
 
+  describe('Anthropic-compatible relay default maxOutputTokens (#31738)', () => {
+    const RELAY_MODEL_ID = '[ant]claude-opus-5-5'
+
+    function makeRelayFetch() {
+      const bodies: Array<Record<string, unknown>> = []
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        bodies.push(body)
+        if (typeof body.max_tokens === 'number' && body.max_tokens > 32_768) {
+          return new Response(
+            JSON.stringify({
+              type: 'error',
+              error: { type: 'invalid_request_error', message: `parameter error: max_tokens: "${body.max_tokens}"` }
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            id: 'msg_test',
+            type: 'message',
+            role: 'assistant',
+            model: RELAY_MODEL_ID,
+            content: [{ type: 'text', text: 'ok' }],
+            stop_reason: 'end_turn',
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 }
+          }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      })
+      return { bodies, fetch }
+    }
+
+    it('sends max_tokens 8192 instead of 128000 for undeclared [ant]claude-opus-5-5 on custom Anthropic relay', async () => {
+      const { bodies, fetch } = makeRelayFetch()
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: {
+          providerId: 'anthropic',
+          providerSettings: { apiKey: 'sk-test', baseURL: 'https://relay.example.com/v1', fetch }
+        },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const provider = makeProvider({
+        id: 'custom-relay',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+            baseUrl: 'https://relay.example.com/v1',
+            adapterFamily: 'anthropic'
+          }
+        }
+      })
+      const model = makeModel({
+        id: createUniqueModelId('custom-relay', RELAY_MODEL_ID),
+        providerId: 'custom-relay',
+        apiModelId: RELAY_MODEL_ID,
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        contextWindow: undefined,
+        maxOutputTokens: undefined
+      })
+      const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider,
+        model,
+        assistant
+      })
+
+      const sdkModel = createAnthropic({
+        apiKey: 'sk-test',
+        baseURL: 'https://relay.example.com/v1',
+        fetch: result.sdkConfig.providerSettings.fetch
+      })(RELAY_MODEL_ID)
+      await sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+        maxOutputTokens: result.options.maxOutputTokens,
+        providerOptions: result.options.providerOptions
+      })
+
+      expect(result.options.maxOutputTokens).toBe(8_192)
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].max_tokens).toBe(8_192)
+    })
+
+    it('sends max_tokens 8192 instead of 128000 for undeclared [ant]claude-opus-5-5 on new-api preset', async () => {
+      const { bodies, fetch } = makeRelayFetch()
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: {
+          providerId: 'newapi',
+          providerSettings: {
+            apiKey: 'sk-test',
+            baseURL: 'https://relay.example.com/v1',
+            endpointType: 'anthropic',
+            fetch
+          }
+        },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const provider = makeProvider({
+        id: 'new-api',
+        presetProviderId: 'new-api',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+            baseUrl: 'https://relay.example.com/v1',
+            adapterFamily: 'newapi'
+          }
+        }
+      })
+      const model = makeModel({
+        id: createUniqueModelId('new-api', RELAY_MODEL_ID),
+        providerId: 'new-api',
+        apiModelId: RELAY_MODEL_ID,
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        contextWindow: undefined,
+        maxOutputTokens: undefined
+      })
+      const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider,
+        model,
+        assistant
+      })
+
+      const sdkModel = createNewApi({
+        apiKey: 'sk-test',
+        baseURL: 'https://relay.example.com/v1',
+        endpointType: 'anthropic',
+        fetch: result.sdkConfig.providerSettings.fetch
+      }).languageModel(RELAY_MODEL_ID)
+      await sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+        maxOutputTokens: result.options.maxOutputTokens,
+        providerOptions: result.options.providerOptions
+      })
+
+      expect(result.options.maxOutputTokens).toBe(8_192)
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].max_tokens).toBe(8_192)
+    })
+
+    it.each([8_192, 16_384])(
+      'preserves declared maxOutputTokens (%i) on wire for [ant]claude-opus-5-5',
+      async (declared) => {
+        const { bodies, fetch } = makeRelayFetch()
+        resolveProviderAiSdkConfigMock.mockResolvedValue({
+          config: {
+            providerId: 'anthropic',
+            providerSettings: { apiKey: 'sk-test', baseURL: 'https://relay.example.com/v1', fetch }
+          },
+          credentialReceipt: { attribution: 'unknown' }
+        })
+        const provider = makeProvider({
+          id: 'custom-relay',
+          defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+              baseUrl: 'https://relay.example.com/v1',
+              adapterFamily: 'anthropic'
+            }
+          }
+        })
+        const model = makeModel({
+          id: createUniqueModelId('custom-relay', RELAY_MODEL_ID),
+          providerId: 'custom-relay',
+          apiModelId: RELAY_MODEL_ID,
+          endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+          contextWindow: 200_000,
+          maxOutputTokens: declared
+        })
+        const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+
+        const result = await buildAgentParams({
+          request: { conversation: CONVERSATION },
+          signal: undefined,
+          provider,
+          model,
+          assistant
+        })
+
+        const sdkModel = createAnthropic({
+          apiKey: 'sk-test',
+          baseURL: 'https://relay.example.com/v1',
+          fetch: result.sdkConfig.providerSettings.fetch
+        })(RELAY_MODEL_ID)
+        await sdkModel.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+          maxOutputTokens: result.options.maxOutputTokens,
+          providerOptions: result.options.providerOptions
+        })
+
+        expect(result.options.maxOutputTokens).toBe(declared)
+        expect(bodies).toHaveLength(1)
+        expect(bodies[0].max_tokens).toBe(declared)
+      }
+    )
+
+    it('keeps caller-owned (Work/Agent) maxOutputTokens unset for undeclared relay [ant]claude-opus-5-5', async () => {
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'anthropic', providerSettings: {} },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const provider = makeProvider({
+        id: 'custom-relay',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+            baseUrl: 'https://relay.example.com/v1',
+            adapterFamily: 'anthropic'
+          }
+        }
+      })
+      const model = makeModel({
+        id: createUniqueModelId('custom-relay', RELAY_MODEL_ID),
+        providerId: 'custom-relay',
+        apiModelId: RELAY_MODEL_ID,
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        contextWindow: undefined,
+        maxOutputTokens: undefined
+      })
+
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION, contextOwner: 'caller' },
+        signal: undefined,
+        provider,
+        model
+      })
+
+      expect(result.options.maxOutputTokens).toBeUndefined()
+    })
+  })
+
   it('applies call override over custom parameter and enabled assistant max tokens', async () => {
     const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 65_536)
     const assistant = makeAssistant({
@@ -4167,6 +4408,157 @@ describe('buildAgentParams assistant-less reasoning', () => {
     })
 
     expect(result.options.providerOptions).toBeUndefined()
+  })
+
+  it('leaves reasoning un-emitted on assistant-less unregistered Chat Completions requests', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'claude-gateway',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' }
+      }
+    })
+    const model = makeModel({
+      id: 'claude-gateway::claude-sonnet-4-6',
+      providerId: provider.id,
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'auto'] }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model
+    })
+
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createOpenAICompatible({
+      name: provider.id,
+      baseURL: 'https://gateway.test/v1',
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body))
+        throw new Error('request captured')
+      }
+    }).chatModel('claude-sonnet-4-6')
+
+    await expect(
+      sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Summarize.' }] }],
+        providerOptions: result.options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+    expect(body).not.toHaveProperty('reasoning_effort')
+    expect(result.options.providerOptions).toBeUndefined()
+  })
+
+  it('serializes explicit off on assistant-less unregistered Chat Completions requests for Qwen3/vLLM', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({
+      id: 'vllm-qwen3',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: {
+        [endpoint]: { adapterFamily: 'openai-compatible', baseUrl: 'http://localhost:8000/v1' }
+      }
+    })
+    const model = makeModel({
+      id: 'vllm-qwen3::Qwen/Qwen3-32B',
+      providerId: provider.id,
+      apiModelId: 'Qwen/Qwen3-32B',
+      endpointTypes: [endpoint],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'toggle' }, { kind: 'budget', min: 1024, max: 38912 }],
+        selectableEfforts: ['none', 'auto']
+      }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'none' },
+      signal: undefined,
+      provider,
+      model
+    })
+    expect(result.options.providerOptions).toEqual({ [provider.id]: { reasoningEffort: 'none' } })
+
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createOpenAICompatible({
+      name: provider.id,
+      baseURL: 'http://localhost:8000/v1',
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body))
+        throw new Error('request captured')
+      }
+    }).chatModel('Qwen/Qwen3-32B')
+
+    await expect(
+      sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Summarize.' }] }],
+        providerOptions: result.options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+    expect(body).toHaveProperty('reasoning_effort', 'none')
+  })
+
+  it('serializes explicit off on assistant-less DeepSeek Chat Completions requests', async () => {
+    const requests: { url: string; body: Record<string, unknown> }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        id: 'test',
+        created: 0,
+        model: 'deepseek-flash',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: {
+        providerId: 'deepseek',
+        providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
+      },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'deepseek',
+      presetProviderId: 'deepseek',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          adapterFamily: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1'
+        }
+      }
+    })
+    const model = makeModel({
+      id: 'deepseek::deepseek-flash',
+      providerId: 'deepseek',
+      apiModelId: 'deepseek-flash',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'auto'] }
+    })
+
+    const { sdkConfig, options } = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'none' },
+      signal: undefined,
+      provider,
+      model
+    })
+    await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+      model: sdkConfig.modelId,
+      prompt: 'hello',
+      providerOptions: options.providerOptions
+    })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].body).toHaveProperty('thinking', { type: 'disabled' })
   })
 })
 
@@ -6306,7 +6698,7 @@ describe('prompt progress gating and fetch composition', () => {
     expect(sink).toHaveBeenLastCalledWith(null)
   })
 
-  it('caps dual reasoning_effort + return_progress rejection at 3 calls and converges to 2 through buildAgentParams', async () => {
+  it('caps dual reasoning_effort + return_progress rejection at 3 calls and converges to 1 through buildAgentParams', async () => {
     const url = 'https://custom-dual-reject.test/v1/chat/completions'
     const calls: Record<string, unknown>[] = []
     netFetchSpy.mockImplementation(async (_input: unknown, init?: RequestInit) => {
@@ -6358,7 +6750,7 @@ describe('prompt progress gating and fetch composition', () => {
     calls.length = 0
     const turn2 = await built.sdkConfig.providerSettings.fetch?.(url, init)
     await turn2?.text()
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(1)
   })
 })
 
