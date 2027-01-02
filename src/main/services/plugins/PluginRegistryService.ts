@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { application } from '@application'
 import {
@@ -44,7 +45,11 @@ import { parsePluginIdFromUiSharedCacheKey, pluginUiSharedCachePrefix } from '@s
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { EventPayload, WindowId } from '@shared/ipc/types'
-import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import {
+  type SurfaceBadgePresentation,
+  surfaceBadgePresentation,
+  type SurfaceWorkers
+} from '@shared/utils/pluginSurfaces'
 
 import { HookRegistry } from './HookRegistry'
 import { createHostApiDispatcher } from './host/hostApi'
@@ -59,6 +64,9 @@ import { createServerPluginApi } from './serverPluginApi'
 import { SurfacePublication } from './SurfacePublication'
 
 const logger = loggerService.withContext('PluginRegistryService')
+const surfaceBadgeTtl = 24 * 60 * 60_000
+const surfaceBadgeRenewalInterval = 60 * 60_000
+type StoredSurfaceBadge = { badge: SurfaceBadgePresentation; expiresAt: number }
 
 function toLogError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
@@ -145,6 +153,10 @@ export class PluginRegistryService extends BaseService {
   private readonly persistCacheStore = new PluginPersistCacheStore((pluginId) =>
     path.join(application.getPath('feature.plugins.cache', pluginId), PLUGIN_PERSIST_CACHE_FILE)
   )
+  private readonly surfaceBadgeStore = new PluginPersistCacheStore(
+    (pluginId) => path.join(application.getPath('feature.plugins.cache', pluginId), 'surface-badges.json'),
+    2 * 1024 * 1024
+  )
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
   private readonly sharedCacheWriteValidator = (key: string, value: unknown): boolean => {
     const pluginId = parsePluginIdFromUiSharedCacheKey(key)
@@ -190,6 +202,7 @@ export class PluginRegistryService extends BaseService {
     }
     this.cacheEpochs.clear()
     this.persistCacheStore.clearAllMemoryMirrors()
+    this.surfaceBadgeStore.clearAllMemoryMirrors()
   }
 
   async registerPlugin(mod: ServerPluginModule, { activate = true } = {}) {
@@ -1030,6 +1043,7 @@ export class PluginRegistryService extends BaseService {
             record.pageHtml,
             record.workers,
             () => {
+              this.surfaceBadgeStore.clear(pluginId)
               if (!record.staged)
                 application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
             },
@@ -1039,6 +1053,46 @@ export class PluginRegistryService extends BaseService {
                 application
                   .get('IpcApiService')
                   .send(windowId, 'plugin.surface.invalidate', { pluginId, generation, instance })
+            },
+            {
+              epoch: () => this.getPluginCacheEpoch(pluginId),
+              restore: ({ windowId, instance }, key, requestId) => {
+                if (this.getSurfaces(pluginId, generation) !== surfaces) return
+                const cached = key ? this.surfaceBadgeStore.get<StoredSurfaceBadge>(pluginId, key) : undefined
+                const badge = surfaceBadgePresentation.safeParse(cached?.badge)
+                const snapshot =
+                  cached && cached.expiresAt > Date.now() && badge.success
+                    ? { badge: badge.data, expiresAt: cached.expiresAt }
+                    : null
+                application.get('IpcApiService').send(windowId, 'plugin.surface.badge_cached', {
+                  pluginId,
+                  generation,
+                  instance,
+                  ...(requestId && { requestId }),
+                  snapshot
+                })
+              },
+              save: (key, badge) => {
+                if (this.getSurfaces(pluginId, generation) !== surfaces) return
+                if (!badge) {
+                  this.surfaceBadgeStore.delete(pluginId, key)
+                  return
+                }
+                const expiresAt = Date.now() + surfaceBadgeTtl
+                const current = this.surfaceBadgeStore.get<StoredSurfaceBadge>(pluginId, key)
+                if (
+                  current &&
+                  current.expiresAt > expiresAt - surfaceBadgeRenewalInterval &&
+                  isDeepStrictEqual(current.badge, badge)
+                )
+                  return
+                const entry: StoredSurfaceBadge = { badge, expiresAt }
+                this.surfaceBadgeStore.set(pluginId, key, entry, {
+                  ttlMs: surfaceBadgeTtl,
+                  maxEntries: 256,
+                  prefix: ''
+                })
+              }
             }
           )
         } catch (error) {
@@ -1273,6 +1327,7 @@ export class PluginRegistryService extends BaseService {
 
   private clearPersistedPluginCache(pluginId: string): void {
     this.persistCacheStore.clear(pluginId)
+    this.surfaceBadgeStore.clear(pluginId)
   }
 
   purgePluginStorage(pluginId: string, includeSecrets: boolean): number {

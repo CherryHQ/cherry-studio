@@ -4,7 +4,12 @@ import { LRUCache } from 'lru-cache'
 import type { GenUiFieldNode } from '@cherrystudio/gen-ui-protocol'
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
-import { surfaceSelectionKey, type SurfacePageTab, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import {
+  type SurfaceBadgePresentation,
+  surfaceSelectionKey,
+  type SurfacePageTab,
+  type SurfaceWorkers
+} from '@shared/utils/pluginSurfaces'
 
 type Owner = InputFor<'plugin.surface.release'>
 export type SurfaceScope = InputFor<'plugin.surface.read'>['scope']
@@ -20,11 +25,14 @@ export function formKey(reading: SurfaceReading, slot: SurfaceSlot) {
 }
 export type SurfaceReading = OutputFor<'plugin.surface.read'> & { owner: Owner; failed?: boolean }
 export type SurfaceGesture = InputFor<'plugin.surface.invoke'>
+type CachedBadge = { badge: SurfaceBadgePresentation }
 
 interface Source {
   owner: Owner
   scope: Scope
   reading?: SurfaceReading
+  cachedBadge?: CachedBadge & { expiresAt: number }
+  badgeRequest?: { id: string; epoch: number }
   listeners: Map<() => void, SurfaceSlot>
   demand: SurfaceSlot[]
   scheduled?: boolean
@@ -32,8 +40,9 @@ interface Source {
 }
 
 function suspend(source: Source) {
-  if (!source.reading) return
-  source.reading = { ...source.reading, failed: true, viewProps: undefined }
+  if (!source.reading && !source.cachedBadge) return
+  source.cachedBadge = undefined
+  if (source.reading) source.reading = { ...source.reading, failed: true, viewProps: undefined }
   for (const notify of source.listeners.keys()) notify()
 }
 
@@ -59,6 +68,7 @@ function createEpochState(): SurfaceEpochState {
 /** A window owns one live source per scope, regardless of which slots happen to be mounted. */
 export class SurfaceViews {
   private epoch = createEpochState()
+  private badgeCacheEpoch = 0
   private readonly writeListeners = new Set<() => void>()
   private readonly sources = new Map<string, Source>()
   private readonly panelListeners = new Set<() => void>()
@@ -77,6 +87,33 @@ export class SurfaceViews {
     })
     const offChange = ipcApi.on('plugin.surface.invalidate', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.invalidate(event.instance)
+    })
+    const offBadge = ipcApi.on('plugin.surface.badge_cached', (event) => {
+      if (event.pluginId !== pluginId || event.generation !== generation) return
+      for (const source of this.sources.values()) {
+        const request = source.badgeRequest
+        if (
+          source.owner.instance !== event.instance ||
+          !request ||
+          request.id !== event.requestId ||
+          request.epoch !== this.badgeCacheEpoch ||
+          !source.loading
+        )
+          continue
+        if (source.cachedBadge || event.snapshot) {
+          source.cachedBadge = event.snapshot ?? undefined
+          for (const notify of source.listeners.keys()) notify()
+        }
+        break
+      }
+    })
+    const offClear = ipcApi.on('plugin.storage_cleared', (event) => {
+      if (event.pluginId !== pluginId) return
+      this.badgeCacheEpoch++
+      for (const source of this.sources.values()) {
+        source.cachedBadge = undefined
+        for (const notify of source.listeners.keys()) notify()
+      }
     })
     const resume = () => void this.refresh()
     const visibility = () => {
@@ -102,6 +139,8 @@ export class SurfaceViews {
       window.removeEventListener('online', resume)
       offReset()
       offChange()
+      offBadge()
+      offClear()
     }
   }
 
@@ -264,6 +303,13 @@ export class SurfaceViews {
     return this.sources.get(JSON.stringify(scope))?.reading
   }
 
+  currentBadge(scope: Scope): SurfaceReading | CachedBadge | undefined {
+    const source = this.sources.get(JSON.stringify(scope))
+    if (source?.reading?.badge) return source.reading
+    const disk = source?.cachedBadge
+    return disk && disk.expiresAt > Date.now() ? disk : undefined
+  }
+
   subscribe(scope: Scope, slot: SurfaceSlot, listener: () => void) {
     if (this.retired) return () => {}
     const key = JSON.stringify(scope)
@@ -321,6 +367,10 @@ export class SurfaceViews {
     if (!changed && demandOnly) return source.loading ?? Promise.resolve()
     if (!changed && !invalidate && source.loading) return source.loading
     const removed = source.demand.filter((slot) => !demand.includes(slot))
+    if (source.cachedBadge) {
+      source.cachedBadge = undefined
+      for (const notify of source.listeners.keys()) notify()
+    }
     if (removed.length && source.reading) {
       const reading = { ...source.reading }
       for (const previous of removed) {
@@ -338,8 +388,10 @@ export class SurfaceViews {
     }
     source.demand = demand
     const { owner, scope } = source
+    const badgeRequest = demand.includes('badge') ? { id: crypto.randomUUID(), epoch: this.badgeCacheEpoch } : undefined
+    source.badgeRequest = badgeRequest
     const loading = ipcApi
-      .request('plugin.surface.read', { ...owner, scope, demand })
+      .request('plugin.surface.read', { ...owner, scope, demand, requestId: badgeRequest?.id })
       .then((reading) => {
         if (
           source.loading !== loading ||
@@ -359,6 +411,7 @@ export class SurfaceViews {
           isEqual(previous.summaryInline, reading.summaryInline) &&
           isEqual(previous.summary, reading.summary)
         source.reading = { ...reading, owner, summary: keepMenu ? previous.summary : reading.summary }
+        if (demand.includes('badge') && !reading.badgeUnavailable) source.cachedBadge = undefined
         if (
           reading.selectedTab &&
           this.syncTab(this.epoch, surfaceSelectionKey(scope), reading.selectedTab.token, reading.selectedTab.tab)
@@ -378,6 +431,7 @@ export class SurfaceViews {
       .finally(() => {
         if (source.loading !== loading) return
         source.loading = undefined
+        source.badgeRequest = undefined
         for (const notify of source.listeners.keys()) notify()
       })
     source.loading = loading
@@ -404,6 +458,7 @@ export class SurfaceViews {
       void this.release(source.owner)
       source.owner = { ...source.owner, instance: crypto.randomUUID() }
       source.reading = undefined
+      source.cachedBadge = undefined
       source.loading = undefined
       for (const notify of source.listeners.keys()) notify()
       void this.load(source)

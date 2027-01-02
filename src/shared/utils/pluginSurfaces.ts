@@ -273,17 +273,22 @@ export const surfaceResult = z.union([
 ])
 export type SurfaceResult = z.infer<typeof surfaceResult>
 
+export const surfaceBadgePresentation = z.strictObject({
+  label,
+  icon: surfaceIcon.optional(),
+  content: statusContent(true).optional().catch(undefined),
+  tone: z.enum(['success', 'warning', 'error', 'neutral'])
+})
+export type SurfaceBadgePresentation = z.infer<typeof surfaceBadgePresentation>
+
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
+  badgeUnavailable: z.literal(true).optional(),
   viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
-  badge: z
-    .strictObject({
-      label,
-      icon: surfaceIcon.optional(),
-      content: statusContent(true).optional().catch(undefined),
+  badge: surfaceBadgePresentation
+    .extend({
       actionRef: actionRef.optional(),
-      opensSummary: z.boolean().optional(),
-      tone: z.enum(['success', 'warning', 'error', 'neutral'])
+      opensSummary: z.boolean().optional()
     })
     .optional(),
   header: genUiInputSchema.optional(),

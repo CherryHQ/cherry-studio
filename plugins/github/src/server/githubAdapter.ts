@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
@@ -139,7 +139,8 @@ export interface WorkspaceStatusQueryOptions {
   readonly sessionId?: string
   readonly force?: boolean
   readonly reader?: GitHubReader
-  readonly authForHost?: (host: string) => Promise<GhAuthStatus>
+  readonly authForHost?: (host: string, signal?: AbortSignal) => Promise<GhAuthStatus>
+  readonly onStableHostAuth?: (auth: GhAuthStatus) => void
   readonly agent?: { freshMs: number; staleMs: number }
 }
 
@@ -149,6 +150,7 @@ export interface GitHubAdapter {
   invalidateList(kind: 'pr' | 'issue', host: string): void
   invalidateArtifacts(target: PrArtifactsInput): void
   getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
+  getBadgeCacheCredential?(host: string, observedId: string): string | undefined
   getWorkspacePullRequest(
     workspacePath: string,
     number: number,
@@ -2867,7 +2869,7 @@ export function createGhCliGitHubAdapter(
   }
 
   // Keep the last observed credential per host. The renderer receives only its opaque ID.
-  const artifactCredentials = new Map<string, { token: string; id: string }>()
+  const artifactCredentials = new Map<string, { token: string; id: string; badgeFingerprint: string }>()
   function forgetCredential(host: string) {
     if (!artifactCredentials.has(host)) return
     revoke(host)
@@ -2906,7 +2908,7 @@ export function createGhCliGitHubAdapter(
     const current = artifactCredentials.get(host)
     if (current?.token === token) return current
     forgetCredential(host)
-    const credential = { token, id: randomUUID() }
+    const credential = { token, id: randomUUID(), badgeFingerprint: createHash('sha256').update(token).digest('hex') }
     artifactCredentials.set(host, credential)
     return credential
   }
@@ -3492,9 +3494,10 @@ export function createGhCliGitHubAdapter(
           const sources = repo.provisionedPr ? [{ remoteName: repo.remoteName, info: remote }] : repo.githubRemotes
           for (const entry of sources) {
             const candidateHost = normalizeGitHubHost(entry.info.host)
-            const candidateAuth = candidateHost === normalizeGitHubHost(host) ? auth : await authenticate(candidateHost)
-            if (!candidateAuth.installed || !candidateAuth.authenticated) continue
             try {
+              const candidateAuth =
+                candidateHost === normalizeGitHubHost(host) ? auth : await authenticate(candidateHost)
+              if (!candidateAuth.installed || !candidateAuth.authenticated) continue
               const res = await cli.runGh(
                 [
                   'pr',
@@ -3538,6 +3541,7 @@ export function createGhCliGitHubAdapter(
           }
         }
       } catch (err) {
+        signal?.throwIfAborted()
         if (!isNoPrFoundError(err)) {
           prError = err instanceof Error ? err.message : String(err)
         }
@@ -3615,6 +3619,11 @@ export function createGhCliGitHubAdapter(
       return cachedReadAuthStatus(host ?? settings.githubHost, settings.ghExecutablePath, signal, force)
     },
 
+    getBadgeCacheCredential(host, observedId) {
+      const credential = artifactCredentials.get(host)
+      return credential?.id === observedId ? credential.badgeFingerprint : undefined
+    },
+
     async getWorkspaceStatus(workspacePath, signalOrOpts) {
       const queryOpts: WorkspaceStatusQueryOptions =
         signalOrOpts && 'aborted' in signalOrOpts ? { signal: signalOrOpts } : (signalOrOpts ?? {})
@@ -3629,24 +3638,24 @@ export function createGhCliGitHubAdapter(
         { signal, staleTime: 0, gcTime: 0 }
       )
       const remote = repo?.remote
-      const auth =
-        remote &&
-        (queryOpts.authForHost
-          ? await queryOpts.authForHost(remote.host)
-          : await cachedReadAuthStatus(remote.host, settings.ghExecutablePath, signal))
+      const authenticate = (host: string, signal?: AbortSignal) =>
+        queryOpts.authForHost?.(host, signal) ?? cachedReadAuthStatus(host, settings.ghExecutablePath, signal)
+      const auth = remote && (await authenticate(remote.host, signal))
+      const candidates =
+        repo?.isLinkedWorktree && !repo.provisionedPr && extractPrNumberFromBranch(repo.branch)
+          ? repo.githubRemotes.map(({ info }) => ({
+              host: info.host,
+              repository: repositoryName(info.owner, info.repo),
+              identity: viewer(info.host).id
+            }))
+          : undefined
+      if (auth && !candidates?.some((candidate) => candidate.host !== auth.host)) queryOpts.onStableHostAuth?.(auth)
       const key: Resource = {
         ...resource('workspace', remote?.host ?? host, remote?.owner, remote?.repo),
         checkout: repo?.root ?? workspacePath,
         session: sessionId,
         branch: repo?.headBranch ?? repo?.branch,
-        candidates:
-          repo?.isLinkedWorktree && !repo.provisionedPr && extractPrNumberFromBranch(repo.branch)
-            ? repo.githubRemotes.map(({ info }) => ({
-                host: info.host,
-                repository: repositoryName(info.owner, info.repo),
-                identity: viewer(info.host).id
-              }))
-            : undefined,
+        candidates,
         params: [
           settings.ghExecutablePath.trim(),
           repo?.headOwner,
@@ -3667,9 +3676,7 @@ export function createGhCliGitHubAdapter(
         key,
         async (loadSignal) => {
           const result = await computeWorkspaceStatus(repo, loadSignal, (hostname) =>
-            auth && hostname === auth.host
-              ? Promise.resolve(auth)
-              : cachedReadAuthStatus(hostname, settings.ghExecutablePath, loadSignal)
+            auth && hostname === auth.host ? Promise.resolve(auth) : authenticate(hostname, loadSignal)
           )
           return result
         },

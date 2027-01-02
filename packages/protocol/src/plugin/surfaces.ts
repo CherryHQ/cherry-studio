@@ -167,6 +167,8 @@ export interface SurfaceSnapshotData<TContent = unknown> {
   /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
   readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, SurfaceDisplayValue>>>>
   readonly badge?: SurfaceBadgeData<TContent>
+  /** A transient lookup failure leaves the verified cached badge available. */
+  readonly badgeUnavailable?: true
   readonly header?: TContent
   readonly summary?: TContent
   readonly summaryCount?: number

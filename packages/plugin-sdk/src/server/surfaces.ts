@@ -93,6 +93,8 @@ export interface SurfaceReader {
 
 export interface SurfaceSlotReader extends SurfaceReader {
   readonly demand: readonly SurfaceSlot[]
+  /** Restore badge display after verifying a restart-stable identity. Clear the key if the read changes identity. */
+  setBadgeCacheKey?(key: string | undefined): void
   /** Older hosts reject unknown badge fields. Only supply an action when supported. */
   readonly supportsBadgeAction?: boolean
   /** Older hosts reject unknown badge fields. Only set opensSummary when supported. */

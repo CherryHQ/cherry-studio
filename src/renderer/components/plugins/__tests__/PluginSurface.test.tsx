@@ -54,6 +54,89 @@ function reading(count: number, revision: number): OutputFor<'plugin.surface.rea
   }
 }
 
+it('restores a read-only disk badge for the mounted owner and retires it on a clear or a live result', async () => {
+  const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  request.mockReturnValueOnce(pending.promise)
+  const views = new SurfaceViews('cherry.demo', 3)
+  const activate = vi.fn().mockResolvedValue(undefined)
+  const app = render(<SurfaceBadge scope={scope} views={views} onActivate={activate} />)
+  await act(async () => {})
+  const event = {
+    pluginId: 'cherry.demo',
+    generation: 3,
+    instance: request.mock.calls[0][1].instance,
+    requestId: request.mock.calls[0][1].requestId,
+    snapshot: { badge: { label: '#42', tone: 'neutral' }, expiresAt: Date.now() + 60_000 }
+  }
+  const restore = events.get('plugin.surface.badge_cached')!
+  act(() => restore({ ...event, instance: 'retired-owner' }))
+  expect(app.queryByText('#42')).toBeNull()
+  act(() => restore(event))
+  expect(app.getByRole('img', { name: '#42' })).toBeVisible()
+  expect(app.queryByRole('button', { name: '#42' })).toBeNull()
+  await act(async () => pending.resolve({ revision: 1, bindings: [], badgeUnavailable: true }))
+  expect(app.getByRole('img', { name: '#42' })).toBeVisible()
+  act(() => events.get('plugin.storage_cleared')?.({ pluginId: 'cherry.demo', scope: 'cache', cacheEpoch: 1 }))
+  expect(app.queryByText('#42')).toBeNull()
+
+  request.mockResolvedValueOnce({ ...reading(1, 2), badge: { label: '#43', tone: 'neutral', opensSummary: true } })
+  await act(() => views.refresh())
+  act(() => restore(event))
+  expect(app.queryByText('#42')).toBeNull()
+  await userEvent.click(app.getByRole('button', { name: '#43' }))
+  expect(activate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ slot: 'badge', revision: 2 }))
+  act(() => views.dispose())
+})
+
+it('keeps the previous account badge hidden while a remounted sidebar is waiting for identity verification', async () => {
+  const next = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  request.mockResolvedValueOnce(reading(42, 1))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const badge = <SurfaceBadge scope={scope} views={views} />
+  const app = render(badge)
+  await app.findByRole('img', { name: '42' })
+  app.rerender(null)
+
+  request.mockReturnValueOnce(next.promise)
+  app.rerender(badge)
+  expect(app.queryByText('42')).toBeNull()
+  await act(async () => next.resolve(reading(43, 1)))
+  expect(app.getByRole('img', { name: '43' })).toBeVisible()
+  act(() => views.dispose())
+})
+
+it('ignores a pre-clear badge preview and does not restore a live result from that read on the next mount', async () => {
+  const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  request.mockReturnValueOnce(pending.promise)
+  const views = new SurfaceViews('cherry.demo', 3)
+  const badge = <SurfaceBadge scope={scope} views={views} />
+  const app = render(badge)
+  await act(async () => {})
+  const { instance, requestId } = request.mock.calls[0][1]
+  act(() => events.get('plugin.storage_cleared')?.({ pluginId: 'cherry.demo', scope: 'cache', cacheEpoch: 1 }))
+  act(() =>
+    events.get('plugin.surface.badge_cached')?.({
+      pluginId: 'cherry.demo',
+      generation: 3,
+      instance,
+      requestId,
+      snapshot: { badge: { label: '42', tone: 'neutral' }, expiresAt: Date.now() + 60_000 }
+    })
+  )
+  expect(app.queryByText('42')).toBeNull()
+
+  await act(async () => pending.resolve(reading(42, 1)))
+  expect(app.getByRole('img', { name: '42' })).toBeVisible()
+  app.rerender(null)
+  const fresh = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  request.mockReturnValueOnce(fresh.promise)
+  app.rerender(badge)
+  expect(app.queryByText('42')).toBeNull()
+  await act(async () => fresh.resolve(reading(43, 1)))
+  expect(app.getByRole('img', { name: '43' })).toBeVisible()
+  act(() => views.dispose())
+})
+
 it('keeps the full badge name and only activates an explicitly bound host control, including on text fallback', async () => {
   const user = userEvent.setup()
   const label = '#42 · 2 checks failed'

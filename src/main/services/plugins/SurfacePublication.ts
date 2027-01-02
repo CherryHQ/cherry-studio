@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { mapWorkerSlots, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
@@ -18,6 +18,7 @@ import { loggerService } from '@logger'
 import type { EventPayload, WindowId } from '@shared/ipc/types'
 import {
   type SurfaceInvocation,
+  type SurfaceBadgePresentation,
   type SurfaceResult,
   commandResult,
   type PageRoute,
@@ -52,11 +53,24 @@ interface View {
   bindings: Map<string, Binding>
 }
 
+interface BadgeCache {
+  epoch(): number
+  restore(owner: Owner, key: string | undefined, requestId: string | undefined): void
+  save(key: string, badge: SurfaceBadgePresentation | undefined): void
+}
+
+interface BadgeReadOrder {
+  active: number
+  started: number
+  lastWrite: Map<string, number>
+}
+
 /** Owned by one plugin activation. Neither targets nor account identities cross the renderer boundary. */
 export class SurfacePublication {
   readonly declaration
   readonly workspace?: WorkspaceChoices
   private readonly views = new Map<string, View>()
+  private readonly badgeReads = new Map<string, BadgeReadOrder>()
   private readonly lifetime = new AbortController()
   private accountLifetime = new AbortController()
   private readonly submitting = new Set<string>()
@@ -73,7 +87,8 @@ export class SurfacePublication {
     readonly workers?: SurfaceWorkers,
     private readonly onReset: () => void = () => {},
     private readonly allows?: (operation: string) => boolean,
-    private readonly onChange?: (owner: Owner) => void
+    private readonly onChange?: (owner: Owner) => void,
+    private readonly badgeCache?: BadgeCache
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
     if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
@@ -128,7 +143,8 @@ export class SurfacePublication {
     owner: Owner,
     scope: SurfaceScope,
     signal: AbortSignal,
-    demand: readonly SurfaceSlot[] = ['badge', ...workerSlots]
+    demand: readonly SurfaceSlot[] = ['badge', ...workerSlots],
+    requestId?: string
   ) {
     this.lifetime.signal.throwIfAborted()
     const { instance, windowId } = owner
@@ -158,6 +174,17 @@ export class SurfacePublication {
     const request = new AbortController()
     view.pending = request
     signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, request.signal])
+    const cache = this.declaration.badge && demand.includes('badge') ? this.badgeCache : undefined
+    const cacheEpoch = cache?.epoch()
+    const cacheScope = cache ? JSON.stringify(view.scope) : undefined
+    let badgeOrder: BadgeReadOrder | undefined
+    let badgeRead = 0
+    if (cacheScope !== undefined) {
+      badgeOrder = this.badgeReads.get(cacheScope) ?? { active: 0, started: 0, lastWrite: new Map() }
+      this.badgeReads.set(cacheScope, badgeOrder)
+      badgeOrder.active++
+      badgeRead = ++badgeOrder.started
+    }
     try {
       await this.identify(signal, view)
       signal.throwIfAborted()
@@ -174,9 +201,23 @@ export class SurfacePublication {
         demand.includes('badge') &&
         !!this.declaration.panel &&
         (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath)
+      let badgeKey: string | undefined
+      const setBadgeCacheKey = cache
+        ? (identity: string | undefined) => {
+            if (signal.aborted || view.pending !== request || cache.epoch() !== cacheEpoch) return
+            const key =
+              identity &&
+              createHash('sha256')
+                .update(JSON.stringify([view.scope, identity]))
+                .digest('hex')
+            if (key !== badgeKey) cache.restore(owner, key || undefined, requestId)
+            badgeKey = key || undefined
+          }
+        : undefined
       const result = await this.provider.read(view.scope, signal, {
         signal: visible,
         demand: Object.freeze([...demand]),
+        setBadgeCacheKey,
         supportsBadgeAction,
         supportsBadgeSummary: supportsBadgeAction && !!this.declaration.summary,
         changed: () => {
@@ -203,6 +244,22 @@ export class SurfacePublication {
           : undefined
       view.bindings = bound
       view.revision = ++this.sequence
+      if (
+        badgeKey &&
+        cache &&
+        badgeOrder &&
+        cache.epoch() === cacheEpoch &&
+        !reading.badgeUnavailable &&
+        badgeRead > (badgeOrder.lastWrite.get(badgeKey) ?? 0)
+      ) {
+        // A newer success or deletion wins even when two windows share the same cache key.
+        badgeOrder.lastWrite.set(badgeKey, badgeRead)
+        const { label, tone, icon, content } = reading.badge ?? {}
+        cache.save(
+          badgeKey,
+          label && tone ? { label, tone, ...(icon && { icon }), ...(content && { content }) } : undefined
+        )
+      }
       return {
         ...reading,
         viewProps: props,
@@ -218,6 +275,7 @@ export class SurfacePublication {
       throw error
     } finally {
       if (view.pending === request) view.pending = undefined
+      if (cacheScope !== undefined && badgeOrder && --badgeOrder.active === 0) this.badgeReads.delete(cacheScope)
     }
   }
 

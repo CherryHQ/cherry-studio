@@ -73,6 +73,39 @@ function fixture(header?: SurfaceDeclaration['header']) {
   }
 }
 
+it.each([{ badge: { label: '#43', tone: 'neutral' as const } }, { badge: undefined }])(
+  'keeps the newer cross-window badge cache result when an older read finishes last ($badge)',
+  async ({ badge }) => {
+    const old = Promise.withResolvers<SurfaceSnapshot>()
+    const captured = Promise.withResolvers<void>()
+    const { provider, read } = fixture()
+    const save = vi.fn()
+    const publication = new SurfacePublication(provider, '<p>Detail</p>', undefined, undefined, undefined, undefined, {
+      epoch: () => 0,
+      restore: vi.fn(),
+      save
+    })
+    read
+      .mockImplementationOnce(async (_scope, _signal, reader) => {
+        reader?.setBadgeCacheKey?.('alice')
+        captured.resolve()
+        return old.promise
+      })
+      .mockImplementationOnce(async (_scope, _signal, reader) => {
+        reader?.setBadgeCacheKey?.('alice')
+        return { badge, actions: [] }
+      })
+
+    const first = publication.read(windowA, scope, signal, ['badge'])
+    await captured.promise
+    await publication.read(windowB, scope, signal, ['badge'])
+    old.resolve({ badge: { label: '#42', tone: 'neutral' }, actions: [] })
+    await expect(first).resolves.toMatchObject({ badge: { label: '#42' } })
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.any(String), badge)
+    publication.dispose()
+  }
+)
+
 it('coalesces slot changes and releases observers on replacement, window close and disposal', async () => {
   const { provider, read } = fixture()
   const changed = vi.fn()
