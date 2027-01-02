@@ -258,11 +258,41 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
     })
   }, [])
 
+  const stoppedRef = useRef(false)
+  const lastTriggerRef = useRef<{
+    selectedText: string | undefined
+    initialized: boolean
+    targetLangCode: TranslateLangCode
+    alterLangCode: TranslateLangCode
+  } | null>(null)
+
   const translateSelection = useEffectEvent(() => {
     void fetchResult()
   })
   useEffect(() => {
-    translateSelection()
+    const prevTrigger = lastTriggerRef.current
+    const isPrimaryTriggerChange =
+      prevTrigger === null ||
+      prevTrigger.selectedText !== selectedText ||
+      prevTrigger.initialized !== initialized ||
+      prevTrigger.targetLangCode !== targetLanguage.langCode ||
+      prevTrigger.alterLangCode !== alterLanguage.langCode
+
+    lastTriggerRef.current = {
+      selectedText,
+      initialized,
+      targetLangCode: targetLanguage.langCode,
+      alterLangCode: alterLanguage.langCode
+    }
+
+    if (isPrimaryTriggerChange) {
+      stoppedRef.current = false
+    }
+
+    if (!stoppedRef.current) {
+      translateSelection()
+    }
+
     return () => {
       requestIdRef.current += 1
     }
@@ -347,6 +377,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
   )
 
   const handlePause = () => {
+    stoppedRef.current = true
     requestIdRef.current += 1
     cancelTranslate()
     setIsDetecting(false)
@@ -354,6 +385,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
   }
 
   const handleRegenerate = () => {
+    stoppedRef.current = false
     void fetchResult()
   }
 

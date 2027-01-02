@@ -307,6 +307,83 @@ describe('ActionTranslate', () => {
     expect(screen.queryByText('这里没有默认导出。')).not.toBeInTheDocument()
   })
 
+  it('does not start a second translation when the quick model loads after stopping, but can regenerate', async () => {
+    state.useRealDetection = true
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.auto_detection_method', 'llm')
+    MockUseDataApiUtils.mockQueryResult('/translate/languages', {
+      data: state.languages.map((language) => ({
+        ...language,
+        langCode: parsePersistedLangCode(language.langCode),
+        createdAt: '2026-11-08T00:00:00.000Z',
+        updatedAt: '2026-11-08T00:00:00.000Z'
+      }))
+    })
+    const firstTranslation = Promise.withResolvers<string>()
+    state.translate.mockImplementationOnce(() => firstTranslation.promise)
+
+    const action = createAction({ selectedText: '你好' })
+    const view = render(<ActionTranslate sourceEntityId="test-session" action={action} />)
+    await waitFor(() => expect(state.translate).toHaveBeenCalledWith('你好', state.chinese))
+    expect(state.translate).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'selection.action.window.esc_stop' }))
+    expect(await screen.findByRole('button', { name: 'selection.action.window.esc_close' })).toBeInTheDocument()
+    expect(screen.queryByTestId('action-result-content')).not.toBeInTheDocument()
+
+    state.quickModel = { id: 'regression::quick', modelId: 'quick' }
+    view.rerender(<ActionTranslate sourceEntityId="test-session" action={action} />)
+    await act(async () => firstTranslation.resolve('这里没有默认导出。'))
+    await act(async () => {})
+
+    expect(state.translate).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('action-result-content')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'selection.action.window.esc_close' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'selection.action.window.r_regenerate' }))
+    expect(await screen.findByText('There is no default export.')).toBeVisible()
+    expect(state.translate).toHaveBeenCalledTimes(2)
+    expect(state.translate).toHaveBeenLastCalledWith('你好', state.english)
+  })
+
+  it('retriggers translation when switching target language after stopping', async () => {
+    state.useRealDetection = true
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.auto_detection_method', 'llm')
+    MockUseDataApiUtils.mockQueryResult('/translate/languages', {
+      data: state.languages.map((language) => ({
+        ...language,
+        langCode: parsePersistedLangCode(language.langCode),
+        createdAt: '2026-11-08T00:00:00.000Z',
+        updatedAt: '2026-11-08T00:00:00.000Z'
+      }))
+    })
+    const firstTranslation = Promise.withResolvers<string>()
+    state.translate.mockImplementationOnce(() => firstTranslation.promise)
+
+    const action = createAction({ selectedText: '你好' })
+    const view = render(<ActionTranslate sourceEntityId="test-session" action={action} />)
+    await waitFor(() => expect(state.translate).toHaveBeenCalledWith('你好', state.chinese))
+    expect(state.translate).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'selection.action.window.esc_stop' }))
+    expect(await screen.findByRole('button', { name: 'selection.action.window.esc_close' })).toBeInTheDocument()
+
+    state.quickModel = { id: 'regression::quick', modelId: 'quick' }
+    view.rerender(<ActionTranslate sourceEntityId="test-session" action={action} />)
+    await act(async () => firstTranslation.resolve('这里没有默认导出。'))
+    await act(async () => {})
+
+    expect(state.translate).toHaveBeenCalledTimes(1)
+
+    const trigger = screen.getByRole('combobox')
+    fireEvent.focus(trigger)
+    fireEvent.change(trigger, { target: { value: 'ja-jp' } })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+
+    expect(await screen.findByText('デフォルトのエクスポートはありません。')).toBeVisible()
+    expect(state.translate).toHaveBeenCalledTimes(2)
+    expect(state.translate).toHaveBeenLastCalledWith('你好', state.japanese)
+  })
+
   it('uses Traditional Chinese when the app language is zh-TW and the target is still the default', async () => {
     MockUsePreferenceUtils.setPreferenceValue('app.language', 'zh-TW')
     state.detectLanguage.mockResolvedValue('en-us')
