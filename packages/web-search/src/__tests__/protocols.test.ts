@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createWebSearchClient } from '../createWebSearchClient'
 import { bocha } from '../providers/bocha'
+import { bowmark } from '../providers/bowmark'
 import { crawl4ai } from '../providers/crawl4ai'
 import { deepseek } from '../providers/deepseek'
 import { desearch } from '../providers/desearch'
@@ -176,6 +177,50 @@ describe('portable provider contracts', () => {
         sourceInput: 'a&b/c'
       }
     ])
+  })
+
+  it('posts Bowmark run scripts with a JSON-safe query and keeps only the requested results', async () => {
+    const query = 'say "hi" \\ back\nslash'
+    const { client, requests } = setup(bowmark, fixture('bowmark-response.json'))
+    const result = await client.execute({
+      ...search('bowmark'),
+      capability: 'searchKeywords',
+      input: query,
+      config: { apiHost: 'https://service.example/proxy', maxResults: 2 }
+    })
+    expect(requests[0].url).toBe('https://service.example/proxy/v1/run')
+    expect(requests[0].method).toBe('POST')
+    const { script } = JSON.parse(requests[0].body!) as { script: string }
+    const prefix = 'return await bowmark.search.web('
+    expect(script.startsWith(prefix) && script.endsWith(')')).toBe(true)
+    expect(JSON.parse(script.slice(prefix.length, -1))).toEqual({ query, limit: 2 })
+    expect(new Headers(requests[0].headers).get('authorization')).toBe('Bearer test-key')
+    expect(result.results).toEqual([
+      {
+        title: 'Cherry Studio - The All-in-One AI Workstation',
+        content:
+          'Cherry Studio is an open-source, free, and powerful AI desktop client. It includes AI agents, AI chat, AI image generation, knowledge …',
+        url: 'https://cherryai.com/',
+        sourceInput: query
+      },
+      { title: '', content: '', url: 'https://cherryai.com/download', sourceInput: query }
+    ])
+  })
+
+  it.each([['{}'], ['{"ok":true}'], ['{"ok":true,"result":{}}'], ['[]']])(
+    'classifies the malformed Bowmark body %s as invalid_response, not a provider error',
+    async (body) => {
+      const { client } = setup(bowmark, body)
+      await expect(client.execute(search('bowmark'))).rejects.toMatchObject({ kind: 'invalid_response' })
+    }
+  )
+
+  it('throws a provider error when Bowmark reports ok: false', async () => {
+    const { client } = setup(bowmark, JSON.stringify({ ok: false, error: 'invalid api key' }))
+    await expect(client.execute(search('bowmark'))).rejects.toMatchObject({
+      kind: 'provider',
+      message: 'invalid api key'
+    })
   })
 
   it('posts DeepSeek search calls and prefers the model-facing summary', async () => {

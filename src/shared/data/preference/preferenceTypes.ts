@@ -356,6 +356,7 @@ export const WEB_SEARCH_PROVIDER_IDS = [
   'searchapi',
   'serpapi',
   'serpkite',
+  'bowmark',
   'duckduckgo'
 ] as const satisfies readonly (RemoteProviderId | 'fetch' | 'duckduckgo')[]
 
