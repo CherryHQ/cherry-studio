@@ -51,6 +51,10 @@ The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/
 `captionSession.ts` follows the events, `captionStage.ts` decides which utterances are on the screen and for how
 long, and `captionNotice.ts` what is said about the state.
 
+`captionStyle.ts` turns the `feature.interpretation.caption.*` preferences into colours and sizes and keeps them
+readable. `CaptionToolbar.tsx` offers the commands that fit the current state. A new command belongs there; one
+that opens a panel also needs a `CaptionPanel` value, so that the window grows before the panel opens.
+
 ## Supply audio
 
 Call `writeAudio(sessionId, chunk)` with mono 16 kHz `SpeechPcmChunk` values and

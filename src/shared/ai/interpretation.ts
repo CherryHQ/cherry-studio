@@ -121,6 +121,8 @@ export type InterpretationSessionEvent = { readonly sequence: number; readonly s
 export interface CaptionWindowPlacement {
   /** Side of the captions that holds the strip for the toolbar and notices. */
   readonly stripSide: 'above' | 'below'
+  /** Less than asked for when the display has no more room on that side. */
+  readonly stripHeight: number
   readonly maxCaptionHeight: number
 }
 

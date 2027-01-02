@@ -190,7 +190,7 @@ describe('InterpretationCaptionWindowService', () => {
 
       // The strip is above the captions, whose bottom edge stays 16 pixels from the edge of the work area.
       expect(window.bounds).toEqual({ x: 1800, y: 1080 - 16 - 100 - 44, width: 1200, height: 144 })
-      expect(placement).toEqual({ stripSide: 'above', maxCaptionHeight: 594 })
+      expect(placement).toEqual({ stripSide: 'above', stripHeight: 44, maxCaptionHeight: 594 })
     })
 
     it('keeps the edge nearest to the screen edge when the height changes', async () => {
@@ -229,7 +229,7 @@ describe('InterpretationCaptionWindowService', () => {
       expect(placed.at(-1)).toEqual([
         WINDOW,
         'ai.interpretation.caption_window.placed',
-        { stripSide: 'below', maxCaptionHeight: 495 }
+        { stripSide: 'below', stripHeight: 44, maxCaptionHeight: 495 }
       ])
 
       captions.drag(WINDOW, 'move')
@@ -281,6 +281,14 @@ describe('InterpretationCaptionWindowService', () => {
       displays = [LAPTOP, PROJECTOR]
       displayEvents.emit('display-added')
       expect(window.bounds).toEqual(chosen)
+    })
+
+    it('makes no more room beside the captions than the display has', async () => {
+      const window = await running()
+      stripAndBox(100)
+      const { y, height } = window.bounds
+      expect(stripAndBox(100, 2_000)).toMatchObject({ stripSide: 'above', stripHeight: 784 })
+      expect(window.bounds).toMatchObject({ y: 0, height: y + height })
     })
 
     it('measures in the zoomed pixels of the page', async () => {
