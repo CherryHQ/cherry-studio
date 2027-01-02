@@ -2,10 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { findAgentSlashCommand } from '../agentSessionSlashCommands'
 
-const commands = [
-  { name: 'clear', aliases: ['new'] },
-  { name: 'compact' }
-]
+const commands = [{ name: 'clear', aliases: ['new'] }, { name: 'compact' }]
 
 const byName = (command: { name: string }) => command.name
 
