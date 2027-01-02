@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@renderer/data/CacheService'
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { AiStreamOpenRequest, AiStreamOpenResponse } from '@shared/ai/transport'
@@ -21,6 +22,9 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 afterEach(() => {
+  streamDispatchService.dispose()
+  cacheService.deleteShared(`topic.stream.statuses.${TOPIC}`)
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
@@ -83,5 +87,63 @@ describe('StreamDispatchService', () => {
     off()
     await streamDispatchService.dispatch(TOPIC, req)
     expect(seen).toHaveLength(0)
+  })
+
+  it('tracks an in-flight dispatch across status propagation and releases on status arrival or grace expiry', async () => {
+    vi.useFakeTimers()
+    const key = `topic.stream.statuses.${TOPIC}` as const
+    const turn = { activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, status: 'done', turnId: 'turn-1' })
+
+    let resolveOpen!: (ack: AiStreamOpenResponse) => void
+    streamOpen.mockReturnValueOnce(new Promise<AiStreamOpenResponse>((resolve) => (resolveOpen = resolve)))
+    const updates = vi.fn()
+    const off = streamDispatchService.subscribeStarting(TOPIC, updates)
+
+    const pending = streamDispatchService.dispatch(TOPIC, req)
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(true)
+
+    resolveOpen({ mode: 'started' })
+    await pending
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(true)
+    expect(updates).not.toHaveBeenCalled()
+
+    cacheService.setShared(key, { ...turn, status: 'pending', turnId: 'turn-2' })
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(false)
+    expect(updates).toHaveBeenCalledTimes(1)
+
+    // If a status broadcast never arrives after an admitted dispatch, the grace window bounds retention.
+    streamOpen.mockResolvedValueOnce({ mode: 'started' })
+    cacheService.setShared(key, { ...turn, status: 'done', turnId: 'turn-2' })
+    await streamDispatchService.dispatch(TOPIC, req)
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(true)
+    vi.advanceTimersByTime(5_000)
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(false)
+    off()
+  })
+
+  it('does not mistake an already active cached turn for the newly admitted one', () => {
+    const key = `topic.stream.statuses.${TOPIC}` as const
+    const turn = { activeExecutions: [], awaitingApprovalAnchors: [], status: 'pending' as const }
+    cacheService.setShared(key, { ...turn, turnId: 'old' })
+    streamDispatchService.beginTurnStart(TOPIC)(true)
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(true)
+    cacheService.setShared(key, { ...turn, turnId: 'new' })
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(false)
+  })
+
+  it('clears starting state immediately when dispatch is blocked or rejected', async () => {
+    const updates = vi.fn()
+    const off = streamDispatchService.subscribeStarting(TOPIC, updates)
+
+    streamOpen.mockResolvedValueOnce({ mode: 'blocked', reason: 'paused' })
+    await streamDispatchService.dispatch(TOPIC, req)
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(false)
+
+    streamOpen.mockRejectedValueOnce(new Error('ipc boom'))
+    await streamDispatchService.dispatch(TOPIC, req)
+    expect(streamDispatchService.isStarting(TOPIC)).toBe(false)
+    expect(updates).toHaveBeenCalledTimes(2)
+    off()
   })
 })

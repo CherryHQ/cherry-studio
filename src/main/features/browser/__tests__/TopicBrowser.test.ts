@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { session, webContents } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,6 +44,7 @@ describe('topic browser ownership and cancellation', () => {
   afterEach(async () => {
     await service._doStop()
     vi.useRealTimers()
+    MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
   })
 
@@ -218,8 +220,9 @@ describe('topic browser ownership and cancellation', () => {
     const control = service.createControl({ kind: 'topic', sessionId: topicId, ownerId: assistantId })
     let replacement: ReturnType<typeof attachTopicGuest> | undefined
     let navigatedUrl = 'about:blank'
-    vi.mocked(application.get('IpcApiService').broadcast).mockImplementation((event) => {
+    vi.mocked(application.get('IpcApiService').send).mockImplementation((ownerWindow, event) => {
       if (event !== 'browser.guest.ensure_requested') return
+      expect(ownerWindow).toBe(windowId)
       replacement = attachTopicGuest(WebviewSecurityProfile.AgentBrowser, 72)
       const next = replacement.fixture.mock
       next.getURL.mockImplementation(() => navigatedUrl)
@@ -253,8 +256,11 @@ describe('topic browser ownership and cancellation', () => {
     const control = topicControl()
     let created: ReturnType<typeof attachTopicGuest> | undefined
     let currentUrl = 'about:blank'
-    vi.mocked(application.get('IpcApiService').broadcast).mockImplementation((event, payload) => {
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    broadcast.mockClear()
+    vi.mocked(application.get('IpcApiService').send).mockImplementation((ownerWindow, event, payload) => {
       if (event !== 'browser.guest.ensure_requested') return
+      expect(ownerWindow).toBe(windowId)
       const request = payload as EventPayload<'browser.guest.ensure_requested'>
       created = attachTopicGuest(WebviewSecurityProfile.AgentBrowser, 73, request.pageId)
       created.fixture.mock.getURL.mockImplementation(() => currentUrl)
@@ -278,6 +284,7 @@ describe('topic browser ownership and cancellation', () => {
         new AbortController().signal
       )
       expect(result.value).toMatchObject({ tabId: created?.tabId, currentUrl: 'https://example.org/report' })
+      expect(broadcast).not.toHaveBeenCalledWith('browser.guest.ensure_requested', expect.anything())
       expect(first.fixture.guest.getURL()).toBe('https://example.com')
       const pages = await control.execute('listTabs', {}, undefined, new AbortController().signal)
       expect(pages.value.tabs).toEqual(
@@ -300,8 +307,11 @@ describe('topic browser ownership and cancellation', () => {
     const control = service.createControl({ kind: 'topic', sessionId: topicId, ownerId: assistantId })
     const abort = new AbortController()
     const cancelled = new Error('cancelled by user')
-    vi.mocked(application.get('IpcApiService').broadcast).mockImplementation((event) => {
-      if (event === 'browser.guest.ensure_requested') abort.abort(cancelled)
+    vi.mocked(application.get('IpcApiService').send).mockImplementation((ownerWindow, event) => {
+      if (event === 'browser.guest.ensure_requested') {
+        expect(ownerWindow).toBe(windowId)
+        abort.abort(cancelled)
+      }
     })
     try {
       await expect(control.execute('goto', { url: 'https://example.com' }, old.tabId, abort.signal)).rejects.toBe(
@@ -402,13 +412,22 @@ describe('topic browser ownership and cancellation', () => {
     const control = topicControl()
     const abort = new AbortController()
     const cancelled = new Error('cancelled by user')
+    const findBrowserOwner = vi.fn(async () => windowId)
+    MockApplicationUtils.setService('ConversationNavigationService', { findBrowserOwner })
+    const send = vi.mocked(application.get('IpcApiService').send)
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    send.mockClear()
+    broadcast.mockClear()
     const pending = control.run((controller) => controller.getSession(), abort.signal)
     await vi.waitFor(() =>
-      expect(application.get('IpcApiService').broadcast).toHaveBeenCalledWith(
+      expect(send).toHaveBeenCalledWith(
+        windowId,
         'browser.guest.ensure_requested',
         expect.objectContaining({ scope: 'topic', sessionId: topicId })
       )
     )
+    expect(findBrowserOwner).toHaveBeenCalledWith(topicId, expect.any(AbortSignal))
+    expect(broadcast).not.toHaveBeenCalledWith('browser.guest.ensure_requested', expect.anything())
     abort.abort(cancelled)
     const next = listTabs(control)
     await expect(pending).rejects.toBe(cancelled)

@@ -1,6 +1,8 @@
 import type { WebviewTag } from 'electron'
 
 import { cacheService } from '@renderer/data/CacheService'
+import { ipcApi } from '@renderer/ipc'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import { getBrowserStartPageUrl, rememberBrowserPageUrl } from '@renderer/services/browserStartPage'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -44,7 +46,7 @@ function normalizeComparableUrl(url: string): string {
   }
 }
 
-/** Guests outlive presentation subscriptions and retain active Agent turns without an app tab. */
+/** Guests outlive presentation subscriptions and retain active turns without an app tab. */
 export class AgentBrowserRuntimeService {
   private readonly owners = new Map<string, Set<string>>()
   private readonly sessions = new Map<string, BrowserPages>()
@@ -62,6 +64,9 @@ export class AgentBrowserRuntimeService {
 
   getIds = () => this.ids
   hasSession = (sessionId: string) => this.sessions.has(sessionId)
+  hasOwner = (sessionId: string) => this.owners.has(sessionId)
+  /** True only while a tab still owns the session, not while an active turn merely retains it. */
+  hasTabOwner = (sessionId: string) => (this.owners.get(sessionId)?.size ?? 0) > 0
   getPages = (sessionId: string) => this.sessions.get(sessionId)?.pages ?? emptyPages
   get = (sessionId: string, pageId = this.sessions.get(sessionId)?.activePageId) =>
     this.getPages(sessionId).find((page) => page.pageId === pageId)
@@ -71,6 +76,10 @@ export class AgentBrowserRuntimeService {
       if (previousSessionId === sessionId || !previousOwners.delete(ownerTabId)) continue
       this.releaseUnowned(previousSessionId)
     }
+    this.addOwner(sessionId, ownerTabId)
+  }
+
+  private addOwner(sessionId: string, ownerTabId: string): void {
     const owners = this.owners.get(sessionId) ?? new Set<string>()
     owners.add(ownerTabId)
     this.owners.set(sessionId, owners)
@@ -260,43 +269,71 @@ export class AgentBrowserRuntimeService {
     }
   }
 
-  private releaseUnowned(sessionId: string): void {
+  private releaseUnowned(sessionId: string, confirmedIdle = false): void {
     if (this.owners.get(sessionId)?.size) return
-    if (this.scope === 'agent') {
-      const routeKey = AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)
-      const topicId = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-      const key = `topic.stream.statuses.${topicId}` as const
-      if (classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
-        if (!this.turnSubscriptions.has(sessionId)) {
-          const update = () => this.releaseUnowned(sessionId)
-          let offStatus = cacheService.subscribe(key, update)
-          const offTopic = cacheService.subscribe(routeKey, () => {
-            offStatus()
-            const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-            offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
-            update()
-          })
-          this.turnSubscriptions.set(sessionId, () => {
-            offTopic()
-            offStatus()
-          })
-        }
-        return
-      }
+    const routeKey = this.scope === 'agent' ? AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId) : undefined
+    const topicId = routeKey ? (cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)) : sessionId
+    const key = `topic.stream.statuses.${topicId}` as const
+    const dispatchTopicId = this.scope === 'agent' ? buildAgentSessionTopicId(sessionId) : sessionId
+    if (
+      !classifyTurn(cacheService.getShared(key)?.status).isTurnActive &&
+      !streamDispatchService.isStarting(dispatchTopicId)
+    ) {
+      if (confirmedIdle) this.close(sessionId)
+      else this.checkOtherWindows(sessionId)
+      return
     }
-    this.close(sessionId)
+    if (this.turnSubscriptions.has(sessionId)) return
+    const update = () => this.releaseUnowned(sessionId)
+    let offStatus = cacheService.subscribe(key, update)
+    const offDispatch = streamDispatchService.subscribeStarting(dispatchTopicId, update)
+    if (!routeKey) {
+      this.turnSubscriptions.set(sessionId, () => {
+        offDispatch()
+        offStatus()
+      })
+      return
+    }
+    const offTopic = cacheService.subscribe(routeKey, () => {
+      offStatus()
+      const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
+      offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
+      update()
+    })
+    this.turnSubscriptions.set(sessionId, () => {
+      offDispatch()
+      offTopic()
+      offStatus()
+    })
+  }
+
+  private checkOtherWindows(sessionId: string): void {
+    this.turnSubscriptions.get(sessionId)?.()
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const cancel = () => clearTimeout(retry)
+    this.turnSubscriptions.set(sessionId, cancel)
+    void ipcApi
+      .request('navigation.has_browser_turn', {
+        target: { conversationType: this.scope === 'agent' ? 'agent' : 'assistant', conversationId: sessionId }
+      })
+      .catch(() => true)
+      .then((busy) => {
+        // Reopening the tab or replacing the guest invalidates this reply.
+        if (this.turnSubscriptions.get(sessionId) !== cancel) return
+        const recheck = () => {
+          this.turnSubscriptions.delete(sessionId)
+          this.releaseUnowned(sessionId, !busy)
+        }
+        if (busy) retry = setTimeout(recheck, 1000)
+        else recheck()
+      })
   }
 
   syncOwners(sessionByTab: ReadonlyMap<string, string>): void {
-    this.owners.clear()
-    for (const [tabId, sessionId] of sessionByTab) {
-      const owners = this.owners.get(sessionId) ?? new Set<string>()
-      owners.add(tabId)
-      this.owners.set(sessionId, owners)
-    }
-    for (const sessionId of this.sessions.keys()) {
-      if (!this.owners.has(sessionId)) this.close(sessionId)
-    }
+    // Keep the entry until the turn ends, even if its first browser request is still pending.
+    for (const owners of this.owners.values()) owners.clear()
+    for (const [tabId, sessionId] of sessionByTab) this.addOwner(sessionId, tabId)
+    for (const sessionId of this.owners.keys()) this.releaseUnowned(sessionId)
   }
 
   close(sessionId: string): void {

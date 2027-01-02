@@ -2,6 +2,8 @@ import { application } from '@application'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { type WindowInfo, WindowType } from '@main/core/window/types'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
+import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { WindowId } from '@shared/ipc/types'
 import type { ConversationDraft, ConversationNavigationTarget } from '@shared/types/navigation'
 import { conversationRouteUrl } from '@shared/utils/conversationRoute'
@@ -113,6 +115,53 @@ export class ConversationNavigationService extends BaseService {
       await this.waitBeforeOwnershipRetry(deadline, target)
     }
     return false
+  }
+
+  public async hasBrowserTurn(target: ConversationNavigationTarget, senderId: WindowId | null): Promise<boolean> {
+    const others = getFullChromeWindowInfos(true).filter((window) => window.id !== senderId)
+    const snapshot = await this.queryOwners(others, target, false, 'turnStarting')
+    if (!snapshot || snapshot.ownerWindowIds.length || snapshot.respondingWindowIds.length < others.length) return true
+
+    // Check main after the renderer replies so an admitted dispatch cannot fall between the two checks.
+    const manager = application.get('AiStreamManager')
+    const queue = application.get('ComposerFollowupQueueService')
+    const busy = (id: string) =>
+      queue.isSending(id) || manager.isDispatchLocked(id) || manager.hasUnsettledTopicWork(id)
+    if (target.conversationType === 'assistant') return busy(target.conversationId)
+
+    // Agent admission starts on the session topic before a context-specific stream is selected.
+    const sessionTopic = buildAgentSessionTopicId(target.conversationId)
+    const selected = application
+      .get('CacheService')
+      .getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(target.conversationId))
+    return busy(sessionTopic) || (!!selected && selected !== sessionTopic && busy(selected))
+  }
+
+  /**
+   * Chooses the window that creates a Topic's first browser page. A window still routing the Topic
+   * wins over one that only retains it for an active turn, because the retaining window releases its
+   * pages when the turn ends. Focus decides only within each group; a retained owner is used only
+   * when no window routes the Topic any more.
+   */
+  public async findBrowserOwner(topicId: string, signal: AbortSignal): Promise<WindowId | undefined> {
+    const target: ConversationNavigationTarget = { conversationType: 'assistant', conversationId: topicId }
+    while (!this.isStopping) {
+      for (const probe of ['browserRoute', 'browserOwner'] as const) {
+        signal.throwIfAborted()
+        const snapshot = await this.queryOwners(getFullChromeWindowInfos(true), target, false, probe)
+        signal.throwIfAborted()
+        if (!snapshot || this.isStopping) return undefined
+        const liveWindows = getFullChromeWindowInfos(true)
+        // An unanswered window may still route the Topic; never fall back to a retained owner past it.
+        if (!liveWindows.every((window) => snapshot.respondingWindowIds.includes(window.id))) break
+        const owner = liveWindows
+          .filter((window) => snapshot.ownerWindowIds.includes(window.id))
+          .sort(compareWindowPriority)[0]
+        if (owner) return owner.id
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, OWNERSHIP_RETRY_DELAY_MS))
+    }
+    return undefined
   }
 
   protected onStop(): void {
@@ -259,7 +308,8 @@ export class ConversationNavigationService extends BaseService {
   private queryOwners(
     windows: WindowInfo[],
     target: ConversationNavigationTarget,
-    activeOnly = false
+    activeOnly = false,
+    probe?: 'browserRoute' | 'browserOwner' | 'turnStarting'
   ): Promise<({ requestId: string } & OwnershipSnapshot) | null> {
     const requestId = `conversation-navigation:${this.nextRequestId++}`
     if (windows.length === 0) {
@@ -281,7 +331,10 @@ export class ConversationNavigationService extends BaseService {
         application.get('IpcApiService').send(window.id, 'navigation.conversation_ownership_requested', {
           requestId,
           target,
-          ...(activeOnly ? { activeOnly: true } : {})
+          ...(activeOnly ? { activeOnly: true } : {}),
+          ...(probe === 'browserRoute' ? { browserOwner: 'route' as const } : {}),
+          ...(probe === 'browserOwner' ? { browserOwner: 'retained' as const } : {}),
+          ...(probe === 'turnStarting' ? { turnStarting: true } : {})
         })
       }
     })

@@ -3,8 +3,11 @@ import { useEffect, useRef } from 'react'
 import { loggerService } from '@logger'
 import { clearConversationLocate, requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import { findConversationTab, getConversationSidebarApp } from '@renderer/utils/conversationNavigation'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import type { ConversationNavigationTarget } from '@shared/types/navigation'
 
@@ -47,10 +50,28 @@ export function useConversationNavigationOwner({
   const pendingNavigationsRef = useRef(new Map<string, PendingNavigation>())
   const previousTabIdsRef = useRef(new Set(tabs.map((tab) => tab.id)))
 
-  useIpcOn('navigation.conversation_ownership_requested', ({ requestId, target, activeOnly }) => {
-    const candidates = activeOnly ? tabs.filter((tab) => tab.id === activeTabId) : tabs
-    reportOwnership(requestId, findConversationTab(candidates, target) !== undefined)
-  })
+  useIpcOn(
+    'navigation.conversation_ownership_requested',
+    ({ requestId, target, activeOnly, browserOwner, turnStarting }) => {
+      if (turnStarting) {
+        const topicId =
+          target.conversationType === 'agent' ? buildAgentSessionTopicId(target.conversationId) : target.conversationId
+        reportOwnership(requestId, streamDispatchService.isStarting(topicId))
+        return
+      }
+      if (browserOwner) {
+        reportOwnership(
+          requestId,
+          browserOwner === 'route'
+            ? topicBrowserRuntimeService.hasTabOwner(target.conversationId)
+            : topicBrowserRuntimeService.hasOwner(target.conversationId)
+        )
+        return
+      }
+      const candidates = activeOnly ? tabs.filter((tab) => tab.id === activeTabId) : tabs
+      reportOwnership(requestId, findConversationTab(candidates, target) !== undefined)
+    }
+  )
 
   useIpcOn('navigation.conversation_focus_or_open_requested', ({ requestId, target, title, draft, messageId }) => {
     // Only agent composers take a handed-over draft today.

@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 import { loggerService } from '@logger'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import { ipcApi } from '@renderer/ipc'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 
 const logger = loggerService.withContext('useToolApprovalBridge')
 
@@ -24,14 +25,19 @@ export function useToolApprovalBridge(topicId: string): ToolApprovalRespondFn {
       const approvalId = match.approvalId
 
       try {
-        const result = await ipcApi.request('ai.tool.respond_approval', {
-          approvalId,
-          approved,
-          reason,
-          updatedInput,
+        const result = await streamDispatchService.trackTurnStart(
           topicId,
-          anchorId: match.messageId
-        })
+          () =>
+            ipcApi.request('ai.tool.respond_approval', {
+              approvalId,
+              approved,
+              reason,
+              updatedInput,
+              topicId,
+              anchorId: match.messageId
+            }),
+          (response) => Boolean(response?.ok)
+        )
         // Main signals failure via a resolved `{ ok: false }` (e.g. anchor deleted). Surface it as
         // a rejection so the caller resets the card instead of leaving it stuck "submitting".
         if (!result?.ok) {

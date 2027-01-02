@@ -1,8 +1,9 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { mockPreferenceService, mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@renderer/data/CacheService'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { AgentBrowserRuntimeService } from '../AgentBrowserRuntimeService'
@@ -356,13 +357,42 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(3)
   })
 
-  it('releases every page only after the last application tab relinquishes the conversation', () => {
+  it('releases every page only after the last application tab relinquishes the conversation', async () => {
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: false })
     runtime.openPage('one')
     runtime.openPage('one')
     runtime.syncOwners(new Map([['app-two', 'one']]))
     expect(runtime.getPages('one')).toHaveLength(2)
     runtime.syncOwners(new Map())
-    expect(runtime.getPages('one')).toEqual([])
+    await vi.waitFor(() => expect(runtime.getPages('one')).toEqual([]))
     expect(runtime.openPage('one')).toBeUndefined()
+  })
+
+  it('keeps a first page in the window still routing a topic after another window retained only its turn', async () => {
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: false })
+    const focusedWindow = new AgentBrowserRuntimeService('topic')
+    const detachedWindow = new AgentBrowserRuntimeService('topic')
+    const finishTurnStart = streamDispatchService.beginTurnStart('topic-a')
+    let finished = false
+    try {
+      focusedWindow.syncOwners(new Map([['main-tab', 'topic-a']]))
+      detachedWindow.syncOwners(new Map([['detached-tab', 'topic-a']]))
+      // The focused window switches to another topic while topic-a's turn is starting.
+      focusedWindow.syncOwners(new Map([['main-tab', 'topic-b']]))
+      expect([focusedWindow.hasOwner('topic-a'), focusedWindow.hasTabOwner('topic-a')]).toEqual([true, false])
+      expect([detachedWindow.hasOwner('topic-a'), detachedWindow.hasTabOwner('topic-a')]).toEqual([true, true])
+
+      // Main routes the first page to the route owner, so the retaining window never receives it.
+      const pageId = detachedWindow.openPage('topic-a', 'https://example.com/')
+      finishTurnStart(false)
+      finished = true
+      await vi.waitFor(() => expect(focusedWindow.hasOwner('topic-a')).toBe(false))
+      expect(detachedWindow.get('topic-a', pageId)?.sourceUrl).toBe('https://example.com/')
+      expect(detachedWindow.hasTabOwner('topic-a')).toBe(true)
+    } finally {
+      if (!finished) finishTurnStart(false)
+      focusedWindow.dispose()
+      detachedWindow.dispose()
+    }
   })
 })

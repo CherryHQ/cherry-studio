@@ -98,6 +98,10 @@ export const navigationRequestSchemas = {
     }),
     output: z.void()
   }),
+  'navigation.has_browser_turn': defineRoute({
+    input: z.object({ target: conversationNavigationTargetSchema }),
+    output: z.boolean()
+  }),
   // Renderer replies use IpcContext.senderId as the trusted owner identity; no
   // window id is accepted from the payload. The same requestId is reported once
   // for the ownership snapshot and again after a selected renderer has committed
@@ -119,10 +123,14 @@ export type NavigationEventSchemas = {
   // events report what happened; requests give orders.
   'navigation.open_route_requested': { to: string }
   // Directed to each live full-chrome TabsProvider for an event-time snapshot.
+  // `browserOwner` asks about the Topic browser runtime instead of tabs: `route` counts only
+  // windows whose tabs still route to the Topic; `retained` also counts a turn-retained entry.
   'navigation.conversation_ownership_requested': {
     requestId: string
     target: ConversationNavigationTarget
     activeOnly?: boolean
+    browserOwner?: 'route' | 'retained'
+    turnStarting?: boolean
   }
   // Directed to exactly one selected owner/destination. The renderer confirms the
   // committed result through `navigation.report_conversation_ownership` above.

@@ -6,7 +6,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { type Disposable, Emitter } from '@main/core/lifecycle'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
-import type { InputFor, WindowId } from '@shared/ipc/types'
+import type { EventPayload, InputFor, WindowId } from '@shared/ipc/types'
 import { normalizeBrowserUrl } from '@shared/utils/browserUrl'
 import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
@@ -315,6 +315,14 @@ export class BrowserGuestRegistry implements Disposable {
     if (existing && matches(existing)) return existing
     const pageId = existing?.pageId ?? options.pageId ?? randomUUID()
     const abort = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+    const ownerWindow =
+      targets[0]?.windowId ??
+      (this.scope === 'topic'
+        ? await application.get('ConversationNavigationService').findBrowserOwner(context.sessionId, abort)
+        : undefined)
+    abort.throwIfAborted()
+    this.list(context)
+    if (this.scope === 'topic' && !ownerWindow) throw new BrowserSessionError('not_found')
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         subscription.dispose()
@@ -339,14 +347,19 @@ export class BrowserGuestRegistry implements Disposable {
       abort.addEventListener('abort', onAbort, { once: true })
       try {
         abort.throwIfAborted()
-        application.get('IpcApiService').broadcast('browser.guest.ensure_requested', {
+        const request: EventPayload<'browser.guest.ensure_requested'> = {
           sessionId: context.sessionId,
           scope: this.scope,
           pageId,
           action: existing ? 'navigate' : 'create',
           url: isFile ? url : url ? 'about:blank' : undefined,
           activate: false
-        })
+        }
+        // A retained guest can coexist with a topic tab in another window; only its owner may create more pages.
+        const destination = this.list(context)[0]?.windowId ?? ownerWindow
+        const ipc = application.get('IpcApiService')
+        if (destination) ipc.send(destination, 'browser.guest.ensure_requested', request)
+        else ipc.broadcast('browser.guest.ensure_requested', request)
       } catch (error) {
         cleanup()
         reject(error)

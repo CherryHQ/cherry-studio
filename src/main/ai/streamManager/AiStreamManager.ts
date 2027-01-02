@@ -1326,6 +1326,11 @@ export class AiStreamManager extends BaseService {
     return this.terminalDispatchInFlight.has(topicId)
   }
 
+  // Keep this separate from hasUnsettledTopicWork: archive checks already hold this lock.
+  isDispatchLocked(topicId: string): boolean {
+    return this.dispatchLock.isLocked(topicId)
+  }
+
   /** True while archiving this topic could strand an admitted or queued chat turn. */
   hasUnsettledTopicWork(topicId: string): boolean {
     const status = this.activeStreams.get(topicId)?.status

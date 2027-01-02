@@ -41,6 +41,7 @@ import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { ipcApi } from '@renderer/ipc'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { popup } from '@renderer/services/popup'
@@ -173,13 +174,19 @@ export async function dispatchAgentSessionTurnInBackground(
   message?: { text: string },
   options?: AgentSendOptions
 ): Promise<boolean> {
+  const topicId = buildAgentSessionTopicId(sessionId)
   try {
-    const ack = await ipcApi.request(
-      'ai.stream.open',
-      buildAgentSubmitStreamRequest(buildAgentSessionTopicId(sessionId), {
-        text: message?.text ?? '',
-        options
-      })
+    const ack = await streamDispatchService.trackTurnStart(
+      topicId,
+      () =>
+        ipcApi.request(
+          'ai.stream.open',
+          buildAgentSubmitStreamRequest(topicId, {
+            text: message?.text ?? '',
+            options
+          })
+        ),
+      (response) => response.mode !== 'blocked'
     )
     return ack.mode !== 'blocked'
   } catch (error) {
@@ -606,14 +613,19 @@ export function useAgentChatRuntimeState({
           : undefined
       let result: AiToolApprovalRespondResponse
       try {
-        result = await ipcApi.request('ai.tool.respond_approval', {
-          approvalId,
-          approved,
-          reason,
-          updatedInput,
-          topicId: streamTopicId,
-          anchorId: match.messageId
-        })
+        result = await streamDispatchService.trackTurnStart(
+          streamTopicId,
+          () =>
+            ipcApi.request('ai.tool.respond_approval', {
+              approvalId,
+              approved,
+              reason,
+              updatedInput,
+              topicId: streamTopicId,
+              anchorId: match.messageId
+            }),
+          (response) => Boolean(response?.ok)
+        )
       } catch (error) {
         if (optimisticToolCallId) removeOptimisticAskUserQuestionInput(optimisticToolCallId)
         throw error

@@ -619,6 +619,9 @@ describe('ComposerFollowupQueueService', () => {
     completeTurn()
     await vi.waitFor(() => expect(createInternalEntry).toHaveBeenCalledTimes(1))
 
+    expect(service.isSending(topicId)).toBe(true)
+    expect(service.isSending('unrelated')).toBe(false)
+
     // Enqueuing a third follow-up while `first` is preparing attachments triggers maybeDrain
     // before the stream status leaves `done`.
     const third = service.enqueue({
@@ -632,6 +635,7 @@ describe('ComposerFollowupQueueService', () => {
 
     resolveEntry({ id: 'entry-1' })
     await flush()
+    expect(service.isSending(topicId)).toBe(false)
 
     expect(dispatch).toHaveBeenCalledTimes(1)
     expect(dispatch.mock.calls[0]?.[1]).toMatchObject({

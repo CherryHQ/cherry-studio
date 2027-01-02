@@ -67,6 +67,143 @@ describe('ConversationNavigationService', () => {
     service = new ConversationNavigationService()
   })
 
+  it('checks other windows for starts before releasing the browser host', async () => {
+    const busy = service.hasBrowserTurn({ conversationType: 'assistant', conversationId: 'topic-1' }, 'main-1')
+    const requestId = ownershipRequestId('sub-1')
+    expect(mocks.send).toHaveBeenCalledWith(
+      'sub-1',
+      'navigation.conversation_ownership_requested',
+      expect.objectContaining({ requestId, turnStarting: true })
+    )
+    service.reportOwnership(requestId, 'sub-1', true)
+    await expect(busy).resolves.toBe(true)
+  })
+
+  it('keeps browser pages during main-owned preparation and releases them once idle', async () => {
+    mocks.getWindowInfosByType.mockReturnValue([])
+    const chat = { conversationType: 'assistant' as const, conversationId: 'topic-1' }
+    const services = {
+      WindowManager: { getWindowInfosByType: mocks.getWindowInfosByType },
+      CacheService: { getShared: () => 'agent-session:session-1/context/selected' },
+      ComposerFollowupQueueService: { isSending: (id: string): boolean => id === 'topic-1' },
+      AiStreamManager: {
+        isDispatchLocked: (id: string): boolean => id === 'agent-session:session-1',
+        hasUnsettledTopicWork: () => false
+      }
+    }
+    mocks.applicationGet.mockImplementation((name: keyof typeof services) => services[name])
+    await expect(service.hasBrowserTurn(chat, 'main-1')).resolves.toBe(true)
+    await expect(service.hasBrowserTurn(target, 'main-1')).resolves.toBe(true)
+    services.ComposerFollowupQueueService.isSending = () => false
+    services.AiStreamManager.isDispatchLocked = () => false
+    await expect(service.hasBrowserTurn(chat, 'main-1')).resolves.toBe(false)
+    await expect(service.hasBrowserTurn(target, 'main-1')).resolves.toBe(false)
+  })
+
+  it('selects one browser runtime owner even when two windows report ownership', async () => {
+    const owner = service.findBrowserOwner('topic-1', new AbortController().signal)
+    const requestId = ownershipRequestId()
+    expect(mocks.send).toHaveBeenCalledWith('main-1', 'navigation.conversation_ownership_requested', {
+      requestId,
+      target: { conversationType: 'assistant', conversationId: 'topic-1' },
+      browserOwner: 'route'
+    })
+    service.reportOwnership(requestId, 'main-1', true)
+    service.reportOwnership(requestId, 'sub-1', true)
+    await expect(owner).resolves.toBe('sub-1')
+  })
+
+  it('gives the first page to a window still routing the topic over a focused window that only retains it', async () => {
+    mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
+      type === WindowType.Main
+        ? [windowInfo('main-1', WindowType.Main, { isFocused: true })]
+        : [windowInfo('sub-1', WindowType.SubWindow)]
+    )
+    const owner = service.findBrowserOwner('topic-1', new AbortController().signal)
+    const requestId = ownershipRequestId()
+    expect(mocks.send).toHaveBeenCalledWith('sub-1', 'navigation.conversation_ownership_requested', {
+      requestId,
+      target: { conversationType: 'assistant', conversationId: 'topic-1' },
+      browserOwner: 'route'
+    })
+    service.reportOwnership(requestId, 'main-1', false)
+    service.reportOwnership(requestId, 'sub-1', true)
+    await expect(owner).resolves.toBe('sub-1')
+    expect(mocks.send).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'navigation.conversation_ownership_requested',
+      expect.objectContaining({ browserOwner: 'retained' })
+    )
+  })
+
+  it('falls back to a turn-retained browser owner only after every window reports no topic route', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const owner = service.findBrowserOwner('topic-1', controller.signal)
+    try {
+      // A window that has not answered may still route the topic, so retry the route probe.
+      const unanswered = ownershipRequestId()
+      service.reportOwnership(unanswered, 'main-1', false)
+      await vi.advanceTimersByTimeAsync(250)
+      const routeRequest = ownershipRequestId()
+      expect(routeRequest).not.toBe(unanswered)
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'navigation.conversation_ownership_requested',
+        expect.objectContaining({ browserOwner: 'retained' })
+      )
+
+      service.reportOwnership(routeRequest, 'main-1', false)
+      service.reportOwnership(routeRequest, 'sub-1', false)
+      await vi.advanceTimersByTimeAsync(0)
+      const retainedRequest = ownershipRequestId()
+      expect(mocks.send).toHaveBeenCalledWith('main-1', 'navigation.conversation_ownership_requested', {
+        requestId: retainedRequest,
+        target: { conversationType: 'assistant', conversationId: 'topic-1' },
+        browserOwner: 'retained'
+      })
+      service.reportOwnership(retainedRequest, 'main-1', true)
+      service.reportOwnership(retainedRequest, 'sub-1', false)
+      await expect(owner).resolves.toBe('main-1')
+    } finally {
+      controller.abort()
+      await owner.catch(() => undefined)
+      vi.useRealTimers()
+    }
+  })
+
+  it('discovers a minimized detached browser owner without querying the hidden standby', async () => {
+    mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
+      type === WindowType.Main
+        ? [windowInfo('main-1', WindowType.Main, { isFocused: true })]
+        : [
+            windowInfo('sub-1', WindowType.SubWindow, { isVisible: false }),
+            windowInfo('sub-idle', WindowType.SubWindow, { isVisible: false })
+          ]
+    )
+    mocks.getWindow.mockImplementation((id: string) => ({
+      ...subWindow,
+      isMinimized: () => id === 'sub-1'
+    }))
+    const controller = new AbortController()
+    const owner = service.findBrowserOwner('topic-1', controller.signal)
+    try {
+      const requestId = ownershipRequestId()
+      expect(ownershipRequestId('sub-1')).toBe(requestId)
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        'sub-idle',
+        'navigation.conversation_ownership_requested',
+        expect.anything()
+      )
+      service.reportOwnership(requestId, 'main-1', false)
+      service.reportOwnership(requestId, 'sub-1', true)
+      await expect(owner).resolves.toBe('sub-1')
+    } finally {
+      controller.abort()
+      await owner.catch(() => undefined)
+    }
+  })
+
   it.each([WindowType.Main, WindowType.SubWindow])('detects an active task only in the focused %s', async (type) => {
     let focused = true
     mocks.getWindowInfosByType.mockImplementation((candidate: WindowType) =>

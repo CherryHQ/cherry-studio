@@ -2592,6 +2592,8 @@ describe('AiStreamManager', () => {
         startSingle(mgr, { topicId, modelId: 'provider-a::model-a', request: req(topicId), listeners: [] })
       })
       await entered
+      expect(mgr.isDispatchLocked(topicId)).toBe(true)
+      expect(mgr.isDispatchLocked('unrelated')).toBe(false)
       const stopping = mgr.abortAndDrain(topicId, 'remote-cancel', () => {
         if (execution !== 'old') throw new Error('Execution changed')
       })
@@ -2599,6 +2601,7 @@ describe('AiStreamManager', () => {
       release()
       await admission
       await rejected
+      expect(mgr.isDispatchLocked(topicId)).toBe(false)
       expect(mgr.inspect(topicId)?.executions[0].abortSignal.aborted).toBe(false)
       expect(mockStopSession).not.toHaveBeenCalled()
     })
