@@ -1,4 +1,4 @@
-import { type FSWatcher, watch } from 'node:fs'
+import { type FSWatcher, readFileSync, watch } from 'node:fs'
 import path from 'node:path'
 
 import { normalizeWorkspaceKeyPath } from './repo'
@@ -24,26 +24,53 @@ function isWatcherLimitError(error: unknown): boolean {
   return code === 'EMFILE' || code === 'ENOSPC' || code === 'ENFILE'
 }
 
+/**
+ * Resolves the parent directory of the checked-out branch's loose ref when the branch name
+ * contains slashes (e.g. `feature/x` -> `<commonDir>/refs/heads/feature`), so single-layer
+ * inotify watches on Linux still observe ref-only mutations like `git reset --soft HEAD~1`.
+ */
+function resolveNestedBranchRefParentDir(canonicalCommon: string, canonicalGitDir: string): string | null {
+  try {
+    const raw = readFileSync(path.join(canonicalGitDir, 'HEAD'), 'utf8').trim()
+    if (!raw.startsWith('ref: refs/heads/')) return null
+    const branchName = raw.slice('ref: refs/heads/'.length).trim()
+    if (!branchName.includes('/')) return null
+    const headsRoot = path.join(canonicalCommon, 'refs', 'heads')
+    const parentDir = path.dirname(path.join(headsRoot, ...branchName.split('/')))
+    const rel = path.relative(headsRoot, parentDir)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+    return parentDir
+  } catch {
+    return null
+  }
+}
+
 interface WatchedTarget {
   readonly watcher: FSWatcher
   readonly key: string
   readonly commonDir: string
 }
 
+interface FailedTarget {
+  readonly retryAt: number
+  readonly commonDir: string
+}
+
 /**
  * Single-layer, non-recursive `.git` metadata watcher per checkout (`<worktreeGitDir>`)
- * and shared repository (`<commonDir>` + `<commonDir>/refs/heads`).
+ * and shared repository (`<commonDir>`, `<commonDir>/refs/heads`, plus the current nested
+ * slash-branch ref parent directory when checked out on a hierarchical branch).
  *
  * Never opens recursive worktree watchers. Degrades gracefully on `EMFILE`/`ENOSPC` with
- * bounded retry backoff without crashing plugin activation, releases handles when owning
- * engines are evicted, and tears down cleanly on `dispose()`.
+ * bounded retry backoff without crashing plugin activation, releases handles and failure
+ * records when owning engines are evicted, and tears down cleanly on `dispose()`.
  */
 export class CheckoutMetadataWatcher {
   private readonly watchers = new Map<string, WatchedTarget>()
   private readonly debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly activeMutations = new Map<string, number>()
   private readonly suppressedUntil = new Map<string, number>()
-  private readonly failedRetryAfter = new Map<string, number>()
+  private readonly failedRetryAfter = new Map<string, FailedTarget>()
   private readonly watchFn: typeof watch
   private readonly debounceMs: number
   private readonly retryBackoffMs: number
@@ -78,14 +105,16 @@ export class CheckoutMetadataWatcher {
     if (currentTime < this.globalRetryAfter) {
       return false
     }
+    this.pruneExpiredFailures(currentTime)
 
     const canonicalCommon = normalizeWorkspaceKeyPath(commonDir)
     const canonicalGitDir = normalizeWorkspaceKeyPath(worktreeGitDir)
     const canonicalRoot = normalizeWorkspaceKeyPath(worktreeRoot)
 
-    const okCommon = this.attachDir(`common:${canonicalCommon}`, canonicalCommon, canonicalCommon, () =>
+    const okCommon = this.attachDir(`common:${canonicalCommon}`, canonicalCommon, canonicalCommon, () => {
+      this.syncNestedBranchRefDir(canonicalCommon, canonicalCommon)
       this.schedule(canonicalCommon, undefined)
-    )
+    })
     if (!okCommon && this.now() < this.globalRetryAfter) return false
 
     const refsHeads = path.join(canonicalCommon, 'refs', 'heads')
@@ -93,15 +122,20 @@ export class CheckoutMetadataWatcher {
       this.schedule(canonicalCommon, undefined)
     )
 
+    this.syncNestedBranchRefDir(canonicalCommon, canonicalGitDir)
+
     let okCheckout = okCommon
     if (canonicalGitDir !== canonicalCommon) {
       okCheckout =
-        this.attachDir(`wt:${canonicalGitDir}`, canonicalGitDir, canonicalCommon, () =>
+        this.attachDir(`wt:${canonicalGitDir}`, canonicalGitDir, canonicalCommon, () => {
+          this.syncNestedBranchRefDir(canonicalCommon, canonicalGitDir)
           this.schedule(canonicalCommon, canonicalRoot)
-        ) && okCommon
+        }) && okCommon
     }
 
-    if (okCheckout && this.failedRetryAfter.size === 0 && this.now() >= this.globalRetryAfter) {
+    const nowAfter = this.now()
+    this.pruneExpiredFailures(nowAfter)
+    if (okCheckout && this.failedRetryAfter.size === 0 && nowAfter >= this.globalRetryAfter) {
       this.degraded = false
     }
     return okCheckout && !this.degraded
@@ -154,13 +188,31 @@ export class CheckoutMetadataWatcher {
     return until !== undefined && this.now() < until
   }
 
+  private pruneExpiredFailures(currentTime: number): void {
+    for (const [key, failure] of this.failedRetryAfter) {
+      if (currentTime >= failure.retryAt) {
+        this.failedRetryAfter.delete(key)
+      }
+    }
+  }
+
+  private syncNestedBranchRefDir(canonicalCommon: string, canonicalGitDir: string): void {
+    if (this.disposed || this.now() < this.globalRetryAfter) return
+    const nestedDir = resolveNestedBranchRefParentDir(canonicalCommon, canonicalGitDir)
+    if (!nestedDir) return
+    const normalizedNested = normalizeWorkspaceKeyPath(nestedDir)
+    this.attachDir(`refdir:${normalizedNested}`, nestedDir, canonicalCommon, () =>
+      this.schedule(canonicalCommon, undefined)
+    )
+  }
+
   unwatchCheckout(worktreeGitDir: string): void {
     const canonicalGitDir = normalizeWorkspaceKeyPath(worktreeGitDir)
     this.closeWatcher(`wt:${canonicalGitDir}`)
     this.failedRetryAfter.delete(`wt:${canonicalGitDir}`)
   }
 
-  /** Releases every watcher handle, timer, and state entry owned by `commonDir` (called on engine eviction). */
+  /** Releases every watcher handle, timer, and failure state owned by `commonDir` (called on engine eviction). */
   unwatchRepo(commonDir: string): void {
     const canonicalCommon = normalizeWorkspaceKeyPath(commonDir)
     this.clearTimersForRepo(canonicalCommon)
@@ -171,8 +223,8 @@ export class CheckoutMetadataWatcher {
         this.closeWatcher(key)
       }
     }
-    for (const key of this.failedRetryAfter.keys()) {
-      if (key === `common:${canonicalCommon}` || key === `refs:${canonicalCommon}`) {
+    for (const [key, failure] of this.failedRetryAfter) {
+      if (failure.commonDir === canonicalCommon) {
         this.failedRetryAfter.delete(key)
       }
     }
@@ -196,10 +248,10 @@ export class CheckoutMetadataWatcher {
     this.watchers.clear()
   }
 
-  private recordFailure(key: string, error: unknown): void {
+  private recordFailure(key: string, commonDir: string, error: unknown): void {
     this.degraded = true
     const retryAt = this.now() + this.retryBackoffMs
-    this.failedRetryAfter.set(key, retryAt)
+    this.failedRetryAfter.set(key, { retryAt, commonDir })
     if (isWatcherLimitError(error)) {
       this.globalRetryAfter = Math.max(this.globalRetryAfter, retryAt)
     }
@@ -210,8 +262,8 @@ export class CheckoutMetadataWatcher {
     if (this.watchers.has(key)) return true
     const currentTime = this.now()
     if (currentTime < this.globalRetryAfter) return false
-    const targetRetryAt = this.failedRetryAfter.get(key)
-    if (targetRetryAt !== undefined && currentTime < targetRetryAt) return false
+    const targetFailure = this.failedRetryAfter.get(key)
+    if (targetFailure !== undefined && currentTime < targetFailure.retryAt) return false
 
     try {
       const watcher = this.watchFn(dirPath, { persistent: false }, (_eventType, filename) => {
@@ -220,14 +272,14 @@ export class CheckoutMetadataWatcher {
         onEvent()
       })
       watcher.on('error', (error) => {
-        this.recordFailure(key, error)
+        this.recordFailure(key, commonDir, error)
         this.closeWatcher(key)
       })
       this.failedRetryAfter.delete(key)
       this.watchers.set(key, { watcher, key, commonDir })
       return true
     } catch (error) {
-      this.recordFailure(key, error)
+      this.recordFailure(key, commonDir, error)
       return false
     }
   }

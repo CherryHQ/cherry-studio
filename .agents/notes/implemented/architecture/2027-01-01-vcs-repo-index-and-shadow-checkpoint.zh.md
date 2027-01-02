@@ -132,7 +132,7 @@ flowchart TD
 - **影子索引损坏或被 `Clear Cache` 清除：** 若 `<ctx.paths.cache>/vcs/shadow-indexes/...` 缺失或被 Git 拒绝，`ShadowCheckpointStore` 删除损坏的索引文件、从 `HEAD`（或未出生分支上与仓库对象格式对应的空树）重新初始化一次并完成快照，不中断智能体轮次。
 - **路径绑定影子身份、`alternates` 修复与外部 GC 对象丢失：** 由于 `repoKey` 由规范 `commonDir` 路径派生，影子存储按路径绑定；移动仓库目录会打开新的影子存储而非跨路径重映射 Checkpoint。在同一存储内，`ensureShadowRepo` 自动修复缺失或陈旧的 `<shadowRepo>/objects/info/alternates` 条目。若用户自行执行的 `git gc` 回收了经 `alternates` 引用的对象，`restoreCheckpoint` 在改动工作树前校验对象可达性并以 `NOT_FOUND` 快速安全报错。
 - **安全 Checkpoint 回滚：** `restoreCheckpoint` 先检查无未解决合并冲突（除非传入 `allowOverwriteConflicts`），检测目标树中与磁盘文件（含 `.gitignore` 忽略文件与超限文件）碰撞的路径，通过 `forceIncludePaths` 拍一张无上限恢复前安全快照以确保每个碰撞文件均可恢复，随后在一次性恢复索引上执行 `git --git-dir=<shadowRepo> --work-tree=<worktreeRoot> read-tree --reset -u <targetTree>`，同时保持非碰撞 `.gitignore` 文件、用户 `HEAD`、分支引用、用户 `.git/index` 与 reflog 完好无损。
-- **维护锁冲突或旧版 Git 不支持：** `RepoHealthAndMaintenance` 将 `multi-pack-index` 门控在 Git ≥ 2.20、`git maintenance` 门控在 Git ≥ 2.29、`repack --geometric --write-midx` 门控在 Git ≥ 2.34，对不支持的二级 repack 显式报告能力跳过并保留一级派生索引维护；探测遇忙时保留待执行报告并在下一次空闲窗口立即重试而不浪费 1 小时探针配额；锁冲突进入 30 分钟按仓库退避冷却期。
+- **维护锁冲突或旧版 Git 不支持：** `RepoHealthAndMaintenance` 在健康仓库上直接返回 `healthy` 而不调用能力探测（冷启动健康仓库 0 次 `git --version`），将 `multi-pack-index` 门控在 Git ≥ 2.20、`--task=incremental-repack` 门控在 Git ≥ 2.30、`--task=pack-refs` 门控在 Git ≥ 2.31（2.30 上回退 `pack-refs --all`）、`repack --geometric --write-midx` 门控在 Git ≥ 2.34，对不支持的二级 repack 显式报告能力跳过并保留一级派生索引维护；探测遇忙时保留待执行报告并在下一次空闲窗口立即重试而不浪费 1 小时探针配额；锁冲突进入 30 分钟按仓库退避冷却期。
 - **`fs.watch` 不可用或触发 `EMFILE`：** `CheckoutMetadataWatcher` 标记自身降级、关闭失败句柄、施加有界重试退避（默认 30 秒）以避免反复重试风暴，并回退至读取时的 `HEAD`/`index` mtime 核验，不导致激活崩溃。
 
 ## 可证伪假设与重审条件
@@ -177,7 +177,7 @@ flowchart TD
 
 - 稳态 Git CLI 进程数整体下降约 90%：`getStatus`（11–18 → 1）、`changes.overview`（22–32 → 已监听且无变更 0 / 脏刷新 ≤ 3）、`listCheckoutRefs`（8 → 1）、`agentContextProvider`（4–5 → 0）、按轮快照捕获（19+ → 默认 0–4 / 接入工作树脏信号 0–3）。
 - 按轮快照与未来 Turn Git Checkpoint 对用户仓库写入 0 个松散对象、pack 或引用；退化的多 packfile 仓库在空闲期自动获得无损 `multi-pack-index` 与 `commit-graph` 加速，彻底无需编码智能体介入。
-- 影子裸仓库将快照与 Checkpoint 对象隔离于 `ctx.paths.data/checkpoints/`（配合 5 MiB 单文件上限、随 50 轮淘汰释放的 `refs/cherry/turns/*` GC 锚点及 `pruneCheckpoints` API）；周期性后台自动清理定时任务尚未启用，将随未来 Turn Git Checkpoint UI 一并接入。
+- 影子裸仓库将快照与 Checkpoint 对象隔离于 `ctx.paths.data/checkpoints/`（配合 5 MiB 单文件上限、随 50 轮淘汰释放的 `refs/cherry/turns/*` GC 锚点、轮次淘汰触发的节流空闲 `gcShadowRepo` 及显式 `pruneCheckpoints` API）。
 - 单层 `.git` 元数据监听保持极低 FD 占用，严格按 `commonDir` 隔离失效范围（绝不波及无关仓库）、在空闲引擎淘汰时释放句柄，并为主检出与 linked worktree 均发出原生变更事件；待后续宿主接入工作区文件变更信号并调用 `tracker.setWatchingWorktree(true)` + `tracker.bumpWorktree()` 时，即可自动激活 Cherry 外部文件编辑场景下的全零进程稳态缓存。
 
 ## 验证

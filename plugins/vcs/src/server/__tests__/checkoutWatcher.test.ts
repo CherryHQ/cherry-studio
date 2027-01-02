@@ -347,5 +347,51 @@ describe('CheckoutTracker dirtyGeneration freshness, metadata watching, and disp
     } finally {
       flakyWatcher.dispose()
     }
+
+    // 4. Failed linked-worktree EMFILE -> unwatchRepo -> unrelated repo recovers cleanly (no stuck degraded state).
+    let wtNow = 20_000
+    let failLinkedWt = true
+    const linkedWtGitDir = path.join(repo, '.git', 'worktrees', 'wt-emfile')
+    const wtRecoveryWatcher = new CheckoutMetadataWatcher({
+      debounceMs: 20,
+      retryBackoffMs: 30_000,
+      now: () => wtNow,
+      watchFn: ((dir: string) => {
+        if (failLinkedWt && dir === linkedWtGitDir) {
+          throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })
+        }
+        return { on: () => {}, close: vi.fn() } as unknown as FSWatcher
+      }) as typeof watch,
+      onGitMetaChanged: () => {}
+    })
+    try {
+      expect(wtRecoveryWatcher.watchCheckout(path.join(repo, '.git'), linkedWtGitDir, linkedA)).toBe(false)
+      expect(wtRecoveryWatcher.isDegraded).toBe(true)
+      wtRecoveryWatcher.unwatchRepo(path.join(repo, '.git'))
+      failLinkedWt = false
+      wtNow += 30_000
+      expect(wtRecoveryWatcher.watchCheckout(path.join(repoB, '.git'), path.join(repoB, '.git'), repoB)).toBe(true)
+      expect(wtRecoveryWatcher.isDegraded).toBe(false)
+    } finally {
+      wtRecoveryWatcher.dispose()
+    }
+
+    // 5. Hierarchical slash-branch ref-only update (`git reset --soft HEAD~1` on `feat/nested/topic`) fires watcher.
+    sh(repoB, 'checkout', '-b', 'feat/nested/topic')
+    await writeFile(path.join(repoB, 'b.txt'), 'repo-b-v2\n')
+    sh(repoB, 'add', 'b.txt')
+    sh(repoB, 'commit', '-m', 'second commit on nested branch')
+    const nestedEvents: Array<{ commonDir: string; worktreeRoot?: string }> = []
+    const nestedWatcher = new CheckoutMetadataWatcher({
+      debounceMs: 25,
+      onGitMetaChanged: (evt) => nestedEvents.push(evt)
+    })
+    try {
+      expect(nestedWatcher.watchCheckout(path.join(repoB, '.git'), path.join(repoB, '.git'), repoB)).toBe(true)
+      sh(repoB, 'reset', '--soft', 'HEAD~1')
+      await vi.waitFor(() => expect(nestedEvents.length).toBeGreaterThan(0), { timeout: 2_000 })
+    } finally {
+      nestedWatcher.dispose()
+    }
   })
 })
