@@ -9,6 +9,7 @@ import { isEmpty } from 'es-toolkit/compat'
 import { application } from '@application'
 import { formatPrivateKey, hasProviderConfig, type StringKeys } from '@cherrystudio/ai-core/provider'
 import type { CherryInProviderSettings } from '@cherrystudio/ai-sdk-provider'
+import { loggerService } from '@logger'
 import { providerService, type ResolvedProviderApiKey } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
 import { copilotService } from '@main/services/CopilotService'
@@ -32,6 +33,7 @@ import {
   isBareVertexApiHost,
   isWithTrailingSharp,
   withoutTrailingApiVersion,
+  withoutTrailingSharp,
   withoutTrailingSlash
 } from '@shared/utils/api'
 import { isGenerateImageModel } from '@shared/utils/model'
@@ -255,6 +257,62 @@ function withoutCredential(build: ProviderConfigBuilder): ConfigBuilderEntry['bu
     config: await build(ctx),
     credentialReceipt: { attribution: 'unknown' }
   })
+}
+
+const logger = loggerService.withContext('ProviderConfig')
+
+/** Returns the endpoint URL to call verbatim when `completePath` is enabled for this endpoint. */
+function resolveCompletePathUrl(
+  provider: Provider,
+  endpointType: EndpointType | undefined,
+  baseUrl: string
+): string | undefined {
+  if (!endpointType || provider.endpointConfigs?.[endpointType]?.completePath !== true) return undefined
+  return withoutTrailingSharp(baseUrl.trim()) || undefined
+}
+
+/**
+ * The configured complete-path URL carrying the query the caller built. The URL the SDK assembles is
+ * discarded so the configured route is used, but its query string is not: the Google SDK puts the
+ * required `alt=sse` there, and an endpoint that returns JSON instead of a stream breaks the parser.
+ * A parameter the configured URL already sets wins, so a user can override what the SDK asked for.
+ */
+function completePathTarget(url: string, input: RequestInfo | URL): string {
+  const source = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  let search: string
+  try {
+    search = new URL(source).search
+  } catch {
+    return url
+  }
+  if (!search) return url
+  try {
+    const target = new URL(url)
+    for (const [key, value] of new URLSearchParams(search)) {
+      if (!target.searchParams.has(key)) target.searchParams.append(key, value)
+    }
+    return target.toString()
+  } catch {
+    return url
+  }
+}
+
+/** Redirects every request to `url`, logging only origin and path so keys in query strings never leak. */
+function sendToCompletePath(inner: typeof globalThis.fetch, url: string): typeof globalThis.fetch {
+  return (input, init) => {
+    const target = completePathTarget(url, input)
+    logger.debug('Sending request to complete-path endpoint', { url: redactUrlForLog(target) })
+    return inner(target, init)
+  }
+}
+
+function redactUrlForLog(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return '[invalid url]'
+  }
 }
 
 /** Endpoint priority: `model.endpointTypes[0]` > `provider.defaultChatEndpoint` > fallback. */
@@ -548,6 +606,11 @@ export async function resolveProviderAiSdkConfig(
     : declaredUpstreamBodyLimit(provider)
   config.providerSettings.fetch =
     bodyLimit !== undefined ? withRequestBodyLimitGuard(streamFetch, bodyLimit) : streamFetch
+
+  const completePathUrl = resolveCompletePathUrl(provider, endpointType, baseUrl)
+  if (completePathUrl) {
+    config.providerSettings.fetch = sendToCompletePath(config.providerSettings.fetch, completePathUrl)
+  }
 
   return {
     config,

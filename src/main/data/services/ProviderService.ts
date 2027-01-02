@@ -483,6 +483,11 @@ function projectEndpointConfigOverrides(
       )
     )
     if (Object.keys(dialect).length > 0) override.dialect = dialect
+    // completePath is user-owned, like baseUrl: persist it as a delta so the read path can
+    // rebuild the endpoint the user asked for instead of silently dropping the flag.
+    if (config.completePath !== undefined && config.completePath !== presetConfig?.completePath) {
+      override.completePath = config.completePath
+    }
     if (presetProviderId === null && storedConfigs?.[ep]?.adapterFamily !== undefined) {
       override.adapterFamily = storedConfigs[ep].adapterFamily
     }

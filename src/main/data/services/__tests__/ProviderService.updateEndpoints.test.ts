@@ -111,6 +111,45 @@ describe('ProviderService.update — endpoint config overrides', () => {
     expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.adapterFamily).toBe('cherryin')
   })
 
+  it('keeps completePath through the write projection and the runtime read', async () => {
+    providerService.create({
+      providerId: 'complete-path-gateway',
+      name: 'Complete Path Gateway',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://gateway.example.com/v1/chat/completions',
+          completePath: true
+        },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://gateway.example.com/v1/responses' }
+      }
+    })
+
+    const [row] = await dbh.db
+      .select()
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, 'complete-path-gateway'))
+
+    // The flag is user-owned, so the row keeps it as a delta; the endpoint that did not opt in
+    // records no flag at all.
+    expect(row.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual({
+      baseUrl: 'https://gateway.example.com/v1/chat/completions',
+      completePath: true
+    })
+    expect(row.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]).toEqual({
+      baseUrl: 'https://gateway.example.com/v1/responses'
+    })
+
+    // The runtime read rebuilds the endpoint through the registry merge: dropping the flag there
+    // would send requests back through the appended endpoint path.
+    const runtime = providerService.getByProviderId('complete-path-gateway')
+    expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toMatchObject({
+      baseUrl: 'https://gateway.example.com/v1/chat/completions',
+      completePath: true
+    })
+    expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.completePath).toBeUndefined()
+  })
+
   it('preserves a main-only legacy adapterFamily when a custom provider baseUrl is updated', async () => {
     await dbh.db.insert(userProviderTable).values({
       providerId: 'custom-newapi-relay',

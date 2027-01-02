@@ -1172,6 +1172,67 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 
+  describe('completePath endpoints', () => {
+    const buildCustomProvider = (baseUrl: string, completePath?: boolean) =>
+      makeProvider({
+        id: 'my-gateway',
+        name: 'My Gateway',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, ...(completePath !== undefined && { completePath }) }
+        },
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+    const model = makeModel({ id: 'my-gateway::gpt-4o', apiModelId: 'gpt-4o' })
+    const sendThroughConfig = async (
+      provider: ReturnType<typeof makeProvider>,
+      input = 'https://ignored.example.com/chat/completions'
+    ) => {
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+      const config = await providerToAiSdkConfig(provider, model)
+      await (config.providerSettings as { fetch: typeof fetch }).fetch(input, {
+        method: 'POST',
+        body: '{}'
+      })
+    }
+
+    it('sends the configured URL verbatim, without appending the endpoint path', async () => {
+      await sendThroughConfig(buildCustomProvider('https://gateway.example.com/custom/route', true))
+
+      expect(net.fetch).toHaveBeenCalledWith('https://gateway.example.com/custom/route', expect.anything())
+    })
+
+    it('keeps the query string and drops a trailing # marker', async () => {
+      await sendThroughConfig(buildCustomProvider('https://gateway.example.com/v9/run?lane=blue#', true))
+
+      expect(net.fetch).toHaveBeenCalledWith('https://gateway.example.com/v9/run?lane=blue', expect.anything())
+    })
+
+    it('keeps a query parameter the SDK put on the URL it built', async () => {
+      // The Google SDK asks for a stream with `alt=sse`; dropping it gets JSON back and breaks the parser.
+      await sendThroughConfig(
+        buildCustomProvider('https://gateway.example.com/custom/route', true),
+        'https://ignored.example.com/v1beta/models/gemini:streamGenerateContent?alt=sse'
+      )
+
+      expect(net.fetch).toHaveBeenCalledWith('https://gateway.example.com/custom/route?alt=sse', expect.anything())
+    })
+
+    it('lets the configured URL win over a parameter the caller also set', async () => {
+      await sendThroughConfig(
+        buildCustomProvider('https://gateway.example.com/v9/run?alt=json', true),
+        'https://ignored.example.com/v1beta/models/gemini:streamGenerateContent?alt=sse'
+      )
+
+      expect(net.fetch).toHaveBeenCalledWith('https://gateway.example.com/v9/run?alt=json', expect.anything())
+    })
+
+    it('does not rewrite the request URL when completePath is not enabled', async () => {
+      await sendThroughConfig(buildCustomProvider('https://gateway.example.com/custom/route'))
+
+      expect(net.fetch).toHaveBeenCalledWith('https://ignored.example.com/chat/completions', expect.anything())
+    })
+  })
+
   it.each([
     ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'claude-opus-5-5@default', true],
     ['aihubmix', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'claude-sonnet-4', true],
