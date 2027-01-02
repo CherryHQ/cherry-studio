@@ -98,6 +98,14 @@ describe('summarizeModelMessages', () => {
 })
 
 describe('resolveCompressionOutputTokens', () => {
+  it('honors a smaller model limit even when the context window is unknown', () => {
+    expect(resolveCompressionOutputTokens(undefined, 2048)).toBe(2048)
+  })
+
+  it('keeps the window budget when the model permits more output', () => {
+    expect(resolveCompressionOutputTokens(32768, 12000)).toBe(8192)
+  })
+
   it('never exceeds the window itself', () => {
     expect(resolveCompressionOutputTokens(1000)).toBeLessThan(1000)
   })

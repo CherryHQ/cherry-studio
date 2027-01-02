@@ -1,7 +1,11 @@
-import { generateText } from 'ai'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fileURLToPath } from 'node:url'
 
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { generateText } from 'ai'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { RegistryLoader } from '@cherrystudio/provider-registry/node'
+import { mergePresetModel } from '@data/services/ProviderRegistryService'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../__tests__/fixtures'
 import { resolveCompressionModel } from '../resolveCompressionModel'
@@ -77,6 +81,41 @@ describe('resolveCompressionModel', () => {
   it('budgets the summary against the compressor own window', async () => {
     expect((await resolveCompressionModel('opencode::small', CONVERSATION))?.contextWindow).toBe(8_000)
   })
+
+  const catalog = new URL('../../../../../packages/provider-registry/data/', import.meta.url)
+  const registry = new RegistryLoader({
+    models: fileURLToPath(new URL('models.json', catalog)),
+    providers: fileURLToPath(new URL('providers.json', catalog)),
+    providerModels: fileURLToPath(new URL('provider-models.json', catalog))
+  })
+
+  it.each([
+    ['qwencloud', 'qwen3-omni-flash', true],
+    ['qwencloud', 'qwen-omni-turbo', true],
+    ['openrouter', 'openai/gpt-audio', true],
+    ['openrouter', 'google/lyria-3-pro-preview', false],
+    ['gateway', 'google/gemini-3.8-live', false],
+    ['gateway', 'openai/gpt-realtime-2', false]
+  ] as const)('resolves %s %s for compression only when it supports chat', async (providerId, apiModelId, chat) => {
+    const offer = registry.findOverride(providerId, apiModelId)
+    assert.isNotNull(offer)
+    const preset = registry.findModel(offer.modelId)
+    assert.isNotNull(preset)
+    const model = mergePresetModel(preset, offer, providerId)
+    providerLookup.mockReturnValue(makeProvider({ id: providerId }))
+    modelLookup.mockReturnValue(model)
+    const descriptor = await resolveCompressionModel(model.id, CONVERSATION)
+    if (chat) expect(descriptor?.languageModel.modelId).toBe(apiModelId)
+    else expect(descriptor).toBeNull()
+  })
+
+  it.each([MODEL_CAPABILITY.EMBEDDING, MODEL_CAPABILITY.RERANK, MODEL_CAPABILITY.AUDIO_GENERATION])(
+    'rejects a saved %s model even when its provider can construct a language model',
+    async (capability) => {
+      modelLookup.mockReturnValue(makeModel({ capabilities: [capability] }))
+      expect(await resolveCompressionModel('opencode::small', CONVERSATION)).toBeNull()
+    }
+  )
 
   it('reports a null window when the compressor row declares none', async () => {
     modelLookup.mockReturnValue(makeModel({ contextWindow: undefined }))

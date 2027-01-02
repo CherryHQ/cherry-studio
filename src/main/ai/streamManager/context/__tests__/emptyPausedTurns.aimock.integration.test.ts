@@ -1,5 +1,6 @@
 import { setupAiPipeline } from '@test-helpers/ai'
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -89,11 +90,20 @@ describe('chat stop before first output and next turn (@copilotkit/aimock)', () 
     stalled?.close()
     stalled = undefined
     vi.restoreAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
   })
 
-  it.each([1, 2])(
-    'persists an empty pause and delivers the next reply without resending the stopped instruction (conversation %s)',
-    async () => {
+  it.each([false, true])(
+    'delivers the next reply without resending the stopped instruction (unavailable compressor: %s)',
+    async (unavailable) => {
+      if (unavailable) {
+        MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', true)
+        MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', true)
+        MockMainPreferenceServiceUtils.setPreferenceValue(
+          'chat.context_settings.compress.model_id',
+          'stop-test::missing'
+        )
+      }
       const topic = topicService.create({ name: 'Stop before output' })
       const subscriber: StreamListener = {
         id: 'stop-test',
@@ -117,7 +127,10 @@ describe('chat stop before first output and next turn (@copilotkit/aimock)', () 
       stalled = undefined
       const pausedId = topicService.getById(topic.id).activeNodeId!
       const paused = messageService.getById(pausedId)
-      expect(paused).toMatchObject({ role: 'assistant', status: 'paused', data: { parts: [] } })
+      expect(paused).toMatchObject({ role: 'assistant', status: 'paused' })
+      expect(paused.data.parts).toMatchObject(
+        unavailable ? [{ type: 'data-compaction-anchor', data: { status: 'failed', reason: 'model-unavailable' } }] : []
+      )
 
       ai.on({ model: 'test-model' }, { content: 'Hello!' })
       await manager.dispatch(subscriber, {

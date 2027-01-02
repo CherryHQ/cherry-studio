@@ -11,7 +11,14 @@
  * (`summarizeModelMessages`) and in-loop (`compactModelMessages`) paths.
  */
 import type { LanguageModelV3Message, LanguageModelV3Prompt, LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { generateText, type LanguageModel, type LanguageModelMiddleware, type ModelMessage, pruneMessages } from 'ai'
+import {
+  generateText,
+  type LanguageModel,
+  type LanguageModelMiddleware,
+  type ModelMessage,
+  pruneMessages,
+  streamText
+} from 'ai'
 
 import { fromAISDK, repairToolResultNames, toAISDK } from './adapter'
 import { Janitor, summarizeHistory, type SummarizeHistoryOptions } from './janitor'
@@ -61,15 +68,16 @@ const COMPRESSION_OUTPUT_WINDOW_RATIO = 0.25
 /**
  * Output budget for a compression call against a model with `contextWindow`.
  * Scales with the window and is clamped to the range the prompt actually needs.
- * With no window known, falls back to the floor.
+ * The model's output ceiling also applies to the fallback when the window is unknown.
  */
-export function resolveCompressionOutputTokens(contextWindow?: number): number {
+export function resolveCompressionOutputTokens(contextWindow?: number, maxOutputTokens?: number): number {
+  const modelLimit = maxOutputTokens !== undefined && maxOutputTokens >= 1 ? Math.floor(maxOutputTokens) : Infinity
   if (!contextWindow || !Number.isFinite(contextWindow) || contextWindow <= 0) {
-    return COMPRESSION_MIN_OUTPUT_TOKENS
+    return Math.min(modelLimit, COMPRESSION_MIN_OUTPUT_TOKENS)
   }
   const share = Math.floor(contextWindow * COMPRESSION_OUTPUT_WINDOW_RATIO)
   // Never hand out more than the window itself can hold.
-  const ceiling = Math.min(COMPRESSION_MAX_OUTPUT_TOKENS, Math.max(1, contextWindow - 1))
+  const ceiling = Math.min(modelLimit, COMPRESSION_MAX_OUTPUT_TOKENS, Math.max(1, contextWindow - 1))
   return Math.min(ceiling, Math.max(COMPRESSION_MIN_OUTPUT_TOKENS, share))
 }
 
@@ -326,7 +334,8 @@ function toCompressRole(role: string): CompressRole {
 export function createCompressionAdapter(
   model: LanguageModel,
   maxOutputTokens: number = COMPRESSION_MIN_OUTPUT_TOKENS,
-  abortSignal?: AbortSignal
+  abortSignal?: AbortSignal,
+  stream = false
 ): (messages: ContextMessage[]) => Promise<string> {
   return async (messages: ContextMessage[]): Promise<string> => {
     const formatted = messages.map((m): { role: CompressRole; content: string } => {
@@ -351,12 +360,20 @@ export function createCompressionAdapter(
       }
     })
 
-    const { text, finishReason } = await generateText({
-      model,
-      messages: formatted,
-      maxOutputTokens,
-      abortSignal
-    })
+    const settings = { model, messages: formatted, maxOutputTokens, abortSignal }
+    // Preserve the provider error for the caller even if the stream produced partial text.
+    let streamError: unknown
+    const recordError = (error: unknown) => {
+      streamError = error
+    }
+    const result = stream
+      ? streamText({ ...settings, onError: ({ error }) => recordError(error) })
+      : await generateText(settings)
+    if ('consumeStream' in result) {
+      await result.consumeStream({ onError: recordError })
+      if (streamError !== undefined) throw streamError
+    }
+    const finishReason = await result.finishReason
 
     if (finishReason === 'length') throw new Error('Compaction summary exceeded the output token limit')
     if (finishReason === 'error' || finishReason === 'content-filter' || finishReason === 'tool-calls') {
@@ -369,12 +386,14 @@ export function createCompressionAdapter(
     // and substituting a placeholder here made the summary look non-empty, so
     // those guards never fired and the folded turns were replaced by the
     // placeholder — i.e. the history was silently dropped.
-    return text
+    return result.text
   }
 }
 
 /** Options for {@link summarizeModelMessages}. */
 export interface SummarizeMessagesOptions extends SummarizeHistoryOptions {
+  /** Use streaming transport for providers that require it even for text summaries. */
+  stream?: boolean
   /**
    * Output budget for the summarize call. Derive it from the compression
    * model's window via {@link resolveCompressionOutputTokens} — a fixed value
@@ -402,7 +421,7 @@ export async function summarizeModelMessages(
   model: LanguageModel,
   opts: SummarizeMessagesOptions = {}
 ): Promise<string> {
-  const { maxOutputTokens, ...summarizeOpts } = opts
+  const { maxOutputTokens, stream, ...summarizeOpts } = opts
   const ir = fromModelMessages(messages).filter((m) => m.role !== 'system')
-  return summarizeHistory(ir, createCompressionAdapter(model, maxOutputTokens), summarizeOpts)
+  return summarizeHistory(ir, createCompressionAdapter(model, maxOutputTokens, undefined, stream), summarizeOpts)
 }

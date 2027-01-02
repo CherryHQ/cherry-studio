@@ -994,7 +994,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       d >= 0 ? manifestPaths(d) : undefined
     )
 
-    const on = contextSettings.enabled && contextSettings.compress.enabled && Boolean(compressionModel)
+    const on = contextSettings.enabled && contextSettings.compress.enabled
     const serve = (rows_: typeof effective) => ({
       messages: rows_.map((r) => this.toServed(r)),
       retainedContext,
@@ -1013,7 +1013,15 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       }
     }
     if (!on) return serve(effective)
-    if (!compressionModel) return serve(effective)
+    if (!compressionModel) {
+      compactionAnchors = [
+        {
+          id: `compression-model:${topicId}`,
+          data: { status: 'failed', reason: 'model-unavailable', phase: 'turn-start' }
+        }
+      ]
+      return serve(effective)
+    }
 
     // `contextWindow` is optional on `Model` (custom / v1-imported / CherryAI
     // rows can omit it). Without one there is no budget to compact against —
@@ -1075,9 +1083,10 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // model's: an explicitly picked 8k compressor on a 128k chat would
       // otherwise be handed a 128k-derived budget and overflow immediately.
       const compressionWindow = compressionModel.contextWindow ?? minContextWindow
-      const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
+      const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow, compressionModel.maxOutputTokens)
       compactionSink(anchorId, { status: 'compacting', phase: 'turn-start', startedAt })
       const summary = await summarizeModelMessages(modelMessages, compressionModel.languageModel, {
+        stream: compressionModel.stream,
         maxOutputTokens,
         maxInputTokens: Math.max(
           COMPACTION_MIN_INPUT_BUDGET,

@@ -149,19 +149,19 @@ export function computeKeepRecentTurns(messages: ModelMessage[], keepBudget: num
 export const inLoopCompactionFeature: RequestFeature = {
   name: 'in-loop-compaction',
   applies: (scope) => {
-    if (scope.request.contextOwner === 'caller') return false
+    if (!scope.hasMessageAnchor || scope.request.contextOwner === 'caller') return false
     const topicId = scope.request.conversation.topicId
     if (!topicId) return false
     if (isAgentSessionTopic(topicId)) return false
     if (temporaryChatService.hasTopic(topicId)) return false
-    return Boolean(scope.contextSettings.enabled && scope.contextSettings.compress.enabled && scope.compressionModel)
+    return Boolean(scope.contextSettings.enabled && scope.contextSettings.compress.enabled)
   },
   contributeModelAdapters: (scope) => {
     const compressor = scope.compressionModel
     const window =
       resolveContextWindow(compressor?.contextWindow ?? undefined) ?? resolveContextWindow(scope.model.contextWindow)
     if (!compressor || !window) return []
-    const maxOutputTokens = resolveCompressionOutputTokens(window)
+    const maxOutputTokens = resolveCompressionOutputTokens(window, compressor.maxOutputTokens)
     const middleware = createOverflowRecoveryMiddleware(async (prompt, signal) => {
       const history = fromAISDK(prompt)
       const conversation = history.filter((message) => message.role !== 'system')
@@ -175,7 +175,12 @@ export const inLoopCompactionFeature: RequestFeature = {
       try {
         const compacted = await compactHistory(
           history,
-          createCompressionAdapter(compressor.languageModel, maxOutputTokens, signal ?? scope.signal),
+          createCompressionAdapter(
+            compressor.languageModel,
+            maxOutputTokens,
+            signal ?? scope.signal,
+            compressor.stream
+          ),
           {
             keepRecentTurns,
             maxInputTokens: Math.max(
@@ -232,8 +237,14 @@ export const inLoopCompactionFeature: RequestFeature = {
   },
   contributeHooks: (scope) => {
     const compressor = scope.compressionModel
-    // `applies()` already guards compressionModel; this narrows the type.
-    if (!compressor) return {}
+    if (!compressor) {
+      scope.compactionSink?.(`compression-model:${scope.request.conversation.id}`, {
+        status: 'failed',
+        reason: 'model-unavailable',
+        phase: 'turn-start'
+      })
+      return {}
+    }
     const model = compressor.languageModel
     // A budget against a known window is the whole point of compaction, but
     // `contextWindow` is optional on `Model` (custom / v1-imported / CherryAI
@@ -309,7 +320,7 @@ export const inLoopCompactionFeature: RequestFeature = {
         // Same budgeting as the turn-start path: the summarize call is itself a
         // window-bound request, so cap its input and size its output from the
         // window instead of a fixed constant.
-        const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
+        const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow, compressor.maxOutputTokens)
         // Summarizing is a full model round-trip in the middle of a tool loop —
         // seconds of apparent silence. Announce it so the UI can say so; the
         // same part id is replaced by the `done` event below.
@@ -321,6 +332,7 @@ export const inLoopCompactionFeature: RequestFeature = {
         let compacted: ModelMessage[]
         try {
           compacted = await compactModelMessages(candidate, model, {
+            stream: compressor.stream,
             keepRecentTurns,
             maxOutputTokens,
             maxInputTokens: Math.max(

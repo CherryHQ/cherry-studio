@@ -268,6 +268,7 @@ describe('SessionListOptionsMenu', () => {
       bridge.dispose()
     })
     badgeMocks.entries = [...registry.getExtensions(agentSessionSidebarBadgeSlot)]
+    await waitFor(() => expect(testI18n.hasResourceBundle('en-US', getPluginI18nNamespace(vcs.id))).toBe(true))
     prefMocks.showValue = {
       ...DEFAULT_AGENT_SESSION_SHOW_CONFIG,
       time: true,

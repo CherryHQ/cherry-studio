@@ -1,6 +1,6 @@
 import type { DragDropManager } from '@dnd-kit/dom'
 import { useDragDropManager } from '@dnd-kit/react'
-import { act } from '@testing-library/react'
+import { act, waitFor } from '@testing-library/react'
 import { type ComponentType, type ReactNode, useEffect } from 'react'
 
 import { installDndDomStubs } from './dndDomStubs'
@@ -88,6 +88,12 @@ function pressKey(target: Element, code: 'Space' | 'Escape') {
 export async function startRowDrag(sourceId: string) {
   installDndDomStubs()
   const manager = managerFor(sourceId)
+  // The keyboard sensor ignores Space until the previous drop finishes its deferred cleanup.
+  if (!manager.dragOperation.status.idle) {
+    await waitFor(() => {
+      if (!manager.dragOperation.status.idle) throw new Error('Previous row drop did not finish')
+    })
+  }
   const draggable = manager.registry.draggables.get(sourceId)
   const element = draggable?.handle ?? draggable?.element
   if (!(element instanceof HTMLElement)) throw new Error(`Row ${sourceId} cannot be dragged`)

@@ -86,6 +86,12 @@ export const isTextToImageModel = (model: Model): boolean =>
   model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) &&
   !model.capabilities.includes(MODEL_CAPABILITY.REASONING)
 
+const isAudioChatModel = (model: Model): boolean =>
+  model.supportsChat === true ||
+  (isFunctionCallingModel(model) &&
+    model.inputModalities?.includes(MODALITY.TEXT) === true &&
+    model.outputModalities?.includes(MODALITY.TEXT) === true)
+
 export const isNonChatModel = (model: Model): boolean =>
   model.supportsChat === false ||
   endpointImpliedCapability(model.endpointTypes?.[0]) != null ||
@@ -93,8 +99,7 @@ export const isNonChatModel = (model: Model): boolean =>
   isRerankModel(model) ||
   isGenerateImageModel(model) ||
   isGenerateVideoModel(model) ||
-  isGenerateAudioModel(model) ||
-  isTextToSpeechModel(model) ||
+  (isGenerateAudioModel(model) && !isAudioChatModel(model)) ||
   isSpeechToTextModel(model)
 
 /**
