@@ -89,6 +89,18 @@ describe('splitPlantUmlPages', () => {
     ])
   })
 
+  it('uses ASCII trim semantics for comment lines and block-comment tails during continuations', () => {
+    for (const line of ["\u00A0' c", "\u00A0/' c '/", "\u2003/' c '/", "/' c '/\u00A0", "/' c '/\u2003"]) {
+      const source = ['@startuml', 'Alice -> Bob: first \\', line, 'newpage', 'Bob -> Alice: second', '@enduml'].join(
+        '\n'
+      )
+      expect(splitPlantUmlPages(source)).toEqual([
+        `@startuml\nAlice -> Bob: first \\\n${line}\n@enduml`,
+        '@startuml\nBob -> Alice: second\n@enduml'
+      ])
+    }
+  })
+
   it('starts a backslash continuation from a quote comment ending in a single backslash', () => {
     const withBackslash = [
       '@startuml',

@@ -140,6 +140,18 @@ ${tail}`)
     }
   )
 
+  it.each(["\u00A0' c", "\u00A0/' c '/", "\u2003/' c '/", "/' c '/\u00A0"])(
+    'ends a continuation on non-ASCII-whitespace comment-like line %j before newpage',
+    async (line) => {
+      const source = ['@startuml', 'Alice -> Bob: first \\', line, 'newpage', 'Bob -> Alice: second', '@enduml'].join(
+        '\n'
+      )
+      expect(await renderInWorker(source)).toEqual({
+        svgs: [expect.stringContaining('first'), expect.stringContaining('second')]
+      })
+    }
+  )
+
   it.each(['@pause', '\\pause', '!exit'])(
     'treats U+00A0-prefixed %s inside a note as literal text without suppressing newpage',
     async (directive) => {

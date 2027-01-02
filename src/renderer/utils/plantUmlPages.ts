@@ -59,12 +59,26 @@ function mapRawLineNumbers(rawSource: string, firstLine: number, trim: boolean):
   return Array.from({ length: countNewlines(source) + 1 }, (_, i) => startLine + i)
 }
 
+/** Matches Java's String.trim() leading bound (U+0000 through U+0020 only). */
+function javaTrimStart(text: string): string {
+  let start = 0
+  while (start < text.length && text.charCodeAt(start) <= 0x20) start++
+  return text.slice(start)
+}
+
+/** Matches Java's String.trim() trailing bound (U+0000 through U+0020 only). */
+function javaTrimEnd(text: string): string {
+  let end = text.length
+  while (end > 0 && text.charCodeAt(end - 1) <= 0x20) end--
+  return text.slice(0, end)
+}
+
 function isQuoteCommentLine(effective: string): boolean {
-  return effective.trimStart().startsWith("'")
+  return javaTrimStart(effective).startsWith("'")
 }
 
 function parseBlockCommentLine(effective: string): { closed: boolean; tail: string } | null {
-  const trimmed = effective.trimStart()
+  const trimmed = javaTrimStart(effective)
   if (!trimmed.startsWith("/'")) return null
   const rest = trimmed.slice(2)
   const closeIndex = rest.indexOf("'/")
@@ -73,15 +87,15 @@ function parseBlockCommentLine(effective: string): { closed: boolean; tail: stri
 
 function trimPageLines(pageLines: IndexedLine[]): IndexedLine[] {
   let start = 0
-  while (start < pageLines.length && pageLines[start].text.trim().length === 0) start++
+  while (start < pageLines.length && javaTrimStart(pageLines[start].text).length === 0) start++
   let end = pageLines.length
-  while (end > start && pageLines[end - 1].text.trim().length === 0) end--
+  while (end > start && javaTrimStart(pageLines[end - 1].text).length === 0) end--
   const sliced = pageLines.slice(start, end)
   if (sliced.length === 0) return sliced
   const result = sliced.slice()
-  result[0] = { text: result[0].text.trimStart(), line: result[0].line }
+  result[0] = { text: javaTrimStart(result[0].text), line: result[0].line }
   const last = result.length - 1
-  result[last] = { text: result[last].text.trimEnd(), line: result[last].line }
+  result[last] = { text: javaTrimEnd(result[last].text), line: result[last].line }
   return result
 }
 
@@ -187,7 +201,7 @@ export function splitPlantUmlPageSources(source: string): PlantUmlPage[] {
         prev.raw += line
         prev.effective += `\n${effective}`
         inComment = !blockComment.closed
-        if (blockComment.closed && blockComment.tail.trim().length > 0) {
+        if (blockComment.closed && javaTrimStart(blockComment.tail).length > 0) {
           continued = /(?<!\\)\\$/.test(blockComment.tail)
         }
       } else {
