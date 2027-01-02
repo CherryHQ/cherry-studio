@@ -14,6 +14,7 @@ const exportMenuOptions: TopicActionContext['exportMenuOptions'] = {
   image: true,
   joplin: true,
   markdown: true,
+  markdown_full: true,
   markdown_reason: true,
   notion: true,
   obsidian: true,

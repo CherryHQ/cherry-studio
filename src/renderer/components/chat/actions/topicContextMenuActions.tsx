@@ -39,6 +39,7 @@ export type TopicExportMenuOptions = Record<
   | 'joplin'
   | 'markdown'
   | 'markdown_reason'
+  | 'markdown_full'
   | 'notion'
   | 'obsidian'
   | 'plain_text'
@@ -372,6 +373,15 @@ const items: ActionDescriptor<TopicActionContext>[] = [
         order: 50,
         surface: 'menu',
         availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.markdown_reason })
+      },
+      {
+        id: 'topic.export.markdown-full',
+        commandId: 'topic.export.markdown-full',
+        label: ({ t }) => t('chat.topics.export.md.full'),
+        group: 'file',
+        order: 55,
+        surface: 'menu',
+        availability: ({ exportMenuOptions }) => ({ visible: exportMenuOptions.markdown_full })
       },
       {
         id: 'topic.export.word',

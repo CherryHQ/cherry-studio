@@ -27,6 +27,14 @@ export const messageExportTargets: {
     action: 'exportMessageAsMarkdown'
   },
   {
+    target: 'markdown-full',
+    option: 'markdown_full',
+    labelKey: 'chat.topics.export.md.full',
+    group: 'file',
+    commandId: 'message.exportMarkdownFull',
+    action: 'exportMessageAsMarkdown'
+  },
+  {
     target: 'word',
     option: 'docx',
     labelKey: 'chat.topics.export.word',

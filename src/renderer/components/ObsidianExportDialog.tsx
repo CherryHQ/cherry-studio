@@ -32,6 +32,7 @@ import {
   exportMarkdownToObsidian,
   messagesToMarkdown,
   messageToMarkdown,
+  messageToMarkdownFull,
   messageToMarkdownWithReasoning,
   topicToMarkdown
 } from '@renderer/services/ExportService'
@@ -232,6 +233,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   const dismissed = useRef(false)
   const [submitting, setSubmitting] = useState(false)
   const [exportReasoning, setExportReasoning] = useState(false)
+  const [exportTools, setExportTools] = useState(false)
 
   useEffect(() => {
     void ipcApi
@@ -271,13 +273,15 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       if (rawContent) {
         markdown = rawContent
       } else if (topic) {
-        markdown = await topicToMarkdown(topic, exportReasoning, undefined, undefined, undefined, true)
+        markdown = await topicToMarkdown(topic, exportReasoning, undefined, undefined, undefined, true, exportTools)
       } else if (messages && messages.length > 0) {
-        markdown = await messagesToMarkdown(messages, exportReasoning, undefined, undefined, true)
+        markdown = await messagesToMarkdown(messages, exportReasoning, undefined, undefined, true, exportTools)
       } else if (message) {
-        markdown = exportReasoning
-          ? await messageToMarkdownWithReasoning(message, undefined, undefined, true)
-          : await messageToMarkdown(message, undefined, undefined, true)
+        markdown = exportTools
+          ? await messageToMarkdownFull(message, undefined, undefined, true)
+          : exportReasoning
+            ? await messageToMarkdownWithReasoning(message, undefined, undefined, true)
+            : await messageToMarkdown(message, undefined, undefined, true)
       } else {
         markdown = ''
       }
@@ -502,6 +506,15 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
           {!rawContent && (
             <FormRow label={i18n.t('chat.topics.export.obsidian_reasoning')}>
               <Switch checked={exportReasoning} onCheckedChange={setExportReasoning} />
+            </FormRow>
+          )}
+          {!rawContent && (
+            <FormRow label={i18n.t('chat.topics.export.obsidian_tools')}>
+              <Switch
+                checked={exportTools}
+                onCheckedChange={setExportTools}
+                aria-label={i18n.t('chat.topics.export.obsidian_tools')}
+              />
             </FormRow>
           )}
         </div>

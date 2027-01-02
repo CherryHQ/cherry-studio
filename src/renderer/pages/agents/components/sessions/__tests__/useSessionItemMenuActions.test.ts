@@ -22,6 +22,7 @@ vi.mock('@renderer/hooks/chat/useConversationExportMenuOptions', () => ({
     image: true,
     joplin: true,
     markdown: true,
+    markdown_full: true,
     markdown_reason: true,
     notion: true,
     obsidian: true,

@@ -415,6 +415,8 @@ export interface PreferenceSchemas {
     'data.export.menus.joplin': boolean
     // redux/settings/exportMenuOptions.markdown
     'data.export.menus.markdown': boolean
+    // target-key-definitions/complex/complex
+    'data.export.menus.markdown_full': boolean
     // redux/settings/exportMenuOptions.markdown_reason
     'data.export.menus.markdown_reason': boolean
     // redux/settings/exportMenuOptions.notion
@@ -1031,6 +1033,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'data.export.menus.image': true,
     'data.export.menus.joplin': true,
     'data.export.menus.markdown': true,
+    'data.export.menus.markdown_full': true,
     'data.export.menus.markdown_reason': true,
     'data.export.menus.notion': true,
     'data.export.menus.obsidian': true,
@@ -1267,7 +1270,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 401
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

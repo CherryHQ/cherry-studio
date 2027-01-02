@@ -49,6 +49,10 @@ async function runTopicCommand(
       const { exportTopicAsMarkdown } = await import('@renderer/services/ExportService')
       return exportTopicAsMarkdown(topic, true, undefined, chooseImageExportMode)
     }
+    case 'topic.export.markdown-full': {
+      const { exportTopicAsMarkdown } = await import('@renderer/services/ExportService')
+      return exportTopicAsMarkdown(topic, true, undefined, chooseImageExportMode, true)
+    }
     case 'topic.export.notion': {
       const { exportTopicToNotion } = await import('@renderer/services/ExportService')
       await exportTopicToNotion(topic)

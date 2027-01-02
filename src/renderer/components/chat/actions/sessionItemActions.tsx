@@ -41,6 +41,7 @@ export type SessionExportMenuOptions = Record<
   | 'joplin'
   | 'markdown'
   | 'markdown_reason'
+  | 'markdown_full'
   | 'notion'
   | 'obsidian'
   | 'plain_text'
@@ -358,6 +359,17 @@ const items: ActionDescriptor<SessionActionContext>[] = [
         label: ({ t }) => t('chat.topics.export.md.reason'),
         group: 'file',
         order: 50,
+        surface: 'menu'
+      },
+      {
+        id: 'session.export.markdown-full',
+        commandId: 'session.export.markdown-full',
+        availability: ({ exportMenuOptions, supported }) => ({
+          visible: !!exportMenuOptions?.markdown_full && supported?.has('session.export.markdown-full') === true
+        }),
+        label: ({ t }) => t('chat.topics.export.md.full'),
+        group: 'file',
+        order: 55,
         surface: 'menu'
       },
       {
