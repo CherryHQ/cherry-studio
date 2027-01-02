@@ -68,6 +68,17 @@ describe('Pi Windows shell environment', () => {
     })
   })
 
+  it("keeps Cherry's shims on PATH when the env already carries Cherry's own mise environment", () => {
+    // `getShellEnv()` injects Cherry's MISE_* env before Pi merges its shell env (#28513).
+    const env = mergePiShellExecutionEnv({
+      Path: 'C:\\Cherry\\binary\\shims;C:\\Windows;C:\\Cherry\\bin',
+      MISE_DATA_DIR: 'C:\\Cherry\\binary',
+      MISE_SHIMS_DIR: 'C:\\Cherry\\binary\\shims'
+    })
+    expect(env.Path.split(';')).toEqual(['C:\\Cherry\\binary\\shims', 'C:\\Windows', 'C:\\Cherry\\bin'])
+    expect(env).toMatchObject({ MISE_DATA_DIR: 'C:\\Cherry\\binary', MISE_SHIMS_DIR: 'C:\\Cherry\\binary\\shims' })
+  })
+
   it('places managed PowerShell ahead of WindowsApps in both Cherry-managed and caller-owned mise envs', () => {
     const managedPwshDir = 'C:\\Cherry\\toolchain\\powershell\\7.5.13\\x64'
     const spy = vi.spyOn(windowsPowerShell, 'getManagedPowerShellDirs').mockReturnValue([managedPwshDir])
