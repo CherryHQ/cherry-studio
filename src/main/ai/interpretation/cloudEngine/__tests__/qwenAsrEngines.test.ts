@@ -6,6 +6,7 @@ import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError } from 'ai'
+import { eq } from 'drizzle-orm'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -161,6 +162,68 @@ describe('Qwen engines that only recognise', () => {
     expect(new Set(languages.map(({ source }) => source)).size).toBe(30)
     expect(languages).toHaveLength(30 * 29)
     expect(languages.every(({ source, target }) => source !== target)).toBe(true)
+  })
+
+  it('uses the recipients in the starting state even when settings change while audio opens', async () => {
+    storeProvider('dashscope', 'Bailian')
+    storeTranslator()
+    storeProvider('ollama', 'Ollama', {
+      apiKeys: [],
+      endpointConfigs: { 'openai-chat-completions': { baseUrl: 'http://localhost:11434/v1' } }
+    })
+    storeModel('ollama', 'local-writer', 'Local Writer')
+    const mic = Promise.withResolvers<void>()
+    service.registerAudioSource(() => mic.promise)
+
+    const starting = await service.start({ engineId: ENGINE, directions: [ZH_EN] })
+    expect(starting).toMatchObject({
+      phase: 'starting',
+      engine: { service: 'Alibaba Cloud (Beijing)', translator: DEEPSEEK }
+    })
+    if (starting.phase !== 'starting') throw new Error('Expected an admitted session')
+    const firstId = starting.sessionId
+    expect(urls).toHaveLength(0)
+
+    choose('ollama', 'local-writer')
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'dashscope'))
+      .run()
+    expect(await info()).toMatchObject({
+      service: 'Alibaba Cloud (Singapore)',
+      translator: { providerId: 'ollama', local: true }
+    })
+    mic.resolve()
+    await until(() => state().phase === 'running')
+    expect(state()).toMatchObject({ engine: { service: 'Alibaba Cloud (Beijing)', translator: DEEPSEEK } })
+    expect(urls).toEqual(['wss://maas.qianwenaiapi.com/api-ws/v1/inference'])
+
+    const hear = async (id: string) => {
+      expect(service.writeAudio(id, { startFrame: 0, samples: new Float32Array(16_000) })).toBe(true)
+      await until(() => stand.latest.soundMs === 1_000)
+      stand.latest.hears(1, '我们开始吧。', [['我们开始吧。', 0, 900]], { language: 'zh' })
+      await until(() => service.getSnapshot().segments.some(({ final }) => final))
+    }
+    await hear(firstId)
+    expect(generateText.mock.lastCall![0]).toMatchObject({
+      uniqueModelId: createUniqueModelId('deepseek', 'deepseek-chat')
+    })
+    await service.stop(firstId)
+
+    const nextId = await begin()
+    expect(state()).toMatchObject({
+      engine: { service: 'Alibaba Cloud (Singapore)', translator: { providerId: 'ollama', local: true } }
+    })
+    expect(urls.at(-1)).toBe('wss://dashscope-intl.aliyuncs.com/api-ws/v1/inference')
+    await hear(nextId)
+    expect(generateText.mock.lastCall![0]).toMatchObject({
+      uniqueModelId: createUniqueModelId('ollama', 'local-writer')
+    })
   })
 
   it('keeps its translator to the end, names it in every state, and logs neither text nor key', async () => {

@@ -1,15 +1,20 @@
 import { ENDPOINT_TYPE } from '@cherrystudio/provider-registry'
 import { providerService } from '@data/services/ProviderService'
 import { getBaseUrl } from '@main/ai/utils/provider'
-import type { InterpretationDirection } from '@shared/ai/interpretation'
+import type { InterpretationDirection, InterpretationTranslator } from '@shared/ai/interpretation'
 import type { Provider } from '@shared/data/types/provider'
 
-import type { InterpretationEngine, InterpretationEngineRequest, InterpretationEngineRun } from '../../engineTypes'
+import type {
+  InterpretationEngine,
+  InterpretationEngineRequest,
+  InterpretationEngineRun,
+  InterpretationSessionEngine
+} from '../../engineTypes'
 import { InterpretationRuntimeError } from '../../InterpretationRuntimeError'
 import { CloudEngineRun } from '../CloudEngineRun'
 import { CloudLinkError, type OpenLink } from '../cloudLink'
 import { cloudTranslator } from '../cloudTranslator'
-import { findTranslator } from '../translator'
+import { findTranslator, type Translator } from '../translator'
 import { QWEN_ASR_LANGUAGES } from './qwenAsrLanguages'
 import { openQwenAsrLink } from './qwenAsrLink'
 import { openQwenLink } from './qwenLink'
@@ -98,43 +103,57 @@ const PLATFORMS: readonly QwenPlatform[] = [
 
 function createEngine(product: QwenProduct, platform: QwenPlatform): InterpretationEngine {
   const { providerId, pricingUrl } = platform
+  const id = product.id + platform.idSuffix
+  const describe = (
+    { status, region }: ReturnType<typeof readSetup>,
+    translator?: InterpretationTranslator
+  ): Awaited<ReturnType<InterpretationEngine['getInfo']>> => ({
+    kind: 'cloud',
+    name: translator ? `${product.name} + ${translator.model}` : product.name,
+    service: region ? `${COMPANY} (${region})` : COMPANY,
+    providerId,
+    ...(translator && { translator }),
+    pricingUrl,
+    languages: product.directions,
+    status: status === 'ready' && product.needsTranslator && !translator ? 'needs-translation-model' : status,
+    offline: false,
+    speech: false,
+    hotwords: false,
+    speakers: product.speakers
+  })
+  const forSession = (): InterpretationSessionEngine => {
+    const setup = readSetup(providerId)
+    const translator = product.needsTranslator ? findTranslator() : undefined
+    const info = describe(setup, translator?.info)
+    const key = info.status === 'ready' ? providerService.resolveApiKey(providerId).value : undefined
+    return {
+      id,
+      getInfo: async () => info,
+      start: (request) => start(product, setup.host, key, translator, request)
+    }
+  }
+
   return {
-    id: product.id + platform.idSuffix,
+    id,
     async getInfo() {
-      const { status, region } = readSetup(providerId)
       const translator = product.needsTranslator ? findTranslator({ preview: true })?.info : undefined
-      const lacksTranslator = product.needsTranslator && !translator
-      return {
-        kind: 'cloud',
-        name: translator ? `${product.name} + ${translator.model}` : product.name,
-        service: region ? `${COMPANY} (${region})` : COMPANY,
-        providerId,
-        ...(translator && { translator }),
-        pricingUrl,
-        languages: product.directions,
-        status: status === 'ready' && lacksTranslator ? 'needs-translation-model' : status,
-        offline: false,
-        speech: false,
-        hotwords: false,
-        speakers: product.speakers
-      }
+      return describe(readSetup(providerId), translator)
     },
-    start: (request) => start(product, providerId, request)
+    forSession,
+    start: (request) => forSession().start(request)
   }
 }
 
 async function start(
   product: QwenProduct,
-  providerId: string,
+  host: string | undefined,
+  key: string | undefined,
+  translator: Translator | undefined,
   request: InterpretationEngineRequest
 ): Promise<InterpretationEngineRun> {
-  const { host } = readSetup(providerId)
-  const key = providerService.resolveApiKey(providerId).value
-  const translator = product.needsTranslator ? findTranslator() : undefined
   if (!host) throw new InterpretationRuntimeError('provider_unsupported')
   if (!key) throw new InterpretationRuntimeError('key_required')
   if (product.needsTranslator && !translator) throw new InterpretationRuntimeError('translation_model_required')
-  // Read once: the session keeps its address, key and translator, whatever happens to the settings.
   const run = new CloudEngineRun(request, {
     open: product.connect({ url: `wss://${host}${product.path}`, key }),
     ...(translator && { translator: cloudTranslator(translator, request.signal) })

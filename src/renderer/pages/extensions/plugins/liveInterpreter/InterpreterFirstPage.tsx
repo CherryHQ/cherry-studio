@@ -11,7 +11,7 @@ import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLo
 import { ShortcutKeycaps } from '@renderer/components/ShortcutKeycaps'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { isMac } from '@renderer/utils/platform'
-import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
+import type { InterpretationEngineIdentity, InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { shareScript } from '@shared/ai/languageScripts'
 import { directionsOf } from '@shared/utils/interpretationSetup'
@@ -37,15 +37,20 @@ export function InterpreterFirstPage() {
   const setup = useInterpreterSetup()
   const session = useInterpreterSession(setup)
   const { look } = useCaptionLook()
+  const receiverEngine = session.active
+    ? session.active.engine
+    : session.hasSnapshot && setup.enginesReady
+      ? setup.engine
+      : undefined
 
   return (
     <div className="space-y-3">
-      <CaptionPreview look={look} pair={session.pair} engine={setup.engine} />
+      <CaptionPreview look={look} pair={session.pair} engine={receiverEngine} />
       <div className="grid gap-3 @2xl/settings:grid-cols-[3fr_2fr]">
         <LanguagesPanel setup={setup} session={session} />
         <EnginePanel setup={setup} />
       </div>
-      <StartBar setup={setup} session={session} />
+      <StartBar setup={setup} session={session} receiverEngine={receiverEngine} />
     </div>
   )
 }
@@ -140,7 +145,11 @@ export function EngineSummary({ id, engine }: { readonly id?: string; readonly e
   )
 }
 
-function StartBar({ setup, session }: PanelProps) {
+function StartBar({
+  setup,
+  session,
+  receiverEngine
+}: PanelProps & { readonly receiverEngine?: InterpretationEngineIdentity }) {
   const { t } = useTranslation()
   const { engine, problem } = setup
   const { active, start, stop } = session
@@ -150,12 +159,12 @@ function StartBar({ setup, session }: PanelProps) {
       {hasProblem({ setup, session, withFailure: true }) ? (
         <ProblemNotice setup={setup} session={session} withFailure />
       ) : (
-        engine && (
+        receiverEngine && (
           <p className="min-w-0 text-sm text-muted-foreground">
-            {engine.demo
+            {receiverEngine.demo
               ? t('interpretation.settings.demo_notice')
-              : engine.kind === 'cloud'
-                ? receiversText(engine, t)
+              : receiverEngine.kind === 'cloud'
+                ? receiversText(receiverEngine, t)
                 : t('interpretation.caption.audio.local')}
           </p>
         )
