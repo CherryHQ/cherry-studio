@@ -120,7 +120,10 @@ function SelectionRuntimeProbe({
       ref={(element) => {
         runtime.scrollerRef.current = element
       }}>
-      {runtime.wrappedItems.map(runtime.wrappedRenderItem)}
+      {/* Mirrors MessageVirtualList: the top spacer is a sibling of the
+          virtua container, never a row itself. */}
+      <div aria-hidden="true" data-message-virtual-list-top-spacer style={{ height: 12 }} />
+      <div>{runtime.wrappedItems.map(runtime.wrappedRenderItem)}</div>
     </div>
   )
 }
@@ -133,6 +136,28 @@ function selectContents(element: HTMLElement): void {
   act(() => {
     selection.removeAllRanges()
     selection.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+}
+
+function selectRangeAcross(firstElement: HTMLElement, lastElement: HTMLElement, reverse = false): void {
+  const selection = document.getSelection()
+  if (!selection) throw new Error('Selection API is unavailable')
+  const range = document.createRange()
+  const firstText = firstElement.firstChild ?? firstElement
+  const lastText = lastElement.firstChild ?? lastElement
+  const lastLength = lastText.textContent?.length ?? 0
+  range.setStart(firstText, 0)
+  range.setEnd(lastText, lastLength)
+  act(() => {
+    selection.removeAllRanges()
+    if (reverse && typeof selection.setBaseAndExtent === 'function') {
+      // Anchor at the end, focus at the start — the live Range stays ordered,
+      // so intermediates must still be retained (PR #25866).
+      selection.setBaseAndExtent(lastText, lastLength, firstText, 0)
+    } else {
+      selection.addRange(range)
+    }
     document.dispatchEvent(new Event('selectionchange'))
   })
 }
@@ -307,6 +332,236 @@ describe('useChatVirtualizerRuntime', () => {
     )
 
     expect(runtime?.keepMounted).toEqual([])
+  })
+
+  it.each([false, true])(
+    'keeps every group intersecting a multi-group text selection mounted (reverse=%s)',
+    (reverse) => {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      const view = render(
+        <SelectionRuntimeProbe
+          items={['message-a', 'message-b', 'message-c', 'message-d']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      )
+
+      // Regression for PR #25866: with the 400px buffer an intermediate group
+      // can sit entirely outside the virtua window while both endpoints stay
+      // mounted. Copy/Quote read the live DOM range, so the middle group must
+      // stay pinned via keepMounted until the selection clears.
+      selectRangeAcross(view.getByText('message-a'), view.getByText('message-c'), reverse)
+
+      expect(runtime?.keepMounted).toEqual([0, 1, 2])
+
+      act(() => {
+        document.getSelection()?.removeAllRanges()
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      expect(runtime?.keepMounted).toEqual([])
+    }
+  )
+
+  it('retains every group for an ancestor-container select-all range', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b', 'message-c']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+
+    // Native Select All can produce a range with both endpoints on a shared
+    // ancestor (e.g. document.body) and offsets on opposite sides of the
+    // scroller — node-order comparison alone leaves every group unpinned.
+    const selection = document.getSelection()
+    if (!selection) throw new Error('Selection API is unavailable')
+    const range = document.createRange()
+    range.selectNodeContents(document.body)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([0, 1, 2])
+
+    act(() => {
+      selection.removeAllRanges()
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    expect(runtime?.keepMounted).toEqual([])
+  })
+
+  it('pins an enclosing range when the intersectsNode fast path is unavailable', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b', 'message-c']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+
+    // Fallback path for PR #25866: without intersectsNode an enclosing range
+    // must still pin every group via boundary-point comparison.
+    const intersectsNode = Range.prototype.intersectsNode
+    vi.spyOn(Range.prototype, 'intersectsNode').mockReturnValue(false)
+    try {
+      const selection = document.getSelection()
+      if (!selection) throw new Error('Selection API is unavailable')
+      const range = document.createRange()
+      range.selectNodeContents(document.body)
+      act(() => {
+        selection.removeAllRanges()
+        selection.addRange(range)
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+
+      expect(runtime?.keepMounted).toEqual([0, 1, 2])
+
+      act(() => {
+        selection.removeAllRanges()
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      expect(runtime?.keepMounted).toEqual([])
+    } finally {
+      vi.restoreAllMocks()
+      if (intersectsNode) Range.prototype.intersectsNode = intersectsNode
+    }
+  })
+
+  it('ignores a padding-only selection that merely touches the list', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <>
+        <div data-testid="chat-header">header</div>
+        <SelectionRuntimeProbe
+          items={['message-a', 'message-b']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      </>
+    )
+
+    // A selection fully inside the header must not pin every group, even
+    // though its ancestor chain crosses the list container.
+    selectContents(view.getByTestId('chat-header'))
+
+    expect(runtime?.keepMounted).toEqual([])
+  })
+
+  it('pins nothing for a spacer-only selection but every row for an enclosing range', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b', 'message-c']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+
+    // Selecting only the top spacer (layout padding before the first row)
+    // touches the scroller but covers zero message groups, so it must not
+    // pin every loaded group until the selection clears.
+    const spacer = view.container.querySelector('[data-message-virtual-list-top-spacer]')
+    if (!spacer) throw new Error('Top spacer is unavailable')
+    const selection = document.getSelection()
+    if (!selection) throw new Error('Selection API is unavailable')
+    const spacerRange = document.createRange()
+    spacerRange.selectNode(spacer)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(spacerRange)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([])
+
+    // An enclosing range still crosses every row and pins them all.
+    const enclosingRange = document.createRange()
+    enclosingRange.selectNodeContents(document.body)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(enclosingRange)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([0, 1, 2])
+  })
+
+  it('expands open-ended selection pins when older groups are prepended', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <>
+        <div data-testid="chat-header">header</div>
+        <SelectionRuntimeProbe
+          items={['message-a', 'message-b']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      </>
+    )
+
+    // A live selection that starts before the list (open start bound) and
+    // ends inside message-b.
+    const selection = document.getSelection()
+    if (!selection) throw new Error('Selection API is unavailable')
+    const headerText = view.getByTestId('chat-header').firstChild
+    const lastText = view.getByText('message-b').firstChild
+    if (!headerText || !lastText) throw new Error('Selection endpoints are unavailable')
+    const range = document.createRange()
+    range.setStart(headerText, 0)
+    range.setEnd(lastText, lastText.textContent?.length ?? 0)
+    act(() => {
+      selection.removeAllRanges()
+      selection.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+
+    expect(runtime?.keepMounted).toEqual([0, 1])
+
+    // Older messages load above while the boundary points stay unchanged:
+    // the open start must resolve against the current items so the newly
+    // prepended groups stay mounted for Copy/Quote.
+    view.rerender(
+      <>
+        <div data-testid="chat-header">header</div>
+        <SelectionRuntimeProbe
+          items={['older-1', 'older-2', 'message-a', 'message-b']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      </>
+    )
+
+    expect(runtime?.keepMounted).toEqual([0, 1, 2, 3])
+  })
+
+  it('keeps the same keepMounted pins when selectionchange repeats identical keys', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    const view = render(
+      <SelectionRuntimeProbe
+        items={['message-a', 'message-b']}
+        onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        testId="message-list"
+      />
+    )
+
+    selectContents(view.getByText('message-a'))
+    expect(runtime?.keepMounted).toEqual([0])
+    const pins = runtime?.keepMounted
+
+    // Same live selection, another selectionchange (e.g. a drag inside one
+    // group): identical endpoint keys must keep the previous state so the
+    // keepMounted memo is preserved and the virtual list below skips a
+    // render instead of recomputing pins and remounting rows.
+    act(() => {
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    expect(runtime?.keepMounted).toEqual([0])
+    expect(runtime?.keepMounted).toBe(pins)
   })
 
   it('enables shift only for renders that add or remove items at the start', () => {

@@ -38,7 +38,7 @@ function Conversation({ count }: { count: number }) {
           scrollRef={runtime.scrollerRef}
           data={runtime.wrappedItems}
           itemSize={400}
-          bufferSize={2400}
+          bufferSize={400}
           onScroll={runtime.scrollerProps.onScroll}
           onScrollEnd={runtime.scrollerProps.onScrollEnd}>
           {runtime.wrappedRenderItem}

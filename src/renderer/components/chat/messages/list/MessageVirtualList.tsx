@@ -30,6 +30,18 @@ import {
 
 export const MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX = 12
 export const MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX = 12
+/**
+ * Pixel buffer passed to virtua. Virtua's own default is 200; chat items are
+ * tall (estimate ~400px, often much taller with markdown/code), so 400px
+ * gives more headroom than the default without mounting whole extra turns.
+ * In virtua 0.56.1 the buffer expands the rendered range beyond the viewport
+ * on both sides while idle, and only in the direction of travel while
+ * scrolling — it is not 400px mounted on each side at all times.
+ * Previously this was derived as `overscan * estimateSize` (2400px with
+ * defaults), which kept several heavy message groups mounted offscreen and
+ * caused the long-topic scroll jank reported in #18356.
+ */
+export const MESSAGE_VIRTUAL_LIST_DEFAULT_BUFFER_SIZE_PX = 400
 const MESSAGE_SCROLL_TO_BOTTOM_BUTTON_DEFAULT_BOTTOM_OFFSET_PX = 24
 const KEYBOARD_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
 const KEYBOARD_SCROLL_OWNER_SELECTOR =
@@ -89,8 +101,19 @@ export interface MessageVirtualListProps<T> {
   /** Initial pixel estimate per item; refined as items are measured. */
   estimateSize?: number
   fillInitialViewport?: boolean
-  /** Items rendered off-screen on each side for smooth scroll. */
+  /**
+   * Item-count threshold for `onReachTop`: when the topmost rendered index
+   * falls within `overscan` of index 0 the caller prefetches older messages.
+   * This does NOT control the rendered pixel window (see `bufferSize`).
+   */
   overscan?: number
+  /**
+   * Pixel buffer virtua applies beyond the viewport (both sides while idle;
+   * only ahead in the direction of travel while scrolling). Smaller mounts
+   * fewer offscreen message groups; larger pre-renders more ahead. No
+   * production caller overrides this today — `MessageList` uses the default.
+   */
+  bufferSize?: number
   /**
    * Triggered when the topmost rendered index falls within `overscan` of
    * index 0 — i.e. the user is approaching the start of the list.
@@ -130,6 +153,7 @@ export function MessageVirtualList<T>({
   estimateSize,
   fillInitialViewport = false,
   overscan = 6,
+  bufferSize = MESSAGE_VIRTUAL_LIST_DEFAULT_BUFFER_SIZE_PX,
   onReachTop,
   hasMoreTop = false,
   handleRef,
@@ -388,7 +412,7 @@ export function MessageVirtualList<T>({
                 data={runtime.wrappedItems}
                 itemSize={estimateSize}
                 ssrCount={initialVisibleCount}
-                bufferSize={Math.max(200, overscan * (estimateSize ?? 200))}
+                bufferSize={bufferSize}
                 shift={runtime.shift}
                 keepMounted={runtime.keepMounted}
                 startMargin={topPadding}
