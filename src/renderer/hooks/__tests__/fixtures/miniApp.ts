@@ -1,3 +1,4 @@
+import { PRESETS_MINI_APPS } from '@shared/data/presets/miniApps'
 import type { MiniApp, MiniAppRegion, SiteMiniApp } from '@shared/data/types/miniApp'
 
 /**
@@ -58,3 +59,9 @@ export const appFixtures = {
     app2: createMiniApp('app2')
   }
 } as const
+
+export const createPresetMiniApp = (id: string, overrides?: Partial<SiteMiniApp>): MiniApp => {
+  const preset = PRESETS_MINI_APPS.find((app) => app.id === id)
+  if (!preset) throw new Error(`Unknown preset: ${id}`)
+  return createMiniApp(id, { ...preset, presetMiniAppId: id, ...overrides })
+}

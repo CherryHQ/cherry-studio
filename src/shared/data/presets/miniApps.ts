@@ -4,6 +4,7 @@
  * Single source of truth for all built-in miniApps.
  * Both renderer (UI display) and main process (DB merge logic) import from here.
  */
+import type { MiniAppRegion } from '@shared/data/types/miniApp'
 import type { LocalizedText } from '@shared/types/miniAppManifest'
 
 export interface MiniAppPreset {
@@ -13,6 +14,7 @@ export interface MiniAppPreset {
   supportedRegions?: ('CN' | 'Global')[]
   logo?: string
   url: string
+  regionalUrls?: Partial<Record<MiniAppRegion, string>>
   bordered?: boolean
   background?: string
   style?: { padding?: number }
@@ -523,6 +525,7 @@ export const PRESETS_MINI_APPS: MiniAppPreset[] = [
     name: 'Kling AI',
     nameKey: 'miniApps.kling',
     url: 'https://app.klingai.com/',
+    regionalUrls: { Global: 'https://kling.ai/app/' },
     logo: 'kling',
     bordered: true,
     supportedRegions: ['CN', 'Global']

@@ -51,8 +51,8 @@ const logger = loggerService.withContext('DataApi:MiniAppService')
  */
 export type UpdateMiniAppInput = UpdateMiniAppDto & { logo?: LogoBindInput }
 
-/** Preset id set, used for write-time collision rejection. */
-const presetMiniAppIdSet: ReadonlySet<string> = new Set(PRESETS_MINI_APPS.map((p) => p.id))
+/** Preset metadata and identities for read-time merging and write-time collision rejection. */
+const presetsById = new Map(PRESETS_MINI_APPS.map((preset) => [preset.id, preset]))
 const customMutableFields = ['name', 'url', 'logo'] as const
 // A local app's identity IS its package: `url` edits escape the sandbox, `logo` is its face in
 // notifications. Only `status`/`orderKey` stay editable; the packaged icon goes via setInstalledLogo().
@@ -149,6 +149,7 @@ function rowToMiniApp(row: MiniAppRow & InstallationExtras): MiniApp {
 
   const app: SiteMiniApp = { ...base, kind: 'site', presetMiniAppId }
   if (presetMiniAppId !== null) {
+    app.regionalUrls = presetsById.get(presetMiniAppId)?.regionalUrls
     app.bordered = clean.bordered
     app.background = clean.background
     app.supportedRegions = clean.supportedRegions
@@ -189,7 +190,7 @@ export class MiniAppService {
    * Auto-assigns orderKey at the end of the visible miniapp list.
    */
   create(dto: CreateMiniAppDto): MiniApp {
-    if (presetMiniAppIdSet.has(dto.appId)) {
+    if (presetsById.has(dto.appId)) {
       throw DataApiErrorFactory.conflict(`MiniApp with appId "${dto.appId}" is a preset app and cannot be recreated`)
     }
 

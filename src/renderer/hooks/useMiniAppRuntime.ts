@@ -4,6 +4,7 @@ import { useCache, useSharedCacheSelector } from '@renderer/data/hooks/useCache'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useOptionalTabsContext, useTabs } from '@renderer/hooks/tab'
+import { resolveMiniAppForRegion, useMiniAppRegion } from '@renderer/hooks/useMiniAppRegion'
 import { useIpcOn } from '@renderer/ipc'
 import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
 import { toTransientMiniApp } from '@renderer/utils/miniAppDescriptor'
@@ -16,6 +17,7 @@ import {
 
 function useMiniAppDescriptors(appIds: string[]) {
   const { data: apps } = useQuery('/mini-apps')
+  const { effectiveRegion, regionReady } = useMiniAppRegion(appIds.length > 0)
   const descriptors = useSharedCacheSelector(
     appIds.map((id) => `mini_app.transient_descriptor.${id}` as const),
     (values) => values
@@ -25,13 +27,16 @@ function useMiniAppDescriptors(appIds: string[]) {
       new Map(
         appIds.map((id, index) => {
           const descriptor = descriptors[index]
+          const app = apps?.find((app) => app.appId === id) ?? (descriptor ? toTransientMiniApp(descriptor) : undefined)
           return [
             id,
-            apps?.find((app) => app.appId === id) ?? (descriptor ? toTransientMiniApp(descriptor) : undefined)
+            app && (regionReady || app.kind !== 'site' || !app.regionalUrls)
+              ? resolveMiniAppForRegion(app, effectiveRegion)
+              : undefined
           ]
         })
       ),
-    [appIds, apps, descriptors]
+    [appIds, apps, descriptors, effectiveRegion, regionReady]
   )
   return { apps, byId }
 }
@@ -135,7 +140,11 @@ export function useMiniAppRuntimeBinding(): void {
           {
             key: miniAppResourceKey(appId),
             source: app
-              ? { src: app.url, partition: app.kind === 'app' ? `persist:miniapp:${appId}` : 'persist:webview' }
+              ? {
+                  // Catalog region changes apply at launch, preserving an open guest's session.
+                  src: (app.kind === 'site' && app.regionalUrls ? existing?.source.src : undefined) ?? app.url,
+                  partition: app.kind === 'app' ? `persist:miniapp:${appId}` : 'persist:webview'
+                }
               : undefined,
             visible,
             protected: owners.some((tab) => !!tab.isPinned),
