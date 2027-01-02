@@ -174,7 +174,9 @@ function TaskRunRow({
   const detailRef = useCallback(
     (node: HTMLSpanElement | null) => {
       if (!node || !detail) return
-      const measure = () => setTruncated(node.scrollHeight > node.clientHeight + 1)
+      // A detail can clip on width alone (#28835: scrollWidth far beyond clientWidth at equal heights).
+      const measure = () =>
+        setTruncated(node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)
       measure()
       const observer = new ResizeObserver(measure)
       observer.observe(node)
@@ -306,7 +308,7 @@ function TaskRunRow({
           content={tooltip}
           isDisabled={!tooltip}
           placement="bottom-start"
-          className="max-h-60 max-w-md overflow-y-auto break-words whitespace-pre-wrap">
+          className="max-h-60 max-w-md overflow-y-auto wrap-anywhere whitespace-pre-wrap">
           <RovingFocusGroup.Item asChild focusable>
             {row}
           </RovingFocusGroup.Item>
@@ -378,7 +380,7 @@ export function TaskRunList({
     )
   }
   const days = groupRunsByDay(runs, format)
-  // One tab stop for the whole list: arrow keys reach both actions and run details.
+  // One tab stop for the whole list: arrow keys reach both actions and runs with a clipped detail.
   return (
     <div className="flex flex-col gap-1">
       <RovingFocusGroup.Root orientation="vertical" className="@container -mx-2.5 flex flex-col gap-5 outline-none">
