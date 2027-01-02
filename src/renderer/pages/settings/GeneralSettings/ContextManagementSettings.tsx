@@ -205,6 +205,9 @@ export const ContextManagementSettings = () => {
                     noneOptionLabel={t('settings.models.context_management.compress_model_follow')}
                   />
                 </div>
+                <SettingHelpText className="basis-full">
+                  {t('settings.models.context_management.compress_scope')}
+                </SettingHelpText>
                 {compressModelUnavailable && (
                   <SettingHelpText role="status" className="basis-full">
                     {t('settings.models.context_management.compress_model_unavailable')}

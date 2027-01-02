@@ -66,7 +66,7 @@ Claude Code uses its native suggestion option and events, preserving the runtime
 
 ## Ordinary persisted chat context
 
-These settings, budgets, and recovery paths apply to ordinary persisted chat topics. Agent/Work sessions resolve context differently and are out of scope.
+These settings, budgets, and recovery paths apply to ordinary persisted chat topics. Agent sessions delegate compaction to their runtime. For example, Claude Code handles `/compact` in the active session and supplies its own automatic compaction threshold. The compression model and percentage in Context Management do not override either operation.
 
 ### Defaults and overrides
 

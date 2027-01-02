@@ -87,6 +87,17 @@ describe('ContextManagementSettings', () => {
     }
   })
 
+  // The model and trigger shown here cannot change a native Agent session's compaction.
+  it('explains the scope beside the compression controls only while they are visible', () => {
+    const { rerender } = render(<ContextManagementSettings />)
+    const scope = 'settings.models.context_management.compress_scope'
+    expect(screen.getByText(scope)).toBeVisible()
+
+    prefs.state['chat.context_settings.compress.enabled'] = false
+    rerender(<ContextManagementSettings />)
+    expect(screen.queryByText(scope)).not.toBeInTheDocument()
+  })
+
   it('flags a saved compression model rejected by the runtime without clearing the preference', () => {
     prefs.state['chat.context_settings.compress.model_id'] = 'custom::decisions'
     prefs.model = createModel({ name: 'Decisions 1.13', supportsChat: false })
