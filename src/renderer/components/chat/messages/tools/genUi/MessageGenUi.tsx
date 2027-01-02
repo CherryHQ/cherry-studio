@@ -70,6 +70,8 @@ export function MessageGenUi({ view }: Props) {
   return (
     <GenUiRenderer
       className="my-2"
+      chartLegendLabel={t('common.chart_legend')}
+      chartUnnamedCategoryLabel={t('common.unnamed')}
       input={input}
       interactive={view.execution.phase === 'done' && !generating && !sending && sendMessage !== undefined}
       missingFieldHint={t('chat.genUi.missingFieldHint')}

@@ -2,7 +2,7 @@ import { AriaComponent } from 'echarts/components'
 import type { EChartsCoreOption, EChartsType, SetOptionOpts } from 'echarts/core'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
@@ -14,12 +14,16 @@ interface EchartsProps {
   ariaLabel: string
   className?: string
   hoverLegendSeries?: CartesianChartProps['series']
+  /** When set, the ECharts instance is exposed here while mounted. */
+  chartInstanceRef?: { current: EChartsType | null }
   loading: boolean | undefined
   loadingColor: string
   loadingLabel: string | undefined
   loadingTextColor: string
   onClick?: (params: ChartClickParams) => void
   onLegendAllDeselectedChange?: (allDeselected: boolean) => void
+  /** Fires on every legend selection change with the full selected map. */
+  onLegendSelectionChange?: (selected: Record<string, boolean>) => void
   onTimelineChange?: (currentIndex: number) => void
   option: EChartsCoreOption
   timelineIndex?: number
@@ -42,12 +46,14 @@ export function Echarts({
   ariaLabel,
   className,
   hoverLegendSeries,
+  chartInstanceRef,
   loading = false,
   loadingColor,
   loadingLabel,
   loadingTextColor,
   onClick,
   onLegendAllDeselectedChange,
+  onLegendSelectionChange,
   onTimelineChange,
   option,
   timelineIndex
@@ -61,6 +67,10 @@ export function Echarts({
   onTimelineChangeRef.current = onTimelineChange
   const onLegendAllDeselectedChangeRef = useRef(onLegendAllDeselectedChange)
   onLegendAllDeselectedChangeRef.current = onLegendAllDeselectedChange
+  const onLegendSelectionChangeRef = useRef(onLegendSelectionChange)
+  useLayoutEffect(() => {
+    onLegendSelectionChangeRef.current = onLegendSelectionChange
+  }, [onLegendSelectionChange])
   const timelineIndexRef = useRef(timelineIndex)
   timelineIndexRef.current = timelineIndex
 
@@ -70,6 +80,7 @@ export function Echarts({
 
     const instance = echarts.init(container, undefined, { renderer: 'canvas' })
     instanceRef.current = instance
+    if (chartInstanceRef) chartInstanceRef.current = instance
     const handleClick = (params: {
       componentType?: string
       seriesIndex?: number
@@ -110,14 +121,17 @@ export function Echarts({
       'legendinverseselect'
     ]
     const handleLegendSelectChanged = (params: unknown) => {
-      const handler = onLegendAllDeselectedChangeRef.current
-      if (!handler) return
       const selected =
         typeof params === 'object' && params !== null && 'selected' in params
           ? (params as { selected?: Record<string, boolean> }).selected
           : undefined
-      const names = Object.keys(selected ?? {})
-      handler(names.length > 0 && names.every((name) => !selected?.[name]))
+      const allDeselectedHandler = onLegendAllDeselectedChangeRef.current
+      if (allDeselectedHandler) {
+        const names = Object.keys(selected ?? {})
+        allDeselectedHandler(names.length > 0 && names.every((name) => !selected?.[name]))
+      }
+      const selectionHandler = onLegendSelectionChangeRef.current
+      if (selectionHandler && selected) selectionHandler(selected)
     }
     instance.on?.('click', handleClick)
     instance.on?.('timelinechanged', handleTimelineChanged)
@@ -144,8 +158,9 @@ export function Echarts({
       resizeObserver.disconnect()
       instance.dispose()
       instanceRef.current = null
+      if (chartInstanceRef) chartInstanceRef.current = null
     }
-  }, [])
+  }, [chartInstanceRef])
 
   useEffect(() => {
     const instance = instanceRef.current

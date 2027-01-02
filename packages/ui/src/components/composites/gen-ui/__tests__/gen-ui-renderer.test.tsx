@@ -12,10 +12,12 @@ import { GenUiRenderer, type GenUiRendererProps } from '..'
 import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
+let chartProps: { ariaLabel?: string; legendLabel?: string } | undefined
 vi.mock('../../chart', () => ({
-  Chart: ({ ariaLabel, className }: { ariaLabel: string; className?: string }) => {
-    if (ariaLabel === 'Broken chart') throw new Error('Chart failed to draw')
-    return <div role="img" aria-label={ariaLabel} className={className} />
+  Chart: (props: { ariaLabel: string; legendLabel?: string; className?: string }) => {
+    if (props.ariaLabel === 'Broken chart') throw new Error('Chart failed to draw')
+    chartProps = props
+    return <div role="img" aria-label={props.ariaLabel} className={props.className} />
   }
 }))
 
@@ -95,6 +97,32 @@ describe('GenUiRenderer', () => {
 
     expect(screen.getByRole('img', { name: 'Sales by region' })).toBeTruthy()
     expect(screen.queryByRole('term')).toBeNull()
+  })
+
+  it('passes the renderer default legendLabel to a pie chart whose node omits one (#26925)', () => {
+    renderUi(pieInput([2, 0]), { chartLegendLabel: 'Légende du graphique' })
+    expect(chartProps?.legendLabel).toBe('Légende du graphique')
+  })
+
+  it("keeps a Chart node's own legendLabel over the renderer default", () => {
+    const input = pieInput([2, 0])
+    ;(input.elements[1].props as Record<string, unknown>).legendLabel = 'Filtres de catégorie'
+    renderUi(input, { chartLegendLabel: 'Légende du graphique' })
+    expect(chartProps?.legendLabel).toBe('Filtres de catégorie')
+  })
+
+  it('does not rebuild the chart when an unrelated field changes', () => {
+    const input = {
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['chart', 'city'] },
+        ...pieInput([2, 0]).elements.slice(1),
+        { id: 'city', type: 'Input', props: { name: 'city', label: 'City' } }
+      ]
+    }
+    renderUi(input)
+    const before = chartProps
+    fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Paris' } })
+    expect(chartProps).toBe(before)
   })
 
   it('updates the pie chart as streamed values become complete and then positive', () => {
