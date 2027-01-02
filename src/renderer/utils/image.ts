@@ -735,23 +735,27 @@ function hasNonLocalResource(el: Element, baseUrl: string): boolean {
  */
 async function pinLocalSrcsetImages(doc: Document, win: Window): Promise<() => void> {
   const restores: Array<() => void> = []
-  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset]')).filter(
-    (image) => !hasNonLocalResource(image, doc.baseURI)
-  )
+  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset]'))
   await Promise.all(
     images.map(async (image) => {
+      const selected = image.currentSrc
+      // Never trigger candidate selection on a mixed list just to prepare the export.
+      if (hasNonLocalResource(image, doc.baseURI) && (!selected || !isLocalResourceUrl(selected, doc.baseURI))) return
       for (const name of ['src', 'srcset', 'style', 'loading']) {
         const value = image.getAttribute(name)
         restores.push(() => (value === null ? image.removeAttribute(name) : image.setAttribute(name, value)))
       }
-      image.loading = 'eager'
-      if (!image.complete) await waitForSwapSettle(image)
+      if (!selected) {
+        image.loading = 'eager'
+        if (!image.complete) await waitForSwapSettle(image)
+      }
       const { width, height } = win.getComputedStyle(image)
-      const source = image.currentSrc || image.getAttribute('src') || TRANSPARENT_IMAGE_PLACEHOLDER
+      const source = selected || image.currentSrc || image.getAttribute('src') || TRANSPARENT_IMAGE_PLACEHOLDER
       image.style.width = width
       image.style.height = height
+      image.src = isLocalResourceUrl(source, doc.baseURI) ? source : TRANSPARENT_IMAGE_PLACEHOLDER
       image.removeAttribute('srcset')
-      image.src = source
+      image.loading = 'eager'
       await waitForSwapSettle(image)
     })
   )

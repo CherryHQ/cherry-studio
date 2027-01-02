@@ -235,12 +235,23 @@ describe('captureScrollableIframe restricted capture of srcset images with the r
     ['after a data URL', (remote: string) => `${RED} 1x, ${remote} 2x`],
     ['after a bare data URL and comma', (remote: string) => `${RED}, ${remote} 2x`],
     ['after a parenthesized descriptor', (remote: string) => `${RED} x(a, b),${remote} 2x`]
-  ])('still drops an image with a remote candidate %s', async (_, srcset) => {
+  ])('keeps the selected local image with an unused remote candidate %s', async (_, srcset) => {
     const { images, fetchMock } = await exportedImages(
       `<img src="${RED}" srcset="${srcset(uniqueRemote())}">`,
       RED,
       // Relative leftovers of a mis-split candidate resolve to file: here and would pass as local.
       '<base href="file:///tmp/">'
+    )
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([RED])
+    expect(images[0].hasAttribute('srcset')).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['remote', 'unset'])('drops a mixed srcset when its selection is %s', async (selection) => {
+    const remote = uniqueRemote()
+    const { images, fetchMock } = await exportedImages(
+      `<img src="${RED}" srcset="${RED} 1x, ${remote} 2x">`,
+      selection === 'remote' ? remote : ''
     )
     expect(images).toEqual([])
     expect(fetchMock).not.toHaveBeenCalled()
