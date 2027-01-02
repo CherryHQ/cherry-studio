@@ -418,4 +418,23 @@ describe('installFlow', () => {
       expect(installedRow().version).toBe('1.5.0')
     })
   })
+
+  it('previews and installs a macOS Finder folder-wrapped package without unpacking OS metadata', async () => {
+    const zip = new JSZip()
+    zip.file('mygame/manifest.json', JSON.stringify(MANIFEST))
+    zip.file('mygame/index.html', '<h1>hi</h1>')
+    zip.file('mygame/.DS_Store', 'finder-state')
+    zip.file('__MACOSX/._mygame', 'appledouble')
+    zip.file('__MACOSX/mygame/._manifest.json', 'appledouble')
+    zip.file('.DS_Store', 'root-finder-state')
+    const zipPath = path.join(work, 'finder-wrapped.miniapp')
+    await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer', platform: 'UNIX' }))
+
+    const preview = await previewFileForInstall(zipPath, 'win-1')
+    expect(preview.manifest.id).toBe(MANIFEST.id)
+
+    const installed = await confirmPendingInstall(preview.installToken, 'win-1')
+    expect(installed.appId).toBe(MANIFEST.id)
+    expect(fs.readdirSync(path.join(work, 'packages', MANIFEST.id)).sort()).toEqual(['index.html', 'manifest.json'])
+  })
 })
