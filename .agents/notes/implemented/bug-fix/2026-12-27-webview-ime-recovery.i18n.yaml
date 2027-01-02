@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-27-webview-ime-recovery.md
+2026-12-27-webview-ime-recovery.md: f826ec8ce4a182e66fc753f16ab10f86513b74e8
+2026-12-27-webview-ime-recovery.zh.md: 0eacdc32a1cf7e502c01dbd6d2ddb0637efe5813
