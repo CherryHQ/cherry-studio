@@ -29,13 +29,13 @@ import {
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
-import { openRoute } from '@renderer/services/mainWindowNavigation'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
   settingsFlatGroupClassName,
   settingsSelectContentClassName
 } from '@renderer/pages/settings/settingsStyles'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import { ARCHIVE_DOMAINS, type ArchiveDomain } from '@shared/data/api/schemas/archives'
