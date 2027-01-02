@@ -12,9 +12,9 @@ function supersedes(current: EngineSegment, next: EngineSegment): boolean {
   )
 }
 
-/** A speaker and every caption that changes with them. */
+/** A speaker, or nobody, and every caption that changes with them. */
 export interface SpeakerChange {
-  readonly speaker: CaptionSpeaker
+  readonly speaker?: CaptionSpeaker
   readonly segmentIds: readonly string[]
 }
 
@@ -37,13 +37,19 @@ export class CaptionTranscript {
     return this.publishedOf(segment)
   }
 
-  /** Returns nothing when there is no such segment, or when it has this speaker already. */
-  label(segmentId: string, speakerId: string): SpeakerChange | undefined {
+  /** No speaker takes the label back. Returns nothing when there is no such segment, or when nothing changes. */
+  label(segmentId: string, speakerId: string | undefined): SpeakerChange | undefined {
     const segment = this.bySegmentId.get(segmentId)
-    if (!segment || this.speakerIdOf(segment) === speakerId) return undefined
-    this.labels.set(segmentId, speakerId)
-    if (!this.speakers.has(speakerId)) this.speakers.set(speakerId, { id: speakerId, match: 'none' })
-    return { speaker: this.describe(speakerId), segmentIds: [segmentId] }
+    if (!segment) return undefined
+    const before = this.speakerIdOf(segment)
+    if (speakerId === undefined) {
+      this.labels.delete(segmentId)
+    } else {
+      this.labels.set(segmentId, speakerId)
+      if (!this.speakers.has(speakerId)) this.speakers.set(speakerId, { id: speakerId, match: 'none' })
+    }
+    if (this.speakerIdOf(segment) === before) return undefined
+    return { speaker: this.publishedOf(segment).speaker, segmentIds: [segmentId] }
   }
 
   /** An empty name brings back what was known before. Returns nothing for a speaker who is not in this transcript. */
