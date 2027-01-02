@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-14-dxt-user-config-fill.md
+2026-12-14-dxt-user-config-fill.md: b5d023b177ca2db0d154e0ee017028c6fa056e22
+2026-12-14-dxt-user-config-fill.zh.md: 4b466ab46771223e0793e5e4a92cc1179048ad56
