@@ -319,5 +319,11 @@ export function keepsDate(date: string, language: string, quote: string): boolea
   const kept = new Set(valuesOf(date))
   const said = valuesOf(quote)
   const shifts = said.filter((value) => /^(?:week|month|year)[+-]/.test(String(value)))
-  return !said.length || (said.some((value) => kept.has(value)) && shifts.every((value) => kept.has(value)))
+  const weekdays = shifts.some((value) => String(value).startsWith('week'))
+    ? said.filter((value) => String(value).startsWith('weekday-'))
+    : []
+  return (
+    !said.length ||
+    (said.some((value) => kept.has(value)) && [...shifts, ...weekdays].every((value) => kept.has(value)))
+  )
 }
