@@ -168,8 +168,9 @@ export class InterpretationSessionService extends BaseService {
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
         if (enabled) return
-        if (this.session) this.end(this.session, { phase: 'stopped' })
-        if (this.sessionState.phase !== 'idle') this.clearTranscript(this.sessionState.sessionId)
+        void this.disable().catch((error: unknown) => {
+          logger.error('Could not clear the disabled interpretation session', { error })
+        })
       })
     )
     if (import.meta.env.DEV) {
@@ -471,6 +472,14 @@ export class InterpretationSessionService extends BaseService {
     if (this.session?.id !== sessionId) return false
     this.fail(this.session, new InterpretationRuntimeError(reason))
     return true
+  }
+
+  private async disable(): Promise<void> {
+    const { sessionState, session } = this
+    if (sessionState.phase === 'idle') return
+    const ending = session && this.end(session, { phase: 'stopped' })
+    if (this.session) await ending
+    if (!this.session && this.isLatest(sessionState.sessionId)) this.clearTranscript(sessionState.sessionId)
   }
 
   private assertAccepting(): void {
