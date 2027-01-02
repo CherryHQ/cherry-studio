@@ -155,6 +155,7 @@ describe('claudeMarketplaceParser', () => {
     expect(parsed.items[1].subscription).toEqual({
       sourceId: 'src-1',
       kind: 'github',
+      preserveGithubRef: true,
       url: 'https://github.com/anthropics/claude-plugins-official/tree/main/tools/formatter'
     })
 
@@ -164,6 +165,7 @@ describe('claudeMarketplaceParser', () => {
       subscription: {
         sourceId: 'src-1',
         kind: 'github',
+        preserveGithubRef: true,
         url: 'https://github.com/acme/tools/tree/v2/packages/core'
       }
     })

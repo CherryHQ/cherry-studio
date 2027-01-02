@@ -232,7 +232,8 @@ export function MarketplaceSkills({
       try {
         const preview = await ipcApi.request('plugin.install.preview', {
           kind: 'url',
-          target: skill.subscription!.url
+          target: skill.subscription!.url,
+          ...(skill.subscription!.preserveGithubRef ? { preserveGithubRef: true } : {})
         })
         if (!mountedRef.current || activePreviewIdRef.current !== null || confirmingPluginReviewRef.current) {
           void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)

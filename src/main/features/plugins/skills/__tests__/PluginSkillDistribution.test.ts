@@ -62,6 +62,7 @@ vi.mock('../skillRemoteSource', async (importOriginal) => {
 import { deriveDeterministicPluginId } from '../../package/containment'
 import { PluginManagerService } from '../../PluginManagerService'
 import { getMarketplaceSkill, listMarketplaceSkills } from '../cherrySkillMarketplace'
+import { parseClaudeMarketplaceJson } from '../claudeMarketplaceParser'
 import {
   importSystemSkill,
   installMarketplaceSkill,
@@ -1408,20 +1409,20 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(secondZip.installed).toEqual([])
       expect(secondZip.alreadyInstalled).toHaveLength(2)
 
-      const claudePluginDetail: MarketplaceSkillDetail = {
-        ...ghDetail,
-        id: 'claude-plugin-entry',
-        name: { en: 'code-review', zh: null },
-        isCollection: true,
-        membersKnown: true,
-        members: [{ path: '', name: 'code-review' }],
-        subscription: {
-          sourceId: 'claude-mkt',
-          kind: 'github',
-          url: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
-        }
-      }
-      const installDirectSpy = vi.spyOn(manager, 'installPackageDirect').mockResolvedValueOnce({
+      const directUrl = 'https://github.com/acme/toolkit/tree/release/1.0/plugins/demo'
+      const {
+        items: [claudePluginDetail, direct]
+      } = parseClaudeMarketplaceJson(
+        {
+          name: 'Claude',
+          plugins: [
+            { name: 'code-review', source: './plugins/code-review' },
+            { name: 'demo', source: { source: 'url', url: directUrl } }
+          ]
+        },
+        { sourceId: 'claude-mkt', baseUrl: 'https://github.com/anthropics/claude-plugins-official/tree/main' }
+      )
+      const installDirectSpy = vi.spyOn(manager, 'installPackageDirect').mockResolvedValue({
         id: 'code-review-plugin',
         version: '1.0.0',
         builtin: false,
@@ -1448,6 +1449,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(installDirectSpy).toHaveBeenCalledWith(
         {
           kind: 'url',
+          preserveGithubRef: true,
           target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
         },
         { allowUpgrade: false, initialMcpEnabled: false }
@@ -1455,6 +1457,9 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(claudeResult.failed).toEqual([])
       expect(claudeResult.installed).toEqual([projectedSkill])
       expect(claudeResult.members).toEqual([{ path: 'skills/review', name: 'review' }])
+
+      await installSubscriptionSkill(manager, direct)
+      expect(installDirectSpy.mock.calls.at(-1)?.[0]).toEqual({ kind: 'url', target: directUrl })
     })
   })
 })

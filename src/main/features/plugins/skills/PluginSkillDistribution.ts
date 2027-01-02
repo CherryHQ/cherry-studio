@@ -585,7 +585,7 @@ export async function installSubscriptionSkill(
   // Claude Code Marketplace plugin entries point at a GitHub repo/subdir rather than a single SKILL.md blob.
   if (source.kind === 'github' && !parseGithubSkillUrl(source.url)) {
     const installedCatalog = await manager.installPackageDirect(
-      { kind: 'url', target: source.url },
+      { kind: 'url', target: source.url, preserveGithubRef: source.preserveGithubRef },
       { allowUpgrade: false, initialMcpEnabled: false }
     )
     const projected = (await skillService.list()).filter((entry) => entry.sourcePluginId === installedCatalog.id)
