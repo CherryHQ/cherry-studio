@@ -125,6 +125,7 @@ export type ForbiddenHarnessFields = {
 
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   deliveryReplyAnchor?: string
+  detachedFileEntryIds?: string[]
   nativePlaced?: true
   locallyHandled?: boolean
   handoffSuppressed?: true
