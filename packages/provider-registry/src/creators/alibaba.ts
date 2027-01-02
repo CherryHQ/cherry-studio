@@ -96,6 +96,14 @@ export default defineCreator({
     { pattern: '^qwen3[.-]8-flash-next$', effort: ['low', 'medium', 'xhigh'] },
     // QwQ/QVQ always-reasoning previews.
     { pattern: '^qwq|^qvq', toggle: false },
+    // `qwen4-35b-a3b` is the open-weight sibling of `qwen4-max`: hybrid thinking
+    // on the same effort ladder, so it needs the knobs and not just membership.
+    // Qwen's model card lists xhigh / high (default) / low / off, and Model
+    // Studio serves `none` for off as on qwen4-max, with `thinking_budget`
+    // 1–262144 that cannot be combined with effort.
+    // Declared above the generic `^qwen` toggle template below — that template
+    // would otherwise win the vocabulary part and leave a bare switch.
+    { pattern: '^qwen4-35b-a3b$', effort: ['low', 'high', 'xhigh'], budget: { min: 1, max: 262_144 }, toggle: true },
     { pattern: '^qwen', toggle: true, template: true },
     { pattern: 'qwen3-235b-a22b-thinking-2507$', budget: { min: 0, max: 81920 }, template: true },
     { pattern: 'qwen3-30b-a3b-thinking-2507$', budget: { min: 0, max: 81920 }, template: true },
