@@ -303,6 +303,96 @@ describe('BasicInfoStep', () => {
       mcpServerIds: []
     })
   })
+
+  it('sets Full Access for supported local runtimes, keeps default for unsupported ones, and restores Full Access on Default', async () => {
+    const userEvent = (await import('@testing-library/user-event')).default
+    const user = userEvent.setup()
+    mockUseAgents.mockReturnValue({
+      agents: [
+        {
+          id: 'base-antigravity',
+          type: 'local',
+          name: 'Google Antigravity',
+          localRuntime: { presetId: 'antigravity-acp', providerId: 'prov-agy', enabled: true },
+          configuration: {}
+        },
+        {
+          id: 'base-cursor',
+          type: 'local',
+          name: 'Cursor',
+          localRuntime: { presetId: 'cursor', providerId: 'prov-cursor', enabled: true },
+          configuration: {}
+        },
+        {
+          id: 'base-openclaw',
+          type: 'local',
+          name: 'OpenClaw',
+          localRuntime: { presetId: 'openclaw', providerId: 'prov-openclaw', enabled: true },
+          configuration: {}
+        }
+      ]
+    })
+
+    function PermissionSwitchHarness() {
+      const form = useForm<ResourceCreateWizardFormValues>({
+        defaultValues: {
+          avatar: '💬',
+          avatarImage: null,
+          name: 'Perm Switcher',
+          description: '',
+          agentType: 'pi-durable',
+          localProviderId: null,
+          permissionMode: 'bypassPermissions',
+          modelId: 'openai::gpt-4o',
+          prompt: '',
+          knowledgeBaseIds: [],
+          skillIds: [],
+          mcpServerIds: [],
+          enableWebSearch: false,
+          disabledTools: [],
+          channels: [],
+          languageMode: 'inherit',
+          languageCustom: '',
+          claudeCodeNativePromptEnabled: true,
+          envVarsText: ''
+        }
+      })
+
+      return (
+        <Form {...form}>
+          <BasicInfoStep
+            disabled={false}
+            onImagePendingChange={vi.fn()}
+            form={form}
+            portalContainer={null}
+            fallbackAvatar="💬"
+            showAgentFields
+          />
+          <output data-testid="permission-mode">{form.watch('permissionMode')}</output>
+        </Form>
+      )
+    }
+
+    render(<PermissionSwitchHarness />)
+
+    expect(screen.getByTestId('permission-mode')).toHaveTextContent('bypassPermissions')
+
+    await user.click(screen.getAllByRole('combobox')[0])
+    await user.click(await screen.findByRole('option', { name: 'Google Antigravity' }))
+    expect(screen.getByTestId('permission-mode')).toHaveTextContent('bypassPermissions')
+
+    await user.click(screen.getAllByRole('combobox')[0])
+    await user.click(await screen.findByRole('option', { name: 'Cursor' }))
+    expect(screen.getByTestId('permission-mode')).toHaveTextContent('default')
+
+    await user.click(screen.getAllByRole('combobox')[0])
+    await user.click(await screen.findByRole('option', { name: 'OpenClaw' }))
+    expect(screen.getByTestId('permission-mode')).toHaveTextContent('default')
+
+    await user.click(screen.getAllByRole('combobox')[0])
+    await user.click(await screen.findByRole('option', { name: 'common.default' }))
+    expect(screen.getByTestId('permission-mode')).toHaveTextContent('bypassPermissions')
+  })
 })
 
 describe('AutoCreateEntry', () => {

@@ -30,12 +30,13 @@ import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { getPermissionModeCards } from '@renderer/utils/agent'
 import {
   AGENT_RUNTIME_CAPABILITIES,
-  resolveEffectiveLocalRuntimeCapabilities
+  resolveEffectiveLocalRuntimeCapabilities,
+  supportsLocalRuntimeFullAccessDefault
 } from '@shared/ai/agentRuntimeCapabilities'
 import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
-import type { ResourceCreateWizardFormValues } from '../types'
+import { AGENT_WIZARD_DEFAULT_PERMISSION_MODE, type ResourceCreateWizardFormValues } from '../types'
 import { CreateAvatarPicker } from './CreateAvatarPicker'
 
 const EMPTY_MODEL_LABELS: ModelLabels = {
@@ -142,7 +143,7 @@ export function AgentRuntimeField({
       form.setValue('localProviderId', null, { shouldDirty: true })
       form.setValue('localPresetId', undefined, { shouldDirty: true })
       form.setValue('localBrowserControl', undefined, { shouldDirty: true })
-      form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES['pi-durable'].createDefaults.permissionMode, {
+      form.setValue('permissionMode', AGENT_WIZARD_DEFAULT_PERMISSION_MODE, {
         shouldDirty: true
       })
       pruneDisabledTools('pi-durable')
@@ -160,9 +161,15 @@ export function AgentRuntimeField({
     if (form.getValues('modelId') !== null) {
       form.setValue('modelId', null, { shouldDirty: true })
     }
-    form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES.local.createDefaults.permissionMode, {
-      shouldDirty: true
-    })
+    form.setValue(
+      'permissionMode',
+      supportsLocalRuntimeFullAccessDefault(target.localRuntime.presetId)
+        ? AGENT_WIZARD_DEFAULT_PERMISSION_MODE
+        : AGENT_RUNTIME_CAPABILITIES.local.createDefaults.permissionMode,
+      {
+        shouldDirty: true
+      }
+    )
     const channels = form.getValues('channels') ?? []
     if (channels.some((channel) => channel.permissionMode !== null)) {
       form.setValue(

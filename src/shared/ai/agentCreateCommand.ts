@@ -1,5 +1,5 @@
 import { type AgentCreateSettings, buildAgentSettingsConfiguration } from '@shared/ai/agentForm'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { AGENT_RUNTIME_CAPABILITIES, supportsLocalRuntimeFullAccessDefault } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentChannelDraft } from '@shared/data/api/schemas/agentChannels'
 import type { AgentPermissionMode, CreateLocalAgentBindingDto } from '@shared/data/api/schemas/agents'
 import type { AgentType } from '@shared/data/types/agent'
@@ -37,6 +37,10 @@ export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentC
   const caps = AGENT_RUNTIME_CAPABILITIES[values.agentType]
   const hasExplicitSupportedPermission = caps.permissionModes.some((mode) => mode === values.permissionMode)
   const permissionMode = hasExplicitSupportedPermission ? values.permissionMode : caps.createDefaults.permissionMode
+  const localFullAccessDefault =
+    isCustomLocal &&
+    values.permissionMode === 'bypassPermissions' &&
+    supportsLocalRuntimeFullAccessDefault(values.localRuntime?.presetId)
   const normalizedChannels = values.channels?.map((channel) =>
     channel.permissionMode && !caps.permissionModes.some((mode) => mode === channel.permissionMode)
       ? { ...channel, permissionMode: null }
@@ -59,7 +63,11 @@ export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentC
       configuration: {
         ...(values.agentSettings ? buildAgentSettingsConfiguration(values.agentSettings) : {}),
         avatar: values.avatar,
-        ...(hasExplicitSupportedPermission ? { permission_mode: permissionMode } : {}),
+        ...(hasExplicitSupportedPermission
+          ? { permission_mode: permissionMode }
+          : localFullAccessDefault
+            ? { permission_mode: 'bypassPermissions' }
+            : {}),
         local_profile: true
       }
     }

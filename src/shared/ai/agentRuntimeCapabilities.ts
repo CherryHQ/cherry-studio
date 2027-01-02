@@ -144,6 +144,36 @@ export function resolveEffectiveLocalRuntimeCapabilities(
   }
 }
 
+/**
+ * Whether creating a custom local-runtime Agent on this preset can safely default to
+ * `bypassPermissions` without failing `applyLocalPermission` at session startup.
+ */
+export function supportsLocalRuntimeFullAccessDefault(presetId?: string): boolean {
+  if (!presetId) return false
+  const preset = getLocalAgentPreset(presetId)
+  if (!preset || preset.supportsSessionMcp === false) return false
+  if (preset.protocol !== 'acp') {
+    return Boolean(
+      preset.defaultMode?.options.some(
+        (option) => option.permissionMode === 'bypassPermissions' && !option.requiresConfirmation
+      )
+    )
+  }
+  if (preset.defaultMode) {
+    return preset.defaultMode.options.some(
+      (option) => option.permissionMode === 'bypassPermissions' && !option.requiresConfirmation
+    )
+  }
+  const pm = preset.permissionMode
+  if (pm?.nativeApprovalOnly) return false
+  if (pm?.bypassArgs?.length) return true
+  const declaredModes = [...Object.values(pm?.values ?? {}), ...Object.values(pm?.labels ?? {})]
+  if (declaredModes.includes('bypassPermissions')) return true
+  if (pm?.approvalConfigId) return false
+  const nonPlanModes = new Set(declaredModes.filter((mode) => mode !== 'plan'))
+  return nonPlanModes.size < 2
+}
+
 export function isAgentModelSelectable(agentType: AgentType | undefined, model: Model, provider?: Provider): boolean {
   const compatible = agentType ? AGENT_RUNTIME_CAPABILITIES[agentType].isModelCompatible : undefined
   return !isNonChatModel(model) && (compatible?.(provider, model) ?? true)

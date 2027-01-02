@@ -1875,6 +1875,9 @@ describe('ResourceCreateWizard auto create', () => {
       await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
     ).toBeVisible()
     expect(summaryValue('library.config.dialogs.create.runtime.label')).toHaveTextContent('Codex')
+    expect(summaryValue(PERMISSION_ROW)).toHaveTextContent(
+      'agent.settings.tooling.permissionMode.bypassPermissions.title'
+    )
     expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/^Review skill$/)
     expect(screen.queryByText('common.model')).not.toBeInTheDocument()
   })
