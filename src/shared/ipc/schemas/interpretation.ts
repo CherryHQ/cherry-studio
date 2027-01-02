@@ -54,6 +54,14 @@ export const interpretationRequestSchemas = {
     input: z.void(),
     output: z.custom<InterpretationSnapshot>()
   }),
+  /**
+   * Names a speaker in all captions of the session that is active or ended last. An empty name takes it away.
+   * Every window receives `speaker`. Refused for a speaker that has no caption.
+   */
+  'ai.interpretation.session.rename_speaker': defineRoute({
+    input: session.extend({ speakerId: z.string().min(1).max(256), name: z.string().trim().max(64) }),
+    output: z.void()
+  }),
   /** Deletes the text of the session that ended last. Every window receives `cleared`. Refused while it is active. */
   'ai.interpretation.session.clear_transcript': defineRoute({ input: session, output: z.void() }),
   // The routes below act on the calling window and do nothing for any other window than the caption window.

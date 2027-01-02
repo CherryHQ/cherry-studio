@@ -14,6 +14,7 @@ const visible = (session: InterpretationSnapshot | undefined) =>
     sequence: session.sequence,
     phase: session.state.phase,
     texts: session.segments.map(({ source }) => source.settled + source.tentative),
+    speakers: session.segments.map(({ speaker }) => speaker?.number),
     gaps: session.gaps,
     listening: session.listening
   }
@@ -22,6 +23,7 @@ describe('useCaptionSession', () => {
   beforeEach(() => captionIpc.reset())
 
   const GAP = { fromMs: 1, toMs: 2, reason: 'connection-lost' } as const
+  const SPEAKER = { id: 'voice-1', number: 1, match: 'none' } as const
   const EVENTS = (
     [
       { type: 'state', state: stateOf('starting'), clock: CLOCK },
@@ -30,14 +32,16 @@ describe('useCaptionSession', () => {
       { type: 'gap', gap: GAP },
       { type: 'segment', segment: segment('b', 1, 'Second') },
       { type: 'segment', segment: segment('a', 2, 'Hello') },
+      { type: 'speaker', speaker: SPEAKER, segmentIds: ['a'] },
       { type: 'listening', listening: 'speech' },
       { type: 'listening', listening: 'silence' }
     ] as const
   ).map((body, index) => ({ ...body, sequence: index + 1, sessionId: SESSION })) as InterpretationSessionEvent[]
   const END = {
-    sequence: 8,
+    sequence: 9,
     phase: 'running',
     texts: ['Hello', 'Second'],
+    speakers: [1, undefined],
     gaps: [GAP],
     listening: 'silence'
   }
@@ -90,6 +94,6 @@ describe('useCaptionSession', () => {
     await waitFor(() => expect(visible(result.current)).toMatchObject({ texts: ['Secret'], gaps: [GAP] }))
 
     act(() => captionIpc.emit('ai.interpretation.session_event', { sequence: 6, sessionId: SESSION, type: 'cleared' }))
-    expect(visible(result.current)).toEqual({ sequence: 6, phase: 'stopped', texts: [], gaps: [] })
+    expect(visible(result.current)).toEqual({ sequence: 6, phase: 'stopped', texts: [], speakers: [], gaps: [] })
   })
 })

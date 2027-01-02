@@ -1,5 +1,6 @@
 import type {
   CaptionSegment,
+  CaptionSpeaker,
   InterpretationDirection,
   InterpretationEngineInfo,
   InterpretationGap,
@@ -9,8 +10,12 @@ import type {
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
+/** A speaker as an engine knows them. The session service adds the number. */
+export type EngineSpeaker = Omit<CaptionSpeaker, 'number'>
+export type EngineSegment = Omit<CaptionSegment, 'speaker'> & { readonly speaker?: EngineSpeaker }
+
 export type InterpretationEngineEvent =
-  | { readonly type: 'segment'; readonly segment: CaptionSegment }
+  | { readonly type: 'segment'; readonly segment: EngineSegment }
   /** Report the gap before the connection returns. Reconnecting is the engine's own job. */
   | { readonly type: 'connection'; readonly connected: boolean }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }

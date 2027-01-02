@@ -1,12 +1,14 @@
-import type { CaptionSpeaker, InterpretationListeningState } from '@shared/ai/interpretation'
+import type { InterpretationListeningState } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
+
+import type { EngineSpeaker } from '../engineTypes'
 
 /** One step of recognition or translation. `heard` is a mistake shown until the chunk settles as `settled`. */
 export type ScriptChunk = string | { readonly heard: string; readonly settled: string }
 
 export interface ScriptLine {
   readonly type: 'line'
-  readonly speaker: CaptionSpeaker
+  readonly speaker: EngineSpeaker
   readonly source: { readonly lang: string; readonly chunks: readonly ScriptChunk[] }
   readonly translation: { readonly lang: string; readonly chunks: readonly ScriptChunk[] }
 }
@@ -18,9 +20,9 @@ export type ScriptStep =
   /** Fails while the previous line is still being translated. */
   | { readonly type: 'fail'; readonly reason: InterpretationErrorReason }
 
-const lin: CaptionSpeaker = { id: 'speaker-1', name: 'Lin', match: 'matched' }
-const guest: CaptionSpeaker = { id: 'speaker-2', match: 'none' }
-const maybeAda: CaptionSpeaker = { id: 'speaker-3', name: 'Ada', match: 'unsure' }
+const lin: EngineSpeaker = { id: 'speaker-1', name: 'Lin', match: 'matched' }
+const guest: EngineSpeaker = { id: 'speaker-2', match: 'none' }
+const maybeAda: EngineSpeaker = { id: 'speaker-3', name: 'Ada', match: 'unsure' }
 
 const zh = (...chunks: ScriptChunk[]) => ({ lang: 'zh', chunks })
 const en = (...chunks: ScriptChunk[]) => ({ lang: 'en', chunks })
