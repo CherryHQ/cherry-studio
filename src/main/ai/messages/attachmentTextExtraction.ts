@@ -54,7 +54,11 @@ async function extract(entryId: FileEntryId, ext: string, signal?: AbortSignal):
     const text = await officeParser.parseOfficeAsync(Buffer.from(content))
     return text.trim()
   }
-  return runAttachmentWorker('decode', { content, conservative: getFileTypeByExt(ext) === FILE_TYPE.OTHER }, signal)
+  return runAttachmentWorker(
+    'decode',
+    { content, extension: `.${ext}`, conservative: getFileTypeByExt(ext) === FILE_TYPE.OTHER },
+    signal
+  )
 }
 
 /**

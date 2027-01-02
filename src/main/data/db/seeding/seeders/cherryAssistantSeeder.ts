@@ -8,16 +8,21 @@ import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { DbType, ISeeder } from '../../types'
 import { loadBuiltinAgentSeedDefaults } from '../builtinAgentSeedDefaults'
 
+/** The first version that gave the Assistant to every library, whatever Agents it already had. */
+const FULL_ROLLOUT_VERSION = 2
+
 export class CherryAssistantSeeder implements ISeeder {
   readonly name = 'cherryAssistant'
   readonly description = 'Insert the builtin Cherry Assistant in every agent library'
   readonly executionPolicy = 'run-on-change' as const
-  // Version 1 journaled the old "empty library only" eligibility decision. Version 2
-  // rolls the assistant out to existing libraries; the persisted builtin identity still
-  // prevents recreating a user-deleted assistant or overwriting user choices.
+  // Version 1 journaled the old "empty library only" eligibility decision, so it does not
+  // prove that the library ever received the assistant. Version 2 rolls it out to all.
   readonly version = '2'
 
-  run(db: DbType): void {
+  run(db: DbType, appliedVersion?: string): void {
+    // The row may be gone for good after a purge; the journal outlives it.
+    if (Number(appliedVersion) >= FULL_ROLLOUT_VERSION) return
+
     db.transaction((tx) => {
       const builtinRole = BUILTIN_AGENT_ROLE.ASSISTANT
       const existing = agentService.findBuiltinAgentByRoleTx(tx, builtinRole, { includeDeleted: true })

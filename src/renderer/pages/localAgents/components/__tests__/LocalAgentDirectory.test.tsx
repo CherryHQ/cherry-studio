@@ -2,13 +2,15 @@ import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MockUsePreferenceUtils, mockUsePreference } from '@test-mocks/renderer/usePreference'
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePersistCache } from '@data/hooks/useCache'
 import { TabIdContext, TabsContext, type Tab, type TabsContextValue } from '@renderer/hooks/tab'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -40,6 +42,20 @@ function publishAgent(agent: AgentEntity) {
   MockUseDataApiUtils.mockQueryData('/agents', { items: [agent], total: 1, page: 1 })
 }
 
+function directoryActions() {
+  return within(screen.getByRole('complementary')).getByRole('button', { name: '更多' })
+}
+
+async function openDirectoryMenu() {
+  await userEvent.click(directoryActions())
+  return within(await screen.findByRole('menu'))
+}
+
+async function detectAgain() {
+  const menu = await openDirectoryMenu()
+  await userEvent.click(menu.getByRole('menuitem', { name: '重新检测' }))
+}
+
 const navigation = vi.hoisted(() => ({ search: { id: 'claude' }, navigate: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
   useSearch: () => navigation.search,
@@ -53,8 +69,12 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 vi.unmock('@cherrystudio/ui')
 
+// This page renders about 1,000 real elements, so one wait can pass the 1 s default on a loaded runner.
+configure({ asyncUtilTimeout: 5000 })
+
 beforeEach(() => {
   clearLocalAgentAuthStatusCache()
+  MockUsePreferenceUtils.resetMocks()
   mockPreferenceState.set('feature.code_cli.configs', {})
   MockUseCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
@@ -329,12 +349,15 @@ describe('local agent settings navigation', () => {
       return { protocolInfo: { authMethods: methods } }
     })
     render(<LocalAgentDirectory />)
-    expect(await screen.findByRole('button', { name: '已登录' })).toBeVisible()
+    // Role queries are slow on this page, so poll by text and check the role once.
+    await screen.findByText('已登录')
+    expect(screen.getByRole('button', { name: '已登录' })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '已登录' }))
     expect(screen.queryByRole('heading', { name: /重新登录/ })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('menuitem', { name: '重新登录' }))
     expect(screen.getByRole('heading', { name: /重新登录/ })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'ai.local_agents.models')).toHaveLength(1)
     failure = 'Authentication required'
     fireEvent(window, new Event('focus'))
     expect(await screen.findByRole('button', { name: '登录' })).toBeVisible()
@@ -365,7 +388,8 @@ describe('local agent settings navigation', () => {
     })
     const toastSuccess = vi.spyOn(toast, 'success')
     render(<LocalAgentDirectory />)
-    await userEvent.click(await screen.findByRole('button', { name: '已登录' }))
+    await screen.findByText('已登录')
+    await userEvent.click(screen.getByRole('button', { name: '已登录' }))
     await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }))
 
     expect(ipcApi.request).toHaveBeenCalledWith(
@@ -443,8 +467,9 @@ describe('local agent settings navigation', () => {
       return { models: [] }
     })
     render(<LocalAgentDirectory />)
-    const retry = screen.getByRole('button', { name: '重新检测' })
-    await waitFor(() => expect(retry).toBeEnabled())
+    const menu = await openDirectoryMenu()
+    const retry = menu.getByRole('menuitem', { name: '重新检测' })
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled', 'true'))
     expect(toast.error).not.toHaveBeenCalled()
     await userEvent.click(retry)
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('discovery unavailable'))
@@ -464,7 +489,7 @@ describe('local agent settings navigation', () => {
     expect(await screen.findByRole('button', { name: '检查连接' })).toBeEnabled()
 
     detection = rows
-    await userEvent.click(screen.getByRole('button', { name: '重新检测' }))
+    await detectAgain()
     const retry = await screen.findByRole('button', { name: /^重试$/ })
     expect(screen.getByRole('button', { name: '检查连接' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: /^安装$/ })).not.toBeInTheDocument()
@@ -592,7 +617,11 @@ describe('local agent settings navigation', () => {
       const { rerender } = render(<LocalAgentDirectory />)
       expect(await screen.findByText('v1.0.0')).toBeInTheDocument()
       await waitFor(() =>
-        expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+        expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', {
+          presetId: 'claude',
+          latest: true,
+          autoUpgrade: true
+        })
       )
       await act(async () => {})
       rerender(<LocalAgentDirectory />)
@@ -623,7 +652,11 @@ describe('local agent settings navigation', () => {
     })
     const { rerender } = render(<LocalAgentDirectory />)
     await waitFor(() =>
-      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', {
+        presetId: 'claude',
+        latest: true,
+        autoUpgrade: true
+      })
     )
     await act(async () => {})
     rerender(<LocalAgentDirectory />)
@@ -675,7 +708,11 @@ describe('local agent settings navigation', () => {
     })
     const { rerender } = render(<LocalAgentDirectory />)
     await waitFor(() =>
-      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', {
+        presetId: 'claude',
+        latest: true,
+        autoUpgrade: true
+      })
     )
     await act(async () => {})
     rerender(<LocalAgentDirectory />)
@@ -919,6 +956,36 @@ describe('local agent settings navigation', () => {
     expect(screen.queryByText(/网络及安装目录权限/)).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['en-US', 'Install', /too old or too new/, /switch to versions that meet this package’s requirements/],
+    ['zh-CN', '安装', /版本可能过低或过高/, /切换到满足此包要求的版本/]
+  ])(
+    'gives compatible-version recovery advice in %s when Node exceeds the package upper bound',
+    async (language, install, cause, recovery) => {
+      const previousLanguage = i18n.language
+      await i18n.changeLanguage(language)
+      try {
+        const presetId = 'deepseek-harness'
+        navigation.search = { id: presetId }
+        const detail =
+          'npm error code EBADENGINE\nnpm error notsup Required: {"node":"<20"}\nnpm error notsup Actual: {"node":"v24.23.0"}'
+        vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+          if (route === 'ai.local_agents.detect') return [{ presetId, source: 'none' }] as never
+          if (route === 'ai.local_agents.install') return { ok: false, reason: 'incompatible_runtime', detail }
+          return { models: [] }
+        })
+        render(<LocalAgentDirectory />)
+        await userEvent.click(await screen.findByRole('button', { name: install }))
+        const error = await screen.findByText(/npm error code EBADENGINE/)
+        expect(error).toHaveTextContent(cause)
+        expect(error).toHaveTextContent(recovery)
+        expect(error.textContent).toContain(detail)
+      } finally {
+        await i18n.changeLanguage(previousLanguage)
+      }
+    }
+  )
+
   it.each(['retry', 'uninstall and reinstall'])(
     'can %s after discovery finds an unusable launcher',
     async (recovery) => {
@@ -952,7 +1019,7 @@ describe('local agent settings navigation', () => {
       render(<LocalAgentDirectory />)
 
       await user.click(await screen.findByRole('button', { name: '安装' }))
-      await user.click(screen.getByRole('button', { name: '重新检测' }))
+      await detectAgain()
 
       expect(await screen.findByRole('button', { name: 'Claude Code · 已安装' })).toBeVisible()
       expect(screen.getByText(/Installed executable failed verification/)).toBeVisible()
@@ -967,7 +1034,7 @@ describe('local agent settings navigation', () => {
           expectedPath: launcherPath,
           expectedComponents: components
         })
-        await user.click(screen.getByRole('button', { name: '重新检测' }))
+        await detectAgain()
         await user.click(await screen.findByRole('button', { name: '安装' }))
       }
       expect(await screen.findByText(/已找到安装/)).toBeVisible()
@@ -1042,6 +1109,7 @@ describe('local agent settings navigation', () => {
       },
       addTab: vi.fn(),
       closeTab: vi.fn(),
+      replaceActiveRoute: vi.fn(),
       openTab: (url, options) => {
         activeTabId = 'new-work'
         tabs.push({ id: activeTabId, type: 'route', title: options?.title ?? url, url })
@@ -1315,7 +1383,6 @@ describe('local agent settings navigation', () => {
     const user = userEvent.setup()
     render(<LocalAgentDirectory />)
     const codex = await screen.findByRole('button', { name: /^Codex ·/ })
-    await waitFor(() => expect(screen.getByRole('button', { name: '重新检测' })).toBeEnabled())
     codex.focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
@@ -1359,6 +1426,10 @@ describe('local agent settings navigation', () => {
       return Promise.resolve({}) as never
     })
     render(<LocalAgentDirectory />)
+    expect(directoryActions()).not.toHaveAttribute('aria-busy', 'true')
+    const menu = await openDirectoryMenu()
+    const retry = menu.getByRole('menuitem', { name: '重新检测' })
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
     const handler = vi
       .mocked(useIpcOn)
       .mock.calls.find(([name]) => name === 'binary.availability_changed')![1] as () => void
@@ -1373,7 +1444,7 @@ describe('local agent settings navigation', () => {
       finishOld([])
     })
     expect(screen.getByRole('button', { name: 'Claude Code · 已安装' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重新检测' })).toBeEnabled()
+    expect(retry).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('rejects invalid draft JSON before saving and retains the draft for correction', async () => {
@@ -1527,5 +1598,163 @@ describe('local agent settings navigation', () => {
     render(<LocalAgentDirectory />)
     expect(await screen.findAllByText('内置')).not.toHaveLength(0)
     expect(screen.queryByText('已检测到')).not.toBeInTheDocument()
+  })
+
+  it('keeps global CLI updates in the visible directory menu across KeepAlive instances and reports save failures', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <>
+        <div hidden>
+          <LocalAgentDirectory routePath="/settings/local-agents" />
+        </div>
+        <LocalAgentDirectory routePath="/app/local-agents" />
+      </>
+    )
+    expect(screen.queryAllByText('自动更新 CLI')).toHaveLength(0)
+    const menu = await openDirectoryMenu()
+    const toggle = () => screen.getByRole('menuitemcheckbox', { name: '自动更新 CLI' })
+    expect(toggle()).toBeChecked()
+    expect(toggle()).toHaveAttribute('aria-description')
+    expect(toggle()).toHaveTextContent(/^自动更新 CLI$/)
+    await user.click(menu.getByText('自动更新 CLI'))
+    await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(false))
+    await user.keyboard('{Escape}')
+    rerender(<LocalAgentDirectory />)
+    await openDirectoryMenu()
+    expect(toggle()).not.toBeChecked()
+
+    await user.click(toggle())
+    await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(true))
+    rerender(<LocalAgentDirectory />)
+    expect(toggle()).toBeChecked()
+
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const defaultImpl = mockUsePreference.getMockImplementation()!
+    try {
+      MockUsePreferenceUtils.mockPreferenceError('feature.code_cli.auto_update', new Error('Disk write failed'))
+      rerender(<LocalAgentDirectory />)
+      await user.click(toggle())
+      await waitFor(() => expect(toastErrorSpy).toHaveBeenCalledWith('Disk write failed'))
+    } finally {
+      mockUsePreference.mockImplementation(defaultImpl)
+      toastErrorSpy.mockRestore()
+    }
+  })
+
+  it('reflects feature.local_agent.installing even without targetVersion and ignores background installs for executableOverride agents', async () => {
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {
+      claude: {}
+    })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', source: 'none' }] as never
+      return { models: [] }
+    })
+
+    const { rerender } = render(<LocalAgentDirectory />)
+    const installingButton = await screen.findByRole('button', { name: '正在安装…' })
+    expect(installingButton).toBeDisabled()
+
+    // Installed agent with shared install entry lacking targetVersion still locks detail controls via installing
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', path: '/usr/local/bin/claude', version: '1.0.0' }] as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+      return { models: [] }
+    })
+    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
+    rerender(<LocalAgentDirectory />)
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeDisabled())
+
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {
+      claude: { targetVersion: '2.0.0' }
+    })
+    rerender(<LocalAgentDirectory />)
+    const upgradingButton = await screen.findByRole('button', { name: '正在升级至 v2.0.0…' })
+    expect(upgradingButton).toBeDisabled()
+    expect(upgradingButton).toHaveAttribute('aria-busy', 'true')
+
+    // Configured executableOverride agents do not inherit shared preset install state
+    publishAgent(localAgent('Claude Custom', { presetId: 'claude', executableOverride: '/custom/claude' }))
+    rerender(<LocalAgentDirectory />)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '正在升级至 v2.0.0…' })).not.toBeInTheDocument())
+    expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '高级设置' })).toBeEnabled()
+  })
+
+  it('allows dismissing Advanced Settings during a background install while keeping Save and Uninstall disabled', async () => {
+    const user = userEvent.setup()
+    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', source: 'system', path: '/usr/local/bin/claude', version: '1.0.0' }] as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+      return { models: [] }
+    })
+
+    const { rerender } = render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '高级设置' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: '卸载' })).toBeEnabled()
+
+    // Background auto-update starts while the drawer is open
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {
+      claude: { targetVersion: '2.0.0' }
+    })
+    rerender(<LocalAgentDirectory />)
+
+    const busyDialog = screen.getByRole('dialog')
+    expect(within(busyDialog).getByRole('button', { name: '卸载' })).toBeDisabled()
+    expect(within(busyDialog).getByRole('button', { name: '保存' })).toBeDisabled()
+    const cancelButton = within(busyDialog).getByRole('button', { name: '取消' })
+    expect(cancelButton).toBeEnabled()
+
+    await user.click(cancelButton)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('resolves a custom local profile route id without a presetId to its owning base custom-ACP runtime', async () => {
+    const baseCustomAcp: AgentEntity = {
+      id: 'base-custom-acp',
+      name: 'My Custom ACP Binary',
+      type: 'local',
+      model: null,
+      modelName: null,
+      orderKey: 'a0',
+      createdAt: '',
+      updatedAt: '',
+      localRuntime: {
+        providerId: 'prov-custom-acp',
+        executableOverride: '/usr/local/bin/custom-acp',
+        enabled: true,
+        args: ['--acp'],
+        env: {}
+      }
+    }
+    const customProfile: AgentEntity = {
+      id: 'profile-custom-acp',
+      name: 'Custom ACP Reviewer',
+      type: 'local',
+      model: null,
+      modelName: null,
+      orderKey: 'a1',
+      createdAt: '',
+      updatedAt: '',
+      configuration: { local_profile: true },
+      localRuntime: {
+        providerId: 'prov-custom-acp',
+        executableOverride: '/usr/local/bin/custom-acp',
+        enabled: true,
+        args: ['--acp'],
+        env: {}
+      }
+    }
+    navigation.search = { id: 'profile-custom-acp' }
+    MockUseDataApiUtils.mockQueryData('/agents', { items: [baseCustomAcp, customProfile], total: 2, page: 1 })
+
+    render(<LocalAgentDirectory />)
+
+    const main = document.querySelector<HTMLElement>('[data-ui="code.content"]')!
+    expect(await within(main).findByText('My Custom ACP Binary')).toBeVisible()
+    expect(screen.queryByText('Custom ACP Reviewer')).not.toBeInTheDocument()
   })
 })

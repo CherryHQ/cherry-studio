@@ -20,6 +20,7 @@ import {
 
 import { ENTRY_KINDS } from '../src/behavior/core/facts'
 import { HistoryFold } from '../src/behavior/history'
+import { PI_RUN_LIMIT_MESSAGE } from '../src/behavior/runBudget'
 import { previewTextAppends } from '../src/previewTextAppends'
 import { DurableProjection, type DurableObservation } from '../src/projection'
 
@@ -60,7 +61,10 @@ it('restores a model retry for new observers and clears it when the same run res
   const { projection, update } = setup(
     view([], {
       run: active.run,
-      generation: { attempt: 1, retry: { at: 20_000, error: 'Network suspended', model: 'fixture', nextAttempt: 2 } }
+      generation: {
+        attempt: 1,
+        retry: { from: 10_000, at: 20_000, error: 'Network suspended', model: 'fixture', nextAttempt: 2 }
+      }
     })
   )
   const activity: unknown[] = []
@@ -70,7 +74,10 @@ it('restores a model retry for new observers and clears it when the same run res
   update(view([], { run: active.run, generation: { attempt: 2 } }))
   await observation.drain()
   expect(activity).toEqual([
-    { state: 'active', modelRetry: { modelId: 'fixture', attempt: 2, reason: 'Network suspended' } },
+    {
+      state: 'active',
+      modelRetry: { modelId: 'fixture', attempt: 2, reason: 'Network suspended', retryFrom: 10_000, retryAt: 20_000 }
+    },
     { state: 'active' }
   ])
 })
@@ -346,6 +353,20 @@ it.each(['', 'partial answer'])('retains the provider failure alongside %j conte
     metadata: { error: { code: 'model-error', message: '429: CONCURRENCY_LIMITED' } }
   })
   expect(projection.feed.snapshot.messages[0].parts).toEqual(text ? [{ type: 'text', text, state: 'done' }] : [])
+})
+
+it('projects a streamed run-limit refusal as run-limit, not model-error', () => {
+  // The request meter throws `quota exceeded: <message>`; the admission path writes the bare text (#23227).
+  for (const errorMessage of [PI_RUN_LIMIT_MESSAGE, `quota exceeded: ${PI_RUN_LIMIT_MESSAGE}`]) {
+    const failure = {
+      ...entry(10, ''),
+      model: [fauxAssistantMessage([], { stopReason: 'error', errorMessage })]
+    }
+    const { projection } = setup(view([failure]))
+    expect(projection.feed.snapshot.messages[0]).toMatchObject({
+      metadata: { error: { code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE } }
+    })
+  }
 })
 
 it('retains every failed attempt when a later attempt succeeds', () => {

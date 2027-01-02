@@ -230,4 +230,30 @@ describe('system agent install recipes', () => {
     expect(resolveInstallRecipe('junie', manifest, 'win32', 'x64')).toMatchObject({ cmd: './agent.exe' })
     expect(resolveInstallRecipe('junie', manifest, 'linux', 'x64')).toBeUndefined()
   })
+
+  it('accepts HTTPS binary archives regardless of scheme casing', () => {
+    const manifestWithArchive = (archive: string) => ({
+      agents: [
+        {
+          id: 'junie',
+          version: '1.2.3',
+          distribution: {
+            binary: {
+              'darwin-aarch64': { archive, cmd: './bin/agent' }
+            }
+          }
+        }
+      ]
+    })
+    expect(
+      resolveInstallRecipe('junie', manifestWithArchive('HTTPS://example.com/arm.zip'), 'darwin', 'arm64')
+    ).toMatchObject({
+      manager: 'binary',
+      archive: 'HTTPS://example.com/arm.zip',
+      cmd: './bin/agent'
+    })
+    expect(() =>
+      resolveInstallRecipe('junie', manifestWithArchive('HTTP://example.com/arm.zip'), 'darwin', 'arm64')
+    ).toThrow()
+  })
 })

@@ -15,9 +15,16 @@ it('preserves older preferences and applies independent token limits only to the
     ...legacy,
     maxInputTokens: 0,
     maxOutputTokens: 0,
-    idleUnloadMinutes: 10
+    memoryMode: 'balanced',
+    idleUnloadMinutes: 5
   })
-  const settings = { ...legacy, maxInputTokens: 1024, maxOutputTokens: 64, idleUnloadMinutes: 0 }
+  const settings = {
+    ...legacy,
+    memoryMode: 'performance' as const,
+    maxInputTokens: 1024,
+    maxOutputTokens: 64,
+    idleUnloadMinutes: 0
+  }
   await setLocalChatSettings(id, settings)
   expect(getLocalChatSettings(id).settings).toEqual(settings)
   await setLocalChatSettings(id, localChatSettingsPatchSchema.parse({ temperature: 0.7 }))
@@ -33,7 +40,8 @@ it('preserves older preferences and applies independent token limits only to the
   expect(getLocalChatSettings('qwen3.5-4b-q4_k_m').settings).toMatchObject({
     maxInputTokens: 0,
     maxOutputTokens: 0,
-    idleUnloadMinutes: 10
+    memoryMode: 'balanced',
+    idleUnloadMinutes: 5
   })
 })
 
@@ -95,4 +103,12 @@ it('clamps undersized cloud contextSize defaults up to 32k while allowing smalle
   } finally {
     setChatRecommendations(new Map())
   }
+})
+
+it('does not freeze global idleUnloadMinutes when editing unrelated per-model fields', async () => {
+  const id = 'qwen3.5-4b-q4_k_m'
+  await setLocalChatSettings(id, { temperature: 0.3 })
+  MockMainPreferenceServiceUtils.setMultiplePreferenceValues({ 'feature.local_model.idle_unload_minutes': 0 })
+  expect(getLocalChatSettings(id).settings.idleUnloadMinutes).toBe(0)
+  expect(getLocalChatSettings(id).settings.temperature).toBe(0.3)
 })

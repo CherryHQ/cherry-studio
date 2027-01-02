@@ -4,12 +4,15 @@ import {
   classifyErrorCategory,
   extractHttpStatus,
   extractProviderRequestStatus,
+  extractProviderServerStatus,
   isDashScopeModerationError,
   isIncompleteMaxOutputTokensError,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
-  parseInsufficientCreditMaxTokens
+  isToolSchemaRejectionMessage,
+  parseInsufficientCreditMaxTokens,
+  stripProviderServerStatusPrefix
 } from '../errorCategory'
 
 describe('Work incomplete output limits', () => {
@@ -77,9 +80,122 @@ describe('classifyErrorCategory unusable API responses', () => {
   })
 })
 
+describe('classifyErrorCategory Chinese model-not-found failures (#31126)', () => {
+  const text = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+
+  it.each([text, '400: ' + JSON.stringify({ error: { message: text, type: 'invalid_request_error', code: null } })])(
+    'recognizes the provider model rejection: %s',
+    (message) => {
+      expect(classifyErrorCategory({ text: message, status: 400 })).toBe('model')
+      expect(classifyErrorCategory({ text: message })).toBe('model')
+    }
+  )
+
+  it.each([
+    [401, text, 'auth'],
+    [503, text, 'server'],
+    [400, '模型参数不存在: temperature', 'bad_request'],
+    [400, '文件不存在，请检查模型配置', 'bad_request'],
+    [400, '模型存在，但请求参数无效', 'bad_request']
+  ] as const)('preserves the diagnosis for HTTP %s: %s', (status, message, category) => {
+    expect(classifyErrorCategory({ text: message, status })).toBe(category)
+  })
+})
+
+describe('classifyErrorCategory Chinese quota failures (#23588)', () => {
+  it.each([
+    'Failed to authenticate. API Error: 403 用户额度不足, 剩余额度: ＄0.000000',
+    '403 {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000"}}',
+    'API Error: 403 预扣费额度失败'
+  ])('diagnoses reported HTTP 403 exhaustion as quota: %s', (text) => {
+    expect(classifyErrorCategory({ status: 403, text })).toBe('quota')
+  })
+
+  it.each(['额度不足', '预扣费额度失败'])('recognizes %s independently of status', (text) => {
+    for (const status of [200, 400, 403, 429, undefined]) {
+      expect(classifyErrorCategory({ status, text })).toBe('quota')
+    }
+  })
+
+  it.each([
+    '额度不足是另一种错误；本次仅为请求频率过高',
+    '额度不足是另一种错误；rate_limit',
+    '余额不足是另一种错误；请求过于频繁'
+  ])('keeps an explicit rate-limit statement ahead of a Chinese quota mention: %s', (text) => {
+    expect(classifyErrorCategory({ status: 429, text })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it('recognizes insufficient quota even when the remaining balance is positive', () => {
+    expect(classifyErrorCategory({ status: 403, text: '用户额度不足, 剩余额度: ＄12.340000' })).toBe('quota')
+  })
+
+  it.each([
+    [403, 'permission'],
+    [400, 'bad_request'],
+    [undefined, 'unknown']
+  ] as const)('does not treat sufficient balance at %s as exhaustion', (status, category) => {
+    expect(classifyErrorCategory({ status, text: '余额充足' })).toBe(category)
+  })
+
+  it.each(['剩余额度: ＄0.000000', '剩余额度: ＄12.340000'])(
+    'does not infer exhaustion from a remaining-balance label: %s',
+    (text) => {
+      expect(classifyErrorCategory({ status: 403, text })).toBe('permission')
+      expect(classifyErrorCategory({ text })).toBe('unknown')
+    }
+  )
+
+  it.each(['无权访问此资源，请联系管理员开通访问权限', '无权查询余额', '额度查询接口无访问权限'])(
+    'keeps Chinese access refusals in permission: %s',
+    (text) => {
+      expect(classifyErrorCategory({ status: 403, text })).toBe('permission')
+    }
+  )
+
+  it.each([
+    [401, 'auth'],
+    [404, 'model'],
+    [503, 'server']
+  ] as const)('keeps HTTP %i ahead of Chinese exhaustion', (status, category) => {
+    expect(classifyErrorCategory({ status, text: '用户额度不足' })).toBe(category)
+  })
+
+  it.each([
+    ['unsupported_country unauthorized 用户额度不足', 403, 'region'],
+    ['authentication failed 用户额度不足', 403, 'auth'],
+    ['model_not_found 用户额度不足', 403, 'model'],
+    ['unauthorized client 用户额度不足', 401, 'permission'],
+    ['unauthorized client 用户额度不足 invalid_api_key', 401, 'auth']
+  ] as const)('keeps higher-priority signals in %s ahead of exhaustion', (text, status, category) => {
+    expect(classifyErrorCategory({ status, text })).toBe(category)
+  })
+
+  it('keeps a safety finish reason ahead of HTTP 503 and Chinese exhaustion', () => {
+    expect(classifyErrorCategory({ status: 503, finishReason: 'safety', text: '用户额度不足' })).toBe('content')
+  })
+})
+
 describe('classifyErrorCategory HTTP 400', () => {
+  it.each([
+    ['Input exceeds the context limit (1048568 tokens)', 'context_length'],
+    ['Input is too long for this model context', 'context_length'],
+    ['Invalid request field', 'bad_request']
+  ] as const)('evaluates adjacent context checks without throwing: %s', (text, category) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe(category)
+  })
+
   it('identifies a provider request failure without guessing its cause', () => {
     expect(classifyErrorCategory({ status: 400, text: 'API Error: 400 Provider returned error' })).toBe('bad_request')
+  })
+
+  it('classifies an upstream invalid JSON response as a response parse error', () => {
+    expect(
+      classifyErrorCategory({
+        status: 400,
+        text: 'Invalid JSON response: Invalid JSON payload received from upstream model server'
+      })
+    ).toBe('parse')
   })
 
   it.each([
@@ -293,6 +409,37 @@ describe('DashScope moderation wording', () => {
 
   it('preserves server status precedence', () => {
     expect(classifyErrorCategory({ text: workError, status: 503 })).toBe('server')
+  })
+})
+
+describe('native DashScope moderation errors (#27756)', () => {
+  const sentence =
+    'Input data may contain inappropriate content. For details, see: https://help.aliyun.com/zh/model-studio/error-code#inappropriate-content'
+  const nativeBody = JSON.stringify({ code: 'DataInspectionFailed', message: sentence, request_id: 'redacted' })
+
+  it.each([
+    nativeBody,
+    sentence,
+    JSON.stringify({ code: 'DataInspectionFailed', message: 'Request declined.' }),
+    `400: ${JSON.stringify({ message: nativeBody })}`
+  ])('diagnoses native moderation without requiring the compatible API wording: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('content')
+  })
+
+  it.each([
+    'Unknown field DataInspectionFailed',
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format',
+      input: 'DataInspectionFailed'
+    }),
+    JSON.stringify({ code: 'InvalidParameter', message: `Invalid parameter value: "${sentence}"` }),
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format\nReceived:\nDataInspectionFailed'
+    })
+  ])('keeps validation echoes of native moderation as bad requests: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
   })
 })
 
@@ -529,8 +676,30 @@ describe('classifyErrorCategory transport failures', () => {
 })
 
 describe('classifyErrorCategory server failures', () => {
+  it.each([
+    ['Upstream model provider is temporarily unavailable. Please try again in a moment.', 'server'],
+    ['The requested model is unavailable.', 'model'],
+    ['The model "example-35b" is not loaded; currently serving "small".', 'model'],
+    ["Model 'small' is not loaded.", 'model'],
+    [JSON.stringify({ error: { message: 'The model "example-35b" is not loaded.' } }), 'model'],
+    ['404 ' + JSON.stringify({ message: 'Model "example-35b" is not loaded.' }), 'model'],
+    [JSON.stringify({ error: { message: 'Unexpected state' }, input: 'Model "small" is not loaded.' }), 'unknown'],
+    ['HTTP 503 ' + JSON.stringify({ error: { message: 'Model "small" is not loaded.' } }), 'server'],
+    ['The model selection panel is not loaded.', 'unknown'],
+    ['model_not_found: upstream model provider is temporarily unavailable', 'model']
+  ])('classifies a provider message without an HTTP status: %s', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
   it.each([500, 502, 503, 504, 522, 524, 529])('maps HTTP %i to server', (status) => {
     expect(classifyErrorCategory({ status })).toBe('server')
+  })
+
+  it.each([
+    '服务器繁忙，请稍后重试。如果持续出现，请联系客服并提供请求 ID。The server is busy. Please try again later. If this keeps happening, contact support with the request ID.',
+    JSON.stringify({ code: 'server_busy', message: 'Please try again later.' })
+  ])('maps statusless busy-server wording to server: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
   })
 
   it.each(['unauthorized', 'insufficient_balance', 'too many requests', 'model_not_found'])(
@@ -760,6 +929,28 @@ describe('classifyErrorCategory invalid inline image', () => {
   })
 })
 
+describe('Groq token rate limits with billing links (#31113)', () => {
+  const text =
+    '413: {"error":{"message":"Request too large for model llama-3.3-70b-versatile on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+
+  it.each([undefined, 413, 429])('keeps a billing URL from overriding rate limiting at status %s', (status) => {
+    expect(classifyErrorCategory({ text, status })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it.each(['insufficient_quota', 'billing_hard_limit_reached', 'insufficient balance', 'Payment Required'])(
+    'preserves genuine exhaustion alongside rate-limit wording: %s',
+    (signal) => {
+      expect(classifyErrorCategory({ text: `${text}\n${signal}`, status: 429 })).toBe('quota')
+      expect(isQuotaErrorMessage(`${text}\n${signal}`)).toBe(true)
+    }
+  )
+
+  it('keeps payment-required status ahead of a rate-limit message', () => {
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+  })
+})
+
 describe('credit-balance rejection classification', () => {
   it.each([
     'Request rejected (429) · Your credit balance is running low for account <organization id>, please recharge immediately to avoid service disruption',
@@ -910,6 +1101,29 @@ describe('provider request status recovery', () => {
     expect(classifyErrorCategory({ text })).toBe('server')
     expect(classifyErrorCategory({ text: 'API Error: 503 Upstream timeout while queuing request' })).toBe('server')
     expect(classifyErrorCategory({ text: 'Error code: 503 - Processing timeout' })).toBe('server')
+  })
+
+  it('recognizes provider-prefixed 5xx responses and strips only their leading status prefix', () => {
+    const payload = '{"error":{"message":"Upstream timeout while queuing request"}}'
+    const texts = [
+      `OpenAI API error (503): ${payload}`,
+      `azure-openai API error (503): ${payload}`,
+      `cherry-gateway/f46839c3a316480712729d625325c26c508adab3f42d55f7ffb1a9422e298ebb API error (503): ${payload}`,
+      `cherry-gateway/session-1/00000000-0000-4000-8000-000000000000 API error (503): ${payload}`
+    ]
+    for (const text of texts) {
+      expect(extractProviderServerStatus(text)).toBe(503)
+      expect(stripProviderServerStatusPrefix(text)).toBe(payload)
+      expect(classifyErrorCategory({ text })).toBe('server')
+    }
+    for (const text of [
+      'Request failed: API error (503): timeout',
+      'The previous request returned an API error (503): timeout',
+      'We saw an API error (503): timeout'
+    ]) {
+      expect(extractProviderServerStatus(text)).toBeUndefined()
+      expect(stripProviderServerStatusPrefix(text)).toBe(text)
+    }
   })
 })
 
@@ -1277,5 +1491,136 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
         status: 400
       })
     ).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory refusal finish reason', () => {
+  it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
+    expect(classifyErrorCategory({ finishReason })).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401)', () => {
+  it.each([
+    'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md", "content": "# Heading\\nUnclosed',
+    'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "截断内容',
+    'Invalid input for tool write: JSON parsing failed.',
+    'Invalid input for tool write: Type validation failed: Value: {"path": 123}.\nError message: Expected string',
+    'JSON parsing failed: Text: {"partial": true'
+  ])('classifies tool-input parse wording as parse: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('parse')
+    expect(classifyErrorCategory({ text, status: 200 })).toBe('parse')
+  })
+
+  it('keeps the tool-input parse diagnosis when embedded payload prose mentions other error keywords', () => {
+    const text =
+      'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/guide.md", "content": "# Safety, Network Timeout, Unauthorized, Forbidden, Rate Limit, Quota, OCR, Embedding'
+
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('classifies a retry-prefixed tool-input parse failure as parse', () => {
+    const text =
+      'Failed after 2 attempts. Last error: Invalid input for tool write: JSON parsing failed: Text: {"content": "network timeout"'
+
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it.each([
+    [400, 'bad_request'],
+    [401, 'auth'],
+    [429, 'rate_limit'],
+    [500, 'server']
+  ] as const)('keeps structured HTTP %i ahead of tool-input parse wording', (status, category) => {
+    expect(
+      classifyErrorCategory({
+        status,
+        text: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"'
+      })
+    ).toBe(category)
+  })
+
+  it('keeps HTTP 400 request JSON parsing rejections as bad_request', () => {
+    expect(classifyErrorCategory({ status: 400, text: 'Request body JSON parsing failed' })).toBe('bad_request')
+    expect(classifyErrorCategory({ status: 400, text: 'JSON parsing failed: unexpected EOF' })).toBe('bad_request')
+  })
+
+  it('classifies large multiline whitespace-heavy errors in linear time', () => {
+    const text = `Claude Code failed:\n${' \n'.repeat(50_000)}unexpected exit`
+    const startedAt = performance.now()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(performance.now() - startedAt).toBeLessThan(100)
+  })
+
+  it('keeps a content-filter finish reason ahead of tool-input parse wording', () => {
+    expect(
+      classifyErrorCategory({
+        finishReason: 'safety',
+        text: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"'
+      })
+    ).toBe('content')
+  })
+
+  it('classifies JSON-serialized statusless tool-input diagnostics ahead of embedded transport prose', () => {
+    const serialized = JSON.stringify({
+      error: {
+        message: 'Invalid input for tool write: JSON parsing failed: Text: {"content": "connection reset"'
+      }
+    })
+    expect(classifyErrorCategory({ text: serialized })).toBe('parse')
+  })
+
+  it('keeps sanitized tool-less diagnostics as parse without status and bad_request on HTTP 400', () => {
+    for (const text of [
+      'Invalid input for tool: JSON parsing failed.',
+      'Invalid input for tool: Type validation failed.'
+    ]) {
+      expect(classifyErrorCategory({ text })).toBe('parse')
+      expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+    }
+  })
+})
+
+describe('OpenAI Responses missing item reference 404 (#30037)', () => {
+  it('classifies HTTP 404 Item with id not found as bad_request rather than model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "Item with id 'msg_09e008217cfea1af016b2e10be542887d1a919cb5df7c4afe8' not found. (tid: 2026122506442795097758085006178)"
+      })
+    ).toBe('bad_request')
+  })
+
+  it('keeps real model-not-found HTTP 404 errors classified as model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "The model 'gpt-4o-mini' does not exist"
+      })
+    ).toBe('model')
+  })
+})
+
+describe('provider tool schema rejection mentioning MCP tool ids (#31195)', () => {
+  const issuePayload =
+    '400: {"error":{"message":"Invalid schema for function \'mcp__<server-id>__<tool>\': schema must have type \'object\' and not have \'oneOf\'/\'anyOf\'/\'allOf\'/\'enum\'/\'const\'/\'not\' at the top level.","type":"AI_APICallError","param":{"statusCode":400,"name":"AI_APICallError","isRetryable":false},"code":"bad_request"}}'
+  const qaPayload =
+    "Invalid schema for function 'mcp__qa_oneof_31195__oneof_tool': schema must have type 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level."
+
+  it.each([issuePayload, qaPayload])('classifies provider schema rejection as bad_request, never mcp: %s', (text) => {
+    expect(isToolSchemaRejectionMessage(text)).toBe(true)
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('recovers bad_request from the leading 400 prefix on the raw Issue #31195 payload', () => {
+    expect(classifyErrorCategory({ text: issuePayload })).toBe('bad_request')
+  })
+
+  it('still classifies genuine MCP connection failures mentioning mcp__ tool ids as mcp', () => {
+    const text = 'MCP connection failed while calling mcp__qa_oneof_31195__oneof_tool'
+    expect(isToolSchemaRejectionMessage(text)).toBe(false)
+    expect(isMcpErrorMessage(text)).toBe(true)
+    expect(classifyErrorCategory({ text })).toBe('mcp')
   })
 })

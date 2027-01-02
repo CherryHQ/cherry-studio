@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-github-list-preferences-and-reentry.md
-2026-12-25-github-list-preferences-and-reentry.md: 01b02bb950e80c38c2ae600c7c1af54bf84ecd04
-2026-12-25-github-list-preferences-and-reentry.zh.md: 665b564dd26e5cfb58e4de3d16a7b0c9bfa08fb0

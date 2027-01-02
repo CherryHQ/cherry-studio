@@ -336,3 +336,259 @@ describe('Anthropic adaptive thinking raw-body guard', () => {
     )
   })
 })
+
+describe('Anthropic output_config sibling preservation', () => {
+  const format = { type: 'json_schema', schema: { type: 'object' } }
+
+  it('merges custom output_config sibling fields with SDK output_config on Anthropic Messages', async () => {
+    const innerFetch = createInnerFetch()
+    const wrapped = createCustomParamsFetch(
+      innerFetch,
+      { output_config: { format } },
+      false,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    )
+
+    await wrapped('https://example.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ output_config: { effort: 'high' }, messages: [] })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      output_config: { format, effort: 'high' },
+      messages: []
+    })
+  })
+
+  it('keeps SDK output_config subkey precedence while preserving custom sibling fields', async () => {
+    const innerFetch = createInnerFetch()
+    const wrapped = createCustomParamsFetch(
+      innerFetch,
+      { output_config: { effort: 'low', format: { type: 'text' } } },
+      false,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    )
+
+    await wrapped('https://example.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ output_config: { effort: 'high' }, messages: [] })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      output_config: { effort: 'high', format: { type: 'text' } },
+      messages: []
+    })
+  })
+
+  it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined])(
+    'keeps shallow replacement for output_config on non-Anthropic endpoint %j',
+    async (endpointType) => {
+      const innerFetch = createInnerFetch()
+      const wrapped = createCustomParamsFetch(
+        innerFetch,
+        { output_config: { format } },
+        endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointType
+      )
+
+      await wrapped('https://example.com', {
+        method: 'POST',
+        body: JSON.stringify({ output_config: { effort: 'high' }, messages: [] })
+      })
+
+      expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+        output_config: { effort: 'high' },
+        messages: []
+      })
+    }
+  )
+
+  it.each([
+    { custom: null, sdk: { effort: 'high' } },
+    { custom: [], sdk: { effort: 'high' } },
+    { custom: 'text', sdk: { effort: 'high' } },
+    { custom: { format }, sdk: null },
+    { custom: { format }, sdk: [] },
+    { custom: { format }, sdk: 'text' }
+  ])(
+    'keeps shallow replacement when output_config is not a plain object on both sides: $custom / $sdk',
+    async ({ custom, sdk }) => {
+      const innerFetch = createInnerFetch()
+      const wrapped = createCustomParamsFetch(
+        innerFetch,
+        { output_config: custom },
+        false,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      )
+
+      await wrapped('https://example.com/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({ output_config: sdk, messages: [] })
+      })
+
+      expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+        output_config: sdk,
+        messages: []
+      })
+    }
+  )
+  it('replaces nested output_config.format wholesale instead of deep-merging variants', async () => {
+    const innerFetch = createInnerFetch()
+    const wrapped = createCustomParamsFetch(
+      innerFetch,
+      { output_config: { format: { type: 'json_schema', schema: { type: 'object' } } } },
+      false,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    )
+
+    await wrapped('https://example.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ output_config: { format: { type: 'text' }, effort: 'high' }, messages: [] })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      output_config: { format: { type: 'text' }, effort: 'high' },
+      messages: []
+    })
+  })
+})
+
+describe('OpenAI Responses reasoning merge', () => {
+  it('merges custom reasoning.summary with SDK reasoning.effort on Responses', async () => {
+    const innerFetch = createInnerFetch()
+    const customParams = { reasoning: { summary: 'detailed' } }
+    const wrapped = createCustomParamsFetch(innerFetch, customParams, false, ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+    await wrapped('https://example.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-5', reasoning: { effort: 'high' } })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      model: 'gpt-5',
+      reasoning: { effort: 'high', summary: 'detailed' }
+    })
+    expect(customParams).toEqual({ reasoning: { summary: 'detailed' } })
+  })
+
+  it('lets SDK reasoning.effort win while keeping custom reasoning.summary', async () => {
+    const innerFetch = createInnerFetch()
+    const customParams = { reasoning: { effort: 'low', summary: 'detailed' } }
+    const wrapped = createCustomParamsFetch(innerFetch, customParams, false, ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+    await wrapped('https://example.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-5', reasoning: { effort: 'high' } })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      model: 'gpt-5',
+      reasoning: { effort: 'high', summary: 'detailed' }
+    })
+    expect(customParams).toEqual({ reasoning: { effort: 'low', summary: 'detailed' } })
+  })
+
+  it('merges nested plain objects and replaces non-plain values inside reasoning without mutating custom params', async () => {
+    const innerFetch = createInnerFetch()
+    const customParams = {
+      reasoning: {
+        summary: 'detailed',
+        tags: ['a', 'b'],
+        meta: { keep: true, level: 'base' }
+      }
+    }
+    const wrapped = createCustomParamsFetch(innerFetch, customParams, false, ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+    await wrapped('https://example.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify({
+        reasoning: {
+          effort: 'high',
+          tags: ['c'],
+          meta: { level: 'sdk' }
+        }
+      })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      reasoning: {
+        effort: 'high',
+        summary: 'detailed',
+        tags: ['c'],
+        meta: { keep: true, level: 'sdk' }
+      }
+    })
+    expect(customParams).toEqual({
+      reasoning: {
+        summary: 'detailed',
+        tags: ['a', 'b'],
+        meta: { keep: true, level: 'base' }
+      }
+    })
+  })
+
+  it.each([
+    { custom: null, sdk: { effort: 'high' } },
+    { custom: [], sdk: { effort: 'high' } },
+    { custom: 'detailed', sdk: { effort: 'high' } },
+    { custom: { summary: 'detailed' }, sdk: null },
+    { custom: { summary: 'detailed' }, sdk: [] },
+    { custom: { summary: 'detailed' }, sdk: 'none' }
+  ])(
+    'keeps shallow replacement when reasoning is not a plain object on both sides: $custom / $sdk',
+    async ({ custom, sdk }) => {
+      const innerFetch = createInnerFetch()
+      const wrapped = createCustomParamsFetch(innerFetch, { reasoning: custom }, false, ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+      await wrapped('https://example.com/v1/responses', {
+        method: 'POST',
+        body: JSON.stringify({ reasoning: sdk })
+      })
+
+      expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({ reasoning: sdk })
+    }
+  )
+
+  it('strips prototype pollution keys inside reasoning merge', async () => {
+    const innerFetch = createInnerFetch()
+    const customParams = JSON.parse(
+      '{"reasoning":{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"summary":"detailed"}}'
+    )
+    const wrapped = createCustomParamsFetch(innerFetch, customParams, false, ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+    await wrapped('https://example.com/v1/responses', {
+      method: 'POST',
+      body: '{"reasoning":{"__proto__":{"polluted":true},"constructor":{"bad":3},"prototype":{"bad":4},"effort":"high"}}'
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      reasoning: { summary: 'detailed', effort: 'high' }
+    })
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
+  it('isolates cached wrappers across OPENAI_RESPONSES and OPENAI_CHAT_COMPLETIONS', async () => {
+    const innerFetch = createInnerFetch()
+    const customParams = { reasoning: { summary: 'detailed' } }
+    const responsesFetch = createCustomParamsFetch(innerFetch, customParams, false, ENDPOINT_TYPE.OPENAI_RESPONSES)
+    const chatFetch = createCustomParamsFetch(innerFetch, customParams, false, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+
+    expect(chatFetch).not.toBe(responsesFetch)
+
+    await responsesFetch('https://example.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify({ reasoning: { effort: 'high' } })
+    })
+    await chatFetch('https://example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ reasoning: { effort: 'high' } })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      reasoning: { effort: 'high', summary: 'detailed' }
+    })
+    expect(JSON.parse(String(innerFetch.mock.calls[1][1]?.body))).toEqual({
+      reasoning: { effort: 'high' }
+    })
+  })
+})

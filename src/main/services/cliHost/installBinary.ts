@@ -44,6 +44,7 @@ export async function installBinaryAgent(
   expectedPath?: string,
   verify?: (executablePath: string) => Promise<void>
 ): Promise<string> {
+  if (!recipe.sha256) throw new Error('Agent registry entry has no SHA-256; refusing to install an unverified archive')
   const previous = expectedPath ? await getBinaryAgentInstallation(executable, expectedPath) : undefined
   if (expectedPath && !previous) throw new Error('This binary installation cannot be upgraded automatically')
   const root = application.getPath('feature.acp.agents')
@@ -74,7 +75,7 @@ export async function installBinaryAgent(
       { signal }
     )
     const checksum = hash.digest('hex')
-    if (recipe.sha256 && checksum !== recipe.sha256.toLowerCase()) throw new Error('Agent archive SHA-256 mismatch')
+    if (checksum !== recipe.sha256.toLowerCase()) throw new Error('Agent archive SHA-256 mismatch')
     await fs.mkdir(content)
     const name = new URL(recipe.archive).pathname.toLowerCase()
     if (name.endsWith('.zip')) {

@@ -736,5 +736,36 @@ describe('MessageAnchorLine', () => {
 
       expect(strip.scrollTop).toBe(40)
     })
+
+    it('skips strip scrollHeight reads on mount and append while turns fit inside the rail viewport', () => {
+      restoreGeometry = installRailGeometry({ scrollHeight: 50, clientHeight: RAIL_VIEWPORT_PX }).restore
+      const readScrollHeight = vi.fn(() => 50)
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+        configurable: true,
+        get: readScrollHeight
+      })
+
+      const initial = makeTurnMessages(5)
+      const { rerender } = renderRail({ messages: initial })
+      expect(readScrollHeight).not.toHaveBeenCalled()
+
+      rerender(rail({ messages: makeTurnMessages(8) }))
+      expect(readScrollHeight).not.toHaveBeenCalled()
+    })
+
+    it('measures an overflowing strip scrollHeight once on initial mount instead of twice', () => {
+      restoreGeometry = installRailGeometry({ scrollHeight: 400, clientHeight: RAIL_VIEWPORT_PX }).restore
+      const readScrollHeight = vi.fn(() => 400)
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+        configurable: true,
+        get: readScrollHeight
+      })
+
+      const { container } = renderRail({ messages: makeTurnMessages(40) })
+      const strip = container.querySelector<HTMLElement>('.overflow-y-auto')!
+
+      expect(strip.scrollTop).toBe(400 - RAIL_VIEWPORT_PX)
+      expect(readScrollHeight).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -1,18 +1,18 @@
 import { memo, type ReactNode, useMemo } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import {
-  agentSessionSidebarBadgeSlot,
-  type AgentSessionScope,
-  type AgentSessionSidebarBadgeSlotContribution
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
 import {
   type UiPluginRegistry,
   uiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  agentSessionSidebarBadgeSlot,
+  type AgentSessionSidebarBadgeSlotContribution
+} from '@renderer/utils/agentPluginSlots'
 
 function SidebarBadgeErrorFallback(): ReactNode {
   return null
@@ -36,10 +36,12 @@ export function useAgentSessionSidebarBadgeContributions(
  */
 export const AgentSessionSidebarBadgeSlots = memo(function AgentSessionSidebarBadgeSlots({
   entries,
-  scope
+  scope,
+  onSelectSession
 }: {
   readonly entries: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[]
   readonly scope: AgentSessionScope
+  readonly onSelectSession?: () => void
 }) {
   if (entries.length === 0) return null
 
@@ -52,7 +54,7 @@ export const AgentSessionSidebarBadgeSlots = memo(function AgentSessionSidebarBa
             key={`${entry.pluginId}:${entry.contribution.id}`}
             fallbackComponent={SidebarBadgeErrorFallback}>
             <PluginScopeProvider pluginId={entry.pluginId}>
-              <Component scope={scope} />
+              <Component scope={scope} onSelectSession={onSelectSession} />
             </PluginScopeProvider>
           </ErrorBoundary>
         )

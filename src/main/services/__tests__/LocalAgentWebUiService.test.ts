@@ -58,8 +58,8 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
           res.end('<html>Agent Web UI</html>');
         }).listen(port, '127.0.0.1', () => {
           if (args.includes('web')) {
-            process.stdout.write('Kimi server: http://127.0.0.1:' + port + '/#token=');
-            setTimeout(() => process.stdout.write(token + '\\n'), 20);
+            process.stdout.write('Kimi server: http://127.0.0.1:' + port + '/#token=' + token.slice(0, 8));
+            setTimeout(() => process.stdout.write(token.slice(8) + ' (local)\\n'), 20);
           }
         });
       `,

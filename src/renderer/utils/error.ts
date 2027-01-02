@@ -18,6 +18,7 @@ import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@ren
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { CliConfigError } from '@shared/cliConfig'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
+import { extractHttpStatus, getToolArgumentParseDiagnostic } from '@shared/utils/errorCategory'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
@@ -81,6 +82,8 @@ function getActionableAiErrorMessage(error: unknown): string | undefined {
       return t('message.error.stream_admission.execution_changed')
     case 'TOPIC_BUSY':
       return t('message.error.stream_admission.topic_busy')
+    case 'PROVIDER_DISABLED':
+      return t('error.provider_disabled')
     default:
       return undefined
   }
@@ -312,8 +315,16 @@ function getCircularReplacer() {
   }
 }
 
+export function getErrorDetailStatusCode({ statusCode }: SerializedError): number | undefined {
+  return typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
+    ? statusCode
+    : undefined
+}
+
 export function formatError(error: SerializedError): string {
-  return `${t('error.name')}: ${error.name}\n${t('error.message')}: ${error.message}\n${t('error.stack')}: ${error.stack}`
+  const statusCode = getErrorDetailStatusCode(error)
+  const text = `${t('error.name')}: ${error.name}\n${t('error.message')}: ${error.message}\n${t('error.stack')}: ${error.stack}`
+  return statusCode === undefined ? text : `${text}\n${t('error.statusCode')}: ${statusCode}`
 }
 
 export function formatAiSdkError(error: SerializedAiSdkError): string {
@@ -322,9 +333,6 @@ export function formatAiSdkError(error: SerializedAiSdkError): string {
     text += `${t('error.cause')}: ${error.cause}\n`
   }
   if (isSerializedAiSdkApiCallError(error)) {
-    if (error.statusCode) {
-      text += `${t('error.statusCode')}: ${error.statusCode}\n`
-    }
     if (error.url) {
       text += `${t('error.requestUrl')}: ${error.url}\n`
     }
@@ -347,15 +355,14 @@ export function formatAiSdkError(error: SerializedAiSdkError): string {
   return text.trim()
 }
 
-function retryProviderText(error: SerializedError): string {
-  if (!isSerializedAiSdkRetryError(error)) return ''
+function retryProviderText(error: SerializedError): string | undefined {
+  if (!isSerializedAiSdkRetryError(error)) return undefined
   const attempts = Array.isArray(error.errors) ? [...error.errors].reverse() : []
-  for (const nested of [error.lastError, ...attempts]) {
-    if (!nested || typeof nested !== 'object' || Array.isArray(nested)) continue
-    const text = providerErrorText(nested as SerializedError)
-    if (text) return text
-  }
-  return ''
+  // The terminal attempt decides the diagnosis: when its own detail is unusable (`429 null`), an earlier
+  // attempt's text must not stand in for it.
+  const terminal = error.lastError ?? attempts[0]
+  if (!terminal || typeof terminal !== 'object' || Array.isArray(terminal)) return undefined
+  return providerErrorText(terminal as SerializedError)
 }
 
 /** The provider's own error text. `message` degrades to the HTTP statusText ("Forbidden")
@@ -364,7 +371,20 @@ export function providerErrorText(error: SerializedError | undefined): string {
   if (!error) return ''
   if (error.errorSource === 'local') return getSafeLocalErrorMessage(error.message)
   const payload = getSafeProviderErrorMessage({ responseBody: error.responseBody, data: error.data })
-  return payload || retryProviderText(error) || getSafeProviderErrorMessage({ message: error.message })
+  if (payload) return payload
+  // A retry error's own message wraps the terminal attempt's text (`Failed after 2 attempts. Last error: 429 null`),
+  // so once there is a terminal attempt it alone decides, even when its detail is empty.
+  const retryText = retryProviderText(error)
+  if (retryText !== undefined) return retryText
+
+  const message = error.message ?? ''
+  const diagnostic = getToolArgumentParseDiagnostic(message)
+  const prefix = diagnostic ? message.slice(0, message.indexOf(diagnostic)) : message
+  const httpPayload = extractHttpStatus(prefix) !== undefined ? getSafeProviderErrorMessage({ message }) : ''
+  const toolDiagnostic = diagnostic
+    ? `${getSafeLocalErrorMessage(diagnostic.replace(/: JSON parsing failed$/i, ''))}: JSON parsing failed`
+    : ''
+  return httpPayload || toolDiagnostic || getSafeProviderErrorMessage({ message })
 }
 
 export const formatAgentServerError = (error: AgentServerError) =>

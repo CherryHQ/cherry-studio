@@ -81,12 +81,13 @@ describe('kb_search', () => {
     expect(knowledgeServiceSearch).toHaveBeenCalledWith('kb-2', 'q')
   })
 
-  it('queries every requested base when all are in-scope', async () => {
+  it('returns no matches when all requested bases were searched and none had a hit', async () => {
     knowledgeServiceSearch.mockResolvedValue([])
-    await callExecute({ query: 'how does X work', baseIds: ['kb-1', 'kb-2'] }, { knowledgeBaseIds: ['kb-1', 'kb-2'] })
-    expect(knowledgeServiceSearch).toHaveBeenCalledTimes(2)
-    expect(knowledgeServiceSearch).toHaveBeenCalledWith('kb-1', 'how does X work')
-    expect(knowledgeServiceSearch).toHaveBeenCalledWith('kb-2', 'how does X work')
+    const result = await callExecute(
+      { query: 'refund policy', baseIds: ['handbook', 'support'] },
+      { knowledgeBaseIds: ['handbook', 'support'] }
+    )
+    expect(result).toEqual([])
   })
 
   it('aggregates, dedupes by content, sorts by score desc, assigns prefixed cite ids', async () => {
@@ -118,7 +119,7 @@ describe('kb_search', () => {
     ])
   })
 
-  it('logs and yields [] for one base when its search throws, but other bases continue', async () => {
+  it('retains successful hits when another knowledge base fails', async () => {
     knowledgeServiceSearch.mockImplementation(async (baseId: string) => {
       if (baseId === 'broken') throw new Error('vector store down')
       return [{ pageContent: 'ok', score: 0.7, metadata: {} }]
@@ -128,6 +129,17 @@ describe('kb_search', () => {
       { knowledgeBaseIds: ['broken', 'good'] }
     )) as Array<{ id: string; content: string }>
     expect(result).toEqual([{ id: expect.any(String), baseId: 'good', content: 'ok', score: 0.7 }])
+  })
+
+  it('reports the failed lookup when the other knowledge base finds no matches', async () => {
+    knowledgeServiceSearch.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Embedding request timed out'))
+
+    const result = await callExecute(
+      { query: 'refund policy', baseIds: ['handbook', 'support'] },
+      { knowledgeBaseIds: ['handbook', 'support'] }
+    )
+
+    expect(result).toEqual({ error: 'Embedding request timed out' })
   })
 
   describe('toModelOutput', () => {

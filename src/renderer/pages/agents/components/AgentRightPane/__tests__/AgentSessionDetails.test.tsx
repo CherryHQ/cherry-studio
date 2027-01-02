@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -127,6 +127,41 @@ describe('session details presentation', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(toggle()).toHaveFocus()
+  })
+
+  it('tracks horizontal anchor movement on animation frames without waiting for IntersectionObserver', async () => {
+    const rafCallbacks: FrameRequestCallback[] = []
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return nextRafId++
+    })
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    try {
+      render(<Fixture />)
+      const button = toggle()
+      let anchorLeft = 900
+      vi.spyOn(button, 'getBoundingClientRect').mockImplementation(() => new DOMRect(anchorLeft, 10, 26, 26))
+
+      fireEvent.click(button)
+      const dialog = screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })
+      const wrapper = dialog.parentElement as HTMLElement
+      await waitFor(() => expect(wrapper.style.transform).toContain('translate('))
+      const initialTransform = wrapper.style.transform
+
+      // Simulate right-pane width animation shifting the fixed-size trigger button left.
+      anchorLeft = 400
+      await act(async () => {
+        const callbacks = rafCallbacks.splice(0)
+        for (const cb of callbacks) cb(16)
+      })
+
+      await waitFor(() => expect(wrapper.style.transform).not.toBe(initialTransform))
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
   })
 })
 

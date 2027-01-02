@@ -1,8 +1,8 @@
 import { Eye } from 'lucide-react'
 import { type FC, type SVGProps, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ExtraProps } from 'streamdown'
 
+import type { ExtraProps } from '@cherrystudio/ui'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { isKatexGeneratedSvg, makeSvgSizeAdaptive } from '@renderer/utils/image'

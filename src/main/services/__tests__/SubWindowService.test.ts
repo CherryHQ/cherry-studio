@@ -19,6 +19,8 @@ const {
     open: vi.fn<(type: string, args?: { initData?: unknown; options?: Record<string, unknown> }) => string>(
       () => 'mock-window-id'
     ),
+    getInitData: vi.fn<(id: string) => unknown>(),
+    setInitData: vi.fn<(id: string, data: unknown) => void>(),
     close: vi.fn<(id: string) => boolean>(() => true),
     getWindow: vi.fn<(id: string) => unknown>(() => undefined),
     getWindowType: vi.fn<(id: string) => string | undefined>(() => undefined),
@@ -121,8 +123,10 @@ interface MockBrowserWindow extends EventEmitter {
   setAlwaysOnTop: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   setTitleBarOverlay: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   webContents: {
+    isDestroyed: ReturnType<typeof vi.fn<() => boolean>>
     isLoadingMainFrame: ReturnType<typeof vi.fn<(...args: any[]) => any>>
     setZoomFactor: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+    setBackgroundThrottling: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   }
 }
 
@@ -140,7 +144,12 @@ function createMockWindow(overrides: Partial<MockBrowserWindow> = {}): MockBrows
   win.setAlwaysOnTop = vi.fn()
   win.setTitleBarOverlay = vi.fn()
   // Fresh (still-loading) window by default; reused-pool tests override isLoadingMainFrame → false.
-  win.webContents = { isLoadingMainFrame: vi.fn(() => true), setZoomFactor: vi.fn() }
+  win.webContents = {
+    isDestroyed: vi.fn(() => false),
+    isLoadingMainFrame: vi.fn(() => true),
+    setZoomFactor: vi.fn(),
+    setBackgroundThrottling: vi.fn()
+  }
   Object.assign(win, overrides)
   return win
 }
@@ -197,6 +206,18 @@ describe('SubWindowService', () => {
   })
 
   describe('createWindow - options injection', () => {
+    it('carries the unsent painting draft into the detached window init payload', () => {
+      const paintingDraft = {
+        id: 'unsent-painting',
+        mode: 'generate' as const,
+        prompt: 'A lighthouse at dusk',
+        attachments: []
+      }
+      svc.createWindow({ id: 'painting-tab', url: '/app/paintings', paintingDraft })
+
+      expect(lastOpenCall().args.initData).toMatchObject({ tabId: 'painting-tab', paintingDraft })
+    })
+
     it('threads initData shape for a pinned webview tab', () => {
       const win = createMockWindow()
       windowManagerMock.getWindow.mockReturnValue(win)
@@ -370,6 +391,36 @@ describe('SubWindowService', () => {
     })
   })
 
+  describe('acknowledgeTransfer', () => {
+    it('removes only the delivered draft from the detached window init data', () => {
+      windowManagerMock.getWindowType.mockReturnValue(WindowType.SubWindow)
+      const identity = { tabId: 'painting-tab', url: '/app/paintings', title: 'Drawing', isPinned: true }
+      windowManagerMock.getInitData.mockReturnValue({ ...identity, paintingDraft: { prompt: 'Private draft' } })
+
+      svc.acknowledgeTransfer('painting-tab', 'sub1')
+
+      expect(windowManagerMock.setInitData).toHaveBeenCalledWith('sub1', identity)
+    })
+
+    it('does not consume a different tab handoff', () => {
+      windowManagerMock.getWindowType.mockReturnValue(WindowType.SubWindow)
+      windowManagerMock.getInitData.mockReturnValue({ tabId: 'newer-tab', paintingDraft: { prompt: 'Private draft' } })
+
+      svc.acknowledgeTransfer('older-tab', 'sub1')
+
+      expect(windowManagerMock.setInitData).not.toHaveBeenCalled()
+    })
+
+    it.each([null, 'main1'])('does not consume init data from a non-detached caller %s', (senderId) => {
+      windowManagerMock.getWindowType.mockReturnValue(WindowType.Main)
+
+      svc.acknowledgeTransfer('painting-tab', senderId)
+
+      expect(windowManagerMock.getInitData).not.toHaveBeenCalled()
+      expect(windowManagerMock.setInitData).not.toHaveBeenCalled()
+    })
+  })
+
   describe('attachTab', () => {
     const tab = { id: 'tab-1', title: 'T' } as Parameters<SubWindowService['attachTab']>[0]
 
@@ -466,6 +517,31 @@ describe('SubWindowService', () => {
       handler({ sender: {} } as any, { tabId: 'unknown-tab', x: 10, y: 20 })
 
       expect(senderWin.setPosition).toHaveBeenCalledWith(10, 20)
+    })
+  })
+
+  describe('background throttling after initial paint', () => {
+    it('enables background throttling once ready-to-show fires on a created SubWindow', () => {
+      const win = createMockWindow()
+      const onCreated = getOnWindowCreatedListener()
+      onCreated({ window: win })
+
+      expect(win.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      win.emit('ready-to-show')
+      expect(win.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+
+      win.emit('ready-to-show')
+      expect(win.webContents.setBackgroundThrottling).toHaveBeenCalledOnce()
+    })
+
+    it('skips background throttling when the SubWindow or its webContents is destroyed', () => {
+      const win = createMockWindow()
+      const onCreated = getOnWindowCreatedListener()
+      onCreated({ window: win })
+
+      win.webContents.isDestroyed.mockReturnValue(true)
+      expect(() => win.emit('ready-to-show')).not.toThrow()
+      expect(win.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
     })
   })
 })

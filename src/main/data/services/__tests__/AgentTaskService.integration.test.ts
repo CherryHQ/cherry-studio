@@ -1,10 +1,11 @@
-import { setupTestDatabase } from '@test-helpers/db'
+import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
 import { agentHandlers } from '@data/api/handlers/agents'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -401,6 +402,45 @@ describe('AgentTaskService active-Agent read contract', () => {
     expect(() => agentTaskService.getTaskRun(taskId, 'a')).toThrow()
   })
 
+  // Edit and resend deletes the suffix. SQLite clears the message reference but leaves the conversation open.
+  it('does not open another report in the same conversation after a report is removed', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'removed')
+    seedJob(taskId, 'kept')
+    reconcileRuns()
+    const { id: sessionId } = agentSessionService.create({
+      agentId: 'owner',
+      name: 'report',
+      workspace: { type: 'system' }
+    })
+    const parentId = seedSessionRoot(dbh.db, sessionId)
+    for (const id of ['kept', 'removed']) {
+      const { id: reportMessageId } = dbh.db
+        .insert(agentSessionMessageTable)
+        .values({ sessionId, parentId, role: 'user', data: {}, status: 'success' })
+        .returning({ id: agentSessionMessageTable.id })
+        .get()
+      dbh.db
+        .update(agentTaskRunTable)
+        .set({ report: 'relayed', reportSessionId: sessionId, reportMessageId })
+        .where(eq(agentTaskRunTable.id, id))
+        .run()
+    }
+
+    const removed = agentTaskRunService.getById('removed')!
+    expect(agentTaskService.getTaskRun(taskId, 'removed').resultLocation).toEqual({ kind: 'session', sessionId })
+    dbh.db.delete(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, removed.reportMessageId!)).run()
+
+    expect(agentTaskRunService.getById('removed')).toMatchObject({ reportSessionId: sessionId, reportMessageId: null })
+    for (const runs of [agentTaskService.getTaskLogs(taskId).logs, agentTaskService.listAllRuns({ limit: 10 }).runs]) {
+      expect(runs.find((run) => run.id === 'removed')?.reportSessionId).toBeNull()
+      expect(runs.find((run) => run.id === 'kept')?.reportSessionId).toBe(sessionId)
+    }
+    expect(agentTaskService.getTaskRun(taskId, 'removed').resultLocation).toEqual({ kind: 'unavailable' })
+    expect(agentTaskService.getTaskRun(taskId, 'kept').resultLocation).toEqual({ kind: 'session', sessionId })
+  })
+
   // Catches a run offering a report conversation that is archived, which the user cannot open from it.
   it('links a run to its report conversation only while that conversation is not archived', () => {
     seedAgent('owner')
@@ -411,7 +451,7 @@ describe('AgentTaskService active-Agent read contract', () => {
     const other = agentSessionService.create({ agentId: 'owner', name: 'other', workspace: { type: 'system' } })
     dbh.db
       .update(agentTaskRunTable)
-      .set({ report: 'relayed', reportSessionId: report.id })
+      .set({ report: 'relayed', reportSessionId: report.id, reportMessageId: seedSessionRoot(dbh.db, report.id) })
       .where(eq(agentTaskRunTable.id, 'reported'))
       .run()
     const linked = () => [

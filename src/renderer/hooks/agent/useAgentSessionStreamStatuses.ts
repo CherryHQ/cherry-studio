@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 
 import { useSharedCacheSelector } from '@renderer/data/hooks/useCache'
+import { useAgentSessionPendingApprovalStatuses } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import {
   AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY,
   getAgentBackgroundActivity,
@@ -23,15 +24,17 @@ const EMPTY_AGENT_SESSION_STREAM_STATUSES = new Map<string, AgentSessionStreamSt
 
 function toAgentSessionStreamState(
   entry: TopicStatusSnapshotEntry | null | undefined,
-  background?: AgentBackgroundActivity
+  background?: AgentBackgroundActivity,
+  pendingApproval = false
 ): AgentSessionStreamState | undefined {
-  if (!entry && !background) return undefined
+  if (!entry && !background && !pendingApproval) return undefined
 
   const flags = classifyTurn(entry?.status)
   return {
     isPending: flags.isTurnActive,
     isStreaming: flags.isStreamLive,
-    isAwaitingApproval: (entry?.awaitingApprovalAnchors?.length ?? 0) > 0 || flags.isAwaitingApproval,
+    isAwaitingApproval:
+      pendingApproval || (entry?.awaitingApprovalAnchors?.length ?? 0) > 0 || flags.isAwaitingApproval,
     status: entry?.status,
     background
   }
@@ -74,18 +77,19 @@ export function useAgentSessionStreamStatuses(
   const background = useSharedCacheSelector(uniqueSessionIds.map(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY), (values) =>
     values.map(getAgentBackgroundActivity)
   )
+  const pendingApproval = useAgentSessionPendingApprovalStatuses(uniqueSessionIds)
   const selector = useCallback(
     (values: readonly (TopicStatusSnapshotEntry | null | undefined)[]) => {
       const entries: Array<[string, AgentSessionStreamState]> = []
       uniqueSessionIds.forEach((sessionId, index) => {
-        const state = toAgentSessionStreamState(values[index], background[index])
+        const state = toAgentSessionStreamState(values[index], background[index], pendingApproval[index])
         if (state) entries.push([sessionId, state])
       })
 
       if (entries.length === 0) return EMPTY_AGENT_SESSION_STREAM_STATUSES
       return new Map(entries)
     },
-    [uniqueSessionIds, background]
+    [uniqueSessionIds, background, pendingApproval]
   )
 
   const topics = useSharedCacheSelector(uniqueSessionIds.map(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY), (values) => values)

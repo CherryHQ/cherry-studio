@@ -61,7 +61,7 @@ export const UpdateReviewCard: FC<{
       )}
       {added.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-sm">{t('miniApp.detail.update_added')}</span>
+          <span className="text-sm font-medium">{t('miniApp.detail.update_added')}</span>
           <PermissionChecklist
             items={added.map((key) => ({ key, checked: true, fixed: true }))}
             onToggle={() => undefined}
@@ -70,7 +70,7 @@ export const UpdateReviewCard: FC<{
       )}
       {addedHosts.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-sm">{t('miniApp.detail.update_added_hosts')}</span>
+          <span className="text-sm font-medium">{t('miniApp.detail.update_added_hosts')}</span>
           <ul className="font-mono text-sm">
             {addedHosts.map((host) => (
               <li key={host}>{host}</li>
@@ -80,7 +80,7 @@ export const UpdateReviewCard: FC<{
       )}
       {update.removed.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-sm">{t('miniApp.detail.update_removed')}</span>
+          <span className="text-sm font-medium">{t('miniApp.detail.update_removed')}</span>
           <PermissionChecklist
             items={update.removed.map((key) => ({ key, checked: false, fixed: true }))}
             onToggle={() => undefined}
@@ -89,7 +89,7 @@ export const UpdateReviewCard: FC<{
       )}
       {update.addedOptional.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-sm">{t('miniApp.detail.update_added_optional')}</span>
+          <span className="text-sm font-medium">{t('miniApp.detail.update_added_optional')}</span>
           <PermissionChecklist
             items={update.addedOptional.map((key) => ({ key, checked: !declined.has(key), fixed: false }))}
             onToggle={onToggle}
@@ -99,8 +99,8 @@ export const UpdateReviewCard: FC<{
       {/* Author-supplied prose goes BELOW the diff so it can never push the list out of view. */}
       {update.releaseNotes && (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-sm">{t('miniApp.detail.update_release_notes')}</span>
-          <p className="whitespace-pre-wrap text-sm">{update.releaseNotes}</p>
+          <span className="text-sm font-medium">{t('miniApp.detail.update_release_notes')}</span>
+          <p className="text-sm whitespace-pre-wrap">{update.releaseNotes}</p>
         </div>
       )}
     </div>

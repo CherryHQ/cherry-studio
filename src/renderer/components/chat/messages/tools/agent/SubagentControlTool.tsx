@@ -253,7 +253,7 @@ function SubagentControlDetails({
   return (
     <div className="space-y-2 text-xs">
       {messageText && (
-        <div className="selectable whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">
+        <div className="selectable text-[13px] leading-5 break-words whitespace-pre-wrap text-foreground">
           {messageText}
         </div>
       )}
@@ -263,7 +263,7 @@ function SubagentControlDetails({
       {listLines && listLines.length > 0 && (
         <div className="divide-y divide-border-subtle">
           {listLines.map((line, index) => (
-            <div key={`${index}:${line}`} className="py-1.5 first:pt-0 last:pb-0 text-xs leading-5 text-foreground">
+            <div key={`${index}:${line}`} className="py-1.5 text-xs leading-5 text-foreground first:pt-0 last:pb-0">
               {line}
             </div>
           ))}

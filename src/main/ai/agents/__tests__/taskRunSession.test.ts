@@ -135,14 +135,13 @@ describe('openTaskRunSession', () => {
     const { session, context, boundSessionId } = await open(true, controller.signal)
 
     expect(boundSessionId).toBe('bound')
-    expect(mocks.forkPoint).toHaveBeenCalledWith('bound', 'pi-durable')
+    expect(mocks.forkPoint).toHaveBeenCalledWith('bound')
     expect(mocks.forkSession).toHaveBeenCalledWith('bound', 'reply-7', { taskId, name: 'Digest' }, controller.signal)
     expect(context).toEqual({ source: 'fork' })
     expect(session.id).toBe(forked.id)
   })
 
   it.each([
-    { reason: 'runtime-unsupported', forkPoint: { reason: 'runtime-unsupported' }, forkFails: false },
     { reason: 'no-forkable-reply', forkPoint: { reason: 'no-forkable-reply' }, forkFails: false },
     { reason: 'fork-failed', forkPoint: { messageId: 'reply-7' }, forkFails: true }
   ])(

@@ -19,12 +19,13 @@ import type {
 } from '@modelcontextprotocol/client'
 import type { EventSubscription, SubscribeOptions } from '@modelcontextprotocol/client/ext/events'
 
-import type { McpSkill } from '@shared/types/mcpSkills'
+import type { McpSkill, McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 
-import type { EventDescriptor } from '../extensions/events'
 import type { CreateTaskResult, DetailedTask } from '../extensions/tasks'
 
 export interface McpInteractionContext {
+  /** Main-only authorization for a queued in-process tools/call, including input-required continuations. */
+  checkTool?: (name: unknown, args: unknown) => void
   windowId?: string
   allowInteractiveAuthorization?: boolean
   topicId?: string
@@ -34,6 +35,10 @@ export interface McpInteractionContext {
   model?: string
   roots?: ReadonlyArray<Root>
   requestElicitation?: (request: ElicitRequest, signal: AbortSignal) => Promise<ElicitResult>
+  elicitationCapabilities?: {
+    readonly form?: Record<string, unknown>
+    readonly url?: Record<string, unknown>
+  }
   sample?: (request: CreateMessageRequestParamsBase, signal: AbortSignal) => Promise<CreateMessageResult>
   requestRoots?: (roots: ReadonlyArray<Root>, signal: AbortSignal) => Promise<boolean>
 }
@@ -91,7 +96,7 @@ export interface McpConnection {
   readonly supportsTasks: boolean
   readonly supportsEvents: boolean
 
-  listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]>
+  listEvents(options?: McpRequestOptions): Promise<McpEventDescriptor[]>
   subscribeEvents(params: SubscribeOptions): Promise<EventSubscription>
   listSkills(options?: McpRequestOptions): Promise<McpSkill[]>
   getSkill(uri: string, options?: McpRequestOptions): Promise<McpSkill>
@@ -112,7 +117,7 @@ export interface McpConnection {
     params: Record<string, unknown>,
     options: McpForwardOptions
   ): Promise<McpForwardResult>
-  listPrompts(cacheMode?: CacheMode): Promise<Prompt[]>
+  listPrompts(cacheMode?: CacheMode, signal?: AbortSignal): Promise<Prompt[]>
   getPrompt(name: string, args?: Record<string, string>, options?: McpRequestOptions): Promise<GetPromptResult>
   listResources(cacheMode?: CacheMode, signal?: AbortSignal): Promise<Resource[]>
   listResourceTemplates(

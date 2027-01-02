@@ -2,13 +2,14 @@ import {
   Bot,
   CheckCircle,
   Circle,
+  CircleDot,
   CircleStop,
   Copy,
+  FileDiff,
   FolderOpen,
   Gauge,
   ChartPie,
   ListChecks,
-  Loader2,
   Monitor,
   Package,
   Plug,
@@ -20,7 +21,8 @@ import {
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import type { McpEventSubscriptionSummary } from '@cherrystudio/protocol/domain/mcp'
+import { Button, ItemMedia, itemVariants, Tooltip } from '@cherrystudio/ui'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -38,7 +40,6 @@ import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspace
 import type { AgentDetailsSectionConfig } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import { RunTaskStopButton } from '../AgentRunTaskStops'
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
@@ -156,7 +157,14 @@ function RunTaskList({
                   variant="ghost"
                   type="button"
                   className="-m-1 flex h-auto min-w-0 flex-1 items-start justify-start gap-1.5 rounded-md p-1 text-left font-normal whitespace-normal text-inherit transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                  onClick={() => onOpenFlow?.({ toolCallId, title: task.title })}>
+                  onClick={() =>
+                    onOpenFlow?.({
+                      toolCallId,
+                      title: task.title,
+                      flowKind: 'subagent',
+                      ...(task.subagentType ? { role: task.subagentType } : {})
+                    })
+                  }>
                   {content}
                 </Button>
               ) : (
@@ -232,9 +240,11 @@ function formatRunTaskUsage(
 
 export function TaskStatusIcon({
   status,
-  compact
+  compact,
+  dense
 }: {
   compact?: boolean
+  dense?: boolean
   status: AgentStatusTask['status'] | AgentRunTask['status']
 }) {
   const { t } = useTranslation()
@@ -252,10 +262,10 @@ export function TaskStatusIcon({
       icon = <CheckCircle className="size-3.5" />
       break
     case 'in_progress':
-      icon = <Loader2 className="size-3.5 animate-spin" />
+      icon = <CircleDot className="size-3.5" />
       break
     case 'error':
-      icon = compact ? <TriangleAlert className="size-3.5 text-error" /> : <Circle className="size-3.5" />
+      icon = compact || dense ? <TriangleAlert className="size-3.5 text-error" /> : <Circle className="size-3.5" />
       break
     case 'stopped':
       icon = <CircleStop className="size-3.5" />
@@ -270,8 +280,9 @@ export function TaskStatusIcon({
       role="img"
       aria-label={label}
       className={cn(
-        'flex size-5 shrink-0 items-center justify-center',
-        compact && 'w-3.5',
+        'flex shrink-0 items-center justify-center',
+        dense ? 'size-4' : 'size-5',
+        compact && !dense && 'w-3.5',
         {
           completed: 'text-success',
           in_progress: 'text-info',
@@ -301,6 +312,49 @@ function ShowAllToggle({ expanded, total, onToggle }: { expanded: boolean; total
   )
 }
 
+export function AgentPlanTaskList({
+  tasks,
+  activeTaskId,
+  dimCompleted = true
+}: {
+  tasks: AgentStatusTask[]
+  activeTaskId?: string
+  dimCompleted?: boolean
+}) {
+  return (
+    <ol className="space-y-0.5">
+      {tasks.map((task) => {
+        const displayStatus = task.id === activeTaskId ? 'in_progress' : task.status
+        const label = displayStatus === 'in_progress' && task.activeText ? task.activeText : task.title
+        return (
+          <li
+            key={task.id}
+            className={cn(
+              'flex min-w-0 items-start gap-1.5 rounded-md px-1.5 py-1.5',
+              displayStatus === 'in_progress' && 'bg-accent/50'
+            )}>
+            <TaskStatusIcon dense status={displayStatus} />
+            <span
+              title={label}
+              className={cn(
+                'line-clamp-2 min-w-0 flex-1 text-xs leading-4 text-pretty wrap-break-word',
+                displayStatus === 'error'
+                  ? 'text-error'
+                  : displayStatus === 'in_progress'
+                    ? 'font-medium text-foreground'
+                    : dimCompleted && displayStatus === 'completed'
+                      ? 'text-muted-foreground'
+                      : 'text-foreground'
+              )}>
+              {label}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 function PlanProgressSection({ status }: { status: AgentRightPaneStatus }) {
   const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
@@ -320,24 +374,9 @@ function PlanProgressSection({ status }: { status: AgentRightPaneStatus }) {
         completed: status.completedTaskCount,
         total: status.totalTaskCount
       })}>
-      <ol className="space-y-0.5">
-        {visibleTasks.map((task) => (
-          <li key={task.id} className="flex items-start gap-1.5 py-0.5 text-xs leading-5">
-            <TaskStatusIcon compact status={task.status} />
-            <span
-              className={cn(
-                'min-w-0 flex-1 wrap-break-word',
-                task.status === 'error'
-                  ? 'text-error'
-                  : !allCompleted && task.status === 'completed'
-                    ? 'text-muted-foreground'
-                    : 'text-foreground'
-              )}>
-              {task.status === 'in_progress' && task.activeText ? task.activeText : task.title}
-            </span>
-          </li>
-        ))}
-      </ol>
+      <div className="-mx-1.5">
+        <AgentPlanTaskList tasks={visibleTasks} dimCompleted={!allCompleted} />
+      </div>
       {hasMore && (
         <ShowAllToggle expanded={showAll} total={status.tasks.length} onToggle={() => setShowAll((prev) => !prev)} />
       )}
@@ -407,6 +446,7 @@ export function AgentSessionDetailsSections({
   subscription,
   onOpenFlow,
   onOpenArtifact,
+  changesSummary,
   contextUsage,
   desktopControls = [],
   pendingDesktopControls,
@@ -425,6 +465,7 @@ export function AgentSessionDetailsSections({
   onResumeMcpWatch,
   onDeleteMcpWatch
 }: {
+  changesSummary?: ReactNode
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
   pendingDesktopControls?: ReadonlySet<string>
@@ -472,6 +513,20 @@ export function AgentSessionDetailsSections({
       {body}
     </OverviewSection>
   ))
+  const changesReplacers = plugins.filter((item) => item.replacesSection === 'changes')
+  const standalonePlugins = plugins.filter((item) => !item.replacesSection)
+  const replacedChangesPluginIds = new Set<string>([
+    LEGACY_GIT_CHANGES_SECTION_ID,
+    ...changesReplacers.map((item) => item.id)
+  ])
+  const changesContent =
+    changesReplacers.length > 0
+      ? changesReplacers.reduceRight<ReactNode>(
+          (fallback, entry) => entry.renderWithFallback?.(fallback) ?? fallback,
+          changesSummary ?? null
+        )
+      : (changesSummary ?? null)
+  const normalizedPreferences = normalizeReplacedSectionPreferences(preferences, 'changes', replacedChangesPluginIds)
   const defaults = getDefaultValue('agent.details.sections')
   const labels: Record<string, { label: string; icon: ReactNode }> = {
     subscription: { label: t('agent.right_pane.info.subscription_quota'), icon: <ChartPie /> },
@@ -485,6 +540,7 @@ export function AgentSessionDetailsSections({
     shells: { label: t('agent.right_pane.info.shell_tasks'), icon: <Terminal className="size-4" /> },
     other: { label: t('agent.right_pane.info.other_tasks'), icon: <ListChecks className="size-4" /> },
     artifacts: { label: t('agent.right_pane.info.artifacts'), icon: <Package className="size-4" /> },
+    changes: { label: t('agent.right_pane.tabs.changes'), icon: <FileDiff className="size-4" /> },
     context: { label: t('agent.right_pane.info.context'), icon: <Gauge className="size-4" /> }
   }
   const content: Record<string, ReactNode> = {
@@ -495,9 +551,14 @@ export function AgentSessionDetailsSections({
             <Tooltip asChild content={workspaceLabel}>
               <span
                 tabIndex={0}
-                className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-                <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-                <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
+                className={cn(
+                  itemVariants({ size: 'compact' }),
+                  '-ms-2 h-7 min-w-0 flex-1 px-2 text-xs font-normal text-muted-foreground focus-visible:bg-accent'
+                )}>
+                <ItemMedia variant="icon-compact">
+                  <FolderOpen />
+                </ItemMedia>
+                <span className="min-w-0 truncate">{workspaceLabel}</span>
               </span>
             </Tooltip>
             {workspacePath && (
@@ -516,9 +577,14 @@ export function AgentSessionDetailsSections({
           <Tooltip asChild content={workspacePath || environmentName}>
             <span
               tabIndex={0}
-              className="-ms-2 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-              <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-              <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{environmentName}</span>
+              className={cn(
+                itemVariants({ size: 'compact' }),
+                '-ms-2 h-7 min-w-0 px-2 text-xs font-normal text-muted-foreground focus-visible:bg-accent'
+              )}>
+              <ItemMedia variant="icon-compact">
+                <Copy />
+              </ItemMedia>
+              <span className="min-w-0 truncate">{environmentName}</span>
             </span>
           </Tooltip>
         )}
@@ -658,19 +724,20 @@ export function AgentSessionDetailsSections({
       onOpenArtifact && status.artifacts.length > 0 ? (
         <ArtifactsSection artifacts={status.artifacts} onOpenArtifact={onOpenArtifact} />
       ) : null,
+    changes: changesContent,
     context: contextUsage
   }
   const hostSections = defaults.map((item) => ({ ...item, ...labels[item.id], content: content[item.id] }))
   const sectionDefaults = [
     ...hostSections.filter((item) => item.id !== 'context'),
-    ...plugins,
+    ...standalonePlugins,
     ...hostSections.filter((item) => item.id === 'context'),
     ...(subscription ? [{ id: 'subscription', visible: true, ...labels.subscription, content: subscription }] : [])
   ]
-  const navItems = resolveOverviewItems(navigation, preferences)
+  const navItems = resolveOverviewItems(navigation, normalizedPreferences)
   // The preference service also returns the built-in list for an untouched profile.
-  const customized = !sameLayout(preferences, defaults)
-  const sections = customized ? resolveOverviewItems(sectionDefaults, preferences) : sectionDefaults
+  const customized = !sameLayout(normalizedPreferences, defaults)
+  const sections = customized ? resolveOverviewItems(sectionDefaults, normalizedPreferences) : sectionDefaults
   const saveSections = (next: AgentDetailsSectionConfig[]) => {
     void persistSections(next).catch(() => toast.error(t('common.error')))
   }
@@ -687,11 +754,11 @@ export function AgentSessionDetailsSections({
             const details = next.slice(navItems.length)
             restoreUnavailable(
               nav,
-              preferences.filter(({ id }) => id.startsWith('nav:'))
+              normalizedPreferences.filter(({ id }) => id.startsWith('nav:'))
             )
             restoreUnavailable(
               details,
-              preferences.filter(({ id }) => !id.startsWith('nav:'))
+              normalizedPreferences.filter(({ id }) => !id.startsWith('nav:'))
             )
             saveSections([...nav, ...details])
           }}
@@ -713,6 +780,29 @@ export function AgentSessionDetailsSections({
       )}
     </>
   )
+}
+
+const LEGACY_GIT_CHANGES_SECTION_ID = 'plugin:details:cherry.git:plugin.cherry.git.git-changes'
+
+function normalizeReplacedSectionPreferences(
+  preferences: AgentDetailsSectionConfig[],
+  hostSectionId: string,
+  replacedIds: ReadonlySet<string>
+): AgentDetailsSectionConfig[] {
+  const hasHost = preferences.some((item) => item.id === hostSectionId)
+  let migrated = false
+  const result: AgentDetailsSectionConfig[] = []
+  for (const item of preferences) {
+    if (!replacedIds.has(item.id)) {
+      result.push(item)
+      continue
+    }
+    if (!hasHost && !migrated) {
+      result.push({ id: hostSectionId, visible: item.visible })
+      migrated = true
+    }
+  }
+  return result
 }
 
 function restoreUnavailable(next: AgentDetailsSectionConfig[], saved: AgentDetailsSectionConfig[]) {

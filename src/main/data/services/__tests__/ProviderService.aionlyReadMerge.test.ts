@@ -17,7 +17,7 @@ import { ENDPOINT_TYPE } from '@shared/data/types/model'
 vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 
 describe('ProviderService AiOnly read-time registry merge (#21168)', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   beforeEach(() => {
     const getPath = vi.mocked(application.getPath).getMockImplementation()
@@ -66,6 +66,32 @@ describe('ProviderService AiOnly read-time registry merge (#21168)', () => {
     const config = await providerToAiSdkConfig(provider, model)
 
     expect(config.providerId).toBe('newapi')
+    expect((config.providerSettings as Record<string, unknown>).baseURL).toBe('https://api.aiionly.com/v1')
+  })
+
+  it('refreshes stale rows and honors the provider default for Gemini models (#21443)', async () => {
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'aionly',
+      presetProviderId: 'aionly',
+      name: 'AiOnly',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.aiionly.com/v1',
+          adapterFamily: 'openai-compatible'
+        }
+      },
+      orderKey: 'a1'
+    })
+
+    const provider = providerService.getByProviderId('aionly')
+    const model = makeModel({
+      apiModelId: 'gemini-3.8-flash',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+    })
+    const config = await providerToAiSdkConfig(provider, model)
+
+    expect(config.providerId).toBe('newapi')
+    expect((config.providerSettings as Record<string, unknown>).endpointType).toBe('openai')
     expect((config.providerSettings as Record<string, unknown>).baseURL).toBe('https://api.aiionly.com/v1')
   })
 })

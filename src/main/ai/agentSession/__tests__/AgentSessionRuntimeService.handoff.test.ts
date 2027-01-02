@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -6,27 +12,56 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
-import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { providerService } from '@data/services/ProviderService'
+import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
-import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
+import type { AgentRuntimeCommand, AgentRuntimeConnectInput, AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import type * as ShellEnv from '@main/utils/shellEnv'
+import { getShellEnv } from '@main/utils/shellEnv'
+import {
+  AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY,
+  AGENT_SESSION_TASK_EVENTS_CACHE_KEY
+} from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { AGENT_SESSION_COST_CACHE_KEY } from '@shared/ai/agentSessionCost'
+import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { MessageSnapshot } from '@shared/data/types/message'
+import { getContextHandoffPart } from '@shared/data/types/uiParts'
 import { IpcChannel } from '@shared/IpcChannel'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+import { planSessionTransition, resolveBranchContextAllocationTx } from '../threadOwnership'
+
+vi.mock('@main/utils/shellEnv', async (importOriginal) => {
+  const actual = await importOriginal<typeof ShellEnv>()
+  return {
+    ...actual,
+    getShellEnv: vi.fn(actual.getShellEnv)
+  }
+})
 
 const dbh = setupTestDatabase()
 beforeEach(() => {
@@ -1194,4 +1229,1900 @@ it('saves an active Run checkpoint without terminating its stream or replacing i
   const row = dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).get()!
   expect(row.status).toBe('success')
   expect(contexts.readCheckpointTx(dbh.db, f.context.id, f.replyB.id)).toEqual(anchor)
+})
+
+it('preserves warm connections on reassign, previews transitions read-only, dispatches delta on switch-back, and persists data-handoff', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi-1',
+        type: 'pi-durable',
+        name: 'Pi One',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc',
+        type: 'claude-code',
+        name: 'Claude Two',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a1'
+      },
+      {
+        id: 'ag-pi-2',
+        type: 'pi-durable',
+        name: 'Pi Three',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🚀' },
+        orderKey: 'a2'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-switch', name: 'Workspace', path: '/test-switch', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'switch-session', agentId: 'ag-pi-1', workspaceId: 'ws-switch', name: 'Switch', orderKey: 'a0' })
+    .run()
+
+  const sentInputs: Array<{
+    runtime: 'pi-durable' | 'claude-code'
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+  let closeCount = 0
+
+  function registerMockDriver(runtime: 'pi-durable' | 'claude-code') {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      validateSession: () => {},
+      connect: async (req: AgentRuntimeConnectInput) => {
+        const ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(req.sessionId, req.branchHead)
+            : prepareClaudeBranch(req.sessionId, '', undefined, req.branchHead)
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        let idle = true
+        return {
+          contextId: ctx.id,
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          send: async (input) => {
+            if (!('message' in input)) return
+            idle = false
+            sentInputs.push({ runtime, contextId: ctx.id, input })
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, input.message.id))
+              .run()
+            if (contexts.context(ctx.id).status !== 'active') {
+              contexts.activateContext(ctx.id, ctx.nativeThreadId ?? `native-${ctx.id}`, { supersedeSession: false })
+            }
+            void (async () => {
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${input.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply to ${input.message.id}`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${input.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              idle = true
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            closeCount += 1
+            queue.close()
+          },
+          reconcile: async () => (idle ? 'current' : 'current'),
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+  registerMockDriver('pi-durable')
+  registerMockDriver('claude-code')
+
+  const starts: StartRuntimeTurnInput[] = []
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: (input: StartRuntimeTurnInput) => starts.push(input),
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  const cacheDeletes: string[] = []
+  MockApplicationUtils.setService('CacheService', {
+    getShared: () => undefined,
+    setShared: () => {},
+    deleteShared: (key: string) => cacheDeletes.push(key)
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('switch-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  async function runTurn(agentId: string, agentType: 'pi-durable' | 'claude-code', text: string, snapName: string) {
+    const snap: MessageSnapshot = { id: agentId, name: snapName, emoji: agentType === 'pi-durable' ? '🤖' : '🧠' }
+    const user = messages.saveMessage({
+      sessionId: 'switch-session',
+      message: { role: 'user', status: 'success', messageSnapshot: snap, data: { parts: [{ type: 'text', text }] } }
+    })
+    const reply = messages.saveMessage({
+      sessionId: 'switch-session',
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+    })
+    const turn = service.beginTurn({
+      sessionId: 'switch-session',
+      topicId: 'agent-session:switch-session',
+      agentId,
+      agentType,
+      modelId: 'test::model',
+      assistantMessageId: reply.id,
+      userMessage: user,
+      messageSnapshot: snap
+    })
+    const source = service.openTurnStream({
+      sessionId: 'switch-session',
+      turnId: turn.turnId,
+      signal: turn.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const result = await pipeMessageStream(
+      source,
+      turn.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    if (result.threw) throw new Error('Unexpected stream failure')
+    for (const listener of turn.listeners) {
+      await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+    }
+    return { user, reply }
+  }
+
+  // 1. Empty session preview is 'none' and performs zero context mutations.
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({ kind: 'none' })
+  expect(dbh.db.select().from(agentSessionContextTable).all()).toHaveLength(0)
+
+  // 2. First Pi turn activates H_Pi without a data-handoff part.
+  const turn1 = await runTurn('ag-pi-1', 'pi-durable', 'First Pi prompt', 'Pi One')
+  const hPiId = sentInputs[0].contextId
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('switch-session', turn1.user.id).data.parts ?? [])
+  ).toBeUndefined()
+  expect(contexts.context(hPiId).status).toBe('active')
+
+  // 3. Reassign to Claude without sending keeps Pi warm; preview shows full handoff.
+  cacheDeletes.length = 0
+  await lifecycle.reassignSession('switch-session', { agentId: 'ag-cc' })
+  expect(closeCount).toBe(0)
+  expect(cacheDeletes).toEqual([
+    AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_GOAL_CACHE_KEY('switch-session'),
+    AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('switch-session'),
+    AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_TASK_EVENTS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_COST_CACHE_KEY('switch-session'),
+    AGENT_SESSION_FOLLOWUPS_CACHE_KEY(buildAgentSessionTopicId('switch-session'))
+  ])
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
+    kind: 'full',
+    fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
+    toAgent: { id: 'ag-cc', name: 'Claude Two', type: 'claude-code', emoji: '🧠' }
+  })
+
+  // 4. Reassigning back before send keeps no-op preview and Pi connection alive (closeCount still 0).
+  await lifecycle.reassignSession('switch-session', { agentId: 'ag-pi-1' })
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({ kind: 'none' })
+  expect(closeCount).toBe(0)
+
+  // 5. Switch to Claude and send: closes incompatible Pi connection at cutover, injects full history, writes data-handoff(full).
+  await lifecycle.reassignSession('switch-session', { agentId: 'ag-cc' })
+  const turn2 = await runTurn('ag-cc', 'claude-code', 'Claude handoff turn', 'Claude Two')
+  expect(closeCount).toBe(1)
+  expect(JSON.stringify(sentInputs[1].input.context)).toContain('First Pi prompt')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('switch-session', turn2.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-pi-1' }, toAgent: { id: 'ag-cc' } }
+  })
+  expect(contexts.context(hPiId).status).toBe('active')
+
+  // 6. Switch back to Pi One: preview shows delta=2, Turn 3 reuses H_Pi and injects ONLY Claude delta (not Turn 1).
+  await lifecycle.reassignSession('switch-session', { agentId: 'ag-pi-1' })
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
+    kind: 'delta',
+    fromAgent: { id: 'ag-cc', name: 'Claude Two', type: 'claude-code', emoji: '🧠' },
+    toAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
+    deltaMessageCount: 2
+  })
+  const turn3 = await runTurn('ag-pi-1', 'pi-durable', 'Back on Pi', 'Pi One')
+  expect(sentInputs[2].contextId).toBe(hPiId)
+  const deltaSerialized = JSON.stringify(sentInputs[2].input.context)
+  expect(deltaSerialized).toContain('Claude handoff turn')
+  expect(deltaSerialized).not.toContain('First Pi prompt')
+  expect(getContextHandoffPart(sentInputs[2].input.message.data.parts ?? [])).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('switch-session', turn3.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'delta', fromAgent: { id: 'ag-cc' }, toAgent: { id: 'ag-pi-1' }, deltaMessageCount: 2 }
+  })
+
+  // 7. Switch to another Pi Durable agent (ag-pi-2): preview is native_reuse and Turn 4 records native_reuse.
+  await lifecycle.reassignSession('switch-session', { agentId: 'ag-pi-2' })
+  await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
+    kind: 'native_reuse',
+    fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
+    toAgent: { id: 'ag-pi-2', name: 'Pi Three', type: 'pi-durable', emoji: '🚀' }
+  })
+  const turn4 = await runTurn('ag-pi-2', 'pi-durable', 'Second Pi agent', 'Pi Three')
+  expect(sentInputs[3].contextId).toBe(hPiId)
+  expect(sentInputs[3].input.context).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('switch-session', turn4.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'native_reuse', fromAgent: { id: 'ag-pi-1' }, toAgent: { id: 'ag-pi-2' } }
+  })
+})
+
+it('preserves lazy cutover on refreshSessionCommands after reassign, then cuts over cleanly on immediate runSlashCommand', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi',
+        type: 'pi-durable',
+        name: 'Pi One',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc',
+        type: 'claude-code',
+        name: 'Claude Two',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-slash', name: 'Workspace', path: '/test-slash', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'slash-session', agentId: 'ag-pi', workspaceId: 'ws-slash', name: 'Slash', orderKey: 'a0' })
+    .run()
+
+  let piCloseCount = 0
+  let piGetSupportedCommandsCalls = 0
+  const claudeConnectInputs: AgentRuntimeConnectInput[] = []
+  const claudeExecutedCommands: Array<{ name: string; args: string }> = []
+
+  function registerDriver(runtime: 'pi-durable' | 'claude-code') {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      validateSession: () => {},
+      ...(runtime === 'claude-code'
+        ? {
+            commands: () => ({
+              liveCatalog: 'query' as const,
+              builtinCommands: [
+                {
+                  name: 'clear',
+                  description: 'Start a new conversation with empty context',
+                  argumentHint: '',
+                  builtin: true
+                }
+              ]
+            })
+          }
+        : {}),
+      connect: async (req: AgentRuntimeConnectInput) => {
+        if (runtime === 'claude-code') claudeConnectInputs.push(req)
+        const ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(req.sessionId, req.branchHead)
+            : prepareClaudeBranch(req.sessionId, '', undefined, req.branchHead)
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        return {
+          contextId: ctx.id,
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          getSupportedCommands: async () => {
+            if (runtime === 'pi-durable') {
+              piGetSupportedCommandsCalls += 1
+              return [{ name: 'pi-only-live', description: 'Pi live cmd', argumentHint: '', builtin: false }]
+            }
+            return [{ name: 'clear', description: 'Clear context', argumentHint: '', builtin: true }]
+          },
+          executeCommand: async ({ command, args }) => {
+            if (runtime === 'claude-code') claudeExecutedCommands.push({ name: command.name, args })
+            return { severity: 'info', title: `Ran /${command.name}` }
+          },
+          send: async (input) => {
+            if (!('message' in input)) return
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, input.message.id))
+              .run()
+            if (contexts.context(ctx.id).status !== 'active') {
+              contexts.activateContext(ctx.id, ctx.nativeThreadId ?? `native-${ctx.id}`, { supersedeSession: false })
+            }
+            void (async () => {
+              await emit({ type: 'resume-token', token: `${runtime}-resume-token` })
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${input.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${input.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            if (runtime === 'pi-durable') piCloseCount += 1
+            queue.close()
+          },
+          reconcile: async () => 'current',
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+
+  registerDriver('pi-durable')
+  registerDriver('claude-code')
+
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: () => {},
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  const cacheStore = new Map<string, unknown>()
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => cacheStore.get(key),
+    setShared: (key: string, value: unknown) => cacheStore.set(key, value),
+    deleteShared: (key: string) => cacheStore.delete(key)
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('slash-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  // 1. Run turn 1 on Pi Durable so an idle connection with a resume token stays warm in entries.
+  const snap: MessageSnapshot = { id: 'ag-pi', name: 'Pi One', emoji: '🤖' }
+  const user = messages.saveMessage({
+    sessionId: 'slash-session',
+    message: { role: 'user', status: 'success', messageSnapshot: snap, data: { parts: [{ type: 'text', text: 'Hi' }] } }
+  })
+  const reply = messages.saveMessage({
+    sessionId: 'slash-session',
+    parentId: user.id,
+    message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'slash-session',
+    topicId: 'agent-session:slash-session',
+    agentId: 'ag-pi',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: reply.id,
+    userMessage: user,
+    messageSnapshot: snap
+  })
+  const source = service.openTurnStream({
+    sessionId: 'slash-session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const result = await pipeMessageStream(
+    source,
+    turn.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  if (result.threw) throw new Error('Unexpected stream failure')
+  for (const listener of turn.listeners) {
+    await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+  }
+
+  // 2. Switch agent to Claude without sending a message; refreshing commands keeps Pi warm and returns Claude builtins.
+  await lifecycle.reassignSession('slash-session', { agentId: 'ag-cc' })
+  const commands = await service.refreshSessionCommands('slash-session')
+  expect(piCloseCount).toBe(0)
+  expect(piGetSupportedCommandsCalls).toBe(0)
+  expect(commands.some((cmd) => cmd.name === 'clear')).toBe(true)
+
+  // 3. Running /clear immediately cuts over cleanly without leaking Pi's resume token to Claude.
+  const slashResult = await service.runSlashCommand('slash-session', '/clear')
+  expect(piCloseCount).toBe(1)
+  expect(claudeConnectInputs).toHaveLength(1)
+  expect(claudeConnectInputs[0]?.resumeToken).toBeUndefined()
+  expect(claudeExecutedCommands).toEqual([{ name: 'clear', args: '' }])
+  expect(slashResult).toMatchObject({ accepted: true, notice: { title: 'Ran /clear' } })
+})
+
+it('uses captured login-shell CLAUDE_CONFIG_DIR on Linux so preview matches Claude login admission', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'claude-login', name: 'Claude Login', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'claude-login::sonnet',
+      providerId: 'claude-login',
+      modelId: 'sonnet',
+      name: 'Sonnet',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-cc-1',
+        type: 'claude-code',
+        name: 'Claude One',
+        instructions: '',
+        model: 'claude-login::sonnet',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc-2',
+        type: 'claude-code',
+        name: 'Claude Two',
+        instructions: '',
+        model: 'claude-login::sonnet',
+        configuration: { avatar: '🚀' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-linux-login', name: 'Workspace', path: '/test-linux-login', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'linux-login-session',
+      agentId: 'ag-cc-2',
+      workspaceId: 'ws-linux-login',
+      name: 'Linux Login',
+      orderKey: 'a0'
+    })
+    .run()
+
+  const shellConfigDir = '/shell-env/.claude'
+  const ctx = prepareClaudeBranch('linux-login-session', shellConfigDir, 'cc-login-thread')
+  contexts.activateContext(ctx.id, 'cc-login-thread', { supersedeSession: false })
+  const user = messages.saveMessage({
+    sessionId: 'linux-login-session',
+    contextId: ctx.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: { id: 'ag-cc-1', name: 'Claude One', emoji: '🧠' },
+      data: { parts: [{ type: 'text', text: 'hi' }] }
+    }
+  })
+  const reply = messages.saveMessage({
+    sessionId: 'linux-login-session',
+    parentId: user.id,
+    contextId: ctx.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: { id: 'ag-cc-1', name: 'Claude One', emoji: '🧠' },
+      data: { parts: [{ type: 'text', text: 'hello', state: 'done' }] }
+    }
+  })
+
+  const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+  const prevClaudeDir = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = '/electron-env/.claude'
+  vi.mocked(getShellEnv).mockResolvedValue({ CLAUDE_CONFIG_DIR: shellConfigDir })
+  const origGetByProviderId = providerService.getByProviderId.bind(providerService)
+  const providerSpy = vi.spyOn(providerService, 'getByProviderId').mockImplementation((id) =>
+    id === 'claude-login'
+      ? ({
+          id: 'claude-login',
+          name: 'Claude Login',
+          authMethods: ['external-cli']
+        } as unknown as ReturnType<typeof providerService.getByProviderId>)
+      : origGetByProviderId(id)
+  )
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+
+  onTestFinished(() => {
+    platformSpy.mockRestore()
+    providerSpy.mockRestore()
+    if (prevClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = prevClaudeDir
+    MockApplicationUtils.resetServices()
+  })
+
+  await expect(service.getTransitionPreview('linux-login-session', reply.id)).resolves.toEqual({
+    kind: 'native_reuse',
+    fromAgent: { id: 'ag-cc-1', name: 'Claude One', type: 'claude-code', emoji: '🧠' },
+    toAgent: { id: 'ag-cc-2', name: 'Claude Two', type: 'claude-code', emoji: '🚀' }
+  })
+})
+
+it('does not persist a full handoff divider when editing and resending a later turn on the same Pi Durable Agent with a native fork', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values({
+      id: 'ag-pi-edit',
+      type: 'pi-durable',
+      name: 'Pi Edit',
+      instructions: '',
+      model: 'test::model',
+      configuration: { avatar: '🤖' },
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-pi-edit', name: 'Workspace', path: '/test-pi-edit', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'pi-edit-fork-session',
+      agentId: 'ag-pi-edit',
+      workspaceId: 'ws-pi-edit',
+      name: 'Pi Edit Fork',
+      orderKey: 'a0'
+    })
+    .run()
+
+  const sentInputs: Array<{
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+  runtimeDriverRegistry.register({
+    type: 'pi-durable',
+    validateSession: () => {},
+    connect: async (req: AgentRuntimeConnectInput) => {
+      const ctx = prepareDurableBranch(req.sessionId, req.branchHead)
+      const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+      const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+      return {
+        contextId: ctx.id,
+        events: {
+          async *[Symbol.asyncIterator]() {
+            for await (const next of queue) {
+              try {
+                yield next.event
+              } finally {
+                next.consumed()
+              }
+            }
+          }
+        },
+        send: async (input) => {
+          if (!('message' in input)) return
+          sentInputs.push({ contextId: ctx.id, input })
+          if (contexts.context(ctx.id).status !== 'active') {
+            contexts.activateContext(ctx.id, ctx.nativeThreadId ?? `native-${ctx.id}`, { supersedeSession: false })
+          }
+          void (async () => {
+            await emit({
+              type: 'message-projection',
+              projection: {
+                contextId: ctx.id,
+                messages: [
+                  {
+                    id: `reply-${input.message.id}`,
+                    role: 'assistant',
+                    parts: [{ type: 'text', text: `Reply to ${input.message.id}`, state: 'done' }]
+                  }
+                ],
+                live: [`reply-${input.message.id}`],
+                removed: [],
+                replaces: {}
+              }
+            })
+            await emit({ type: 'turn-complete' })
+          })()
+        },
+        close: async () => queue.close(),
+        reconcile: async () => 'current',
+        retainWhileIdle: true
+      }
+    }
+  })
+
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  onTestFinished(async () => {
+    await service.closeSession('pi-edit-fork-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  const snap: MessageSnapshot = { id: 'ag-pi-edit', name: 'Pi Edit', emoji: '🤖' }
+  const h1 = prepareDurableBranch('pi-edit-fork-session')
+  contexts.activateContext(h1.id, '1', { supersedeSession: false })
+
+  const u1 = messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 1' }] }
+    }
+  })
+  const a1 = messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    parentId: u1.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 1', state: 'done' }] }
+    }
+  })
+  const u2 = messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    parentId: a1.id,
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 2' }] }
+    }
+  })
+  messages.saveMessage({
+    sessionId: 'pi-edit-fork-session',
+    parentId: u2.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 2', state: 'done' }] }
+    }
+  })
+
+  // Edit Turn 2 using a valid native fork context (`h2`), mirroring AgentChatContextProvider edit persistence.
+  const forkCtxId = randomUUID()
+  const editPlan = messages.readEditSnapshotTx(dbh.db, 'pi-edit-fork-session', u2.id).plan
+  const { editedUser, editedReply, h2 } = dbh.db.transaction((tx) => {
+    messages.replaceEditBranchTx(tx, 'pi-edit-fork-session', editPlan)
+    const userRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-fork-session',
+        parentId: a1.id,
+        message: {
+          role: 'user',
+          status: 'success',
+          messageSnapshot: snap,
+          data: { parts: [{ type: 'text', text: 'Edited Turn 2' }] }
+        }
+      },
+      { db: tx }
+    )
+    const replyRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-fork-session',
+        parentId: userRow.id,
+        message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveDurableBranchTx(tx, 'pi-edit-fork-session', userRow.id, '2', forkCtxId)
+    messages.stampMessageContextTx(tx, 'pi-edit-fork-session', [userRow.id, replyRow.id], reserved.id)
+    contexts.activateContextTx(tx, reserved.id, '2', { supersedeSession: false })
+    return { editedUser: userRow, editedReply: replyRow, h2: reserved }
+  })
+
+  expect(contexts.context(h1.id).projectionState?.nativePrefixDiverged).toBe(true)
+
+  const turn = service.beginTurn({
+    sessionId: 'pi-edit-fork-session',
+    topicId: 'agent-session:pi-edit-fork-session',
+    agentId: 'ag-pi-edit',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: editedReply.id,
+    userMessage: editedUser,
+    messageSnapshot: snap
+  })
+  const source = service.openTurnStream({
+    sessionId: 'pi-edit-fork-session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const streamResult = await pipeMessageStream(
+    source,
+    turn.abortController.signal,
+    { id: editedReply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  expect(streamResult.threw).toBeUndefined()
+  for (const listener of turn.listeners) {
+    await listener.onDone({ status: 'success', finalMessage: streamResult.finalMessage })
+  }
+
+  expect(sentInputs).toHaveLength(1)
+  expect(sentInputs[0].contextId).toBe(h2.id)
+  expect(sentInputs[0].input.context).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('pi-edit-fork-session', editedUser.id).data.parts ?? [])
+  ).toBeUndefined()
+})
+
+it('records a full handoff divider when a missing Pi Durable edit fork is rebuilt into a fresh context during connect', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values({
+      id: 'ag-pi-rebuild',
+      type: 'pi-durable',
+      name: 'Pi Rebuild',
+      instructions: '',
+      model: 'test::model',
+      configuration: { avatar: '🤖' },
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-pi-rebuild', name: 'Workspace', path: '/test-pi-rebuild', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'pi-edit-rebuild-session',
+      agentId: 'ag-pi-rebuild',
+      workspaceId: 'ws-pi-rebuild',
+      name: 'Pi Edit Rebuild',
+      orderKey: 'a0'
+    })
+    .run()
+
+  const sentInputs: Array<{
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+  const missingForkId = randomUUID()
+  runtimeDriverRegistry.register({
+    type: 'pi-durable',
+    validateSession: () => {},
+    connect: async (req: AgentRuntimeConnectInput) => {
+      const initial = prepareDurableBranch(req.sessionId, req.branchHead)
+      // Simulate PiDurableRuntimeDriver detecting missing durable store for the edit fork and rebuilding.
+      const ctx =
+        initial.id === missingForkId ? prepareDurableBranch(req.sessionId, req.branchHead, initial.id) : initial
+      const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+      const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+      return {
+        contextId: ctx.id,
+        events: {
+          async *[Symbol.asyncIterator]() {
+            for await (const next of queue) {
+              try {
+                yield next.event
+              } finally {
+                next.consumed()
+              }
+            }
+          }
+        },
+        send: async (input) => {
+          if (!('message' in input)) return
+          sentInputs.push({ contextId: ctx.id, input })
+          if (contexts.context(ctx.id).status !== 'active') {
+            contexts.activateContext(ctx.id, ctx.nativeThreadId ?? `native-${ctx.id}`, { supersedeSession: false })
+          }
+          void (async () => {
+            await emit({
+              type: 'message-projection',
+              projection: {
+                contextId: ctx.id,
+                messages: [
+                  {
+                    id: `reply-${input.message.id}`,
+                    role: 'assistant',
+                    parts: [{ type: 'text', text: `Rebuilt reply to ${input.message.id}`, state: 'done' }]
+                  }
+                ],
+                live: [`reply-${input.message.id}`],
+                removed: [],
+                replaces: {}
+              }
+            })
+            await emit({ type: 'turn-complete' })
+          })()
+        },
+        close: async () => queue.close(),
+        reconcile: async () => 'current',
+        retainWhileIdle: true
+      }
+    }
+  })
+
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  onTestFinished(async () => {
+    await service.closeSession('pi-edit-rebuild-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  const snap: MessageSnapshot = { id: 'ag-pi-rebuild', name: 'Pi Rebuild', emoji: '🤖' }
+  const h1 = prepareDurableBranch('pi-edit-rebuild-session')
+  contexts.activateContext(h1.id, '1', { supersedeSession: false })
+
+  const u1 = messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 1' }] }
+    }
+  })
+  const a1 = messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    parentId: u1.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 1', state: 'done' }] }
+    }
+  })
+  const u2 = messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    parentId: a1.id,
+    contextId: h1.id,
+    message: {
+      role: 'user',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Turn 2' }] }
+    }
+  })
+  messages.saveMessage({
+    sessionId: 'pi-edit-rebuild-session',
+    parentId: u2.id,
+    contextId: h1.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snap,
+      data: { parts: [{ type: 'text', text: 'Answer 2', state: 'done' }] }
+    }
+  })
+
+  const editPlan = messages.readEditSnapshotTx(dbh.db, 'pi-edit-rebuild-session', u2.id).plan
+  const { editedUser, editedReply, h2 } = dbh.db.transaction((tx) => {
+    messages.replaceEditBranchTx(tx, 'pi-edit-rebuild-session', editPlan)
+    const userRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-rebuild-session',
+        parentId: a1.id,
+        message: {
+          role: 'user',
+          status: 'success',
+          messageSnapshot: snap,
+          data: { parts: [{ type: 'text', text: 'Edited Turn 2' }] }
+        }
+      },
+      { db: tx }
+    )
+    const replyRow = messages.saveMessage(
+      {
+        sessionId: 'pi-edit-rebuild-session',
+        parentId: userRow.id,
+        message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveDurableBranchTx(tx, 'pi-edit-rebuild-session', userRow.id, '2', missingForkId)
+    messages.stampMessageContextTx(tx, 'pi-edit-rebuild-session', [userRow.id, replyRow.id], reserved.id)
+    contexts.activateContextTx(tx, reserved.id, '2', { supersedeSession: false })
+    return { editedUser: userRow, editedReply: replyRow, h2: reserved }
+  })
+
+  const turn = service.beginTurn({
+    sessionId: 'pi-edit-rebuild-session',
+    topicId: 'agent-session:pi-edit-rebuild-session',
+    agentId: 'ag-pi-rebuild',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: editedReply.id,
+    userMessage: editedUser,
+    messageSnapshot: snap
+  })
+  const source = service.openTurnStream({
+    sessionId: 'pi-edit-rebuild-session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const streamResult = await pipeMessageStream(
+    source,
+    turn.abortController.signal,
+    { id: editedReply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  expect(streamResult.threw).toBeUndefined()
+  for (const listener of turn.listeners) {
+    await listener.onDone({ status: 'success', finalMessage: streamResult.finalMessage })
+  }
+
+  expect(sentInputs).toHaveLength(1)
+  expect(sentInputs[0].contextId).not.toBe(h2.id)
+  expect(JSON.stringify(sentInputs[0].input.context)).toContain('Turn 1')
+  expect(JSON.stringify(sentInputs[0].input.context)).toContain('Answer 1')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('pi-edit-rebuild-session', editedUser.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-pi-rebuild' }, toAgent: { id: 'ag-pi-rebuild' } }
+  })
+})
+
+it('rolls over near-full resume_with_delta once without detaching sibling contexts, delivers delta with large workspace file:// attachments, and guards inline CLI slash commands (AC4, AC5)', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'rollover-attachments-'))
+  onTestFinished(() => rmSync(tempDir, { recursive: true, force: true }))
+  const fileA = join(tempDir, 'service-a.log')
+  const fileB = join(tempDir, 'service-b.log')
+  writeFileSync(fileA, 'log line entry payload\n'.repeat(2_200))
+  writeFileSync(fileB, 'trace entry payload\n'.repeat(2_500))
+
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::small-64k',
+      providerId: 'test',
+      modelId: 'small-64k',
+      name: 'Small 64K',
+      contextWindow: 64_000,
+      maxOutputTokens: 4_096,
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi-roll',
+        type: 'pi-durable',
+        name: 'Pi Roll',
+        instructions: '',
+        model: 'test::small-64k',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc-roll',
+        type: 'claude-code',
+        name: 'Claude Roll',
+        instructions: '',
+        model: 'test::small-64k',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-roll', name: 'Workspace', path: '/test-ws', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'roll-session', agentId: 'ag-pi-roll', workspaceId: 'ws-roll', name: 'Rollover QA', orderKey: 'a0' })
+    .run()
+
+  let nextNative = 1
+  const reportedUsedByContext = new Map<string, number>()
+  const sentInputs: Array<{
+    runtime: 'pi-durable' | 'claude-code'
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+
+  const registerDriver = (runtime: 'pi-durable' | 'claude-code') => {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      validateSession: () => {},
+      connect: async (connectInput: AgentRuntimeConnectInput) => {
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        let ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(
+                connectInput.sessionId,
+                connectInput.branchHead,
+                undefined,
+                connectInput.excludeContextId
+              )
+            : prepareClaudeBranch(
+                connectInput.sessionId,
+                '',
+                undefined,
+                connectInput.branchHead,
+                true,
+                undefined,
+                connectInput.excludeContextId
+              )
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        return {
+          get contextId() {
+            return ctx.id
+          },
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          getContextUsage: async () => {
+            const used = reportedUsedByContext.get(ctx.id)
+            if (used === undefined) {
+              return { status: 'unknown', error: { operation: 'contextUsage', code: 'unavailable', message: 'n/a' } }
+            }
+            return {
+              status: 'confirmed',
+              value: {
+                model: 'small-64k',
+                revision: `rev-${ctx.id}-${used}`,
+                contextWindow: 64_000,
+                used: { tokens: used, precision: 'estimated' },
+                basis: 'current-context'
+              }
+            }
+          },
+          send: async (sendInput) => {
+            if (!('message' in sendInput)) return
+            const nativeId = ctx.nativeThreadId ?? `${runtime}-${nextNative++}`
+            if (ctx.status !== 'active') {
+              ctx = contexts.activateContext(ctx.id, nativeId, { supersedeSession: false }).activated
+            }
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, sendInput.message.id))
+              .run()
+            sentInputs.push({ runtime, contextId: ctx.id, input: sendInput })
+            void (async () => {
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${sendInput.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${sendInput.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            queue.close()
+          },
+          reconcile: async () => 'current',
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+  registerDriver('pi-durable')
+  registerDriver('claude-code')
+
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: () => {},
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  MockApplicationUtils.setService('CacheService', {
+    getShared: () => undefined,
+    setShared: () => {},
+    deleteShared: () => {}
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('roll-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  async function runTurn(
+    agentId: string,
+    agentType: 'pi-durable' | 'claude-code',
+    text: string,
+    extraParts: Array<{ type: 'file'; url: string; mediaType: string; filename: string }> = []
+  ) {
+    const snap: MessageSnapshot = { id: agentId, name: agentId, emoji: agentType === 'pi-durable' ? '🤖' : '🧠' }
+    const user = messages.saveMessage({
+      sessionId: 'roll-session',
+      message: {
+        role: 'user',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text }, ...extraParts] }
+      }
+    })
+    const reply = messages.saveMessage({
+      sessionId: 'roll-session',
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+    })
+    const turn = service.beginTurn({
+      sessionId: 'roll-session',
+      topicId: 'agent-session:roll-session',
+      agentId,
+      agentType,
+      modelId: 'test::small-64k',
+      assistantMessageId: reply.id,
+      userMessage: user,
+      messageSnapshot: snap
+    })
+    const source = service.openTurnStream({
+      sessionId: 'roll-session',
+      turnId: turn.turnId,
+      signal: turn.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const result = await pipeMessageStream(
+      source,
+      turn.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    expect(result.threw).toBeUndefined()
+    for (const listener of turn.listeners) {
+      await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+    }
+    return { user, reply }
+  }
+
+  // 1. Pi turn 1 activates hPi1 (includes a historical /compact mention and /tmp root path to test defanging later).
+  await runTurn('ag-pi-roll', 'pi-durable', 'Remember we discussed /compact on /usr/bin/node and /tmp earlier')
+  const hPi1 = sentInputs[0].contextId
+
+  // 2. Ordinary same-agent reuse at near-full occupancy (56K / 64K) must NEVER roll over.
+  reportedUsedByContext.set(hPi1, 56_000)
+  const piSharedTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Same agent follow-up while near full')
+  expect(sentInputs[1].contextId).toBe(hPi1)
+  expect(contexts.context(hPi1).status).toBe('active')
+
+  // Fork a sibling Branch 2 off piSharedTurn.reply.id before Branch 1 diverges and rolls over.
+  const siblingUser = messages.saveMessage({
+    sessionId: 'roll-session',
+    parentId: piSharedTurn.reply.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Sibling branch turn' }] } }
+  })
+  // Restore active node back to piSharedTurn.reply.id for Branch 1.
+  dbh.db
+    .update(agentSessionTable)
+    .set({ activeNodeId: piSharedTurn.reply.id })
+    .where(eq(agentSessionTable.id, 'roll-session'))
+    .run()
+
+  // 3. Switch to Claude (brand-new pending full handoff) and send `/compact`: full handoff is NOT silently dropped
+  // or appended as ignored command args; it prepends defanged history (`contextPlacement: 'prepend'`) so `handoffStatus: 'delivered'` stays truthful (AC5).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  const compactFullTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact')
+  expect(sentInputs[2].input.context).toBeDefined()
+  expect(sentInputs[2].input.contextMode).toBe('seed')
+  expect(sentInputs[2].input.contextPlacement).toBe('prepend')
+  const fullCompactContextText = JSON.stringify(sentInputs[2].input.context)
+  expect(fullCompactContextText).toContain('/\u2060compact')
+  expect(fullCompactContextText).toContain('/usr/bin/node')
+  expect(fullCompactContextText).toContain('/tmp')
+  expect(fullCompactContextText).not.toContain('/\u2060tmp')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', compactFullTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-pi-roll' }, toAgent: { id: 'ag-cc-roll' } }
+  })
+
+  // 4. Switch back to Pi (hPi1 is still 56K / 64K -> deltaHeadroom=0 < 1,024 while freshHeadroom > 0):
+  // pre-admission rollover uses one-shot excludeContextId to allocate fresh hPi2 without detaching hPi1 (AC4).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-pi-roll' })
+  const rolledTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Resume on Pi after Claude turn')
+  const hPi2 = sentInputs[3].contextId
+  expect(hPi2).not.toBe(hPi1)
+  // hPi1 remains active with nativeThreadId intact so sibling Branch 2 keeps its native continuation!
+  expect(contexts.context(hPi1).status).toBe('active')
+  expect(contexts.context(hPi1).nativeThreadId).toBeTruthy()
+  expect(planSessionTransition('roll-session', { kind: 'pi-durable' }, siblingUser.id).plan).toMatchObject({
+    kind: 'resume_with_delta',
+    context: { id: hPi1 }
+  })
+  expect(contexts.context(hPi2).status).toBe('active')
+  expect(sentInputs[3].input.contextMode).toBe('seed')
+  expect(sentInputs[3].input.context).toBeDefined()
+  // Pi Durable out-of-band handoff is NOT mutated with U+2060.
+  expect(JSON.stringify(sentInputs[3].input.context)).not.toContain('\u2060')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', rolledTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
+  })
+
+  // 5. Switch back to Claude and send `/review src/app.ts` (unrecognized by builtin catalog):
+  // inline handoff is delivered with explicit `contextPlacement: 'prepend'` and defanged history (AC5).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  await runTurn('ag-cc-roll', 'claude-code', '/review src/app.ts')
+  const reviewContextText = JSON.stringify(sentInputs[4].input.context)
+  expect(reviewContextText).toContain('Resume on Pi after Claude turn')
+  expect(sentInputs[4].input.contextMode).toBe('delta')
+  expect(sentInputs[4].input.contextPlacement).toBe('prepend')
+
+  // 6. Switch back to Pi (hPi2 at moderate 38K / 64K) with two 48KB workspace file:// text attachments:
+  // path-manifest costing keeps headroom high so delta is delivered on hPi2 without dropping or rolling over (AC2).
+  reportedUsedByContext.set(hPi2, 38_000)
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-pi-roll' })
+  const attachmentTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Compare both workspace logs', [
+    { type: 'file', url: pathToFileURL(fileA).href, mediaType: 'text/plain', filename: 'service-a.log' },
+    { type: 'file', url: pathToFileURL(fileB).href, mediaType: 'text/plain', filename: 'service-b.log' }
+  ])
+  expect(sentInputs[5].contextId).toBe(hPi2)
+  expect(sentInputs[5].input.contextMode).toBe('delta')
+  expect(JSON.stringify(sentInputs[5].input.context)).toContain('/review src/app.ts')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', attachmentTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'delta', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
+  })
+
+  // 7. Overhead observations isolate Pi Durable / Claude Code entries by workspace ID, never sharing across workspaces.
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-roll-other', name: 'Other Workspace', path: '/other-ws', type: 'user', orderKey: 'a1' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'roll-session-other',
+      agentId: 'ag-pi-roll',
+      workspaceId: 'ws-roll-other',
+      name: 'Other WS',
+      orderKey: 'a1'
+    })
+    .run()
+  const keyA = service['runtimeOverheadKey']({
+    sessionId: 'roll-session',
+    agentType: 'pi-durable'
+  } as never)
+  const keyB = service['runtimeOverheadKey']({
+    sessionId: 'roll-session-other',
+    agentType: 'pi-durable'
+  } as never)
+  expect(keyA).toBe('pi-durable:ws-roll')
+  expect(keyB).toBe('pi-durable:ws-roll-other')
+  expect(keyA).not.toBe(keyB)
+
+  // 8. Switch back to Claude and run delta `/compact focus`: inline delta is suppressed cleanly (no extra prose in
+  // `/compact` args, no data-handoff), AND `handoffSuppressed` keeps Claude's delta position before Pi's Step 6 turn
+  // so the very next turn (`/model compare logs`, unrecognized slash chat) STILL receives Pi's undelivered delta!
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  const deltaCompactTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact focus')
+  expect(sentInputs[6].input.context).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', deltaCompactTurn.user.id).data.parts ?? [])
+  ).toBeUndefined()
+
+  await runTurn('ag-cc-roll', 'claude-code', '/model compare logs')
+  expect(sentInputs[7].input.context).toBeDefined()
+  expect(sentInputs[7].input.contextMode).toBe('delta')
+  expect(sentInputs[7].input.contextPlacement).toBe('prepend')
+  expect(JSON.stringify(sentInputs[7].input.context)).toContain('Compare both workspace logs')
+
+  // 9. Context-usage budgeting fails closed across native context mutations, failed refreshes, and
+  // mid-read epoch changes; push-only connections stay strictly scoped by (contextId, modelId, epoch)
+  // and never borrow session-wide readings from another retained or secondary-root context.
+  const foreignUsage = {
+    model: 'small-64k',
+    revision: 'rev-foreign',
+    contextWindow: 64_000,
+    used: { tokens: 5_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  const lowUsage = {
+    model: 'small-64k',
+    revision: 'rev-low-1',
+    contextWindow: 64_000,
+    used: { tokens: 4_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  const ownUsage = {
+    model: 'small-64k',
+    revision: 'rev-own',
+    contextWindow: 64_000,
+    used: { tokens: 55_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  MockApplicationUtils.setService('CacheService', {
+    getShared: () => ({
+      sessionId: 'roll-session',
+      modelId: 'test::small-64k',
+      result: { status: 'confirmed', value: foreignUsage }
+    }),
+    setShared: () => {},
+    deleteShared: () => {}
+  })
+  const entriesMap = (service as unknown as { entries: Map<string, unknown> }).entries
+  const previousEntry = entriesMap.get('roll-session')
+  try {
+    // 9a. Pull-capable connection (Pi Durable / Claude Code):
+    // confirmed low reading -> ordinary context mutation / unknown refresh -> pre-admission read fails closed.
+    let pullResult:
+      | { status: 'confirmed'; value: typeof lowUsage }
+      | { status: 'unknown'; error: { operation: 'contextUsage'; code: string; message: string } } = {
+      status: 'confirmed',
+      value: lowUsage
+    }
+    const pullConn = {
+      contextId: 'ctx-pull-isolated',
+      getContextUsage: async () => pullResult
+    } as never
+    const pullEntry = {
+      sessionId: 'roll-session',
+      agentType: 'pi-durable',
+      modelId: 'test::small-64k',
+      contextUsageModel: 'test::small-64k',
+      contextUsageEpoch: 1,
+      runtimeState: { connection: { kind: 'connected', connection: pullConn } }
+    } as never
+    entriesMap.set('roll-session', pullEntry)
+
+    // Live confirmed low reading succeeds on unchanged epoch, and persistContextUsage also sees it.
+    service['persistContextUsage'](pullEntry, { status: 'confirmed', value: lowUsage })
+    await expect(service['readConfirmedContextUsage'](pullEntry, pullConn, 'test::small-64k')).resolves.toEqual(
+      lowUsage
+    )
+
+    // Ordinary native mutation emits context-changed / subsequent refresh returns unknown -> must NOT reuse lowUsage!
+    service['persistContextUsage'](pullEntry, {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'context-changed', message: 'context head advanced' }
+    })
+    pullResult = {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'native-error', message: 'refresh failed' }
+    }
+    await expect(service['readConfirmedContextUsage'](pullEntry, pullConn, 'test::small-64k')).resolves.toBeUndefined()
+
+    // Even if a live confirmed read resolves, a mid-read contextUsageEpoch bump rejects the stale reading.
+    const inFlightRead = Promise.withResolvers<{ status: 'confirmed'; value: typeof ownUsage }>()
+    const racingConn = {
+      contextId: 'ctx-pull-isolated',
+      getContextUsage: () => inFlightRead.promise
+    } as never
+    ;(
+      pullEntry as unknown as { runtimeState: { connection: { kind: 'connected'; connection: unknown } } }
+    ).runtimeState = { connection: { kind: 'connected', connection: racingConn } }
+    const pendingRead = service['readConfirmedContextUsage'](pullEntry, racingConn, 'test::small-64k')
+    ;(pullEntry as unknown as { contextUsageEpoch: number }).contextUsageEpoch = 2
+    inFlightRead.resolve({ status: 'confirmed', value: ownUsage })
+    await expect(pendingRead).resolves.toBeUndefined()
+
+    // 9b. Push-only connection (ACP / Codex / Cursor without getContextUsage):
+    // never borrows session-wide CacheService, scopes by (contextId, modelId, epoch), clears on non-confirmed events.
+    const pushConn = { contextId: 'ctx-push-isolated' } as never
+    const pushEntryBase = {
+      sessionId: 'roll-session',
+      agentType: 'codex',
+      modelId: 'test::small-64k',
+      contextUsageModel: 'test::small-64k',
+      contextUsageEpoch: 1,
+      runtimeState: { connection: { kind: 'connected', connection: pushConn } }
+    }
+    const pushEntry = pushEntryBase as never
+    entriesMap.set('roll-session', pushEntry)
+
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toBeUndefined()
+    service['persistContextUsage'](pushEntry, { status: 'confirmed', value: ownUsage })
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toEqual(
+      ownUsage
+    )
+
+    // Different contextId or bumped contextUsageEpoch never borrows `ctx-push-isolated`'s cached reading.
+    const otherPushConn = { contextId: 'ctx-other-branch' } as never
+    await expect(
+      service['readConfirmedContextUsage'](pushEntry, otherPushConn, 'test::small-64k')
+    ).resolves.toBeUndefined()
+    const bumpedPushEntry = { ...pushEntryBase, contextUsageEpoch: 2 } as never
+    await expect(
+      service['readConfirmedContextUsage'](bumpedPushEntry, pushConn, 'test::small-64k')
+    ).resolves.toBeUndefined()
+
+    // A non-confirmed event on `ctx-push-isolated` clears its cached reading immediately.
+    service['persistContextUsage'](pushEntry, {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'context-changed', message: 'mutated' }
+    })
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toBeUndefined()
+  } finally {
+    if (previousEntry !== undefined) entriesMap.set('roll-session', previousEntry)
+    else entriesMap.delete('roll-session')
+  }
+})
+
+it('preserves /private and arbitrary single-segment paths across inline handoff to local while defanging known and cached commands', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      contextWindow: 64_000,
+      maxOutputTokens: 4_096,
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi-path',
+        type: 'pi-durable',
+        name: 'Pi Path',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-local-path',
+        type: 'local',
+        name: 'Local Path',
+        instructions: '',
+        configuration: { avatar: '💻' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  agentProviderService.setBindingTx(dbh.db, 'ag-local-path', {
+    enabled: true,
+    presetId: 'codex',
+    executableOverride: process.execPath,
+    args: ['fixture']
+  })
+  const localProviderId = agentProviderService.getBinding('ag-local-path')!.providerId
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-path-handoff', name: 'Path Workspace', path: '/test-ws', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'path-handoff-session',
+      agentId: 'ag-pi-path',
+      workspaceId: 'ws-path-handoff',
+      name: 'Path Handoff QA',
+      orderKey: 'a0'
+    })
+    .run()
+
+  let nextNative = 1
+  let lastLocalEmit: ((event: AgentRuntimeEvent) => Promise<void>) | undefined
+  let cachedCommands: Array<{ name: string; description: string; builtin: boolean; source: string }> | undefined
+  const sentInputs: Array<{
+    runtime: 'pi-durable' | 'local'
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+
+  const registerDriver = (runtime: 'pi-durable' | 'local') => {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      ...(runtime === 'local' && { getExecutionId: () => 'test::model' }),
+      validateSession: () => {},
+      connect: async (connectInput: AgentRuntimeConnectInput) => {
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        let ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(
+                connectInput.sessionId,
+                connectInput.branchHead,
+                undefined,
+                connectInput.excludeContextId
+              )
+            : dbh.db.transaction((tx) => {
+                const allocation = resolveBranchContextAllocationTx(
+                  tx,
+                  connectInput.sessionId,
+                  { kind: 'local', localProviderId },
+                  connectInput.branchHead ?? ''
+                )
+                if (allocation.kind === 'reuse') return allocation.context
+                const cutoff = allocation.hasVisibleHistory ? (connectInput.branchHead ?? null) : null
+                return contexts.reserveBranchTx(tx, {
+                  sessionId: connectInput.sessionId,
+                  runtimeKind: 'local',
+                  localProviderId,
+                  status: 'pending',
+                  ...(cutoff && { handoffCutoffMessageId: cutoff, handoffStatus: 'pending' as const })
+                })
+              })
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        if (runtime === 'local') lastLocalEmit = emit
+        return {
+          get contextId() {
+            return ctx.id
+          },
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          send: async (sendInput) => {
+            if (!('message' in sendInput)) return
+            const nativeId = ctx.nativeThreadId ?? `${runtime}-${nextNative++}`
+            if (ctx.status !== 'active') {
+              ctx = contexts.activateContext(ctx.id, nativeId, { supersedeSession: false }).activated
+            }
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, sendInput.message.id))
+              .run()
+            sentInputs.push({ runtime, contextId: ctx.id, input: sendInput })
+            void (async () => {
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${sendInput.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${sendInput.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            queue.close()
+          },
+          reconcile: async () => 'current',
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+  registerDriver('pi-durable')
+  registerDriver('local')
+
+  const commandsCacheKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('path-handoff-session')
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: () => {},
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => (key === commandsCacheKey ? cachedCommands : undefined),
+    setShared: (key: string, value: unknown) => {
+      if (key === commandsCacheKey) {
+        cachedCommands = value as typeof cachedCommands
+      }
+    },
+    deleteShared: (key: string) => {
+      if (key === commandsCacheKey) cachedCommands = undefined
+    }
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('path-handoff-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  async function runTurn(agentId: string, agentType: 'pi-durable' | 'local', text: string) {
+    const snap: MessageSnapshot = { id: agentId, name: agentId, emoji: agentType === 'pi-durable' ? '🤖' : '💻' }
+    const user = messages.saveMessage({
+      sessionId: 'path-handoff-session',
+      message: {
+        role: 'user',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text }] }
+      }
+    })
+    const reply = messages.saveMessage({
+      sessionId: 'path-handoff-session',
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+    })
+    const turn = service.beginTurn({
+      sessionId: 'path-handoff-session',
+      topicId: 'agent-session:path-handoff-session',
+      agentId,
+      agentType,
+      modelId: 'test::model',
+      assistantMessageId: reply.id,
+      userMessage: user,
+      messageSnapshot: snap
+    })
+    const source = service.openTurnStream({
+      sessionId: 'path-handoff-session',
+      turnId: turn.turnId,
+      signal: turn.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const result = await pipeMessageStream(
+      source,
+      turn.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    expect(result.threw).toBeUndefined()
+    for (const listener of turn.listeners) {
+      await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+    }
+    return { user, reply }
+  }
+
+  // 1. Seed history on Pi Durable with /private, /data, /scratch, /tmp, and slash commands.
+  await runTurn(
+    'ag-pi-path',
+    'pi-durable',
+    'Working directory is /private and output goes to /data and /scratch (also /tmp); earlier we ran /compact, /review, and /custom-cmd'
+  )
+
+  // 2. Reassign to local (clears slash-command cache) -> cold-start full inline handoff.
+  await lifecycle.reassignSession('path-handoff-session', { agentId: 'ag-local-path' })
+  await runTurn('ag-local-path', 'local', 'Use the exact working directory from earlier')
+  expect(sentInputs[1].runtime).toBe('local')
+  expect(sentInputs[1].input.context).toBeDefined()
+  const fullContextText = JSON.stringify(sentInputs[1].input.context)
+  expect(fullContextText).toContain('/private')
+  expect(fullContextText).toContain('/data')
+  expect(fullContextText).toContain('/scratch')
+  expect(fullContextText).toContain('/tmp')
+  expect(fullContextText).not.toContain('/\u2060private')
+  expect(fullContextText).not.toContain('/\u2060data')
+  expect(fullContextText).not.toContain('/\u2060scratch')
+  expect(fullContextText).not.toContain('/\u2060tmp')
+  expect(fullContextText).toContain('/\u2060compact')
+  expect(fullContextText).toContain('/\u2060review')
+  expect(fullContextText).toContain('/custom-cmd')
+  expect(fullContextText).not.toContain('/\u2060custom-cmd')
+
+  // 3. Switch back to Pi Durable -> out-of-band delta must not contain U+2060.
+  await lifecycle.reassignSession('path-handoff-session', { agentId: 'ag-pi-path' })
+  await runTurn('ag-pi-path', 'pi-durable', 'Check /private, /data, /compact, and /custom-cmd on Pi')
+  expect(sentInputs[2].runtime).toBe('pi-durable')
+  expect(sentInputs[2].input.context).toBeDefined()
+  expect(JSON.stringify(sentInputs[2].input.context)).not.toContain('\u2060')
+
+  // 4. Switch back to local with live advertised /custom-cmd -> delta defangs /custom-cmd and /compact while preserving paths.
+  await lifecycle.reassignSession('path-handoff-session', { agentId: 'ag-local-path' })
+  await service.closeSession('path-handoff-session')
+  lastLocalEmit = undefined
+  await service['ensureSessionConnection']('path-handoff-session')
+  expect(lastLocalEmit).toBeDefined()
+  await lastLocalEmit!({
+    type: 'supported-commands',
+    commands: [{ name: 'custom-cmd', description: 'Custom', argumentHint: '' }]
+  })
+  await runTurn('ag-local-path', 'local', 'Mention /custom-cmd on /private and /data')
+  expect(sentInputs[3].runtime).toBe('local')
+  expect(sentInputs[3].input.context).toBeDefined()
+  expect(sentInputs[3].input.contextMode).toBe('delta')
+  const deltaContextText = JSON.stringify(sentInputs[3].input.context)
+  expect(deltaContextText).toContain('/private')
+  expect(deltaContextText).toContain('/data')
+  expect(deltaContextText).not.toContain('/\u2060private')
+  expect(deltaContextText).not.toContain('/\u2060data')
+  expect(deltaContextText).toContain('/\u2060compact')
+  expect(deltaContextText).toContain('/\u2060custom-cmd')
 })

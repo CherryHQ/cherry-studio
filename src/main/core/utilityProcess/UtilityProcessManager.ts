@@ -63,6 +63,10 @@ export class UtilityProcessManager extends BaseService {
     this.definitions.set(definition.id, definition)
   }
 
+  isProcessReady(id: string): boolean {
+    return this.hosts.get(id)?.isReady ?? false
+  }
+
   /** Returns the cached client for a registered definition; accepts only the registered object itself. */
   client<Contract extends UtilityProcessContract, InitData>(
     definition: UtilityProcessDefinition<Contract, InitData>

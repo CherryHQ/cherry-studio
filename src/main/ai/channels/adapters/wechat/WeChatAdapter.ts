@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { t } from '@main/i18n'
 import type { FileAttachment, ImageAttachment } from '@main/utils/downloadAsBase64'
 import type { ChannelQrStatus } from '@shared/ipc/schemas/channel'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -214,7 +215,15 @@ class WeChatAdapter extends ChannelAdapter {
       if (this.bot !== bot) return
 
       const text = msg.text.trim()
-      if (!text && !images && !files) return
+      const expectedAttachments = (msg._imageItems?.length ?? 0) + (msg._fileItems?.length ?? 0)
+      const hasBodyText = msg.hasBodyText ?? !!text
+      const hasContent = !!((expectedAttachments > 0 ? hasBodyText : text) || images || files)
+      const receivedAttachments = (images?.length ?? 0) + (files?.length ?? 0)
+      if (receivedAttachments < expectedAttachments || (!hasContent && msg.type !== 'text')) {
+        const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+        bot.reply(msg, notice).catch(() => this.log.warn('Failed to send WeChat attachment notice'))
+      }
+      if (!hasContent) return
 
       if (isSlashCommand(text)) {
         if (text.startsWith('/whoami')) {

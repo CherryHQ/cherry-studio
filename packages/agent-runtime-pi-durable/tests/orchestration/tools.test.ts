@@ -75,6 +75,55 @@ describe('goal tools', () => {
     expect(result).toMatchObject({ text: unverifiedText('verifier offline'), isError: true })
     expect(currentGoal((await w.read(t)).history)?.lastStop?.code).not.toBe('complete')
   })
+
+  // Catches an autonomous goal unable to exit via blocked across consecutive rounds when following the hint text (#29185).
+  it('update_goal stops an autonomous goal after blockedAfter consecutive rounds', async () => {
+    const hold = holds()
+    const w = world({ extra: (ports) => ports.tools.register(hold.tool) })
+    const t = await w.fake.createThread()
+    const goalId = 'goal:cmd:cmd-blocked'
+    const blockCall = (revision: number) =>
+      callTool('update_goal', { goal_id: goalId, revision, action: 'blocked', blocked_reason: 'missing API token' })
+    // Rounds 1, 2, 3 each bump revision upon admission: 2, 3, 4.
+    w.fake.script(t, [
+      callTool('hold', { id: 'r1' }),
+      blockCall(2),
+      reply('blocked round 1'),
+      callTool('hold', { id: 'r2' }),
+      blockCall(3),
+      reply('blocked round 2'),
+      callTool('hold', { id: 'r3' }),
+      blockCall(4),
+      reply('goal stopped as blocked')
+    ])
+    await w.enter(t, (entries, ports) => entries.goalCommand(ports, t, 'deploy service', 'cmd-blocked'))
+    for (const [id, revision] of [
+      ['r1', 2],
+      ['r2', 3],
+      ['r3', 4]
+    ] as const) {
+      await expect.poll(async () => currentGoal((await w.read(t)).history)?.revision).toBe(revision)
+      hold.release(id)
+    }
+    await w.fake.settle()
+    const facts = await w.read(t)
+    const results = toolResults(facts).filter(({ tool }) => tool === 'update_goal')
+    expect(results).toHaveLength(3)
+    expect(results[0]).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('in round 2, report it again (1/3)')
+    })
+    expect(results[1]).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('in round 3, report it again (2/3)')
+    })
+    expect(results[2]).toMatchObject({ isError: false })
+    expect(currentGoal(facts.history)).toMatchObject({
+      phase: 'blocked',
+      armed: false,
+      lastStop: { code: 'model_blocked', message: 'missing API token' }
+    })
+  })
 })
 
 describe('interaction and recall tools', () => {

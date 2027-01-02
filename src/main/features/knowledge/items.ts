@@ -1,5 +1,5 @@
 import type { PathReadability } from '@main/utils/file'
-import type { KnowledgeItem, KnowledgeItemOf } from '@shared/data/types/knowledge'
+import type { KnowledgeAddItemInput, KnowledgeItem, KnowledgeItemOf } from '@shared/data/types/knowledge'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { probeKnowledgeFile, probeKnowledgeSourcePath } from './pathStorage'
@@ -53,11 +53,9 @@ const toSourceState = (probe: PathReadability): KnowledgeItemSourceState =>
   probe === 'readable' ? 'rebuildable' : probe
 
 /**
- * Classify what a *restore* would copy out of this base: a file leaf's own material file
- * (`indexedRelativePath ?? relativePath`, copied into the new base), a directory's original folder
- * (`data.source`, rescanned by the new base); note/url carry their content or snapshot. The
- * `unverifiable` state (a transient/permission error rather than a genuine ENOENT) lets restore
- * avoid dropping a source it could not confirm is gone.
+ * Check every file restore copies: the stored document and any processed artifact, or a URL's
+ * captured snapshot. Directories are rescanned. Notes carry their own text, and URLs without
+ * a snapshot are fetched on first index. Only a confirmed missing source skips an item.
  *
  * Deliberately *not* the reindex question — see {@link classifyKnowledgeItemReacquireSource}. A file
  * whose original was deleted still restores perfectly from this base's copy.
@@ -67,14 +65,22 @@ export async function classifyKnowledgeItemRestoreSource(
   item: KnowledgeItem
 ): Promise<KnowledgeItemSourceState> {
   if (item.type === 'directory') {
-    return toSourceState(await probeKnowledgeSourcePath(item.data.source))
+    return toSourceState(await probeKnowledgeSourcePath(item.data.source, item.type))
+  }
+  if (item.type === 'url' && item.data.relativePath) {
+    return toSourceState(await probeKnowledgeFile(baseId, item.data.relativePath))
   }
   if (item.type === 'file') {
     // A `preparing` file's bytes are not in this base yet; restore copies its original instead.
-    if (item.status === 'preparing') {
-      return toSourceState(await probeKnowledgeSourcePath(item.data.source))
+    const source =
+      item.status === 'preparing'
+        ? await probeKnowledgeSourcePath(item.data.source, item.type)
+        : await probeKnowledgeFile(baseId, item.data.relativePath)
+    if (source === 'missing' || !item.data.indexedRelativePath) {
+      return toSourceState(source)
     }
-    return toSourceState(await probeKnowledgeFile(baseId, toMaterialRelativePath(item)))
+    const artifact = await probeKnowledgeFile(baseId, item.data.indexedRelativePath)
+    return toSourceState(artifact === 'readable' ? source : artifact)
   }
   return 'rebuildable'
 }
@@ -96,7 +102,7 @@ export async function classifyKnowledgeItemReacquireSource(item: KnowledgeItem):
   if (!AbsoluteFilePathSchema.safeParse(item.data.source).success) {
     return 'missing'
   }
-  return toSourceState(await probeKnowledgeSourcePath(item.data.source))
+  return toSourceState(await probeKnowledgeSourcePath(item.data.source, item.type))
 }
 
 /**
@@ -108,4 +114,39 @@ export async function classifyKnowledgeItemReacquireSource(item: KnowledgeItem):
  */
 export async function canKnowledgeItemReacquireSource(item: KnowledgeItem): Promise<boolean> {
   return (await classifyKnowledgeItemReacquireSource(item)) === 'rebuildable'
+}
+
+/**
+ * Classify a runtime add input's on-disk source before a destructive `replace`: files require a
+ * readable regular file at `data.path` (plus `data.indexedPath` when supplied), directories require
+ * a readable directory at `data.source`, and URLs with `data.snapshotPath` require a readable file.
+ */
+export async function classifyKnowledgeAddInputSource(input: KnowledgeAddItemInput): Promise<KnowledgeItemSourceState> {
+  if (input.type === 'directory') {
+    if (!AbsoluteFilePathSchema.safeParse(input.data.source).success) {
+      return 'missing'
+    }
+    return toSourceState(await probeKnowledgeSourcePath(input.data.source, 'directory'))
+  }
+  if (input.type === 'file') {
+    if (!AbsoluteFilePathSchema.safeParse(input.data.path).success) {
+      return 'missing'
+    }
+    const source = await probeKnowledgeSourcePath(input.data.path, 'file')
+    if (source === 'missing' || !input.data.indexedPath) {
+      return toSourceState(source)
+    }
+    if (!AbsoluteFilePathSchema.safeParse(input.data.indexedPath).success) {
+      return 'missing'
+    }
+    const artifact = await probeKnowledgeSourcePath(input.data.indexedPath, 'file')
+    return toSourceState(artifact === 'readable' ? source : artifact)
+  }
+  if (input.type === 'url' && input.data.snapshotPath) {
+    if (!AbsoluteFilePathSchema.safeParse(input.data.snapshotPath).success) {
+      return 'missing'
+    }
+    return toSourceState(await probeKnowledgeSourcePath(input.data.snapshotPath, 'file'))
+  }
+  return 'rebuildable'
 }

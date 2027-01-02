@@ -69,7 +69,7 @@ export class AgentTaskNotificationDispatchService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(sessionId)) {
+      if (manager.hasLiveStream(topicId) || runtime.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
         outcome = 'blocked'
         return
       }
@@ -153,7 +153,7 @@ export class AgentTaskNotificationDispatchService extends BaseService {
       }
       if (result.status === 'busy') {
         tasks.releaseIdleShellClaimUnadmitted(claim.token)
-        if (!runtime.isSessionBusy(sessionId) && !manager.hasLiveStream(topicId)) {
+        if (!runtime.getSessionBusyState(sessionId, { scope: 'foreground' }).busy && !manager.hasLiveStream(topicId)) {
           this.scheduleShellRetry(sessionId, Date.now() + 50)
         }
         outcome = 'blocked'

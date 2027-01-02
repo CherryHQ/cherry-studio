@@ -310,6 +310,11 @@ function omitToolInputExamples(options: LanguageModelV3CallOptions): LanguageMod
 class CherryInAnthropicMessagesLanguageModel extends AnthropicMessagesLanguageModel {
   private prepareOptions(options: LanguageModelV3CallOptions): LanguageModelV3CallOptions {
     const prepared = omitToolInputExamples(options)
+    /**
+     * @quirk cherryin-sonnet-45-no-eager-tool-streaming: Strip eager_input_streaming at request and per-tool levels for Claude Sonnet 4.5 on CherryIN
+     * @why CherryIN's Bedrock route for Claude Sonnet 4.5 rejects tool definitions carrying eager_input_streaming with HTTP 400
+     * @revisit Remove once CherryIN's Bedrock route for Sonnet 4.5 accepts eager_input_streaming
+     */
     if (!/^(?:anthropic\/)?claude-sonnet-4[.-]5(?:-\d{8})?$/i.test(this.modelId)) return prepared
 
     // CherryIN's Bedrock route for Sonnet 4.5 rejects the per-tool wire field.

@@ -6,11 +6,13 @@ import { providerService } from '@data/services/ProviderService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import type { AiGenerateRequest, AsInProcessChat } from '@main/ai/AiService'
+import { supportsExplicitReasoningOff } from '@main/ai/provider/chatReasoningDefault'
 import { WindowType } from '@main/core/window/types'
 import { messageService } from '@main/data/services/MessageService'
 import { getAppLanguage } from '@main/i18n'
 import { isLocalAgentPlaceholderTitle } from '@shared/ai/localAgent'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Message, MessageData, UIMessage } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Topic } from '@shared/data/types/topic'
@@ -154,7 +156,10 @@ function canAutoRenameAgentSessionName(
 // v2 creates topics with name `''`; anything else is a real title.
 function canAutoRenameTopicName(name: string | null | undefined, userText?: string): boolean {
   if (normalizeConversationTitle(name) === '') return true
-  return userText !== undefined && matchesFirstUserMessageTitle(name, userText)
+  if (userText === undefined) return false
+  // Match the regular-chat writer so clearing messages cannot turn a real title into a temporary one.
+  const temporaryTitle = sanitizeConversationTitle(truncateFirstUserMessageTitleSource(userText))
+  return normalizeConversationTitle(name) === normalizeConversationTitle(temporaryTitle)
 }
 
 function buildStructuredConversation(messages: StructuredMessage[]): string {
@@ -230,7 +235,8 @@ export class TopicNamingService {
         }
       ]
 
-      const uniqueModelId = this.resolveNamingModelId()
+      const parsedModelId = UniqueModelIdSchema.safeParse(userMessage.modelId)
+      const uniqueModelId = this.resolveNamingModelId(parsedModelId.success ? parsedModelId.data : undefined)
       const title = await this.generateSummaryTitle(
         uniqueModelId,
         topicId,
@@ -288,9 +294,7 @@ export class TopicNamingService {
    * Rename an agent session's name based on the first user+assistant exchange.
    *
    * Mirrors {@link maybeRenameFromConversationSummary} but targets the agents
-   * DB (`session.name`) rather than `topics.name`. Uses the shared topic
-   * quick-assistant model preference for summarization, matching normal chat
-   * topic naming behavior. The agent id is deliberately
+   * DB. Local turns reuse their model. The agent id is deliberately
    * NOT passed to the generation request — that would attach the agent's tool
    * configuration (MCP tools, web search, knowledge bases) to the title.
    *
@@ -327,7 +331,9 @@ export class TopicNamingService {
       if (!session || !session.agentId) return
       if (session.isNameManuallyEdited) return
       if (!canAutoRenameAgentSessionName(session, userText)) return
-      const uniqueModelId = this.resolveNamingModelId()
+      const uniqueModelId = this.resolveNamingModelId(
+        session.model ?? agentService.getAgent(session.agentId)?.model ?? undefined
+      )
 
       const structuredConversation: StructuredMessage[] = [
         { role: 'user', mainText: cleanMarkdownImages(userText) },
@@ -392,6 +398,7 @@ export class TopicNamingService {
     prompt: string
   ): Promise<string | null> {
     const systemPrompt = this.resolveNamingPrompt()
+    const sendExplicitReasoningOff = this.shouldSendExplicitReasoningOff(uniqueModelId)
     // A title is a throwaway 10-word summary: never carry the source assistant /
     // agent id, or buildAgentParams resolves its tool configuration (MCP tools,
     // web search, knowledge bases) onto this request — the manual rename path in
@@ -402,11 +409,10 @@ export class TopicNamingService {
       conversation: { id: chatId, topicId: chatId },
       system: systemPrompt,
       prompt,
-      // A title is 10 words: never reason. Set this explicitly so the request builder does not
-      // fall back to the source assistant's saved `reasoning_effort` (buildAgentParams precedence is
-      // `request.reasoningEffort ?? assistant.settings.reasoning_effort ?? 'default'`), which would
-      // otherwise leak a `high`/`xhigh`/`max` thinking budget onto this throwaway request.
-      reasoningEffort: 'none'
+      // Titles never reason. Presets and models with a known off selection keep
+      // explicit off; unknown unregistered Chat Completions models omit it because
+      // some servers reject reasoning_effort='none'.
+      ...(sendExplicitReasoningOff ? { reasoningEffort: 'none' as const } : {})
     }
 
     try {
@@ -425,6 +431,18 @@ export class TopicNamingService {
     }
   }
 
+  private shouldSendExplicitReasoningOff(uniqueModelId: UniqueModelId): boolean {
+    try {
+      const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+      return supportsExplicitReasoningOff(
+        providerService.getByProviderId(providerId),
+        modelService.getByKey(providerId, modelId)
+      )
+    } catch {
+      return false
+    }
+  }
+
   private resolveNamingPrompt(): string {
     const preferenceService = application.get('PreferenceService')
     const configuredPrompt = preferenceService.get('topic.naming_prompt')
@@ -432,7 +450,9 @@ export class TopicNamingService {
     return (configuredPrompt || FALLBACK_PROMPT).replaceAll('{{language}}', language)
   }
 
-  private resolveNamingModelId(): UniqueModelId {
+  private resolveNamingModelId(sourceModelId?: UniqueModelId): UniqueModelId {
+    // Keep local turns on device, including when the default naming model is hosted.
+    if (sourceModelId && parseUniqueModelId(sourceModelId).providerId === LOCAL_LLM_PROVIDER_ID) return sourceModelId
     const preferenceService = application.get('PreferenceService')
 
     const configured =

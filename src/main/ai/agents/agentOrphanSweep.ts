@@ -4,6 +4,7 @@ import path from 'node:path'
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type {
   AgentSessionContextRuntimeKind,
   AgentSessionContextRuntimeMeta
@@ -11,16 +12,23 @@ import type {
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
-import { listEntries, reclaimStale } from '@main/ai/runtime/orphanSessionReclaim'
+import { sweepOrphanSkillMounts } from '@main/ai/runtime/localAgentSkillMount'
+import { listEntries, newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
 
+import { removeAgentDataDirectory } from './agentDataDirectory'
 import { WORKSPACE_STORAGE_SUFFIXES } from './agentWorkspaceStorage'
 
 const logger = loggerService.withContext('AgentOrphanSweep')
 
 /** Per-agent dirs are named by `agent.id` (uuid v4). */
 const AGENT_DIR_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Whether the sweep ever reclaims this agent's data directory. A fixed id such as `cherry-support` is never a candidate. */
+export function isSweepableAgentDirectory(agentId: string): boolean {
+  return AGENT_DIR_NAME.test(agentId)
+}
 
 /** Artifacts touched within this window are presumed in-flight (file-sweep parity). */
 const FRESHNESS_GATE_MS = 5 * 60 * 1000
@@ -93,8 +101,21 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
     // Per entry: the roots can hold thousands of dirs, and a recursive rm is slow
     // enough that a cancel arriving mid-walk must not wait for the whole tree.
     signal?.throwIfAborted()
-    if (!entry.isDirectory() || !AGENT_DIR_NAME.test(entry.name) || agentIds.has(entry.name)) continue
-    if (await reclaim(path.resolve(agentsRoot, entry.name), removed, options)) agentDirs++
+    if (!entry.isDirectory() || !isSweepableAgentDirectory(entry.name) || agentIds.has(entry.name)) continue
+    if (await reclaimAgentDirectory(agentsRoot, entry.name, removed, options)) agentDirs++
+  }
+
+  // Sweep orphaned per-session Claude skill-mount snapshot directories for live agents.
+  const activeSessionIds = db
+    .select({ id: agentSessionTable.id })
+    .from(agentSessionTable)
+    .all()
+    .map((row) => row.id)
+  for (const agentId of agentIds) {
+    signal?.throwIfAborted()
+    await sweepOrphanSkillMounts(agentsRoot, agentId, activeSessionIds, options).catch((error) => {
+      logger.warn('Failed to sweep orphan skill mounts', { agentId, error })
+    })
   }
 
   for (const dateEntry of await listEntries(workspacesRoot)) {
@@ -179,6 +200,30 @@ async function reclaimRuntimeSessions(
       } catch (error) {
         logger.warn('Durable store autoGC failed — residue retried next sweep', { durableStoreId: store.id, error })
       }
+    }
+  }
+
+  if (piDurableDriver?.compactDurableBackend) {
+    for (const storeId of agentSessionContextService.listCompactionCandidateStoreIds()) {
+      signal?.throwIfAborted()
+      try {
+        await piDurableDriver.compactDurableBackend(storeId)
+      } catch (error) {
+        logger.warn('Durable compaction deferred until next sweep', { storeId, error })
+      }
+    }
+  }
+
+  if (piDurableDriver?.reclaimOrphanDurableFiles) {
+    try {
+      const paths = await piDurableDriver.reclaimOrphanDurableFiles({
+        freshnessGateMs: options.freshnessGateMs,
+        now: options.now
+      })
+      removed.push(...paths)
+      runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
+    } catch (error) {
+      logger.warn('Orphan durable file sweep failed — residue retried next sweep', { error })
     }
   }
 
@@ -292,10 +337,23 @@ export async function reclaimPurgedRuntimeSessions(purgedResumeTokens: ReadonlyS
   logger.info('agent-purge-reclaim', { tokens: tokensToReclaim.size, removed })
 }
 
-async function reclaim(dirPath: string, removed: string[], options: OrphanSessionReclaimOptions): Promise<boolean> {
-  if (!(await reclaimStale(dirPath, options))) return false
-  removed.push(dirPath)
-  return true
+async function reclaimAgentDirectory(
+  agentsRoot: string,
+  agentId: string,
+  removed: string[],
+  options: OrphanSessionReclaimOptions
+): Promise<boolean> {
+  const dirPath = path.resolve(agentsRoot, agentId)
+  const mtimeMs = await newestMtimeMs(dirPath)
+  if (mtimeMs === null || options.now - mtimeMs <= options.freshnessGateMs) return false
+  try {
+    await removeAgentDataDirectory(agentsRoot, agentId)
+    removed.push(dirPath)
+    return true
+  } catch (error) {
+    logger.warn('Failed to reclaim orphan agent directory — retried next sweep', { dirPath, error })
+    return false
+  }
 }
 
 /** Non-recursive on purpose: ENOTEMPTY is the guard if a session repopulated the date dir mid-sweep. */

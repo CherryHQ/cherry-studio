@@ -151,6 +151,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
   const inputTriggerConsumedRef = useRef(false)
   const inputQueryConsumedRef = useRef(false)
   const prevPanelGenerationRef = useRef<number | undefined>(undefined)
+  const openedWithPlaceholderRef = useRef(false)
   // Outgoing panel's flag: open() overwrites ctx.consumeQueryOnDismiss before layout runs.
   const prevConsumeQueryOnDismissRef = useRef(false)
   const inputTriggerSymbol = ctx.triggerInfo?.originalText?.slice(0, 1)
@@ -312,6 +313,8 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
       }
       inputQueryConsumedRef.current = false
       prevPanelGenerationRef.current = panelGeneration
+      openedWithPlaceholderRef.current =
+        ctx.triggerInfo?.type === 'button' && list.length === 1 && list[0].disabled === true && !list[0].action
     }
     prevConsumeQueryOnDismissRef.current = Boolean(ctx.consumeQueryOnDismiss)
 
@@ -835,6 +838,19 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
           const isFooterAction = activeIndex >= list.length
           if ((!isCollapsed || isFooterAction) && activeItem) {
             handleItemAction(activeItem, 'enter', isFooterAction)
+          } else if (
+            activeIndex === -1 &&
+            isMouseOver &&
+            openedWithPlaceholderRef.current &&
+            !hasSearch &&
+            !ctx.multiple &&
+            list.length === 1 &&
+            list[0].action &&
+            !list[0].isMenu &&
+            !list[0].keepOpenOnAction
+          ) {
+            // Only a one-shot selection can be confirmed without an active row.
+            handleItemAction(list[0], 'enter')
           }
           return true
         }
@@ -892,7 +908,17 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
 
       return false
     },
-    [activeIndex, ctx, footerActions, list, navigationItems, handleItemAction, handleClose, activeSearchQuery]
+    [
+      activeIndex,
+      ctx,
+      footerActions,
+      list,
+      navigationItems,
+      handleItemAction,
+      handleClose,
+      activeSearchQuery,
+      isMouseOver
+    ]
   )
 
   useLayoutEffect(() => {
@@ -963,7 +989,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
   const [measuredChromeHeight, setMeasuredChromeHeight] = useState<number | null>(null)
   const [measuredEmptyStateHeight, setMeasuredEmptyStateHeight] = useState(0)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!isPanelPresent || !footerRef.current || !bodyRef.current) {
       setMeasuredChromeHeight(null)
       return
@@ -996,7 +1022,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
 
   // Fill (home placement) measures the available height above the input against the dock layer.
   // Docked composers keep the original fixed height and skip this cap.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!isPanelPresent || !ctx.fillToAvailableHeight) {
       setAvailableHeight(null)
       return
@@ -1037,7 +1063,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
   // Collapse is based only on regular matches. Pinned-only results still count as no match.
   const visibleNonPinnedCount = useMemo(() => list.filter((item) => !item.alwaysVisible).length, [list])
   const collapsed = !ctx.manageListExternally && hasSearchText && visibleNonPinnedCount === 0
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!isPanelPresent || !collapsed || !emptyStateRef.current) {
       setMeasuredEmptyStateHeight(0)
       return
@@ -1145,7 +1171,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
         data-testid="quick-panel-body"
         style={constrainBody ? { height: panelMaxHeight } : undefined}
         className={classNames(
-          'relative isolate transform-gpu overflow-hidden rounded-xl bg-popover py-1.25 text-popover-foreground transition-[translate,opacity] will-change-[translate,opacity] [border:0.5px_solid_var(--border)] motion-reduce:translate-y-0 motion-reduce:transition-none',
+          'relative isolate overflow-hidden rounded-xl bg-popover py-1.25 text-popover-foreground transition-[translate,opacity] [border:0.5px_solid_var(--border)] motion-reduce:translate-y-0 motion-reduce:transition-none',
           constrainBody && 'flex flex-col justify-end',
           ctx.isVisible
             ? 'translate-y-0 opacity-100 shadow-none duration-[140ms,200ms] ease-[cubic-bezier(0.16,1,0.3,1),ease-out]'

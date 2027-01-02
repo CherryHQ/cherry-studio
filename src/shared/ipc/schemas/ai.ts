@@ -63,8 +63,8 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
-import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
+import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
   ModelSchema,
@@ -72,6 +72,12 @@ import {
   UniqueModelIdSchema
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
+import { readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  ContextHandoffAgentSchema,
+  ContextHandoffFromAgentSchema,
+  ContextHandoffModeSchema
+} from '@shared/data/types/uiParts'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
 import {
@@ -277,6 +283,35 @@ const composerFollowupDraftSchema = z.strictObject({
     })
   )
 })
+const composerFileMessagePartSchema = z.custom<FileUIPart>(
+  (value) => {
+    if (typeof value !== 'object' || value === null) return false
+    const candidate = value as { type?: unknown; url?: unknown; mediaType?: unknown; filename?: unknown }
+    if (candidate.type !== 'file') return false
+    if (
+      typeof candidate.url !== 'string' ||
+      !candidate.url.startsWith('file://') ||
+      candidate.url.length <= 'file://'.length
+    ) {
+      return false
+    }
+    if (
+      typeof candidate.mediaType !== 'string' ||
+      candidate.mediaType.trim().length === 0 ||
+      candidate.mediaType.length > 128
+    ) {
+      return false
+    }
+    if (candidate.filename !== undefined && typeof candidate.filename !== 'string') return false
+    const meta = readCherryMeta(value as FileUIPart)
+    if (meta?.fileEntryId !== undefined && !FileEntryIdSchema.safeParse(meta.fileEntryId).success) return false
+    if (meta?.workingFileEntryId !== undefined && !FileEntryIdSchema.safeParse(meta.workingFileEntryId).success) {
+      return false
+    }
+    return true
+  },
+  { message: 'Expected a local file message part object' }
+)
 const composerQueuedAttachmentSchema = z.strictObject({
   fileTokenSourceId: z.string().min(1),
   path: AbsoluteFilePathSchema.optional(),
@@ -287,7 +322,8 @@ const composerQueuedAttachmentSchema = z.strictObject({
   ext: z.string(),
   size: z.number().nonnegative(),
   type: FileTypeSchema,
-  composerFileKind: z.literal('pasted-text').optional()
+  composerFileKind: z.literal('pasted-text').optional(),
+  prePublishedPart: composerFileMessagePartSchema.optional()
 })
 const composerMessagePartSchema = z.custom<CherryMessagePart>(
   (value) => typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string',
@@ -327,6 +363,14 @@ const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
 ])
 
 export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
+
+export const AgentSessionTransitionPreviewSchema = z.strictObject({
+  kind: z.enum(['none', ...ContextHandoffModeSchema.options]),
+  fromAgent: ContextHandoffFromAgentSchema.optional(),
+  toAgent: ContextHandoffAgentSchema.optional(),
+  deltaMessageCount: z.number().int().nonnegative().optional()
+})
+export type AgentSessionTransitionPreview = z.infer<typeof AgentSessionTransitionPreviewSchema>
 
 export const aiRequestSchemas = {
   'ai.agent.session.handoff.generate': defineRoute({
@@ -457,6 +501,7 @@ export const aiRequestSchemas = {
   'ai.provider.model.check': defineRoute({
     input: z.strictObject({
       ...aiRequestShape,
+      keyId: z.string().min(1).optional(),
       apiKeyOverride: z.string().optional(),
       timeout: z.number().optional()
     }),
@@ -568,7 +613,7 @@ export const aiRequestSchemas = {
       z.discriminatedUnion('purpose', [
         z.object({ purpose: z.literal('preview') }),
         z.object({ purpose: z.literal('text-range'), cursor: z.number().int().nonnegative().optional() }),
-        z.object({ purpose: z.literal('full') })
+        z.object({ purpose: z.literal('full'), allowExcerpt: z.boolean().optional() })
       ])
     ) satisfies z.ZodType<AiToolResultRequest>,
     output: z.custom<AiToolResultResponse>()
@@ -617,7 +662,7 @@ export const aiRequestSchemas = {
     output: z.custom<LocalAgentSessionView>()
   }),
   'ai.local_agents.set_session_interactive': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean() }),
+    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean(), prewarmOnly: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.local_agents.detect': defineRoute({ input: z.object({}), output: z.custom<LocalAgentDetection[]>() }),
@@ -652,7 +697,7 @@ export const aiRequestSchemas = {
     output: LocalAgentUninstallResultSchema
   }),
   'ai.local_agents.version': defineRoute({
-    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean(), autoUpgrade: z.boolean().optional() }),
     output: z.object({
       current: z.string().optional(),
       latest: z.string().optional(),
@@ -803,7 +848,12 @@ export const aiRequestSchemas = {
     input: z.strictObject({ agentId: z.string().min(1) }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
   }),
-  'ai.agent.support_session.create': defineRoute({
+  /** Bring Cherry Assistant back. `createSession` adds an empty session when the Assistant has to be created. */
+  'ai.agent.assistant.add_back': defineRoute({
+    input: z.strictObject({ createSession: z.boolean() }),
+    output: z.strictObject({ agentId: z.string().min(1), outcome: z.enum(['existing', 'restored', 'created']) })
+  }),
+  'ai.agent.feedback_session.create': defineRoute({
     input: z.void(),
     output: z.strictObject({ sessionId: z.string().min(1) })
   }),
@@ -834,7 +884,18 @@ export const aiRequestSchemas = {
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
-    output: z.strictObject({ messageId: z.uuid(), version: z.string(), parts: z.array(z.custom<CherryMessagePart>()) })
+    output: z.strictObject({
+      messageId: z.uuid(),
+      version: z.string(),
+      parts: z.array(z.custom<CherryMessagePart>()),
+      replacementScope: z
+        .discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('none') }),
+          z.strictObject({ kind: z.literal('failed_reply'), messageId: z.string().min(1) }),
+          z.strictObject({ kind: z.literal('other') })
+        ])
+        .optional()
+    })
   }),
   'ai.agent.session.change_followups': defineRoute({
     input: z.strictObject({
@@ -971,6 +1032,13 @@ export const aiRequestSchemas = {
   'ai.agent.session.open_path': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1), path: z.string().min(1) }),
     output: z.void()
+  }),
+  'ai.agent.session.get_transition_preview': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      branchHeadId: z.string().min(1).optional()
+    }),
+    output: AgentSessionTransitionPreviewSchema
   }),
 
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──

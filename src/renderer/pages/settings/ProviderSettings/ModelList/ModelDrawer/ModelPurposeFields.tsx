@@ -27,7 +27,7 @@ interface ModelPurposeFieldsProps {
   onChatEndpointTypeChange: (endpointType: ModelChatEndpointType) => void
 }
 
-const PURPOSES: ModelPurpose[] = ['chat', 'image-generation', 'image-edit']
+const PURPOSES: ModelPurpose[] = ['chat', 'image-generation', 'image-edit', 'image-generation-and-edit']
 
 const ENDPOINT_LABEL_KEYS: Record<ModelChatEndpointType, string> = {
   [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: 'settings.provider.more_endpoints.openai_chat',
@@ -48,6 +48,10 @@ const PURPOSE_LABEL_KEYS: Record<ModelPurpose, { label: string; description: str
   'image-edit': {
     label: 'settings.models.add.purpose.image_edit.label',
     description: 'settings.models.add.purpose.image_edit.description'
+  },
+  'image-generation-and-edit': {
+    label: 'settings.models.add.purpose.image_generation_and_edit.label',
+    description: 'settings.models.add.purpose.image_generation_and_edit.description'
   }
 }
 

@@ -106,6 +106,11 @@ describe('materializeNativeFilePart — file:// inline', () => {
     expect(out).toBeNull()
   })
 
+  it('rejects undecodable image data: URLs with a mixed-case scheme', async () => {
+    const out = await materializeNativeFilePart(filePart({ url: 'DATA:image/png;base64,AAA', mediaType: 'image/png' }))
+    expect(out).toBeNull()
+  })
+
   it('leaves http(s) URLs untouched', async () => {
     const out = await materializeNativeFilePart(filePart({ url: 'https://example.com/a.png', mediaType: 'image/png' }))
     expect(out?.url).toBe('https://example.com/a.png')

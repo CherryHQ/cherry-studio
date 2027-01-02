@@ -3,10 +3,12 @@ import { AlertTriangle, ChevronRight, X } from 'lucide-react'
 import React, { useCallback, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
+import { executionFailureSchema } from '@cherrystudio/remote-protocol/failure'
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { getHttpMessageLabelKey, getProviderLabelKey } from '@renderer/i18n/label'
 import type { SerializedError } from '@renderer/types/error'
@@ -19,7 +21,8 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
-  isUnattributedClaudeCodeExit
+  isUnattributedClaudeCodeExit,
+  isUpstreamGatewayRejection
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
@@ -68,9 +71,12 @@ const ErrorMessage: React.FC<{
   category: ErrorCategory
   providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
+  diagnosisKey: string
+}> = ({ error, category, providerId, headingUsesAppOwnedKey, diagnosisKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
+  // Custom providers have no built-in label, so fall back to the id only when settings have no name.
+  const providerDisplayName = useProviderDisplayName(providerId)
 
   if (getProviderAuthenticationFailure(error) || isUnattributedClaudeCodeExit(error)) return null
   const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
@@ -79,11 +85,25 @@ const ErrorMessage: React.FC<{
   const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
   const errorKey = `error.${error?.message}`
   const localModelFailure = getLocalModelResolutionFailure(error)
-  const errorStatus =
+  const outerStatus =
     error && ('status' in error || 'statusCode' in error)
       ? ((error as Record<string, unknown>).status as number | undefined) ||
         ((error as Record<string, unknown>).statusCode as number | undefined)
       : undefined
+  // Older saved error parts keep the HTTP status only in the validated execution failure.
+  const storedFailure = error ? executionFailureSchema.safeParse(error.executionFailure) : undefined
+  // A retry error carries no status of its own: the terminal attempt's status is the one that applies.
+  const retryRecord = error as Record<string, unknown> | undefined
+  const retryAttempts = Array.isArray(retryRecord?.errors) ? (retryRecord.errors as unknown[]) : []
+  const terminalAttempt = retryRecord?.lastError ?? retryAttempts[retryAttempts.length - 1]
+  const terminalStatus =
+    typeof terminalAttempt === 'object' && terminalAttempt !== null
+      ? ((terminalAttempt as Record<string, unknown>).statusCode as number | undefined)
+      : undefined
+  const errorStatus =
+    outerStatus ??
+    (storedFailure?.success ? storedFailure.data.failure.context?.statusCode : undefined) ??
+    (typeof terminalStatus === 'number' ? terminalStatus : undefined)
 
   if (i18n.exists(i18nKey)) {
     const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
@@ -100,10 +120,14 @@ const ErrorMessage: React.FC<{
     }
 
     if (providerId && (error?.providerId || t(i18nKey).includes('<provider>'))) {
+      const providerLabel = providerDisplayName || t(getProviderLabelKey(providerId))
+      // Trans parses interpolated text as markup, so a name like `Backup <strong>QA</strong>` would
+      // render as elements. An empty value plus element children keeps the configured name literal.
+      const providerLabelNode = <React.Fragment key="provider-name">{providerLabel}</React.Fragment>
       return (
         <Trans
           i18nKey={i18nKey}
-          values={{ provider: t(getProviderLabelKey(providerId)) }}
+          values={{ provider: '' }}
           components={{
             provider:
               navigateToRoute && !isManagedCherryProviderId(providerId) ? (
@@ -113,10 +137,11 @@ const ErrorMessage: React.FC<{
                   onClick={(event) => {
                     event.stopPropagation()
                     void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
-                  }}
-                />
+                  }}>
+                  {[providerLabelNode]}
+                </button>
               ) : (
-                <span />
+                <span>{[providerLabelNode]}</span>
               )
           }}
         />
@@ -146,17 +171,21 @@ const ErrorMessage: React.FC<{
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
+    !isUpstreamGatewayRejection(error) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
+    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&
+    !(errorStatus === 400 && diagnosisKey === 'error.diagnosis.image_count_limit')
   ) {
+    const providerMessage = providerErrorText(error)
     return (
       <span>
-        {t(getHttpMessageLabelKey(errorStatus.toString()))} {providerErrorText(error)}
+        {t(getHttpMessageLabelKey(errorStatus.toString()))}
+        {providerMessage ? ` ${providerMessage}` : ''}
       </span>
     )
   }
 
-  return providerErrorText(error)
+  return providerErrorText(error) || t('error.unknown')
 }
 
 const MessageErrorInfo: React.FC<{
@@ -170,7 +199,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    renderCompactionRecoveryActions
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -189,14 +219,22 @@ const MessageErrorInfo: React.FC<{
     (!errorI18nKey &&
       (errorMessage === 'Durable response ended: length' ||
         (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
+  // A durable submission only lands here with `stop` when the message ended
+  // while a tool call was still open (#27765): the producer classifies it as
+  // `no-final-answer` precisely because the final answer never came. The raw
+  // string is an internal detail — show the actionable retry heading instead.
+  const isToolCallStreamEnded = !errorI18nKey && errorMessage === 'Durable response ended: stop'
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
-    : typeof errorI18nKey === 'string'
-      ? `error.${errorI18nKey}`
-      : ''
+    : isToolCallStreamEnded
+      ? 'error.stream_ended_before_tool_completed'
+      : typeof errorI18nKey === 'string'
+        ? `error.${errorI18nKey}`
+        : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
   const useAppOwnedHeading =
-    hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
+    hasAppOwnedI18nKey &&
+    (isOutputTruncation || isToolCallStreamEnded || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
   const authentication = getProviderAuthenticationFailure(error)
   const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
@@ -210,6 +248,8 @@ const MessageErrorInfo: React.FC<{
     errorProviderId ??
     getMessageListItemModel(message)?.provider ??
     attributedFailureProviderId
+  // A custom provider id is not a translation key; its configured name comes from settings.
+  const providerDisplayName = useProviderDisplayName(providerId)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.
@@ -261,7 +301,11 @@ const MessageErrorInfo: React.FC<{
         affordable: String(creditReservation.affordable)
       })
     }
-    return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
+    if (!providerId) return t(classification.i18nKey)
+    const labelKey = getProviderLabelKey(providerId, '')
+    return t(classification.i18nKey, {
+      provider: providerDisplayName || (labelKey ? t(labelKey) : providerId)
+    })
   }, [
     cherryCloudQuotaRejection,
     useAppOwnedHeading,
@@ -270,6 +314,7 @@ const MessageErrorInfo: React.FC<{
     creditReservation,
     error,
     localModelFailure,
+    providerDisplayName,
     providerId,
     t
   ])
@@ -344,7 +389,7 @@ const MessageErrorInfo: React.FC<{
   return (
     <div
       className={cn(
-        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-all duration-200',
+        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-colors duration-200',
         canOpenDetail && 'cursor-pointer'
       )}
       onClick={canOpenDetail ? showErrorDetail : undefined}>
@@ -352,7 +397,7 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-[color,background-color,opacity] duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
           onClick={onRemoveErrorPart}
           aria-label={t('common.close')}>
           <X size={14} />
@@ -370,7 +415,7 @@ const MessageErrorInfo: React.FC<{
       </div>
 
       {/* Description */}
-      {!(isOutputTruncation && hasAppOwnedI18nKey) && (
+      {!(isOutputTruncation && hasAppOwnedI18nKey) && !(isToolCallStreamEnded && hasAppOwnedI18nKey) && (
         <div
           className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
           style={{ color: ERROR_DESCRIPTION_COLOR }}>
@@ -379,6 +424,7 @@ const MessageErrorInfo: React.FC<{
               error={error}
               providerId={providerId}
               category={classification.category}
+              diagnosisKey={classification.i18nKey}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />
           )}
@@ -394,6 +440,8 @@ const MessageErrorInfo: React.FC<{
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
+        {classification.i18nKey === 'error.diagnosis.compaction_content_filtered' &&
+          renderCompactionRecoveryActions?.(message)}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

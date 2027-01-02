@@ -30,7 +30,11 @@ export function offloadPlan(
 
 function snap(content: string, index: number, edge: 'head' | 'tail'): number {
   const newline = edge === 'head' ? content.lastIndexOf('\n', index) : content.indexOf('\n', index)
-  return newline === -1 ? index : newline + 1
+  const at = newline === -1 ? index : newline + 1
+  const high = content.charCodeAt(at - 1)
+  const low = content.charCodeAt(at)
+  // Keep an astral character whole instead of slicing between its surrogate halves.
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? at + (edge === 'head' ? -1 : 1) : at
 }
 /** What the model gets instead of `content`: its head and tail around a note saying where the rest is, or why it is gone. */
 export function offloadMarker(content: string, saved: { readonly path: string } | { readonly error: string }): string {

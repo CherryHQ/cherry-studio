@@ -35,7 +35,7 @@ const AGENT_INLINE_RESULT_PRESENTATIONS = [
     matches: isAgentNavigateResponse,
     renderResult: (view) => {
       const result = getAgentNavigateResult(view)
-      return result ? <NavigateToolInline input={result.input} output={result.output} /> : undefined
+      return result ? <NavigateToolInline variant="card" input={result.input} output={result.output} /> : undefined
     }
   },
   {

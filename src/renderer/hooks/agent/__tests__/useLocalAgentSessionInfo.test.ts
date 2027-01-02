@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentSessionInfo, LocalAgentSessionView } from '@shared/ai/localAgent'
 
-import { useLocalAgentSessionInfo } from '../useLocalAgentSessionInfo'
+import { useLocalAgentSessionInfo, useLocalAgentSessionInfoSelector } from '../useLocalAgentSessionInfo'
 
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn(), on: vi.fn() } }))
 
@@ -69,5 +69,53 @@ describe('local agent session controls', () => {
       oldListener({ sessionId: 'one', info: connection })
     })
     expect(result.current).toEqual({ info: null })
+  })
+
+  it('skips re-renders when an identical session update arrives and when unselected fields change', () => {
+    vi.mocked(ipcApi.request).mockReturnValue(new Promise(() => {}))
+    let wholeRenders = 0
+    let selectedRenders = 0
+
+    const whole = renderHook(() => {
+      wholeRenders += 1
+      return useLocalAgentSessionInfo('one', true)
+    })
+    const wholePublish = publish
+
+    const selected = renderHook(() => {
+      selectedRenders += 1
+      return useLocalAgentSessionInfoSelector('one', true, (view) => view?.info?.activeModel?.id)
+    })
+    const selectedPublish = publish
+
+    act(() => {
+      wholePublish({ sessionId: 'one', info: { ...connection, activeModel: { id: 'model-a', name: 'A' } } })
+      selectedPublish({ sessionId: 'one', info: { ...connection, activeModel: { id: 'model-a', name: 'A' } } })
+    })
+    expect(selected.result.current).toBe('model-a')
+    const wholeAfterFirst = wholeRenders
+    const selectedAfterFirst = selectedRenders
+
+    // Identical payload must not re-render either subscriber.
+    act(() => {
+      wholePublish({ sessionId: 'one', info: { ...connection, activeModel: { id: 'model-a', name: 'A' } } })
+      selectedPublish({ sessionId: 'one', info: { ...connection, activeModel: { id: 'model-a', name: 'A' } } })
+    })
+    expect(wholeRenders).toBe(wholeAfterFirst)
+    expect(selectedRenders).toBe(selectedAfterFirst)
+
+    // Unselected field changes must not re-render the narrow selector subscriber.
+    act(() => {
+      selectedPublish({
+        sessionId: 'one',
+        info: {
+          ...connection,
+          activeModel: { id: 'model-a', name: 'A' },
+          thoughtLevel: { ...connection.thoughtLevel!, currentValue: 'low' }
+        }
+      })
+    })
+    expect(selectedRenders).toBe(selectedAfterFirst)
+    expect(whole.result.current?.info?.activeModel?.id).toBe('model-a')
   })
 })

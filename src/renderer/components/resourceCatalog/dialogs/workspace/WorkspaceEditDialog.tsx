@@ -1,9 +1,7 @@
 import { Check, Copy, Folder, FolderOpen } from 'lucide-react'
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { agentWorkspaceSettingsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
   Dialog,
@@ -22,9 +20,11 @@ import { FinderIcon } from '@renderer/components/icons/SvgIcon'
 import { getFileManagerName } from '@renderer/components/OpenTarget'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/WorkspaceIconPicker'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
 import { uiPluginRegistry, useUiPluginRegistrySnapshot } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { agentWorkspaceSettingsSlot } from '@renderer/utils/agentPluginSlots'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
 import { parseWorkspaceIcon, type UpdateAgentWorkspaceDto } from '@shared/data/api/schemas/agentWorkspaces'
@@ -65,6 +65,11 @@ export function WorkspaceEditDialog({
     registrySnapshot.version
     return workspaceId ? uiPluginRegistry.getExtensions(agentWorkspaceSettingsSlot) : []
   }, [registrySnapshot.version, workspaceId])
+  const [pendingSaves, setPendingSaves] = useState<Array<() => Promise<boolean>>>([])
+  const registerSave = useCallback((save: () => Promise<boolean>) => {
+    setPendingSaves((current) => [...current, save])
+    return () => setPendingSaves((current) => current.filter((item) => item !== save))
+  }, [])
   const inputId = useId()
   const [name, setName] = useState(initialName)
   const [icon, setIcon] = useState<string | null>(() => normalizeWorkspaceIcon(initialIcon))
@@ -107,7 +112,7 @@ export function WorkspaceEditDialog({
 
   const nameChanged = trimmedName !== normalizedInitialName
   const iconChanged = normalizedIcon !== normalizedInitialIcon
-  const isDirty = nameChanged || iconChanged
+  const isDirty = nameChanged || iconChanged || pendingSaves.length > 0
   const fieldError = hasAttemptedSubmit && !trimmedName ? t('common.required_field') : undefined
 
   const copyPathLabel = t('agent.session.copy.workspace_path')
@@ -130,8 +135,11 @@ export function WorkspaceEditDialog({
 
     setIsSubmitting(true)
     try {
-      const result = await onSubmit(patch)
-      if (result !== false) onOpenChange(false)
+      if ((nameChanged || iconChanged) && (await onSubmit(patch)) === false) return
+      for (const save of pendingSaves) {
+        if (!(await save())) return
+      }
+      onOpenChange(false)
     } finally {
       setIsSubmitting(false)
     }
@@ -237,7 +245,7 @@ export function WorkspaceEditDialog({
               <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/40 py-1.5 pr-1.5 pl-2.5">
                 <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <OverflowTitle title={trimmedPath}>
-                  <span className="min-w-0 flex-1 select-all truncate font-mono text-xs text-muted-foreground">
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground select-all">
                     {trimmedPath}
                   </span>
                 </OverflowTitle>
@@ -269,14 +277,15 @@ export function WorkspaceEditDialog({
             </div>
           ) : null}
 
-          {workspaceId && settingsEntries.length > 0 ? (
-            <div className="space-y-3 border-border-subtle border-t pt-4">
+          {open && workspaceId && settingsEntries.length > 0 ? (
+            <div className="space-y-3 border-t border-border-subtle pt-4">
               {settingsEntries.map((entry) => {
                 const SettingsComponent = entry.contribution.component
                 return (
-                  <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
+                  <ErrorBoundary key={`${workspaceId}:${entry.pluginId}:${entry.contribution.id}`}>
                     <PluginScopeProvider pluginId={entry.pluginId}>
                       <SettingsComponent
+                        registerSave={registerSave}
                         workspaceId={workspaceId}
                         workspacePath={trimmedPath}
                         disabled={isSubmitting}

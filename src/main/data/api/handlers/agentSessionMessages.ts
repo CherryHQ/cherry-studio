@@ -6,6 +6,7 @@ import { readChildPage } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { readHistoryActions } from '@main/ai/agentSession/fork'
 import { toDataApiError } from '@shared/data/api/errors'
 import {
@@ -27,10 +28,27 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       return { items: [...page.messages], nextCursor: page.olderCursor }
     }
   },
+  '/agent-sessions/:sessionId/children/:toolCallId/context-usage': {
+    GET: async ({ params }) => {
+      agentSessionService.getConversationById(params.sessionId)
+      const context = contexts.childArchive(params.sessionId, params.toolCallId)
+      if (!context) return null
+      return agentSessionService.getContextUsage(context.sessionId, { allowBackground: true })
+    }
+  },
   '/agent-sessions/:sessionId/cost': {
     GET: async ({ params }) => {
       agentSessionService.getConversationById(params.sessionId)
       return agentSessionMessageService.getSessionCost(params.sessionId)
+    }
+  },
+  '/agent-sessions/:sessionId/context-usage': {
+    GET: async ({ params }) => agentSessionService.getContextUsage(params.sessionId)
+  },
+  '/agent-sessions/:sessionId/stats': {
+    GET: async ({ params }) => {
+      agentSessionService.getConversationById(params.sessionId)
+      return aiUsageRecordService.getAgentSessionStats(params.sessionId)
     }
   },
 

@@ -106,7 +106,7 @@ it('reuses the original configDir after replacing the first reply', () => {
   })
 })
 
-it('supersedes an incompatible active Claude configDir context even on an empty segment', () => {
+it('retains prior Claude configDir contexts across configDir switches and supersedes only matching configDir roots', () => {
   const original = contexts.activateContext(
     prepareClaudeBranch(sessionId, '/test/claude', 'cc-original').id,
     'cc-original',
@@ -121,8 +121,18 @@ it('supersedes an incompatible active Claude configDir context even on an empty 
 
   const settled = contexts.confirmNativeAdmission(switched.id)
   expect(settled?.activated).toMatchObject({ id: switched.id, status: 'active' })
-  expect(settled?.superseded.map((row) => row.id)).toContain(original.id)
+  expect(settled?.superseded).toEqual([])
+  expect(contexts.context(original.id).status).toBe('active')
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(true)
+
+  // Switching back on an empty segment reuses original; activating a fresh matching configDir supersedes only it.
+  expect(prepareClaudeBranch(sessionId, '/test/claude').id).toBe(original.id)
+  const replacement = prepareClaudeBranch(sessionId, '/test/claude', 'cc-replacement')
+  expect(replacement.id).not.toBe(original.id)
+  const replaced = contexts.confirmNativeAdmission(replacement.id)
+  expect(replaced?.superseded.map((row) => row.id)).toEqual([original.id])
   expect(contexts.context(original.id).status).toBe('reclaimable')
+  expect(contexts.context(switched.id).status).toBe('active')
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
 })
 
@@ -257,4 +267,61 @@ it('rebuilds a missing Claude edit branch against pre-edit settled history inste
   expect(rebuiltTurn1.handoffCutoffMessageId).toBeNull()
   expect(rebuiltTurn1.handoffStatus).toBe('none')
   expect(prepareClaudeBranch(sTurn1, '/test/claude', undefined, turn1.pending.id, true).id).toBe(rebuiltTurn1.id)
+})
+
+it('uses the resolved target configDir for a rebuilt edit instead of a retained source context configDir', () => {
+  const source = contexts.reserveBranchTx(dbh.db, {
+    sessionId,
+    runtimeKind: 'claude-code',
+    runtimeMeta: { configDir: '/api-key-config' },
+    nativeThreadId: 'api-thread',
+    status: 'active'
+  })
+  const edited = messages.saveMessage({
+    sessionId,
+    contextId: source.id,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited after provider switch' }] } }
+  })
+  const nativeId = randomUUID()
+  const reserved = application.get('DbService').withWriteTx((tx) => {
+    const value = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId, source.id, '/Users/test/.claude')
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], value.id)
+    return value
+  })
+  expect(reserved.runtimeMeta).toEqual({ configDir: '/Users/test/.claude' })
+})
+
+it('reserves a rebuild edit context in the caller-resolved configDir when no Claude branch exists', () => {
+  const edited = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited with external CLI' }] } }
+  })
+  const nativeId = randomUUID()
+  const reserved = application.get('DbService').withWriteTx((tx) => {
+    const value = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId, undefined, '/Users/test/.claude')
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], value.id)
+    return value
+  })
+  expect(reserved.runtimeMeta).toEqual({ configDir: '/Users/test/.claude' })
+})
+
+it('reserves a rebuild edit context from the default config dir when no Claude branch exists', () => {
+  const edited = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited without prior Claude history' }] } }
+  })
+  const nativeId = randomUUID()
+  const reserved = application.get('DbService').withWriteTx((tx) => {
+    const value = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], value.id)
+    return value
+  })
+  expect(reserved).toMatchObject({
+    status: 'pending',
+    nativeThreadId: nativeId,
+    handoffCutoffMessageId: edited.id,
+    handoffStatus: 'pending'
+  })
+  expect(reserved.runtimeMeta?.configDir).toBe(application.getPath('feature.agents.claude.root'))
+  expect(messages.getSessionMessage(sessionId, edited.id).data).toBeTruthy()
 })

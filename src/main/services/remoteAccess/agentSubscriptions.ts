@@ -34,13 +34,16 @@ interface Subscription {
 export class AgentSubscriptions {
   private readonly subscriptions = new Map<string, Subscription>()
   private readonly pendingResets = new Map<string, ResetReason>()
+  private readonly unobserveEvict: () => void
   private disposed = false
 
   constructor(
     private readonly hub: RemoteAgentHub,
     private readonly send: (notification: unknown) => Promise<void>,
     private readonly canDeliver: () => boolean = () => true
-  ) {}
+  ) {
+    this.unobserveEvict = hub.onEvict((sessionId) => this.resetSession(sessionId, 'RESET_REQUIRED'))
+  }
 
   subscribe(input: AgentParams<'agent.sessions.subscribe'>): AgentResult<'agent.sessions.subscribe'> {
     for (const existing of this.subscriptions.values()) {
@@ -181,6 +184,12 @@ export class AgentSubscriptions {
     this.subscriptions.delete(subscriptionId)
   }
 
+  resetSession(sessionId: string, reason: ResetReason = 'RESET_REQUIRED'): void {
+    for (const subscription of [...this.subscriptions.values()]) {
+      if (subscription.sessionId === sessionId) this.reset(subscription, reason)
+    }
+  }
+
   readContent(sessionId: string, contentId: string, revision: string): Uint8Array | undefined {
     for (const subscription of this.subscriptions.values()) {
       const bytes =
@@ -214,6 +223,7 @@ export class AgentSubscriptions {
 
   dispose(): void {
     this.disposed = true
+    this.unobserveEvict()
     this.pendingResets.clear()
     for (const id of [...this.subscriptions.keys()]) this.close(id)
   }
