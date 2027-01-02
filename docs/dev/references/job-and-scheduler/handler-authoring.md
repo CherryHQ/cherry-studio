@@ -158,6 +158,8 @@ Pass an explicit name on multi-instance types — relying on "exactly one row" a
 | **retry** | running → pending on startup; delayed kept as-is. Missed fires emit `onMissed` only. | Same as left, PLUS enqueue make-up after N min. |
 | **singleton** | Keep newest non-terminal, cancel the rest. Missed fires emit `onMissed` only. | Same as left, PLUS enqueue make-up after N min (joins the single-instance slot when free). |
 
+The matrix covers fires missed while the app was closed. While it runs, the cron due times passed during system sleep reach the fire callback as one fire within 30 s of the wake, more than a minute after the persisted `nextRun`. When one of them falls within the minute before the fire, `skip-missed` runs the fire and emits `onMissed` counting the earlier ones. Otherwise it treats the fire as missed: it enqueues nothing, moves `nextRun` on and emits `onMissed` counting every due time passed. `after-startup` runs it. A manual `triggerJobScheduleNow*` run is never treated as late.
+
 ### Recovery internals
 
 A few invariants govern recovery decisions; the matrix above abstracts over them, but consumers occasionally need to debug startup behaviour and these knobs surface in logs and tests.
