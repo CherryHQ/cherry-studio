@@ -1,3 +1,4 @@
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
@@ -58,6 +59,9 @@ export interface AgentRuntimePrompt {
 }
 
 export interface BuildAgentPromptOptions {
+  /** With `branchHead`, adds the one-time handoff when this session's model was switched. */
+  sessionId?: string
+  branchHead?: string | null
   workspacePath: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
@@ -94,6 +98,8 @@ const promptBuilder = new PromptBuilder()
 
 /** Materialize Cherry-owned prompt policy once; runtime adapters only map base/append into their SDK. */
 export async function buildAgentPrompt({
+  sessionId,
+  branchHead,
   workspacePath,
   workspaceType,
   agentDataPath,
@@ -191,6 +197,11 @@ export async function buildAgentPrompt({
           : pluginContext !== undefined
             ? (pluginContext ?? undefined)
             : await collectAgentPluginContext(workspacePath)
+      ],
+      [
+        'model_switch_handoff',
+        'guidance',
+        sessionId ? agentSessionService.getModelSwitchHandoff(sessionId, branchHead) : undefined
       ],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
     ] satisfies (readonly [string, AgentPromptBlockKind, string | undefined])[]

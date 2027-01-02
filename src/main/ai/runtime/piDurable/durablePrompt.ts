@@ -41,6 +41,8 @@ function describeCurrentDate(now = new Date()): string {
 }
 
 interface DurablePromptOptions {
+  sessionId?: string
+  branchHead?: string | null
   agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
   cwd: string
   workspaceType?: AgentWorkspaceType
@@ -66,6 +68,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
   const { agent, cwd, agentDataPath } = options
   const overrides = agent.configuration?.prompt_overrides
   const prompt = await buildPiAgentPrompt({
+    sessionId: options.sessionId,
+    branchHead: options.branchHead,
     workspacePath: cwd,
     agentDataPath,
     agent,

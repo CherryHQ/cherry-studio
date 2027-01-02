@@ -313,7 +313,7 @@ const AgentChat = ({
   const isActiveAgentLoading = conversationBootstrap.resources.agentLoading
   const activeModel = conversationBootstrap.resources.model
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
-  const { updateSession, reassignSessionAgent } = useUpdateSession()
+  const { updateSession, reassignSessionAgent, switchModelWithHandoff } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
   const agentModelFilter = useAgentModelFilter(activeAgent?.type)
   const workspacePath =
@@ -425,14 +425,29 @@ const AgentChat = ({
   const handleAgentModelChange = useCallback(
     async (nextModel?: Model, updateAgentDefault = false) => {
       if (!sessionSnapshot || !activeAgent || !nextModel || nextModel.id === activeModel?.id) return
-      await applyModelSwitch({
-        sessionId: sessionSnapshot.id,
-        agentId: activeAgent.id,
-        model: nextModel,
-        updateAgentDefault
-      })
+      const sessionId = sessionSnapshot.id
+      const agentId = activeAgent.id
+      // A conversation with history carries a handoff summary into the new model; an empty one just
+      // switches, so the choice stays local there. A failed summary must never block the switch.
+      if (runtime.uiMessages.length > 0 && !runtime.isLoading) {
+        try {
+          const handoff = await ipcApi.request('ai.agent.session.handoff.generate', {
+            sessionId,
+            requestId: crypto.randomUUID()
+          })
+          await switchModelWithHandoff(sessionId, {
+            ...handoff,
+            nextModel: nextModel.id,
+            ...(updateAgentDefault ? { updateAgentDefault: { agentId } } : {})
+          })
+          return
+        } catch (error) {
+          logger.warn('Failed to generate a model-switch handoff', error as Error)
+        }
+      }
+      await applyModelSwitch({ sessionId, agentId, model: nextModel, updateAgentDefault })
     },
-    [activeAgent, activeModel?.id, applyModelSwitch, sessionSnapshot]
+    [activeAgent, activeModel?.id, applyModelSwitch, runtime, sessionSnapshot, switchModelWithHandoff]
   )
   const hasLoadedMessages = !runtime.isLoading && runtime.uiMessages.length > 0
   const handleAgentModelSelect = useCallback(

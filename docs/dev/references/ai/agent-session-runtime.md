@@ -370,6 +370,15 @@ Do not add Cherry policy directly to one driver. Extend the common materializer,
 
 Selecting a Cherry-managed model from the desktop conversation composer updates the conversation override. If the conversation has loaded messages, the same write also updates the Agent default. An empty conversation or one whose history is still loading keeps the selection local. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
 
+## Optional model-switch handoff
+
+The conversation model-switch confirmation starts with handoff disabled. Only an explicit generation request calls the currently selected model; preview generation never persists a message or switches models. The preview separates objective, decisions, completed work, pending steps, files and risks. Users can edit it, cancel it, or disable handoff after a generation error.
+
+Saving a handoff checks idle ownership, current model, active head and a digest of the source messages. The session model and the exact edited system message commit in one transaction. That message records previous/next model IDs and the source head without rewriting earlier messages or resetting the native resume token. A changed source or newly busy runtime rejects the whole operation.
+
+The common prompt materializer reads the latest handoff on the active branch and appends it as system context. Claude Code keeps its resumed native session and rebuilds the non-snapshotted system prompt; Pi reopens the same native history with the updated system append. Pi Durable receives the same common append during preparation. Native contract coverage uses local scripted providers, not paid model calls. Ordinary unchecked switching keeps the existing update path and adds no handoff message.
+
+
 ## Fresh turn
 
 1. Renderer sends `ai.stream.open` for topic `agent-session:<sessionId>`.
@@ -1867,9 +1876,3 @@ Cross-Session delivery acceptance tests additionally pin these crash and securit
 - concurrent dispatch attempts for one durable message atomically persist one placeholder plus one
   CAS owner before producing one send;
 - list, search, send, and deliveries queries enforce the same visibility rules.
-
-### Pi root run limits
-
-Pi-durable root runs admit at most 20 approved top-level tool calls and issue at most 20 model requests. Denied calls do not consume tool admissions; nested calls do not consume that budget. Calls after the cap are refused before approval prompts, and already admitted calls may settle normally. Child runs retain the behavior meter's existing request policy.
-
-A model request includes an in-run compaction request. Because a durable run is scoped to one root input, per-run budgets reset exactly when the legacy behavior run's did: a queued follow-up after a final answer opens a new run with a fresh budget, while mid-turn steering keeps the budget of the run it joins. Admissions and the exhaustion refusal persist in the conversation's request-meter doc, so they survive restarts. A refused call marks its run exhausted; the run's next model request replays the refusal and ends the run after every admitted call has settled, and queued steers follow the runtime's existing withdrawal behavior on failed runs, rather than being silently re-queued. Public input settlement reports `failed` with error code `run-limit` and an actionable retry/reduce-scope message.

@@ -65,6 +65,7 @@ export interface PiConnectionSnapshot {
   /** Hash of reconcilable facts excluding external MCP tool lists (which hot-sync into `cherry.mcp`). */
   structuralSignature?: string
   signature: string
+  modelSwitchHandoff?: string
 }
 
 export class PiInvalidConnectionSnapshotError extends Error {}
@@ -86,7 +87,8 @@ export async function capturePiConnectionSnapshot(
   agentId: string,
   requestedModelId?: UniqueModelId,
   selectedKnowledgeBaseIds?: readonly string[],
-  warmCatalogs: boolean | { timeoutMs: number } = false
+  warmCatalogs: boolean | { timeoutMs: number } = false,
+  branchHead?: string | null
 ): Promise<PiConnectionSnapshot> {
   function readSource() {
     const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
@@ -154,6 +156,7 @@ export async function capturePiConnectionSnapshot(
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = globalCompactionPercent()
   const taskRunResult = agentTaskRunService.isRunSession(session.id)
+  const modelSwitchHandoff = agentSessionService.getModelSwitchHandoff(sessionId, branchHead)
   const structuralFacts = {
     agent: { ...agent, updatedAt: undefined, configuration },
     session: {
@@ -189,7 +192,7 @@ export async function capturePiConnectionSnapshot(
     .update(JSON.stringify(stableValue(structuralFacts)))
     .digest('hex')
   const signature = createHash('sha256')
-    .update(JSON.stringify(stableValue({ ...structuralFacts, mcpTools })))
+    .update(JSON.stringify(stableValue({ ...structuralFacts, modelSwitchHandoff, mcpTools })))
     .digest('hex')
 
   return {
@@ -211,6 +214,7 @@ export async function capturePiConnectionSnapshot(
     ...(pendingMcpServerIds ? { pendingMcpServerIds } : {}),
     ...(mcpWarmPromises ? { mcpWarmPromises } : {}),
     structuralSignature,
+    modelSwitchHandoff,
     signature
   }
 }

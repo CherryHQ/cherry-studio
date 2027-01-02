@@ -121,6 +121,7 @@ export function registerMcpSessionCatalogSync(
 // ── Input types ─────────────────────────────────────────────────────
 
 export interface ClaudeCodeSessionOptions {
+  branchHead?: string | null
   compactionPercent?: number
   lastAgentSessionId?: string
   /** Whether the connection model accepts native image input. */
@@ -278,7 +279,9 @@ export async function buildClaudeCodeSessionSettings(
     skillRoots,
     sandboxPolicy !== undefined,
     session.workspace?.type,
-    builtin
+    builtin,
+    session.id,
+    options?.branchHead
   )
 
   // 6. MCP servers (session + built-in)
@@ -660,7 +663,9 @@ export async function buildSystemPrompt(
   skillRoots: readonly string[] = [],
   sandboxed = false,
   workspaceType?: AgentWorkspaceType,
-  builtin?: BuiltinMcpContext
+  builtin?: BuiltinMcpContext,
+  sessionId?: string,
+  branchHead?: string | null
 ): Promise<{
   systemPrompt: ClaudeCodeSettings['systemPrompt']
   mcpInstructions: string
@@ -678,7 +683,9 @@ export async function buildSystemPrompt(
     channelLinked,
     nativeMcpInstructions: true,
     builtin,
-    genUiEnabled: builtin?.exposure.genUiEnabled ?? application.get('PreferenceService').get(genUiPlugin.preference)
+    genUiEnabled: builtin?.exposure.genUiEnabled ?? application.get('PreferenceService').get(genUiPlugin.preference),
+    sessionId,
+    branchHead
   })
 
   const skillGuidance = skillRoots.length
@@ -723,7 +730,9 @@ export function buildClaudeAgentPrompt({
   genUiEnabled = false,
   builtin,
   nativeMcpInstructions,
-  instructionsSlot
+  instructionsSlot,
+  sessionId,
+  branchHead
 }: {
   agent: Pick<
     AgentEntity,
@@ -742,6 +751,8 @@ export function buildClaudeAgentPrompt({
   builtin?: BuiltinMcpContext
   nativeMcpInstructions?: boolean
   instructionsSlot?: string
+  sessionId?: string
+  branchHead?: string | null
 }) {
   const { allowsTool } = builtin ?? resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
   const genUiName = buildRawMcpToolName(CHERRY_MCP_SERVER.GEN_UI, GEN_UI_TOOL_NAME)
@@ -751,6 +762,8 @@ export function buildClaudeAgentPrompt({
     'Use it as the default base for file operations and shell commands; resolve unspecified or relative paths against it.'
   ].join('\n')
   return buildAgentPrompt({
+    sessionId,
+    branchHead,
     workspacePath: cwd,
     workspaceType,
     agentDataPath,

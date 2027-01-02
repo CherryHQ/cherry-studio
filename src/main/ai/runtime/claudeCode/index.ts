@@ -1,6 +1,6 @@
 export { prepareClaudeBranch, reserveClaudeBranchTx } from './claudeContext'
 export { ClaudeCodeBinaryService } from './ClaudeCodeBinaryService'
-export { ClaudeCodeProcessManager } from './ClaudeCodeProcessManager'
+export { ClaudeCodeProcessManager, spawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 export { ClaudeCodeSessionStateService } from './ClaudeCodeSessionStateService'
 export { ClaudeCodeWarmQueryManager } from './ClaudeCodeWarmQueryManager'
 export { ClaudeCodeResultError } from './ClaudeRuntimeState'
@@ -12,3 +12,5 @@ export { resolveClaudeConfigDirForProvider, resolveClaudeLoginConfigDir } from '
 export { readClaudeTranscriptEvidence } from './transcriptEvidence'
 export type { ClaudeCodeSettings, ToolApprovalEmitterHolder } from './types'
 export { claudeWorkspaceRelocation } from './workspaceRelocation'
+
+export { buildEnvironment, resolveClaudeExecutablePath } from './environment'

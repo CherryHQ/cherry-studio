@@ -114,7 +114,6 @@ import {
   upstreamBodyLimit
 } from './messages/outboundMediaBudget'
 import { applyHttpTrace } from './observability'
-import { usesServerReasoningDefault } from './provider/chatReasoningDefault'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
 import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
@@ -1447,7 +1446,7 @@ export class AiService extends BaseService {
   // ── Request-scoped cancellation ──
 
   /** Run `operation` under a registry entry keyed by the renderer-supplied `requestId`. */
-  private async runWithAbort<T>(requestId: string, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  async runWithAbort<T>(requestId: string, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const controller = new AbortController()
     this.requests.set(requestId, controller)
     try {
@@ -2433,7 +2432,11 @@ export class AiService extends BaseService {
          * @why Some custom OpenAI-compatible servers reject explicit reasoning_effort='none' even though default-effort generation succeeds
          * @revisit If OpenAI-compatible servers universally accept or ignore reasoning_effort='none'
          */
-        const useServerReasoningDefault = usesServerReasoningDefault(provider, model)
+        const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
+        const useServerReasoningDefault =
+          (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+          (provider.presetProviderId === undefined ||
+            !providerRegistryService.isRegistryProvider(provider.presetProviderId))
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.

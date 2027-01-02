@@ -188,11 +188,16 @@ export class AgentSessionForkOperations {
     try {
       // Native fork is preferred when the preceding boundary carries a valid checkpoint;
       // otherwise the edit rebuilds a fresh native context from reference history.
-      if (prefix.length > 0 && source.boundary) {
-        const boundary = resolveForkBoundary(driver, source.boundary)
+      // A root boundary means no native history precedes the edit, including when only handoffs do.
+      const forkBoundaryRow = source.boundary?.role === 'root' ? undefined : source.boundary
+      // A reviewed model-switch handoff stays in product history but is not native history, so an edit that
+      // follows one rebuilds its native context instead of forking a checkpoint that predates the handoff.
+      const followsHandoff = prefix.some((row) => row.role === 'system' && Boolean(row.data?.modelSwitchHandoff))
+      if (prefix.length > 0 && forkBoundaryRow && !followsHandoff) {
+        const boundary = resolveForkBoundary(driver, forkBoundaryRow)
         if (boundary.reason === null) {
           try {
-            const row = source.boundary
+            const row = forkBoundaryRow
             const { anchor } = boundary
             if (anchor.excludedMessageIds?.some((id) => prefix.some((row) => row.id === id)))
               throw new AgentSessionForkError('history_changed')
