@@ -41,11 +41,12 @@ export function SpokenTopic() {
   const [speedDraft, setSpeedDraft] = useState<number>()
   const [volumeDraft, setVolumeDraft] = useState<number>()
   const outputs = useSpokenOutputs(chosenOutput)
-  const sample = useSpokenSample(outputs?.current, volumeDraft ?? volume)
+  const resolved = outputs?.resolved
+  const output = resolved?.current
+  const sample = useSpokenSample(output, volumeDraft ?? volume)
 
-  const output = outputs?.current
-  const markable = Boolean(output) && output !== UNKNOWN_DEFAULT_OUTPUT
-  const worn = Boolean(output && headphones.includes(output))
+  const markableOutput = output === UNKNOWN_DEFAULT_OUTPUT ? undefined : output
+  const worn = resolved && Boolean(markableOutput && headphones.includes(markableOutput))
   const languages = [...new Set(directionsOf(pair).map(({ target }) => target))]
 
   return (
@@ -133,12 +134,13 @@ export function SpokenTopic() {
           <Switch
             size="sm"
             aria-label={t('interpretation.settings.spoken.headphones')}
-            disabled={!markable}
-            checked={worn}
+            disabled={!markableOutput}
+            checked={worn ?? false}
             onCheckedChange={(on) => {
-              if (!output) return
-              const others = headphones.filter((deviceId) => deviceId !== output)
-              save(saveHeadphones(on ? [...others, output] : others))
+              // A device change can start before React disables the switch.
+              if (!markableOutput || !resolved?.isCurrent()) return
+              const others = headphones.filter((deviceId) => deviceId !== markableOutput)
+              save(saveHeadphones(on ? [...others, markableOutput] : others))
             }}
           />
         </Setting>
@@ -181,7 +183,7 @@ function Notice({ urgent, children }: NoticeProps) {
 
 interface NoticesProps {
   readonly outputMissing: boolean
-  readonly worn: boolean
+  readonly worn: boolean | undefined
 }
 
 /** What is being read, or why nothing is, and what reading aloud costs. */
@@ -206,7 +208,7 @@ function Notices({ outputMissing, worn }: NoticesProps) {
         </Notice>
       )}
       {problem?.reason === 'not-played' && <Notice urgent>{t('interpretation.settings.spoken.not_played')}</Notice>}
-      {!worn && <Notice>{t('interpretation.settings.spoken.microphone_silent')}</Notice>}
+      {worn === false && <Notice>{t('interpretation.settings.spoken.microphone_silent')}</Notice>}
       {segment && (
         <p role="status" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
           <Volume2 aria-hidden className="size-4 shrink-0 text-success" />
@@ -228,7 +230,7 @@ interface OutputListProps {
 function OutputList({ outputs, chosen, onChoose }: OutputListProps) {
   const { t } = useTranslation()
   const group = 'interpreter-output'
-  const systemName = outputs?.devices.find(({ deviceId }) => deviceId === outputs.systemDefault)?.label
+  const systemName = outputs?.devices.find(({ deviceId }) => deviceId === outputs.resolved?.systemDefault)?.label
   return (
     <div role="radiogroup" aria-label={t('interpretation.settings.spoken.output')} className="-mx-1 mb-2">
       <DeviceOption
@@ -250,7 +252,7 @@ function OutputList({ outputs, chosen, onChoose }: OutputListProps) {
           onChoose={() => onChoose(deviceId)}
         />
       ))}
-      {chosen !== null && outputs?.current === null && (
+      {chosen !== null && outputs?.resolved?.current === null && (
         <DeviceOption group={group} name={t('interpretation.settings.spoken.output_missing')} checked />
       )}
     </div>

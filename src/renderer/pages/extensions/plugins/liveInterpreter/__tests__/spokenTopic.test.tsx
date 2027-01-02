@@ -264,6 +264,67 @@ describe('the output', () => {
     expect(await toggle('These are headphones')).toBeDisabled()
   })
 
+  it('leaves headphone marks intact if the newly selected output cannot be resolved', async () => {
+    open({ [DEVICE]: 'speakers', [HEADPHONES]: ['headset', 'portable'] })
+    const mark = await toggle('These are headphones')
+    await waitFor(() => expect(mark).toBeEnabled())
+    expect(mark).not.toBeChecked()
+
+    const refresh = Promise.withResolvers<MediaDeviceInfo[]>()
+    const enumerate = vi.spyOn(navigator.mediaDevices, 'enumerateDevices').mockReturnValue(refresh.promise)
+    await userEvent.click(screen.getByRole('radio', { name: 'Headset' }))
+    await waitFor(() => expect(read(DEVICE)).toBe('headset'))
+    await act(async () => refresh.reject(new DOMException('Could not list outputs', 'NotAllowedError')))
+
+    await userEvent.click(mark)
+    expect(read(HEADPHONES)).toEqual(['headset', 'portable'])
+    expect(mark).toBeDisabled()
+    expect(await listen('Chinese')).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Headset' })).toBeChecked()
+
+    enumerate.mockRestore()
+    await act(async () => fakeAudio.changeDevices(fakeAudio.devices))
+    await waitFor(() => expect(mark).toBeEnabled())
+    expect(mark).toBeChecked()
+    await userEvent.click(mark)
+    await waitFor(() => expect(read(HEADPHONES)).toEqual(['portable']))
+  })
+
+  it('waits for a fresh system default before allowing a headphone mark', async () => {
+    open({ [HEADPHONES]: ['speakers', 'portable'] })
+    expect(await screen.findByRole('radio', { name: 'Follow system (Speakers)' })).toBeChecked()
+    const mark = await toggle('These are headphones')
+    expect(mark).toBeChecked()
+
+    const previousDevices = await navigator.mediaDevices.enumerateDevices()
+    const firstRefresh = Promise.withResolvers<MediaDeviceInfo[]>()
+    const enumerate = vi.spyOn(navigator.mediaDevices, 'enumerateDevices').mockReturnValue(firstRefresh.promise)
+    await act(async () => {
+      fakeAudio.changeDevices(fakeAudio.devices)
+      mark.click()
+    })
+    expect(read(HEADPHONES)).toEqual(['speakers', 'portable'])
+    expect(mark).toBeDisabled()
+
+    const withDefaultHeadset = fakeAudio.devices.map((device) =>
+      device.deviceId === 'default' ? { ...device, groupId: 'usb', label: 'Default - Headset' } : device
+    )
+    enumerate.mockRejectedValue(new DOMException('Could not list outputs', 'NotAllowedError'))
+    await act(async () => fakeAudio.changeDevices(withDefaultHeadset))
+    await act(async () => firstRefresh.resolve(previousDevices))
+    await userEvent.click(mark)
+    expect(read(HEADPHONES)).toEqual(['speakers', 'portable'])
+    expect(mark).toBeDisabled()
+
+    enumerate.mockRestore()
+    await act(async () => fakeAudio.changeDevices(withDefaultHeadset))
+    expect(await screen.findByRole('radio', { name: 'Follow system (Headset)' })).toBeChecked()
+    expect(mark).toBeEnabled()
+    expect(mark).not.toBeChecked()
+    await userEvent.click(mark)
+    await waitFor(() => expect(read(HEADPHONES)).toEqual(['speakers', 'portable', 'headset']))
+  })
+
   it('marks no device that the system does not name', async () => {
     fakeAudio.devices = [{ deviceId: 'default', groupId: '', label: '' }]
     open()
