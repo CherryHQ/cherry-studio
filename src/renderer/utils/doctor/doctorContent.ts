@@ -88,6 +88,7 @@ const errorCategoryKeys = new Map([
   ['deprecated', 'settings.doctor.error_category.deprecated'],
   ['dsh', 'settings.doctor.error_category.dsh'],
   ['knowledge', 'settings.doctor.error_category.knowledge'],
+  ['launch_size', 'settings.doctor.error_category.launch_size'],
   ['mcp', 'settings.doctor.error_category.mcp'],
   ['model', 'settings.doctor.error_category.model'],
   ['network', 'settings.doctor.error_category.network'],

@@ -22,6 +22,7 @@ export const errorToastPresentations: Record<ErrorCategory, ErrorToastPresentati
   context_length: { type: 'warning', action: 'trimContext' },
   prefill_memory: { type: 'warning' },
   payload: { type: 'warning' },
+  launch_size: { type: 'warning' },
   network: { type: 'info', action: 'retry' },
   proxy: { type: 'info', action: 'retry' },
   stream: { type: 'info', action: 'retry' },

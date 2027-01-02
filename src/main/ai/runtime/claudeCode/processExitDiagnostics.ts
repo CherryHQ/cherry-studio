@@ -3,6 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import { classifyErrorCategory, type ErrorCategory, extractHttpStatus } from '@shared/utils/errorCategory'
 
+import {
+  formatLaunchSizeSummary,
+  launchSizeErrno,
+  summarizeLaunchInput,
+  type ClaudeCodeLaunchInput,
+  type ClaudeCodeLaunchSize
+} from './claudeCodeLaunchSize'
+
 export { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 
 export interface ClaudeCodeProcessDiagnostics {
@@ -12,6 +20,7 @@ export interface ClaudeCodeProcessDiagnostics {
   category?: ErrorCategory
   exitCode?: number
   exitSignal?: NodeJS.Signals
+  launchSize?: ClaudeCodeLaunchSize
   spawnFailed?: true
   spawnErrorCode?: string
 }
@@ -26,6 +35,7 @@ export function resetClaudeCodeProcessDiagnostics(diagnostics: ClaudeCodeProcess
   delete diagnostics.exitCode
   delete diagnostics.exitSignal
   delete diagnostics.spawnFailed
+  delete diagnostics.launchSize
   delete diagnostics.spawnErrorCode
 }
 
@@ -54,15 +64,26 @@ export function recordClaudeCodeProcessExit(
   if (signal !== null) diagnostics.exitSignal = signal
 }
 
-export function recordClaudeCodeSpawnError(diagnostics: ClaudeCodeProcessDiagnostics, error: Error): void {
-  diagnostics.terminalReason = `Failed to spawn Claude Code process: ${error.message}`
-  diagnostics.category = classifyClaudeCodeTerminalReason(diagnostics.terminalReason)
+export function recordClaudeCodeSpawnError(
+  diagnostics: ClaudeCodeProcessDiagnostics,
+  error: Error,
+  launch?: ClaudeCodeLaunchInput
+): void {
   diagnostics.spawnFailed = true
   const code = (error as NodeJS.ErrnoException).code
   // UNKNOWN is a valid symbolic code here: libuv produces UV_UNKNOWN for system
   // errors it has no mapping for (e.g. unmapped Windows process-creation
   // failures), and Node exposes it as code 'UNKNOWN', which does not start with E.
   if (typeof code === 'string' && /^(?:E[A-Z0-9_]{1,63}|UNKNOWN)$/.test(code)) diagnostics.spawnErrorCode = code
+  const errno = launch && launchSizeErrno(error)
+  if (launch && errno) {
+    diagnostics.category = 'launch_size'
+    diagnostics.launchSize = summarizeLaunchInput(launch, errno)
+    diagnostics.terminalReason = `Failed to spawn Claude Code process: ${formatLaunchSizeSummary(diagnostics.launchSize)}`
+    return
+  }
+  diagnostics.terminalReason = `Failed to spawn Claude Code process: ${error.message}`
+  diagnostics.category = classifyClaudeCodeTerminalReason(diagnostics.terminalReason)
 }
 
 export function isClaudeCodeProcessFailure(error: unknown, diagnostics?: ClaudeCodeProcessDiagnostics): error is Error {
