@@ -1,0 +1,346 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { BaseService } from '@main/core/lifecycle'
+
+import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
+import { InterpretationSessionService } from '../InterpretationSessionService'
+import { EN_ZH, installRuntime, ManualEngine, segment, ZH_EN } from './interpretationHarness'
+
+describe('InterpretationSessionService', () => {
+  let service: InterpretationSessionService
+  let engine: ManualEngine
+  let other: ManualEngine
+  let runtime: ReturnType<typeof installRuntime>
+  let audioHeld: boolean
+
+  beforeEach(async () => {
+    BaseService.resetInstances()
+    audioHeld = false
+    runtime = installRuntime({
+      VoiceSessionService: () => ({
+        reserveAudio: async () => {
+          audioHeld = true
+          return { dispose: () => (audioHeld = false) }
+        }
+      })
+    })
+    service = new InterpretationSessionService()
+    await service._doInit()
+    engine = new ManualEngine('engine')
+    other = new ManualEngine('other')
+    service.registerEngine(engine)
+    service.registerEngine(other)
+  })
+
+  afterEach(async () => {
+    await service._doStop()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const phase = () => service.getSnapshot().state.phase
+  const captions = () => service.getSnapshot().segments.map(({ source }) => source.settled + source.tentative)
+
+  async function start(directions = [EN_ZH]) {
+    const state = await service.start({ engineId: 'engine', directions })
+    if (state.phase === 'idle') throw new Error('Expected an active session')
+    return state.sessionId
+  }
+
+  async function running(directions?: (typeof EN_ZH)[]) {
+    const sessionId = await start(directions)
+    await vi.waitFor(() => expect(phase()).toBe('running'))
+    return sessionId
+  }
+
+  it('publishes every phase of a session in order, under rising sequence numbers', async () => {
+    const id = await running([EN_ZH, ZH_EN])
+    service.pause(id)
+    service.resume(id)
+    engine.emit({ type: 'connection', connected: false })
+    engine.emit({ type: 'gap', gap: { fromMs: 100, toMs: 900, reason: 'connection-lost' } })
+    engine.emit({ type: 'connection', connected: true })
+    await service.stop(id)
+
+    expect(runtime.phases()).toEqual([
+      'starting',
+      'running',
+      'paused',
+      'running',
+      'reconnecting',
+      'running',
+      'stopping',
+      'stopped'
+    ])
+    expect(engine.requests[0].directions).toEqual([EN_ZH, ZH_EN])
+    expect(service.getSnapshot().gaps).toEqual([{ fromMs: 100, toMs: 900, reason: 'connection-lost' }])
+    const sequences = runtime.events.map(({ sequence }) => sequence)
+    expect(sequences).toEqual([...new Set(sequences)].sort((a, b) => a - b))
+    expect(service.getSnapshot().sequence).toBe(sequences.at(-1))
+  })
+
+  it('refuses commands that do not fit the session and leaves its state alone', async () => {
+    const ready = Promise.withResolvers<void>()
+    engine.ready = ready.promise
+    const id = await start()
+    expect(() => service.pause(id)).toThrow('invalid_request')
+    expect(() => service.resume(id)).toThrow('invalid_request')
+    ready.resolve()
+    await vi.waitFor(() => expect(phase()).toBe('running'))
+    const published = runtime.events.length
+
+    await expect(service.start({ engineId: 'other', directions: [EN_ZH] })).rejects.toThrow('busy')
+    expect(() => service.pause('another-session')).toThrow('invalid_request')
+    await expect(service.stop('another-session')).rejects.toThrow('invalid_request')
+    service.resume(id)
+
+    expect(phase()).toBe('running')
+    expect(runtime.events).toHaveLength(published)
+    expect(other.requests).toHaveLength(0)
+
+    await service.stop(id)
+    await expect(service.stop(id)).resolves.toMatchObject({ phase: 'stopped' })
+    expect(() => service.resume(id)).toThrow('invalid_request')
+  })
+
+  it('resumes into reconnecting when the connection dropped during a pause', async () => {
+    const id = await running()
+    service.pause(id)
+    engine.emit({ type: 'connection', connected: false })
+    expect(phase()).toBe('paused')
+    expect(service.resume(id).phase).toBe('reconnecting')
+    engine.emit({ type: 'connection', connected: true })
+    expect(phase()).toBe('running')
+  })
+
+  it('publishes only revisions that move a segment forward, and lets a final one correct it', async () => {
+    await running()
+    const updates = [
+      segment('a', 1, ['We should', ' sheep']),
+      segment('b', 1, ['', 'Yes'], { startMs: 900 }),
+      segment('a', 3, ['We should ship'], { translation: ['我们', '应该'] }),
+      segment('a', 2, ['We should ship', ' late'], { translation: ['我们'] }),
+      segment('a', 3, ['We should ship', ' again'], { translation: ['我们'] }),
+      segment('a', 4, ['We could ship']),
+      segment('a', 5, ['We should ship it.'], { translation: ['你们应该'] }),
+      segment('a', 6, ['We should ship it.'], { translation: ['我们该发货了。'], final: true }),
+      segment('a', 7, ['We should ship it.', ' Now'], { translation: ['我们该发货了。'] }),
+      segment('a', 8, ['We should ship them.'], { translation: ['我们该把它们发出去。'], final: true })
+    ]
+    for (const update of updates) engine.emit({ type: 'segment', segment: update })
+
+    const published = runtime.events.flatMap((event) => (event.type === 'segment' ? [event.segment] : []))
+    expect(published).toEqual([updates[0], updates[1], updates[2], updates[7], updates[9]])
+    expect(service.getSnapshot().segments).toEqual([updates[9], updates[1]])
+  })
+
+  it.each([
+    ['needs-download', 'model_required'],
+    ['needs-key', 'key_required'],
+    ['unsupported', 'unsupported']
+  ] as const)('refuses an engine that is %s without starting another one', async (status, reason) => {
+    const id = await running()
+    engine.emit({ type: 'segment', segment: segment('a', 1, ['Kept.'], { final: true }) })
+    await service.stop(id)
+    engine.info = { ...engine.info, status }
+
+    await expect(service.start({ engineId: 'engine', directions: [EN_ZH] })).rejects.toThrow(reason)
+    expect(phase()).toBe('stopped')
+    expect(captions()).toEqual(['Kept.'])
+    expect(engine.requests).toHaveLength(1)
+    expect(other.requests).toHaveLength(0)
+    expect(audioHeld).toBe(false)
+  })
+
+  it('refuses a direction the engine lacks, even when it supports the other one', async () => {
+    engine.info = { ...engine.info, languages: [EN_ZH] }
+    await expect(service.start({ engineId: 'engine', directions: [EN_ZH, ZH_EN] })).rejects.toThrow(
+      'language_unsupported'
+    )
+    await expect(service.start({ engineId: 'missing', directions: [EN_ZH] })).rejects.toThrow('engine_not_found')
+    expect(runtime.events).toEqual([])
+  })
+
+  it.each([
+    ['gives up', 'connection_lost', () => engine.emit({ type: 'failed', reason: 'connection_lost' })],
+    [
+      'cannot take audio',
+      'engine_failed',
+      (id: string) => {
+        engine.run.write.mockImplementationOnce(() => {
+          throw new Error('private detail')
+        })
+        expect(service.writeAudio(id, { startFrame: 0, samples: new Float32Array(160) })).toBe(false)
+      }
+    ],
+    [
+      'cannot pause',
+      'model_required',
+      (id: string) => {
+        engine.run.pause.mockRejectedValueOnce(new InterpretationRuntimeError('model_required'))
+        service.pause(id)
+      }
+    ]
+  ])('ends as failed on the same engine when it %s', async (_case, reason, breakEngine) => {
+    const id = await running()
+    engine.emit({ type: 'segment', segment: segment('a', 1, ['Kept', ' text']) })
+    breakEngine(id)
+    await vi.waitFor(() => expect(phase()).toBe('failed'))
+    expect(captions()).toEqual(['Kept text'])
+    await expectFailedOnSameEngine(reason)
+  })
+
+  it('ends as failed on the same engine when it cannot start', async () => {
+    const ready = Promise.withResolvers<void>()
+    engine.ready = ready.promise
+    await start()
+    ready.reject(new Error('private detail'))
+    await vi.waitFor(() => expect(phase()).toBe('failed'))
+    await expectFailedOnSameEngine('engine_failed')
+  })
+
+  async function expectFailedOnSameEngine(reason: string) {
+    expect(service.getSnapshot().state).toMatchObject({ engineId: 'engine', engineKind: 'local', reason })
+    expect(engine.requests[0].signal.aborted).toBe(true)
+    expect(other.requests).toHaveLength(0)
+    expect(audioHeld).toBe(false)
+    expect(runtime.sleepHolds.size).toBe(0)
+    await expect(service.start({ engineId: 'other', directions: [EN_ZH] })).resolves.toMatchObject({
+      phase: 'starting',
+      engineId: 'other'
+    })
+  }
+
+  it('records the last segment before it reports stopped', async () => {
+    const id = await running()
+    engine.emit({ type: 'segment', segment: segment('a', 1, ['Good', 'by']) })
+    engine.run.stop.mockImplementation(async () => {
+      engine.emit({ type: 'segment', segment: segment('a', 2, ['Goodbye.'], { final: true }) })
+    })
+    await service.stop(id)
+
+    expect(runtime.events.slice(-2)).toMatchObject([
+      { type: 'segment', segment: { revision: 2, final: true } },
+      { type: 'state', state: { phase: 'stopped' } }
+    ])
+    expect(captions()).toEqual(['Goodbye.'])
+  })
+
+  it('aborts an engine that never finishes, and ignores it from then on', async () => {
+    vi.useFakeTimers()
+    const id = await running()
+    engine.emit({ type: 'segment', segment: segment('a', 1, ['Old']) })
+    engine.run.stop.mockReturnValue(new Promise(() => {}))
+    const stopped = service.stop(id)
+    await vi.advanceTimersByTimeAsync(4_900)
+    expect(phase()).toBe('stopping')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(phase()).toBe('stopped')
+    await expect(stopped).resolves.toMatchObject({ phase: 'stopped' })
+    expect(engine.requests[0].signal.aborted).toBe(true)
+
+    engine.emit({ type: 'segment', segment: segment('a', 2, ['Old and late']) }, 0)
+    expect(captions()).toEqual(['Old'])
+
+    await running()
+    engine.emit({ type: 'segment', segment: segment('a', 3, ['Old and later']) }, 0)
+    engine.emit({ type: 'failed', reason: 'engine_failed' }, 0)
+    expect(captions()).toEqual([])
+    expect(phase()).toBe('running')
+  })
+
+  it('stops an engine that is still starting', async () => {
+    const ready = Promise.withResolvers<void>()
+    engine.ready = ready.promise
+    const id = await start()
+    await expect(service.stop(id)).resolves.toMatchObject({ phase: 'stopped' })
+    expect(engine.requests[0].signal.aborted).toBe(true)
+    ready.resolve()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(runtime.phases()).toEqual(['starting', 'stopping', 'stopped'])
+  })
+
+  it.each([
+    ['suspend', 'system-sleep'],
+    ['lock', 'screen-locked']
+  ])('pauses on %s until someone resumes', async (event, reason) => {
+    const id = await running()
+    expect(runtime.sleepHolds.size).toBe(1)
+    runtime.power.emit(event)
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason })
+    expect(runtime.sleepHolds.size).toBe(0)
+    await vi.waitFor(() => expect(engine.run.pause).toHaveBeenCalledOnce())
+
+    runtime.power.emit('resume')
+    expect(phase()).toBe('paused')
+    service.resume(id)
+    expect(phase()).toBe('running')
+    expect(runtime.sleepHolds.size).toBe(1)
+  })
+
+  it('does not begin listening behind a screen that locked while the engine was starting', async () => {
+    const ready = Promise.withResolvers<void>()
+    engine.ready = ready.promise
+    await start()
+    runtime.power.emit('lock')
+    runtime.power.emit('suspend')
+    ready.resolve()
+    await vi.waitFor(() => expect(engine.run.pause).toHaveBeenCalledOnce())
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason: 'screen-locked' })
+  })
+
+  it('keeps the reason that paused it until someone resumes', async () => {
+    const id = await running()
+    service.pause(id)
+    runtime.power.emit('lock')
+    runtime.power.emit('suspend')
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason: 'user' })
+
+    expect(service.resume(id)).not.toHaveProperty('reason')
+    runtime.power.emit('lock')
+    service.pause(id)
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason: 'screen-locked' })
+
+    const published = runtime.events.flatMap((event) => (event.type === 'state' ? [event.state] : []))
+    expect(published.filter((state) => state.phase === 'paused')).toMatchObject([
+      { reason: 'user' },
+      { reason: 'screen-locked' }
+    ])
+  })
+
+  it('passes audio and voice detection on only while it is listening', async () => {
+    const chunk = { startFrame: 0, samples: new Float32Array(160) }
+    const id = await running()
+    expect(service.writeAudio(id, chunk)).toBe(true)
+    service.reportListening(id, 'speech')
+    service.reportListening(id, 'speech')
+    expect(service.getSnapshot().listening).toBe('speech')
+
+    service.pause(id)
+    expect(service.writeAudio(id, chunk)).toBe(false)
+    service.reportListening(id, 'noise')
+    expect(service.getSnapshot().listening).toBeUndefined()
+
+    service.resume(id)
+    expect(service.writeAudio('another-session', chunk)).toBe(false)
+    expect(engine.run.write.mock.calls).toEqual([[chunk]])
+    expect(runtime.events.filter(({ type }) => type === 'listening')).toHaveLength(1)
+  })
+
+  it('releases everything when the service stops and refuses new sessions', async () => {
+    await running()
+    await service._doStop()
+    expect(phase()).toBe('stopped')
+    expect(engine.requests[0].signal.aborted).toBe(true)
+    expect(audioHeld).toBe(false)
+    expect(runtime.sleepHolds.size).toBe(0)
+    await expect(service.start({ engineId: 'engine', directions: [EN_ZH] })).rejects.toThrow('service_stopped')
+  })
+
+  it('still lists the other engines when one cannot describe itself', async () => {
+    vi.spyOn(engine, 'getInfo').mockRejectedValue(new Error('private detail'))
+    const ids = (await service.listEngines()).map(({ id }) => id)
+    expect(ids).toContain('other')
+    expect(ids).not.toContain('engine')
+  })
+})

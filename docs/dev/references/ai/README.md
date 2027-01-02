@@ -18,6 +18,7 @@ This is the domain contract for Cherry Studio's AI pipeline: main-process provid
 - **Tool approval (`src/main/ai/toolApproval/`)**: Main is the sole authority for approval decisions; renderers post decisions over IPC and re-read authoritative state.
 - **Provider & endpoint resolution (`src/main/ai/provider/`)**: Registry providers own host facts; `Provider.endpointConfigs[ep].adapterFamily` owns SDK dialect selection; provider rows own user connection deltas; assistants own per-request model choices.
 - **Local models (`@ref src/main/ai/localModel/LocalModelService.ts#LocalModelService`)**: Owns local embedding, OCR, redaction, ASR, TTS, and LLM bundle catalogs, verified acquisition/installation, and utility-process inference lifecycles.
+- **Live interpretation ([`src/main/ai/interpretation/`](../../../../src/main/ai/interpretation/README.md))**: `InterpretationSessionService` owns the single interpretation session, its captions, and the engine boundary; `VoiceSessionService` owns the audio reservation that keeps it apart from dictation and read-aloud.
 
 ## Domain model
 
