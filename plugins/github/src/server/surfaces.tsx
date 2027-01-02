@@ -221,6 +221,7 @@ export function createReviewSurfaces(
   }
   const language = (locale: string) => i18n[locale.toLowerCase()] ?? i18n['en-us']
   const logins = new Map<string, { account: string; credential: string }>()
+  const branches = new Map<string, string | null>()
   let generation = 0
   let configuredHost: string | undefined
   const observe = async (signal: AbortSignal, host?: string) => {
@@ -258,9 +259,15 @@ export function createReviewSurfaces(
         : getGitHubIdentityKey(configured)
     return { status, account }
   }
-  const detail = async (target: GitHubItemTarget, account: string, signal: AbortSignal, reader?: SurfaceReader) => {
+  const detail = async (
+    target: GitHubItemTarget,
+    account: string,
+    signal: AbortSignal,
+    reader?: SurfaceReader,
+    force = false
+  ) => {
     const { owner, repo, number, host } = target
-    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, false, host, reader)
+    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, force, host, reader)
     if (
       !result ||
       (result.viewerLogin && gitHubViewerKey(host, result.viewerLogin) !== account) ||
@@ -372,9 +379,12 @@ export function createReviewSurfaces(
       const rows: Row[] = []
       let repository: ExpectedGitHubRepo | undefined
       const { workspacePath, sessionId } = scope
+      let branchChanged = false
       if (workspacePath) {
         const current = await workspace(workspacePath, sessionId, signal, configured, reader)
-        const { isGitHubRepo, ghAuthenticated, pr, host, owner, repo } = current.status
+        const { isGitHubRepo, ghAuthenticated, pr, host, owner, repo, branch } = current.status
+        branchChanged = branches.has(sessionId) && branches.get(sessionId) !== branch
+        branches.set(sessionId, branch)
         account = current.account ?? null
         if (account && isGitHubRepo && ghAuthenticated && owner && repo && host) {
           repository = { host, owner, repo }
@@ -389,7 +399,9 @@ export function createReviewSurfaces(
         if (!account.startsWith(target.host + '::') || seen.has(key)) continue
         seen.add(key)
         try {
-          const result = await detail(target, account, signal, reader)
+          // Saved bindings outlive the workspace branch: re-check them once when the session branch changes,
+          // then read the accepted result without forcing another load.
+          const result = await detail(target, account, signal, reader, branchChanged)
           rows.push({
             ...target,
             title: result.title,

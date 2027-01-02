@@ -434,6 +434,135 @@ it('merges only the current account’s session bindings and keeps action refere
   expect(remote.actions[1]).toEqual(branch.actions[0])
 })
 
+function branchStatus(number: number) {
+  return {
+    ...repo,
+    branch: 'feat/' + number,
+    isGitHubRepo: true,
+    ghInstalled: true,
+    ghAuthenticated: true,
+    pr: { number, state: 'OPEN', title: 'PR ' + number, checksFailed: 0, checksPending: 0, checksPassed: 1 }
+  }
+}
+
+function cachedReviewFixture() {
+  const { adapter, bound, detail } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  let merged = false
+  let offline = false
+  const fetches: number[] = []
+  const workspace = vi.fn(async (_path?: string, _opts?: unknown) => branchStatus(42))
+  const caching = {
+    ...adapter,
+    getWorkspaceStatus: workspace,
+    getRepoPullRequestDetail: (
+      _owner: string,
+      _repo: string,
+      number: number,
+      requestSignal: AbortSignal,
+      force?: boolean,
+      _host?: string,
+      reader?: GitHubReader
+    ) =>
+      readGitHub(
+        server.query,
+        { kind: 'pr', host: repo.host, repository: 'cherryhq/studio', number },
+        async () => {
+          fetches.push(number)
+          if (offline) throw new Error('GitHub unavailable')
+          return {
+            ...detail,
+            number,
+            title: 'Pull Request ' + number,
+            state: merged ? 'MERGED' : 'OPEN',
+            viewerLogin: 'alice'
+          }
+        },
+        { signal: requestSignal, reader, refresh: force }
+      )
+  } as unknown as GitHubAdapter
+  return {
+    surfaces: createReviewSurfaces(caching, bound, { 'en-us': en, 'zh-cn': zh }),
+    caching,
+    workspace,
+    bound,
+    fetches,
+    ctx,
+    merge: () => {
+      merged = true
+    },
+    drop: () => {
+      offline = true
+    },
+    dispose: () => server.dispose()
+  }
+}
+
+it('re-reads a saved PR after a workspace branch change instead of serving another branch’s cached detail', async () => {
+  const { surfaces, workspace, bound, fetches, merge, dispose } = cachedReviewFixture()
+
+  // Branch A: the opened review is remembered as the session binding.
+  bound.mockResolvedValue([{ ...repo, number: 42 }])
+  await surfaces.readPage!({ route: 'detail', scope, target: selected, locale: 'en-us' }, signal)
+  const before = await surfaces.read(scope, signal)
+  expect(before.actions.map(({ target }) => target.number)).toEqual([42])
+  expect(before.actions[0].tab?.label).toBe('#42 · Open')
+
+  // Branch B: the workspace now tracks PR #43 while the saved PR #42 has been merged.
+  workspace.mockResolvedValue(branchStatus(43))
+  merge()
+  const after = await surfaces.read(scope, signal)
+  expect(after.actions.map(({ target }) => target.number)).toEqual([43, 42])
+  expect(after.actions[1].tab?.label).toBe('#42 · Merged')
+  expect(fetches).toEqual([42, 42])
+  dispose()
+})
+
+it('updates the retained review tab on one panel refresh with a single detail fetch while a surface reader is mounted', async () => {
+  const { surfaces, caching, workspace, bound, fetches, ctx, merge, drop, dispose } = cachedReviewFixture()
+  const pages = githubPages(surfaces, {}, caching, ctx)
+  const request = { route: 'detail', scope, target: selected, locale: 'en-us' }
+  bound.mockResolvedValue([{ ...repo, number: 42 }])
+  const life = new AbortController()
+  const reader = { signal: life.signal, changed: vi.fn(), demand: ['badge'] as const }
+  const pageLife = new AbortController()
+  const pageReader = { signal: pageLife.signal, changed: vi.fn() }
+
+  // Branch A: the panel opens #42 and the session surface reads the workspace PR.
+  const model = await pages.readPage(request, signal, pageReader)
+  await surfaces.read(scope, signal, reader)
+  expect(fetches).toEqual([42])
+
+  // Branch B: the workspace tracks #43 while the retained #42 panel stays open.
+  workspace.mockResolvedValue(branchStatus(43))
+  const switched = await surfaces.read(scope, signal, reader)
+  expect(switched.actions.map(({ target }) => target.number)).toEqual([43, 42])
+  expect(fetches).toEqual([42, 42])
+
+  // The remote state changes: one panel refresh refetches #42 once and the observer-driven surface read
+  // reads that accepted result without another fetch.
+  merge()
+  await pages.refreshPage(request, model, undefined)
+  expect(fetches).toEqual([42, 42, 42])
+  const refreshed = await pages.readPage(request, signal, pageReader)
+  expect(refreshed).toMatchObject({ pullRequest: { state: 'MERGED' } })
+  expect(fetches).toEqual([42, 42, 42])
+  await vi.waitFor(() => expect(reader.changed).toHaveBeenCalled())
+  const updated = await surfaces.read(scope, signal, reader)
+  expect(updated.actions[1].tab?.label).toBe('#42 · Merged')
+  expect(fetches).toEqual([42, 42, 42])
+
+  // A failed reread must not downgrade the retained tab.
+  drop()
+  const degraded = await surfaces.read(scope, signal, reader)
+  expect(degraded.actions[1].tab?.label).toBe('#42 · Merged')
+  expect(fetches).toEqual([42, 42, 42])
+  life.abort()
+  pageLife.abort()
+  dispose()
+})
+
 it('shows a failed saved review without inventing a count for checks outside the visible page', async () => {
   const { bound, surfaces, detail } = fixture()
   bound.mockResolvedValue([{ ...repo, number: 42 }])
