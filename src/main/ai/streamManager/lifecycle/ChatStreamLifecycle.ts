@@ -44,7 +44,8 @@ export function createChatStreamLifecycle(
         turnId: stream.turnId,
         activeExecutions,
         awaitingApprovalAnchors,
-        lastCompletedAt
+        lastCompletedAt,
+        ...(stream.abortRequested ? { abortRequested: true as const } : {})
       })
     } catch (error) {
       // Stream registration/execution is the commit point. Cache convergence is observational and
