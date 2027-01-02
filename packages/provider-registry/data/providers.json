@@ -3146,7 +3146,28 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "CLōD - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.clod.io/v1"
+        }
+      },
+      "id": "clod",
+      "metadata": {
+        "website": {
+          "apiKey": "https://app.clod.io",
+          "docs": "https://clod.io/docs",
+          "models": "https://app.clod.io/models",
+          "official": "https://clod.io"
+        }
+      },
+      "name": "CLōD"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "73f410e3f510887c"
 }

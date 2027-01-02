@@ -42,6 +42,7 @@ export const PROVIDER_ICON_LOADERS = {
   cherry: () => import('./cherry/cherry').then(({ CherryIcon }) => CherryIcon),
   cherryin: () => import('./cherryin').then(({ CherryinIcon }) => CherryinIcon),
   'claude-code': () => import('./claude-code').then(({ ClaudeCodeIcon }) => ClaudeCodeIcon),
+  clod: () => import('./clod/clod').then(({ ClodIcon }) => ClodIcon),
   cloudflare: () => import('./cloudflare').then(({ CloudflareIcon }) => CloudflareIcon),
   cohere: () => import('./cohere').then(({ CohereIcon }) => CohereIcon),
   comfyui: () => import('./comfyui/comfyui').then(({ ComfyuiIcon }) => ComfyuiIcon),

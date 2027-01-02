@@ -402,3 +402,28 @@ export const OmlxModelStatusSchema = z.looseObject({
 export const OmlxModelStatusResponseSchema = z.object({
   models: z.array(OmlxModelStatusSchema)
 })
+
+// === CLōD (OpenAI-compatible catalog tagged with a modality per model) ===
+
+const ClodModelSchema = OpenAIModelSchema.extend({
+  modality: z.string().nullable().optional()
+})
+
+const ClodModelItemSchema = z.unknown().transform((model) => {
+  const parsed = ClodModelSchema.safeParse(model)
+  return parsed.success ? parsed.data : undefined
+})
+
+export const ClodModelsResponseSchema = z
+  .looseObject({
+    data: z.array(ClodModelItemSchema),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof ClodModelSchema> => model !== undefined)
+    return {
+      ...response,
+      data,
+      skippedModelCount: response.data.length - data.length
+    }
+  })
