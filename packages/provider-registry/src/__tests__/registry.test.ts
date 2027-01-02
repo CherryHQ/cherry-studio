@@ -98,6 +98,56 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Malibu as a keyed router with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('malibu')
+
+    expect(provider).toMatchObject({
+      name: 'Malibu',
+      availableInEditions: ['global'],
+      authOptional: false,
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.malibu.tech/v1',
+          modelsApiUrls: { default: 'https://api.malibu.tech/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.malibu.tech/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.malibu.tech' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://malibu.tech/console/keys',
+          docs: 'https://malibu.tech/docs',
+          models: 'https://malibu.tech/models',
+          official: 'https://malibu.tech'
+        }
+      }
+    })
+  })
+
+  it('describes Malibu models by what Malibu serves, not by the creator defaults', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(registry.findOverride('malibu', 'gemini-4-neon')).toMatchObject({
+      modelId: 'gemini-4-neon',
+      capabilities: { remove: ['audio-recognition', 'video-recognition'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1000000, maxOutputTokens: 65536 }
+    })
+    expect(registry.findOverride('malibu', 'deepseek-v4-pro')).toMatchObject({
+      apiModelId: 'deepseek-v4-pro',
+      limits: { maxOutputTokens: 131072 }
+    })
+
+    const malibuRows = bundledCatalog.providerModels.overrides.filter((row) => row.providerId === 'malibu')
+    for (const row of malibuRows) {
+      const base = registry.findModel(row.modelId)
+      const inputs = row.inputModalities ?? base?.inputModalities ?? []
+      expect(inputs, row.apiModelId).not.toContain('video')
+    }
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 
