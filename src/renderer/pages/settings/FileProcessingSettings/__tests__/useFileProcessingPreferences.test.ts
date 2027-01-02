@@ -33,6 +33,8 @@ describe('useFileProcessingPreferences', () => {
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
     setOverridesMock.mockResolvedValue(undefined)
+    ipcRequestMock.mockReset()
+    ipcRequestMock.mockResolvedValue({ applied: true })
   })
 
   it('writes API keys by merging into the current overrides', async () => {
@@ -119,6 +121,7 @@ describe('useFileProcessingPreferences', () => {
       processorId: 'minicpm'
     })
     ipcRequestMock.mockReset()
+    ipcRequestMock.mockResolvedValue({ applied: true })
   })
 
   it('writes language options from the current overrides', async () => {
