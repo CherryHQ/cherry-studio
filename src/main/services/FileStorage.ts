@@ -27,6 +27,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
+import { listNoteImportEntries } from '@main/services/notesDirectory'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
@@ -39,6 +40,7 @@ import {
   decodeMarkdownNote,
   isMarkdownNote,
   type MarkdownNoteFallbackEncodingMap,
+  resolveMarkdownImportFolderPaths,
   visibleNoteImportName
 } from '@shared/utils/markdownNotes'
 
@@ -493,41 +495,28 @@ class FileStorage {
         return { fileCount: 0, folderCount: 0, skippedFiles, failedFiles: 0 }
       }
 
-      // Collect unique folders needed
-      const foldersSet = new Set<string>()
-      const fileOperations: Array<{ sourceIndex: number; sourcePath: string; targetDir: string; name: string }> = []
+      // Collect raw folder segments per file so sibling collisions (e.g. `.NET` vs `_.NET`)
+      // and 255-byte dot-prefixed segments are resolved deterministically across the batch.
+      const preparedEntries: Array<{ sourceIndex: number; sourcePath: string; folderParts: string[]; name: string }> =
+        []
       let failedFiles = 0
 
       for (const { filePath, sourceIndex } of markdownEntries) {
         try {
-          // Get relative path if file is from a directory upload
           const fileName = path.basename(filePath)
           const relativePath = path.dirname(filePath)
-
-          // Determine target directory structure
-          let targetDir = basePath
           const folderParts: string[] = []
 
-          // Extract folder structure from file path for nested uploads
-          // This is a simplified version - in real scenario we'd need the original directory structure
           if (relativePath && relativePath !== '.') {
             const parts = relativePath.split(path.sep)
-            // Get the last few parts that represent the folder structure within upload
-            const relevantParts = parts.slice(Math.max(0, parts.length - 3))
+            const relevantParts = parts.slice(Math.max(0, parts.length - 3)).filter(Boolean)
             folderParts.push(...relevantParts)
           }
 
-          // Build target directory path
-          for (const part of folderParts) {
-            targetDir = path.join(targetDir, visibleNoteImportName(part))
-            foldersSet.add(targetDir)
-          }
-
-          // Determine final file name
-          fileOperations.push({
+          preparedEntries.push({
             sourceIndex,
             sourcePath: filePath,
-            targetDir,
+            folderParts,
             name: visibleNoteImportName(fileName.slice(0, fileName.lastIndexOf('.')))
           })
         } catch (error) {
@@ -536,15 +525,73 @@ class FileStorage {
         }
       }
 
-      // Create folders in order (shallow to deep)
+      const resolvedFolderLists = await resolveMarkdownImportFolderPaths(
+        preparedEntries.map((entry) => entry.folderParts),
+        {
+          listTargetNames: (parentSegments) => listNoteImportEntries(path.join(basePath, ...parentSegments))
+        }
+      )
+
+      const foldersSet = new Set<string>()
+      const fileOperations: Array<{ sourceIndex: number; sourcePath: string; targetDir: string; name: string }> = []
+
+      for (let i = 0; i < preparedEntries.length; i++) {
+        const entry = preparedEntries[i]
+        const segments = resolvedFolderLists[i]
+        if (!segments) {
+          failedFiles += 1
+          continue
+        }
+        let targetDir = basePath
+        for (const segment of segments) {
+          targetDir = path.join(targetDir, segment)
+          foldersSet.add(targetDir)
+        }
+        fileOperations.push({
+          sourceIndex: entry.sourceIndex,
+          sourcePath: entry.sourcePath,
+          targetDir,
+          name: entry.name
+        })
+      }
+
+      // Create folders in order (shallow to deep) and isolate failures so healthy siblings continue.
       const sortedFolders = Array.from(foldersSet).sort((a, b) => a.length - b.length)
+      const createdFolders = new Set<string>()
+      const failedFolders = new Set<string>()
+      const hasFailedAncestor = (dir: string): boolean => {
+        for (const failed of failedFolders) {
+          if (dir === failed || dir.startsWith(`${failed}${path.sep}`)) return true
+        }
+        return false
+      }
+
       for (const folder of sortedFolders) {
+        if (hasFailedAncestor(folder)) {
+          failedFolders.add(folder)
+          continue
+        }
         try {
           if (!fs.existsSync(folder)) {
             await fs.promises.mkdir(folder, { recursive: true })
           }
+          createdFolders.add(folder)
         } catch (error) {
-          logger.debug('Folder already exists or creation failed', { folder, error: (error as Error).message })
+          failedFolders.add(folder)
+          logger.error('Failed to create folder during batch upload:', error as Error, { folder })
+        }
+      }
+
+      const readyOperations: typeof fileOperations = []
+      for (const op of fileOperations) {
+        if (hasFailedAncestor(op.targetDir)) {
+          failedFiles += 1
+          logger.error('Skipping note upload because target folder creation failed:', {
+            file: op.sourcePath,
+            targetDir: op.targetDir
+          })
+        } else {
+          readyOperations.push(op)
         }
       }
 
@@ -552,8 +599,8 @@ class FileStorage {
       const BATCH_SIZE = 10 // Higher batch size since we're in Main process
       let successCount = 0
 
-      for (let i = 0; i < fileOperations.length; i += BATCH_SIZE) {
-        const batch = fileOperations.slice(i, i + BATCH_SIZE)
+      for (let i = 0; i < readyOperations.length; i += BATCH_SIZE) {
+        const batch = readyOperations.slice(i, i + BATCH_SIZE)
 
         const results = await Promise.allSettled(
           batch.map(async (op) => {
@@ -583,14 +630,14 @@ class FileStorage {
 
       logger.info('Batch upload completed', {
         successCount,
-        folderCount: foldersSet.size,
+        folderCount: createdFolders.size,
         skippedFiles,
         failedFiles
       })
 
       return {
         fileCount: successCount,
-        folderCount: foldersSet.size,
+        folderCount: createdFolders.size,
         skippedFiles,
         failedFiles
       }

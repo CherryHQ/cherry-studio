@@ -24,7 +24,7 @@ import {
 } from '@main/services/file'
 import { DirectoryTreeStoppedError, StaleVersionError, type TreeOwner } from '@main/services/file'
 import { fileStorage } from '@main/services/FileStorage'
-import { validateNotesDirectory } from '@main/services/notesDirectory'
+import { listNoteImportEntries, validateNotesDirectory } from '@main/services/notesDirectory'
 import { copyNew, PathStaleVersionError, probeReadable, read as readFile, stat as fsStat } from '@main/utils/file'
 import { readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
@@ -300,6 +300,7 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     )
   },
   'file.has_exact_entry': async (path) => (await readdir(dirname(path))).includes(basename(path)),
+  'file.list_note_import_entries': (path) => listNoteImportEntries(path),
   'file.validate_notes_directory': async (path) => validateNotesDirectory(path),
   'file.tree.create': async ({ rootPath, options, refresh }, { senderId }) => {
     try {
@@ -332,7 +333,7 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
 }
 
 function usesExternalPath(route: string, input: unknown): boolean {
-  if (['file.tree.create', 'file.tree.rename'].includes(route)) return true
+  if (['file.tree.create', 'file.tree.rename', 'file.list_note_import_entries'].includes(route)) return true
   if (!input || typeof input !== 'object') return false
   const handle = 'handle' in input ? input.handle : input
   return !!handle && typeof handle === 'object' && 'kind' in handle && handle.kind === 'path'

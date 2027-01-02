@@ -8,6 +8,19 @@ import { isOutsidePath, nearestExistingRealPathSync } from '@main/utils/file'
 
 const logger = loggerService.withContext('NotesDirectory')
 
+/** Include every child, even files and directories excluded by directory search. */
+export async function listNoteImportEntries(parent: string): Promise<string[]> {
+  try {
+    return await fs.promises.readdir(parent)
+  } catch (error) {
+    // Planning precedes mkdir. A missing or non-directory parent cannot have children.
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return []
+    logger.warn('Failed to list a destination folder during note import', error as Error, { parent })
+    throw error
+  }
+}
+
 function isSameOrInsideResolved(candidate: string, container: string): boolean {
   if (candidate === container) return true
   const relative = path.relative(container, candidate)

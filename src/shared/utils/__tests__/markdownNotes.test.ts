@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decodeMarkdownNote, MarkdownNoteEncodingError } from '../markdownNotes'
+import { decodeMarkdownNote, MarkdownNoteEncodingError, resolveMarkdownImportFolderPaths } from '../markdownNotes'
 
 function encodeUtf16(text: string, bigEndian = false): Uint8Array {
   const bytes = new Uint8Array(2 + text.length * 2)
@@ -58,5 +58,96 @@ describe('decodeMarkdownNote', () => {
     expect(() => decodeMarkdownNote(truncatedUtf16, 'gb18030')).toThrow()
     expect(() => decodeMarkdownNote(truncatedUtf16)).not.toThrow(MarkdownNoteEncodingError)
     expect(() => decodeMarkdownNote(nulBytes, 'gb18030')).toThrow('Unexpected NUL in Markdown note')
+  })
+})
+
+describe('resolveMarkdownImportFolderPaths', () => {
+  it('separates colliding .NET and _.NET siblings deterministically regardless of input order', async () => {
+    expect(await resolveMarkdownImportFolderPaths([['.NET'], ['_.NET'], ['Other']])).toEqual([
+      ['_.NET1'],
+      ['_.NET'],
+      ['Other']
+    ])
+    expect(await resolveMarkdownImportFolderPaths([['_.NET'], ['.NET'], ['Other']])).toEqual([
+      ['_.NET'],
+      ['_.NET1'],
+      ['Other']
+    ])
+  })
+
+  it('preserves shared parent mapping for nested files and avoids case-insensitive collisions', async () => {
+    expect(
+      await resolveMarkdownImportFolderPaths([
+        ['bundle', '.NET', 'sub'],
+        ['bundle', '.NET', 'other'],
+        ['bundle', '_.NET', 'sub'],
+        ['bundle', '.net']
+      ])
+    ).toEqual([
+      ['bundle', '_.NET1', 'sub'],
+      ['bundle', '_.NET1', 'other'],
+      ['bundle', '_.NET', 'sub'],
+      ['bundle', '_.net2']
+    ])
+  })
+
+  it('reserves generated names across Unicode spellings without rewriting the chosen names', async () => {
+    expect(await resolveMarkdownImportFolderPaths([['.Cafe\u0301'], ['.Café'], ['_.CAFÉ1']])).toEqual([
+      ['_.Cafe\u0301'],
+      ['_.Café2'],
+      ['_.CAFÉ1']
+    ])
+    expect(await resolveMarkdownImportFolderPaths([['.aΣ'], ['_.aσ'], ['_.aς1'], ['.ſK'], ['_.sk']])).toEqual([
+      ['_.aΣ2'],
+      ['_.aσ'],
+      ['_.aς1'],
+      ['_.ſK1'],
+      ['_.sk']
+    ])
+  })
+
+  it('fails only transformed subtrees that depend on an unreadable destination parent', async () => {
+    const resolved = await resolveMarkdownImportFolderPaths(
+      [
+        ['Restricted', '.NET'],
+        ['Restricted', '.NET', 'deep'],
+        ['Restricted', '.Other'],
+        ['Restricted', 'literal'],
+        ['Healthy', '.NET'],
+        []
+      ],
+      {
+        listTargetNames: async ([parent]) => {
+          if (parent === 'Restricted') throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+          return ['_.NET']
+        }
+      }
+    )
+    expect(resolved).toEqual([null, null, null, ['Restricted', 'literal'], ['Healthy', '_.NET1'], []])
+  })
+
+  it('clamps 255-byte dot-prefixed segments and deduplicates colliding truncated siblings within the byte limit', async () => {
+    const encoder = new TextEncoder()
+    const a = `.${'a'.repeat(253)}x`
+    const b = `.${'a'.repeat(253)}y`
+    const emoji = `.${'😀'.repeat(63)}z` // 1 + 252 + 1 = 254 UTF-8 bytes; prefixed becomes 255 bytes
+    const emojiOverflow = `.${'😀'.repeat(63)}zz` // 255 UTF-8 bytes; prefixed overflows to 256 bytes
+
+    const resolved = await resolveMarkdownImportFolderPaths([[a], [b], [emoji], [emojiOverflow]])
+    const names = resolved.map((segments) => segments![0])
+
+    expect(new Set(names).size).toBe(4)
+    for (const name of names) {
+      expect(name.startsWith('.')).toBe(false)
+      expect(name.length).toBeLessThanOrEqual(255)
+      expect(encoder.encode(name).length).toBeLessThanOrEqual(255)
+    }
+  })
+
+  it('avoids merging transformed dot-prefixed folders into pre-existing target folders while preserving unchanged folders', async () => {
+    const resolved = await resolveMarkdownImportFolderPaths([['.NET'], ['Other']], {
+      listTargetNames: async () => ['_.NET', 'Other']
+    })
+    expect(resolved).toEqual([['_.NET1'], ['Other']])
   })
 })

@@ -162,6 +162,11 @@ It returns the selected absolute path or `null` when the user cancels.
 the exact spelling. Notes uses this for suffix-only case changes. The lookup includes ignored
 files and symbolic links and propagates directory read failures.
 
+`file.list_note_import_entries` returns all immediate entry names in a destination directory,
+including ignored files and folders. Missing directories and paths to files yield an empty list.
+Notes reserves these names when renaming or shortening imported folders. Unchanged folders can
+still reuse existing directories.
+
 `file.validate_notes_directory` is a transport adapter for the existing Notes-directory selection
 policy in `src/main/services/notesDirectory.ts`. This stateless Notes-owned module belongs to the
 business tier, outside foundation helpers and the generic file-service module; Notes path

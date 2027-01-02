@@ -12,6 +12,7 @@ import {
   isMarkdownNote,
   MarkdownNoteEncodingError,
   type MarkdownNoteFallbackEncodingMap,
+  resolveMarkdownImportFolderPaths,
   visibleNoteImportName
 } from '@shared/utils/markdownNotes'
 
@@ -378,24 +379,49 @@ async function uploadNotesLegacy(
     }
   }
 
-  const folders = collectFolders(
-    markdownEntries.map(({ file }) => file),
-    basePath
+  const resolvedFolderLists = await resolveMarkdownImportFolderPaths(
+    markdownEntries.map(({ file }) => rawImportFolderParts(file)),
+    {
+      listTargetNames: (parentSegments) => {
+        const parent = parentSegments.reduce(joinPath, basePath)
+        return ipcApi.request('file.list_note_import_entries', AbsoluteFilePathSchema.parse(parent))
+      }
+    }
   )
-  await createFolders(folders)
+  const folders = collectFolders(resolvedFolderLists, basePath)
+  const { createdFolders, failedFolders } = await createFolders(folders)
 
   let fileCount = 0
   let failedFiles = 0
   const BATCH_SIZE = 5 // Process 5 files concurrently to balance performance and responsiveness
 
+  const readyEntries: Array<{ file: File; sourceIndex: number; dir: string; name: string }> = []
+  for (let i = 0; i < markdownEntries.length; i++) {
+    const { file, sourceIndex } = markdownEntries[i]
+    const segments = resolvedFolderLists[i]
+    if (!segments) {
+      failedFiles += 1
+      continue
+    }
+    const target = resolveFileTarget(file, basePath, segments)
+    if (hasFailedAncestorPath(target.dir, failedFolders)) {
+      failedFiles += 1
+      logger.error('Skipping uploaded file because target folder creation failed:', {
+        file: file.webkitRelativePath || file.name,
+        targetDir: target.dir
+      })
+    } else {
+      readyEntries.push({ file, sourceIndex, ...target })
+    }
+  }
+
   // Process files in batches to avoid blocking the UI thread
-  for (let i = 0; i < markdownEntries.length; i += BATCH_SIZE) {
-    const batch = markdownEntries.slice(i, i + BATCH_SIZE)
+  for (let i = 0; i < readyEntries.length; i += BATCH_SIZE) {
+    const batch = readyEntries.slice(i, i + BATCH_SIZE)
 
     // Process current batch in parallel
     const results = await Promise.allSettled(
-      batch.map(async ({ file, sourceIndex }) => {
-        const { dir, name } = resolveFileTarget(file, basePath)
+      batch.map(async ({ file, sourceIndex, dir, name }) => {
         const content = decodeMarkdownNote(new Uint8Array(await file.arrayBuffer()), fallbackEncodings?.[sourceIndex])
         // Two accepted extensions can map to the same note. Let the next name check see this write.
         await importWriteLock.runExclusive(async () => {
@@ -416,7 +442,7 @@ async function uploadNotesLegacy(
     })
 
     // Yield to the event loop between batches to keep UI responsive
-    if (i + BATCH_SIZE < markdownEntries.length) {
+    if (i + BATCH_SIZE < readyEntries.length) {
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
   }
@@ -427,7 +453,7 @@ async function uploadNotesLegacy(
     skippedFiles,
     failedFiles,
     fileCount,
-    folderCount: folders.size
+    folderCount: createdFolders.size
   }
 }
 
@@ -472,38 +498,61 @@ function normalizeDirectoryPath(value: string): string {
   return normalized.replace(/\/+$/, '')
 }
 
-function importFolderParts(file: File): string[] {
-  return (file.webkitRelativePath || '').split('/').slice(0, -1).map(visibleNoteImportName)
+function rawImportFolderParts(file: File): string[] {
+  return (file.webkitRelativePath || '').split('/').slice(0, -1).filter(Boolean)
 }
 
-function collectFolders(files: File[], basePath: string): Set<string> {
+function collectFolders(resolvedFolderLists: readonly (readonly string[] | null)[], basePath: string): Set<string> {
   const folders = new Set<string>()
 
-  files.forEach((file) => {
+  for (const segments of resolvedFolderLists) {
+    if (!segments) continue
     let current = basePath
-    for (const part of importFolderParts(file)) {
+    for (const part of segments) {
       current = `${current}/${part}`
       folders.add(current)
     }
-  })
+  }
 
   return folders
 }
 
-async function createFolders(folders: Set<string>): Promise<void> {
-  const ordered = Array.from(folders).sort((a, b) => a.length - b.length)
-
-  for (const folder of ordered) {
-    try {
-      await window.api.file.mkdir(folder)
-    } catch (error) {
-      logger.error('Failed to create folder while uploading notes', error as Error)
-      throw error
-    }
+function hasFailedAncestorPath(dir: string, failedFolders: ReadonlySet<string>): boolean {
+  for (const failed of failedFolders) {
+    if (dir === failed || dir.startsWith(`${failed}/`)) return true
   }
+  return false
 }
 
-function resolveFileTarget(file: File, basePath: string): { dir: string; name: string } {
-  const dir = [basePath, ...importFolderParts(file)].join('/')
+async function createFolders(
+  folders: Set<string>
+): Promise<{ createdFolders: Set<string>; failedFolders: Set<string> }> {
+  const ordered = Array.from(folders).sort((a, b) => a.length - b.length)
+  const createdFolders = new Set<string>()
+  const failedFolders = new Set<string>()
+
+  for (const folder of ordered) {
+    if (hasFailedAncestorPath(folder, failedFolders)) {
+      failedFolders.add(folder)
+      continue
+    }
+    try {
+      await window.api.file.mkdir(folder)
+      createdFolders.add(folder)
+    } catch (error) {
+      failedFolders.add(folder)
+      logger.error('Failed to create folder while uploading notes', error as Error, { folder })
+    }
+  }
+
+  return { createdFolders, failedFolders }
+}
+
+function resolveFileTarget(
+  file: File,
+  basePath: string,
+  folderSegments: readonly string[]
+): { dir: string; name: string } {
+  const dir = [basePath, ...folderSegments].join('/')
   return { dir, name: visibleNoteImportName(file.name.slice(0, file.name.lastIndexOf('.'))) }
 }

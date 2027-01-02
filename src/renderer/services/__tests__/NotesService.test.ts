@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type {
@@ -393,6 +397,18 @@ describe('addNoteInDirectory', () => {
 })
 
 describe('uploadNotes', () => {
+  const makeRelFile = (relPath: string, body: string) => {
+    const name = relPath.slice(relPath.lastIndexOf('/') + 1)
+    const data = new TextEncoder().encode(body).buffer
+    return Object.assign(new File([data], name), {
+      arrayBuffer: async () => data,
+      webkitRelativePath: relPath
+    })
+  }
+
+  beforeEach(() => {
+    mocks.request.mockResolvedValue([])
+  })
   afterEach(() => vi.unstubAllGlobals())
 
   it('imports picker and folder Markdown files under visible, distinct names with one .md suffix', async () => {
@@ -522,6 +538,143 @@ describe('uploadNotes', () => {
       skippedFiles: 0
     })
     expect(saved.get('/notes/good.md')).toBe('# OK\n')
+  })
+
+  it('keeps sibling .NET, _.NET, and Other directories separate in fallback uploads', async () => {
+    const saved = new Map<string, string>()
+    const createdDirs: string[] = []
+    const file = {
+      mkdir: vi.fn(async (dir: string) => {
+        createdDirs.push(dir)
+      }),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: async (filePath: string, content: string) => saved.set(filePath, content)
+    }
+    vi.stubGlobal('api', { file })
+
+    const inputs = [
+      makeRelFile('bundle/.NET/note.md', '# from dot'),
+      makeRelFile('bundle/_.NET/note.md', '# from underscore'),
+      makeRelFile('bundle/Other/note.md', '# from other')
+    ]
+    const { uploadNotes } = await import('../NotesService')
+
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      fileCount: 3,
+      failedFiles: 0,
+      skippedFiles: 0,
+      folderCount: 4
+    })
+    expect(saved.get('/notes/bundle/_.NET/note.md')).toBe('# from underscore')
+    expect(saved.get('/notes/bundle/_.NET1/note.md')).toBe('# from dot')
+    expect(saved.get('/notes/bundle/Other/note.md')).toBe('# from other')
+    expect(createdDirs).toEqual(
+      expect.arrayContaining(['/notes/bundle', '/notes/bundle/_.NET', '/notes/bundle/_.NET1', '/notes/bundle/Other'])
+    )
+  })
+
+  it.each([
+    { kind: 'directory', source: '研'.repeat(86), occupied: '研'.repeat(85), expected: `${'研'.repeat(84)}1` },
+    {
+      kind: 'file',
+      source: `${'研'.repeat(82)}Café.md中`,
+      occupied: `${'研'.repeat(82)}CAFE\u0301.md`,
+      expected: `${'研'.repeat(82)}Café.md1`
+    }
+  ])(
+    'keeps a transformed fallback folder separate from an existing $kind',
+    async ({ kind, source, occupied, expected }) => {
+      const target = await mkdtemp(join(tmpdir(), 'notes-fallback-'))
+      try {
+        const parent = join(target, 'Bundle')
+        const existing = join(parent, occupied)
+        await mkdir(parent)
+        if (kind === 'directory') await mkdir(existing)
+        const original = kind === 'directory' ? join(existing, 'unrelated.md') : existing
+        await writeFile(original, 'Original')
+        mocks.request.mockImplementation(async (route, dir) => {
+          if (route === 'file.list_note_import_entries') return readdir(dir)
+          throw new Error(`Unexpected route: ${route}`)
+        })
+        vi.stubGlobal('api', {
+          file: {
+            mkdir: (dir: string) => mkdir(dir, { recursive: true }),
+            checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+            write: writeFile
+          }
+        })
+        const file = makeRelFile(`Bundle/${source}/note.md`, 'Imported')
+        const { uploadNotes } = await import('../NotesService')
+
+        await expect(uploadNotes([file], target)).resolves.toMatchObject({
+          fileCount: 1,
+          folderCount: 2,
+          failedFiles: 0,
+          skippedFiles: 0
+        })
+        await expect(readFile(original, 'utf8')).resolves.toBe('Original')
+        if (kind === 'directory') await expect(readdir(existing)).resolves.toEqual(['unrelated.md'])
+        await expect(readFile(join(parent, expected, 'note.md'), 'utf8')).resolves.toBe('Imported')
+      } finally {
+        await rm(target, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it('skips transformed subtrees before mkdir when the destination listing fails in fallback uploads', async () => {
+    mocks.request.mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { code: 'EACCES' }))
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: vi.fn()
+    }
+    vi.stubGlobal('api', { file })
+    const inputs = [
+      makeRelFile('Bundle/Restricted/.NET/0.md', 'Blocked'),
+      makeRelFile('Bundle/Healthy/sub/1.md', 'Healthy'),
+      makeRelFile('Bundle/Restricted/.NET/deep/2.md', 'Also blocked'),
+      makeRelFile('Bundle/Restricted/.NET/skip.txt', 'Skipped')
+    ]
+    const { uploadNotes } = await import('../NotesService')
+
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      totalFiles: 4,
+      fileCount: 1,
+      failedFiles: 2,
+      skippedFiles: 1,
+      folderCount: 3
+    })
+    expect(file.mkdir).not.toHaveBeenCalledWith(expect.stringContaining('/Restricted'))
+    expect(file.write).toHaveBeenCalledExactlyOnceWith('/notes/Bundle/Healthy/sub/1.md', 'Healthy')
+  })
+
+  it('continues importing remaining notes in fallback uploads when one directory fails to create', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(async (dir: string) => {
+        if (dir.endsWith('/Blocked')) {
+          throw new Error('ENAMETOOLONG: name too long')
+        }
+      }),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: async (filePath: string, content: string) => saved.set(filePath, content)
+    }
+    vi.stubGlobal('api', { file })
+
+    const inputs = [
+      makeRelFile('bundle/Blocked/deep/note.md', '# blocked'),
+      makeRelFile('bundle/Healthy/note.md', '# healthy')
+    ]
+    const { uploadNotes } = await import('../NotesService')
+
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      fileCount: 1,
+      failedFiles: 1,
+      skippedFiles: 0,
+      folderCount: 2
+    })
+    expect(saved.size).toBe(1)
+    expect(saved.get('/notes/bundle/Healthy/note.md')).toBe('# healthy')
   })
 })
 

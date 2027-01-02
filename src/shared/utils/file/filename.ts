@@ -32,6 +32,8 @@
  * shared logging surface lands.
  */
 
+import { caseFold } from 'unicode-case-folding'
+
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export type ValidateFileNameResult = { valid: true } | { valid: false; error: string }
@@ -68,6 +70,14 @@ export type ValidateFileNameResult = { valid: true } | { valid: false; error: st
  * time, in the same bucket as a full disk.
  */
 export const FILE_NAME_MAX_LENGTH = 255
+
+/**
+ * Compare path segments across hosts without changing their on-disk spelling.
+ * Unicode case folding equates context-dependent forms such as Greek σ and ς.
+ */
+export function foldPathSegment(segment: string): string {
+  return caseFold(segment.normalize('NFD')).normalize('NFC')
+}
 
 /**
  * Characters Windows forbids anywhere in a filename. Includes both separators.
