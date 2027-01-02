@@ -78,6 +78,40 @@ interface ModelAsset {
 const mlxModelReleaseUrl = `https://github.com/${qwen3TtsRelease.model.repository}/releases/download/${qwen3TtsRelease.model.tag}`
 const mlxModelMirrorUrl = `https://www.modelscope.cn/models/${qwen3TtsRelease.model.modelscope.repo}/resolve/${qwen3TtsRelease.model.modelscope.revision}`
 
+/** Catalog order in `kokoro-v1.1.json` is not install order: the files are listed
+ * alphabetically and `model.onnx` sorts before the files that must land after it. Install
+ * order is stated here, not inferred from the JSON, so an interrupted download leaves the
+ * bundle visibly incomplete instead of complete-looking and unloadable. */
+const KOKORO_ORDER = [
+  'lexicon-us-en.txt',
+  'lexicon-zh.txt',
+  'date-zh.fst',
+  'number-zh.fst',
+  'phone-zh.fst',
+  'tokens.txt',
+  // eSpeak data: the Chinese additions first, then the English voice data, then the base tables.
+  'espeak-ng-data/cmn_dict',
+  'espeak-ng-data/lang/sit/cmn',
+  'espeak-ng-data/lang/gmw/en',
+  'espeak-ng-data/lang/gmw/en-US',
+  'espeak-ng-data/phondata',
+  'espeak-ng-data/phondata-manifest',
+  'espeak-ng-data/phonindex',
+  'espeak-ng-data/phontab',
+  'espeak-ng-data/intonations',
+  'espeak-ng-data/en_dict',
+  'model.onnx',
+  'voices.bin',
+  'LICENSE' // last: not required for model loading, but part of the bundle
+]
+
+/** Position in {@link KOKORO_ORDER}; an unlisted path is a catalog mistake, not a rank. */
+const kokoroRank = (relPath: string) => {
+  const rank = KOKORO_ORDER.indexOf(relPath)
+  if (rank < 0) throw new Error(`Kokoro bundle file ${relPath} has no install position`)
+  return rank
+}
+
 export const bundledModelAssets = {
   'kokoro-multi-lang-v1.1': {
     id: 'kokoro-multi-lang-v1.1',
@@ -101,24 +135,31 @@ export const bundledModelAssets = {
         }
       }
     },
-    files: kokoroRelease.files.map((file) => ({
-      key: file.relPath,
-      relPath: file.relPath,
-      sha256: file.sha256,
-      sizeBytes: file.sizeBytes,
-      minBytes: file.sizeBytes,
-      weight: Math.max(0.01, file.sizeBytes / 1_000_000),
-      sources: [
-        { source: 'huggingface', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath },
-        { source: 'hf-mirror', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath },
-        {
-          source: 'modelscope',
-          repo: kokoroRelease.modelscope.repo,
-          revision: kokoroRelease.modelscope.revision,
-          remoteFile: file.relPath
-        }
-      ]
-    }))
+    files: [...kokoroRelease.files]
+      .sort((left, right) => kokoroRank(left.relPath) - kokoroRank(right.relPath))
+      .map((file) => ({
+        key: file.relPath,
+        relPath: file.relPath,
+        sha256: file.sha256,
+        sizeBytes: file.sizeBytes,
+        minBytes: file.sizeBytes,
+        weight: Math.max(0.01, file.sizeBytes / 1_000_000),
+        sources: [
+          {
+            source: 'huggingface',
+            repo: kokoroRelease.repo,
+            revision: kokoroRelease.revision,
+            remoteFile: file.relPath
+          },
+          { source: 'hf-mirror', repo: kokoroRelease.repo, revision: kokoroRelease.revision, remoteFile: file.relPath },
+          {
+            source: 'modelscope',
+            repo: kokoroRelease.modelscope.repo,
+            revision: kokoroRelease.modelscope.revision,
+            remoteFile: file.relPath
+          }
+        ]
+      }))
   },
   'qwen3-asr-1.7b-8bit': {
     id: 'qwen3-asr-1.7b-8bit',
