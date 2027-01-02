@@ -10,5 +10,5 @@ export function getCherryCloudSignInErrorMessage(error: unknown, t: TFunction): 
       return t('settings.provider.cherry_cloud.upgrade_required')
     if (error.code === cherryCloudErrorCodes.LOGIN_SERVICE_UNAVAILABLE) return t('error.http.503')
   }
-  return t('settings.provider.cherry_cloud.sign_in_failed')
+  return t('settings.provider.cherry_cloud.sign_in_failed', { provider: t('settings.provider.cherry_cloud.title') })
 }
