@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import { LOCAL_EMBEDDING_DIMENSIONS, LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
-import type { KnowledgeBase } from '@shared/data/types/knowledge'
+import type { KnowledgeBase, RestoreKnowledgeBaseResult } from '@shared/data/types/knowledge'
 
 import RestoreKnowledgeBaseDialog from '../RestoreKnowledgeBaseDialog'
 
@@ -520,6 +520,67 @@ describe('RestoreKnowledgeBaseDialog', () => {
     expect(onRestored).not.toHaveBeenCalled()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['reopen', 'success'],
+    ['reopen', 'failure'],
+    ['replace', 'success'],
+    ['replace', 'failure']
+  ])('preserves the next form after %s when the previous restore ends in %s', async (transition, outcome) => {
+    const pending = Promise.withResolvers<RestoreKnowledgeBaseResult>()
+    const restoreBase = vi.fn().mockReturnValue(pending.promise)
+    const onRestored = vi.fn()
+    const firstBase = createKnowledgeBase()
+    const nextBase = createKnowledgeBase({ id: 'next-base', name: 'Next KB' })
+
+    const Host = () => {
+      const [open, setOpen] = useState(true)
+      const [base, setBase] = useState(firstBase)
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setBase(nextBase)
+              setOpen(true)
+            }}>
+            restore next base
+          </button>
+          <RestoreKnowledgeBaseDialog
+            open={open}
+            base={base}
+            isRestoring={false}
+            restoreBase={restoreBase}
+            onOpenChange={setOpen}
+            onRestored={onRestored}
+          />
+        </>
+      )
+    }
+
+    render(<Host />)
+    fireEvent.click(screen.getByRole('button', { name: '重建' }))
+    await waitFor(() => expect(restoreBase).toHaveBeenCalledTimes(1))
+    if (transition === 'reopen') fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: 'restore next base' }))
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'My next knowledge base' } })
+    fireEvent.change(screen.getByLabelText('嵌入模型'), { target: { value: LOCAL_EMBEDDING_UNIQUE_MODEL_ID } })
+
+    await act(async () => {
+      if (outcome === 'success') {
+        pending.resolve({ base: createKnowledgeBase({ id: 'restored-base' }), skippedMissingSourceCount: 2 })
+      } else {
+        pending.reject(new Error('previous restore failed'))
+      }
+    })
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByLabelText('名称')).toHaveValue('My next knowledge base')
+    expect(screen.getByLabelText('嵌入模型')).toHaveValue(LOCAL_EMBEDDING_UNIQUE_MODEL_ID)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(onRestored).not.toHaveBeenCalled()
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 
   it('unmounts the restore dialog before navigating to model settings', () => {
