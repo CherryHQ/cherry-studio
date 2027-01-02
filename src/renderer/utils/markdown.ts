@@ -120,38 +120,49 @@ export const markdownToPlainText = (markdown: string): string => {
     return ''
   }
   // Code indentation can also follow a list or quote marker. Let the parser decide where a block starts.
-  if (!/`|~~~| {4}|\t/.test(markdown)) return removeMarkdown(markdown)
+  if (!/[`~<]| {4}|\t/.test(markdown)) return removeMarkdown(markdown)
 
   // remove-markdown strips `<T>`, `[i][j]`, `__x__` and `# comments` inside code too, so hide code from it.
   let sentinel = '\uE000'
   while (markdown.includes(sentinel)) sentinel += '\uE000'
-  const inlineCodes: string[] = []
+  const literals: string[] = []
   const stripProse = (prose: string) =>
     removeMarkdown(prose).replace(
       new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'),
-      (_, index) => inlineCodes[Number(index)]
+      (_, index) => literals[Number(index)]
     )
 
   let cursor = 0
   let prose = ''
   let result = ''
+  const keepLiteral = (start: number, end: number, value: string) => {
+    prose += `${markdown.slice(cursor, start)}${sentinel}${literals.length}${sentinel}`
+    literals.push(value)
+    cursor = end
+  }
   visit(codeParser.parse(markdown), (node) => {
-    if (node.type !== 'code' && node.type !== 'inlineCode') return
     const start = node.position?.start.offset
     const end = node.position?.end.offset
-    if (start === undefined || end === undefined) return
+    if (start === undefined || end === undefined || start < cursor) return
+
+    if (node.type === 'text') {
+      // remove-markdown takes `< 5 ... >` for a tag and "~5 to ~10" for strikethrough; the chat shows both as typed.
+      for (const { 0: symbol, index } of markdown.slice(start, end).matchAll(/<|(?<!~)~(?!~)/g)) {
+        keepLiteral(start + index, start + index + 1, symbol)
+      }
+      return
+    }
+    if (node.type === 'inlineCode') keepLiteral(start, end, node.value)
+    if (node.type === 'image') keepLiteral(start, end, node.alt ?? '')
+    if (node.type === 'link' && markdown[start] === '<') keepLiteral(start, end, markdown.slice(start + 1, end - 1))
+    if (node.type !== 'code') return
 
     prose += markdown.slice(cursor, start)
     cursor = end
-    if (node.type === 'code') {
-      // Prose around a block is stripped separately: an unclosed `<` before it must not swallow the block.
-      // The parser has already removed the list indentation that precedes the opening fence.
-      result += stripProse(prose.replace(/(^|\n)[ \t]+$/, '$1')) + node.value
-      prose = ''
-    } else {
-      prose += `${sentinel}${inlineCodes.length}${sentinel}`
-      inlineCodes.push(node.value)
-    }
+    // Prose around a block is stripped separately: an unclosed `<` before it must not swallow the block.
+    // The parser has already removed the list indentation that precedes the opening fence.
+    result += stripProse(prose.replace(/(^|\n)[ \t]+$/, '$1')) + node.value
+    prose = ''
   })
 
   return result + stripProse(prose + markdown.slice(cursor))

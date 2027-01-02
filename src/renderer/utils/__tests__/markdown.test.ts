@@ -257,6 +257,7 @@ describe('markdown', () => {
     it.each(['    ', '\t', '>     '])('keeps indented code without any backticks or fences (prefix %j)', (prefix) => {
       const code = 'List<String> names = grid[i][j];'
       expect(markdownToPlainText(`**Example**:\n\n${prefix}${code}`)).toBe(`Example:\n\n${code}`)
+      expect(markdownToPlainText(`Example:\n\n${prefix}x = grid[i][j];`)).toBe('Example:\n\nx = grid[i][j];')
     })
 
     it('keeps a code block that sits between a stray < and > in prose', () => {
@@ -265,6 +266,33 @@ describe('markdown', () => {
 
     it('keeps relative indentation of code nested in a list', () => {
       expect(markdownToPlainText('- Step:\n\n  ~~~yaml\n  a:\n    - b: 1\n  ~~~')).toBe('Step:\n\na:\n  - b: 1')
+    })
+
+    // Catches prose being taken for an HTML tag or strikethrough, which deleted it from the copied text.
+    it.each([
+      [
+        'If x < 5, use `a > b`. Otherwise use `fallback()` when x > 10.',
+        'If x < 5, use a > b. Otherwise use fallback() when x > 10.'
+      ],
+      [
+        'H<sub>2</sub>O: ice at <0 °C, water at <100 °C, steam at >100 °C',
+        'H2O: ice at <0 °C, water at <100 °C, steam at >100 °C'
+      ],
+      [
+        'Keep it < 8 °C.\n\n- Check daily\n\n> **Note:** freeze it',
+        'Keep it < 8 °C.\n\nCheck daily\n\nNote: freeze it'
+      ],
+      ['It takes ~5 minutes and ~2 GB, ~~not 4~~', 'It takes ~5 minutes and ~2 GB, not 4'],
+      [
+        'See <https://example.com/~me/a_b_c> or <me@example.com>',
+        'See https://example.com/~me/a_b_c or me@example.com'
+      ],
+      [
+        '![p < 0.05](<chart (1).png>)\n\nSee <https://example.com>\n\n> Note',
+        'p < 0.05\n\nSee https://example.com\n\nNote'
+      ]
+    ])('keeps the text the chat shows for %j', (markdown, expected) => {
+      expect(markdownToPlainText(markdown)).toBe(expected)
     })
 
     it('should handle a mix of markdown elements', () => {
