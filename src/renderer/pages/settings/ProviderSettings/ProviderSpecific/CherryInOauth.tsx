@@ -46,12 +46,16 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [balanceInfo, setBalanceInfo] = useState<CherryInBalance | null>(null)
+  const [balanceLoadError, setBalanceLoadError] = useState(false)
   const [oauthTokenOverride, setOauthTokenOverride] = useState<boolean | null>(null)
   // `oauth.has_token` returns only a boolean — the access/refresh tokens stay in
   // the main process and never reach the renderer (null = status not loaded yet).
   const [remoteHasOAuthToken, setRemoteHasOAuthToken] = useState<boolean | null>(null)
   const topupInProgressRef = useRef(false)
   const signInRequestIdRef = useRef<string | null>(null)
+  // Latest-wins guard: overlapping balance refreshes (initial load, retry, top-up window
+  // focus) must not let an older failure hide a newer success.
+  const balanceRequestIdRef = useRef(0)
 
   const refreshHasToken = useCallback(async () => {
     try {
@@ -70,15 +74,23 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const hasOAuthToken = oauthTokenOverride ?? remoteHasOAuthToken ?? false
 
   const fetchData = useCallback(async () => {
+    const requestId = ++balanceRequestIdRef.current
     setIsLoadingData(true)
     try {
       const balance = await ipcApi.request('cherryin.get_balance', { apiHost: CHERRYIN_OAUTH_SERVER })
+      if (requestId !== balanceRequestIdRef.current) return
       setBalanceInfo(balance)
+      setBalanceLoadError(false)
     } catch (error) {
+      if (requestId !== balanceRequestIdRef.current) return
       logger.warn('Failed to fetch balance:', error as Error)
-      setBalanceInfo(null)
+      // Keep the last known balance and surface the failure with a retry instead of
+      // silently clearing the card.
+      setBalanceLoadError(true)
     } finally {
-      setIsLoadingData(false)
+      if (requestId === balanceRequestIdRef.current) {
+        setIsLoadingData(false)
+      }
     }
   }, [])
 
@@ -87,6 +99,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       void fetchData()
     } else {
       setBalanceInfo(null)
+      setBalanceLoadError(false)
     }
   }, [fetchData, hasOAuthToken])
 
@@ -132,12 +145,23 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
         }
       )
       setOauthTokenOverride(true)
+      // A new authorization may belong to a different account: drop the previous account's
+      // balance so a failed refresh cannot keep showing it.
+      setBalanceInfo(null)
+      setBalanceLoadError(false)
       void refreshHasToken()
       if (hasOAuthToken) void fetchData()
       if (apiKeys) toast.success(t('auth.get_key_success'))
     } catch (error) {
       if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
+      // The runtime may already have persisted the new account's tokens before this failure,
+      // so the previous account's balance must not survive the error path either.
+      setBalanceInfo(null)
+      setBalanceLoadError(false)
       void refreshHasToken()
+      // The cleared card must not stay blank: reload the balance for whichever account the
+      // runtime ended up on. A failed reload surfaces the inline error with a retry.
+      if (hasOAuthToken) void fetchData()
       logger.error('OAuth error:', error as Error)
       toast.error(t('settings.provider.oauth.error'))
     } finally {
@@ -287,6 +311,20 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
               <div className={cn(oauthCardClasses.inlineBalanceValue, 'text-foreground')}>
                 {isLoadingData && !balanceInfo ? (
                   <Skeleton className={`${oauthCardClasses.balanceValueSkeleton} h-5`} />
+                ) : balanceLoadError ? (
+                  <span className="flex items-center gap-1">
+                    <span className="text-destructive text-sm">{t('settings.provider.oauth.balance_load_failed')}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('common.retry')}
+                      className="size-6"
+                      disabled={isLoadingData}
+                      onClick={() => void fetchData()}>
+                      <RefreshCw className="size-3.5" />
+                    </Button>
+                  </span>
                 ) : (
                   formatCurrency(balanceInfo?.balance)
                 )}
