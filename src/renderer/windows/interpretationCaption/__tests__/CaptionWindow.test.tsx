@@ -63,7 +63,8 @@ describe('CaptionWindow', () => {
       stripSide: 'above',
       stripHeight: (layout as { stripHeight: number }).stripHeight,
       maxCaptionHeight: 500,
-      widthPercent: 64
+      widthPercent: 64,
+      minWidthPercent: 32
     }))
     captionIpc.answer('ai.interpretation.engine.list', () => [
       {
@@ -356,8 +357,8 @@ describe('CaptionWindow', () => {
     const captions = () => screen.getByRole('group', { name: 'Live captions' })
     const steps = () => captionIpc.requestsTo('ai.interpretation.caption_window.drag')
     // jsdom has no PointerEvent, so testing-library would drop the coordinates.
-    const point = (element: Element, type: string, screenX: number) =>
-      fireEvent(element, new MouseEvent(type, { bubbles: true, screenX }))
+    const point = (element: Element, type: string, screenX: number, screenY = 0) =>
+      fireEvent(element, new MouseEvent(type, { bubbles: true, screenX, screenY }))
 
     it('moves with the arrow keys, and further with Shift', async () => {
       await open(snapshot('running'))
@@ -381,10 +382,10 @@ describe('CaptionWindow', () => {
     it('moves the captions with the pointer until it is released', async () => {
       await open(snapshot('running'))
       point(captions(), 'pointerdown', 0)
-      point(captions(), 'pointermove', 20)
+      point(captions(), 'pointermove', 0, 20)
       await waitFor(() => expect(steps()).toEqual(['start', 'move']))
-      point(captions(), 'pointerup', 20)
-      point(captions(), 'pointermove', 40)
+      point(captions(), 'pointerup', 0, 20)
+      point(captions(), 'pointermove', 0, 40)
       expect(steps()).toEqual(['start', 'move', 'end'])
     })
 
@@ -401,8 +402,8 @@ describe('CaptionWindow', () => {
     const captions = () => screen.getByRole('group', { name: 'Live captions' })
     const handle = () => within(captions()).getByRole('slider', { name: 'Width' })
     const pulls = () => captionIpc.requestsTo('ai.interpretation.caption_window.drag_side')
-    const point = (element: Element, type: string, screenX: number) =>
-      fireEvent(element, new MouseEvent(type, { bubbles: true, screenX }))
+    const point = (element: Element, type: string, screenX: number, screenY = 0) =>
+      fireEvent(element, new MouseEvent(type, { bubbles: true, screenX, screenY }))
 
     it.each(['left', 'right'] as const)('pulls the %s side without moving the captions', async (side) => {
       await open(snapshot('running'))
@@ -416,6 +417,18 @@ describe('CaptionWindow', () => {
       expect(captionIpc.requestsTo('ai.interpretation.caption_window.drag')).toEqual([])
     })
 
+    it('cancels a side press that moves only vertically', async () => {
+      await open(snapshot('running'))
+      const target = handle()
+      point(target, 'pointerdown', 0)
+      point(target, 'pointermove', 0, 40)
+      point(target, 'pointerup', 0, 40)
+      expect(pulls()).toEqual([
+        { side: 'right', step: 'start' },
+        { side: 'right', step: 'cancel' }
+      ])
+    })
+
     it('has a slider for the keyboard, which says how wide the captions are', async () => {
       await open(snapshot('running'))
       expect(handle()).toHaveAttribute('aria-valuetext', '64%')
@@ -423,6 +436,23 @@ describe('CaptionWindow', () => {
       await userEvent.keyboard('{ArrowRight}{Shift>}{ArrowLeft}{/Shift}{Shift>}{Home}{/Shift}{End}a')
       expect(captionIpc.requestsTo('ai.interpretation.caption_window.widen_by')).toEqual([1, -5, -100, 100])
       expect(captionIpc.requestsTo('ai.interpretation.caption_window.move_by')).toEqual([])
+    })
+
+    it('exposes the current display minimum and keeps the slider value within its range', async () => {
+      await open(snapshot('running'))
+      expect(handle()).toHaveAttribute('aria-valuemin', '32')
+
+      await act(async () =>
+        captionIpc.emit('ai.interpretation.caption_window.placed', {
+          stripSide: 'above',
+          stripHeight: 48,
+          maxCaptionHeight: 500,
+          widthPercent: 38,
+          minWidthPercent: 39
+        })
+      )
+      expect(handle()).toHaveAttribute('aria-valuemin', '39')
+      expect(handle()).toHaveAttribute('aria-valuenow', '39')
     })
 
     it('shows the handles with the toolbar only, and none on the closing card', async () => {
@@ -1020,7 +1050,8 @@ describe('CaptionWindow', () => {
               stripSide: 'above',
               stripHeight: strips().at(index - all.length),
               maxCaptionHeight: 500,
-              widthPercent: 64
+              widthPercent: 64,
+              minWidthPercent: 32
             })
           )
         )

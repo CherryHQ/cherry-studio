@@ -241,7 +241,13 @@ describe('InterpretationCaptionWindowService', () => {
 
       // The strip is above the captions, whose bottom edge stays 16 pixels from the edge of the work area.
       expect(window.bounds).toEqual({ x: 1800, y: 1080 - 16 - 100 - 44, width: 1200, height: 144 })
-      expect(placement).toEqual({ stripSide: 'above', stripHeight: 44, maxCaptionHeight: 594, widthPercent: 63 })
+      expect(placement).toEqual({
+        stripSide: 'above',
+        stripHeight: 44,
+        maxCaptionHeight: 594,
+        widthPercent: 63,
+        minWidthPercent: 24
+      })
     })
 
     it('keeps the edge nearest to the screen edge when the height changes', async () => {
@@ -280,7 +286,7 @@ describe('InterpretationCaptionWindowService', () => {
       expect(placed.at(-1)).toEqual([
         WINDOW,
         'ai.interpretation.caption_window.placed',
-        { stripSide: 'below', stripHeight: 44, maxCaptionHeight: 495, widthPercent: 64 }
+        { stripSide: 'below', stripHeight: 44, maxCaptionHeight: 495, widthPercent: 64, minWidthPercent: 32 }
       ])
 
       captions.drag(WINDOW, 'move')

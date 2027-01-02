@@ -14,13 +14,15 @@ interface CaptionSidesProps {
   readonly grips: boolean
   /** In percent of the display. */
   readonly width: number
+  readonly minWidth: number
 }
 
 /** The sides of the captions, pulled to change their width. One of them is enough for the keyboard. */
-export const CaptionSides: FC<CaptionSidesProps> = ({ grips, width }) => {
+export const CaptionSides: FC<CaptionSidesProps> = ({ grips, width, minWidth }) => {
   const { t } = useTranslation()
   const left = useWindowWiden('left')
   const { onKeyDown, ...right } = useWindowWiden('right')
+  const value = Math.max(width, minWidth)
 
   return (
     <>
@@ -33,8 +35,9 @@ export const CaptionSides: FC<CaptionSidesProps> = ({ grips, width }) => {
             role="slider"
             tabIndex={0}
             aria-label={t('interpretation.settings.width')}
-            aria-valuenow={width}
-            aria-valuetext={`${width}%`}
+            aria-valuemin={minWidth}
+            aria-valuenow={value}
+            aria-valuetext={`${value}%`}
             className={GRIP}
             onKeyDown={onKeyDown}
           />

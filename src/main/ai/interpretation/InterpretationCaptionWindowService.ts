@@ -17,6 +17,7 @@ import {
   captionBoxWidth,
   captionStripSide,
   defaultCaptionBox,
+  minCaptionWidthPercent,
   placeCaptionBox,
   pullCaptionBoxSide
 } from '@shared/utils/interpretationCaption'
@@ -274,7 +275,8 @@ export class InterpretationCaptionWindowService extends BaseService {
       stripSide,
       stripHeight: Math.floor(stripHeight / zoom),
       maxCaptionHeight: Math.floor(captionBoxMaxHeight(workArea) / zoom),
-      widthPercent: Math.round((view.box.width / workArea.width) * 100)
+      widthPercent: Math.round((view.box.width / workArea.width) * 100),
+      minWidthPercent: minCaptionWidthPercent(workArea)
     }
   }
 
