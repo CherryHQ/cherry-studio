@@ -715,7 +715,7 @@ describe('index-documents job handler', () => {
     expect(reservedPaths.has('source.md')).toBe(true)
   })
 
-  it('does not reserve prospective processed markdown paths when the base has no file processor', async () => {
+  it('reserves prospective processed markdown paths even when the base has no file processor yet', async () => {
     const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
     const noSnapshotNote = { ...createNoteItem(NOTE_ITEM_ID), data: { source: 'source', content: 'note body' } }
@@ -727,7 +727,9 @@ describe('index-documents job handler', () => {
 
     const reservedPaths = captureNoteSnapshotFileMock.mock.calls[0]?.[3] as Set<string>
     expect(reservedPaths.has('source.pdf')).toBe(true)
-    expect(reservedPaths.has('source.md')).toBe(false)
+    // A base can gain a processor later, and the PDF's markdown sibling must already be taken or
+    // an existing source.md would be overwritten. An image is OCR'd with or without one.
+    expect(reservedPaths.has('source.md')).toBe(true)
   })
 
   it('emits knowledge.index_ready for BM25-only indexing when usesEmbeddings is false', async () => {

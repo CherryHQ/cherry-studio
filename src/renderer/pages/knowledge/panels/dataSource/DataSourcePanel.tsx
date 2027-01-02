@@ -17,6 +17,7 @@ import type { KnowledgeItem, KnowledgeItemOf, KnowledgeItemType } from '@shared/
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { KNOWLEDGE_DATA_SOURCE_TYPES } from '../../components/addKnowledgeItemDialog/constants'
+import { KnowledgeImageOcrHint } from '../../components/KnowledgeImageOcrHint'
 import KnowledgePanelShell from '../../components/KnowledgePanelShell'
 import { usePreviewKnowledgeSource } from '../../hooks/usePreviewKnowledgeSource'
 import type { KnowledgeFilePreviewTarget } from '../../types'
@@ -126,6 +127,9 @@ const DataSourceEmptyState = ({ onAddSource }: { onAddSource: (source: Knowledge
           {t('knowledge.data_source.empty_description')}
         </h3>
         <p className="mt-2 text-sm leading-5 text-foreground-tertiary">{t('knowledge.data_source.empty.title')}</p>
+        <div className="mt-4">
+          <KnowledgeImageOcrHint />
+        </div>
         <div className="mt-7 flex flex-wrap justify-center gap-2.5">
           {KNOWLEDGE_DATA_SOURCE_TYPES.map((source) => {
             const Icon = dataSourceTypeDisplayConfig[source.value].icon.icon
@@ -375,8 +379,9 @@ const DataSourcePanelContent = ({
         {isDragging && canAddSource ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-3 z-10 flex items-center justify-center rounded-lg border border-dashed border-primary bg-background/90 text-foreground shadow-sm">
+            className="pointer-events-none absolute inset-3 z-10 flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-primary bg-background/90 text-foreground shadow-sm">
             <span className="text-sm font-medium">{t('files.drag_upload')}</span>
+            <KnowledgeImageOcrHint />
           </div>
         ) : null}
         {currentDirectory && onNavigateUp && (

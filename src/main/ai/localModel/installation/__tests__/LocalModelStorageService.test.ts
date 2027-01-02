@@ -17,6 +17,8 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalModelListSchema, LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { prepareAtomicWrite } from '@main/utils/file/fs'
+import type { AbsoluteFilePath } from '@shared/types/file'
 
 import * as downloadEngine from '../../acquisition/downloadEngine'
 import * as runtimeArtifacts from '../../acquisition/runtimeArtifacts'
@@ -407,6 +409,21 @@ describe('sweepStaleDownloads', () => {
     expect(readdirSync(installDir).filter((entry) => entry.includes('.tmp-'))).toEqual([])
     expect(readdirSync(path.join(installDir, 'nested')).filter((entry) => entry.includes('.tmp-'))).toEqual([])
     expect(existsSync(path.join(installDir, 'runtime', '.tmp'))).toBe(true)
+  })
+
+  it('sweeps a staged file produced by the current atomic writer after an interrupted download', async () => {
+    mkdirSync(installDir, { recursive: true })
+    const target = path.join(installDir, 'a.onnx') as AbsoluteFilePath
+    const staged = await prepareAtomicWrite(target, Buffer.from('partial model bytes'))
+    writeBundleFile('.tmp-keep-not-a-uuid', 5)
+    try {
+      expect(readdirSync(installDir).filter((entry) => /^a\.onnx\.tmp-[0-9a-f]{8}-/.test(entry))).toHaveLength(1)
+      await localModelStorageService.sweepStaleDownloads(BUNDLE)
+      expect(readdirSync(installDir)).toEqual(['.tmp-keep-not-a-uuid'])
+      expect(existsSync(target)).toBe(false)
+    } finally {
+      await staged.abort()
+    }
   })
 
   it('is a no-op for a bundle whose directories were never created', async () => {

@@ -24,7 +24,7 @@ import {
   type KnowledgeItemStatus
 } from '@shared/data/types/knowledge'
 import type { KeyedMutex } from '@shared/utils/async'
-import { knowledgeSupportedFileExts } from '@shared/utils/file'
+import { imageExts, knowledgeSupportedFileExts } from '@shared/utils/file'
 
 import { assertBaseCanRunRuntimeOperation } from '../base/baseGuards'
 import { classifyKnowledgeAddInputSource, classifyKnowledgeItemReacquireSource } from '../items'
@@ -69,6 +69,7 @@ import { markUnscheduledKnowledgeItemsFailed } from './statusCleanup'
 import { purgeKnowledgeSubtreeWithinLock } from './subtreePurge'
 
 const logger = loggerService.withContext('Knowledge:IngestionService')
+const KNOWLEDGE_IMAGE_EXT_SET = new Set<string>(imageExts)
 const KNOWLEDGE_SUPPORTED_FILE_EXT_SET = new Set<string>(knowledgeSupportedFileExts)
 const REINDEX_ALLOWED_STATUSES = new Set<KnowledgeItemStatus>(['completed', 'failed'])
 const DELETE_RECOVERY_ROOT_CHUNK_SIZE = 500
@@ -534,7 +535,10 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       if (item.type !== 'file') {
         throw new Error(`File processing source plan produced for non-file item: ${item.id}`)
       }
-      const processorId = FileProcessorIdSchema.parse(base.fileProcessorId)
+      const isImage = KNOWLEDGE_IMAGE_EXT_SET.has(getFileExt(item.data.relativePath).toLowerCase())
+      // Images always use the global OCR choice (and its platform fallback), never the base's
+      // document-only processor. startTask resolves that default when processorId is omitted.
+      const processorId = isImage ? undefined : FileProcessorIdSchema.parse(base.fileProcessorId)
       const fileProcessing = application.get('FileProcessingService')
       const sourcePath = getKnowledgeBaseFilePath(baseId, item.data.relativePath)
       const processedRelativePath = getProcessedMarkdownRelativePath(item.data.relativePath)
@@ -546,11 +550,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       let started: StartedFileProcessingTask
       try {
         started = await fileProcessing.startTask({
-          feature: 'document_to_markdown',
+          feature: isImage ? 'image_to_text' : 'document_to_markdown',
           file: { kind: 'path', path: sourcePath },
           output: { kind: 'path', path: processedPath },
           context: { dataId: item.id },
-          processorId
+          ...(processorId ? { processorId } : {})
         })
       } catch (error) {
         const isMissingLocalOcrModel =
@@ -915,7 +919,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // A deleting row's pending cleanup still unlinks its paths, so the processed output must not claim them.
     const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
     const reserved = collectKnowledgeReservedRelativePaths(items, { fileProcessorId, excludeItemId: itemId })
-    if (reserved.has(relativePath)) {
+    if (Array.from(reserved).some((name) => name.toLowerCase() === relativePath.toLowerCase())) {
       throw new Error(t('knowledge.file.already_exists', { path: relativePath }))
     }
   }
