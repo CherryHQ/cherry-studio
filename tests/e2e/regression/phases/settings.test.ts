@@ -30,6 +30,7 @@ import { ctrlWheelZoom } from '../scenarios/ctrlWheelZoom'
 import { feishuChannelSettings } from '../scenarios/feishuChannelSettings'
 import { fontsAndZoom } from '../scenarios/fontsAndZoom'
 import { longUserMessageExpansion } from '../scenarios/longUserMessageExpansion'
+import { mp154UsageOverview } from '../scenarios/mp154UsageOverview'
 import { networkProxySettings } from '../scenarios/networkProxySettings'
 import { notificationSettings } from '../scenarios/notificationSettings'
 
@@ -1351,4 +1352,10 @@ test(...caseDefinition('MP-114'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-147'), async ({ app, mainWindow }, testInfo) => {
   await longUserMessageExpansion(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-154'), async ({ app, mainWindow: page }, testInfo) => {
+  // 26 real chat sends, chart tooltip sweeps and an app restart exceed the default phase budget on slow runners.
+  test.setTimeout(9 * 60_000)
+  await mp154UsageOverview(app, page, testInfo)
 })

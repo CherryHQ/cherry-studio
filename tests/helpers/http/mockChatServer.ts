@@ -30,6 +30,8 @@ export interface MockChatRequest {
 export interface MockChatServer {
   readonly baseUrl: string
   readonly modelId: string
+  /** Counts incoming chat completion POSTs even if the client cancels the response. */
+  readonly requestCount: number
   /** Receives requests in arrival order. Timeout and server shutdown reject the wait. */
   nextRequest(timeoutMs?: number): Promise<MockChatRequest>
   /** Closes all connections, including unfinished streams, and rejects pending waits. */
@@ -140,6 +142,7 @@ export async function startMockChatServer(options: { rejectOwnStore?: boolean } 
   /** Requests that reached the server but not the chat route, for diagnosing wrong base URLs. */
   const unexpected: string[] = []
   const waiters = new Set<{ resolve(request: MockChatRequest): void; reject(error: Error): void }>()
+  let requestCount = 0
   let requestId = 0
   let closing = false
   let closePromise: Promise<void> | undefined
@@ -156,6 +159,7 @@ export async function startMockChatServer(options: { rejectOwnStore?: boolean } 
       return
     }
 
+    requestCount += 1
     const receive = async () => {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
@@ -217,6 +221,9 @@ export async function startMockChatServer(options: { rejectOwnStore?: boolean } 
   return {
     baseUrl: `http://127.0.0.1:${address.port}/v1`,
     modelId,
+    get requestCount() {
+      return requestCount
+    },
     nextRequest(timeoutMs = 10_000) {
       if (closing) return Promise.reject(new Error('Mock chat server is closed'))
       const request = requests.shift()
