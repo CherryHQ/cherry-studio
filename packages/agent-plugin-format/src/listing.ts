@@ -50,7 +50,11 @@ export function readChangelog(bytes: Uint8Array, expectedVersion?: string): Plug
     const heading = !inFence ? line.match(/^##[ \t]+([^\n]+?)[ \t]*$/) : null
     if (heading) {
       flush()
-      const version = heading[1].trim()
+      // CommonMark allows an optional closing sequence of hashes on an ATX heading, so `## 1.2.0 ##` is the same
+      // heading as `## 1.2.0`. Validation follows Markdown and accepts both; the reader used to fold the closing
+      // hashes into the version, fail `isReleaseVersion`, and reject the whole changelog, which left the
+      // marketplace with no release notes at all.
+      const version = heading[1].trim().replace(/[ \t]+#+$/, '')
       const previous = currentVersion
       if (
         !isReleaseVersion(version) ||
