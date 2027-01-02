@@ -131,6 +131,7 @@ export default defineConfig({
     {
       files: ['resources/devtools/**/*.js'],
       globals: {
+        buildCurlCommand: 'readonly',
         chrome: 'readonly'
       }
     },
