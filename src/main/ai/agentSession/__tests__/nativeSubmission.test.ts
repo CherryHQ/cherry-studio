@@ -232,7 +232,7 @@ describe('nativeOutcomeTerminal', () => {
     expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
   })
 
-  it.each(['model_error', 'model-error'])('keeps a native 402 quota rejection local for %s', (code) => {
+  it.each(['model_error', 'model-error', 'insufficient_credits_for_request'])('keeps a native 402 quota rejection local for %s', (code) => {
     const message =
       '402: {"error":{"code":"INSUFFICIENT_TOKENS","message":"Баланс токенов исчерпан. Пополните баланс, чтобы продолжить."}}'
     const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
