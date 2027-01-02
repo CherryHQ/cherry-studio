@@ -45,6 +45,8 @@ export interface CompletedMessagePartLayout {
 
 interface MessagePartLayoutOptions {
   keepIntermediateAssistantText?: boolean
+  /** False for paused replies or pre-steer slices (`isRunBoundary === false`), where text before a trailing tool is mid-turn narration. Defaults to true. */
+  promoteFallbackAnswer?: boolean
 }
 
 export type MessagePartRole = 'hidden' | 'report' | 'subagent-message' | 'process' | 'inline' | 'content'
@@ -180,10 +182,24 @@ export function isProcessDetailPart(part: CherryMessagePart): boolean {
 }
 
 export function projectResultsOnly(entries: readonly PartEntry[], active: boolean): PartEntry[] {
-  return entries.filter(
+  const results = entries.filter(
     ({ part }, index) =>
       !isHiddenPart(part) && !isProcessDetailPart(part) && !isProcessFillerText(entries, index, active)
   )
+  if (active || results.some(({ part }) => !isEmptyContentPart(part) && !isReportToolPart(part))) return results
+
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]
+    if (
+      !isHiddenPart(entry.part) &&
+      isCommentaryTextPart(entry.part) &&
+      isSubstantiveAnswerPart(entry.part) &&
+      !isProcessFillerText(entries, index, false)
+    ) {
+      return results.length ? [...results, entry].sort((a, b) => a.index - b.index) : [entry]
+    }
+  }
+  return results
 }
 
 function isVisibleProcessPart(part: CherryMessagePart): boolean {
@@ -273,14 +289,15 @@ function projectOrderedMessageParts(
 
   for (const [position, entry] of entries.entries()) {
     const { part } = entry
+    const inVisibleAnswer = Boolean(visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end)
     const associated = inlineValue && isAssociatedResultPart(part)
-    inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+    inlineValue = associated || inVisibleAnswer || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     const role = classifyMessagePart(part, { keepIntermediateAssistantText })
     if (
       (position > lastProcessIndex &&
         role !== 'process' &&
         (!process.length || part.type !== 'data-error' || isOutputTruncationErrorPart(part))) ||
-      (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
+      inVisibleAnswer ||
       associated ||
       role === 'inline' ||
       role === 'report' ||
@@ -380,9 +397,105 @@ export function isResultPart(part: CherryMessagePart): boolean {
   return isSubstantiveAnswerPart(part) || isAssociatedResultPart(part)
 }
 
+function isTrailingMetaPart(part: CherryMessagePart): boolean {
+  return part.type === 'reasoning' || part.type === 'data-agent-session-fork' || isOutputTruncationErrorPart(part)
+}
+
+function isCompletedTrailingProcessToolPart(part: CherryMessagePart): boolean {
+  return (
+    isToolUIPart(part) &&
+    isProcessToolPart(part) &&
+    getPartToolName(part) !== 'historical_tool' &&
+    part.state === 'output-available'
+  )
+}
+
+function hasVisibleNonCommentaryAnswer(content: readonly PartEntry[], keepIntermediateAssistantText: boolean): boolean {
+  return content.some(({ part }) => {
+    if (isCommentaryTextPart(part)) return false
+    if (part.type === 'text') {
+      return (
+        isSubstantiveAnswerPart(part) && (keepIntermediateAssistantText || readMessagePhase(part) === 'partial_answer')
+      )
+    }
+    if (isInlineResultToolPart(part)) return true
+    if (part.type === 'data-agent-plan') return isVisibleAgentPlan(part.data)
+    if (part.type === 'data-code' || part.type === 'data-compact' || part.type === 'data-translation') {
+      return isSubstantiveAnswerPart(part)
+    }
+    return false
+  })
+}
+
+function expandContiguousAnswerTextRange(content: readonly PartEntry[], end: number): { start: number; end: number } {
+  let start = end
+  while (
+    content[start - 1]?.part.type === 'text' &&
+    !isSubagentSessionMessagePart(content[start - 1].part) &&
+    !isCommentaryTextPart(content[start - 1].part)
+  ) {
+    start--
+  }
+  return { start, end }
+}
+
+function findCompletedVisibleAnswer(
+  content: readonly PartEntry[],
+  {
+    keepIntermediateAssistantText,
+    promoteFallbackAnswer
+  }: { keepIntermediateAssistantText: boolean; promoteFallbackAnswer: boolean }
+): { start: number; end: number } | undefined {
+  const lastNonReasoningPosition = content.findLastIndex(({ part }) => !isTrailingMetaPart(part))
+  const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
+  if (!lastNonReasoningPart) return undefined
+
+  if (
+    lastNonReasoningPart.type === 'text' &&
+    !isCommentaryTextPart(lastNonReasoningPart) &&
+    isSubstantiveAnswerPart(lastNonReasoningPart)
+  ) {
+    return expandContiguousAnswerTextRange(content, lastNonReasoningPosition)
+  }
+  if (isSubagentSessionMessagePart(lastNonReasoningPart)) {
+    // Keep trailing subagent summaries visible outside the process fold when no main answer follows.
+    let start = lastNonReasoningPosition
+    while (start > 0 && isSubagentSessionMessagePart(content[start - 1].part)) start--
+    return { start, end: lastNonReasoningPosition }
+  }
+
+  if (!promoteFallbackAnswer) return undefined
+
+  let candidateIndex = lastNonReasoningPosition
+  if (isCompletedTrailingProcessToolPart(lastNonReasoningPart)) {
+    candidateIndex--
+    while (
+      candidateIndex >= 0 &&
+      (isTrailingMetaPart(content[candidateIndex].part) ||
+        isCompletedTrailingProcessToolPart(content[candidateIndex].part))
+    ) {
+      candidateIndex--
+    }
+    while (
+      candidateIndex >= 0 &&
+      (content[candidateIndex].part.type === 'file' || content[candidateIndex].part.type === 'data-video') &&
+      isAssociatedResultPart(content[candidateIndex].part)
+    ) {
+      candidateIndex--
+    }
+  }
+
+  const candidate = content[candidateIndex]?.part
+  if (!candidate || candidate.type !== 'text' || !isSubstantiveAnswerPart(candidate)) return undefined
+  if (!isCommentaryTextPart(candidate)) return expandContiguousAnswerTextRange(content, candidateIndex)
+  return hasVisibleNonCommentaryAnswer(content, keepIntermediateAssistantText)
+    ? undefined
+    : { start: candidateIndex, end: candidateIndex }
+}
+
 export function projectCompletedMessageParts(
   entries: readonly PartEntry[],
-  { keepIntermediateAssistantText = false }: MessagePartLayoutOptions = {}
+  { keepIntermediateAssistantText = false, promoteFallbackAnswer = true }: MessagePartLayoutOptions = {}
 ): CompletedMessagePartLayout {
   const visibleEntries = entries.filter(
     ({ part }, position) =>
@@ -396,31 +509,10 @@ export function projectCompletedMessageParts(
     reportEntries.push(entry)
     return false
   })
-  const lastNonReasoningPosition = content.findLastIndex(
-    ({ part }) =>
-      part.type !== 'reasoning' && part.type !== 'data-agent-session-fork' && !isOutputTruncationErrorPart(part)
-  )
-  const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
-  let visibleAnswer: { start: number; end: number } | undefined
-  if (
-    lastNonReasoningPart?.type === 'text' &&
-    !isCommentaryTextPart(lastNonReasoningPart) &&
-    isSubstantiveAnswerPart(lastNonReasoningPart)
-  ) {
-    let start = lastNonReasoningPosition
-    while (
-      content[start - 1]?.part.type === 'text' &&
-      !isSubagentSessionMessagePart(content[start - 1].part) &&
-      !isCommentaryTextPart(content[start - 1].part)
-    )
-      start--
-    visibleAnswer = { start, end: lastNonReasoningPosition }
-  } else if (lastNonReasoningPart && isSubagentSessionMessagePart(lastNonReasoningPart)) {
-    // Keep trailing subagent summaries visible outside the process fold when no main answer follows.
-    let start = lastNonReasoningPosition
-    while (start > 0 && isSubagentSessionMessagePart(content[start - 1].part)) start--
-    visibleAnswer = { start, end: lastNonReasoningPosition }
-  }
+  const visibleAnswer = findCompletedVisibleAnswer(content, {
+    keepIntermediateAssistantText,
+    promoteFallbackAnswer
+  })
   return {
     items: projectOrderedMessageParts(content, keepIntermediateAssistantText, inlineResultIntroductions, visibleAnswer),
     reportEntries
