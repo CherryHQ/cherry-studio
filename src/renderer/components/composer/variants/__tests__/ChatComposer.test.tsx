@@ -72,6 +72,7 @@ const mocks = vi.hoisted(() => ({
   createTopic: vi.fn(),
   updateTopic: vi.fn(),
   setModel: vi.fn(),
+  previewModelSwitch: vi.fn(),
   setDefaultModel: vi.fn(),
   setFiles: vi.fn(),
   setMentionedModels: vi.fn(),
@@ -639,6 +640,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
       isModelPending: mocks.modelPending,
       isModelMissing: mocks.modelMissing ?? (!mocks.assistantLoading && !mocks.modelPending && !mocks.model),
       setModel: mocks.setModel,
+      previewModelSwitch: mocks.previewModelSwitch,
       updateAssistant: mocks.updateAssistant,
       updateAssistantSettings: mocks.updateAssistantSettings
     }
@@ -920,6 +922,8 @@ describe('ChatComposer', () => {
     mocks.createTopic.mockReset()
     mocks.updateTopic.mockReset()
     mocks.setModel.mockReset()
+    mocks.previewModelSwitch.mockReset()
+    mocks.previewModelSwitch.mockReturnValue(undefined)
     mocks.setModel.mockResolvedValue(undefined)
     mocks.setDefaultModel.mockReset()
     mocks.setFiles.mockReset()
@@ -1511,7 +1515,7 @@ describe('ChatComposer', () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
     })
 
-    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'high' })
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'high' }, model.id)
     expect(onSend).toHaveBeenCalledWith('hello', expect.objectContaining({ reasoningEffort: 'high' }))
 
     await act(async () => finishPatch?.())
@@ -1721,7 +1725,8 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenLastCalledWith('client fallback', expect.objectContaining({ reasoningEffort: 'minimal' }))
     expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
     act(() => mocks.speedControlProps?.onReasoningEffortChange('minimal'))
-    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'minimal' })
+    // Persisted against the model the edit belongs to, so switching back restores it.
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'minimal' }, model.id)
     expect(toast.warning).not.toHaveBeenCalled()
   })
 
@@ -1994,6 +1999,41 @@ describe('ChatComposer', () => {
     fireEvent.click(screen.getByText('select model 2'))
 
     expect(mocks.setModel).toHaveBeenCalledWith(modelB, {})
+  })
+
+  it('submits the target model restored effort while the switch PATCH is still pending', async () => {
+    mocks.model = {
+      ...model,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort' as const, values: ['low' as const, 'high' as const] }],
+        selectableEfforts: ['low' as const, 'high' as const]
+      }
+    }
+    mocks.assistant = { ...mocks.assistant, settings: { ...mocks.assistant?.settings, reasoning_effort: 'high' } }
+    mocks.previewModelSwitch.mockReturnValue({ reasoning_effort: 'low' })
+    mocks.setModel.mockReturnValue(new Promise(() => undefined))
+    const onSend = vi.fn()
+
+    render(<ChatComposer topic={topic} onSend={onSend} />)
+
+    fireEvent.click(screen.getByText('select model 2'))
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
+    })
+
+    expect(mocks.previewModelSwitch).toHaveBeenCalledWith(modelB)
+    expect(onSend).toHaveBeenCalledWith('hello', expect.objectContaining({ reasoningEffort: 'low' }))
+  })
+
+  it('attributes a reasoning change to the single selected multi-select model, not the assistant model', () => {
+    render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />)
+
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    fireEvent.click(screen.getByText('select model 2'))
+    act(() => mocks.speedControlProps?.onReasoningEffortChange('high'))
+
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'high' }, modelB.id)
   })
 
   it('filters reranker models from the composer model selector', () => {
@@ -2927,6 +2967,36 @@ describe('ChatComposer', () => {
     expect(mocks.setMentionedModels).toHaveBeenLastCalledWith([
       expect.objectContaining({ id: model.id, supportsFastMode: true })
     ])
+    // The restored effort belongs to the queued item's model, not the model selected when Edit was clicked.
+    const effortCalls = mocks.updateAssistantSettings.mock.calls.filter(([settings]) => 'reasoning_effort' in settings)
+    expect(effortCalls.at(-1)).toEqual([{ reasoning_effort: 'high' }, model.id])
+  })
+
+  it('keeps recalled multi-model effort on the draft without writing another model preference', async () => {
+    mocks.topicPending = true
+    mocks.mentionedModels = [model, modelB]
+    mocks.updateAssistantSettings.mockReturnValue(new Promise(() => undefined))
+    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} />)
+    // The queue is IPC-backed, so seed the recalled multi-model draft (with its effort) directly.
+    await followupQueue.handle('ai.followups.enqueue', {
+      topicId: topic.id,
+      draft: { text: 'multi-model queued', tokens: [] },
+      payload: {
+        text: 'multi-model queued',
+        userMessageParts: [{ type: 'text', text: 'multi-model queued' }],
+        mentionedModels: [model.id, modelB.id],
+        reasoningEffort: 'low'
+      }
+    })
+    const dock = () => getFollowupsDock()!.props
+    expect(dock().items[0].payload.mentionedModels).toHaveLength(2)
+    mocks.updateAssistantSettings.mockClear()
+    await act(async () => dock().onEdit(dock().items[0].id))
+    expect(mocks.updateAssistantSettings.mock.calls.filter(([settings]) => 'reasoning_effort' in settings)).toEqual([])
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'restored', tokens: [] })
+    })
+    expect(getFollowupsDock()!.props.items[0].payload.reasoningEffort).toBe('low')
   })
 
   it('consumes queued items without swapping the edited message into the queue', async () => {
@@ -6477,6 +6547,7 @@ describe('ChatComposer', () => {
                 isModelPending: false,
                 isModelMissing: false,
                 setModel: mocks.setModel,
+                previewModelSwitch: mocks.previewModelSwitch,
                 updateAssistantSettings: mocks.updateAssistantSettings
               }}
             />
@@ -6527,6 +6598,7 @@ describe('ChatComposer', () => {
                 isModelPending: true,
                 isModelMissing: false,
                 setModel: mocks.setModel,
+                previewModelSwitch: mocks.previewModelSwitch,
                 updateAssistantSettings: mocks.updateAssistantSettings
               }}
             />
@@ -6579,6 +6651,7 @@ describe('ChatComposer', () => {
                 isModelPending: false,
                 isModelMissing: false,
                 setModel: mocks.setModel,
+                previewModelSwitch: mocks.previewModelSwitch,
                 updateAssistantSettings: mocks.updateAssistantSettings
               }}
             />
@@ -9883,5 +9956,31 @@ describe('ChatComposer', () => {
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
     expect(mocks.surfaceProps?.sendDisabled).toBe(false)
     reopened.unmount()
+  })
+  it('persists model and reasoning effort atomically from the composer model selector', () => {
+    mocks.model = {
+      ...model,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort' as const, values: ['low' as const, 'high' as const] }],
+        selectableEfforts: ['low' as const, 'high' as const]
+      }
+    }
+    // A pending PATCH keeps the local override alive, which is the state a model switch races.
+    mocks.updateAssistantSettings.mockReturnValue(new Promise(() => undefined))
+    mocks.previewModelSwitch.mockReturnValue({ reasoning_effort: 'high' })
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    act(() => mocks.speedControlProps?.onReasoningEffortChange('low'))
+
+    // The effort edit is persisted against the model that owns it, not against the assistant.
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'low' }, model.id)
+    expect(mocks.setModel).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByText('select model 2'))
+
+    // The switch carries the target model's restored effort in the same call.
+    expect(mocks.setModel).toHaveBeenCalledWith(modelB, { reasoning_effort: 'high' })
   })
 })

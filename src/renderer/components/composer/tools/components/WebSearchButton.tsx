@@ -14,6 +14,7 @@ import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useProviderById } from '@renderer/hooks/useProvider'
+import { useScopedKnowledgeToolSignals } from '@renderer/hooks/useScopedKnowledgeToolSignals'
 import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -27,6 +28,8 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 interface Props {
   assistantId: string
   model?: Model
+  /** Knowledge bases picked in the composer for this message, on top of the assistant's own. */
+  composerKnowledgeBaseIds?: readonly string[]
   launcher: ToolLauncherApi
 }
 
@@ -63,10 +66,15 @@ const WebSearchProviderIcon: FC<{ iconRef?: IconRef; providerName?: string }> = 
   )
 }
 
-const useWebSearchToolController = ({ assistantId, launcher, model: submittedModel }: Props) => {
+const useWebSearchToolController = ({
+  assistantId,
+  launcher,
+  composerKnowledgeBaseIds,
+  model: submittedModel
+}: Props) => {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { assistant, model: assistantModel, updateAssistant } = useAssistant(assistantId)
+  const { assistant, model: assistantModel, updateAssistantSettings } = useAssistant(assistantId)
   const model = submittedModel ?? assistantModel
   const { provider: modelProvider } = useProviderById(model?.providerId)
   const {
@@ -77,6 +85,11 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
   } = useWebSearchProviders()
   const [modelToolsPreferred] = usePreference('chat.web_search.model_tools_preferred')
 
+  const scopedKnowledgeTools = useScopedKnowledgeToolSignals(
+    composerKnowledgeBaseIds?.length
+      ? [...(assistant?.knowledgeBaseIds ?? []), ...composerKnowledgeBaseIds]
+      : assistant?.knowledgeBaseIds
+  )
   const enableWebSearch = assistant?.settings.enableWebSearch ?? false
   const effectiveSearchProvider = resolveReadyWebSearchProvider(
     providers,
@@ -92,20 +105,22 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
     : undefined
   const clientSearchAvailable = Boolean(effectiveSearchProvider)
   const clientFetchAvailable = Boolean(effectiveFetchProvider)
-  // Same resolver as the main process; MCP mode stands in for the request's
-  // eventual function tools, which only exist at build time.
-  const { webSearch: webSearchRoute, reasons } =
-    model && assistant
-      ? resolveWebToolRoutes(model, modelProvider, {
-          webSearchEnabled: true,
-          clientSearchAvailable,
-          clientFetchAvailable,
-          modelToolsPreferred,
-          endpointType: modelProvider ? resolveSearchEndpointType(modelProvider, model) : undefined,
-          hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled',
-          reasoningEffort: assistant.settings.reasoning_effort
-        })
-      : { webSearch: 'none' as const, reasons: undefined }
+  // Predict the request's persistent MCP and scoped KB function tools.
+  const {
+    webSearch: webSearchRoute,
+    webFetch: webFetchRoute,
+    reasons
+  } = model && assistant
+    ? resolveWebToolRoutes(model, modelProvider, {
+        webSearchEnabled: true,
+        clientSearchAvailable,
+        clientFetchAvailable,
+        modelToolsPreferred,
+        endpointType: modelProvider ? resolveSearchEndpointType(modelProvider, model) : undefined,
+        hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled' || scopedKnowledgeTools,
+        reasoningEffort: assistant.settings.reasoning_effort
+      })
+    : { webSearch: 'none' as const, reasons: undefined }
   const searchUnavailableReason = webSearchRoute === 'none' ? (reasons?.webSearch ?? 'no-backend') : undefined
   const activeProviderId = effectiveSearchProvider?.id
   const activeProviderName = effectiveSearchProvider?.name
@@ -125,7 +140,9 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
         return
       }
       if (enableWebSearch) {
-        void updateAssistant({ settings: { enableWebSearch: false } })
+        // The remembered choice belongs to the model these controls act on, which in multi-select is
+        // the composer's selected model rather than the assistant's bound one.
+        void updateAssistantSettings({ enableWebSearch: false }, model.id)
         return
       }
 
@@ -158,9 +175,9 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
         return
       }
 
-      void updateAssistant({ settings: { enableWebSearch: true } })
+      void updateAssistantSettings({ enableWebSearch: true }, model.id)
     },
-    [assistant, disabledReason, enableWebSearch, navigate, t, updateAssistant, model, searchUnavailableReason]
+    [assistant, disabledReason, enableWebSearch, navigate, t, updateAssistantSettings, model, searchUnavailableReason]
   )
 
   const ariaLabel = enableWebSearch ? t('common.close') : t('chat.input.web_search.label')
@@ -182,7 +199,13 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
               })
             : t('chat.input.web_search.route.client', { provider: effectiveSearchProvider.name })
         : undefined
-  const tooltipTitle = disabledReason ?? routeHint ?? false
+  // The flag can stay on while only fetch is served (a withdrawn builtin search route
+  // over a conflict, with a ready client fetch): say so instead of implying search works.
+  const fetchOnlyHint =
+    enableWebSearch && webSearchRoute === 'none' && webFetchRoute !== 'none'
+      ? t('chat.input.web_search.route.fetch_only')
+      : undefined
+  const tooltipTitle = disabledReason ?? fetchOnlyHint ?? routeHint ?? false
 
   const icon = useMemo(
     () => <WebSearchProviderIcon iconRef={providerIconRef} providerName={activeProviderName} />,

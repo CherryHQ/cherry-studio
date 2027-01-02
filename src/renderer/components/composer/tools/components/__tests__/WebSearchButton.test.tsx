@@ -16,7 +16,7 @@ import webSearchTool from '../../definitions/webSearchTool'
 import WebSearchButton from '../WebSearchButton'
 
 const mocks = vi.hoisted(() => ({
-  updateAssistant: vi.fn(),
+  updateAssistantSettings: vi.fn(),
   navigate: vi.fn(),
   assistant: undefined as any,
   model: undefined as Model | undefined,
@@ -105,7 +105,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
   useAssistant: () => ({
     assistant: mocks.assistant,
     model: mocks.model,
-    updateAssistant: mocks.updateAssistant
+    updateAssistantSettings: mocks.updateAssistantSettings
   })
 }))
 
@@ -213,6 +213,72 @@ describe('WebSearchButton', () => {
     })
   })
 
+  it.each([
+    [['kb-1'], 1, true],
+    [[], 1, false],
+    [['kb-1'], 0, false]
+  ] as const)('reconciles Gemini control for scoped KBs %j with total %s', (ids, total, disabled) => {
+    mocks.assistant.knowledgeBaseIds = [...ids]
+    mocks.provider = {
+      id: 'gemini',
+      serverTools: [{ id: 'web-search', modelScope: 'model-dependent', vendors: ['gemini'] }]
+    }
+    mocks.model = {
+      ...mocks.model!,
+      providerId: 'gemini',
+      apiModelId: 'gemini-2.5-pro',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    MockUseDataApiUtils.mockQueryData('/knowledge-bases', { total, items: [] })
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+    expect(screen.getByRole('button', { name: 'chat.input.web_search.label' }).hasAttribute('disabled')).toBe(disabled)
+  })
+
+  it('disables the Gemini control when a composer-selected knowledge base adds a function tool', () => {
+    mocks.assistant.knowledgeBaseIds = []
+    mocks.provider = {
+      id: 'gemini',
+      serverTools: [{ id: 'web-search', modelScope: 'model-dependent', vendors: ['gemini'] }]
+    }
+    mocks.model = {
+      ...mocks.model!,
+      providerId: 'gemini',
+      apiModelId: 'gemini-2.5-pro',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    MockUseDataApiUtils.mockQueryData('/knowledge-bases', { total: 1, items: [] })
+    render(
+      <WebSearchButton assistantId="assistant-1" launcher={launcherApi} composerKnowledgeBaseIds={['kb-composer']} />
+    )
+    expect(screen.getByRole('button', { name: 'chat.input.web_search.label' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('names the fetch-only state when the flag stays on without a search route', () => {
+    // A ready client fetch keeps the saved flag alive over the Gemini function-tool
+    // conflict, so the control must say that only fetch is being served.
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_fetch_urls_provider', 'exa-mcp')
+    mocks.assistant.knowledgeBaseIds = []
+    mocks.assistant.settings = { ...mocks.assistant.settings, enableWebSearch: true }
+    mocks.provider = {
+      id: 'gemini',
+      serverTools: [{ id: 'web-search', modelScope: 'model-dependent', vendors: ['gemini'] }]
+    }
+    mocks.model = {
+      ...mocks.model!,
+      providerId: 'gemini',
+      apiModelId: 'gemini-2.5-pro',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    MockUseDataApiUtils.mockQueryData('/knowledge-bases', { total: 1, items: [] })
+    render(
+      <WebSearchButton assistantId="assistant-1" launcher={launcherApi} composerKnowledgeBaseIds={['kb-composer']} />
+    )
+    const [launcher] = vi.mocked(launcherApi.registerLaunchers).mock.lastCall![0]
+    expect(launcher.active).toBe(true)
+    expect(launcher.disabled).toBe(false)
+    expect(launcher.tooltip).toBe('chat.input.web_search.route.fetch_only')
+  })
+
   it.each([true, false])('uses submitted search eligibility when Astra is selected = %s', (selected) => {
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
     const unsupported = mocks.model!
@@ -226,9 +292,12 @@ describe('WebSearchButton', () => {
     mocks.model = selected ? unsupported : astra
     const model = selected ? astra : unsupported
     const Runtime = webSearchTool.composer!.runtime!
-    const context = { assistant: mocks.assistant, model, launcher: launcherApi } as React.ComponentProps<
-      typeof Runtime
-    >['context']
+    const context = {
+      assistant: mocks.assistant,
+      model,
+      launcher: launcherApi,
+      state: { selectedKnowledgeBases: [] }
+    } as unknown as React.ComponentProps<typeof Runtime>['context']
     render(<Runtime context={context} />)
 
     const [launcher] = vi.mocked(launcherApi.registerLaunchers).mock.lastCall![0]
@@ -236,7 +305,7 @@ describe('WebSearchButton', () => {
     expect(mocks.providerLookupId).toBe(model.providerId)
     if (selected) {
       launcher.action?.({ source: 'popover', quickPanel: {} as never })
-      expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } })
+      expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ enableWebSearch: true }, expect.any(String))
     } else {
       expect(launcher.disabledReason).toBe('chat.input.web_search.builtin.disabled_content')
     }
@@ -259,7 +328,7 @@ describe('WebSearchButton', () => {
     confirmOptions.focusOnClose?.()
 
     expect(button).toHaveFocus()
-    expect(mocks.updateAssistant).not.toHaveBeenCalled()
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
   })
 
   it('does not restore trigger focus after confirming the missing-provider navigation', async () => {
@@ -292,8 +361,30 @@ describe('WebSearchButton', () => {
     render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
     expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.builtin')
     fireEvent.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
-    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    await waitFor(() =>
+      expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ enableWebSearch: true }, expect.any(String))
+    )
     expect(popup.confirm).not.toHaveBeenCalled()
+  })
+
+  it('remembers the toggle against the submitted model, not the assistant binding', async () => {
+    // Multi-select lets the composer act on a model the assistant is not bound to. The remembered
+    // choice has to name that model, or it lands on the bound one and is restored for the wrong model.
+    mocks.provider = {
+      id: 'anthropic',
+      serverTools: [{ id: 'web-search', modelScope: 'all-chat-models' }]
+    }
+    mocks.assistant.modelId = 'anthropic::claude-a'
+    // The default fixture is already the submitted model; spreading it widens `id` off its template type.
+    const submitted = mocks.model!
+
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} model={submitted} />)
+    fireEvent.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
+
+    await waitFor(() =>
+      expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ enableWebSearch: true }, submitted.id)
+    )
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalledWith(expect.anything(), 'anthropic::claude-a')
   })
 
   it('enables model-native search when configured services are preferred but unavailable', async () => {
@@ -306,7 +397,9 @@ describe('WebSearchButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
 
-    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    await waitFor(() =>
+      expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ enableWebSearch: true }, expect.any(String))
+    )
     expect(popup.confirm).not.toHaveBeenCalled()
   })
 
@@ -328,7 +421,7 @@ describe('WebSearchButton', () => {
     fireEvent.click(button)
 
     expect(toast.warning).not.toHaveBeenCalled()
-    expect(mocks.updateAssistant).not.toHaveBeenCalled()
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
   })
 
   it('enables web search with an external provider when the model can call tools', async () => {
@@ -342,7 +435,9 @@ describe('WebSearchButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
 
-    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    await waitFor(() =>
+      expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ enableWebSearch: true }, expect.any(String))
+    )
   })
 
   it('enables Zhipu web search with an enabled model provider API key', async () => {
@@ -360,7 +455,9 @@ describe('WebSearchButton', () => {
 
     await user.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
 
-    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    await waitFor(() =>
+      expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ enableWebSearch: true }, expect.any(String))
+    )
     expect(popup.confirm).not.toHaveBeenCalled()
   })
 
@@ -377,7 +474,9 @@ describe('WebSearchButton', () => {
 
     await user.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
 
-    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    await waitFor(() =>
+      expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ enableWebSearch: true }, expect.any(String))
+    )
     expect(popup.confirm).not.toHaveBeenCalled()
   })
 

@@ -13,7 +13,14 @@ export interface ChatContextUsageSource {
 
 export type ChatComposerResolvedContext = Pick<
   ReturnType<typeof useAssistant>,
-  'assistant' | 'isLoading' | 'model' | 'isModelPending' | 'isModelMissing' | 'setModel' | 'updateAssistantSettings'
+  | 'assistant'
+  | 'isLoading'
+  | 'model'
+  | 'isModelPending'
+  | 'isModelMissing'
+  | 'setModel'
+  | 'previewModelSwitch'
+  | 'updateAssistantSettings'
 >
 
 export interface ChatComposerState {

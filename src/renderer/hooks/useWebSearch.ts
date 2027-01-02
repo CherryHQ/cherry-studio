@@ -87,8 +87,11 @@ export const useWebSearchProviders = () => {
       return []
     }
 
+    // `usePreference` exposes the schema default, but a stored `null` (or a
+    // bare test double) can still surface here.
+    const overrides = providerOverrides ?? {}
     return PRESETS_WEB_SEARCH_PROVIDERS.map((preset) => {
-      const override = providerOverrides[preset.id]
+      const override = overrides[preset.id]
       const apiKeys = trimStringList(override?.apiKeys ?? [])
 
       return {
@@ -96,8 +99,9 @@ export const useWebSearchProviders = () => {
         apiKeys:
           preset.id === 'zhipu'
             ? trimStringList(
-                zhipuModelApiKeys?.keys.filter((item) => item.isEnabled && item.hasKey).map((item) => item.maskedKey) ??
-                  []
+                zhipuModelApiKeys?.keys
+                  ?.filter((item) => item.isEnabled && item.hasKey)
+                  .map((item) => item.maskedKey) ?? []
               )
             : apiKeys,
         capabilities: preset.capabilities.map((capability) => {

@@ -7,7 +7,7 @@ import { useQuery } from '@data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import type { DataRequest, DataResponse } from '@shared/data/api/types'
 
-import { useMcpServerMutations, useMcpServers } from '../useMcpServer'
+import { useActiveMcpServers, useMcpServerMutations, useMcpServers } from '../useMcpServer'
 
 vi.unmock('@data/DataApiService')
 vi.unmock('@data/hooks/useDataApi')
@@ -110,4 +110,26 @@ it('refreshes /mcp-event-subscriptions when disabling or removing an MCP server'
     )
   })
   ipcRequest.mockRestore()
+})
+
+it('keeps the active server list unknown when the first read fails', async () => {
+  // A failed first read must not look like "no MCP servers": Main can still resolve a linked
+  // server, so callers predicting request-time tools have to stay conservative.
+  const request = vi.fn<(req: DataRequest) => Promise<DataResponse>>().mockRejectedValue(new Error('list unavailable'))
+  vi.stubGlobal('api', { ...window.api, dataApi: { request } })
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(SWRConfig, { value: { provider: () => new Map(), dedupingInterval: 0 } }, children)
+
+  const { result } = renderHook(() => useActiveMcpServers(), { wrapper })
+  await waitFor(() => expect(request).toHaveBeenCalled())
+  await waitFor(() => expect(result.current).toBeUndefined())
+
+  // A later successful read does resolve, so the unknown state is not sticky.
+  request.mockImplementation(async (req) => ({
+    id: req.id,
+    status: 200,
+    data: { items: [{ id: 'srv-1', name: 'linked', isActive: true, type: 'stdio' }], total: 1 }
+  }))
+  const { result: recovered } = renderHook(() => useActiveMcpServers(), { wrapper })
+  await waitFor(() => expect(recovered.current?.map((server) => server.id)).toEqual(['srv-1']))
 })

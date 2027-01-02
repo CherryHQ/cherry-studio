@@ -552,6 +552,7 @@ const ChatComposerInner = ({
     isModelPending,
     isModelMissing,
     setModel,
+    previewModelSwitch,
     updateAssistantSettings
   } = resolvedContext ?? loadedContext
   const { updateTopic } = useTopicMutations()
@@ -769,7 +770,10 @@ const ChatComposerInner = ({
       if (!nextModel) return
       if (!assistant) return
 
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
+      // The effort the switch will actually write: the target's remembered choice, reconciled,
+      // not the outgoing model's. A send during the pending PATCH uses it.
+      const nextReasoningEffort =
+        previewModelSwitch(nextModel)?.reasoning_effort ?? resolveReasoningEffortForModel(nextModel, reasoningEffort)
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: assistant.id,
@@ -795,7 +799,7 @@ const ChatComposerInner = ({
           throw error
         })
     },
-    [assistant, reasoningEffort, reasoningOverride, setModel]
+    [assistant, previewModelSwitch, reasoningEffort, reasoningOverride, setModel]
   )
 
   const {
@@ -1174,15 +1178,20 @@ const ChatComposerInner = ({
   }, [speedControlModel?.supportsFastMode])
 
   const handleReasoningEffortChange = useCallback(
-    (option: ReasoningEffortOption) => {
+    // `owner` names the model whose preference this edit belongs to when the caller has just changed the
+    // selection and this render's `effectiveSubmittedModel` is still the previous one (queued-draft restore).
+    (option: ReasoningEffortOption, owner?: { model?: Model }) => {
       if (!selectedAssistantId) return
+      const ownerModel = owner ? owner.model : effectiveSubmittedModel
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: selectedAssistantId,
         value: option,
         version
       })
-      void updateAssistantSettings({ reasoning_effort: option })
+      // A recalled multi-model draft has no single preference owner. Keep its effort local.
+      if (owner && !ownerModel) return
+      void updateAssistantSettings({ reasoning_effort: option }, ownerModel?.id)
         .then(() => {
           setReasoningOverride((current) => (current?.version === version ? null : current))
         })
@@ -1191,7 +1200,7 @@ const ChatComposerInner = ({
           logger.warn('Failed to persist reasoning effort', { error })
         })
     },
-    [selectedAssistantId, updateAssistantSettings]
+    [effectiveSubmittedModel, selectedAssistantId, updateAssistantSettings]
   )
   const handleReasoningSummaryChange = useCallback(
     (summary: ReasoningSummary) => {
@@ -2006,7 +2015,12 @@ const ChatComposerInner = ({
       }
       const queuedReasoningSelection =
         item.payload.reasoningEffortSelection ?? item.payload.reasoningEffort ?? 'default'
-      if (queuedReasoningSelection !== reasoningEffort) handleReasoningEffortChange(queuedReasoningSelection)
+      if (queuedReasoningSelection !== reasoningEffort) {
+        // The selection just changed above; this render still holds the previous model, so name the owner.
+        handleReasoningEffortChange(queuedReasoningSelection, {
+          model: queuedModels.length === 1 ? queuedModels[0] : undefined
+        })
+      }
       handleServiceTierChange(item.payload.serviceTier ?? 'standard')
       setFastMode(item.payload.fastMode === true)
     },
@@ -2323,7 +2337,13 @@ const ChatComposerInner = ({
             reasoningSummary: assistant?.settings.reasoning_summary,
             serviceTier,
             fastMode,
-            onReasoningEffortChange: handleReasoningEffortChange,
+            // Name the owner explicitly when the composer is on one selected model: the
+            // assistant's own model is not what the user is editing in that case.
+            onReasoningEffortChange: (option) =>
+              handleReasoningEffortChange(
+                option,
+                mentionedModels.length === 1 ? { model: mentionedModels[0] } : undefined
+              ),
             onReasoningSummaryChange: handleReasoningSummaryChange,
             onServiceTierChange: handleServiceTierChange,
             onFastModeChange: setFastMode
@@ -2336,6 +2356,7 @@ const ChatComposerInner = ({
       handleReasoningSummaryChange,
       handleServiceTierChange,
       reasoningEffort,
+      mentionedModels,
       serviceTier,
       speedControlModel,
       unavailableReasoningEfforts

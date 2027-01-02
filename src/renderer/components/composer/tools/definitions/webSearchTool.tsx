@@ -17,10 +17,21 @@ const webSearchTool = defineTool({
 
   visibleInScopes: WEB_SEARCH_TOOLBAR_MANIFEST.visibleInScopes,
 
+  // The composer-selected knowledge bases add a KB function tool to the request, so the control must see them.
+  dependencies: {
+    state: ['selectedKnowledgeBases'] as const,
+    actions: [] as const
+  },
+
   condition: ({ assistant, session }) => session?.agentType !== 'local' && Boolean(assistant),
   composer: {
     runtime: ({ context }) => (
-      <WebSearchToolRuntime assistantId={context.assistant!.id} model={context.model} launcher={context.launcher} />
+      <WebSearchToolRuntime
+        assistantId={context.assistant!.id}
+        model={context.model}
+        launcher={context.launcher}
+        composerKnowledgeBaseIds={context.state.selectedKnowledgeBases.map((base) => base.id)}
+      />
     )
   }
 })
