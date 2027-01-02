@@ -893,6 +893,30 @@ describe('TranslatePage', () => {
     expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('')
   })
 
+  it('explains a completed OCR task with no readable text instead of reporting success', async () => {
+    fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
+
+    const { rerender } = render(<TranslatePage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+
+    await waitFor(() => expect(fileMock.startTask).toHaveBeenCalledTimes(1))
+
+    publishOcrTask({
+      ...ocrTaskFields(),
+      status: 'completed',
+      artifact: { kind: 'text', format: 'plain', text: '' }
+    })
+    rerender(<TranslatePage />)
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('translate.files.error.ocr'))
+    const formattedError = translateCoreMock.formatErrorMessageWithPrefix.mock.calls.at(-1)?.[0] as Error | undefined
+    expect(formattedError?.message).toBe('error.ocr_detail_empty')
+    expect(toast.success).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).not.toBeDisabled())
+    expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('')
+  })
+
   it('locally cancels OCR from the overlay and ignores the task completing later', async () => {
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
 

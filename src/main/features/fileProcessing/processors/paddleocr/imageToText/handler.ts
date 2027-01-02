@@ -51,10 +51,34 @@ export const paddleImageToTextHandler: FileProcessingCapabilityHandler<'image_to
         }
 
         const result = await client.ocr({ filePath: file.path, model }, { signal: executionContext.signal })
+        if (!Array.isArray(result.pages)) {
+          throw new Error('PaddleOCR image OCR returned malformed pages (expected an array)')
+        }
         const text = result.pages
           .flatMap((p) => {
-            const recTexts = (p.prunedResult as { rec_texts?: unknown })?.rec_texts
-            return Array.isArray(recTexts) ? recTexts.filter((value): value is string => typeof value === 'string') : []
+            // The SDK types `prunedResult` as `unknown` and forwards present
+            // values unchecked, so a non-object container (e.g. the string
+            // `"recognized text"`) is malformed output, not a blank image.
+            if (!p || typeof p !== 'object') {
+              throw new Error('PaddleOCR image OCR returned malformed page (expected an object)')
+            }
+            const prunedResult: unknown = p.prunedResult
+            if (
+              prunedResult !== undefined &&
+              (typeof prunedResult !== 'object' || prunedResult === null || Array.isArray(prunedResult))
+            ) {
+              throw new Error('PaddleOCR image OCR returned malformed prunedResult (expected an object)')
+            }
+            const recTexts =
+              prunedResult !== undefined && 'rec_texts' in prunedResult ? prunedResult.rec_texts : undefined
+            if (recTexts === undefined) return []
+            // A present-but-malformed rec_texts is a processor failure, not a
+            // blank image: keep it out of the empty-result message so chat
+            // routing surfaces it as `ocr_detail_failed` instead of omitting.
+            if (!Array.isArray(recTexts) || recTexts.some((value) => typeof value !== 'string')) {
+              throw new Error('PaddleOCR image OCR returned malformed rec_texts (expected a string array)')
+            }
+            return recTexts
           })
           .join('\n')
           .trim()
