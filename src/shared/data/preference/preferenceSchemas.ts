@@ -516,6 +516,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.code_cli.configs': PreferenceTypes.CodeCliConfigs
     // target-key-definitions/complex/complex
+    'feature.code_cli.selected_agent': string
+    // target-key-definitions/complex/complex
     'feature.code_cli.workspace': PreferenceTypes.CodeCliWorkspace
     // redux/preprocess/defaultProvider
     'feature.file_processing.default_document_to_markdown': PreferenceTypes.FileProcessorId | null
@@ -1081,6 +1083,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.code_cli.agent_order': [],
     'feature.code_cli.auto_update': true,
     'feature.code_cli.configs': {},
+    'feature.code_cli.selected_agent': '',
     'feature.code_cli.workspace': {},
     'feature.file_processing.default_document_to_markdown': null,
     'feature.file_processing.default_image_to_text': null,

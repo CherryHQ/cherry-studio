@@ -43,6 +43,7 @@ import {
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -94,6 +95,12 @@ import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 
 import { useRuntimeProvenance } from '../hooks/useRuntimeProvenance'
 import { LocalAgentAdvancedSettings } from './LocalAgentAdvancedSettings'
+import {
+  DEFAULT_SELECTED_AGENT_ID,
+  fallbackSelectedId,
+  initialSelectedId,
+  selectionExists
+} from './localAgentDirectorySelection'
 import { LocalAgentLogin } from './LocalAgentLogin'
 import { LocalAgentTerminalDialog } from './LocalAgentTerminalDialog'
 import { LocalAgentWebUiActions } from './LocalAgentWebUiActions'
@@ -185,16 +192,21 @@ export function LocalAgentDirectory({
 }: {
   routePath?: '/app/local-agents' | '/settings/local-agents'
   getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly MenuAction[]
-  renderCliConfig?: (tool: string) => ReactNode
+  renderCliConfig?: (tool: string, onDirtyChange: (dirty: boolean) => void) => ReactNode
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
 }) {
   const { t } = useTranslation()
   const closeConversationTabs = useCloseConversationTabs()
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
+  const [lastSelectedId, setLastSelectedId] = usePreference('feature.code_cli.selected_agent')
   const [autoUpdate, setAutoUpdate] = usePreference('feature.code_cli.auto_update')
   const sharedInstallingAgents = useSharedCacheValue('feature.local_agent.installing')
-  const { agents, refetch } = useAgents({ includeDisabledLocal: true })
-  const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
+  const { agents, refetch, isLoading: agentsLoading } = useAgents({ includeDisabledLocal: true })
+  const {
+    data: archivedAgents,
+    isLoading: archivedAgentsLoading,
+    refetch: refetchArchivedAgents
+  } = useQuery('/agents', {
     query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
   })
   useDataChange('/agents', () => void refetchArchivedAgents())
@@ -203,6 +215,7 @@ export function LocalAgentDirectory({
     confirmed: new Set<string>()
   }))
   const [detecting, setDetecting] = useState(false)
+  const [initialDetectionSettled, setInitialDetectionSettled] = useState(false)
   const [query, setQuery] = useState('')
   const search: { id?: string; tool?: CodeCli } = useSearch({ strict: false })
   const navigate = useNavigate()
@@ -211,8 +224,25 @@ export function LocalAgentDirectory({
     (search.tool &&
       (LOCAL_AGENT_PRESETS.find((preset) => getLocalAgentCliToolId(preset.id) === search.tool)?.id ??
         `cli:${search.tool}`))
-  const [selected, setSelected] = useState(requestedId ?? 'claude')
+  const [committedSelection, setSelected] = useState(requestedId)
+  const [advancedDirty, setAdvancedDirty] = useState(false)
+  const [cliConfigDirty, setCliConfigDirty] = useState(false)
+  // The followed value is frozen while an unsaved draft is open in either editor, the Advanced Settings
+  // form or the CLI configuration editor: a selection made in another window is navigation for this
+  // page, not a silent switch that would unmount the editor and discard the draft without confirmation.
+  const draftDirty = advancedDirty || cliConfigDirty
+  const followedSelection = useRef(lastSelectedId)
+  const selected = initialSelectedId(committedSelection, draftDirty ? followedSelection.current : lastSelectedId)
+  const selectedAgentPrefReady = preferenceService.isCached('feature.code_cli.selected_agent')
+  const agentOrderReady = preferenceService.isCached('feature.code_cli.agent_order')
   const [pendingSelection, setPendingSelection] = useState<string>()
+  useEffect(() => {
+    if (!draftDirty) {
+      followedSelection.current = lastSelectedId
+      return
+    }
+    if (lastSelectedId && lastSelectedId !== followedSelection.current) setPendingSelection(lastSelectedId)
+  }, [lastSelectedId, draftDirty])
   const [openMenuId, setOpenMenuId] = useState<string>()
   const archivingAgent = useRef(false)
   const [installingAgents, setInstallingAgents] = useState<Map<string, string | undefined>>(() => new Map())
@@ -267,7 +297,10 @@ export function LocalAgentDirectory({
         if (manual) toast.error(getErrorMessage(error))
       }
     } finally {
-      if (request === detectionRequest.current) setDetecting(false)
+      if (request === detectionRequest.current) {
+        setDetecting(false)
+        setInitialDetectionSettled(true)
+      }
     }
   }, [])
   const invalidateDetections = useCallback(() => {
@@ -327,14 +360,75 @@ export function LocalAgentDirectory({
       : undefined
   const cliTool = entry?.preset ? getLocalAgentCliToolId(entry.preset.id) : undefined
   const syncRequestedSelection = useEffectEvent((id: string) => {
-    if (id !== selected && id !== entry?.id && id !== entry?.agent?.id) setPendingSelection(id)
+    if (id === selected || id === entry?.id || id === entry?.agent?.id) {
+      // This route is explicit even if it matches the provisional or restored row.
+      if (!committedSelection) setSelected(id)
+      return
+    }
+    setPendingSelection(id)
   })
   useEffect(() => {
     if (requestedId) syncRequestedSelection(requestedId)
   }, [requestedId])
+  // Restore from the live preference until the page commits a selection. Never write a
+  // restored (possibly stale) cache value back to the preference queue on mount.
+  const committedEntryId = committedSelection ? entry?.id : undefined
+  const persistSelection = useEffectEvent((id: string) => {
+    // The cache can still hold an older write while a different choice is queued.
+    void setLastSelectedId(id).catch((error) => logger.warn('Failed to save selected local agent', error as Error))
+  })
   useEffect(() => {
-    if (pendingSelection && entry?.id.startsWith('cli:')) navigateToSelection()
-  }, [pendingSelection, entry?.id, navigateToSelection])
+    if (selectedAgentPrefReady && committedEntryId) persistSelection(committedEntryId)
+  }, [selectedAgentPrefReady, committedEntryId])
+  // The persisted selection can outlive its entry (e.g. a custom agent deleted outside
+  // this page); fall back to the user's top listed entry rather than render a blank
+  // detail pane. Existence is judged against the listed entries, not the broad ones: an
+  // archived custom agent is still resolvable by an explicit deep link (that path returns
+  // above), but a stale persisted id must not keep the pane on it after it left the list.
+  useEffect(() => {
+    // A route-requested entry may load late; the page waits for it, so never reset it.
+    // Archived agents resolve through their own query, so wait for both before concluding
+    // a selection is stale.
+    if (
+      requestedId ||
+      !selectedAgentPrefReady ||
+      !agentOrderReady ||
+      !initialDetectionSettled ||
+      agentsLoading ||
+      archivedAgentsLoading ||
+      // Never swap the pane out from under an unsaved draft: an archive that arrives while the
+      // editor is open would otherwise destroy the draft without the discard confirmation.
+      draftDirty ||
+      selected === 'custom-new'
+    )
+      return
+    if (selectionExists(selected, listedEntries)) return
+    const fallback = fallbackSelectedId(listedEntries)
+    if (fallback) setSelected(fallback)
+  }, [
+    requestedId,
+    selectedAgentPrefReady,
+    agentOrderReady,
+    initialDetectionSettled,
+    agentsLoading,
+    archivedAgentsLoading,
+    draftDirty,
+    entries,
+    listedEntries,
+    selected
+  ])
+  const currentEntryId = entry?.id
+  const pendingEntryExists =
+    pendingSelection !== undefined && (pendingSelection === 'custom-new' || selectionExists(pendingSelection, entries))
+  useEffect(() => {
+    // When no details are mounted there is no draft or busy state to guard,
+    // and no child that can commit a valid row or route selection for us.
+    if (
+      pendingSelection &&
+      (currentEntryId?.startsWith('cli:') || (!currentEntryId && selected !== 'custom-new' && pendingEntryExists))
+    )
+      navigateToSelection()
+  }, [pendingSelection, currentEntryId, selected, pendingEntryExists, navigateToSelection])
 
   const archiveAgent = async (agent: AgentEntity) => {
     if (archivingAgent.current) return
@@ -352,9 +446,9 @@ export function LocalAgentDirectory({
       }
       closeConversationTabs('agents', result.deletedSessionIds ?? [])
       if (entry?.id === agent.id) {
-        setSelected('claude')
+        setSelected(DEFAULT_SELECTED_AGENT_ID)
         setPendingSelection(undefined)
-        void navigate({ to: routePath, search: { id: 'claude' }, replace: true })
+        void navigate({ to: routePath, search: { id: DEFAULT_SELECTED_AGENT_ID }, replace: true })
       }
       await Promise.allSettled([refetch(), refetchArchivedAgents()])
       toast.success(t('common.archived', { name: agent.name }))
@@ -623,7 +717,7 @@ export function LocalAgentDirectory({
               installing: installingAgents.has(entry?.preset?.id ?? '') || sharedInstallEntry !== undefined,
               upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? '') ?? sharedInstallEntry?.targetVersion,
               onInstall: installAgent,
-              cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? ''),
+              cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? '', setCliConfigDirty),
               pendingSelection:
                 pendingSelection &&
                 pendingSelection !== selected &&
@@ -633,6 +727,8 @@ export function LocalAgentDirectory({
                   : undefined,
               onNavigate: navigateToSelection,
               onCancelNavigation: cancelNavigation,
+              onAdvancedDirtyChange: setAdvancedDirty,
+              draftDirty,
               preset: entry?.preset,
               agent: entry?.agent,
               detection: entry?.preset && detections.get(entry.preset.id),
@@ -666,6 +762,8 @@ export function LocalAgentDetails({
   pendingSelection,
   onNavigate,
   onCancelNavigation,
+  onAdvancedDirtyChange,
+  draftDirty,
   preset,
   agent,
   detection,
@@ -683,6 +781,9 @@ export function LocalAgentDetails({
   pendingSelection?: string
   onNavigate: () => void
   onCancelNavigation: () => void
+  onAdvancedDirtyChange?: (dirty: boolean) => void
+  /** Any editor in this pane holds an unsaved draft: Advanced Settings or the CLI configuration. */
+  draftDirty?: boolean
   preset?: LocalAgentPreset
   agent?: AgentEntity
   detection?: LocalAgentDetection
@@ -778,8 +879,10 @@ export function LocalAgentDetails({
   const [editing, setEditing] = useState(!preset && !agent)
   const [terminalOpen, setTerminalOpen] = useState(false)
   useEffect(() => {
-    if (pendingSelection && !editing && (!busy || installing)) onNavigate()
-  }, [pendingSelection, editing, busy, installing, onNavigate])
+    // Advanced Settings shows the confirmation inside its own dialog. The CLI configuration editor
+    // has no dialog in this pane, so hold the navigation and let the banner below ask instead.
+    if (pendingSelection && !editing && !draftDirty && (!busy || installing)) onNavigate()
+  }, [pendingSelection, editing, draftDirty, busy, installing, onNavigate])
   const openTerminal = async (options: { directory: string; terminal?: string }) => {
     if (busy) return false
     setBusyAction('terminal')
@@ -1203,6 +1306,17 @@ export function LocalAgentDetails({
         />
       )}
       <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', modelSavingClass)}>
+        {pendingSelection && !editing && draftDirty && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" role="alert">
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t('agent.preview_pane.edit.leave.title')}</p>
+            <Button variant="outline" size="sm" onClick={onCancelNavigation}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="destructive" size="sm" onClick={onNavigate}>
+              {t('agent.preview_pane.edit.discard')}
+            </Button>
+          </div>
+        )}
         <div className={modelSettingsDetailClasses.headerPad}>
           <div className={cn(modelSettingsDetailClasses.headerContentMaxWidth, 'flex min-h-7 items-center gap-3')}>
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -1553,6 +1667,7 @@ export function LocalAgentDetails({
           restoring={archived}
           busyAction={installing ? 'install' : busyAction}
           pendingSelection={pendingSelection}
+          onDirtyChange={onAdvancedDirtyChange}
           feedback={feedback}
           onClose={closeEditor}
           onCancelNavigation={onCancelNavigation}
