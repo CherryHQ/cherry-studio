@@ -23,9 +23,9 @@ The session service and the caption window of live interpretation exist, but not
 | --- | --- |
 | Interpreter plugin | The built-in plugin `cherry.live-interpreter`. Its switch decides whether live interpretation exists for the person. |
 | Panel | A React component that ships with Cherry Studio and fills a topic page. It groups the controls around what they change. |
-| Chosen engine | The engine a person picked. Without a choice it is one that runs on this computer: a ready one first, then one that still lacks its models, and a demonstration last. |
+| Chosen engine | The engine a person picked. Without a choice it is one that runs on this computer: a ready one first, then one that still lacks its models. |
 | Language pair | Two languages and whether both are interpreted. It becomes one or two directions when a session starts. |
-| Demonstration engine | A scripted engine of a development build. It says so in its own information. |
+| Demonstration engine | A scripted engine reached by development and test entry points. |
 
 ## Ownership and boundaries
 
@@ -47,7 +47,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 3. The plugin is off until a person switches it on. That choice survives an update and a restart.
 4. Only code that ships with Cherry Studio can put a component on a settings page. A package, signed or not, still sends data.
 5. Cherry Studio never moves from a local to a cloud engine by itself. A cloud engine always follows a person's choice, and the page names who receives the sound.
-6. A demonstration engine is labelled wherever it can be chosen or started, and exists only in development builds.
+6. The ordinary plugin pages and start commands offer real engines. Scripted engines remain available to development tests. A product demonstration starts with a ready, configured model.
 7. A page shows no control that does nothing.
 
 ## Lifecycle, failure, and recovery
@@ -60,7 +60,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 | A shortcut cannot start a session | The plugin's page opens and shows the reason. |
 | Chosen engine is missing or not ready | The choice stays. The first page and the topic name the engine and the reason, and Start is not available. |
 | No engine at all | The first page says that no engine is installed. |
-| A model is missing | The first page and the topic say so and offer the installation. Start becomes available by itself afterwards. |
+| A model is missing | The first page and the topic link to Cherry’s existing model or provider settings. Readiness refreshes when saved configuration or installation state changes. |
 | A session breaks off | The first page shows the reason next to Start until the next session begins. |
 | Engine cannot interpret the language pair | The languages show it, and Start is not available. |
 | Languages change during a session | The session switches direction. If the engine refuses, the pair stays as it was. |
@@ -105,11 +105,11 @@ The loader for packages builds a contribution field by field from validated data
 ### Pages
 
 - **First page.** A panel with moving captions in the current look, then the language pair and the engine beside each other, the notice of where the sound goes, and Start. During a session the button stops it. The topic rows follow with their current values.
-- **Recognition and translation.** Two language cards with a swap button between them and the choice of one or both directions. Engine cards compare where the sound is processed, whether a connection is needed and which languages are possible. A demonstration engine is named as a demo. Below them are the models that the engine can use on this computer, for recognition and for translation. One button installs whatever is missing. It names the size, and it downloads nothing while the disk has too little room. Each model shows its progress, and the installation goes on when the page is closed. A link leads to Cherry's page for local models, the only place that deletes them.
+- **Recognition and translation.** The engine row is followed by the model rows it actually uses. Local recognition and translation use installed, compatible bundles from Cherry’s local model settings and preserve their existing IDs. The cloud engines show their fixed realtime model and link to the selected provider. Cloud recognition with separate translation edits Cherry’s existing translation-model setting using the same compatibility rules as the session service. The page names where sound and text go.
 - **Captions.** A small screen on which the captions can be dragged to nine places and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines, the two opacities, font, edge and colours. A changed value can return to its default. An open caption window follows at once, and the page follows a drag of the window.
 - **Transcript.** The text of the last session with its speakers and pauses, and a button to copy it. It stays in memory as today and ends with the application.
 - **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A locked screen and sleep always pause, so neither is a choice.
-- **Sound.** The microphone, automatic gain and how easily a sound counts as speech, next to a picture of the last seconds that tells speech from other sounds. A test shows the level without a session. When the system refuses the microphone, the topic says so and opens the system's settings.
+- **Sound.** The source comes first. Microphone device, gain, sensitivity and testing are shown only for a source that uses the microphone. System-sound and microphone states expose the permission or retry action that applies. A real input test remains available without starting an interpretation session.
 
 Explanations sit behind an info icon beside the name. Only the current state, errors and the notice of who receives sound or text stay visible.
 
@@ -125,7 +125,7 @@ Explanations sit behind an info icon beside the name. Only the current state, er
 
 The place of the captions belongs to the displays of one computer. It is in the persistent cache as `interpretation.caption_box`, not in a preference.
 
-An engine that is a demonstration reports `demo: true`.
+A scripted engine reports demo metadata for the development and test entry points. Older saved scripted choices are treated as unset in ordinary entry points without rewriting the preference.
 
 ## Compatibility and migration
 
@@ -137,14 +137,14 @@ No table or column changes, and other built-in plugins keep their state. The int
 - AC2 — While the plugin is off, starting a session is refused. Switching it off during admission, start, a session or a pause ends the session and closes the window. (verification: unit)
 - AC3 — A built-in module can fill a topic page and supply topic values, and a package that declares either is refused or ignored. (verification: unit and renderer)
 - AC4 — The first page shows the current look, languages and engine, starts a session with them, stops it, and explains each reason why it cannot start. (verification: renderer)
-- AC5 — A development build labels the scripted engine as a demonstration. Without an engine the page says that none is installed and offers no Start. (verification: unit and renderer)
+- AC5 — Ordinary entry points never offer a scripted engine. A previously saved scripted ID does not prevent using a ready real local engine. Without a usable configuration the page explains what to configure and offers no Start. (verification: unit and renderer)
 - AC6 — Changing the languages during a session switches its direction and keeps the old pair when the engine refuses. (verification: renderer)
 - AC7 — Each topic changes and restores its values by pointer and by keyboard, and its row shows the current value. (verification: renderer)
 - AC8 — No explanation is visible outside an info icon, and every info icon opens by hover, focus and click. (verification: renderer)
 - AC9 — In the running application, Start opens the caption window, width and place agree between the page and the window, and switching the plugin off closes the window. (verification: Electron)
 - AC10 — The shortcuts start, stop and pause a session, and do nothing while the plugin is off. (verification: unit)
-- AC11 — One button installs only the missing models, shows the progress of each, and downloads nothing when the disk is too full. Start becomes available without opening the page again. (verification: renderer and Electron)
-- AC12 — The sound topic changes the microphone, the gain and the sensitivity, shows the level of a session or a test, and leads to the system's settings when the permission is missing. (verification: renderer)
+- AC11 — Selecting an engine shows its supported model roles immediately. Choosing a compatible configured model writes its existing reference, which the session uses after a restart. Missing models lead to existing settings, and returning after an installation or configuration change refreshes readiness. A fixed cloud model is read-only. (verification: unit, renderer and Electron)
+- AC12 — Source selection comes before device controls. System-only mode hides microphone controls. The active source shows its real state, and applicable permission, retry and audio-test actions continue to work. (verification: renderer and Electron)
 
 ## Risks
 
