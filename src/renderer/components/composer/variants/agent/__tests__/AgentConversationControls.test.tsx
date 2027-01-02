@@ -74,6 +74,55 @@ describe('locked conversation workspace', () => {
     })
   })
 
+  it('reveals the model and provider when hovering its collapsed top-bar control', async () => {
+    const user = userEvent.setup()
+    renderControls(workspace, undefined, {
+      iconOnly: true,
+      canChangeModel: true,
+      model: {
+        id: 'openai::gpt-5',
+        providerId: 'openai',
+        apiModelId: 'gpt-5',
+        name: 'GPT-5',
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false
+      }
+    })
+
+    const trigger = screen.getByRole('button', { name: /GPT-5 \| OpenAI$/ })
+    await user.hover(trigger)
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('GPT-5 | OpenAI')
+    expect(screen.queryByTitle('GPT-5 | OpenAI')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { selectable: true, warning: undefined },
+    { selectable: true, warning: 'Workspace directory is missing' },
+    { selectable: false, warning: undefined },
+    { selectable: false, warning: 'Workspace directory is missing' }
+  ])(
+    'reveals the collapsed workspace name with warning=$warning and selectable=$selectable',
+    async ({ selectable, warning }) => {
+      const user = userEvent.setup()
+      renderControls(workspace, undefined, {
+        iconOnly: true,
+        workspaceWarning: warning,
+        onWorkspaceChange: selectable ? vi.fn() : undefined
+      })
+
+      const trigger = screen.getByRole('button', { name: selectable && warning ? warning : workspace.name })
+      await waitFor(() => expect(trigger).toBeEnabled())
+      await user.hover(trigger)
+
+      const tooltip = await screen.findByRole('tooltip')
+      expect(tooltip).toHaveTextContent(workspace.name)
+      if (warning) expect(tooltip).toHaveTextContent(warning)
+    }
+  )
+
   it('retains the user workspace folder and name and opens its directory without selection or clearing', async () => {
     const user = userEvent.setup()
     renderControls(workspace)

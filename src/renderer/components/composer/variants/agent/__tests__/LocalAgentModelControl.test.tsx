@@ -78,6 +78,18 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('local agent model persistence', () => {
+  it('exposes the selected model as hover text on the collapsed top-bar trigger', async () => {
+    const user = userEvent.setup()
+    render(
+      <LocalAgentModelControl agent={agent} info={info} sessionId="session" disabled={false} side="bottom" iconOnly />
+    )
+
+    const trigger = screen.getByRole('button', { name: '选择模型' })
+    expect(trigger).toHaveAttribute('title', 'First')
+    await user.click(trigger)
+    expect(await screen.findByRole('option', { name: 'Second' })).toBeVisible()
+  })
+
   it('switches the original provider session model after the Agent selects another provider', async () => {
     const latest = {
       ...agent,

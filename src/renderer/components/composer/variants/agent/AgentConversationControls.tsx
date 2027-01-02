@@ -227,14 +227,14 @@ function ModelControl({
       className={triggerClassName}
       disabled={!canChangeModel}
       data-composer-model-picker={compact || undefined}
-      title={compact ? modelLabel : undefined}>
+      title={compact && !iconOnly ? modelLabel : undefined}>
       {model ? (
         <ModelAvatar model={model} size={avatarSize} className="shrink-0" />
       ) : (
         <Sparkles size={avatarSize} aria-hidden className="text-muted-foreground" />
       )}
       <span
-        title={compact ? undefined : modelLabel}
+        title={!compact && !iconOnly ? modelLabel : undefined}
         className={cn(
           'text-xs',
           !compact && (canChangeModel ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined),
@@ -246,7 +246,7 @@ function ModelControl({
     </Button>
   )
 
-  return (
+  const selector = (
     <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
       <ModelSelector
         allowPresentationSwitch
@@ -265,6 +265,14 @@ function ModelControl({
         <ModelSpeedControl {...speedControl} side={side} align={align} compact={compact} />
       ) : null}
     </div>
+  )
+
+  return iconOnly ? (
+    <Tooltip content={modelLabel} asChild>
+      {selector}
+    </Tooltip>
+  ) : (
+    selector
   )
 }
 
@@ -384,6 +392,7 @@ export function WorkspaceControl({
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
     : (workspace?.name ?? selectWorkspaceLabel)
+  const workspaceTooltip = iconOnly ? [workspaceLabel, workspaceWarning].filter(Boolean).join(': ') : workspaceWarning
   const canQuickClearWorkspace = Boolean(onWorkspaceChange && workspace && !iconOnly)
   if (!onWorkspaceChange && workspace?.type === 'user' && workspace.path) {
     const openButtonContent = (
@@ -418,7 +427,7 @@ export function WorkspaceControl({
           hasWarning &&
             'text-warning hover:text-warning [&_.lucide:not(.lucide-custom)]:text-warning hover:[&_.lucide:not(.lucide-custom)]:text-warning'
         )}
-        tooltip={workspaceWarning}
+        tooltip={workspaceTooltip}
       />
     )
   }
@@ -512,8 +521,8 @@ export function WorkspaceControl({
     trigger
   )
 
-  if (!hasWarning) return selector
-  return <Tooltip content={workspaceWarning}>{selector}</Tooltip>
+  if (!workspaceTooltip) return selector
+  return <Tooltip content={workspaceTooltip}>{selector}</Tooltip>
 }
 
 export function AgentConversationControls({
