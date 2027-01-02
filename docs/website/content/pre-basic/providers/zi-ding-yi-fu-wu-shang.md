@@ -194,6 +194,17 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://api.quicksilverpro.io/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`gpt-6.2-sol` 等模型 ID。列表中还包含图像和语音模型，用于聊天时请添加文本模型。全部模型与价格可查看 [https://quicksilverpro.io/zh/pricing/](https://quicksilverpro.io/zh/pricing/)。
 
+## 使用 Tensorwire 作为自定义 AI 服务商
+
+[Tensorwire](https://tensorwire.ai/) 是面向开放权重模型的推理交易平台，按档位采用固定费率，提供兼容 OpenAI 的 API 接口。请求由独立的算力提供方在内存中处理；Tensorwire 仅记录 token 计数而不保存提示词内容，条款禁止记录或读取提示词。请勿向托管平台发送敏感或受监管数据，详见[隐私政策](https://tensorwire.ai/privacy)（英文）。
+
+1. **获取 API 密钥：** 登录 [Tensorwire 控制台](https://tensorwire.ai/dashboard#apikeys)，充值或选择套餐后创建具备推理权限的 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Tensorwire`
+   * **API 密钥：** 填入您的 Tensorwire API Key。
+   * **端点设置 → OpenAI：** `https://api.tensorwire.ai/v1`
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现当前可用模型，或手动添加自动路由 ID（如 `auto`、`auto:standard`、`auto:capable`、`auto:highly-capable`、`auto:flagship`）。费率与模型列表可查看 [https://tensorwire.ai/pricing](https://tensorwire.ai/pricing)，客户端说明见 [Tensorwire 文档](https://tensorwire.ai/docs#sdks)（均为英文）。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。

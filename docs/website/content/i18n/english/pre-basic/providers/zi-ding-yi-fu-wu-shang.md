@@ -190,6 +190,17 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
 
+## Using Tensorwire as a Custom AI Service Provider
+
+[Tensorwire](https://tensorwire.ai/) is an inference exchange for open-weight models with a fixed per-tier rate card and an OpenAI-compatible API. Independent operators process prompts in memory; Tensorwire records token counts rather than prompt text and operator terms forbid logging or reading prompts. Do not send sensitive or regulated data to the hosted exchange; see the [privacy policy](https://tensorwire.ai/privacy).
+
+1.  **Get an API Key:** Sign in to the [Tensorwire dashboard](https://tensorwire.ai/dashboard#apikeys), add credit or select a plan, and create an API key with the Inference scope.
+2.  **Add Tensorwire in Cherry Studio:**
+    *   **Provider Name:** `Tensorwire`
+    *   **API Key:** Paste your Tensorwire API key.
+    *   **Endpoint settings → OpenAI:** `https://api.tensorwire.ai/v1`
+3.  **Sync Models:** Click **Sync models** to discover available models from `/v1/models`, or add routing IDs manually such as `auto`, `auto:standard`, `auto:capable`, `auto:highly-capable`, or `auto:flagship`. See [models and pricing](https://tensorwire.ai/pricing) and the [clients documentation](https://tensorwire.ai/docs#sdks).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
