@@ -3,6 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
+import { Arch as BuilderArch } from 'electron-builder'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -14,6 +15,7 @@ import {
   verifyNativeArtifact
 } from '../linux-native/compat'
 import { ensureLinuxNativeArtifact, readReleaseConfig } from '../linux-native/download'
+import afterPack from '../packaging/after-pack'
 
 type Arch = 'x64' | 'arm64'
 
@@ -218,5 +220,77 @@ describe('pinned Linux native release', () => {
     expect(config.metadata).toEqual(readProjectBuildMetadata(projectRoot))
     expect(config.repository).toBe('CherryHQ/cherry-studio-better-sqlite3')
     expect(config.tag).not.toContain('latest')
+  })
+})
+
+describe('Linux external-app afterPack gate', () => {
+  const dependencies = {
+    installRuntime: () => {},
+    readMetadata: () => metadata,
+    replaceBetterSqlite3: () => ({ destination: 'better_sqlite3.node', manifest: { ...metadata, requirements: {} } })
+  }
+
+  function context(arch: BuilderArch, platform = 'linux') {
+    return { arch, appOutDir: makeTmpDir(), packager: { platform: { name: platform } } }
+  }
+
+  function writePackagedAddon(appOutDir: string, arch: Arch, addon: Buffer | string) {
+    const destination = path.join(
+      appOutDir,
+      'resources',
+      'app.asar.unpacked',
+      'resources',
+      'binaries',
+      `linux-${arch}`,
+      'external-app.node'
+    )
+    fs.mkdirSync(path.dirname(destination), { recursive: true })
+    fs.writeFileSync(destination, addon)
+  }
+
+  it.each([
+    ['x64', BuilderArch.x64],
+    ['arm64', BuilderArch.arm64]
+  ] as const)('accepts a compatible packaged %s addon', (arch, target) => {
+    const packContext = context(target)
+    writePackagedAddon(packContext.appOutDir, arch, fakeAddon(arch, ['GLIBC_2.28', 'GLIBCXX_3.4.25', 'CXXABI_1.3.11']))
+
+    return expect(afterPack(packContext, dependencies)).resolves.toBeUndefined()
+  })
+
+  it.each(['GLIBC_2.34', 'GLIBCXX_3.4.26', 'CXXABI_1.3.12'])('rejects an addon requiring %s', (version) => {
+    const packContext = context(BuilderArch.x64)
+    writePackagedAddon(packContext.appOutDir, 'x64', fakeAddon('x64', [version]))
+
+    return expect(afterPack(packContext, dependencies)).rejects.toThrow(
+      `external-app.node requires ${version}, exceeding`
+    )
+  })
+
+  it('rejects a missing packaged addon', () => {
+    return expect(afterPack(context(BuilderArch.x64), dependencies)).rejects.toThrow(/external-app\.node.*missing/)
+  })
+
+  it.each([
+    ['x64', 'arm64', BuilderArch.x64],
+    ['arm64', 'x64', BuilderArch.arm64]
+  ] as const)('rejects a %s package containing a %s addon', (arch, actualArch, target) => {
+    const packContext = context(target)
+    writePackagedAddon(packContext.appOutDir, arch, fakeAddon(actualArch))
+
+    return expect(afterPack(packContext, dependencies)).rejects.toThrow(
+      `Expected a ${arch} external-app.node artifact, found ${actualArch}`
+    )
+  })
+
+  it('rejects a non-ELF packaged addon', () => {
+    const packContext = context(BuilderArch.x64)
+    writePackagedAddon(packContext.appOutDir, 'x64', 'not an ELF binary')
+
+    return expect(afterPack(packContext, dependencies)).rejects.toThrow(/external-app\.node.*not an ELF/)
+  })
+
+  it.each(['mac', 'windows'])('accepts %s packages without a Linux addon', (platform) => {
+    return expect(afterPack(context(BuilderArch.x64, platform), dependencies)).resolves.toBeUndefined()
   })
 })

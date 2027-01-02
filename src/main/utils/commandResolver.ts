@@ -441,6 +441,20 @@ export async function findExecutableInEnv(
 }
 
 /**
+ * Every PATH match for `name` in `env`, in PATH order. On Windows the same
+ * current-directory guard as the other lookups applies.
+ */
+export async function findAllCommandsInEnv(
+  name: string,
+  env: Record<string, string | undefined>
+): Promise<readonly string[]> {
+  if (isWin) {
+    return findWindowsCommandCandidates(name, env, DEFAULT_WINDOWS_COMMAND_EXTENSIONS)
+  }
+  return (await which(name, { all: true, nothrow: true, path: getPathFromEnvironment(env) ?? '' })) ?? []
+}
+
+/**
  * Common Git installation root directories on Windows
  * Used by findExecutable() (git special case) and findGitBash() to check fallback paths
  */

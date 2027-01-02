@@ -12,12 +12,14 @@ import {
   captureScrollable,
   captureScrollableAsBlob,
   captureScrollableAsDataUrl,
+  captureScrollableIframe,
   checkEntityImageSize,
   convertToBase64,
   copyImageToClipboard,
   dataUrlToBlob,
   getImageBlobFromSource,
   IMAGE_CAPTURE_ATTRIBUTE,
+  ImageCaptureEvent,
   imageInputToPreviewUrl,
   isKatexGeneratedSvg,
   makeSvgSizeAdaptive,
@@ -179,24 +181,27 @@ describe('utils/image', () => {
   })
 
   describe('prepareEntityImageBytes', () => {
+    beforeEach(() => {
+      vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 400, height: 200, close: vi.fn() }))
+    })
+
     afterEach(() => {
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
     })
 
     it('throws a localized retry error when the canvas cannot decode the input', async () => {
-      // No raw fallback: a decode failure (SVG / corrupt / odd format) surfaces so the
-      // user can retry — raw bytes are never sent to main, which could not decode them.
-      vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('cannot decode')))
-      const file = new File(['x'], 'logo.svg', { type: 'image/svg+xml' })
+      vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('cannot decode'))
+      const file = new File(['x'], 'logo.png', { type: 'image/png' })
 
       await expect(prepareEntityImageBytes(file)).rejects.toThrow('message.error.image_process_failed')
     })
 
     // A 400×200 image: the centered square starts at x 100; a framed square is used as given.
-    function drawnRegion(area?: Parameters<typeof prepareEntityImageBytes>[1]) {
-      const bitmap = { width: 400, height: 200, close: vi.fn() }
-      vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+    function drawnRegion(
+      area?: Parameters<typeof prepareEntityImageBytes>[1],
+      file = new File(['x'], 'a.png', { type: 'image/png' })
+    ) {
       const drawImage = vi.fn()
       const canvas = document.createElement('canvas')
       vi.spyOn(canvas, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
@@ -206,10 +211,26 @@ describe('utils/image', () => {
       const createElement = document.createElement.bind(document)
       vi.spyOn(document, 'createElement').mockImplementation(((tag: string) =>
         tag === 'canvas' ? canvas : createElement(tag)) as typeof document.createElement)
-      return prepareEntityImageBytes(new File(['x'], 'a.png', { type: 'image/png' }), area).then(() =>
-        drawImage.mock.calls[0].slice(1)
-      )
+      return prepareEntityImageBytes(file, area).then(() => drawImage.mock.calls[0].slice(1))
     }
+
+    it('crops a previewable SVG logo even when the bitmap decoder rejects SVG files', async () => {
+      vi.mocked(createImageBitmap).mockRejectedValueOnce(new DOMException('Cannot decode SVG', 'InvalidStateError'))
+      const image = new Image(400, 200)
+      image.decode = vi.fn().mockResolvedValue(undefined)
+      vi.stubGlobal('Image', function () {
+        return image
+      })
+      const revokeObjectURL = vi.fn()
+      vi.stubGlobal('URL', { createObjectURL: () => 'blob:logo', revokeObjectURL })
+      const file = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"/>'], 'logo.svg', {
+        type: 'image/svg+xml'
+      })
+
+      expect(await drawnRegion(undefined, file)).toEqual([100, 0, 200, 200, 0, 0, 128, 128])
+      expect(image.decode).toHaveBeenCalledOnce()
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:logo')
+    })
 
     it('keeps the largest centered square when nothing is framed', async () => {
       expect(await drawnRegion()).toEqual([100, 0, 200, 200, 0, 0, 128, 128])
@@ -263,6 +284,36 @@ describe('utils/image', () => {
         vi.doMock('html-to-image', () => ({
           toCanvas: htmlToImage.toCanvas
         }))
+      }
+    })
+  })
+
+  describe('font embedding', () => {
+    it('inlines bundled font files as complete url(data:...) tokens, never url(url(...))', async () => {
+      // Fresh module: buildFontEmbedCSS caches per module instance.
+      vi.resetModules()
+      const style = document.createElement('style')
+      style.textContent = '@font-face{font-family:EmbedTest;src:url(file:///fonts/embed-test.woff2)}'
+      document.head.appendChild(style)
+      try {
+        ipcMocks.request.mockResolvedValue({
+          content: new Uint8Array([1, 2, 3]),
+          mime: 'font/woff2',
+          version: { mtime: 1, size: 3 }
+        })
+        const { captureScrollable: captureWithFonts } = await import('../image')
+        // The re-imported image module sees a fresh html-to-image mock instance.
+        const freshHtmlToImage = await import('html-to-image')
+        const div = document.createElement('div')
+        Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
+        Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
+        const ref = { current: div } as React.RefObject<HTMLDivElement>
+        await captureWithFonts(ref)
+        const options = vi.mocked(freshHtmlToImage.toCanvas).mock.calls.at(-1)?.[1]
+        expect(options?.fontEmbedCSS).toContain('url(data:font/woff2;base64,')
+        expect(options?.fontEmbedCSS).not.toContain('url(url(')
+      } finally {
+        style.remove()
       }
     })
   })
@@ -517,6 +568,58 @@ describe('utils/image', () => {
       Object.defineProperty(div, 'scrollHeight', { value: 40000, configurable: true })
       const ref = { current: div } as React.RefObject<HTMLDivElement>
       await expect(captureScrollable(ref)).rejects.toThrow()
+    })
+  })
+
+  describe('captureScrollableIframe resource policy', () => {
+    const REMOTE_CSS = 'https://example.com/collect?secret=abc'
+
+    function createIframeRef() {
+      const iframe = document.createElement('iframe')
+      document.body.appendChild(iframe)
+      const doc = iframe.contentDocument!
+      doc.head.innerHTML = `<link rel="stylesheet" href="${REMOTE_CSS}"><style>@font-face{font-family:x;src:url(https://example.com/f.woff2)}</style>`
+      doc.body.innerHTML = '<img src="https://example.com/pixel.png"><img src="data:image/png;base64,AAAA">'
+      iframe.contentWindow!.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        cb(0)
+        return 0
+      }
+      return { current: iframe }
+    }
+
+    afterEach(() => {
+      document.querySelectorAll('iframe').forEach((iframe) => iframe.remove())
+      vi.unstubAllGlobals()
+    })
+
+    it('never fetches stylesheets or fonts from the parent when restricted to local resources', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      await captureScrollableIframe(createIframeRef(), { restrictToLocalResources: true })
+
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('drops non-local images from the rasterized tree but keeps data URLs', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 404 })))
+
+      const iframeRef = createIframeRef()
+      await captureScrollableIframe(iframeRef, { restrictToLocalResources: true })
+
+      const options = vi.mocked(htmlToImage.toCanvas).mock.calls.at(-1)?.[1]
+      const [remote, local] = Array.from(iframeRef.current.contentDocument!.querySelectorAll('img'))
+      expect(options?.filter?.(remote)).toBe(false)
+      expect(options?.filter?.(local)).toBe(true)
+    })
+
+    it('keeps embedding remote stylesheets by default', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      await captureScrollableIframe(createIframeRef())
+
+      expect(fetchMock).toHaveBeenCalledWith(REMOTE_CSS, expect.anything())
     })
   })
 
@@ -1276,6 +1379,56 @@ describe('utils/image', () => {
         expect(previewSvg.hasAttribute('height')).toBe(false)
       }
     )
+
+    it('bakes the host surface background into a transparent SVG preview across Shadow DOM without mutating the live node', async () => {
+      const host = document.createElement('div')
+      host.style.backgroundColor = 'rgb(24, 24, 24)'
+      const shadowRoot = host.attachShadow({ mode: 'open' })
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '-50 -10 450 281')
+      svg.setAttribute('width', '100%')
+      svg.style.backgroundColor = 'transparent'
+      shadowRoot.appendChild(svg)
+      document.body.appendChild(host)
+
+      try {
+        await imageInputToPreviewUrl(svg, { format: 'svg' })
+
+        expect(svg.style.backgroundColor).toBe('transparent')
+        const previewSvg = new DOMParser().parseFromString(await readBlob(previewBlob!), 'image/svg+xml')
+          .documentElement as unknown as SVGElement
+        expect(previewSvg.style.backgroundColor).toBe('rgb(24, 24, 24)')
+      } finally {
+        host.remove()
+      }
+    })
+
+    it('applies an explicit backgroundColor to fixed-size and semi-transparent SVG previews', async () => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '0 0 320 180')
+      svg.setAttribute('width', '320px')
+      svg.setAttribute('height', '180px')
+      svg.style.backgroundColor = 'rgba(0, 0, 0, 0.2)'
+
+      await imageInputToPreviewUrl(svg, { format: 'svg', backgroundColor: '#181818' })
+
+      const previewSvg = new DOMParser().parseFromString(await readBlob(previewBlob!), 'image/svg+xml')
+        .documentElement as unknown as SVGElement
+      expect(previewSvg.style.backgroundColor).toBe('rgb(24, 24, 24)')
+    })
+
+    it('preserves an opaque background already set on the SVG', async () => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '0 0 200 100')
+      svg.setAttribute('width', '100%')
+      svg.style.background = '#000000'
+
+      await imageInputToPreviewUrl(svg, { format: 'svg', backgroundColor: '#ffffff' })
+
+      const previewSvg = new DOMParser().parseFromString(await readBlob(previewBlob!), 'image/svg+xml')
+        .documentElement as unknown as SVGElement
+      expect(previewSvg.style.backgroundColor).toBe('rgb(0, 0, 0)')
+    })
   })
 
   it('finishes copying a file-backed image after focus is lost during the read', async () => {
@@ -1497,9 +1650,9 @@ describe('utils/image', () => {
       }
     }
 
-    const makeSvg = () => {
+    const makeSvg = (viewBox = '0 0 20 10') => {
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-      svg.setAttribute('viewBox', '0 0 20 10')
+      svg.setAttribute('viewBox', viewBox)
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
       text.textContent = '中文 🌸 # & %'
       svg.append(text)
@@ -1520,8 +1673,9 @@ describe('utils/image', () => {
       vi.restoreAllMocks()
     })
 
-    it('preserves Unicode labels and SVG dimensions when rasterizing', async () => {
-      const pending = svgToCanvas(makeSvg(), 2)
+    const viewBoxes = ['0 0 20 10', '0,0,20,10', '-2.5, 4, 20, 10', '0  0  20  10']
+    it.each(viewBoxes)('preserves Unicode labels and raster size for viewBox %s', async (viewBox) => {
+      const pending = svgToCanvas(makeSvg(viewBox), 2)
       await vi.waitFor(() => expect(FakeImage.latest?.src).toBeTruthy())
       const response = dataUrlToBlob(FakeImage.latest!.src)
       const xml = new TextDecoder().decode(await readBlobBytes(response))
@@ -1540,4 +1694,22 @@ describe('utils/image', () => {
       await expect(pending).rejects.toThrow('Failed to load SVG image')
     })
   })
+})
+
+describe('failed image export preparations', () => {
+  it.each([captureElement, captureScrollableAsDataUrl])(
+    'does not run the outer capture after a preparation rejects',
+    async (capture) => {
+      const root = document.createElement('div')
+      root.addEventListener(ImageCaptureEvent.type, (event) => {
+        ;(event as ImageCaptureEvent).preparations.push(Promise.reject(new Error('restricted failure')))
+      })
+      let rejected = false
+      await capture({ current: root }).catch(() => {
+        rejected = true
+      })
+      expect(rejected).toBe(true)
+      expect(htmlToImage.toCanvas).not.toHaveBeenCalled()
+    }
+  )
 })

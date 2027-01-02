@@ -4,6 +4,8 @@ description: Branch model for contributions, pull request guidelines, and versio
 
 # 🌿 Branching Strategy
 
+English | [中文](branching-strategy.zh.md)
+
 Cherry Studio implements a structured branching strategy to maintain code quality and streamline the development process.
 
 > **Current model.** `main` is the default branch for all active development — submit features, refactors, optimizations, and fixes here.
@@ -77,7 +79,7 @@ When contributing to Cherry Studio, please follow these guidelines:
 - Ensure your branch is up to date with the latest `main` changes before submitting
 - Include relevant issue numbers in your PR description
 - Make sure all tests pass and code meets our quality standards
-- Add before/after screenshots if you add a new feature or modify a UI component
+- Link the [verification PR Artifact](../../../.agents/skills/verification/SKILL.md#publish-pr-verification) for the tested head in the PR description. Include before/after screenshots or video for user-visible changes and measurements for performance improvements.
 
 ## Version Tag Management
 

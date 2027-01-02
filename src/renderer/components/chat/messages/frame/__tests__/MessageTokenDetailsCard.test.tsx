@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { MessageListItem } from '../../types'
+import { toMessageListItem } from '../../utils/messageListItem'
 import MessageTokenDetailsCard from '../MessageTokenDetailsCard'
 
 vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
@@ -14,6 +15,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 const translations: Record<string, string> = {
+  'chat.message.token_details.assigned_by': 'Assigned by {{model}}',
   'chat.message.token_details.cost': 'Cost',
   'chat.message.token_details.cost_billed': 'Billed by provider',
   'chat.message.token_details.cost_estimated': 'Estimated',
@@ -168,5 +170,100 @@ describe('native-only message details', () => {
     expect(screen.getByTestId('message-metric-output')).toHaveTextContent('100 Tokens')
     expect(screen.getByTestId('message-metric-speed')).toBeInTheDocument()
     expect(screen.queryByTestId('message-metric-total')).not.toBeInTheDocument()
+  })
+
+  it('reconciles historical exclusive-input ACP localTurnUsage when rendering native-only message details', () => {
+    const message = createMessage({ requestCount: 0 })
+    message.localTurnUsage = {
+      nativeSessionId: 'native-agy',
+      model: 'gemini-4-neon',
+      reportedAt: 5_000,
+      correlation: 'unknown',
+      usage: {
+        inputTokens: 99_125,
+        outputTokens: 10_441,
+        totalTokens: 991_777,
+        noCacheTokens: 0,
+        cacheReadTokens: 882_211,
+        cacheWriteTokens: 0,
+        reasoningTokens: 5_426
+      }
+    }
+    render(<MessageTokenDetailsCard message={message} />)
+    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('981,336 Tokens')
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('10,441 Tokens')
+    expect(screen.getByTestId('message-metric-total')).toHaveTextContent('991,777 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('882,211 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('99,125 Tokens')
+  })
+
+  it('does not clamp independent reasoningTokens to outputTokens when totalTokens includes reasoning separately', () => {
+    const message = createMessage({ requestCount: 0 })
+    message.localTurnUsage = {
+      nativeSessionId: 'native-opencode',
+      model: 'gpt-5',
+      reportedAt: 5_000,
+      correlation: 'unknown',
+      usage: {
+        inputTokens: 457,
+        outputTokens: 13,
+        totalTokens: 12_772,
+        cacheReadTokens: 12_288,
+        reasoningTokens: 14
+      }
+    }
+    render(<MessageTokenDetailsCard message={message} />)
+    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('12,745 Tokens')
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('13 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('14 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('12,288 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('457 Tokens')
+  })
+})
+
+describe('Cherry Cloud Auto replies', () => {
+  const routed = (
+    model: NonNullable<MessageListItem['model']>,
+    answeredModel?: NonNullable<MessageListItem['model']>
+  ) =>
+    toMessageListItem(
+      {
+        id: 'assistant-message-1',
+        role: 'assistant',
+        parts: [],
+        metadata: {
+          modelId: 'cherryai-subscription::auto',
+          messageSnapshot: { id: 'agent', name: 'Cherry Assistant', model, answeredModel },
+          status: 'success',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          stats: usage
+        }
+      },
+      { topicId: 'topic-1' }
+    )
+
+  it('names the model that answered and the Auto name it was assigned by', () => {
+    render(
+      <MessageTokenDetailsCard
+        message={routed(
+          { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+          { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+        )}
+      />
+    )
+
+    expect(screen.getByTitle('GLM 4.6')).toHaveTextContent('GLM 4.6')
+    expect(screen.getByTestId('model-avatar')).toHaveAttribute('data-model-id', 'glm-4.6')
+    // The provider and the Auto assignment share one line.
+    expect(screen.getByText(/^.+ · Assigned by Default$/)).toBeInTheDocument()
+  })
+
+  it('keeps the Auto name alone when no model answered', () => {
+    render(
+      <MessageTokenDetailsCard message={routed({ id: 'auto', name: 'Default', provider: 'cherryai-subscription' })} />
+    )
+
+    expect(screen.getByTitle('Default')).toHaveTextContent('Default')
+    expect(screen.queryByText(/Assigned by/)).not.toBeInTheDocument()
   })
 })

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -75,32 +76,36 @@ function BrowserClearContent({
   }
   return (
     <>
-      <DialogHeader className="text-start">
-        <DialogTitle className="pe-6 leading-snug">{t('settings.browser.clear')}</DialogTitle>
+      <DialogHeader>
+        <DialogTitle>{t('settings.browser.clear')}</DialogTitle>
         <DialogDescription>{t('settings.browser.clearConfirm')}</DialogDescription>
       </DialogHeader>
       <div className="space-y-5 py-2">
         {categories.map(({ kind, label, help }) => (
-          <div key={kind} className="flex items-start gap-3">
-            <Checkbox
-              className="mt-0.5"
-              id={`browser-clear-${kind}`}
-              aria-describedby={`browser-clear-${kind}-help`}
-              checked={selected[kind]}
-              disabled={busy}
-              onCheckedChange={(value) => setSelected((current) => ({ ...current, [kind]: value === true }))}
-            />
+          <ControlRow
+            key={kind}
+            as="div"
+            className="gap-3"
+            control={
+              <Checkbox
+                id={`browser-clear-${kind}`}
+                aria-describedby={`browser-clear-${kind}-help`}
+                checked={selected[kind]}
+                disabled={busy}
+                onCheckedChange={(value) => setSelected((current) => ({ ...current, [kind]: value === true }))}
+              />
+            }>
             <div className="space-y-1">
               <Label htmlFor={`browser-clear-${kind}`}>{t(label)}</Label>
-              <p id={`browser-clear-${kind}-help`} className="text-muted-foreground text-sm leading-relaxed">
+              <p id={`browser-clear-${kind}-help`} className="text-sm leading-relaxed text-muted-foreground">
                 {t(help)}
               </p>
             </div>
-          </div>
+          </ControlRow>
         ))}
       </div>
       {error && (
-        <p role="alert" className="text-error text-sm">
+        <p role="alert" className="text-sm text-error">
           {t('settings.browser.clearError')}
         </p>
       )}

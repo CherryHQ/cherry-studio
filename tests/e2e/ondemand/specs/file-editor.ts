@@ -9,6 +9,7 @@ import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
 import { ThemeMode } from '../../../../src/shared/data/preference/preferenceTypes'
 import type { IpcResult } from '../../../../src/shared/ipc/errors/IpcError'
 import type { InstalledSkill, SkillResult } from '../../../../src/shared/types/skill'
+import { selectSidebarApp } from '../../regression/navigation'
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
@@ -65,7 +66,7 @@ export default async function fileEditor(context: ScenarioContext): Promise<void
     if (await page.getByText('稍后设置', { exact: true }).isVisible()) {
       await page.getByText('稍后设置', { exact: true }).click()
     }
-    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await selectSidebarApp(page, 'Settings')
     await page.getByRole('button', { name: '技能', exact: true }).click()
     await page.getByRole('button', { name: '搜索', exact: true }).click()
     await page.getByRole('searchbox').fill(name)

@@ -129,4 +129,18 @@ describe('agent avatar', () => {
     ).toEqual([expect.objectContaining({ fileEntryId: first, role: 'author_avatar' })])
     expect(dbh.db.select().from(fileEntryTable).where(eq(fileEntryTable.id, first)).all()).toHaveLength(1)
   })
+
+  it('persists Cherry IP presets into configuration.avatar and clears any uploaded image slot', async () => {
+    await agentAvatarService.apply({ agentId, avatar: image })
+    expect(agentService.getAgent(agentId)!.avatarFileId).toBeDefined()
+
+    await agentAvatarService.apply({ agentId, avatar: { kind: 'preset', preset: 'whale', color: 'cobalt' } })
+    const afterWhale = agentService.getAgent(agentId)!
+    expect(afterWhale.avatarFileId).toBeUndefined()
+    expect(afterWhale.avatarSrc).toBeUndefined()
+    expect(afterWhale.configuration?.avatar).toBe('cherry-ip:whale:cobalt')
+
+    await agentAvatarService.apply({ agentId, avatar: { kind: 'preset', preset: 'sprout' } })
+    expect(agentService.getAgent(agentId)!.configuration?.avatar).toBe('cherry-ip:sprout')
+  })
 })

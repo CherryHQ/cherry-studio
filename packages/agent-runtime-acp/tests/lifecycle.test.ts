@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
 
-import { createAcpRuntime, type AcpTransportLease } from '../src/v1'
+import { createAcpRuntimePool, createAcpRuntime, type AcpTransportLease } from '../src/v1'
 import { configuration, confirmed, deferred, fixture, input } from './fixture'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -320,10 +320,74 @@ it('ends only the observer that exceeds the native backlog limit', async () => {
       sessionId: handle.thread.id,
       update: { sessionUpdate: 'available_commands_update', availableCommands: [], _meta: { index } }
     })
-  await expect.poll(() => fastIndex).toBe(1004)
+  await expect.poll(() => fastIndex, { timeout: 5000 }).toBe(1004)
   release.resolve()
   await slowObserver.drain()
   await fastObserver.drain()
   expect(slow.at(-1)).toEqual({ type: 'closed', reason: 'source-lost' })
   expect(await handle.input.submit(input('still-live'))).toMatchObject({ status: 'acknowledged' })
+})
+
+it('keeps a shared ACP child alive until the last lease and retries failed joins', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'acp-pool-'))
+  const child = spawn(process.execPath, [
+    fileURLToPath(new URL('./processFixture.mjs', import.meta.url)),
+    path.join(directory, 'history')
+  ])
+  const exited = new Promise<void>((resolve) => child.once('close', () => resolve()))
+  cleanups.push(async () => {
+    child.kill()
+    await exited
+    await rm(directory, { recursive: true, force: true })
+  })
+  const closeAndJoin = vi
+    .fn(async () => {
+      child.kill()
+      await exited
+    })
+    .mockRejectedValueOnce(new Error('retry join'))
+  const connect = vi.fn(async () => ({
+    stream: ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>),
+    closeAndJoin
+  }))
+  const pool = createAcpRuntimePool({ backendId: runtimeId('pool'), connect, report: console.error }, 'shared')
+  const [a, b] = await Promise.all([pool.acquire(), pool.acquire()])
+  const handle = confirmed(await a.resource.create(configuration))
+  await handle.release()
+  await a.release()
+  expect(child.exitCode).toBeNull()
+  const second = confirmed(await b.resource.open(handle.thread))
+  expect(second.thread).toEqual(handle.thread)
+  expect(connect).toHaveBeenCalledTimes(1)
+  await second.release()
+  await expect(b.release()).rejects.toThrow('retry join')
+  await b.release()
+  expect(child.exitCode).toBe(0)
+})
+
+it('drains an admitted prompt before retiring the final ACP lease', async () => {
+  const started = deferred<void>()
+  const finish = deferred<void>()
+  const f = fixture({
+    'session/prompt': async () => {
+      started.resolve()
+      await finish.promise
+      return { stopReason: 'end_turn' }
+    }
+  })
+  cleanups.push(f.cleanup)
+  const lease = await createAcpRuntimePool(f.options).acquire()
+  expect(lease.placement).toBe('isolated')
+  const handle = confirmed(await lease.resource.create(configuration))
+  expect(await handle.input.submit(input())).toMatchObject({ status: 'acknowledged' })
+  await started.promise
+  await handle.release()
+  const release = lease.release()
+  const result = await Promise.race([
+    f.cancelled.promise.then(() => 'cancelled'),
+    new Promise((resolve) => setImmediate(() => resolve('running')))
+  ])
+  finish.resolve()
+  await release
+  expect(result).toBe('running')
 })

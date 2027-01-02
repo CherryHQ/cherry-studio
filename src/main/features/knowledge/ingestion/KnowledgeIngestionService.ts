@@ -3,16 +3,19 @@ import { application } from '@application'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
-import type { FileProcessingTaskId } from '@main/features/fileProcessing'
+import type { FileProcessingTaskId, StartedFileProcessingTask } from '@main/features/fileProcessing'
+import { t } from '@main/i18n'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   type CreateKnowledgeItemDto,
   DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
+  KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED,
   type KnowledgeAddConflictStrategy,
   type KnowledgeAddItemInput,
   type KnowledgeAddItemsResult,
@@ -24,7 +27,7 @@ import type { KeyedMutex } from '@shared/utils/async'
 import { knowledgeSupportedFileExts } from '@shared/utils/file'
 
 import { assertBaseCanRunRuntimeOperation } from '../base/baseGuards'
-import { classifyKnowledgeItemReacquireSource } from '../items'
+import { classifyKnowledgeAddInputSource, classifyKnowledgeItemReacquireSource } from '../items'
 import {
   assertKnowledgeFileTargetAvailable,
   collectKnowledgeReservedRelativePaths,
@@ -36,9 +39,16 @@ import {
   needsProcessedArtifactReservation,
   reserveImportedFileRelativePath
 } from '../pathStorage'
-import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
+import {
+  type KnowledgeSourcePlan,
+  type KnowledgeSourcePlanOptions,
+  planKnowledgeItemSource
+} from '../pipeline/sources/sourcePlanning'
+import { deleteKnowledgeItemVectors } from '../pipeline/vectorstore/vectorCleanup'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
+import { assertReindexDirectorySafe, DirectoryRebuildBlockedError } from '../tasks/utils/directoryRebuildSafety'
+import { narrowKnowledgeJobInput } from '../tasks/utils/jobInput'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -77,6 +87,13 @@ export interface KnowledgeItemScheduler {
   ): Promise<void>
   scheduleIndexing(baseId: KnowledgeBaseId, itemId: KnowledgeItemId, parentJobId?: string | null): Promise<void>
 }
+
+export interface KnowledgeReindexOptions {
+  /** Embed again instead of reusing stored vectors, for when the provider returned bad ones. */
+  force?: boolean
+}
+
+export class KnowledgeReindexPendingError extends Error {}
 
 /** Write-side orchestration: admission checks, item creation, conflict handling, and job enqueueing for the add/delete/reindex flows. */
 export class KnowledgeIngestionService implements KnowledgeItemScheduler {
@@ -119,12 +136,10 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           return { status: 'conflicts', conflicts: resolution.conflicts }
         }
       } else {
-        // replace: incoming sources win. Drop earlier same-name batch items (last
-        // wins) and cancel any in-flight job on the conflicting existing subtrees
-        // BEFORE taking the lock — cancel awaits handler settlement and the
-        // index/prepare handlers take this same base lock, so cancelling while
-        // holding it would deadlock.
+        // replace: keep last same-name input, validate sources before cancelling
+        // active jobs off-lock (cancelling under the base lock would deadlock).
         itemsToAdd = resolution.keptInputs
+        await this.assertReplaceInputsReady(itemsToAdd)
         if (resolution.conflictingExistingRootIds.length > 0) {
           await cancelActiveKnowledgeJobs(base.id, 'knowledge-add-replace', {
             rootItemIds: resolution.conflictingExistingRootIds,
@@ -140,20 +155,30 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
 
     await this.knowledgeLockManager.runExclusive(base.id, async () => {
       try {
+        const conflictingSubtreeItems =
+          conflictStrategy === 'replace' ? this.resolveConflictingExistingSubtreeItems(base.id, itemsToAdd) : []
+
         if (conflictStrategy === 'replace') {
-          // Purge the conflicting existing items synchronously inside the lock and
-          // BEFORE reserving paths, so the freed name is claimed by the incoming
-          // source instead of being auto-renamed with a numeric suffix.
-          await this.purgeConflictingExistingItems(base, itemsToAdd)
+          // Re-verify under the lock so a source lost during job cancellation never purges existing items.
+          await this.assertReplaceInputsReady(itemsToAdd)
         }
 
-        // Reserve every existing on-disk path up front, then let each new file
-        // claim a collision-free name (auto-renaming with a numeric suffix)
-        // against the same growing set, so a same-named batch add no longer
-        // throws — earlier inputs are visible when deduping later ones.
-        const reservedPaths = this.loadReservedKnowledgeFilePaths(base.id, base.fileProcessorId)
-        for (const input of itemsToAdd) {
-          const { createInput, copies } = this.planRuntimeAddItemInput(base.fileProcessorId, input, reservedPaths)
+        // Reserve names excluding items about to be purged, and plan every input before purging
+        // so an invalid input or path error never leaves replaced items deleted.
+        const excludedItemIds = new Set(conflictingSubtreeItems.map((item) => item.id))
+        const reservedPaths = this.loadReservedKnowledgeFilePaths(base.id, base.fileProcessorId, excludedItemIds)
+        const plannedItems = itemsToAdd.map((input) =>
+          this.planRuntimeAddItemInput(base.fileProcessorId, input, reservedPaths)
+        )
+
+        if (conflictingSubtreeItems.length > 0) {
+          await purgeKnowledgeSubtreeWithinLock(base, conflictingSubtreeItems, {
+            baseId: base.id,
+            reason: 'knowledge-add-replace'
+          })
+        }
+
+        for (const { createInput, copies } of plannedItems) {
           if (options.copyInline) {
             for (const copy of copies) {
               await copyFileIntoKnowledgeBaseAt(base.id, copy.from, copy.relativePath)
@@ -226,22 +251,62 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
   }
 
   /**
-   * Remove the existing root items (and their subtrees) whose name an incoming
-   * source collides with, for the `replace` strategy. MUST run inside the base
-   * mutation lock. Re-resolves conflicts against the current roots so a change in
-   * the cancel->lock gap is honored; the in-flight jobs were already cancelled by
-   * the caller outside the lock.
+   * Resolve existing root subtrees colliding with incoming `replace` inputs. MUST run inside
+   * the base mutation lock so changes in the cancel->lock gap are reflected accurately.
    */
-  private async purgeConflictingExistingItems(base: KnowledgeBase, itemsToAdd: KnowledgeAddItemInput[]): Promise<void> {
-    const currentRoots = knowledgeItemService.getRootItemsByBaseId(base.id)
+  private resolveConflictingExistingSubtreeItems(baseId: string, itemsToAdd: KnowledgeAddItemInput[]): KnowledgeItem[] {
+    const currentRoots = knowledgeItemService.getRootItemsByBaseId(baseId)
     const { conflictingExistingRootIds } = resolveKnowledgeAddConflicts(itemsToAdd, currentRoots)
     if (conflictingExistingRootIds.length === 0) {
-      return
+      return []
     }
-    const subtreeItems = knowledgeItemService.getSubtreeItems(base.id, conflictingExistingRootIds, {
+    return knowledgeItemService.getSubtreeItems(baseId, conflictingExistingRootIds, {
       includeRoots: true
     })
-    await purgeKnowledgeSubtreeWithinLock(base, subtreeItems, { baseId: base.id, reason: 'knowledge-add-replace' })
+  }
+
+  /**
+   * Verify incoming `replace` inputs before cancelling jobs or purging existing items so a
+   * missing, unreadable, wrong-kind, or unsupported source never destroys indexed content.
+   */
+  private async assertReplaceInputsReady(inputs: KnowledgeAddItemInput[]): Promise<void> {
+    for (const input of inputs) {
+      if (input.type === 'file') {
+        assertSupportedKnowledgeFilePath(input.data.path)
+        getKnowledgeSourceRelativePath(input.data.path)
+      } else if (input.type === 'url' && input.data.snapshotPath) {
+        getKnowledgeSourceRelativePath(input.data.snapshotPath)
+      }
+    }
+
+    const sourceStates = await Promise.all(inputs.map((input) => classifyKnowledgeAddInputSource(input)))
+    let missingCount = 0
+    let unverifiableCount = 0
+    for (const state of sourceStates) {
+      if (state === 'missing') {
+        missingCount += 1
+      } else if (state === 'unverifiable') {
+        unverifiableCount += 1
+      }
+    }
+
+    if (missingCount > 0) {
+      throw DataApiErrorFactory.validation(
+        {
+          item: [`Knowledge replacement source no longer exists on disk for ${missingCount} item(s)`]
+        },
+        'Cannot replace a knowledge item because the selected source file or folder no longer exists'
+      )
+    }
+
+    if (unverifiableCount > 0) {
+      throw DataApiErrorFactory.validation(
+        {
+          item: [`Could not verify the knowledge replacement source on disk for ${unverifiableCount} item(s)`]
+        },
+        'Could not verify the selected replacement source (it may be temporarily unavailable); please try again'
+      )
+    }
   }
 
   async deleteItems(baseId: string, itemIds: string[]): Promise<void> {
@@ -269,7 +334,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     )
   }
 
-  async reindexItems(baseId: string, itemIds: string[]): Promise<void> {
+  async reindexItems(baseId: string, itemIds: string[], options: KnowledgeReindexOptions = {}): Promise<void> {
     assertBaseCanRunRuntimeOperation(baseId, 'reindexItems')
     const rootItemIds = knowledgeItemService.getOutermostSelectedItemIds(baseId, itemIds)
     if (rootItemIds.length === 0) {
@@ -283,14 +348,35 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     const jobManager = application.get('JobManager')
     // Re-check statuses under the base lock: a backfill may have activated these items during the
     // source check, and it looks for this reindex's jobs under the same lock.
-    await this.knowledgeLockManager.runExclusive(baseId, () => {
-      this.assertSubtreesSettled(knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true }))
+    await this.knowledgeLockManager.runExclusive(baseId, async () => {
+      const subtreeItems = knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
+      // The per-root idempotency key would merge a forced reindex into a pending regular one and lose `force`.
+      if (options.force) {
+        await this.assertNoConflictingReindexPending(baseId, rootItemIds, subtreeItems)
+      }
+      this.assertSubtreesSettled(subtreeItems)
+      const roots = new Set(rootItemIds)
+      let firstBlocked: DirectoryRebuildBlockedError | undefined
+      for (const item of subtreeItems) {
+        if (item.type !== 'directory' || !roots.has(item.id)) continue
+        try {
+          assertReindexDirectorySafe(item, knowledgeItemService.getSubtreeItems(baseId, [item.id]))
+        } catch (error) {
+          if (!(error instanceof DirectoryRebuildBlockedError)) throw error
+          // Let every protected root publish its reason before rejecting the whole batch.
+          firstBlocked ??= error
+        }
+      }
+      if (firstBlocked) throw firstBlocked
+
       // One job per root: a delete or replace cancels every job touching its subtree, so roots
       // sharing a job would all be interrupted with it.
+      const cacheService = application.get('CacheService')
       for (const rootItemId of toKnowledgeItemIds(rootItemIds)) {
+        cacheService.deleteShared(`knowledge.item.reindex_blocked.${rootItemId}`)
         jobManager.enqueue(
           'knowledge.reindex-subtree',
-          { baseId, rootItemIds: [rootItemId] },
+          { baseId, rootItemIds: [rootItemId], ...(options.force ? { force: true } : {}) },
           {
             idempotencyKey: knowledgeReindexSubtreeIdempotencyKey(knowledgeBaseId, [rootItemId]),
             queue: knowledgeQueueName(knowledgeBaseId)
@@ -352,6 +438,50 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     }
   }
 
+  /**
+   * Reject a forced reindex when an active reindex job overlaps any requested root's subtree or
+   * ancestor chain; unrelated items have independent per-root idempotency keys and do not collide.
+   */
+  private async assertNoConflictingReindexPending(
+    baseId: string,
+    rootItemIds: string[],
+    subtreeItems: KnowledgeItem[]
+  ): Promise<void> {
+    const activeReindexJobs = await application.get('JobManager').list({
+      queue: knowledgeQueueName(toKnowledgeBaseId(baseId)),
+      type: 'knowledge.reindex-subtree',
+      status: [...ACTIVE_JOB_STATUSES]
+    })
+    if (activeReindexJobs.length === 0) {
+      return
+    }
+
+    const relatedItemIds = new Set<string>(subtreeItems.map((item) => item.id))
+    const itemById = new Map(subtreeItems.map((item) => [item.id, item]))
+    for (const rootItemId of rootItemIds) {
+      let currentGroupId = itemById.get(rootItemId)?.groupId ?? null
+      while (currentGroupId && !relatedItemIds.has(currentGroupId)) {
+        relatedItemIds.add(currentGroupId)
+        currentGroupId = knowledgeItemService.getById(currentGroupId).groupId ?? null
+      }
+    }
+
+    const hasConflict = activeReindexJobs.some((job) => {
+      const narrowed = narrowKnowledgeJobInput(job)
+      if (!narrowed || narrowed.type !== 'knowledge.reindex-subtree') {
+        // Conservatively treat an unparseable reindex snapshot on this base as conflicting.
+        return true
+      }
+      return narrowed.input.rootItemIds.some((jobRootId) => relatedItemIds.has(jobRootId))
+    })
+
+    if (hasConflict) {
+      throw new KnowledgeReindexPendingError(
+        `Knowledge base '${baseId}' already has a reindex in progress for one or more selected items`
+      )
+    }
+  }
+
   /** Give each activated leaf its own indexing job; a leaf that cannot be scheduled fails on its own. */
   private async scheduleBackfillLeaves(baseId: string, leafItemIds: string[]): Promise<void> {
     for (const itemId of leafItemIds) {
@@ -380,41 +510,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     parentJobId: string | null = null,
     options: KnowledgeSourcePlanOptions = {}
   ): Promise<void> {
-    const base = knowledgeBaseService.getById(baseId)
-    const item = knowledgeItemService.getById(itemId)
-    if (item.baseId !== baseId) {
-      throw new Error(`Knowledge item '${itemId}' does not belong to base '${baseId}'`)
-    }
-    if (item.status === 'deleting') {
+    const resolved = await this.resolveSchedulePlan(baseId, itemId, options)
+    if (!resolved) {
       return
     }
-
-    const plan = planKnowledgeItemSource(base, item, options)
-    if (plan.kind === 'invalid') {
-      knowledgeItemService.updateStatus(itemId, 'failed', { error: plan.reason })
-      return
-    }
-
-    // A reindex just replaced this file's bytes. When the plan is not going to regenerate its
-    // processed artifact — the base's processor was removed, or the item arrived from a restore
-    // already carrying one — that artifact describes content the file no longer has, and indexing
-    // it would quietly rebuild search from the pre-refresh document. Unpin it (and reclaim its
-    // bytes, now that nothing reserves the path) so the index reads the refreshed file instead.
-    if (options.forceFileReprocess && plan.kind === 'index-documents' && item.type === 'file') {
-      const staleRelativePath = item.data.indexedRelativePath
-      if (staleRelativePath) {
-        knowledgeItemService.clearIndexedRelativePath(itemId)
-        await deleteKnowledgeItemFilesBestEffort(
-          baseId,
-          [{ type: 'file', data: { relativePath: staleRelativePath } }],
-          {
-            baseId,
-            itemId,
-            staleRelativePath
-          }
-        )
-      }
-    }
+    const { base, item, plan } = resolved
 
     const jobManager = application.get('JobManager')
     if (plan.kind === 'prepare-root') {
@@ -443,13 +543,27 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         await assertKnowledgeFileTargetAvailable(baseId, processedRelativePath)
       }
       const processedPath = getKnowledgeBaseFilePath(baseId, processedRelativePath)
-      const { task, done } = await fileProcessing.startTask({
-        feature: 'document_to_markdown',
-        file: { kind: 'path', path: sourcePath },
-        output: { kind: 'path', path: processedPath },
-        context: { dataId: item.id },
-        processorId
-      })
+      let started: StartedFileProcessingTask
+      try {
+        started = await fileProcessing.startTask({
+          feature: 'document_to_markdown',
+          file: { kind: 'path', path: sourcePath },
+          output: { kind: 'path', path: processedPath },
+          context: { dataId: item.id },
+          processorId
+        })
+      } catch (error) {
+        const isMissingLocalOcrModel =
+          error instanceof Error &&
+          'code' in error &&
+          error.code === FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        if (!isMissingLocalOcrModel) throw error
+        knowledgeItemService.updateStatus(itemId, 'failed', {
+          error: KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        })
+        return
+      }
+      const { task, done } = started
       this.fileProcessingWaits.add(baseId, itemId, task.id)
       done
         .then(() => {
@@ -467,6 +581,58 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     }
 
     await this.scheduleIndexing(baseId, itemId, parentJobId)
+  }
+
+  private async resolveSchedulePlan(
+    baseId: KnowledgeBaseId,
+    itemId: KnowledgeItemId,
+    options: KnowledgeSourcePlanOptions
+  ): Promise<{ base: KnowledgeBase; item: KnowledgeItem; plan: KnowledgeSourcePlan } | null> {
+    const resolve = async (): Promise<{
+      base: KnowledgeBase
+      item: KnowledgeItem
+      plan: KnowledgeSourcePlan
+    } | null> => {
+      const base = knowledgeBaseService.getById(baseId)
+      const item = knowledgeItemService.getById(itemId)
+      if (item.baseId !== baseId) {
+        throw new Error(`Knowledge item '${itemId}' does not belong to base '${baseId}'`)
+      }
+      if (item.status === 'deleting') {
+        return null
+      }
+
+      const plan = planKnowledgeItemSource(base, item, options)
+      if (plan.kind === 'invalid') {
+        knowledgeItemService.updateStatus(itemId, 'failed', { error: plan.reason })
+        return null
+      }
+
+      // A reindex just replaced this file's bytes. When the plan will not regenerate its processed
+      // artifact, drop its index entry, unpin the path, and reclaim the bytes together under the
+      // base lock so `material.relative_path` cannot outlive the unpinned artifact.
+      if (options.forceFileReprocess && plan.kind === 'index-documents' && item.type === 'file') {
+        const staleRelativePath = item.data.indexedRelativePath
+        if (staleRelativePath) {
+          await deleteKnowledgeItemVectors(base, [itemId])
+          knowledgeItemService.clearIndexedRelativePath(itemId)
+          await deleteKnowledgeItemFilesBestEffort(
+            baseId,
+            [{ type: 'file', data: { relativePath: staleRelativePath } }],
+            {
+              baseId,
+              itemId,
+              staleRelativePath
+            }
+          )
+        }
+      }
+
+      return { base, item, plan }
+    }
+
+    // Reindex scheduling observes `base.fileProcessorId` alongside index cleanup and artifact unpinning.
+    return options.forceFileReprocess ? this.knowledgeLockManager.runExclusive(baseId, resolve) : resolve()
   }
 
   /** Enqueue the job that reads a settled file-processing task's result and hands the item on. */
@@ -580,8 +746,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     const rootIdSet = new Set(rootItemIds)
     const roots = subtreeItems.filter((item) => rootIdSet.has(item.id))
 
-    // Reindex re-acquires from the real source and then deletes the subtree's vectors
-    // (reindexSubtreeJobHandler), so a root whose source is gone would lose its vectors with nothing
+    // Reindex re-acquires from the real source and then resets or replaces the subtree's index
+    // (reindexSubtreeJobHandler), so a root whose source is gone would leave search with nothing
     // to rebuild from — reject up front. Only the root's own source matters: a directory is rescanned
     // from data.source and its children recreated, a file leaf re-copies its own data.source, and
     // note/url re-acquire from the DB / network. A v1-migrated folder child reindexed on its own is a
@@ -729,10 +895,15 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     }
   }
 
-  private loadReservedKnowledgeFilePaths(baseId: string, fileProcessorId: string | null | undefined): Set<string> {
+  private loadReservedKnowledgeFilePaths(
+    baseId: string,
+    fileProcessorId: string | null | undefined,
+    excludedItemIds?: ReadonlySet<string>
+  ): Set<string> {
     // A deleting row's pending cleanup still unlinks its paths, so a new item must not claim them.
     const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
-    return collectKnowledgeReservedRelativePaths(items, { fileProcessorId })
+    const keptItems = excludedItemIds?.size ? items.filter((item) => !excludedItemIds.has(item.id)) : items
+    return collectKnowledgeReservedRelativePaths(keptItems, { fileProcessorId })
   }
 
   private assertKnowledgeRelativePathNotReserved(
@@ -745,7 +916,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
     const reserved = collectKnowledgeReservedRelativePaths(items, { fileProcessorId, excludeItemId: itemId })
     if (reserved.has(relativePath)) {
-      throw new Error(`Knowledge file already exists: ${relativePath}`)
+      throw new Error(t('knowledge.file.already_exists', { path: relativePath }))
     }
   }
 

@@ -2,7 +2,6 @@ import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BaseService } from '@main/core/lifecycle'
 import type * as RemoteUrlSafetyModule from '@main/utils/remoteUrlSafety'
 import type { WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 import type { WebSearchExecutionConfig, WebSearchResponse } from '@shared/data/types/webSearch'
@@ -168,7 +167,6 @@ describe('WebSearchService', () => {
   let webSearchService: WebSearchService
 
   beforeEach(() => {
-    BaseService.resetInstances()
     vi.clearAllMocks()
     resolveRemoteFetchUrlMock.mockImplementation((input: string) =>
       Promise.resolve({ url: input, address: { address: '93.184.216.34', family: 4 } })

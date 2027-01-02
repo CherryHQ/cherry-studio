@@ -115,6 +115,31 @@ describe('native markdown round-trip matrix', () => {
     expect(roundTrip('![alt](https://example.com/i.png)')).toContain('![alt](https://example.com/i.png)')
   })
 
+  it.each([
+    ['link', '[Plan](<Quarterly plan.md>)', 'Quarterly plan.md', null],
+    ['image', '![Photo](<assets/team photo.png>)', 'assets/team photo.png', null],
+    ['link', String.raw`[Plan](./Plan\)final.md "Alice \"reviewed\"")`, './Plan)final.md', 'Alice "reviewed"'],
+    ['image', String.raw`![Photo](./photo\)final.png "Team \"offsite\"")`, './photo)final.png', 'Team "offsite"']
+  ])('preserves the %s destination and title after editing unrelated text: %s', (kind, source, target, title) => {
+    const editor = make(`Original paragraph.\n\n${source}`)
+    const reference = (instance: Editor) => {
+      let attrs: { href?: string; src?: string; title?: string } | undefined
+      instance.state.doc.descendants((node) => {
+        attrs ??=
+          kind === 'image' && node.type.name === 'image'
+            ? node.attrs
+            : node.marks.find((mark) => mark.type.name === 'enhancedLink')?.attrs
+      })
+      return attrs && [attrs.href ?? attrs.src, attrs.title || null]
+    }
+
+    expect(reference(editor)).toEqual([target, title])
+    editor.commands.insertContentAt(1, 'Edited ')
+    const saved = editor.getMarkdown()
+    expect(saved).toContain('Edited Original paragraph.')
+    expect(reference(make(saved))).toEqual([target, title])
+  })
+
   it('parses and round-trips blockquotes', () => {
     expect(parse('> quoted')[0]?.type).toBe('blockquote')
     expect(roundTrip('> quoted')).toContain('> quoted')
@@ -161,6 +186,28 @@ describe('native markdown round-trip matrix', () => {
 
     expect(parse('~~~\nplain\n~~~')[0]?.type).toBe('codeBlock')
     expect(roundTrip('~~~\nplain\n~~~')).toContain('plain')
+  })
+
+  it.each([
+    ['indented backticks', ' ```js\n const n = 1\n ```', 'js', 'const n = 1'],
+    ['indented tildes', '   ~~~sh\necho ok\n   ~~~', 'sh', 'echo ok'],
+    ['list item', '- Example:\n\n    ```js\n    const n = 1\n    ```', 'js', 'const n = 1'],
+    ['nested fences', '````md\n```js\nx\n```\n**literal**\n````', 'md', '```js\nx\n```\n**literal**'],
+    ['backticks in info', '~~~~md title=`x`\n~~~\n~~~~', 'md title=`x`', '~~~']
+  ])('preserves fenced code after an unrelated edit: %s', (_, source, language, code) => {
+    const note = make(`# Note\n\n${source}\n\nAfter.`)
+    note.commands.insertContentAt(5, ' edited')
+    const reopened = make(note.getMarkdown()).state.doc
+    const blocks: string[] = []
+    reopened.descendants((node) => {
+      if (node.type.name === 'codeBlock') {
+        expect(node.attrs.language).toBe(language)
+        blocks.push(node.textContent)
+      }
+    })
+    expect(blocks).toEqual([code])
+    expect(reopened.lastChild?.type.name).toBe('paragraph')
+    expect(reopened.lastChild?.textContent).toBe('After.')
   })
 
   it('round-trips inline and block math', () => {
@@ -443,7 +490,6 @@ describe('backslash math markdown contract', () => {
         .markdownTokenizer!.tokenize
       const lexer = {
         blockTokens: (_source: string) => {
-          void _source
           throw new Error('tokenizer failure')
         }
       }

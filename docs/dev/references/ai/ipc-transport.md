@@ -43,7 +43,7 @@ Detach only removes a delivery lease. It never aborts a model or releases a nati
 
 `streamDispatchService` returns and broadcasts the admission result, including reserved messages, active executions and branch-preservation facts. Existing optimistic-message consumers keep this result path. Blocked admission uses the existing localized toast; request failures reach the command caller. The service does not serialize submissions: Main arbitrates concurrent input, chat steering and Agent follow-ups.
 
-Quick Assistant keeps submitted inputs in its temporary conversation. Home and Agent Chat read inputs from their history queries. `useStreamCommands` sends commands, fences late failures after a topic switch, and reports runtime errors from the shared projection.
+Quick Assistant keeps submitted inputs in its temporary conversation. Home and Agent Chat read inputs from their history queries. `useStreamCommands` sends commands and fences late failures after a topic switch without attaching a projection. Views that need replies use `useProjectedStream`, which also reports runtime errors to the supplied handler.
 
 ## Tool result reads
 
@@ -56,6 +56,10 @@ A deferred result is addressed by `{ topicId, messageId, toolCallId }`. The refe
 | `full` | Complete `output` | Explicit full-value consumers such as copy and export; no preview truncation |
 
 `status: 'ready'` carries the requested purpose. The current handler returns `unavailable` when neither the live owner nor persisted output can resolve the identity. The protocol also permits `pending`; consumers retry it on relevant invalidation or reattachment. Neither availability status changes the tool execution state, and `unavailable` is not an execution failure.
+
+Knowledge saves request `full` with `allowExcerpt: false`. A missing or unreadable persisted tool-output text blob fails the save. By default, full reads can return a text excerpt. The renderer caches these two policies separately.
+
+The excerpt policy applies only to text. If a media file is unavailable, the reader keeps its reference (for example, `image_ref`) and the save can continue with the remaining content.
 
 Ordinary deferred cards fetch details when opened. Generic readers page serialized text and load bounded media previews; specialized cards use bounded previews. Legacy entity ranges retain the skeleton and inline values, followed by blob bodies labeled with their field paths. Copy and export request `full` explicitly, including meta-tool cards that display bounded previews. A replacement invalidates the current reader and restarts pagination from byte zero; cursors do not pin historical values.
 

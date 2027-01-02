@@ -19,7 +19,9 @@ const webSearchTool = defineTool({
 
   condition: ({ assistant, session }) => session?.agentType !== 'local' && Boolean(assistant),
   composer: {
-    runtime: ({ context }) => <WebSearchToolRuntime assistantId={context.assistant!.id} launcher={context.launcher} />
+    runtime: ({ context }) => (
+      <WebSearchToolRuntime assistantId={context.assistant!.id} model={context.model} launcher={context.launcher} />
+    )
   }
 })
 

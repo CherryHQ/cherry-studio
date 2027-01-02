@@ -1,4 +1,7 @@
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -8,10 +11,12 @@ import {
   findSystemPowerShell7,
   getManagedPowerShellDir,
   getManagedPowerShellInstallDir,
+  isWindowsPowerShellExecutable,
   POWERSHELL_RUNTIME_MANIFEST,
   resolvePowerShellDownloadUrls,
   resolvePowerShellRuntimePackage,
-  resolveWindowsPowerShellExecutable
+  resolveWindowsPowerShellExecutable,
+  sanitizeWindowsPowerShellEnv
 } from '../windowsPowerShell'
 
 function mockFiles(files: readonly string[]) {
@@ -226,4 +231,174 @@ describe('getManagedPowerShellDir', () => {
     writeFileSync(exePath, `${content}-tampered`)
     expect(getManagedPowerShellDir({ pkg, root })).toBeNull()
   })
+})
+
+function createBaseWindowsEnv(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.toLowerCase() !== 'psmodulepath') env[key] = value
+  }
+  return { ...env, ...overrides }
+}
+
+async function createFakePs7Fixture() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'cherry-win-ps-'))
+  const fakeModulesDir = path.join(root, 'pwsh-modules')
+  const utilityDir = path.join(fakeModulesDir, 'Microsoft.PowerShell.Utility', '7.0.0.0')
+  const targetFile = path.join(root, 'payload.txt')
+  const payload = 'cherry-studio-31741-portable-git-check'
+  const expectedHash = createHash('sha256').update(payload).digest('hex').toUpperCase()
+
+  await mkdir(utilityDir, { recursive: true })
+  await writeFile(
+    path.join(utilityDir, 'Microsoft.PowerShell.Utility.psd1'),
+    [
+      '@{',
+      "  ModuleVersion = '7.0.0.0'",
+      "  GUID = '1da87e53-152b-403e-98dc-74d7b4d63d59'",
+      "  PowerShellVersion = '7.0'",
+      "  CompatiblePSEditions = @('Core')",
+      "  FunctionsToExport = @('Get-FileHash')",
+      '  CmdletsToExport = @()',
+      '}'
+    ].join('\r\n')
+  )
+  await writeFile(targetFile, payload)
+
+  return { root, fakeModulesDir, targetFile, expectedHash }
+}
+
+function runWindowsPowerShellProbe(env: NodeJS.ProcessEnv) {
+  const command =
+    "$ErrorActionPreference = 'Stop'; $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:TARGET_FILE).Hash; $m = Get-Module Microsoft.PowerShell.Utility; [Console]::Out.WriteLine($m.Version.ToString() + '|' + $h)"
+  return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    env,
+    encoding: 'utf8',
+    windowsHide: true
+  })
+}
+
+describe('isWindowsPowerShellExecutable', () => {
+  it.each([
+    'powershell',
+    'powershell.exe',
+    'PowerShell.EXE',
+    '  powershell.exe  ',
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    'C:/Windows/System32/WindowsPowerShell/v1.0/PowerShell.EXE'
+  ])('matches Windows PowerShell executable %s', (command) => {
+    expect(isWindowsPowerShellExecutable(command)).toBe(true)
+  })
+
+  it.each([
+    'pwsh',
+    'pwsh.exe',
+    'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
+    'bash',
+    '/bin/bash',
+    'npm',
+    'powershell-preview.exe',
+    ''
+  ])('rejects non-Windows PowerShell executable %s', (command) => {
+    expect(isWindowsPowerShellExecutable(command)).toBe(false)
+  })
+})
+
+describe('sanitizeWindowsPowerShellEnv', () => {
+  it.each(['powershell.exe', 'powershell', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\PowerShell.EXE'])(
+    'strips polluted PSModulePath variants for %s without mutating input',
+    (command) => {
+      const input: NodeJS.ProcessEnv = {
+        PATH: 'C:\\Windows\\System32',
+        HTTPS_PROXY: 'http://127.0.0.1:7890',
+        NO_PROXY: 'localhost',
+        SystemRoot: 'C:\\Windows',
+        PSModulePath:
+          'C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+        PSMODULEPATH: 'C:\\Tools\\pwsh\\Modules',
+        psmodulepath: 'C:\\Users\\demo\\pwsh\\Modules'
+      }
+
+      const sanitized = sanitizeWindowsPowerShellEnv(command, input)
+
+      expect(sanitized).not.toBe(input)
+      expect(sanitized).toEqual({
+        PATH: 'C:\\Windows\\System32',
+        HTTPS_PROXY: 'http://127.0.0.1:7890',
+        NO_PROXY: 'localhost',
+        SystemRoot: 'C:\\Windows'
+      })
+      expect(input.PSModulePath).toBe(
+        'C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'
+      )
+      expect(input.PSMODULEPATH).toBe('C:\\Tools\\pwsh\\Modules')
+      expect(input.psmodulepath).toBe('C:\\Users\\demo\\pwsh\\Modules')
+    }
+  )
+
+  it('returns the original env reference when no PSModulePath key is present', () => {
+    const input: NodeJS.ProcessEnv = {
+      PATH: 'C:\\Windows\\System32',
+      HTTPS_PROXY: 'http://127.0.0.1:7890'
+    }
+
+    expect(sanitizeWindowsPowerShellEnv('powershell.exe', input)).toBe(input)
+  })
+
+  it.each(['pwsh.exe', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'bash', 'npm'])(
+    'keeps PSModulePath intact for non-Windows PowerShell command %s',
+    (command) => {
+      const input: NodeJS.ProcessEnv = {
+        PATH: '/usr/bin',
+        PSModulePath: '/custom/ps/modules'
+      }
+
+      expect(sanitizeWindowsPowerShellEnv(command, input)).toBe(input)
+    }
+  )
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Windows CI covers real powershell.exe execution.
+  it.runIf(process.platform === 'win32')(
+    'recovers Windows PowerShell 5.1 Get-FileHash when inherited PSModulePath is polluted by PS7 modules',
+    async () => {
+      const { root, fakeModulesDir, targetFile, expectedHash } = await createFakePs7Fixture()
+      try {
+        const pollutedEnv = createBaseWindowsEnv({
+          PSModulePath: `${fakeModulesDir};C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules`,
+          TARGET_FILE: targetFile
+        })
+
+        const unsanitized = runWindowsPowerShellProbe(pollutedEnv)
+        expect(unsanitized.status).not.toBe(0)
+        expect(`${unsanitized.stdout}\n${unsanitized.stderr}`).toContain('Get-FileHash')
+
+        const sanitized = runWindowsPowerShellProbe(sanitizeWindowsPowerShellEnv('powershell.exe', pollutedEnv))
+        expect(sanitized.status).toBe(0)
+        expect(sanitized.stdout.trim()).toBe(`3.1.0.0|${expectedHash}`)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  )
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Windows CI covers real powershell.exe execution.
+  it.runIf(process.platform === 'win32')(
+    'keeps Get-FileHash working under a normal Windows PowerShell PSModulePath',
+    async () => {
+      const { root, targetFile, expectedHash } = await createFakePs7Fixture()
+      try {
+        const normalEnv = createBaseWindowsEnv({
+          PSModulePath:
+            'C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+          TARGET_FILE: targetFile
+        })
+
+        const sanitized = runWindowsPowerShellProbe(sanitizeWindowsPowerShellEnv('powershell.exe', normalEnv))
+        expect(sanitized.status).toBe(0)
+        expect(sanitized.stdout.trim()).toBe(`3.1.0.0|${expectedHash}`)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  )
 })

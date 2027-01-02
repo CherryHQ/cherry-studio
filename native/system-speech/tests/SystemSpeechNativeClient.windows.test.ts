@@ -131,4 +131,110 @@ describe('Windows native client', () => {
       expect((error as Error).cause).toBeUndefined()
     }
   )
+
+  const synthesizeRequest = {
+    operation: 'synthesize' as const,
+    voiceId: 'piper-fr_FR-siwis-medium',
+    text: 'Bonjour',
+    outputPath: 'C:\\private\\speech.wav',
+    speed: 1
+  }
+  const synthesizeResult = {
+    voiceId: synthesizeRequest.voiceId,
+    outputPath: synthesizeRequest.outputPath,
+    sampleRate: 16000,
+    channels: 1,
+    frameCount: 27509
+  }
+  const validSynthesizeJson = JSON.stringify({
+    ok: true,
+    value: { operation: 'synthesize', result: synthesizeResult }
+  })
+  const voiceGardenLogLines = [
+    '[info] RustTts: loaded C:\\Program Files (x86)\\VoiceGardenSAPI\\x64\\rust_tts_wrapper.dll',
+    '[info] RustTts: all function pointers resolved (ABI canary: tts_set_on_mark present)',
+    "[info] RustTts::Engine::Create: engine 'sherpaonnx' created"
+  ]
+
+  it.each([
+    ['CRLF lines', `${voiceGardenLogLines.join('\r\n')}\r\n${validSynthesizeJson}\r\n`],
+    ['LF lines with trailing blank lines', `${voiceGardenLogLines.join('\n')}\n${validSynthesizeJson}\n   \n\t\n`]
+  ])('parses a synthesize response after leading diagnostic stdout (%s)', async (_label, stdout) => {
+    const child = windowsHelper()
+    child.stdin.on('finish', () => {
+      child.stdout.write(stdout)
+      child.emit('close', 0)
+    })
+
+    await expect(
+      new SystemSpeechNativeClient({ helperPath: 'C:\\app\\speech.exe' }).request(synthesizeRequest)
+    ).resolves.toEqual({ operation: 'synthesize', result: synthesizeResult })
+  })
+
+  it('keeps clean JSON-only synthesize responses working with CRLF terminator', async () => {
+    const child = windowsHelper()
+    child.stdin.on('finish', () => {
+      child.stdout.write(`${validSynthesizeJson}\r\n`)
+      child.emit('close', 0)
+    })
+
+    await expect(
+      new SystemSpeechNativeClient({ helperPath: 'C:\\app\\speech.exe' }).request(synthesizeRequest)
+    ).resolves.toEqual({ operation: 'synthesize', result: synthesizeResult })
+  })
+
+  it.each(['synthesis_failed', 'voice_unavailable'] as const)(
+    'preserves helper error code %s after leading diagnostic stdout without leaking stdout',
+    async (code) => {
+      const child = windowsHelper()
+      child.stdin.on('finish', () => {
+        child.stdout.write(
+          `[info] private-stdout-canary\r\n${JSON.stringify({ ok: false, error: { code, message: 'private-error-canary' } })}\r\n`
+        )
+        child.emit('close', 0)
+      })
+
+      const error = await new SystemSpeechNativeClient({ helperPath: 'C:\\app\\speech.exe' })
+        .request(synthesizeRequest)
+        .catch((err: unknown) => err)
+
+      expect(error).toMatchObject({ code, message: code })
+      expect((error as Error).cause).toBeUndefined()
+      expect(String(error)).not.toContain('private-stdout-canary')
+      expect(String(error)).not.toContain('private-error-canary')
+    }
+  )
+
+  it.each([
+    ['logs only with no JSON', '[info] private-stdout-canary\r\n[info] no json here\r\n'],
+    [
+      'leading logs with truncated JSON',
+      '[info] private-stdout-canary\r\n{"ok":true,"value":{"operation":"synthesize"'
+    ],
+    [
+      'leading logs with schema-invalid JSON',
+      '[info] private-stdout-canary\r\n{"ok":true,"value":{"operation":"synthesize","result":{}}}\r\n'
+    ],
+    ['valid JSON with trailing dirty line', `${validSynthesizeJson}\r\n[info] trailing private-stdout-canary\r\n`],
+    [
+      'leading logs, valid JSON, and trailing dirty line',
+      `[info] lead\r\n${validSynthesizeJson}\r\n[info] trailing private-stdout-canary\r\n`
+    ],
+    ['whitespace-only stdout', '  \r\n\t\n '],
+    ['clean JSON-only failing schema', '{"ok":true,"value":{"operation":"synthesize","result":{}}}']
+  ])('rejects %s as native_helper_failed without leaking stdout', async (_label, stdout) => {
+    const child = windowsHelper()
+    child.stdin.on('finish', () => {
+      child.stdout.write(stdout)
+      child.emit('close', 0)
+    })
+
+    const error = await new SystemSpeechNativeClient({ helperPath: 'C:\\app\\speech.exe' })
+      .request(synthesizeRequest)
+      .catch((err: unknown) => err)
+
+    expect(error).toMatchObject({ code: 'native_helper_failed', message: 'native_helper_failed' })
+    expect((error as Error).cause).toBeUndefined()
+    expect(String(error)).not.toContain('private-stdout-canary')
+  })
 })

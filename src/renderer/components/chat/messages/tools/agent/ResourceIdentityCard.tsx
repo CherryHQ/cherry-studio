@@ -6,13 +6,14 @@ import { Button, Tooltip } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { resolveChatEntryTopicIdForAssistant } from '@renderer/utils/conversationEntry'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import type { ResourceIdentityResult } from '../model/resourceIdentityResult'
 import { ResultCard } from '../shared/ResultCard'
-import type { ResourceIdentityResult } from './resourceIdentityResult'
 import { ResourceAvatar } from './ResourceIdentityRow'
 
 const logger = loggerService.withContext('ResourceIdentityCard')
@@ -44,7 +45,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
     swrOptions: { shouldRetryOnError: false }
   })
   const avatarSrc = (result.kind === 'agent' ? agent : assistant)?.avatarSrc
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const navigateToRoute = actions?.navigateToRoute
   const openConversation =
     navigateToRoute && !result.self
@@ -69,7 +70,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
       tag={result.kind === 'agent' ? t('library.type.agent') : t('library.type.assistant')}
       badge={
         created ? null : (
-          <span className="flex shrink-0 items-center gap-0.5 font-normal text-[11px] text-success-subtle-foreground leading-5">
+          <span className="flex shrink-0 items-center gap-0.5 text-[11px] leading-5 font-normal text-success-subtle-foreground">
             <Check aria-hidden="true" size={11} strokeWidth={2} />
             {t('message.tools.identity_card.updated')}
           </span>
@@ -114,9 +115,9 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
       {showChanges ? (
         <ul className="space-y-1 rounded-md bg-muted/50 px-2.5 py-2">
           {result.summary.map((line) => (
-            <li key={line} className="truncate text-foreground text-xs leading-4" title={line}>
-              {line}
-            </li>
+            <OverflowTitle title={line} key={line}>
+              <li className="truncate text-xs leading-4 text-foreground">{line}</li>
+            </OverflowTitle>
           ))}
         </ul>
       ) : null}

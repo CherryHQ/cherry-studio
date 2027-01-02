@@ -1,32 +1,37 @@
 import { InMemoryTransport, type Client } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
-import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ClientMcpConnection } from '@main/ai/mcp/connections/ClientMcpConnection'
 import type { McpConnection } from '@main/ai/mcp/connections/McpConnection'
+import { RemoteMcpSkillsProvider } from '@main/ai/mcp/gateway/providers/RemoteMcpSkillsProvider'
+import { SessionMcpGateway } from '@main/ai/mcp/gateway/SessionMcpGateway'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
-import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
-import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
+import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService } from '@main/core/lifecycle'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpSkillPermission } from '@shared/data/types/mcpServer'
 
-import { createSkillsServer } from '../skills'
+import { registerRemoteMcpSkills, registerSkillMarketplace } from '../skills'
 
 const transport = vi.hoisted(() => ({ connect: vi.fn<() => Promise<McpConnection>>() }))
 vi.mock('@main/ai/mcp/connections/ExternalMcpConnection', () => ({ createExternalMcpConnection: transport.connect }))
@@ -38,6 +43,7 @@ const factsUri = 'skill://reports/references/facts.txt'
 describe('remote skills MCP tools', () => {
   const dbh = setupTestDatabase()
   let runtime: McpRuntimeService
+  let catalog: McpCatalogService
   let fixture: ReturnType<typeof createMcpSkillsFixture>
   let serverId: string
   let client: Client
@@ -54,7 +60,7 @@ describe('remote skills MCP tools', () => {
     }).id
     dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: serverId }).run()
     runtime = new McpRuntimeService()
-    const catalog = new McpCatalogService()
+    catalog = new McpCatalogService()
     const container = application.getContainer()
     const get = container.get.bind(container)
     vi.spyOn(container, 'get').mockImplementation((name) => {
@@ -85,11 +91,19 @@ describe('remote skills MCP tools', () => {
       return connection
     })
     await runtime._doInit()
-    client = await connectMcpTestClient(() => createSkillsServer(agentId, sessionId))
+    client = await connectMcpTestClient(() => {
+      const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+      registerSkillMarketplace(server, agentId)
+      registerRemoteMcpSkills(server, agentId, sessionId)
+      return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS, {
+        hostTools: Object.values(remoteSkillTools)
+      })
+    })
   })
 
   afterEach(async () => {
     await client?.close()
+    await catalog?._doDestroy()
     await runtime?._doStop()
     vi.restoreAllMocks()
   })
@@ -113,20 +127,9 @@ describe('remote skills MCP tools', () => {
   }
 
   async function piRead(mode: AgentPermissionMode, toolName: string) {
-    let gate!: GateHandlers
     let prompts = 0
-    const host = createScriptedHost({
-      settings: {
-        permissionMode: mode,
-        attendance: 'stream',
-        goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
-        autonomy: 'auto',
-        maxBackground: 4,
-        offloadThreshold: 20000
-      }
-    })
     const interactions = createPiInteractionPorts({
-      input: { sessionId, agentId, modelId: 'test::model' },
+      root: () => thread,
       approval: {
         sessionId,
         workspacePath: '/tmp',
@@ -135,10 +138,13 @@ describe('remote skills MCP tools', () => {
         getPermissionMode: () => mode,
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
         isDisabled: () => false,
-        autoApprovedTools: new Set(listBuiltinToolPolicies({ approval: 'auto' }).map(toMcpRuntimeName)),
-        approvalRequiredTools: new Set(listBuiltinToolPolicies({ approval: 'required' }).map(toMcpRuntimeName)),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        mcp: new Map([
+          [
+            toolName,
+            { serverId: 'extensions', serverName: 'extensions', name: toolName.replace(/^mcp__extensions__/, '') }
+          ]
+        ]),
+        mountedServers: new Set(['extensions'])
       },
       toolCallIdentity: async () => ({ toolCallId: 'read' }),
       emit: (event) => {
@@ -147,21 +153,7 @@ describe('remote skills MCP tools', () => {
         toolApprovalRegistry.dispatch(event.request.approvalId, { approved: true })
       }
     })
-    const harness = createFakeHarness({
-      install: (ports) =>
-        install(
-          {
-            ...ports,
-            lifecycle: { register: () => {} },
-            toolGate: {
-              register: (handlers) => {
-                gate = handlers
-              }
-            }
-          },
-          { ...host, ...interactions }
-        )
-    })
+    const { fake: harness, gate } = createPiTestGate(interactions)
     const thread = await harness.createThread()
     const result = await harness.withCall(thread, (ports) =>
       gate.before(
@@ -173,8 +165,8 @@ describe('remote skills MCP tools', () => {
           nested: false,
           signal: new AbortController().signal
         },
-        { goalRound: false, callWindow: [], plan: undefined },
-        ports
+        { goalRound: false, callWindow: [] },
+        { memory: ports.memory, readPlan: async () => false }
       )
     )
     return { result, prompts }
@@ -186,13 +178,14 @@ describe('remote skills MCP tools', () => {
       mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: permission } })
       expect(mcpServerService.getById(serverId).skillPermissions).toEqual({ [fixture.uri]: permission })
       for (const mode of ['default', 'auto', 'bypassPermissions'] as const) {
-        for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
-          const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+        for (const name of ['mcp__extensions__load_mcp_skill', 'mcp__extensions__read_mcp_skill_file']) {
+          const input = { server_id: serverId, skill_uri: fixture.uri }
+          const mountedServers = new Set(['extensions'])
+          const decision = await createClaudeGate(mountedServers).guard(CLAUDE_TOOL_GUARD_RULES, {
             toolName: name,
-            input: { server_id: serverId, skill_uri: fixture.uri },
+            input,
             permissionMode: mode,
             builtinRole: undefined,
-            mountedServers: new Set(['skills']),
             pluginDirectories: new Map(),
             cwd: '/tmp',
             agentDataPath: '/tmp/agent',
@@ -239,6 +232,18 @@ describe('remote skills MCP tools', () => {
       content: { uri: fixture.uri, text: fixture.files.get(fixture.uri) }
     })
     expect(reads()).toEqual([`read:${fixture.uri}`])
+  })
+
+  it('stops before reading a file if the user revokes automatic approval during manifest lookup', async () => {
+    mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: 'auto' } })
+    const get = runtime.getSkill.bind(runtime)
+    vi.spyOn(runtime, 'getSkill').mockImplementationOnce(async (...args) => {
+      const manifest = await get(...args)
+      mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: 'prompt' } })
+      return manifest
+    })
+    expect((await read()).isError).toBe(true)
+    expect(reads()).toEqual([])
   })
 
   it('reads a supporting file without loading or reading SKILL.md first', async () => {
@@ -383,5 +388,322 @@ describe('remote skills MCP tools', () => {
     expect(payload(await client.callTool({ name: 'list_mcp_skills', arguments: {} }))).toEqual([
       { serverId, skills: [] }
     ])
+  })
+
+  async function initGatewaySession(gateway: SessionMcpGateway, leaseId: string): Promise<string> {
+    const body = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'test-client', version: '1.0.0' }
+      }
+    }
+    const res = await gateway.handleRequest(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseId}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream'
+        },
+        body: JSON.stringify(body)
+      }),
+      body
+    )
+    expect(res.status).toBe(200)
+    const mcpSessionId = res.headers.get('mcp-session-id')
+    expect(mcpSessionId).toBeTruthy()
+    return mcpSessionId!
+  }
+
+  async function postGatewayJsonRpc(
+    gateway: SessionMcpGateway,
+    leaseId: string,
+    mcpSessionId: string,
+    body: Record<string, unknown>
+  ) {
+    const res = await gateway.handleRequest(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseId}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': mcpSessionId
+        },
+        body: JSON.stringify(body)
+      }),
+      body
+    )
+    const text = await res.text()
+    const dataLine = text
+      .split('\n')
+      .find((line) => line.startsWith('data:'))
+      ?.slice(5)
+      .trim()
+    return { status: res.status, json: dataLine ? JSON.parse(dataLine) : JSON.parse(text) }
+  }
+
+  function countSkillsListRequests(): number {
+    return fixture.requests.filter((request) => request === 'skills/list').length
+  }
+
+  it('exposes remote skill tools on an already-open SessionMcpGateway after the server publishes its first skill and the app reads the skill list (#31624)', async () => {
+    let published = false
+    const create = fixture.createServer
+    vi.spyOn(fixture, 'createServer').mockImplementation(() => {
+      const peer = create()
+      const fallback = peer.fallbackRequestHandler
+      peer.fallbackRequestHandler = async (request, ctx) => {
+        if (!published && request.method === 'skills/list') {
+          fixture.requests.push(request.method)
+          return { resultType: 'complete', skills: [], ttlMs: 0, cacheScope: 'private' }
+        }
+        return fallback!(request, ctx)
+      }
+      return peer
+    })
+
+    // RemoteMcpSkillsProvider uses application.getExisting(), which reads MockApplicationUtils overrides.
+    MockApplicationUtils.setService('McpRuntimeService', runtime)
+    MockApplicationUtils.setService('McpCatalogService', catalog)
+
+    const leaseId = 'lease-31624-open'
+    const provider = new RemoteMcpSkillsProvider({ sessionId, agentId })
+    const gateway = new SessionMcpGateway({
+      leaseId,
+      sessionId,
+      agentId,
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'bypassPermissions',
+      providers: [provider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      presentApproval: vi.fn()
+    })
+
+    const freshLeaseId = 'lease-31624-fresh'
+    const freshSessionId = 'skill-session-fresh'
+    const freshProvider = new RemoteMcpSkillsProvider({ sessionId: freshSessionId, agentId })
+    const freshGateway = new SessionMcpGateway({
+      leaseId: freshLeaseId,
+      sessionId: freshSessionId,
+      agentId,
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'bypassPermissions',
+      providers: [freshProvider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      presentApproval: vi.fn()
+    })
+
+    const sseAbort = new AbortController()
+    let readLoop: Promise<void> | undefined
+    try {
+      const mcpSessionId = await initGatewaySession(gateway, leaseId)
+      const initial = await postGatewayJsonRpc(gateway, leaseId, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/list'
+      })
+      expect(initial.status).toBe(200)
+      expect(initial.json.result.tools).toEqual([])
+      const countAfterOpen = countSkillsListRequests()
+      expect(countAfterOpen).toBeGreaterThan(0)
+
+      // Steady-state tools/list must reuse cached false without re-probing.
+      const cachedEmpty = await postGatewayJsonRpc(gateway, leaseId, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/list'
+      })
+      expect(cachedEmpty.json.result.tools).toEqual([])
+      expect(countSkillsListRequests()).toBe(countAfterOpen)
+
+      const sseRes = await gateway.handleRequest(
+        new Request(`http://127.0.0.1/v1/internal/mcp/${leaseId}`, {
+          method: 'GET',
+          headers: { accept: 'text/event-stream', 'mcp-session-id': mcpSessionId },
+          signal: sseAbort.signal
+        })
+      )
+      expect(sseRes.status).toBe(200)
+      const reader = sseRes.body!.getReader()
+      const decoder = new TextDecoder()
+      let received = ''
+      readLoop = (async () => {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          if (value) received += decoder.decode(value, { stream: true })
+        }
+      })().catch(() => undefined)
+
+      // Server publishes its first skill without emitting resources/list_changed.
+      published = true
+
+      // App-side skill list read (Settings page uses includeDisabled=true) sees the default-enabled skill.
+      const listedByApp = await application.get('McpCatalogService').listSkills(serverId, undefined, true)
+      expect(listedByApp).toMatchObject([{ uri: fixture.uri }])
+
+      // The already-open session must receive tools/list_changed and expose all 3 remote skill tools.
+      await vi.waitFor(() => expect(received).toContain('notifications/tools/list_changed'), { timeout: 1_000 })
+      const afterPublish = await postGatewayJsonRpc(gateway, leaseId, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/list'
+      })
+      expect(afterPublish.json.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+        'extensions__list_mcp_skills',
+        'extensions__load_mcp_skill',
+        'extensions__read_mcp_skill_file'
+      ])
+
+      const countAfterRefresh = countSkillsListRequests()
+      const steadyAfterRefresh = await postGatewayJsonRpc(gateway, leaseId, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/list'
+      })
+      expect(steadyAfterRefresh.json.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+        'extensions__list_mcp_skills',
+        'extensions__load_mcp_skill',
+        'extensions__read_mcp_skill_file'
+      ])
+      expect(countSkillsListRequests()).toBe(countAfterRefresh)
+
+      // Loading the newly published skill works on the same already-open session.
+      const loaded = await postGatewayJsonRpc(gateway, leaseId, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: {
+          name: 'extensions__load_mcp_skill',
+          arguments: { server_id: serverId, skill_uri: fixture.uri }
+        }
+      })
+      expect(loaded.json.result.isError).not.toBe(true)
+      const loadedPayload = JSON.parse(loaded.json.result.content[0].text)
+      expect(loadedPayload).toMatchObject({
+        entry: { uri: fixture.uri },
+        content: { uri: fixture.uri, text: fixture.files.get(fixture.uri) }
+      })
+
+      // Control (AC2): a newly opened session immediately exposes all 3 remote skill tools.
+      const freshMcpSessionId = await initGatewaySession(freshGateway, freshLeaseId)
+      const freshList = await postGatewayJsonRpc(freshGateway, freshLeaseId, freshMcpSessionId, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/list'
+      })
+      expect(freshList.json.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+        'extensions__list_mcp_skills',
+        'extensions__load_mcp_skill',
+        'extensions__read_mcp_skill_file'
+      ])
+
+      sseAbort.abort()
+      await readLoop
+    } finally {
+      sseAbort.abort()
+      await readLoop
+      await freshGateway.dispose()
+      await gateway.dispose()
+      MockApplicationUtils.resetServices()
+    }
+  })
+
+  it('does not wake an already-open session when listSkills(includeDisabled=true) observes only disabled skills (#31624)', async () => {
+    mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: 'disabled' } })
+    let published = false
+    const create = fixture.createServer
+    vi.spyOn(fixture, 'createServer').mockImplementation(() => {
+      const peer = create()
+      const fallback = peer.fallbackRequestHandler
+      peer.fallbackRequestHandler = async (request, ctx) => {
+        if (!published && request.method === 'skills/list') {
+          fixture.requests.push(request.method)
+          return { resultType: 'complete', skills: [], ttlMs: 0, cacheScope: 'private' }
+        }
+        return fallback!(request, ctx)
+      }
+      return peer
+    })
+
+    MockApplicationUtils.setService('McpRuntimeService', runtime)
+    MockApplicationUtils.setService('McpCatalogService', catalog)
+
+    const leaseId = 'lease-31624-disabled'
+    const provider = new RemoteMcpSkillsProvider({ sessionId, agentId })
+    const gateway = new SessionMcpGateway({
+      leaseId,
+      sessionId,
+      agentId,
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'bypassPermissions',
+      providers: [provider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      presentApproval: vi.fn()
+    })
+
+    const sseAbort = new AbortController()
+    let readLoop: Promise<void> | undefined
+    try {
+      const mcpSessionId = await initGatewaySession(gateway, leaseId)
+      const initial = await postGatewayJsonRpc(gateway, leaseId, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/list'
+      })
+      expect(initial.json.result.tools).toEqual([])
+
+      const sseRes = await gateway.handleRequest(
+        new Request(`http://127.0.0.1/v1/internal/mcp/${leaseId}`, {
+          method: 'GET',
+          headers: { accept: 'text/event-stream', 'mcp-session-id': mcpSessionId },
+          signal: sseAbort.signal
+        })
+      )
+      expect(sseRes.status).toBe(200)
+      const reader = sseRes.body!.getReader()
+      const decoder = new TextDecoder()
+      let received = ''
+      readLoop = (async () => {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          if (value) received += decoder.decode(value, { stream: true })
+        }
+      })().catch(() => undefined)
+
+      published = true
+      const listedByApp = await application.get('McpCatalogService').listSkills(serverId, undefined, true)
+      expect(listedByApp).toMatchObject([{ uri: fixture.uri }])
+
+      const countAfterAppRead = countSkillsListRequests()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(received).not.toContain('notifications/tools/list_changed')
+
+      const stillEmpty = await postGatewayJsonRpc(gateway, leaseId, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/list'
+      })
+      expect(stillEmpty.json.result.tools).toEqual([])
+      expect(countSkillsListRequests()).toBe(countAfterAppRead)
+
+      sseAbort.abort()
+      await readLoop
+    } finally {
+      sseAbort.abort()
+      await readLoop
+      await gateway.dispose()
+      MockApplicationUtils.resetServices()
+    }
   })
 })

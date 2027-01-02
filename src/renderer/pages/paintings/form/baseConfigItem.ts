@@ -12,6 +12,7 @@ export type OptionItem = {
   title?: string
   value?: string | number
   icon?: string
+  disabled?: boolean
   options?: OptionItem[]
 }
 

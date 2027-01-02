@@ -62,6 +62,14 @@ export const WEB_SEARCH_PROVIDER_CATALOG: Readonly<Record<RemoteProviderId, WebS
     searchapi: provider('searchapi', 'SearchApi', [
       capability('searchKeywords', 'required', 'https://www.searchapi.io')
     ]),
+    serpapi: provider('serpapi', 'SerpApi', [
+      Object.freeze({
+        capability: 'searchKeywords',
+        apiKey: 'required',
+        requiresApiHost: false,
+        defaultApiHost: 'https://serpapi.com/search'
+      })
+    ]),
     serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')])
   }
 )

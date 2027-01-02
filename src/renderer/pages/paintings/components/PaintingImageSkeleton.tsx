@@ -1,4 +1,4 @@
-import { type CSSProperties, type FC, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type FC, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -19,7 +19,7 @@ const SKELETON_MAX_SIZE = '100%'
  * Placeholder shown in the artboard while an image generates: a dense grid of
  * softly blinking rounded squares inside a box sized to the selected aspect
  * ratio — measuring the container,
- * minus `topBar`'s own measured height, to constrain whichever axis is the
+ * minus `topBar`'s own measured height and `footerReserve`, to constrain whichever axis is the
  * tighter fit, mirroring how the real `<img>` sizes itself
  * (`SKELETON_MAX_SIZE`) so the reveal doesn't jump; fills the area when no
  * ratio is known. Once the generated image has been decoded
@@ -40,7 +40,13 @@ const PaintingImageSkeleton: FC<{
   painting: PaintingData
   /** Rendered directly above the skeleton box, stretched to match its width. */
   topBar?: ReactNode
-}> = ({ imageUrl, naturalWidth, naturalHeight, onRevealReady, painting, topBar }) => {
+  /**
+   * Static page-counter footer height reserved from the contain-fit budget.
+   * Mirrors Artboard's idle-branch reservation so a height-limited image keeps
+   * the same bounds when the reveal hands off to the viewer (#25249).
+   */
+  footerReserve?: number
+}> = ({ imageUrl, naturalWidth, naturalHeight, onRevealReady, painting, topBar, footerReserve = 0 }) => {
   const { t } = useTranslation()
   const { ratio } = usePaintingSizeInfo(painting)
 
@@ -49,7 +55,7 @@ const PaintingImageSkeleton: FC<{
   const topBarObserverRef = useRef<ResizeObserver | null>(null)
   const [topBarHeight, setTopBarHeight] = useState(0)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = wrapperRef.current
     if (!el) return
     const measure = () => setContainer({ width: el.clientWidth, height: el.clientHeight })
@@ -80,7 +86,7 @@ const PaintingImageSkeleton: FC<{
     topBarObserverRef.current = observer
   }, [])
 
-  const availableHeight = container ? Math.max(0, container.height - topBarHeight) : null
+  const availableHeight = container ? Math.max(0, container.height - topBarHeight - footerReserve) : null
   const hasMeasuredWidth = container != null && container.width > 0
   const hasAvailableHeight = availableHeight != null && availableHeight > 0
 

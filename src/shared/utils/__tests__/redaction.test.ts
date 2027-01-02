@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest'
 
 import {
   isSensitiveKey,
+  maskSecretTokens,
   redactDeep,
+  redactEmbeddedUrls,
   REDACTED,
+  redactDiagnosticText,
   redactLiteral,
   redactRecord,
   redactSecretText,
+  redactSecretTokens,
   redactServerKey,
   redactUrlParams,
   redactUrlToOrigin
@@ -77,6 +81,20 @@ describe('redactRecord', () => {
     expect(out.Api_Key).toBe(REDACTED)
     expect(out['X-Auth-Token']).toBe(REDACTED)
   })
+
+  it('keeps an own __proto__ key as a data property instead of routing it through the prototype setter', () => {
+    const record = JSON.parse('{"__proto__":"literal","MODEL":"gpt-4"}') as Record<string, string>
+    const out = redactRecord(record)
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')).toEqual({
+      value: 'literal',
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    expect(out.MODEL).toBe('gpt-4')
+    expect(JSON.parse(JSON.stringify(out))).toEqual(JSON.parse('{"__proto__":"literal","MODEL":"gpt-4"}'))
+  })
 })
 
 describe('redactDeep', () => {
@@ -143,6 +161,34 @@ describe('redactDeep', () => {
   it('leaves plain "code" keys intact (devtools body fidelity)', () => {
     const out = redactDeep({ code: 'print("hi")' }) as Record<string, string>
     expect(out.code).toBe('print("hi")')
+  })
+
+  it('keeps surrogate pairs intact when truncating a long string', () => {
+    const prefix = 'a'.repeat(299)
+    const out = redactDeep({ value: `${prefix}😀tail` }) as Record<string, string>
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+    expect(loneSurrogate.test(out.value)).toBe(false)
+    expect(out.value).toBe(`${prefix}…<6 more>`)
+  })
+
+  it('redacts and preserves an own __proto__ key without changing the result prototype', () => {
+    const input = JSON.parse('{"__proto__":{"token":"sk-live","name":"probe"},"keep":"ok"}')
+    const out = redactDeep(input) as Record<string, unknown>
+
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')).toEqual({
+      value: { token: REDACTED, name: 'probe' },
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    expect(Object.keys(out)).toEqual(['__proto__', 'keep'])
+    expect(out.token).toBeUndefined()
+    expect(out.keep).toBe('ok')
+    expect(JSON.parse(JSON.stringify(out))).toEqual(
+      JSON.parse(`{"__proto__":{"token":"${REDACTED}","name":"probe"},"keep":"ok"}`)
+    )
   })
 })
 
@@ -346,6 +392,114 @@ describe('redactSecretText', () => {
   })
 })
 
+describe('redactDiagnosticText', () => {
+  it.each([
+    ['open /Users/alice/Documents/a.pdf', 'open ~/Documents/a.pdf'],
+    ['open /home/carol/c.pdf', 'open ~/c.pdf'],
+    ['open C:\\Users\\bob\\Desktop\\b.pdf', 'open ~\\Desktop\\b.pdf'],
+    ['open c:\\users\\bob\\Desktop', 'open ~\\Desktop'],
+    ['{"path":"C:\\\\Users\\\\bob\\\\Desktop"}', '{"path":"~\\\\Desktop"}'],
+    ['open C:\\Users\\John Smith\\AppData\\x.log', 'open ~\\AppData\\x.log'],
+    ['open C:/Users/John Smith/AppData', 'open ~/AppData'],
+    ['read C:\\Users\\Jane Mary Doe\\prefs.json', 'read ~\\prefs.json'],
+    ['read C:/Users/Jane Mary Doe/prefs.json', 'read ~/prefs.json'],
+    ['read C:\\Users\\Jane Doe/prefs.json', 'read ~/prefs.json'],
+    ['read C:/Users/Jane Doe\\prefs.json', 'read ~\\prefs.json'],
+    ['{"path":"C:\\\\Users\\\\Jane Doe/prefs.json"}', '{"path":"~/prefs.json"}'],
+    ['{"path":"C:\\\\Users\\\\Jane Mary Doe\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}'],
+    ['read C:\\Users\\Jane 123\\prefs.json', 'read ~\\prefs.json'],
+    ['read C:/Users/Jane 123/prefs.json', 'read ~/prefs.json'],
+    ['read C:\\Users\\Jane 123\\2024\\x.log', 'read ~\\2024\\x.log'],
+    ['{"path":"C:\\\\Users\\\\Jane 123\\\\prefs.json"}', '{"path":"~\\\\prefs.json"}'],
+    ['open C:/Users/Jane Doe/My Documents/file.txt', 'open ~/My Documents/file.txt'],
+    ['C:/Users/Jane Doe/Documents is missing', '~/Documents is missing'],
+    ['C:/Users/Jane Doe/projects is missing', '~/projects is missing'],
+    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.'],
+    ['Cannot open C:/Users/Jane Doe/projects.', 'Cannot open ~/projects.'],
+    ['Cannot open C:/Users/Jane Doe/projects: EPERM', 'Cannot open ~/projects: EPERM'],
+    ['Cannot open C:\\Users\\Jane Doe/downloads, please check', 'Cannot open ~/downloads, please check'],
+    ['C:\\Users\\Jane Doe/projects is missing', '~/projects is missing']
+  ])('replaces the home directory in %s', (text, expected) => {
+    expect(redactDiagnosticText(text)).toBe(expected)
+  })
+
+  it('stops a username at the first word when no separator follows it', () => {
+    expect(redactDiagnosticText('missing C:\\Users\\bob is gone; retry')).toBe('missing ~ is gone; retry')
+  })
+
+  it('does not absorb the rest of a sentence into a Windows username', () => {
+    expect(redactDiagnosticText('C:\\Users\\bob failed with code 5/6')).toBe('~ failed with code 5/6')
+    expect(redactDiagnosticText('C:/Users/bob failed with code 5/6')).toBe('~ failed with code 5/6')
+    expect(redactDiagnosticText('C:/Users/bob failed with code 5/6.')).toBe('~ failed with code 5/6.')
+    expect(redactDiagnosticText('C:/Users/bob last modified on 5/6/2026')).toBe('~ last modified on 5/6/2026')
+    expect(redactDiagnosticText('Cannot open C:\\Users\\bob for read/write access')).toBe(
+      'Cannot open ~ for read/write access'
+    )
+  })
+
+  it.each([
+    ['Cannot open C:/Users/bob for read/write.', 'Cannot open ~ for read/write.'],
+    ['Cannot open C:/Users/bob for read/write, then retry', 'Cannot open ~ for read/write, then retry'],
+    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}'],
+    [
+      '{"message":"Cannot open C:\\\\Users\\\\bob for read/write access"}',
+      '{"message":"Cannot open ~ for read/write access"}'
+    ]
+  ])('keeps a sentence-ending slash expression after a Windows home directory in %s', (text, expected) => {
+    expect(redactDiagnosticText(text)).toBe(expected)
+  })
+
+  it('masks the whole account name when a forward-slash path could continue into prose', () => {
+    // `bob for read/write access` reads like `Jane Doe/projects is missing`; leaking a surname costs more than prose.
+    expect(redactDiagnosticText('Cannot open C:/Users/bob for read/write access')).toBe('Cannot open ~/write access')
+  })
+
+  it('still masks a multi-word username when a backslash path follows it in prose', () => {
+    expect(redactDiagnosticText('C:\\Users\\John Smith\\Documents is missing')).toBe('~\\Documents is missing')
+    expect(redactDiagnosticText('{"path":"C:\\\\Users\\\\John Smith\\\\x"}')).toBe('{"path":"~\\\\x"}')
+  })
+
+  it('leaves lowercase API routes that look like POSIX home paths intact', () => {
+    expect(redactDiagnosticText('GET /users/me returned 404')).toBe('GET /users/me returned 404')
+  })
+
+  it('leaves URL paths that merely contain a home-like segment intact', () => {
+    const text = 'GET https://example.com/home/docs and https://example.com/Users/list failed'
+    expect(redactDiagnosticText(text)).toBe(text)
+  })
+
+  it('redacts secrets together with the home directory', () => {
+    const result = redactDiagnosticText('Bearer sk-proj-abcdefghijklmnopqrstuvwxyz123456 at /Users/alice/app.js')
+    expect(result).not.toContain('sk-proj-abcdefghijklmnopqrstuvwxyz123456')
+    expect(result).not.toContain('alice')
+  })
+})
+
+describe('redactSecretTokens', () => {
+  const keyBody = 'MC4CAQAwBQYDK2VwBCIEIIJ0r5k4mQvVZ8xH2kYk0mQvZ8xH2kYk0mQvZ8xH2kYk'
+
+  it('redacts a complete PEM private key', () => {
+    const text = `-----BEGIN RSA PRIVATE KEY-----\n${keyBody}\n-----END RSA PRIVATE KEY-----`
+    expect(redactSecretTokens(text)).not.toContain(keyBody)
+  })
+
+  it('redacts a footerless PEM private key instead of leaking the whole body', () => {
+    // Log lines truncate: a BEGIN header without its END footer still carries the key.
+    const text = `ERROR provider rejected key -----BEGIN PRIVATE KEY-----\n${keyBody}`
+    const redacted = redactSecretTokens(text)
+    expect(redacted).not.toContain(keyBody)
+    expect(redacted.startsWith('ERROR provider rejected key ')).toBe(true)
+  })
+
+  it('redacts each key when a complete block precedes a footerless one', () => {
+    const text = `first -----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY----- middle -----BEGIN PRIVATE KEY-----\n${keyBody}`
+    const redacted = redactSecretTokens(text)
+    expect(redacted).not.toContain(keyBody)
+    expect(redacted).toContain('first ')
+    expect(redacted).toContain(' middle ')
+  })
+})
+
 describe('redactLiteral', () => {
   it('replaces an exact runtime-known secret everywhere', () => {
     expect(redactLiteral('prefix sk-abc middle sk-abc end', 'sk-abc')).toBe(`prefix ${REDACTED} middle ${REDACTED} end`)
@@ -354,5 +508,161 @@ describe('redactLiteral', () => {
   it('ignores an empty secret instead of destroying the text', () => {
     expect(redactLiteral('text', '')).toBe('text')
     expect(redactLiteral('text', undefined)).toBe('text')
+  })
+})
+
+describe('redactEmbeddedUrls', () => {
+  it('redacts an opaque query credential and userinfo in URLs inside free text', () => {
+    const out = redactEmbeddedUrls('gateway exited, see https://user:pw@host.test/ui?key=abc123opaque&x=1. Retry later')
+    expect(out).not.toContain('abc123opaque')
+    expect(out).not.toContain('pw@')
+    expect(out).toContain('x=1')
+    expect(out).toContain('Retry later')
+  })
+
+  it('leaves text without URLs untouched', () => {
+    expect(redactEmbeddedUrls('Gateway failed on port 18789')).toBe('Gateway failed on port 18789')
+  })
+})
+
+describe('maskSecretTokens', () => {
+  // Built from parts so the fixture itself never contains a complete key literal.
+  const openai = ['sk-', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('')
+  const google = ['AIza', '0123456789abcdefghijklmnopqrstuvwxy'].join('')
+  const jwt = [
+    'eyJhbGciOiJIUzI1NiJ9',
+    'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+    'dozjgNryP4J3jVmNHl0w5N0XgL0n3I9PlFUP0THsR8U'
+  ].join('.')
+  const basicPadded = ['dGVzdHVzZXI6', 'dGVzdHBhc3M='].join('')
+  const basicUnpadded = ['dXNlcj', 'pwYXNz'].join('')
+  const basicShort = ['YT', 'pi'].join('')
+  const shape = (head: string, tail: string) => [head, '****', tail].join('')
+
+  it('keeps the first two and last four characters of a recognized key', () => {
+    expect(maskSecretTokens(`calling vendor with ${openai} now`)).toBe(`calling vendor with ${shape('sk', '6789')} now`)
+  })
+
+  it('keeps the scheme of a Bearer token and masks only the token', () => {
+    expect(maskSecretTokens('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345')).toBe(
+      `Authorization: Bearer ${shape('ab', '2345')}`
+    )
+    expect(maskSecretTokens('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345 status=401')).toBe(
+      `Authorization: Bearer ${shape('ab', '2345')} status=401`
+    )
+    expect(maskSecretTokens('{"Authorization":"Bearer abcdefghijklmnopqrstuvwxyz012345","status":401}')).toBe(
+      `{"Authorization":"Bearer ${shape('ab', '2345')}","status":401}`
+    )
+    expect(maskSecretTokens('authorization: bearer abcdefghijklmnopqrstuvwxyz012345')).toBe(
+      `authorization: bearer ${shape('ab', '2345')}`
+    )
+  })
+
+  it('keeps the scheme of a Basic auth header (case-insensitive) and masks the credential while keeping status 401', () => {
+    expect(maskSecretTokens(`Authorization: Basic ${basicPadded} status=401`)).toBe(
+      `Authorization: Basic ${shape('dG', 'c3M=')} status=401`
+    )
+    expect(maskSecretTokens(`authorization: basic ${basicUnpadded}`)).toBe(
+      `authorization: basic ${shape('dX', 'YXNz')}`
+    )
+    expect(maskSecretTokens(`Proxy-Authorization: Basic ${basicPadded}`)).toBe(
+      `Proxy-Authorization: Basic ${shape('dG', 'c3M=')}`
+    )
+    expect(maskSecretTokens(`{"Authorization":"Basic ${basicPadded}","status":401}`)).toBe(
+      `{"Authorization":"Basic ${shape('dG', 'c3M=')}","status":401}`
+    )
+    expect(maskSecretTokens(`Authorization: Basic "${basicPadded}"`)).toBe(
+      `Authorization: Basic "${shape('dG', 'c3M=')}"`
+    )
+    expect(maskSecretTokens('Authorization: Basic shorttok')).toBe('Authorization: Basic ****')
+  })
+
+  it('masks standalone Basic base64 credentials without disturbing ordinary prose', () => {
+    expect(maskSecretTokens(`proxy auth: Basic ${basicPadded} (401)`)).toBe(
+      `proxy auth: Basic ${shape('dG', 'c3M=')} (401)`
+    )
+    expect(maskSecretTokens(`Basic ${basicUnpadded}`)).toBe(`Basic ${shape('dX', 'YXNz')}`)
+    expect(maskSecretTokens(`basic ${basicShort}`)).toBe('basic ****')
+
+    const prose =
+      'Basic authentication failed in Basic OpenClaw with Basic TypeScript; WWW-Authenticate: Basic realm="api"'
+    expect(maskSecretTokens(prose)).toBe(prose)
+    expect(maskSecretTokens('the bearer of bad news')).toBe('the bearer of bad news')
+  })
+
+  it('does not re-mask already redacted Authorization placeholders', () => {
+    expect(maskSecretTokens(`Authorization: Basic ${REDACTED}`)).toBe(`Authorization: Basic ${REDACTED}`)
+    expect(maskSecretTokens(`Authorization: Bearer ${REDACTED}`)).toBe(`Authorization: Bearer ${REDACTED}`)
+  })
+
+  it('masks Basic credentials embedded in URL userinfo while leaving plain URLs untouched', () => {
+    const cred = ['alice', 's3cr3tp4ss'].join(':')
+    expect(maskSecretTokens(`GET https://${cred}@api.example.com/v1 returned 401`)).toBe(
+      `GET https://${REDACTED}@api.example.com/v1 returned 401`
+    )
+    expect(maskSecretTokens('GET https://api.example.com/v1/@alice returned 200')).toBe(
+      'GET https://api.example.com/v1/@alice returned 200'
+    )
+  })
+
+  it('masks a short recognized token entirely', () => {
+    expect(maskSecretTokens('Bearer abcdefgh')).toBe('Bearer ****')
+  })
+
+  it('recognizes Google and JWT shapes', () => {
+    expect(maskSecretTokens(`key ${google}`)).toBe(`key ${shape('AI', 'vwxy')}`)
+    expect(maskSecretTokens(`secret ${jwt}`)).toBe(`secret ${shape('ey', 'sR8U')}`)
+  })
+
+  it('keeps the key of a key=value secret and masks the value', () => {
+    expect(maskSecretTokens(`api_key=${openai}`)).toBe(`api_key=${shape('sk', '6789')}`)
+  })
+
+  it('recognizes a Google key that ends in a dash', () => {
+    const dashed = ['AIza', 'abcdefghijklmnopqrstuvwxyz01234567', '-'].join('')
+    expect(maskSecretTokens(`key ${dashed} next`)).toBe(`key ${shape('AI', '567-')} next`)
+  })
+
+  it('does not expand $ sequences of a masked value back into the line', () => {
+    const dollarSecret = ['api_key=', 'abcdefghijklmnopqrstuvwxyz', '$&'].join('')
+    expect(maskSecretTokens(dollarSecret)).toBe('api_key=ab****yz$&')
+  })
+
+  it('redacts a PEM block whole', () => {
+    const pem = ['-----BEGIN RSA PRIVATE KEY-----', 'AAAA', '-----END RSA PRIVATE KEY-----'].join('\n')
+    expect(maskSecretTokens(pem)).toBe(REDACTED)
+  })
+
+  it('leaves ordinary diagnostic detail untouched', () => {
+    const text = 'GET /v1/models 200 in 42ms promptTokens=123 hash=xxh3-64:0c44f40705618cba id=sk-short'
+    expect(maskSecretTokens(text)).toBe(text)
+  })
+
+  it('still replaces whole tokens when given a string', () => {
+    expect(redactSecretTokens(`key ${openai}`, '[hidden]')).toBe('key [hidden]')
+    expect(redactSecretTokens(`Authorization: Basic ${basicPadded}`, '[hidden]')).toBe('Authorization: [hidden]')
+  })
+})
+
+describe.each([maskSecretTokens, redactSecretText])('%s serialized diagnostics', (redact) => {
+  it('keeps a plain endpoint and a separate email address intact', () => {
+    const line = '{"origin":"https://api.example.test","account":"alice@example.test","status":401}'
+    expect(redact(line)).toBe(line)
+  })
+
+  it.each(['p(ass)', "123'),x", 'p,account=foo', 'p"ass'])(
+    'masks a proxy password with punctuation (%s) only inside its field',
+    (password) => {
+      const line = JSON.stringify([
+        { proxy: 'http://alice:' + password + '@proxy.example:8080', account: 'a@example.test' }
+      ])
+      expect(redact(line)).toBe('[{"proxy":"http://<redacted>@proxy.example:8080","account":"a@example.test"}]')
+    }
+  )
+
+  it('keeps masking raw URLs in non-JSON diagnostics', () => {
+    expect(redact("{proxy='http://alice:123'),x@proxy.example:8080'}")).toBe(
+      "{proxy='http://<redacted>@proxy.example:8080'}"
+    )
   })
 })

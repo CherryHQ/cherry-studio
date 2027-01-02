@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildToolResponseFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { getPrepareDiagnosticReportResult, parsePrepareDiagnosticReportResult } from '../prepareDiagnosticReportResult'
+import {
+  getPrepareDiagnosticReportResult,
+  parsePrepareDiagnosticReportResult
+} from '../../model/prepareDiagnosticReportResult'
 
 const result = (description: string) => ({ ok: true as const, description })
 
@@ -29,9 +32,9 @@ function reportResponse(
   state: 'input-available' | 'input-streaming' | 'output-available' | 'output-error' = 'output-available',
   toolName = 'mcp__assistant__prepare_diagnostic_report'
 ) {
-  const toolResponse = buildToolResponseFromPart(reportPart(toolCallId, output, state, toolName))
-  if (!toolResponse) throw new Error('Expected a tool response')
-  return toolResponse
+  const view = projectToolCall(reportPart(toolCallId, output, state, toolName))
+  if (!view) throw new Error('Expected a ToolCallView')
+  return view
 }
 
 describe('prepareDiagnosticReportResult', () => {

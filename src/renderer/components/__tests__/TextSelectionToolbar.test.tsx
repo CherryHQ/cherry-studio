@@ -8,12 +8,15 @@ import { CommandProvider } from '@renderer/components/command'
 import { ComposerLayerActiveProvider } from '@renderer/components/composer/ComposerContext'
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import { useComposerQuoteInsertion } from '@renderer/components/composer/variants/shared/composerQuote'
+import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { isMac } from '@renderer/utils/platform'
 
 import SelectionContextMenu from '../SelectionContextMenu'
 
 vi.unmock('@cherrystudio/ui')
+const quote = vi.fn()
+
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 function TestComposer({
@@ -39,7 +42,12 @@ function TestComposer({
   const actions = useRef(nextActions)
   actions.current = nextActions
   useComposerQuoteInsertion(actions, topicId, !editing)
-  return <pre data-testid="composer-draft">{draft.text}</pre>
+  return (
+    <>
+      <pre data-testid="composer-draft">{draft.text}</pre>
+      <pre data-testid="composer-tokens">{JSON.stringify(draft.tokens)}</pre>
+    </>
+  )
 }
 
 interface SelectionFixtureProps {
@@ -111,7 +119,10 @@ describe('automatic selected-text actions', () => {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) }
     })
-    window.api.quoteToMainWindow = vi.fn().mockResolvedValue(undefined)
+    quote.mockReset()
+    vi.spyOn(ipcApi, 'request').mockImplementation((async (route: string, input: unknown) => {
+      if (route === 'window.main.quote') quote(input)
+    }) as never)
   })
 
   it('copies and quotes a completed selection without opening the context menu', async () => {
@@ -127,7 +138,7 @@ describe('automatic selected-text actions', () => {
 
     await selectText(content)
     await user.click(await screen.findByRole('button', { name: 'chat.message.quote' }))
-    expect(window.api.quoteToMainWindow).toHaveBeenCalledWith('Selected message text')
+    expect(quote).toHaveBeenCalledWith('Selected message text')
   })
 
   it('excludes editable content, outside selections, and selections crossing the scope boundary', async () => {
@@ -167,7 +178,7 @@ describe('automatic selected-text actions', () => {
     expect(await screen.findByRole('button', { name: 'chat.message.quote' })).toHaveTextContent(isMac ? '⌥J' : 'Alt+J')
     expect(fireEvent.keyDown(content, { key: 'Y', shiftKey: true, ctrlKey: !isMac, metaKey: isMac })).toBe(true)
     expect(fireEvent.keyDown(content, { key: 'j', altKey: true })).toBe(false)
-    expect(window.api.quoteToMainWindow).toHaveBeenCalledExactlyOnceWith('Selected message text')
+    expect(quote).toHaveBeenCalledExactlyOnceWith('Selected message text')
 
     unmount()
     MockUsePreferenceUtils.setPreferenceValue('shortcut.chat.message.quote_selection', { binding, enabled: false })
@@ -178,7 +189,7 @@ describe('automatic selected-text actions', () => {
       /^chat\.message\.quote$/
     )
     expect(fireEvent.keyDown(nextContent, { key: 'j', altKey: true })).toBe(true)
-    expect(window.api.quoteToMainWindow).toHaveBeenCalledTimes(1)
+    expect(quote).toHaveBeenCalledTimes(1)
   })
 
   it('saves the captured quote and reply to the composer only after clicking Save', async () => {
@@ -207,9 +218,19 @@ describe('automatic selected-text actions', () => {
     const composer = screen.getByTestId('composer-draft')
     expect(composer.textContent).toBe('Existing draft')
     await user.click(saveButton)
-    expect(composer.textContent).toContain('Existing draft\n\n')
-    expect(composer.textContent).toContain('Selected message text')
-    expect(composer.textContent).toMatch(/\n    first line\n    second line$/)
+    const replyPromptText = '<blockquote>\n\nSelected message text\n</blockquote>\n    first line\n    second line'
+    expect(composer.textContent).toBe(`Existing draft\n\n${replyPromptText}`)
+    expect(JSON.parse(screen.getByTestId('composer-tokens').textContent ?? '[]')).toEqual([
+      expect.objectContaining({
+        kind: 'reply',
+        label: 'chat.message.reply',
+        description: 'Selected message text',
+        sourceMessageId: 'source-message',
+        index: 0,
+        textOffset: 'Existing draft\n\n'.length,
+        promptText: replyPromptText
+      })
+    ])
     await waitFor(() => expect(input).not.toBeInTheDocument())
   })
 

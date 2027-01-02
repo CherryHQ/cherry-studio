@@ -1,15 +1,15 @@
 import { withoutTrailingSlash } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
-import type { ApiKeyEntry, EndpointConfig, Provider } from '@shared/data/types/provider'
+import type { EndpointConfig, Provider } from '@shared/data/types/provider'
 
 export interface PaintingProviderRuntime {
   id: string
   name: string
   presetProviderId?: string
   defaultChatEndpoint?: Provider['defaultChatEndpoint']
+  endpointConfigs?: Provider['endpointConfigs']
   isEnabled: boolean
   apiHost: string
-  getApiKey: () => Promise<string>
 }
 
 /**
@@ -62,23 +62,9 @@ export function resolvePaintingApiHost(
   return baseUrlFromEndpointConfigs(presetEndpointConfigs ?? undefined, provider.defaultChatEndpoint)
 }
 
-/** First enabled, trimmed, non-empty key — rotation is intentionally out of scope here. */
-export function pickFirstEnabledApiKey(apiKeys: ApiKeyEntry[] | undefined): string {
-  if (!apiKeys) {
-    return ''
-  }
-  for (const entry of apiKeys) {
-    if (!entry.isEnabled) continue
-    const trimmed = entry.key.trim()
-    if (trimmed) return trimmed
-  }
-  return ''
-}
-
 export function createPaintingProviderRuntime(
   provider: Provider | undefined,
   providerId: string,
-  apiKey: string,
   presetEndpointConfigs?: Provider['endpointConfigs'] | null
 ): PaintingProviderRuntime {
   return {
@@ -86,8 +72,8 @@ export function createPaintingProviderRuntime(
     name: provider?.name || providerId,
     presetProviderId: provider?.presetProviderId,
     defaultChatEndpoint: provider?.defaultChatEndpoint,
+    endpointConfigs: provider?.endpointConfigs,
     isEnabled: provider?.isEnabled ?? false,
-    apiHost: resolvePaintingApiHost(provider, presetEndpointConfigs),
-    getApiKey: async () => apiKey
+    apiHost: resolvePaintingApiHost(provider, presetEndpointConfigs)
   }
 }

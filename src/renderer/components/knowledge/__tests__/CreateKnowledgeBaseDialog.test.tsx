@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Group } from '@shared/data/types/group'
@@ -80,7 +80,6 @@ vi.mock('@cherrystudio/ui', async () => {
       size?: string
       [key: string]: unknown
     }) => {
-      void closeOnOverlayClick
       return (
         <div role="dialog" data-size={size} {...props}>
           {children}
@@ -457,6 +456,50 @@ describe('CreateKnowledgeBaseDialog', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('获取嵌入维度失败: probe failed'))
     expect(createBase).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it.each(['found', 'failed'])('creates nothing when cancelled before the dimensions are %s', async (outcome) => {
+    const createBase = vi.fn().mockResolvedValue(createKnowledgeBase())
+    const onCreated = vi.fn()
+    const probe = Promise.withResolvers<unknown>()
+    mockIpcRequest.mockReturnValue(probe.promise)
+
+    const Host = () => {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            reopen
+          </button>
+          <CreateKnowledgeBaseDialog
+            open={open}
+            groups={[]}
+            isCreating={false}
+            createBase={createBase}
+            onOpenChange={setOpen}
+            onCreated={onCreated}
+          />
+        </>
+      )
+    }
+
+    render(<Host />)
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'My Base' } })
+    fireEvent.change(screen.getByLabelText('嵌入模型'), { target: { value: 'openai::text-embedding-3-small' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建' }))
+    await waitFor(() => expect(mockIpcRequest).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: 'reopen' }))
+    await act(async () => {
+      if (outcome === 'found') probe.resolve({ embeddings: [[1, 2, 3]] })
+      else probe.reject(new Error('probe failed'))
+    })
+
+    expect(createBase).not.toHaveBeenCalled()
+    expect(onCreated).not.toHaveBeenCalled()
+    // The reopened dialog starts over: it stays open and shows no error from the cancelled attempt.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('名称')).toHaveValue('')
   })
 
   it('closes the dialog before navigating to the model settings', () => {

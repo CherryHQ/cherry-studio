@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -31,9 +31,10 @@ if (process.env.FIXTURE_LOG) {
   writeFileSync(`${process.env.FIXTURE_LOG}.pid`, String(process.pid))
   writeFileSync(`${process.env.FIXTURE_LOG}.argv.json`, JSON.stringify(process.argv))
 }
+const nativeSessionId = scenario === 'unique-session' ? `native-session-${process.pid}` : 'native-session'
 const emit = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
 const reply = (id, result) => emit({ id, result })
-const update = (value) => emit({ method: 'session/update', params: { sessionId: 'native-session', update: value } })
+const update = (value) => emit({ method: 'session/update', params: { sessionId: nativeSessionId, update: value } })
 const callbacks = new Map()
 let callbackId = 0
 const requestClient = (method, params) =>
@@ -278,6 +279,39 @@ const semanticConfig = () => [
   { id: 'future-option', name: 'Future', type: 'future', currentValue: 'default' },
   extraConfig()[1]
 ]
+const speedConfig = () => [
+  {
+    id: 'speed',
+    name: 'Speed',
+    category: 'speed',
+    type: 'select',
+    currentValue: secondaryValues.speed ?? 'standard',
+    options: [
+      { value: 'standard', name: 'Standard' },
+      { value: 'fast', name: 'Fast' }
+    ]
+  },
+  {
+    id: 'fast-toggle',
+    name: 'Fast toggle',
+    category: 'speed',
+    type: 'boolean',
+    currentValue: secondaryValues['fast-toggle'] ?? false
+  },
+  {
+    id: 'context-size',
+    name: 'Context size',
+    category: 'model_config',
+    type: 'select',
+    currentValue: secondaryValues['context-size'] ?? 'small',
+    options: [
+      { value: 'small', name: 'Small' },
+      { value: 'large', name: 'Large' }
+    ]
+  },
+  mode(),
+  thought()
+]
 let promptId
 let previousGrokPromptId
 const finish = (turnId = 'turn') => {
@@ -298,7 +332,28 @@ const finish = (turnId = 'turn') => {
                   }
                 : { inputTokens: 3, outputTokens: 2, totalTokens: 5 }
           }
-        : {})
+        : scenario === 'usage-exclusive-input'
+          ? {
+              usage:
+                turn === 1
+                  ? {
+                      inputTokens: 99_125,
+                      outputTokens: 10_441,
+                      totalTokens: 991_777,
+                      thoughtTokens: 5_426,
+                      cachedReadTokens: 882_211,
+                      cachedWriteTokens: 0
+                    }
+                  : {
+                      inputTokens: 27_344,
+                      outputTokens: 1_045,
+                      totalTokens: 51_295,
+                      thoughtTokens: 783,
+                      cachedReadTokens: 22_906,
+                      cachedWriteTokens: 0
+                    }
+            }
+          : {})
     })
   else
     emit({
@@ -314,6 +369,8 @@ const finish = (turnId = 'turn') => {
     })
 }
 
+let sharedSession = 0
+const pendingChats = new Map()
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (process.env.FIXTURE_LOG) appendFileSync(process.env.FIXTURE_LOG, `${line}\n`)
@@ -322,6 +379,55 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     callbacks.get(id)(message)
     callbacks.delete(id)
     return
+  }
+  if (scenario === 'shared') {
+    if (
+      protocol === 'codex' &&
+      (process.env.CHERRY_MCP_GATEWAY_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.cherry_studio')))
+    )
+      process.exit(1)
+    if ((method === 'session/new' || method === 'thread/start') && existsSync(join(process.cwd(), 'disconnect')))
+      process.exit(1)
+    if (method === 'session/cancel') {
+      const sessionId = message.params.sessionId
+      const prompt = pendingChats.get(sessionId)
+      pendingChats.delete(sessionId)
+      if (prompt !== undefined) reply(prompt, { stopReason: 'cancelled' })
+      return
+    }
+    if (method === 'thread/unsubscribe')
+      return reply(id, { status: message.params.threadId === 'fresh-history' ? 'notLoaded' : 'unsubscribed' })
+    if (method === 'thread/resume')
+      return reply(id, { thread: { id: message.params.threadId }, model: 'fixture-model', approvalsReviewer: 'user' })
+    if (method === 'session/new') return reply(id, { sessionId: 'chat-' + ++sharedSession })
+    if (method === 'thread/start')
+      return reply(id, { thread: { id: 'chat-' + ++sharedSession }, model: 'fixture-model', approvalsReviewer: 'user' })
+    if (method === 'session/prompt') {
+      const { sessionId } = message.params
+      pendingChats.set(sessionId, id)
+      void requestClient('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: 'same-call', kind: 'execute', title: 'Run check' },
+        options: [
+          { optionId: 'once', name: 'Once', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+        ]
+      }).then(({ result }) => {
+        if (!pendingChats.delete(sessionId)) return
+        emit({
+          method: 'session/update',
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: sessionId + '-' + result.outcome.outcome }
+            }
+          }
+        })
+        reply(id, { stopReason: 'end_turn' })
+      })
+      return
+    }
   }
   if (method === 'initialize') {
     if (scenario === 'startup-error') {
@@ -334,21 +440,36 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return emit({ id, error: { code: -32602, message: 'Boolean capability required' } })
     if (scenario === 'notices' && !message.params.clientCapabilities?.session?.notices)
       return emit({ id, error: { code: -32602, message: 'Notice capability required' } })
+    if (
+      scenario === 'plans-and-subagents' &&
+      (!message.params.clientCapabilities?.plan || !message.params.clientCapabilities?.subagents)
+    )
+      return emit({ id, error: { code: -32602, message: 'Plan and subagent capabilities required' } })
     reply(
       id,
       protocol === 'acp'
         ? {
             protocolVersion: 1,
-            agentInfo: { name: 'fixture', version: '1.0' },
+            agentInfo: { name: 'fixture', version: scenario === 'acp-antigravity-warning-grant' ? '1.6.1' : '1.0' },
             ...(scenario.startsWith('opencode-compaction') ? { _meta: { steering: { supported: true } } } : {}),
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
-              ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
-              ...(scenario.startsWith('resume') || scenario.startsWith('close')
+              ...(scenario === 'acp-http-mcp' || (scenario === 'shared' && process.env.FIXTURE_MCP === 'http')
+                ? { mcpCapabilities: { http: true } }
+                : {}),
+              ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
+              ...(scenario.startsWith('resume') || scenario.startsWith('close') || scenario.startsWith('session-caps-')
                 ? {
                     sessionCapabilities: {
-                      ...(scenario.startsWith('resume') ? { resume: scenario === 'resume-null' ? null : {} } : {}),
-                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {})
+                      ...(scenario.startsWith('resume') || scenario.startsWith('session-caps-')
+                        ? { resume: scenario === 'resume-null' ? null : {} }
+                        : {}),
+                      ...(scenario.startsWith('close') ? { close: scenario === 'close-null' ? null : {} } : {}),
+                      ...(scenario === 'session-caps-append'
+                        ? { additionalDirectories: {}, systemPrompt: {} }
+                        : scenario === 'session-caps-override'
+                          ? { additionalDirectories: {}, systemPrompt: { mode: { override: {} } } }
+                          : {})
                     }
                   }
                 : {}),
@@ -364,6 +485,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                     id: 'oauth-personal',
                     name: 'Google',
                     ...(scenario === 'auth-terminal' ? { type: 'terminal', args: ['--login'] } : {}),
+                    ...(scenario === 'auth-terminal-metadata'
+                      ? {
+                          type: 'terminal',
+                          description: 'Authenticate via interactive terminal',
+                          args: ['auth', '--sso'],
+                          env: { ACP_ENV: 'prod' }
+                        }
+                      : {}),
                     ...(scenario === 'auth-legacy-terminal'
                       ? { _meta: { 'terminal-auth': { command: 'fixture' } } }
                       : {})
@@ -373,6 +502,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         : { userAgent: 'fixture' }
     )
+  } else if (method === 'logout') {
+    reply(id, {})
   } else if (method === 'authenticate') {
     if (scenario === 'auth-pending') return
     if (scenario === 'auth-rejected' || scenario === 'auth-secret') {
@@ -486,6 +617,36 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         sessionUpdate: 'available_commands_update',
         availableCommands: [
           { name: 'review', description: 'Review changes', ...entries[preset] },
+          ...(preset === 'grok-build'
+            ? [
+                {
+                  name: 'ship',
+                  description: 'Run ship workflow',
+                  _meta: {
+                    bareName: 'ship',
+                    qualifiedName: 'project:ship',
+                    path: '/fixture/ship.md',
+                    workflowSource: 'project'
+                  }
+                },
+                {
+                  name: 'deep-research',
+                  description: 'Built-in Grok research workflow',
+                  _meta: {
+                    workflowSource: 'builtin',
+                    workflowPath: null
+                  }
+                },
+                {
+                  name: 'feature-dev',
+                  description: 'Plugin command',
+                  _meta: {
+                    scope: 'plugin',
+                    path: '/fixture/plugins/feature-dev/commands/feature-dev.md'
+                  }
+                }
+              ]
+            : []),
           { name: 'compact', description: 'Compact conversation history' },
           { name: 'plan', description: 'Plan the task' }
         ]
@@ -590,10 +751,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             }
           }
         : {}),
-      ...(scenario === 'legacy-models' || scenario === 'both-models'
+      ...(scenario === 'legacy-models' || scenario === 'both-models' || scenario === 'legacy-models-no-active'
         ? {
             models: {
-              currentModelId: 'legacy-default',
+              currentModelId: scenario === 'legacy-models-no-active' ? '' : 'legacy-default',
               availableModels: [
                 {
                   modelId: 'legacy-model',
@@ -616,6 +777,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       ...(scenario === 'minimax-native-permissions'
         ? { modes: { currentModeId: 'default', availableModes: ['default', 'plan'].map((id) => ({ id, name: id })) } }
         : {}),
+      ...(scenario === 'maki-native-permissions'
+        ? { modes: { currentModeId: 'build', availableModes: ['build', 'plan'].map((id) => ({ id, name: id })) } }
+        : {}),
       ...(scenario.startsWith('thought-legacy')
         ? {
             modes: {
@@ -627,7 +791,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             }
           }
         : {}),
-      sessionId: 'native-session',
+      sessionId: nativeSessionId,
       ...(scenario.startsWith('pi-startup') && scenario !== 'pi-startup-missing' && method === 'session/new'
         ? { _meta: { piAcp: { startupInfo: piBanner } } }
         : {}),
@@ -635,42 +799,45 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         nativePermissionOptions[scenario]?.() ??
         (scenario === 'config-semantics'
           ? semanticConfig()
-          : scenario === 'config-multiple'
-            ? multipleConfig()
-            : scenario === 'mode-legacy' ||
-                scenario === 'grok-legacy-effort' ||
-                scenario === 'thought-legacy-only' ||
-                scenario.startsWith('mode-legacy-upgrade')
-              ? undefined
-              : scenario === 'mode-legacy-null'
-                ? null
-                : scenario === 'mode-legacy-empty' ||
-                    scenario === 'no-models' ||
-                    scenario === 'legacy-models' ||
-                    scenario === 'initial-updates'
-                  ? []
-                  : [
-                      ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
-                      scenario.startsWith('resume') ||
-                      scenario.startsWith('acp-policy-')
-                        ? [mode()]
-                        : []),
-                      ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
-                      ...(scenario.startsWith('config') ? extraConfig() : []),
-                      {
-                        id: 'model',
-                        category: 'model',
-                        name: 'Model',
-                        type: 'select',
-                        currentValue:
-                          scenario === 'thought-resume'
-                            ? 'fixture-model'
-                            : scenario === 'acp-usage-zero-size'
-                              ? 'google/gemini-4-neon'
-                              : 'fixture-default',
-                        options: [fixtureModelOption]
-                      }
-                    ])
+          : scenario === 'config-speed'
+            ? speedConfig()
+            : scenario === 'config-multiple'
+              ? multipleConfig()
+              : scenario === 'mode-legacy' ||
+                  scenario === 'grok-legacy-effort' ||
+                  scenario === 'thought-legacy-only' ||
+                  scenario.startsWith('mode-legacy-upgrade')
+                ? undefined
+                : scenario === 'mode-legacy-null'
+                  ? null
+                  : scenario === 'mode-legacy-empty' ||
+                      scenario === 'no-models' ||
+                      scenario === 'legacy-models' ||
+                      scenario === 'legacy-models-no-active' ||
+                      scenario === 'initial-updates'
+                    ? []
+                    : [
+                        ...((scenario.startsWith('mode') && scenario !== 'mode-legacy') ||
+                        scenario.startsWith('resume') ||
+                        scenario.startsWith('acp-policy-')
+                          ? [mode()]
+                          : []),
+                        ...(scenario.startsWith('thought') || scenario.startsWith('resume') ? [thought()] : []),
+                        ...(scenario.startsWith('config') ? extraConfig() : []),
+                        {
+                          id: 'model',
+                          category: 'model',
+                          name: 'Model',
+                          type: 'select',
+                          currentValue:
+                            scenario === 'thought-resume'
+                              ? 'fixture-model'
+                              : scenario === 'acp-usage-zero-size'
+                                ? 'google/gemini-4-neon'
+                                : 'fixture-default',
+                          options: [fixtureModelOption]
+                        }
+                      ])
     })
   } else if (method === '_x.ai/models/list') {
     if (scenario !== 'grok-model-catalog') return emit({ id, error: { code: -32601, message: 'Method not found' } })
@@ -730,6 +897,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return reply(id, { configOptions: nativePermissionOptions[scenario]() })
     }
     if (scenario === 'config-semantics') return reply(id, { configOptions: [extraConfig()[1], mode()] })
+    if (scenario === 'config-speed') {
+      secondaryValues[message.params.configId] = message.params.value
+      return reply(id, { configOptions: speedConfig() })
+    }
     if (scenario === 'config-multiple') {
       secondaryValues[message.params.configId] = message.params.value
       return reply(id, { configOptions: multipleConfig() })
@@ -771,6 +942,46 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     reply(id, {
       configOptions: [fixtureModelConfig(message.params.value)]
     })
+  } else if (method === 'thread/read') {
+    if (message.params?.threadId === 'child-codex-1') {
+      reply(id, {
+        thread: {
+          id: 'child-codex-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'reasoning',
+                  id: 'child-r1',
+                  summary: ['Inspecting main process files'],
+                  content: []
+                },
+                {
+                  type: 'commandExecution',
+                  id: 'child-cmd-1',
+                  command: '/bin/zsh -lc "cat README.md"',
+                  cwd,
+                  commandActions: [{ type: 'read', command: 'cat README.md', name: 'cat', path: 'README.md' }],
+                  status: 'completed',
+                  aggregatedOutput: '# Cherry Studio',
+                  exitCode: 0,
+                  durationMs: 5
+                },
+                {
+                  type: 'agentMessage',
+                  id: 'child-msg-1',
+                  text: 'Main process layout verified.'
+                }
+              ]
+            }
+          ]
+        }
+      })
+    } else {
+      reply(id, { thread: { id: message.params?.threadId ?? 'native-session', turns: [] } })
+    }
   } else if (method === 'model/list') {
     const efforts = [
       { reasoningEffort: 'low', description: 'Fast' },
@@ -800,6 +1011,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       (scenario === 'no-rollout' || (scenario === 'lost-rollout' && message.params.threadId === 'lost-thread'))
     ) {
       return emit({ id, error: { code: -32600, message: `no rollout found for thread id ${message.params.threadId}` } })
+    }
+    if (
+      method === 'thread/resume' &&
+      scenario === 'codex-provider-mismatch' &&
+      message.params.modelProvider === 'cherry-studio'
+    ) {
+      return emit({
+        id,
+        error: { code: -32602, message: 'thread/resume: model_provider mismatch: thread uses a different provider' }
+      })
     }
     cwd = message.params.cwd
     const threadMode =
@@ -956,7 +1177,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         const responses = [
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt` }),
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt`, line: 2, limit: 1 }),
-          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 })
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt` }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/utf8.txt` })
         ]
         text(JSON.stringify(responses.map((response) => response.error ?? response.result)))
         finish()
@@ -1033,9 +1257,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               ? 'process.kill(process.pid,"SIGTERM")'
               : scenario.startsWith('terminal-limit:')
                 ? 'process.stdout.write("prefix你好🌸!")'
-                : 'process.stdout.write("prefix你好🌸")'
+                : scenario === 'terminal-relative-cwd'
+                  ? 'process.stdout.write(process.cwd())'
+                  : 'process.stdout.write("prefix你好🌸")'
         const created = await requestClient('terminal/create', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
+          ...(scenario === 'terminal-relative-cwd' && { cwd: 'sub' }),
           command:
             scenario === 'terminal-command'
               ? 'echo command result'
@@ -1097,10 +1324,87 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       finish()
       return
     }
+    if (scenario === 'codex-tools-and-subagent') {
+      const frame = (method, payload) =>
+        emit({ method, params: { threadId: 'native-session', turnId: 'turn', ...payload } })
+      frame('item/started', {
+        item: {
+          type: 'commandExecution',
+          id: 'cmd-1',
+          command: '/bin/zsh -lc "ls src"',
+          cwd,
+          commandActions: [{ type: 'unknown', command: 'ls src' }],
+          status: 'inProgress',
+          aggregatedOutput: null,
+          exitCode: null,
+          durationMs: null
+        }
+      })
+      frame('item/commandExecution/outputDelta', { itemId: 'cmd-1', delta: 'main/\n' })
+      frame('item/completed', {
+        item: {
+          type: 'commandExecution',
+          id: 'cmd-1',
+          command: '/bin/zsh -lc "ls src"',
+          cwd,
+          commandActions: [{ type: 'unknown', command: 'ls src' }],
+          status: 'completed',
+          aggregatedOutput: 'main/\nrenderer/',
+          exitCode: 0,
+          durationMs: 14
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'fileChange',
+          id: 'fc-1',
+          changes: [{ path: 'src/out.ts', kind: { type: 'add' }, diff: '+export const ok = true' }],
+          status: 'completed'
+        }
+      })
+      frame('item/started', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab-1',
+          tool: 'spawnAgent',
+          status: 'inProgress',
+          senderThreadId: 'native-session',
+          receiverThreadIds: ['child-codex-1'],
+          prompt: 'Inspect README and summarize',
+          model: 'gpt-5-codex',
+          agentsStates: { 'child-codex-1': { status: 'running', message: null } }
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'subAgentActivity',
+          id: 'act-1',
+          kind: 'started',
+          agentThreadId: 'child-codex-1',
+          agentPath: '/root/explorer',
+          model: 'gpt-5-codex'
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab-1',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: 'native-session',
+          receiverThreadIds: ['child-codex-1'],
+          prompt: 'Inspect README and summarize',
+          model: 'gpt-5-codex',
+          agentsStates: { 'child-codex-1': { status: 'completed', message: 'Summary ready.' } }
+        }
+      })
+      setTimeout(() => finish(), 40)
+      return
+    }
     if (scenario === 'acp-policy-yolo' || scenario === 'acp-policy-plan') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'yolo-perm', kind: 'execute', title: 'Run check' },
           options: [
             { optionId: 'always', name: 'Always', kind: 'allow_always' },
@@ -1109,12 +1413,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const writeRes = await requestClient('fs/write_text_file', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: `${cwd}/yolo.txt`,
           content: 'yolo ok'
         })
         const created = await requestClient('terminal/create', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           command: process.execPath,
           args: ['-e', 'process.stdout.write("term-ok")']
         })
@@ -1135,7 +1439,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-policy-auto') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'auto-edit', kind: 'edit', locations: [{ path: `${cwd}/auto.txt` }] },
           options: [
             { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1150,12 +1454,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-policy-relative-paths') {
       void (async () => {
         const write = await requestClient('fs/write_text_file', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: 'acp-relative-write.txt',
           content: 'relative ok'
         })
         const read = await requestClient('fs/read_text_file', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: 'acp-relative-seed.txt'
         })
         text(JSON.stringify({ wrote: !write.error, read: read.result?.content ?? null }))
@@ -1167,7 +1471,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       void (async () => {
         if (turn === 1) {
           await requestClient('session/request_permission', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'exec-1', kind: 'execute', title: 'Run build' },
             options: [
               { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1176,7 +1480,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ]
           })
           const created = await requestClient('terminal/create', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             command: process.execPath,
             args: ['-e', 'process.stdout.write("turn1-term")']
           })
@@ -1186,7 +1490,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           text('turn1-done')
         } else if (turn === 2) {
           const created = await requestClient('terminal/create', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             command: process.execPath,
             args: ['-e', 'process.stdout.write("turn2-term")']
           })
@@ -1194,7 +1498,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           await requestClient('terminal/wait_for_exit', { sessionId: 'native-session', terminalId: termId })
           await requestClient('terminal/release', { sessionId: 'native-session', terminalId: termId })
           await requestClient('session/request_permission', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'edit-1', kind: 'edit', locations: [{ path: `${cwd}/in.txt` }] },
             options: [
               { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1203,19 +1507,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ]
           })
           await requestClient('fs/write_text_file', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             path: `${cwd}/in2.txt`,
             content: 'inside-ok'
           })
           const outside = await requestClient('fs/write_text_file', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             path: `${cwd}/../escape.txt`,
             content: 'outside'
           })
           text(JSON.stringify({ outsideRejected: Boolean(outside.error) }))
         } else {
           await requestClient('session/request_permission', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'exec-3', kind: 'execute', title: 'Run test' },
             options: [
               { optionId: 'always', name: 'Allow always', kind: 'allow_always' },
@@ -1224,7 +1528,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ]
           })
           const created = await requestClient('terminal/create', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             command: process.execPath,
             args: ['-e', 'process.stdout.write("turn3-term")']
           })
@@ -1240,7 +1544,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-policy-allow-once-only') {
       void (async () => {
         const w1 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'w1', kind: 'edit', rawInput: { Path: `${cwd}/one.html` } },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1248,7 +1552,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const w2 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'w2', kind: 'edit', rawInput: { Path: `${cwd}/two.html` } },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1256,7 +1560,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const e1 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'e1', kind: 'execute', title: 'echo one' },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1264,7 +1568,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const e2 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'e2', kind: 'execute', title: 'echo two' },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1279,7 +1583,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-antigravity-warning-grant') {
       void (async () => {
         const p1 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'cmd1', kind: 'execute', title: 'echo one' },
           options: [
             { optionId: 'once', name: 'Allow', kind: 'allow_once' },
@@ -1293,7 +1597,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const p2 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'cmd2', kind: 'execute', title: 'echo two' },
           options: [
             { optionId: 'once', name: 'Allow', kind: 'allow_once' },
@@ -1315,7 +1619,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-antigravity-interaction') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: {
             toolCallId: 'interaction_1',
             title: 'Select environment',
@@ -1334,8 +1638,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-browser-permission') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
-          toolCall: { toolCallId: 'auto-1', title: 'mcp__automation__js', kind: 'other', status: 'pending' },
+          sessionId: nativeSessionId,
+          toolCall: {
+            toolCallId: 'auto-1',
+            title: 'mcp__cherry_studio__automation__js',
+            kind: 'other',
+            status: 'pending'
+          },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
             { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
@@ -1351,18 +1660,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         emit({
           method: 'session/update',
           params: {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             update: {
               sessionUpdate: 'tool_call',
               toolCallId: 'auto-copilot-1',
-              title: 'automation-js',
+              title: 'mcp__cherry_studio__automation__js',
               kind: 'other',
               status: 'pending'
             }
           }
         })
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'auto-copilot-1', title: 'js', kind: 'other', status: 'pending' },
           options: [
             { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
@@ -1383,8 +1692,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           item: {
             id: 'mcp-1',
             type: 'mcpToolCall',
-            server: 'automation',
-            tool: 'js',
+            server: 'cherry_studio',
+            tool: 'automation__js',
             arguments: { title: 'Inspect tab', code: 'await browser.getTab()' }
           }
         }
@@ -1397,8 +1706,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           item: {
             id: 'mcp-1',
             type: 'mcpToolCall',
-            server: 'automation',
-            tool: 'js',
+            server: 'cherry_studio',
+            tool: 'automation__js',
             status: 'completed',
             arguments: { title: 'Inspect tab', code: 'await browser.getTab()' },
             result: {
@@ -1410,7 +1719,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         }
       })
-      text(process.env.CHERRY_BROWSER_MCP_TOKEN ?? 'missing')
+      text(process.env.CHERRY_MCP_GATEWAY_TOKEN ?? 'missing')
       finish()
       return
     }
@@ -1566,6 +1875,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (scenario === 'compaction-cancel') return
       if (scenario === 'compaction-failed') compact('first', 'failed', { error: 'Summary failed' })
       if (scenario === 'compaction-completed') compact('first', 'completed')
+      if (scenario === 'compaction-summary') {
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'First chunk. ' }
+        })
+        update({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'first',
+          content: { type: 'text', text: 'Second chunk.' }
+        })
+        compact('first', 'completed')
+      }
     }
     if (scenario === 'session-cost') {
       for (const cost of [
@@ -1670,6 +1992,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         return reply(id, { stopReason: 'end_turn', _meta: { promptId: 'different-prompt' } })
       return reply(id, { stopReason: 'end_turn' })
     }
+    if (scenario === 'no-models') update({ sessionUpdate: 'usage_update', used: 10, size: 100 })
     if (scenario === 'config-extra') update({ sessionUpdate: 'config_option_update', configOptions: [] })
     if (scenario === 'session-title') {
       update({ sessionUpdate: 'session_info_update', title: 'Native updated title' })
@@ -1726,6 +2049,67 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       finish()
       return
     }
+    if (scenario === 'plans-and-subagents') {
+      update({
+        sessionUpdate: 'plan_update',
+        plan: {
+          type: 'items',
+          planId: 'plan-a',
+          entries: [{ content: 'Step A', priority: 'high', status: 'in_progress' }]
+        }
+      })
+      update({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId: 'plan-b', content: '- Markdown plan', path: `${cwd}/plan.md` }
+      })
+      update({
+        sessionUpdate: 'plan_update',
+        plan: {
+          type: 'items',
+          planId: 'plan-a',
+          entries: [{ content: 'Step A', priority: 'high', status: 'completed' }]
+        }
+      })
+      update({ sessionUpdate: 'plan_removed', planId: 'plan-b' })
+      update({ sessionUpdate: 'plan_removed', planId: 'unknown-plan' })
+      update({
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-session',
+        title: 'Research helper',
+        state: { state: 'running' }
+      })
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'delegate-1',
+        title: 'Delegate task',
+        status: 'in_progress',
+        content: [{ type: 'session', sessionId: 'child-session' }]
+      })
+      emit({
+        method: 'session/update',
+        params: {
+          sessionId: 'child-session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'CHILD LEAK' } }
+        }
+      })
+      update({
+        sessionUpdate: 'session_message',
+        messageId: 'msg-1',
+        senderSessionId: 'native-session',
+        recipientSessionId: 'child-session'
+      })
+      update({
+        sessionUpdate: 'session_message_chunk',
+        messageId: 'msg-1',
+        content: { type: 'text', text: 'SESSION MSG LEAK' }
+      })
+      emit({
+        id: 'child-read',
+        method: 'fs/read_text_file',
+        params: { sessionId: 'child-session', path: `${cwd}/child.txt` }
+      })
+      return
+    }
     if (scenario === 'rich-output') {
       update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Inspect first' } })
       update({ sessionUpdate: 'plan', entries: [{ content: 'Inspect', priority: 'high', status: 'in_progress' }] })
@@ -1764,6 +2148,47 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (scenario === 'crash') process.exit(7)
     if (scenario === 'cancel') return
+    if (scenario.startsWith('elicitation-url-')) {
+      const elicitationId = scenario
+      const url = scenario === 'elicitation-url-unsafe' ? 'javascript:alert(1)' : 'https://example.com/oauth'
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'url',
+          sessionId: nativeSessionId,
+          elicitationId,
+          url,
+          message: 'Authorize browser access'
+        }
+      })
+      if (scenario === 'elicitation-url-complete') {
+        setTimeout(() => {
+          emit({ method: 'elicitation/complete', params: { elicitationId } })
+        }, 30)
+      }
+      return
+    }
+    if (scenario === 'elicitation-paired-other') {
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: nativeSessionId,
+          message: 'The agent has 2 questions.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q0: { type: 'string', title: 'Link style?', enum: ['Relative', 'Absolute'] },
+              q0_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Link style?' },
+              q1: { type: 'string', title: 'Confirm?', enum: ['Yes', 'No'] }
+            }
+          }
+        }
+      })
+      return
+    }
     if (scenario.startsWith('elicitation')) {
       emit({
         id: 'elicitation',
@@ -1784,6 +2209,92 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
       return
     }
+    if (scenario === 'acp-ask-user-tool-call') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ask-tool-1',
+        title: 'AskUserQuestion',
+        name: 'AskUserQuestion',
+        status: 'in_progress',
+        rawInput: {
+          questions: [
+            {
+              id: 'env',
+              question: 'Deploy target?',
+              header: 'Target',
+              options: [{ label: 'Staging' }, { label: 'Production' }]
+            }
+          ]
+        }
+      })
+      update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'ask-tool-1',
+        status: 'completed',
+        rawOutput: { answers: { 'Deploy target?': 'Production' } }
+      })
+      text('done')
+      finish()
+      return
+    }
+    if (scenario === 'acp-ask-user-elicitation-linked') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ask-elicit-1',
+        title: 'AskUserQuestion',
+        name: 'AskUserQuestion',
+        status: 'in_progress',
+        rawInput: {
+          questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }] }]
+        }
+      })
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: nativeSessionId,
+          toolCallId: 'ask-elicit-1',
+          message: 'Choose target',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              target: { type: 'string', enum: ['Staging', 'Production'] }
+            },
+            required: ['target']
+          }
+        }
+      })
+      return
+    }
+    if (scenario === 'acp-tool-elicitation-linked') {
+      update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'deploy-tool-1',
+        title: 'Deploy service',
+        name: 'deploy_service',
+        status: 'in_progress',
+        rawInput: { service: 'api' }
+      })
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: nativeSessionId,
+          toolCallId: 'deploy-tool-1',
+          message: 'Enter release tag',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              tag: { type: 'string' }
+            },
+            required: ['tag']
+          }
+        }
+      })
+      return
+    }
     if (scenario === 'missing-tool-result') {
       update({ sessionUpdate: 'tool_call', toolCallId: 'incomplete', title: 'Read file', status: 'in_progress' })
       finish()
@@ -1794,7 +2305,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         id: 'approved-write',
         method: 'fs/write_text_file',
         params: {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: `${cwd}/approved.txt`,
           content: 'approved content'
         }
@@ -1815,7 +2326,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         id: 'write-permission',
         method: 'session/request_permission',
         params: {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'write', kind: 'edit', content },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1880,6 +2391,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
     } else if (
       scenario === 'permission' ||
+      scenario === 'slow-permission-close' ||
       scenario === 'standalone-permission' ||
       (scenario === 'codex-full-access' && turn === 1)
     ) {
@@ -1896,7 +2408,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           id: 'approval',
           method: 'session/request_permission',
           params: {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'tool', title: 'Write file' },
             options: [
               { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1915,6 +2427,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       text('hello')
       finish()
     }
+  } else if (id === 'child-read') {
+    text(`child-read:${message.result.content}`)
+    emit({
+      id: 'foreign-read',
+      method: 'fs/read_text_file',
+      params: { sessionId: 'foreign-session', path: `${cwd}/child.txt` }
+    })
+  } else if (id === 'foreign-read') {
+    text(`|foreign-code:${message.error?.code}`)
+    update({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-session',
+      state: { state: 'idle', stopReason: 'end_turn' }
+    })
+    update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'delegate-1',
+      status: 'completed'
+    })
+    finish()
   } else if (id === 'write-permission') {
     if (scenario === 'approved-write-later-turn') {
       finish()
@@ -1929,7 +2461,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       id: 'approved-write',
       method: 'fs/write_text_file',
       params: {
-        sessionId: 'native-session',
+        sessionId: nativeSessionId,
         path: `${cwd}/approved.txt`,
         content: scenario === 'approved-write-changed' ? 'different content' : 'approved content'
       }
@@ -1940,7 +2472,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         id: 'write-again',
         method: 'fs/write_text_file',
         params: {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: `${cwd}/approved.txt`,
           content: 'approved content'
         }
@@ -1964,7 +2496,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       id: 'terminal-create',
       method: 'terminal/create',
       params: {
-        sessionId: 'native-session',
+        sessionId: nativeSessionId,
         command: process.execPath,
         args: ['-e', 'process.stdout.write(process.env.APPROVAL_ENV)'],
         env: [{ name: 'APPROVAL_ENV', value: 'terminal-result' }],
@@ -2003,5 +2535,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (method === 'session/cancel' || method === 'turn/interrupt') {
     if (id) reply(id, {})
     finish()
+    // A peer may finish the prompt before reading the buffered permission response.
+    if (scenario === 'slow-permission-close') {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75)
+    }
   } else if (id) reply(id, {})
 })

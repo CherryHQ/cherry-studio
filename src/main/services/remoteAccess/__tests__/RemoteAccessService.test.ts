@@ -1,11 +1,17 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import v8 from 'node:v8'
+import vm from 'node:vm'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { remoteLimits } from '@cherrystudio/remote-protocol'
 import { createDeviceIdentity } from '@cherrystudio/remote-transport'
 import type * as RemoteTransport from '@cherrystudio/remote-transport'
+import { openP2pDataChannel, p2pLabel, P2pNegotiation, type P2pPeer } from '@cherrystudio/remote-transport/p2p'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { BaseService } from '@main/core/lifecycle'
 
@@ -18,6 +24,7 @@ vi.mock('@cherrystudio/remote-transport', async (original) => ({
 }))
 vi.mock('../deviceIdentity', () => ({ loadDesktopIdentity: async () => transport.identity }))
 
+import type * as P2pConnection from '../p2pConnection'
 import { RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
 
@@ -92,6 +99,23 @@ const sdp = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
 
 async function flush() {
   for (let i = 0; i < 30; i++) await Promise.resolve()
+}
+
+function getGc(): () => void {
+  if (typeof globalThis.gc === 'function') return globalThis.gc
+  v8.setFlagsFromString('--expose_gc')
+  return vm.runInNewContext('gc') as () => void
+}
+
+async function collectRefs(...refs: WeakRef<object>[]): Promise<void> {
+  const gc = getGc()
+  for (let i = 0; i < 20; i++) {
+    await delay(10)
+    gc()
+    await delay(0)
+    gc()
+    if (refs.every((ref) => ref.deref() === undefined)) return
+  }
 }
 
 describe('remote access service', () => {
@@ -228,6 +252,387 @@ describe('remote access service', () => {
     expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
   })
 
+  it('keeps the P2P connection alive and clears the upgrade timer when Relay closes during committing', async () => {
+    const parent = await connectRelay()
+    const { channel, association } = await prepareP2p(parent)
+    await request(channel, 'connection.hello', { protocolVersions: [1] })
+    await request(channel, 'connection.authenticate', { deviceId })
+    let finishWrite: (() => void) | undefined
+    vi.spyOn(channel, 'write').mockImplementationOnce(async (value) => {
+      channel.writes.push(value)
+      await new Promise<void>((resolve) => {
+        finishWrite = resolve
+      })
+    })
+    const commitId = String(++sequence)
+    channel.push({ jsonrpc: '2.0', id: commitId, method: 'p2p.commit', params: { association } })
+    await flush()
+    expect(finishWrite).toBeTypeOf('function')
+    expect(channel.writes.find((value) => value.id === commitId)).toMatchObject({ result: { association } })
+
+    relay!.abort()
+    await flush()
+    await advance(3001)
+    expect(candidate!.close).not.toHaveBeenCalled()
+
+    finishWrite!()
+    await flush()
+    expect(await request(channel, 'connection.endpoints', { domain: 'agent' })).toMatchObject({
+      result: { endpoints: [] }
+    })
+
+    const extraStreams: Stream[] = []
+    transport.accept.mockImplementation(() => new Promise(() => {}))
+    try {
+      for (let i = 0; i < 31; i++) {
+        const extra = new Stream()
+        extraStreams.push(extra)
+        service['acceptStream'](extra as unknown as Parameters<RemoteAccessService['acceptStream']>[0], 'relay', 'test')
+        expect(extra.close).not.toHaveBeenCalled()
+      }
+      const overflow = new Stream()
+      service['acceptStream'](
+        overflow as unknown as Parameters<RemoteAccessService['acceptStream']>[0],
+        'relay',
+        'test'
+      )
+      expect(overflow.close).toHaveBeenCalledOnce()
+    } finally {
+      for (const extra of extraStreams) extra.abort()
+      transport.accept.mockReset()
+    }
+    expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+  })
+
+  it('terminates the parent Relay when the P2P candidate closes during committing', async () => {
+    const parent = await connectRelay()
+    const { channel, association } = await prepareP2p(parent)
+    await request(channel, 'connection.hello', { protocolVersions: [1] })
+    await request(channel, 'connection.authenticate', { deviceId })
+    let finishWrite: (() => void) | undefined
+    vi.spyOn(channel, 'write').mockImplementationOnce(async (value) => {
+      channel.writes.push(value)
+      await new Promise<void>((resolve) => {
+        finishWrite = resolve
+      })
+    })
+    const commitId = String(++sequence)
+    channel.push({ jsonrpc: '2.0', id: commitId, method: 'p2p.commit', params: { association } })
+    await flush()
+    expect(finishWrite).toBeTypeOf('function')
+
+    candidate!.abort()
+    await flush()
+    expect(relay!.close).toHaveBeenCalled()
+    expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+
+    finishWrite!()
+    await flush()
+    expect(await request(channel, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+  })
+
+  it('aborts the P2P candidate when the parent Relay closes before commit', async () => {
+    const parent = await connectRelay()
+    const { channel, association } = await prepareP2p(parent)
+    await request(channel, 'connection.hello', { protocolVersions: [1] })
+    await request(channel, 'connection.authenticate', { deviceId })
+
+    relay!.abort()
+    await flush()
+    expect(candidate!.close).toHaveBeenCalled()
+    expect(await request(channel, 'p2p.commit', { association })).toBeUndefined()
+  })
+
+  it('allows reconnecting over Relay with the existing authorization after P2P handoff', async () => {
+    const parent = await connectRelay()
+    const { channel, association } = await prepareP2p(parent)
+    await request(channel, 'connection.hello', { protocolVersions: [1] })
+    await request(channel, 'connection.authenticate', { deviceId })
+    let finishWrite: (() => void) | undefined
+    vi.spyOn(channel, 'write').mockImplementationOnce(async (value) => {
+      channel.writes.push(value)
+      await new Promise<void>((resolve) => {
+        finishWrite = resolve
+      })
+    })
+    const commitId = String(++sequence)
+    channel.push({ jsonrpc: '2.0', id: commitId, method: 'p2p.commit', params: { association } })
+    await flush()
+    expect(finishWrite).toBeTypeOf('function')
+
+    relay!.abort()
+    await flush()
+    finishWrite!()
+    await flush()
+    expect(await request(channel, 'connection.endpoints', { domain: 'agent' })).toMatchObject({
+      result: { endpoints: [] }
+    })
+
+    candidate!.abort()
+    await flush()
+    const reconnected = await connectRelay()
+    expect(await request(reconnected, 'connection.endpoints', { domain: 'agent' })).toMatchObject({
+      result: { endpoints: [] }
+    })
+  })
+
+  it('detaches P2P signaling when Relay releases during committing and when commit completes', async () => {
+    const earlyDetach = vi.fn()
+    const parent1 = await connectRelay()
+    const stream1 = new Stream()
+    candidate = stream1
+    const channel1 = new Channel(stream1)
+    transport.answerP2p.mockImplementationOnce(async (_sdp, _stun, _log, signal, accept) => {
+      signal.addEventListener('abort', () => stream1.abort(), { once: true })
+      accept(stream1)
+      return { answer: sdp, detachSignaling: earlyDetach }
+    })
+    transport.accept.mockResolvedValueOnce(channel1)
+    const offer1 = await request(parent1, 'p2p.offer', { sdp })
+    const association1 = offer1?.result?.association
+    await request(channel1, 'connection.hello', { protocolVersions: [1] })
+    await request(channel1, 'connection.authenticate', { deviceId })
+    let finishWrite: (() => void) | undefined
+    vi.spyOn(channel1, 'write').mockImplementationOnce(async (value) => {
+      channel1.writes.push(value)
+      await new Promise<void>((resolve) => {
+        finishWrite = resolve
+      })
+    })
+    channel1.push({
+      jsonrpc: '2.0',
+      id: String(++sequence),
+      method: 'p2p.commit',
+      params: { association: association1 }
+    })
+    await flush()
+    expect(earlyDetach).not.toHaveBeenCalled()
+    relay!.abort()
+    await flush()
+    expect(earlyDetach).toHaveBeenCalledOnce()
+    finishWrite!()
+    await flush()
+    expect(earlyDetach).toHaveBeenCalledOnce()
+
+    relay = candidate = undefined
+    const lateDetach = vi.fn()
+    const parent2 = await connectRelay()
+    const stream2 = new Stream()
+    candidate = stream2
+    const channel2 = new Channel(stream2)
+    transport.answerP2p.mockImplementationOnce(async (_sdp, _stun, _log, signal, accept) => {
+      signal.addEventListener('abort', () => stream2.abort(), { once: true })
+      accept(stream2)
+      return { answer: sdp, detachSignaling: lateDetach }
+    })
+    transport.accept.mockResolvedValueOnce(channel2)
+    const offer2 = await request(parent2, 'p2p.offer', { sdp })
+    const association2 = offer2?.result?.association
+    await request(channel2, 'connection.hello', { protocolVersions: [1] })
+    await request(channel2, 'connection.authenticate', { deviceId })
+    expect(lateDetach).not.toHaveBeenCalled()
+    expect(await request(channel2, 'p2p.commit', { association: association2 })).toMatchObject({
+      result: { association: association2 }
+    })
+    expect(lateDetach).toHaveBeenCalledOnce()
+    relay!.abort()
+    await flush()
+    expect(lateDetach).toHaveBeenCalledOnce()
+  })
+
+  it.each(['committing', 'committed'] as const)(
+    'allows closed parent Relay stream and P2pNegotiation to be collected after %s handoff while P2P serves RPC',
+    async (releaseAt) => {
+      vi.useRealTimers()
+      const { answerP2p: realAnswerP2p } = await vi.importActual<typeof P2pConnection>('../p2pConnection')
+      const localStun = 'stun:127.0.0.1:3478'
+
+      async function handoff() {
+        const relayStream = new Stream()
+        const relayChannel = new Channel(relayStream)
+        transport.accept.mockResolvedValueOnce(relayChannel)
+        service['acceptStream'](
+          relayStream as unknown as Parameters<RemoteAccessService['acceptStream']>[0],
+          'relay',
+          'test'
+        )
+        await flush()
+        await request(relayChannel, 'connection.hello', { protocolVersions: [1] })
+        await request(relayChannel, 'connection.authenticate', { deviceId })
+
+        const { RTCPeerConnection } = await import('@webrtc-node/webrtc')
+        const callerNative = new RTCPeerConnection({ iceServers: [{ urls: localStun }] })
+        const callerPeer = callerNative as unknown as P2pPeer
+        const callerNeg = new P2pNegotiation(callerPeer)
+        const callerChannel = callerNative.createDataChannel(p2pLabel, { ordered: true, protocol: p2pLabel })
+        const noopLog = Object.assign(() => {}, {
+          enabled: false,
+          trace() {},
+          error() {},
+          newScope: () => noopLog
+        })
+        const callerAbort = new AbortController()
+        const callerStreamPromise = openP2pDataChannel(
+          callerChannel as unknown as Parameters<typeof openP2pDataChannel>[0],
+          callerPeer,
+          noopLog,
+          'outbound',
+          callerAbort.signal
+        )
+
+        let weakNegotiation: WeakRef<P2pNegotiation> | undefined
+        const p2pSocket = new Socket()
+        const p2pChannel = new Channel(p2pSocket)
+        let acceptedResolve!: () => void
+        const acceptedPromise = new Promise<void>((resolve) => {
+          acceptedResolve = resolve
+        })
+
+        transport.answerP2p.mockImplementationOnce(async (offerSdp, _stun, log, signal, accept, fail) => {
+          const res = await realAnswerP2p(
+            offerSdp,
+            localStun,
+            log,
+            signal,
+            (stream) => {
+              accept(stream)
+              acceptedResolve()
+            },
+            fail
+          )
+          weakNegotiation = new WeakRef(res.negotiation)
+          return res
+        })
+        transport.accept.mockResolvedValueOnce(p2pChannel)
+
+        const offerSdp = await callerNeg.describe(await callerPeer.createOffer())
+        const offerId = String(++sequence)
+        relayChannel.push({ jsonrpc: '2.0', id: offerId, method: 'p2p.offer', params: { sdp: offerSdp } })
+        let offer: { result?: { association?: string; sdp?: string } } | undefined
+        for (let i = 0; i < 200; i++) {
+          offer = relayChannel.writes.find((value) => value.id === offerId)
+          if (offer) break
+          await delay(10)
+        }
+        const association = offer?.result?.association as string
+        try {
+          expect(association).toBeTypeOf('string')
+          await callerPeer.setRemoteDescription({ type: 'answer', sdp: offer!.result!.sdp! })
+
+          let callerStream: Awaited<typeof callerStreamPromise> | undefined
+          const openedPromise = Promise.all([callerStreamPromise, acceptedPromise]).then(([stream]) => {
+            callerStream = stream
+          })
+          let opened = false
+          void openedPromise.then(() => {
+            opened = true
+          })
+
+          let callerDone = false
+          let answererDone = false
+          while (!opened && !(callerDone && answererDone)) {
+            const batch = callerNeg.takeCandidates()
+            if (batch.includes(null)) callerDone = true
+            if (batch.length > 0 || !answererDone) {
+              const exId = String(++sequence)
+              relayChannel.push({
+                jsonrpc: '2.0',
+                id: exId,
+                method: 'p2p.exchange',
+                params: { association, candidates: batch }
+              })
+              let exchange:
+                | { result?: { candidates?: Array<Parameters<P2pNegotiation['addCandidates']>[0][number]> } }
+                | undefined
+              for (let i = 0; i < 200; i++) {
+                exchange = relayChannel.writes.find((value) => value.id === exId)
+                if (exchange) break
+                await delay(5)
+              }
+              const candidates = exchange?.result?.candidates
+              if (candidates?.includes(null)) answererDone = true
+              if (candidates?.length) await callerNeg.addCandidates(candidates)
+            }
+            if (!opened) await delay(15)
+          }
+          await openedPromise
+          await flush()
+
+          await request(p2pChannel, 'connection.hello', { protocolVersions: [1] })
+          await request(p2pChannel, 'connection.authenticate', { deviceId })
+
+          if (releaseAt === 'committing') {
+            let finishWrite: (() => void) | undefined
+            vi.spyOn(p2pChannel, 'write').mockImplementationOnce(async (value) => {
+              p2pChannel.writes.push(value)
+              await new Promise<void>((resolve) => {
+                finishWrite = resolve
+              })
+            })
+            const commitId = String(++sequence)
+            p2pChannel.push({ jsonrpc: '2.0', id: commitId, method: 'p2p.commit', params: { association } })
+            await flush()
+            expect(finishWrite).toBeTypeOf('function')
+            expect(p2pChannel.writes.find((value) => value.id === commitId)).toMatchObject({ result: { association } })
+            relayStream.abort()
+            await flush()
+            finishWrite!()
+            await flush()
+          } else {
+            expect(await request(p2pChannel, 'p2p.commit', { association })).toMatchObject({ result: { association } })
+            relayStream.abort()
+            await flush()
+          }
+
+          const weakRelay = new WeakRef(relayStream)
+          transport.accept.mockClear()
+          transport.answerP2p.mockClear()
+
+          return {
+            p2pChannel,
+            weakRelay,
+            weakNegotiation: weakNegotiation!,
+            callerAbort,
+            callerStream,
+            callerPeer,
+            p2pSocket
+          }
+        } catch (error) {
+          callerAbort.abort()
+          callerPeer.close()
+          p2pSocket.closed()
+          relayStream.abort()
+          transport.accept.mockReset()
+          transport.answerP2p.mockReset()
+          throw error
+        }
+      }
+
+      try {
+        const res = await handoff()
+        try {
+          await collectRefs(res.weakRelay, res.weakNegotiation)
+          expect({
+            relay: res.weakRelay.deref(),
+            negotiation: res.weakNegotiation.deref()
+          }).toEqual({ relay: undefined, negotiation: undefined })
+          expect(await request(res.p2pChannel, 'connection.endpoints', { domain: 'agent' })).toMatchObject({
+            result: { endpoints: [] }
+          })
+        } finally {
+          res.callerAbort.abort()
+          await res.callerStream?.close()
+          res.callerPeer.close()
+          res.p2pSocket.closed()
+          service['onStop']()
+        }
+      } finally {
+        vi.useFakeTimers()
+      }
+    },
+    20_000
+  )
+
   it('releases silent peers before closing, even when the socket never closes', async () => {
     const dispose = vi.spyOn(RemoteConnection.prototype, 'dispose')
     const peers = await Promise.all([connect(), connect(), connect(), connect()])
@@ -362,6 +767,19 @@ describe('remote access service', () => {
     expect(socket.close).not.toHaveBeenCalled()
     await advance(1000)
     expect(socket.close).toHaveBeenCalledExactlyOnceWith(4000, 'Remote peer idle timeout')
+  })
+
+  it('broadcasts each new invitation id so other pairing panels can drop the QR code it replaces', async () => {
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    broadcast.mockClear()
+
+    const first = await service.createInvitation()
+    const second = await service.createInvitation()
+
+    expect(broadcast.mock.calls.filter(([event]) => event === 'api_gateway.remote.invitation_created')).toEqual([
+      ['api_gateway.remote.invitation_created', { invitationId: first.invitationId }],
+      ['api_gateway.remote.invitation_created', { invitationId: second.invitationId }]
+    ])
   })
 
   it('starts a fresh idle window after an approved pairing.get', async () => {

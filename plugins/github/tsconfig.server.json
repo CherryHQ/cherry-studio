@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node", "vite/client"],
+    "paths": {
+      "@cherrystudio/plugin-sdk": ["../../packages/plugin-sdk/src/shared/index.ts"],
+      "@cherrystudio/plugin-sdk/api": ["../../packages/plugin-sdk/src/api/index.ts"],
+      "@cherrystudio/plugin-sdk/server": ["../../packages/plugin-sdk/src/server/index.ts"],
+      "@cherrystudio/plugin-sdk/server/agent": ["../../packages/plugin-sdk/src/server/agent/index.ts"],
+      "@cherrystudio/plugin-vcs/contract": ["../../plugins/vcs/src/contract/index.ts"]
+    }
+  },
+  "include": ["src/server/**/*.ts", "src/server/**/*.tsx"],
+  "exclude": ["src/server/**/__tests__/**"]
+}

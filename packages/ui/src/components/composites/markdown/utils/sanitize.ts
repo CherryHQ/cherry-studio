@@ -2,8 +2,8 @@
  * Markdown sanitize schema + SVG element/attribute allow-lists.
  *
  * Moved verbatim from src/renderer/src/components/chat/messages/markdown/Markdown.tsx
- * (lines 39-225). Extended `defaultSchema` allows the SVG subset Streamdown's
- * Mermaid plugin (and inline SVG content) emits, plus `<sup data-citation>`
+ * (lines 39-225). Extended `defaultSchema` allows the SVG subset the Mermaid
+ * renderer (and inline SVG content) emits, plus `<sup data-citation>`
  * for the citation pipeline.
  */
 

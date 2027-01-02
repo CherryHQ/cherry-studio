@@ -5,6 +5,7 @@ import { Elysia } from 'elysia'
 import { v4 as uuidv4 } from 'uuid'
 
 import { loggerService } from '@logger'
+import type { InternalMcpGatewayRegistry } from '@main/ai/mcp/gateway/InternalMcpGatewayRegistry'
 import { DataApiError } from '@shared/data/api/errors'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
 
@@ -23,6 +24,7 @@ import {
 import { chatRoutes } from './routes/chat'
 import { createGeminiRoutes } from './routes/gemini'
 import { grokBuildRoutes } from './routes/grokBuild'
+import { createInternalMcpGatewayRoutes } from './routes/internalMcp'
 import { knowledgeRoutes } from './routes/knowledge'
 import { createMcpRoutes } from './routes/mcp'
 import { messagesRoutes } from './routes/messages'
@@ -38,8 +40,12 @@ const logger = loggerService.withContext('ApiGateway')
  * shaped by the single root `gatewayErrorHandler` (see `buildApp`), which selects
  * the dialect by path.
  */
-const buildV1Routes = (mcpSessions: McpSessionStore, surface: GatewaySurface) =>
-  new Elysia({ prefix: '/v1' })
+const buildV1Routes = (
+  mcpSessions: McpSessionStore,
+  surface: GatewaySurface,
+  internalMcpGateway?: InternalMcpGatewayRegistry
+) => {
+  const routes = new Elysia({ prefix: '/v1' })
     // `@elysia/bearer` derives `bearer` from `Authorization: Bearer …` / `?access_token`.
     .use(bearer())
     .guard({
@@ -62,6 +68,11 @@ const buildV1Routes = (mcpSessions: McpSessionStore, surface: GatewaySurface) =>
     .use(knowledgeRoutes)
     .use(createMcpRoutes(mcpSessions))
 
+  return surface === 'internal' && internalMcpGateway
+    ? routes.use(createInternalMcpGatewayRoutes(internalMcpGateway))
+    : routes
+}
+
 /** Where the gateway listens; used to render an absolute OpenAPI server URL. */
 interface BuildAppOptions {
   host?: string
@@ -73,6 +84,8 @@ interface BuildAppOptions {
   mcpSessions?: McpSessionStore
   /** `internal` serves Cherry-launched consumers and accepts only their in-memory keys. */
   surface?: GatewaySurface
+  /** Internal Session MCP Gateway registry, mounted only when `surface === 'internal'`. */
+  internalMcpGateway?: InternalMcpGatewayRegistry
 }
 
 /**
@@ -92,7 +105,8 @@ export function buildApp({
   host = '127.0.0.1',
   port = 23333,
   mcpSessions = new McpSessionStore(),
-  surface = 'public'
+  surface = 'public',
+  internalMcpGateway
 }: BuildAppOptions = {}) {
   const app = new Elysia({ adapter: node() })
     // Screen the peer and route before applying protocol-specific authentication.
@@ -203,7 +217,7 @@ export function buildApp({
     // `/v1` bearer guard because a device authenticates inside the channel, not with a key.
     .use(remoteRoutes)
     .use(createGeminiRoutes(surface))
-    .use(buildV1Routes(mcpSessions, surface))
+    .use(buildV1Routes(mcpSessions, surface, internalMcpGateway))
 
   return app
 }

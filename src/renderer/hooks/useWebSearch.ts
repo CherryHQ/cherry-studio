@@ -14,7 +14,7 @@ import { normalizeWebSearchCutoffLimit } from '@shared/data/types/webSearch'
 
 export type WebSearchBasicAuthPatch = {
   username?: string
-  password?: string
+  password?: string | null
 }
 
 type WebSearchPreferenceSnapshot = Pick<
@@ -93,7 +93,13 @@ export const useWebSearchProviders = () => {
 
       return {
         ...preset,
-        apiKeys: preset.id === 'zhipu' ? trimStringList(zhipuModelApiKeys?.keys.map(({ key }) => key) ?? []) : apiKeys,
+        apiKeys:
+          preset.id === 'zhipu'
+            ? trimStringList(
+                zhipuModelApiKeys?.keys.filter((item) => item.isEnabled && item.hasKey).map((item) => item.maskedKey) ??
+                  []
+              )
+            : apiKeys,
         capabilities: preset.capabilities.map((capability) => {
           const capabilityOverride = override?.capabilities?.[capability.feature]
 
@@ -170,11 +176,14 @@ export const useWebSearchProviders = () => {
       const basicAuthUsername =
         patch.username !== undefined ? trimString(patch.username) : trimString(currentOverride?.basicAuthUsername ?? '')
       const basicAuthPassword =
-        patch.password !== undefined ? trimString(patch.password) : trimString(currentOverride?.basicAuthPassword ?? '')
+        patch.password === null || !basicAuthUsername
+          ? null
+          : patch.password?.trim() ||
+            (basicAuthUsername !== currentOverride?.basicAuthUsername ? null : currentOverride?.basicAuthPassword)
 
       return updateProvider(providerId, {
         basicAuthUsername,
-        basicAuthPassword: basicAuthUsername ? basicAuthPassword : ''
+        basicAuthPassword
       })
     },
     [providerOverrides, updateProvider]

@@ -1,7 +1,7 @@
 import { application } from '@application'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { TraceMethod } from '@main/ai/observability'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isAbortError } from '@main/utils/error'
 import { resolveRemoteFetchUrl } from '@main/utils/remoteUrlSafety'
 import type { WebSearchCapability, WebSearchProvider } from '@shared/data/preference/preferenceTypes'
@@ -49,15 +49,18 @@ type PreparedWebSearchContext = {
   capability: WebSearchCapability
 }
 
-@Injectable('WebSearchService')
-@ServicePhase(Phase.WhenReady)
-export class WebSearchService extends BaseService {
-  // Service-scoped state preserves API key rotation across IPC calls and is cleared on stop.
-  private readonly apiKeyRotationState = new ApiKeyRotationState()
-
-  protected onInit(): void {
-    this.registerDisposable(() => this.apiKeyRotationState.clear())
+export class WebSearchService {
+  async syncDeepSeekKeys() {
+    const apiKeys = providerService.getApiKeysForRuntime('deepseek', { enabled: true }).map((entry) => entry.key)
+    if (!apiKeys.length) throw new Error('No enabled DeepSeek key')
+    const prefs = application.get('PreferenceService')
+    const name = 'chat.web_search.provider_overrides'
+    const overrides = prefs.get(name)
+    await prefs.set(name, { ...overrides, deepseek: { ...overrides.deepseek, apiKeys } })
   }
+
+  // Singleton-scoped state preserves API key rotation across calls.
+  private readonly apiKeyRotationState = new ApiKeyRotationState()
 
   private async prepareContext(request: RunCapabilityRequest): Promise<PreparedWebSearchContext> {
     const preferenceService = application.get('PreferenceService')
@@ -382,3 +385,5 @@ export class WebSearchService extends BaseService {
     )
   }
 }
+
+export const webSearchService = new WebSearchService()

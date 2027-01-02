@@ -373,7 +373,7 @@ separate checks; neither negotiates per-feature or per-action capability lists.
 
 | DTO | Public fields and meaning |
 |---|---|
-| `AgentSummary` | `agentId`, `name`; no prompts, provider keys, or runtime configuration |
+| `AgentSummary` | `agentId`, `name`, `emoji?`, `avatar?`, `model?` |
 | `WorkspaceSummary` | `workspaceId`, `name`; no absolute filesystem paths |
 | `SessionSummary` | `sessionId`, `agentId`, `workspaceId`, `title`, `updatedAt`, `historyRevision`, `activeExecutionId?`, `idleRevision?` (present only when idle) |
 | `Execution` | `executionId`, status, related command/message IDs, safe error if present; ID is unique across attempts and restarts |
@@ -399,11 +399,12 @@ including concurrency preconditions, is part of its idempotency identity.
 | Method | Params | Result |
 |---|---|---|
 | `agent.agents.list` | `PageParams` | `Page<AgentSummary>` |
+| `agent.avatars.read` | `{ digest }` | `{ digest, mediaType, dataBase64, byteLength }` |
 | `agent.workspaces.list` | `{ agentId, ...PageParams }` | `Page<WorkspaceSummary>` |
 | `agent.sessions.list` | `{ agentId?, workspaceId?, taskId?, ...PageParams }` | `Page<SessionSummary>` |
 | `agent.sessions.get` | `{ sessionId }` | `{ session: SessionSummary }` |
 | `agent.sessions.create` | `{ commandId, agentId, workspace, title? }`; legacy `workspaceId` also accepted | `CommandReceipt` |
-| `agent.messages.list` | `{ sessionId, historyRevision, partsMode?: 'paged', ...PageParams }` | `Page<Message \| MessageSummary>` |
+| `agent.messages.list` | `{ sessionId, historyRevision, partsMode?: 'paged', ...PageParams }` | `Page<Message \| MessageSummary>` with optional `userTurnCount` |
 | `agent.parts.list` | `{ sessionId, messageId, messageRevision, ...PageParams }` | `Page<Part>` |
 | `agent.content.read` | `{ sessionId, contentId, revision, offset, maxBytes }` | `{ contentId, revision, offset, dataBase64, nextOffset, eof, sha256 }` |
 | `agent.messages.send` | `{ commandId, sessionId, text, expectedIdleRevision }` | `CommandReceipt` |
@@ -418,6 +419,10 @@ of retained run history. It intersects with Agent/workspace filters and preserve
 visibility and pinned-first pagination. See [Task queries](../../../../packages/remote-protocol/README.md#task-queries)
 for task visibility, empty-page and older-host semantics.
 
+`agentAvatarsVersion: 1` advertises avatar reads by digest under the Agent grant. Local Agent
+summaries can carry light and dark digests alongside the existing emoji. See
+[Local Agent avatars](../../../../packages/remote-protocol/README.md#local-agent-avatars).
+
 The optional `agentMessageSummariesVersion: 1` hello capability permits
 `partsMode: 'paged'`. This mode returns metadata-only messages marked
 `partsMode: 'paged'` without `partIds`; fetch all parts with `agent.parts.list`
@@ -426,6 +431,7 @@ snapshots remain unchanged. Summaries never enter event/checkpoint recovery.
 See [the package contract](../../../../packages/remote-protocol/README.md#paged-message-summaries)
 for compatibility and terminal item-size error details. The 64 KiB record ceiling
 still applies; the mode avoids embedding a potentially oversized part-ID index.
+The first page can include an exact `userTurnCount` for the full active history path in either mode.
 
 `workspace` is `{ kind: 'system' }` or `{ kind: 'registered', id }`. `response` is
 `{ kind: 'approve' }`, `{ kind: 'deny', reason? }`, `{ kind: 'answer', answers }`, or
