@@ -395,6 +395,8 @@ Evidence is under `.context/cherry-electron-dev/`: `live-*-evidence.json`, `live
 
 ### 12. Product reply behavior checklist (2026-11-06)
 
+> Partial supersession (2027-01-01): For interactive turns (`headless !== true`), foreground completion now settles the reply immediately instead of holding the composer on Pause while background subagents run; background occupancy keeps the connection alive, `AgentBackgroundTaskSegment` exposes per-task stop controls, and background notifications reuse the existing reply via `startBackgroundContinuationTurn()`. Headless turns keep the held-reply contract recorded below. See [2027-01-01-interactive-background-subagent-settlement.md](../bug-fix/2027-01-01-interactive-background-subagent-settlement.md).
+
 This section records the product requirement confirmed in this discussion: while background child agents belonging to the current request still owe results, the composer retains Stop, and subsequent parent progress and summary stay in the original assistant message. This applies within one product reply without a new user input or a reply transition such as steer. Native foreground completion, background resource liveness and product reply completion are three separate facts. Recording this checklist does not mean the repair or its acceptance is complete.
 
 The shared assistant message contains parent progress and summary. Complete child output remains in each child's projection and history instead of being concatenated into the parent body.

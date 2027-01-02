@@ -198,15 +198,26 @@ export class SessionMcpGateway {
         this.turnAbort.abort()
         this.turnAbort = new AbortController()
       }
+      const hasBackgroundWork = () => {
+        if (typeof runtime.hasBackgroundWork === 'function') return runtime.hasBackgroundWork(this.config.sessionId)
+        const state = runtime.getSessionBusyState?.(this.config.sessionId, { scope: 'runtime' })
+        return state?.busy === true && state.reason === 'background_work'
+      }
       if (typeof runtime.onTurnTerminal === 'function') {
         const sub = runtime.onTurnTerminal((event) => {
-          if (event.sessionId === this.config.sessionId && event.boundary !== 'row-roll') rotateTurn()
+          if (event.sessionId !== this.config.sessionId || event.boundary === 'row-roll') return
+          if (event.status === 'success' && hasBackgroundWork()) return
+          rotateTurn()
         })
         this.subscriptions.push(() => sub.dispose())
       }
       if (typeof runtime.onRuntimeIdle === 'function') {
         const sub = runtime.onRuntimeIdle((event) => {
-          if (event.sessionId === this.config.sessionId && !runtime.getLiveAssistantMessageId(this.config.sessionId)) {
+          if (
+            event.sessionId === this.config.sessionId &&
+            !runtime.getLiveAssistantMessageId(this.config.sessionId) &&
+            !hasBackgroundWork()
+          ) {
             rotateTurn()
           }
         })

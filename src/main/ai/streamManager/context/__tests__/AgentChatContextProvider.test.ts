@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   runtimeBeginTurn: vi.fn(),
   runtimeEnqueueUserMessage: vi.fn(),
   runtimeIsSessionBusy: vi.fn(),
+  runtimeHasBackgroundWork: vi.fn(),
   runtimeAssertWritable: vi.fn(),
   runtimeAssertSessionEditable: vi.fn(),
   runtimeEditSession: vi.fn(),
@@ -172,10 +173,13 @@ describe('AgentChatContextProvider', () => {
           isSlashCommandPending: () => false,
           beginTurn: mocks.runtimeBeginTurn,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
-          getSessionBusyState: (sessionId: string) =>
-            mocks.runtimeIsSessionBusy(sessionId)
-              ? { busy: true, reason: 'foreground_busy' as const }
-              : { busy: false as const },
+          getSessionBusyState: (sessionId: string, options?: { scope?: string }) => {
+            if (mocks.runtimeIsSessionBusy(sessionId)) return { busy: true, reason: 'foreground_busy' as const }
+            if (options?.scope === 'runtime' && mocks.runtimeHasBackgroundWork(sessionId)) {
+              return { busy: true, reason: 'background_work' as const }
+            }
+            return { busy: false as const }
+          },
           isSessionBusy: mocks.runtimeIsSessionBusy,
           assertSessionWritable: mocks.runtimeAssertWritable,
           assertSessionEditable: mocks.runtimeAssertSessionEditable,
@@ -191,6 +195,7 @@ describe('AgentChatContextProvider', () => {
     })
     mocks.runtimeValidateSession.mockResolvedValue(undefined)
     mocks.runtimeIsSessionBusy.mockReturnValue(false)
+    mocks.runtimeHasBackgroundWork.mockReturnValue(false)
     mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) => fn({}, 'native-session'))
     // clearAllMocks preserves return values: re-seed the name map so override
     // tests can't leak state into later cases.
@@ -254,6 +259,7 @@ describe('AgentChatContextProvider', () => {
   it('prepares fresh agent-session dispatch through the long-lived runtime service', async () => {
     const subscriber = makeSubscriber()
     mocks.runtimeIsSessionBusy.mockReturnValue(false)
+    mocks.runtimeHasBackgroundWork.mockReturnValue(false)
 
     const prepared = await provider.prepareDispatch(subscriber, openReq())
 
@@ -395,6 +401,32 @@ describe('AgentChatContextProvider', () => {
 
     expect(mocks.saveMessage).not.toHaveBeenCalled()
     expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+    expect(mocks.runtimeEnqueueUserMessage).not.toHaveBeenCalled()
+  })
+
+  it('rejects idle-only headless dispatch on background_work while keeping interactive dispatch open', async () => {
+    mocks.runtimeHasBackgroundWork.mockReturnValue(true)
+
+    await expect(
+      provider.prepareAgentSessionDispatch(
+        makeSubscriber(),
+        openReq({ headless: true }),
+        {},
+        {
+          hasLiveStream: false,
+          requireIdle: true,
+          expectedAgentId: 'agent-1'
+        }
+      )
+    ).rejects.toMatchObject({ code: 'RESOURCE_LOCKED' })
+
+    expect(mocks.saveMessage).not.toHaveBeenCalled()
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+    expect(mocks.runtimeBeginTurn).not.toHaveBeenCalled()
+    expect(mocks.runtimeEnqueueUserMessage).not.toHaveBeenCalled()
+
+    await provider.prepareDispatch(makeSubscriber(), openReq({ headless: false }))
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledTimes(1)
     expect(mocks.runtimeEnqueueUserMessage).not.toHaveBeenCalled()
   })
 

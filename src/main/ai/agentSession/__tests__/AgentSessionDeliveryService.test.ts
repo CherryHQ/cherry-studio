@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   hasTerminalPersistenceInFlight: vi.fn(),
   whenTerminalDispatchSettled: vi.fn(),
   runtimeBusy: vi.fn(),
+  backgroundWorkBusy: vi.fn(),
   followupsRunnable: vi.fn(),
   closeSession: vi.fn(),
   prepareBranch: vi.fn(),
@@ -168,8 +169,12 @@ const runtime = {
   recoverSessionForks: vi.fn().mockResolvedValue(undefined),
   listActiveWork: () => [],
   drainInFlight: async () => ({ stragglerIds: [] }),
-  getSessionBusyState: (sessionId: string) =>
-    mocks.runtimeBusy(sessionId) ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
+  getSessionBusyState: (sessionId: string, options?: { scope?: string }) =>
+    mocks.runtimeBusy(sessionId)
+      ? { busy: true, reason: 'foreground_busy' as const }
+      : options?.scope === 'runtime' && mocks.backgroundWorkBusy(sessionId)
+        ? { busy: true, reason: 'background_work' as const }
+        : { busy: false as const },
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
   closeSession: mocks.closeSession,
@@ -301,6 +306,7 @@ describe('AgentSessionDeliveryService', () => {
     mocks.hasTerminalPersistenceInFlight.mockReturnValue(false)
     mocks.whenTerminalDispatchSettled.mockResolvedValue(undefined)
     mocks.runtimeBusy.mockReturnValue(false)
+    mocks.backgroundWorkBusy.mockReturnValue(false)
     mocks.followupsRunnable.mockReturnValue(false)
     mocks.closeSession.mockResolvedValue(undefined)
     mocks.prepareBranch.mockReset().mockResolvedValue(undefined)
@@ -451,6 +457,30 @@ describe('AgentSessionDeliveryService', () => {
     )
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
+    expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  it('defers a headless cross-session delivery while background work occupies the runtime, then dispatches on idle', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    mocks.runtimeBusy.mockReturnValue(false)
+    mocks.backgroundWorkBusy.mockReturnValue(true)
+    mocks.listAccepted.mockImplementation((sessionId?: string) => (sessionId === 'target' ? [accepted] : []))
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+    expect(mocks.validateDispatch).not.toHaveBeenCalled()
+    expect(mocks.send).not.toHaveBeenCalled()
+
+    mocks.backgroundWorkBusy.mockReturnValue(false)
+    mocks.listAccepted.mockReturnValueOnce([accepted]).mockReturnValue([])
+    for (const listener of mocks.idleListeners) listener({ sessionId: 'target' })
+    await flush()
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.send).toHaveBeenCalledOnce()
   })
 

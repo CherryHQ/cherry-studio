@@ -5,8 +5,10 @@ import {
   createAgentSessionRuntimeState,
   getAgentSessionRuntimeCurrentTurn,
   getAgentSessionRuntimeNativeTurn,
-  getAgentSessionRuntimeReply,
   getAgentSessionRuntimeOccupancy,
+  getAgentSessionRuntimeReply,
+  hasAgentSessionRuntimeBackgroundWork,
+  isAgentSessionRuntimeAwaitingBackground,
   isAgentSessionRuntimeBusy,
   transitionAgentSessionRuntime,
   willAgentSessionRuntimeContinue,
@@ -23,8 +25,8 @@ const connection: AgentRuntimeConnection = {
   close: async () => {}
 }
 
-function machine(initial: Turn | undefined = first) {
-  let state = createAgentSessionRuntimeState<Turn, Turn>(initial)
+function machine(initial: Turn | undefined = first, options?: { holdForBackgroundResults?: boolean }) {
+  let state = createAgentSessionRuntimeState<Turn, Turn>(initial, options)
   const send = (event: AgentSessionRuntimeStateEvent<Turn, Turn>) => {
     const next = transitionAgentSessionRuntime(state, event)
     state = next.state
@@ -75,13 +77,39 @@ describe('reply ownership and delivery', () => {
     }
   )
 
-  it.each([false, true])('holds background output in the same reply (wake: %s)', (wake) => {
+  it('settles an interactive reply on foreground completion even with pending background results', () => {
     const m = machine()
+    m.connect()
+    m.open(first)
+    m.send({ type: 'connection-occupancy', occupancy: 'background', active: true, responder: 'interactive' })
+    m.send({ type: 'reply-results', turn: first, toolCallIds: ['spawn'] })
+    expect(m.finish(first)).toEqual([{ type: 'settle-turn', turn: first, outcome: { status: 'success' } }])
+    expect(isAgentSessionRuntimeAwaitingBackground(m.state)).toBe(false)
+    m.persist(first)
+    expect(m.state.execution.kind).toBe('idle')
+    expect(isAgentSessionRuntimeBusy(m.state)).toBe(false)
+    expect(hasAgentSessionRuntimeBackgroundWork(m.state)).toBe(true)
+
+    const mUnknown = machine(first)
+    mUnknown.connect()
+    mUnknown.send({ type: 'connection-occupancy', occupancy: 'background', active: true, responder: 'interactive' })
+    mUnknown.send({ type: 'reply-results', turn: first, toolCallIds: undefined })
+    mUnknown.finish(first)
+    mUnknown.open(first)
+    expect(mUnknown.send({ type: 'flush-transition', turn: first })).toEqual([
+      { type: 'settle-turn', turn: first, outcome: { status: 'success' } }
+    ])
+    expect(isAgentSessionRuntimeAwaitingBackground(mUnknown.state)).toBe(false)
+  })
+
+  it.each([false, true])('holds background output in the same reply (wake: %s)', (wake) => {
+    const m = machine(first, { holdForBackgroundResults: true })
     m.connect()
     m.open(first)
     m.send({ type: 'connection-occupancy', occupancy: 'background', active: true })
     m.send({ type: 'reply-results', turn: first, toolCallIds: ['spawn'] })
     expect(m.finish(first)).toEqual([])
+    expect(isAgentSessionRuntimeAwaitingBackground(m.state)).toBe(true)
     expect(
       m
         .send({ type: 'connection-occupancy', occupancy: 'background', active: false })
@@ -115,7 +143,7 @@ describe('reply ownership and delivery', () => {
   })
 
   it.each(['error', 'paused'] as const)('replaces held foreground success with %s before settlement', (status) => {
-    const m = machine()
+    const m = machine(first, { holdForBackgroundResults: true })
     m.connect()
     m.open(first)
     m.send({ type: 'reply-results', turn: first, toolCallIds: ['spawn'] })
@@ -128,7 +156,7 @@ describe('reply ownership and delivery', () => {
   })
 
   it('does not treat unknown result attribution as success before the reply stream opens', () => {
-    const m = machine()
+    const m = machine(first, { holdForBackgroundResults: true })
     m.send({ type: 'reply-results', turn: first, toolCallIds: undefined })
     m.finish(first)
     m.open(first)
@@ -139,7 +167,7 @@ describe('reply ownership and delivery', () => {
   })
 
   it.each(['error', 'paused'] as const)('does not hold a %s result for background work', (status) => {
-    const m = machine()
+    const m = machine(first, { holdForBackgroundResults: true })
     m.connect()
     m.open(first)
     m.send({ type: 'connection-occupancy', occupancy: 'background', active: true })
