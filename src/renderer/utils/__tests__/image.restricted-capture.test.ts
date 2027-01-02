@@ -418,6 +418,50 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
     expect(doc.querySelector('#wrap')!.scrollTop).toBe(89)
   })
 
+  it.each(['inline', 'inline-block'])(
+    'keeps mixed text and %s rows together in the serialized scrolled viewport and restores their nodes',
+    async (display) => {
+      const readyStyle = `color:green;display:${display}`
+      const html = `<pre id="log" style="height:60px;overflow:auto">Pending\nProcessing\n<strong id="ready" style="${readyStyle}">Ready to ship</strong>\nDispatched</pre>`
+      let originalNodes: Node[] = []
+      const { svgDoc, doc } = await captureSerializedSvg(html, (iframeDoc) => {
+        const log = iframeDoc.querySelector('#log')!
+        originalNodes = Array.from(log.childNodes)
+        log.scrollTop = 50
+        log.scrollLeft = 12
+      })
+
+      const clonedLog = svgDoc.querySelector('#log')!
+      const ready = clonedLog.querySelector('#ready')!
+      const content = ready.parentElement!
+      expect(content).not.toBe(clonedLog)
+      expect(content.textContent).toBe('Pending\nProcessing\nReady to ship\nDispatched')
+      expect(content.getAttribute('style')).toContain('translate(-12px, -50px)')
+      expect(ready.getAttribute('style')).not.toContain('translate(')
+      const liveLog = doc.querySelector('#log')!
+      expect(Array.from(liveLog.childNodes)).toEqual(originalNodes)
+      expect(liveLog.querySelector('#ready')?.getAttribute('style')).toBe(readyStyle)
+      expect(liveLog.scrollTop).toBe(50)
+      expect(liveLog.scrollLeft).toBe(12)
+    }
+  )
+
+  it('retains selector-based inline formatting when preparing mixed text for capture', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<style>#log > strong { background:green; font-size:32px }</style><pre id="log" style="height:60px;overflow:auto">Pending\n<strong>Ready to ship</strong>\nDispatched</pre>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#log')!.scrollTop = 50
+      }
+    )
+
+    const style = document.createElement('span').style
+    style.cssText = svgDoc.querySelector('#log strong')!.getAttribute('style') ?? ''
+    expect(style.backgroundColor).toBe('green')
+    expect(style.fontSize).toBe('32px')
+    expect(doc.querySelector('#log strong')!.getAttribute('style')).toBeNull()
+    expect(doc.querySelector('#log')!.scrollTop).toBe(50)
+  })
+
   it('preserves both horizontal and vertical scroll offsets and restores inline styles', async () => {
     const { svgDoc, doc } = await captureSerializedSvg(
       '<div id="wrap" style="width:200px;height:120px;overflow:auto"><div id="inner">wide</div></div>',

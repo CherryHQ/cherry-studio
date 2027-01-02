@@ -1108,6 +1108,7 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
   // Step 2: Merge container scroll translations and sticky counter-offsets into one inline style pass.
   const offsets = new Map<StyledElement, { dx: number; dy: number; neutralizeSticky: boolean }>()
   const textWrappers: Array<{ container: Element; wrapper: HTMLDivElement }> = []
+  const styleRestores: Array<() => void> = []
   const addOffset = (el: StyledElement, dx: number, dy: number, neutralizeSticky = false) => {
     const entry = offsets.get(el)
     if (entry) {
@@ -1120,32 +1121,64 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
   }
 
   for (const { el: container, left, top } of scrolledContainers) {
-    if (container.children.length > 0) {
-      for (const child of Array.from(container.children)) {
-        if (!isStyledElement(child, iframeWin)) continue
-        const childStyle = win.getComputedStyle(child)
-        if (childStyle.position === 'fixed') continue
-        if (
-          childStyle.position === 'absolute' &&
-          child instanceof iframeWin.HTMLElement &&
-          child.offsetParent &&
-          !container.contains(child.offsetParent)
-        ) {
-          continue
+    if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
+      let inlineNodes: Node[] = []
+      const wrapInlineText = () => {
+        if (inlineNodes.some((node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0)) {
+          const styles = inlineNodes.flatMap((node) => {
+            if (!isStyledElement(node, iframeWin)) return []
+            return [node, ...node.querySelectorAll('*')]
+              .filter((el) => isStyledElement(el, iframeWin))
+              .map((el) => {
+                const original = el.getAttribute('style')
+                const computed = win.getComputedStyle(el)
+                const properties = Array.from(computed).map((name) => [name, computed.getPropertyValue(name)])
+                return { el, original, properties }
+              })
+          })
+          for (const { el, original, properties } of styles) {
+            for (const [name, value] of properties) el.style.setProperty(name, value)
+            styleRestores.push(() => {
+              if (original === null) el.removeAttribute('style')
+              else el.setAttribute('style', original)
+            })
+          }
+          const wrapper = doc.createElement('div')
+          container.insertBefore(wrapper, inlineNodes[0])
+          for (const node of inlineNodes) wrapper.appendChild(node)
+          textWrappers.push({ container, wrapper })
         }
-        addOffset(child, -left, -top)
+        inlineNodes = []
       }
-    } else if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
-      const hasDirectText = Array.from(container.childNodes).some(
-        (node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0
-      )
-      if (hasDirectText) {
-        const wrapper = doc.createElement('div')
-        while (container.firstChild) wrapper.appendChild(container.firstChild)
-        container.appendChild(wrapper)
-        textWrappers.push({ container, wrapper })
-        addOffset(wrapper, -left, -top)
+      for (const node of Array.from(container.childNodes)) {
+        if (isStyledElement(node, iframeWin)) {
+          const style = win.getComputedStyle(node)
+          if (
+            (style.display && !style.display.startsWith('inline') && style.display !== 'contents') ||
+            style.position === 'fixed' ||
+            style.position === 'absolute'
+          ) {
+            wrapInlineText()
+            continue
+          }
+        }
+        inlineNodes.push(node)
       }
+      wrapInlineText()
+    }
+    for (const child of Array.from(container.children)) {
+      if (!isStyledElement(child, iframeWin)) continue
+      const childStyle = win.getComputedStyle(child)
+      if (childStyle.position === 'fixed') continue
+      if (
+        childStyle.position === 'absolute' &&
+        child instanceof iframeWin.HTMLElement &&
+        child.offsetParent &&
+        !container.contains(child.offsetParent)
+      ) {
+        continue
+      }
+      addOffset(child, -left, -top)
     }
   }
 
@@ -1153,7 +1186,6 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
     addOffset(el, dx, dy, true)
   }
 
-  const styleRestores: Array<() => void> = []
   for (const [el, { dx, dy, neutralizeSticky }] of offsets) {
     const prevStyle = el.getAttribute('style')
     const existingTransform = win.getComputedStyle(el).transform
