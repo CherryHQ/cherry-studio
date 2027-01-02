@@ -576,9 +576,12 @@ describe('ProviderService read-time registry merge (#17096)', () => {
       [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://proxy.corp.example' },
       [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {}
     })
+    // Every endpoint the provider can reach owns a revision, including the Responses endpoint the
+    // registry declares for cherryin and the user never touched.
     expect(row.endpointRevisions).toEqual({
       [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: expect.any(String),
-      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: expect.any(String)
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: expect.any(String),
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: expect.any(String)
     })
     // The runtime still sees both endpoints — the dropped one from the registry.
     const runtime = providerService.getByProviderId('cherryin')
