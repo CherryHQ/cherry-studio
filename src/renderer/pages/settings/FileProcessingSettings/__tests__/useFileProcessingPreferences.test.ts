@@ -13,6 +13,12 @@ const preferencesMock = vi.hoisted(() => ({
 }))
 const overridesMock = vi.hoisted(() => ({ value: {} as FileProcessorOverrides }))
 
+const ipcRequestMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: ipcRequestMock }
+}))
+
 vi.mock('@data/hooks/usePreference', () => ({
   useMultiplePreferences: () => [preferencesMock, setPreferencesMock],
   usePreference: () => [overridesMock.value, setOverridesMock]
@@ -87,6 +93,28 @@ describe('useFileProcessingPreferences', () => {
         }
       }
     })
+  })
+
+  it('runs a reset behind an option write that is still in flight', async () => {
+    const reset = ipcRequestMock.mockResolvedValue(undefined)
+    let releaseWrite: () => void = () => {}
+    setOverridesMock.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        releaseWrite = () => resolve()
+      })
+    )
+    const { result } = renderHook(() => useFileProcessingPreferences())
+
+    const write = result.current.setCapabilityField('minicpm', 'image_to_text', 'modelId', 'custom')
+    const resetPromise = result.current.resetProcessorOptions('minicpm')
+    await Promise.resolve()
+    // The reset waits for the queued write instead of racing it.
+    expect(reset).not.toHaveBeenCalled()
+
+    releaseWrite()
+    await Promise.all([write, resetPromise])
+    expect(reset).toHaveBeenCalledWith('file_processing.reset_processor_options', { processorId: 'minicpm' })
+    ipcRequestMock.mockReset()
   })
 
   it('writes language options from the current overrides', async () => {

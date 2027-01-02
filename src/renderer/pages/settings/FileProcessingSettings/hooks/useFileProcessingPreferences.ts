@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react'
 
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
+import { ipcApi } from '@renderer/ipc'
 import type {
   FileProcessorFeature,
   FileProcessorId,
@@ -109,11 +110,41 @@ export function useFileProcessingPreferences() {
     [updateProcessor]
   )
 
+  /** Whether the processor carries user-set recognition options (capability fields or language options). */
+  const hasProcessorOptions = useCallback(
+    (processorId: FileProcessorId) => {
+      const override = overrides[processorId]
+      return Boolean(
+        (override?.capabilities &&
+          Object.values(override.capabilities).some((capability) =>
+            Object.keys(capability ?? {}).some((field) => field !== 'apiHost' || !override.apiKeys?.length)
+          )) ||
+        (override?.options?.langs && override.options.langs.length > 0)
+      )
+    },
+    [overrides]
+  )
+
+  /**
+   * Reset a processor's recognition options (capability fields and language
+   * options) to the preset defaults. Saved credentials and their configured
+   * API destinations stay together until the user explicitly edits them.
+   */
+  const resetProcessorOptions = useCallback(async (processorId: FileProcessorId) => {
+    // Queue behind pending whole-map writes: an edit that lands after the reset would put the
+    // cleared override back, so the reset runs in the same order the user made the changes.
+    await overrideWrites.queue(async () => {
+      await ipcApi.request('file_processing.reset_processor_options', { processorId })
+    })
+  }, [])
+
   return {
     defaultDocumentProcessor: preferences.defaultDocumentProcessor,
     defaultImageProcessor: preferences.defaultImageProcessor,
     overrides,
     processors,
+    hasProcessorOptions,
+    resetProcessorOptions,
     setApiKeys,
     setCapabilityField,
     setDefaultProcessor,

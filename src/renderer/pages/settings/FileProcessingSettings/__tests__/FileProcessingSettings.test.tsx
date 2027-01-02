@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
+import { preferenceService } from '@data/PreferenceService'
 import { PopupHost } from '@renderer/components/PopupHost'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type * as RendererConstantModule from '@renderer/utils/platform'
@@ -267,6 +269,7 @@ describe('processing settings pages', () => {
 
   beforeEach(() => {
     MockCacheUtils.resetMocks()
+    vi.mocked(preferenceService.getAuthoritative).mockImplementation(async () => overridesMock.value)
     preferencesMock.defaultDocumentProcessor = null
     preferencesMock.defaultImageProcessor = null
     overridesMock.value = {}
@@ -300,6 +303,44 @@ describe('processing settings pages', () => {
     }
     vi.advanceTimersByTime(POPUP_EXIT_MS)
     vi.useRealTimers()
+  })
+
+  it('refreshes the host field after reset and does not restore it on unchanged blur', async () => {
+    preferencesMock.defaultImageProcessor = 'mistral'
+    overridesMock.value = { mistral: { capabilities: { image_to_text: { apiHost: 'https://old.example' } } } }
+    const user = userEvent.setup()
+    const { rerender } = render(<OcrSettings />)
+    await user.click(
+      await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
+    )
+    const host = await screen.findByPlaceholderText('settings.provider.api_host')
+    expect(host).toHaveValue('https://old.example')
+    overridesMock.value = {}
+    rerender(<OcrSettings />)
+    await waitFor(() => expect(host).not.toHaveValue('https://old.example'))
+    const saves = setOverridesMock.mock.calls.length
+    await user.click(host)
+    await user.tab()
+    expect(setOverridesMock.mock.calls).toHaveLength(saves)
+  })
+
+  it('rejects a failed reset action so the confirmation can offer retry', async () => {
+    overridesMock.value = { mistral: { capabilities: { image_to_text: { modelId: 'custom' } } } }
+    const show = vi.spyOn(ConfirmActionPopup, 'show').mockResolvedValueOnce(false)
+    const user = userEvent.setup()
+    render(<OcrSettings />)
+    await user.click(
+      await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
+    )
+    await user.click(await screen.findByRole('button', { name: 'settings.tool.file_processing.reset_options' }))
+    const params = show.mock.calls.at(-1)?.[0]
+    expect(params).toBeDefined()
+    ipcRequestMock.mockImplementation((route: string) => {
+      if (route === 'file_processing.reset_processor_options') return Promise.reject(new Error('reset write failed'))
+      return Promise.resolve(undefined)
+    })
+    await expect(params!.action()).rejects.toThrow('reset write failed')
+    show.mockRestore()
   })
 
   it('selects an image processor and makes it the image-to-text default', async () => {
@@ -363,6 +404,40 @@ describe('processing settings pages', () => {
         minicpm: { capabilities: { image_to_text: { apiHost } } }
       })
     )
+  })
+
+  it('refreshes the MiniCPM model field after reset and does not restore it on unchanged blur', async () => {
+    preferencesMock.defaultImageProcessor = 'minicpm'
+    overridesMock.value = { minicpm: { capabilities: { image_to_text: { modelId: 'custom' } } } }
+    const user = userEvent.setup()
+    const { rerender } = render(<OcrSettings />)
+    const model = await screen.findByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('custom')
+    overridesMock.value = {}
+    rerender(<OcrSettings />)
+    await waitFor(() => expect(model).not.toHaveValue('custom'))
+    const saves = setOverridesMock.mock.calls.length
+    await user.click(model)
+    await user.tab()
+    expect(setOverridesMock.mock.calls).toHaveLength(saves)
+  })
+
+  it('normalizes the MiniCPM model field on blur when the draft only differs by whitespace', async () => {
+    // A whitespace-only edit is not a save, but the field must not keep showing the padded draft:
+    // after a reset that stale text reports a model the processor no longer uses.
+    preferencesMock.defaultImageProcessor = 'minicpm'
+    const user = userEvent.setup()
+    render(<OcrSettings />)
+    const model = await screen.findByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('minicpm-ocr')
+    const saves = setOverridesMock.mock.calls.length
+
+    await user.type(model, ' ')
+    expect(model).toHaveValue('minicpm-ocr ')
+
+    await user.tab()
+    expect(model).toHaveValue('minicpm-ocr')
+    expect(setOverridesMock.mock.calls).toHaveLength(saves)
   })
 
   it('selects a document processor and makes it the document-to-markdown default', async () => {
@@ -620,12 +695,25 @@ describe('processing settings pages', () => {
     await user.tab()
 
     await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
-        mistral: {
-          apiKeys: ['key-1', 'key-2']
-        }
-      })
+      expect(setOverridesMock).toHaveBeenCalledWith({ mistral: { apiKeys: ['key-1', 'key-2'] } })
     })
+  })
+
+  it('keeps an unsaved API key draft when unchanged saved keys arrive as a new array', async () => {
+    preferencesMock.defaultImageProcessor = 'mistral'
+    overridesMock.value = { mistral: { apiKeys: ['saved-key'] } }
+    const user = userEvent.setup()
+    const { rerender } = render(<OcrSettings />)
+    await user.click(
+      await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
+    )
+    const input = await screen.findByDisplayValue('saved-key')
+    fireEvent.change(input, { target: { value: 'unsaved-draft' } })
+    overridesMock.value = {
+      mistral: { apiKeys: ['saved-key'], capabilities: { image_to_text: { modelId: 'updated' } } }
+    }
+    rerender(<OcrSettings />)
+    expect(input).toHaveValue('unsaved-draft')
   })
 
   it('keeps API host drafts when another field save rerenders the same processor', async () => {
@@ -646,14 +734,10 @@ describe('processing settings pages', () => {
     fireEvent.blur(screen.getByLabelText('settings.tool.file_processing.fields.api_key'))
 
     await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
-        mistral: {
-          apiKeys: ['key-1']
-        }
-      })
+      expect(setOverridesMock).toHaveBeenCalledWith({ mistral: { apiKeys: ['key-1'] } })
     })
 
-    overridesMock.value = setOverridesMock.mock.calls.at(-1)?.[0] ?? {}
+    overridesMock.value = { mistral: { apiKeys: ['key-1'] } }
     preferencesMock.defaultImageProcessor = 'mistral'
     rerender(<OcrSettings />)
 
@@ -695,13 +779,7 @@ describe('processing settings pages', () => {
 
     await waitFor(() => {
       expect(setOverridesMock).toHaveBeenCalledWith({
-        mistral: {
-          capabilities: {
-            image_to_text: {
-              apiHost: 'https://draft.example.com'
-            }
-          }
-        }
+        mistral: { capabilities: { image_to_text: { apiHost: 'https://draft.example.com' } } }
       })
     })
     expect(apiHostInput).toHaveValue('https://draft.example.com')
@@ -823,13 +901,7 @@ describe('processing settings pages', () => {
     fireEvent.click(await screen.findByRole('button', { name: /English \(en-us\)/ }))
 
     await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
-        system: {
-          options: {
-            langs: ['en-us']
-          }
-        }
-      })
+      expect(setOverridesMock).toHaveBeenCalledWith({ system: { options: { langs: ['en-us'] } } })
     })
   })
 
@@ -844,17 +916,11 @@ describe('processing settings pages', () => {
 
     await waitFor(() => {
       expect(setOverridesMock).toHaveBeenCalledWith({
-        paddleocr: {
-          capabilities: {
-            image_to_text: {
-              modelId: 'PP-OCRv5'
-            }
-          }
-        }
+        paddleocr: { capabilities: { image_to_text: { modelId: 'PP-OCRv5' } } }
       })
     })
 
-    overridesMock.value = setOverridesMock.mock.calls.at(-1)?.[0] ?? {}
+    overridesMock.value = { paddleocr: { capabilities: { image_to_text: { modelId: 'PP-OCRv5' } } } }
     rerender(<DocumentProcessingSettings />)
 
     await user.click(await screen.findByRole('button', { name: 'PP-StructureV3' }))
@@ -863,12 +929,8 @@ describe('processing settings pages', () => {
       expect(setOverridesMock).toHaveBeenCalledWith({
         paddleocr: {
           capabilities: {
-            image_to_text: {
-              modelId: 'PP-OCRv5'
-            },
-            document_to_markdown: {
-              modelId: 'PP-StructureV3'
-            }
+            image_to_text: { modelId: 'PP-OCRv5' },
+            document_to_markdown: { modelId: 'PP-StructureV3' }
           }
         }
       })
@@ -929,25 +991,13 @@ describe('processing settings pages', () => {
     await user.click(screen.getByRole('button', { name: /Chinese \(chi_sim\)/ }))
 
     await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
-        tesseract: {
-          options: {
-            langs: ['eng', 'chi_sim']
-          }
-        }
-      })
+      expect(setOverridesMock).toHaveBeenCalledWith({ tesseract: { options: { langs: ['eng', 'chi_sim'] } } })
     })
 
     await user.click(screen.getByRole('button', { name: /English \(eng\)/ }))
 
     await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
-        tesseract: {
-          options: {
-            langs: []
-          }
-        }
-      })
+      expect(setOverridesMock).toHaveBeenCalledWith({ tesseract: { options: { langs: [] } } })
     })
   })
 })

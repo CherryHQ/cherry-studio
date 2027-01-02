@@ -54,6 +54,14 @@ export const fileProcessingRequestSchemas = {
     output: ListAvailableFileProcessorsResultSchema
   }),
   /**
+   * Clear one processor's saved recognition options, keeping the credentials and the hosts that
+   * identify where it points: resetting a form must not make the user re-enter a working key.
+   */
+  'file_processing.reset_processor_options': defineRoute({
+    input: z.object({ processorId: z.enum(FILE_PROCESSOR_IDS) }).strict(),
+    output: z.void()
+  }),
+  /**
    * Is the configured Open MinerU host answering? A probe that cannot reach the
    * host is an answer, not a failure, so it resolves false rather than rejecting.
    */
