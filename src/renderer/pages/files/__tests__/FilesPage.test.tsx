@@ -1410,27 +1410,28 @@ describe('FilesPage file operations', () => {
     fireEvent.keyDown(document, { key: 'Delete' })
 
     await waitFor(() => {
-      expect(popup.confirm).not.toHaveBeenCalled()
+      // Internal files move to the recycle bin, which confirms first.
+      expect(popup.confirm).toHaveBeenCalledTimes(1)
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [entry.id] })
       expect(screen.getByRole('button', { name: 'files.actions' })).toBeDisabled()
-      for (const button of screen.getAllByRole('button', { name: 'files.delete.label' })) {
+      for (const button of screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })) {
         expect(button).toBeDisabled()
       }
     })
     fireEvent.keyDown(document, { key: 'Delete' })
     expect(ipcMocks.request.mock.calls.filter(([route]) => route === 'file.batch_trash')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'files.actions' })).toBeDisabled()
-    fireEvent.click(screen.getAllByRole('button', { name: 'files.delete.label' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })[1])
     expect(ipcMocks.request.mock.calls.filter(([route]) => route === 'file.batch_trash')).toHaveLength(1)
 
     firstTrash.resolve({ succeeded: [entry.id], failed: [] })
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: 'files.delete.label' })[1]).toBeEnabled()
+      expect(screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })[1]).toBeEnabled()
     })
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'files.delete.label' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })[1])
     await waitFor(() => {
-      expect(popup.confirm).not.toHaveBeenCalled()
+      expect(popup.confirm).toHaveBeenCalledTimes(2)
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [secondEntry.id] })
     })
   })
