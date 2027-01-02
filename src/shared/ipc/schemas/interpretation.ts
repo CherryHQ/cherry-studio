@@ -11,6 +11,7 @@ import type {
   InterpretationSessionState,
   InterpretationSnapshot,
   SpokenReadingRequest,
+  SpokenSample,
   SpokenTranslationState
 } from '@shared/ai/interpretation'
 
@@ -144,6 +145,11 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.spoken.get_state': defineRoute({
     input: z.void(),
     output: z.custom<SpokenTranslationState>()
+  }),
+  /** With the saved voice and speed. Refused as busy while a session or a dictation would hear it. */
+  'ai.interpretation.spoken.sample': defineRoute({
+    input: z.strictObject({ language: languageTag, text: z.string().min(1).max(500) }),
+    output: z.custom<SpokenSample>()
   }),
   /**
    * `output` says which device the page plays on, or null if the chosen one is missing. Send it when the page is

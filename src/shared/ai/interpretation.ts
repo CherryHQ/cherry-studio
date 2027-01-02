@@ -189,14 +189,20 @@ export interface SpokenReading {
 /** Why translations are not read aloud at the moment. */
 export type SpokenTranslationProblem =
   | { readonly reason: 'voice-unavailable' | 'voice-failed'; readonly language: string }
-  /** `output-unavailable` means that the chosen device is missing, `not-played` that the window gave no sound. */
-  | { readonly reason: 'output-unavailable' | 'not-played' }
+  /**
+   * `output-unavailable` means that the chosen device is missing, `not-played` that the window gave no sound, and
+   * `hears-own-sound` that the session hears system sound with the voice in it and would interpret itself.
+   */
+  | { readonly reason: 'output-unavailable' | 'not-played' | 'hears-own-sound' }
 
 export interface SpokenTranslationState {
   /** The latest one of the current session or of the one that ended last. */
   readonly reading?: SpokenReading
   readonly problem?: SpokenTranslationProblem
 }
+
+/** A complete WAV file, or why the language cannot be read. */
+export type SpokenSample = { readonly audio: Uint8Array } | { readonly problem: SpokenTranslationProblem }
 
 /** What the caption window has to play now. A new one replaces the one before it. */
 export interface SpokenReadingRequest {
