@@ -85,7 +85,9 @@ export function RemoteConnectionSettings({
     status: account,
     loadState,
     login,
-    isAuthorizing
+    cancelLogin,
+    isAuthorizing,
+    isCancellingLogin
   } = useCherryAccountSession(isEffectiveOfficial || runtime === 'sign_in_required')
 
   const isLoginRequired =
@@ -233,9 +235,26 @@ export function RemoteConnectionSettings({
         {isLoginRequired && (
           <SettingRow>
             <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.signInPrompt')}</span>
-            <Button size="sm" disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
-              {t('deviceConnections.setup.login')}
-            </Button>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {isAuthorizing && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={isCancellingLogin}
+                  onClick={() => void cancelLogin()}>
+                  {t('common.cancel')}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={isSaving || isCancellingLogin}
+                loading={isAuthorizing}
+                onClick={() => void signIn()}>
+                {t(isAuthorizing ? 'settings.provider.cherry_cloud.signing_in' : 'deviceConnections.setup.login')}
+              </Button>
+            </div>
           </SettingRow>
         )}
 
