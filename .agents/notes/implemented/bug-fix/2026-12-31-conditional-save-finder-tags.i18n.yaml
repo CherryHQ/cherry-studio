@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-31-conditional-save-finder-tags.md
+2026-12-31-conditional-save-finder-tags.md: 77870e41bd503e3bdd30d95d7ddb870ff83a7a98
+2026-12-31-conditional-save-finder-tags.zh.md: 7ffa901476f6c38487624bffa29f4d7d8e072ea1

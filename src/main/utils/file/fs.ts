@@ -23,6 +23,7 @@
  * See `docs/dev/references/file/architecture.md §5.2` for the full rationale.
  */
 
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream as nodeCreateWriteStream, fsync } from 'node:fs'
 import {
@@ -44,6 +45,7 @@ import {
 import path from 'node:path'
 import { addAbortSignal, Readable, Writable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
 
 import mime from 'mime'
 
@@ -558,6 +560,26 @@ export async function prepareAtomicWrite(
   data: string | Uint8Array,
   options?: AtomicWriteModeOptions
 ): Promise<PreparedAtomicWrite> {
+  return prepareAtomicWriteBuffer(target, data, options)
+}
+
+const execFileAsync = promisify(execFile)
+const FINDER_TAGS_ATTRIBUTE = 'com.apple.metadata:_kMDItemUserTags'
+
+async function copyFinderTags(target: AbsoluteFilePath, tmp: string): Promise<void> {
+  if (!(await fsLstat(target)).isFile()) throw new Error('Finder tag source is not a regular file')
+  const { stdout: attributes } = await execFileAsync('/usr/bin/xattr', ['-s', target])
+  if (!attributes.split('\n').includes(FINDER_TAGS_ATTRIBUTE)) return
+  const { stdout: tags } = await execFileAsync('/usr/bin/xattr', ['-p', '-s', '-x', FINDER_TAGS_ATTRIBUTE, target])
+  await execFileAsync('/usr/bin/xattr', ['-w', '-s', '-x', FINDER_TAGS_ATTRIBUTE, tags.replace(/\s/g, ''), tmp])
+}
+
+async function prepareAtomicWriteBuffer(
+  target: AbsoluteFilePath,
+  data: string | Uint8Array,
+  options?: AtomicWriteModeOptions,
+  preserveFinderTags = false
+): Promise<PreparedAtomicWrite> {
   target = await resolveWriteTarget(target)
   const tmp = tmpNameFor(target)
   const tmpHandle = await fsOpen(tmp, 'w', await tmpFileMode(target, options?.mode))
@@ -565,6 +587,7 @@ export async function prepareAtomicWrite(
   try {
     try {
       await tmpHandle.writeFile(bytes)
+      if (preserveFinderTags && process.platform === 'darwin') await copyFinderTags(target, tmp)
       /**
        * @quirk atomic-write-flush-open-handle: Sync the original write fd before closing instead of reopening r+ on commit
        * @why GVfs/SMB shares reject r+ reopen with ENOTSUP after sequential write, and Node WriteStream autoClose does not guarantee fsync before handoff
@@ -808,7 +831,7 @@ export async function atomicWriteIfUnchanged(
   expected: PathVersion,
   expectedContentHash?: ContentHash
 ): Promise<PathVersion> {
-  const prepared = await prepareAtomicWrite(target, data)
+  const prepared = await prepareAtomicWriteBuffer(target, data, undefined, true)
   try {
     // The payload may take arbitrarily long to materialize. Validate only
     // after it is durable and immediately before the atomic rename so an
