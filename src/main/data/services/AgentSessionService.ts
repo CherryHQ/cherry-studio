@@ -1531,7 +1531,7 @@ export class AgentSessionService {
     const previousModel = session.model ?? agent?.model
     if (!previousModel || !isUniqueModelId(previousModel))
       throw DataApiErrorFactory.invalidOperation('model handoff', 'Session has no current model')
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(id))
+    if (application.get('AgentSessionRuntimeService').getSessionBusyState(id, { scope: 'idle' }).busy)
       throw DataApiErrorFactory.invalidOperation('model handoff', 'Wait for the session to become idle')
     const messages = readAgentSessionPath(db, id)
     const sourceHead = getDataService('AgentSessionMessageService').captureHead(id)

@@ -190,9 +190,7 @@ export class AgentSessionForkOperations {
       // otherwise the edit rebuilds a fresh native context from reference history.
       // A root boundary means no native history precedes the edit, including when only handoffs do.
       const forkBoundaryRow = source.boundary?.role === 'root' ? undefined : source.boundary
-      const isSegmentHandoffEdit =
-        prefix.length > 0 && Boolean(source.user.contextId) && source.user.contextId !== source.boundary?.contextId
-      if (prefix.length > 0 && forkBoundaryRow && !isSegmentHandoffEdit) {
+      if (prefix.length > 0 && forkBoundaryRow) {
         const boundary = resolveForkBoundary(driver, forkBoundaryRow)
         if (boundary.reason === null) {
           try {
