@@ -914,7 +914,17 @@ const ChatComposerInner = ({
         else restoreMentionedModelSelector()
       }
       setFiles(nextDraft.files)
-      setModelPrompts(nextDraft.modelPrompts ?? [])
+      setModelPrompts((current) => {
+        const next = nextDraft.modelPrompts ?? []
+        // projectDraft runs from the draft binding on every change; returning the same array keeps
+        // an unchanged projection from re-rendering into another projection.
+        const unchanged =
+          current.length === next.length &&
+          current.every(
+            (pair, index) => pair.modelId === next[index].modelId && pair.systemPrompt === next[index].systemPrompt
+          )
+        return unchanged ? current : next
+      })
       actionsRef.current.replaceDraft(
         { text: nextDraft.text, tokens: nextDraft.tokens },
         { emitUpdate: false, resetHistory: true }
