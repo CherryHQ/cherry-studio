@@ -6612,6 +6612,7 @@
   "settings.mcp.baseUrlTooltip": "Адрес удаленного URL",
   "settings.mcp.builtinServers": "Встроенные серверы",
   "settings.mcp.builtinServersDescriptions.automatio": "ИИ-агент для автоматизации, программирования и исследований. Нужна учётная запись Automatio (начать можно бесплатно). Вызовы инструментов расходуют кредиты.",
+  "settings.mcp.builtinServersDescriptions.battle_training": "Просмотр рейтингов, матчей и правил арены battle.training. Бесплатно; изменения аккаунта и загрузка ботов требуют подтверждения.",
   "settings.mcp.builtinServersDescriptions.brave_search": "реализация сервера MCP с интеграцией API поиска Brave, обеспечивающая функции веб-поиска и локального поиска. Требуется настройка переменной среды BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.brewser": "Браузер на вашем сервере для вас и агента. Возьмите управление, чтобы войти или оплатить. Brewser должен быть запущен.",
   "settings.mcp.builtinServersDescriptions.browser": "Просматривайте снимки страниц, нажимайте элементы и вводите текст, переключайте вкладки и управляйте диалогами. По умолчанию работает в фоновом режиме.",

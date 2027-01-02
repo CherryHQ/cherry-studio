@@ -6508,6 +6508,7 @@
   "settings.mcp.baseUrlTooltip": "Adresse URL distante",
   "settings.mcp.builtinServers": "Serveurs intégrés",
   "settings.mcp.builtinServersDescriptions.automatio": "Un agent IA pour l'automatisation, le code et la recherche. Nécessite un compte Automatio (gratuit pour commencer). Les appels d'outils consomment des crédits.",
+  "settings.mcp.builtinServersDescriptions.battle_training": "Consultez classements, matchs et règles de l’arène battle.training. Gratuit ; les actions de compte et d’envoi demandent confirmation.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Une implémentation de serveur MCP intégrant l'API de recherche Brave, offrant des fonctionnalités de recherche web et locale. Nécessite la configuration de la variable d'environnement BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.brewser": "Un navigateur que vous hébergez, à utiliser avec votre agent. Prenez la main pour vous connecter ou payer. Brewser doit être lancé.",
   "settings.mcp.builtinServersDescriptions.browser": "Parcourez les pages avec des instantanés, cliquez et saisissez du texte, naviguez entre les onglets et gérez les boîtes de dialogue. Fonctionne en arrière-plan par défaut.",

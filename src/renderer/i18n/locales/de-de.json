@@ -6508,6 +6508,7 @@
   "settings.mcp.baseUrlTooltip": "Remote-URL-Adresse",
   "settings.mcp.builtinServers": "Integrierter Server",
   "settings.mcp.builtinServersDescriptions.automatio": "Ein KI-Agent für Automatisierung, Programmierung und Recherche. Erfordert ein Automatio-Konto (kostenloser Start). Tool-Aufrufe verbrauchen Credits.",
+  "settings.mcp.builtinServersDescriptions.battle_training": "battle.training Coding-Agent-Arena: Ranglisten und Matches frei lesen; Konto-, Bot- und Upload-Aktionen erfordern Bestätigung.",
   "settings.mcp.builtinServersDescriptions.brave_search": "MCP-Server-Implementierung mit Brave-Search-API, die sowohl Web- als auch lokale Suchfunktionen bietet. BRAVE_API_KEY-Umgebungsvariable muss konfiguriert werden",
   "settings.mcp.builtinServersDescriptions.brewser": "Ein selbst gehosteter Browser für Sie und Ihren Agenten. Zum Anmelden oder Bezahlen übernehmen Sie. Brewser muss laufen.",
   "settings.mcp.builtinServersDescriptions.browser": "Webseiten per Snapshot durchsuchen, Elemente anklicken und ausfüllen, Tabs wechseln und Dialoge bedienen. Läuft standardmäßig im Hintergrund.",
