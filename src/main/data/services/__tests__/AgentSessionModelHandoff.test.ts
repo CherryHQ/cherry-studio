@@ -47,7 +47,10 @@ describe('model-switch handoff persistence and generation', () => {
   let sessionId: string
 
   beforeEach(() => {
-    MockApplicationUtils.setService('AgentSessionRuntimeService', { isSessionBusy: busy })
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      isSessionBusy: busy,
+      getSessionBusyState: () => ({ busy: busy() })
+    })
     MockApplicationUtils.setService('AiService', {
       runTextRequest: generate,
       runWithAbort: async (_id: string, operation: (signal: AbortSignal) => unknown) =>
