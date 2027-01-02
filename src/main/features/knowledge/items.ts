@@ -82,6 +82,9 @@ export async function classifyKnowledgeItemRestoreSource(
     const artifact = await probeKnowledgeFile(baseId, item.data.indexedRelativePath)
     return toSourceState(artifact === 'readable' ? source : artifact)
   }
+  if (item.type === 'url' && item.data.relativePath) {
+    return toSourceState(await probeKnowledgeFile(baseId, item.data.relativePath))
+  }
   return 'rebuildable'
 }
 

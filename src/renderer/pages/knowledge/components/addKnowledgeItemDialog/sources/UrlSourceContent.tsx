@@ -1,18 +1,32 @@
 import { useTranslation } from 'react-i18next'
 
-import { Textarea } from '@cherrystudio/ui'
+import { Checkbox, Input, Textarea } from '@cherrystudio/ui'
 
 import type { KnowledgeUrlEntry } from '../../../utils/parseKnowledgeUrls'
 
 interface UrlSourceContentProps {
   value: string
+  crawl: boolean
+  onCrawlChange: (crawl: boolean) => void
+  name: string
+  onNameChange: (name: string) => void
   onValueChange: (value: string) => void
   urlValid: KnowledgeUrlEntry[]
   urlErrors: KnowledgeUrlEntry[]
   disabled: boolean
 }
 
-const UrlSourceContent = ({ value, onValueChange, urlValid, urlErrors, disabled }: UrlSourceContentProps) => {
+const UrlSourceContent = ({
+  value,
+  onValueChange,
+  name,
+  crawl,
+  onCrawlChange,
+  onNameChange,
+  urlValid,
+  urlErrors,
+  disabled
+}: UrlSourceContentProps) => {
   const { t } = useTranslation()
   const showValidPreview = urlValid.length > 0 && urlValid.length + urlErrors.length > 1
 
@@ -38,6 +52,29 @@ const UrlSourceContent = ({ value, onValueChange, urlValid, urlErrors, disabled 
       />
       <p id="knowledge-source-url-help" className="mt-1 text-xs leading-4 text-muted-foreground">
         {t('knowledge.data_source.add_dialog.url.help')}
+      </p>
+      <label htmlFor="knowledge-source-url-name" className="mt-3 mb-1.5 block text-xs leading-4 text-muted-foreground">
+        {t('knowledge.data_source.add_dialog.url.name_label')}
+      </label>
+      <Input
+        id="knowledge-source-url-name"
+        value={name}
+        onChange={(event) => onNameChange(event.target.value)}
+        disabled={disabled}
+        placeholder={t('knowledge.data_source.add_dialog.url.name_placeholder')}
+        className="w-full"
+      />
+      <label className="mt-3 flex items-start gap-2 text-sm">
+        <Checkbox
+          checked={crawl}
+          onCheckedChange={(value) => onCrawlChange(value === true)}
+          disabled={disabled}
+          aria-describedby="knowledge-url-crawl-help"
+        />
+        <span>{t('knowledge.data_source.add_dialog.url.crawl_label')}</span>
+      </label>
+      <p id="knowledge-url-crawl-help" className="mt-1 text-xs leading-4 text-muted-foreground">
+        {t('knowledge.data_source.add_dialog.url.crawl_help')}
       </p>
       {showValidPreview ? (
         <ul id="knowledge-source-url-valid" className="mt-2 max-h-32 overflow-y-auto text-xs leading-4">

@@ -21,6 +21,7 @@ import { classifyKnowledgeItemRestoreSource } from '../items'
 import { getKnowledgeBaseFilePath } from '../pathStorage'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
 import { isIndependentDirectoryDocument } from '../tasks/utils/directoryRebuildSafety'
+import { toKnowledgeBaseId, toKnowledgeItemId } from '../types'
 import { inspectOrphanBaseArtifacts, type OrphanBaseArtifactsInspection } from './orphanBaseArtifacts'
 
 const logger = loggerService.withContext('Knowledge:BaseAdmin')
@@ -141,10 +142,16 @@ export class KnowledgeBaseAdminService {
 
     const sources = knowledgeItemService.getRootItemsByBaseId(sourceBase.id)
     const folderIds = sources.filter((item) => item.type === 'directory').map((item) => item.id)
+    // Captured children of an opt-in URL owner are restored with their owner below, so they must not
+    // also be lifted to the new base's root here or they are counted twice when one is missing.
+    const crawlOwnerIds = new Set(
+      sources.filter((item) => item.type === 'url' && item.data.crawl).map((item) => item.id)
+    )
     // A rescan only recreates disk entries. Restore independent documents at the new base's root
     // because folder IDs are assigned later by the background scan, which may never run.
     for (const item of knowledgeItemService.getSubtreeItems(sourceBase.id, folderIds)) {
-      if (item.status !== 'deleting' && isIndependentDirectoryDocument(item)) sources.push(item)
+      if (item.status === 'deleting' || crawlOwnerIds.has(item.groupId ?? '')) continue
+      if (isIndependentDirectoryDocument(item)) sources.push(item)
     }
 
     // Skip only confirmed missing sources. An unverifiable source still gets a restore attempt.
@@ -160,7 +167,7 @@ export class KnowledgeBaseAdminService {
       }
       restorableRootItems.push(item)
     }
-    const skippedMissingSourceCount = sources.length - restorableRootItems.length
+    let skippedMissingSourceCount = sources.length - restorableRootItems.length
     if (skippedMissingSourceCount > 0) {
       logger.info('Restore skipped knowledge items whose source no longer exists', {
         sourceBaseId: sourceBase.id,
@@ -169,10 +176,56 @@ export class KnowledgeBaseAdminService {
       })
     }
 
-    const inputs = restorableRootItems.map((item) => this.toRestoreRuntimeInput(sourceBase.id, item))
+    const crawlRoots = restorableRootItems.filter((item) => item.type === 'url' && item.data.crawl)
+    const inputs = restorableRootItems
+      .filter((item) => !crawlRoots.includes(item))
+      .map((item) => this.toRestoreRuntimeInput(sourceBase.id, item))
     const restoredBase = await this.createBase(createDto)
+    const acceptedItems: KnowledgeItem[] = []
     try {
-      await this.ingestionService.addItems(restoredBase.id, inputs, undefined, { copyInline: true })
+      await this.ingestionService.addItems(restoredBase.id, inputs, undefined, {
+        copyInline: true,
+        deferScheduling: true,
+        onAccepted: (items) => {
+          acceptedItems.push(...items)
+        }
+      })
+      for (const owner of crawlRoots) {
+        let restoredOwnerId: string | undefined
+        await this.ingestionService.addItems(
+          restoredBase.id,
+          [this.toRestoreRuntimeInput(sourceBase.id, owner)],
+          undefined,
+          {
+            copyInline: true,
+            deferScheduling: true,
+            onAccepted: (items) => {
+              acceptedItems.push(...items)
+              restoredOwnerId = items[0]?.id
+            }
+          }
+        )
+        if (!restoredOwnerId) throw new Error('Restored URL owner was not accepted')
+        const childInputs: KnowledgeAddItemInput[] = []
+        for (const child of knowledgeItemService.getSubtreeItems(sourceBase.id, [owner.id])) {
+          if (child.groupId !== owner.id || child.status === 'deleting') continue
+          if ((await classifyKnowledgeItemRestoreSource(sourceBase.id, child)) === 'missing') {
+            skippedMissingSourceCount += 1
+            continue
+          }
+          childInputs.push({ ...this.toRestoreRuntimeInput(sourceBase.id, child), groupId: restoredOwnerId })
+        }
+        await this.ingestionService.addItems(restoredBase.id, childInputs, undefined, {
+          copyInline: true,
+          deferScheduling: true,
+          onAccepted: (items) => {
+            acceptedItems.push(...items)
+          }
+        })
+      }
+      for (const item of acceptedItems) {
+        await this.ingestionService.scheduleItem(toKnowledgeBaseId(item.baseId), toKnowledgeItemId(item.id))
+      }
     } catch (error) {
       try {
         await this.deleteBase(restoredBase.id)
@@ -238,6 +291,11 @@ export class KnowledgeBaseAdminService {
           data: {
             source: item.data.source,
             url: item.data.url,
+            ...(item.data.name !== undefined ? { name: item.data.name } : {}),
+            ...(item.data.crawl ? { crawl: true } : {}),
+            // A crawl interrupted before expansion must not restore as expanded, or the
+            // first index would skip the link expansion the user never got.
+            ...(item.data.crawlExpanded ? { crawlExpanded: true } : {}),
             // Carry the captured snapshot across so the restored URL indexes offline
             // instead of re-fetching the live page (which may have changed or died).
             // If the source never captured one, omit it and let the first index capture.

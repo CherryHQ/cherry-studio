@@ -44,11 +44,11 @@ export interface DataSourcePanelProps {
   onItemClick?: (itemId: string) => void
   /** View a note's original stored content in-app (note left-click). */
   onViewNoteContent?: (itemId: string) => void
-  /** Drill into a directory item to list its children. */
-  onDrillIntoDirectory?: (item: KnowledgeItemOf<'directory'>) => void
-  /** The directory currently drilled into, or null/undefined at the base root. */
-  currentDirectory?: KnowledgeItemOf<'directory'> | null
-  /** Navigate one level up out of {@link currentDirectory}. */
+  /** Drill into a directory or opt-in URL owner to list its children. */
+  onDrillIntoGroup?: (item: KnowledgeItemOf<'directory' | 'url'>) => void
+  /** The owner currently drilled into, or null/undefined at the base root. */
+  currentGroup?: KnowledgeItemOf<'directory' | 'url'> | null
+  /** Navigate one level up out of {@link currentGroup}. */
   onNavigateUp?: () => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onDeleteItems: (itemIds: string[]) => void | Promise<unknown>
@@ -168,8 +168,8 @@ const DataSourcePanelContent = ({
   onPreviewFile,
   onItemClick,
   onViewNoteContent,
-  onDrillIntoDirectory,
-  currentDirectory,
+  onDrillIntoGroup,
+  currentGroup,
   onNavigateUp,
   onDelete,
   onDeleteItems,
@@ -180,7 +180,7 @@ const DataSourcePanelContent = ({
   const { t } = useTranslation()
   const { invalidatePreviewRequests, previewSource } = usePreviewKnowledgeSource(
     onPreviewFile,
-    currentDirectory?.id ?? null
+    currentGroup?.id ?? null
   )
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [pendingDeleteItem, setPendingDeleteItem] = useState<KnowledgeItem | null>(null)
@@ -205,14 +205,14 @@ const DataSourcePanelContent = ({
 
   const handleItemClick = (itemId: string) => onItemClick?.(itemId)
 
-  // A directory drills in; files and captured URLs preview inline; uncaptured valid HTTP URLs open
+  // Directories and opt-in URL owners drill in; other files and URLs preview inline; uncaptured valid HTTP URLs open
   // in the system browser; notes show their original stored content. `previewSource` owns warnings
   // and error toasts. Chunks are a separate advanced action reached from the row's context menu.
   const handleActivateItem = useCallback(
     (item: KnowledgeItem) => {
-      if (item.type === 'directory') {
+      if (item.type === 'directory' || (item.type === 'url' && item.data.crawl)) {
         invalidatePreviewRequests()
-        onDrillIntoDirectory?.(item)
+        onDrillIntoGroup?.(item)
         return
       }
       if (item.type === 'file' || item.type === 'url') {
@@ -221,7 +221,7 @@ const DataSourcePanelContent = ({
       }
       onViewNoteContent?.(item.id)
     },
-    [invalidatePreviewRequests, onDrillIntoDirectory, onViewNoteContent, previewSource]
+    [invalidatePreviewRequests, onDrillIntoGroup, onViewNoteContent, previewSource]
   )
 
   const handleNavigateUp = useCallback(() => {
@@ -336,9 +336,9 @@ const DataSourcePanelContent = ({
   )
   const { isDragging, handleDragEnter, handleDragLeave, handleDragOver, handleDrop } =
     useDrag<HTMLDivElement>(handleFileDrop)
-  const canAddSource = !currentDirectory && !localEmbeddingState
+  const canAddSource = !currentGroup && !localEmbeddingState
   const localModelStatus =
-    localEmbeddingState && (items.length > 0 || Boolean(currentDirectory))
+    localEmbeddingState && (items.length > 0 || Boolean(currentGroup))
       ? {
           label:
             localEmbeddingState.status === 'downloading'
@@ -379,7 +379,7 @@ const DataSourcePanelContent = ({
             <span className="text-sm font-medium">{t('files.drag_upload')}</span>
           </div>
         ) : null}
-        {currentDirectory && onNavigateUp && (
+        {currentGroup && onNavigateUp && (
           <div className="flex shrink-0 items-center gap-2 px-3 py-2">
             {/* Flat text button (no chrome): the `px-2.5` matches the row's own inset so the chevron
                 lines up with the checkboxes, and it hints interactivity with an opacity shift
@@ -392,15 +392,15 @@ const DataSourcePanelContent = ({
               <ChevronLeft className="size-4" />
               {t('knowledge.data_source.back_to_parent')}
             </Button>
-            <OverflowTitle title={getItemTitle(currentDirectory)}>
-              <span className="min-w-0 truncate text-sm text-muted-foreground">{getItemTitle(currentDirectory)}</span>
+            <OverflowTitle title={getItemTitle(currentGroup)}>
+              <span className="min-w-0 truncate text-sm text-muted-foreground">{getItemTitle(currentGroup)}</span>
             </OverflowTitle>
           </div>
         )}
-        {localEmbeddingState && items.length === 0 && !currentDirectory ? (
+        {localEmbeddingState && items.length === 0 && !currentGroup ? (
           <LocalEmbeddingStatus {...localEmbeddingState} />
         ) : !isLoading && items.length === 0 ? (
-          currentDirectory ? (
+          currentGroup ? (
             <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-12 text-center text-sm text-foreground-tertiary">
               {t('knowledge.data_source.empty_folder')}
             </div>
@@ -409,7 +409,7 @@ const DataSourcePanelContent = ({
           )
         ) : (
           <KnowledgeItemList
-            key={currentDirectory?.id ?? 'root'}
+            key={currentGroup?.id ?? 'root'}
             sort={sort}
             onSortChange={handleSortChange}
             canForceReindex={Boolean(embeddingModelId)}
