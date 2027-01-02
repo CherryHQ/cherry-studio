@@ -116,7 +116,7 @@ else if (state === 'cloning' && args.slice(0, 3).join(' ') === 'repo clone trial
 +export const label = '${changed ? 'Published' : 'Preview'}'`)
   for (let i = 2; i <= 100; i++)
     console.log(`+export const variant${i} = { label, foreground: 'var(--text)', background: 'var(--surface)' }`)
-} else if (args[0] === 'api' && args.includes('graphql') && /^query=\s*query\(/.test(query)) {
+} else if (args[0] === 'api' && args.includes('graphql') && /^query=\s*query(?:\s+[A-Za-z0-9_]+)?\(/.test(query)) {
   const search = args.find((arg) => arg.startsWith('q=')) ?? ''
   if (query.includes('issues: search(')) {
     const result = search.includes('overflow')

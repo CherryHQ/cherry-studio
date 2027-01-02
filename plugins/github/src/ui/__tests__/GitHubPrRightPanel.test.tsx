@@ -22,10 +22,12 @@ import type {
   PrMergeMethod
 } from '../../server/rpcContract'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
+import { reviewDraftStore } from '../prReviewDraftStore'
 import { makePrDetail, reviewModel, toPrChecks, toPrFiles, toPrOverview, toPrTimeline } from './reviewModel'
 
 const mockMerge = vi.fn()
 const mockNotify = vi.fn()
+const mockPropose = vi.fn(async () => ({ status: 'done' }))
 const refresh = vi.fn(async () => {})
 const pageInvalidationListeners = new Set<() => void>()
 const mockRpcClient = {
@@ -35,6 +37,9 @@ const mockRpcClient = {
     merge: mockMerge,
     replyThread: vi.fn(),
     resolveThread: vi.fn(),
+    editComment: vi.fn(),
+    react: vi.fn(),
+    setFileViewed: vi.fn(),
     diff: vi.fn()
   },
   list: { release: vi.fn(async () => null) },
@@ -55,11 +60,42 @@ vi.mock('../pageApi', () => ({
     return reload
   },
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
-  useGitHubPage: () => ({ previewLimit: 8192, propose: vi.fn() }),
+  useGitHubPage: () => ({ dark: false, previewLimit: 8192, propose: mockPropose }),
   useGitHubClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
+}))
+
+vi.mock('@cherrystudio/ui/diff', () => ({
+  PatchDiff: ({
+    patch,
+    lineAnnotations,
+    renderAnnotation,
+    onGutterAction
+  }: {
+    patch: string
+    lineAnnotations?: Array<{ metadata: unknown }>
+    renderAnnotation?: (ann: { metadata: unknown }) => ReactNode
+    onGutterAction?: (range: { start: number; side?: 'additions' | 'deletions'; end: number }) => void
+  }) => {
+    const path = patch.split('+++ b/')[1]?.split('\n')[0] ?? 'file'
+    return (
+      <div data-testid={`diff-view-${path}`}>
+        {onGutterAction && (
+          <button
+            type="button"
+            data-testid={`gutter-${path}`}
+            onClick={() => onGutterAction({ start: 1, side: 'additions', end: 1 })}>
+            Add comment
+          </button>
+        )}
+        {(lineAnnotations ?? []).map((ann, idx) => (
+          <div key={idx}>{renderAnnotation?.(ann)}</div>
+        ))}
+      </div>
+    )
+  }
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -117,6 +153,19 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       {children}
     </button>
   )
+  const DropdownMenuCheckboxItem = ({
+    children,
+    checked,
+    onCheckedChange
+  }: {
+    children?: ReactNode
+    checked?: boolean
+    onCheckedChange?: (checked: boolean) => void
+  }) => (
+    <button type="button" onClick={() => onCheckedChange?.(!checked)}>
+      {children}
+    </button>
+  )
   const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
   const Label = ({ children, htmlFor }: { children?: ReactNode; htmlFor?: string }) => (
     <label htmlFor={htmlFor}>{children}</label>
@@ -124,6 +173,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const Popover = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const PopoverTrigger = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const PopoverContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const ResizableHandle = () => <div />
+  const ResizablePanel = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const ResizablePanelGroup = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const ScrollArea = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const Separator = () => <hr />
   const TabChangeContext = createContext<(value: string) => void>(() => {})
   const Tabs = ({ children, onValueChange }: { children?: ReactNode; onValueChange: (value: string) => void }) => (
@@ -164,6 +217,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     DialogHeader,
     DialogTitle,
     DropdownMenu,
+    DropdownMenuCheckboxItem,
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuTrigger,
@@ -172,6 +226,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     Popover,
     PopoverContent,
     PopoverTrigger,
+    ResizableHandle,
+    ResizablePanel,
+    ResizablePanelGroup,
+    ScrollArea,
     Separator,
     Tabs,
     TabsContent,
@@ -188,7 +246,9 @@ function panel(detail: Partial<AccountPullRequestDetail> = {}, method: PrMergeMe
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    reviewDraftStore.clearAll()
     pageInvalidationListeners.clear()
+    mockPropose.mockReset().mockResolvedValue({ status: 'done' })
     mockRpcClient.pr.artifacts.mockReset()
     mockRpcClient.pr.artifactCredential.mockReset().mockResolvedValue('alice-credential')
     vi.stubGlobal(
@@ -217,7 +277,7 @@ describe('GitHubPrRightPanel', () => {
     view.rerender(panel({ mergeable: 'CONFLICTING' }))
     expect(screen.getByText('pr.primary.conflicts')).not.toBeNull()
     view.rerender(panel({ isDraft: true, state: 'CLOSED' }))
-    expect(screen.getByText('pr.state.closed')).not.toBeNull()
+    expect(screen.getAllByText('pr.state.closed').length).toBeGreaterThan(0)
   })
 
   describe('PR artifacts', () => {
@@ -633,15 +693,16 @@ describe('GitHubPrRightPanel', () => {
     })
     await waitFor(() => expect(screen.getByText('Late timeline comment')).toBeTruthy())
 
-    // Opening checks tab lazily fetches pr.checks.
-    fireEvent.click(screen.getByText('pr.tabs.checks'))
+    // AC6: No standalone Checks tab; hovering/clicking the status card CI row lazily fetches pr.checks.
+    expect(screen.queryByText('pr.tabs.checks')).toBeNull()
+    fireEvent.click(screen.getByTestId('github-pr-checks-hover-row'))
     expect(mockRpcClient.pr.checks).toHaveBeenCalledTimes(1)
     await act(async () => {
       checksDef.resolve(toPrChecks(full))
     })
     await waitFor(() => expect(screen.getByText('ci')).toBeTruthy())
 
-    // Opening code tab lazily fetches inbox.diff + pr.files.
+    // Opening code tab lazily fetches inbox.diff + pr.files and renders host-aligned PatchDiff.
     fireEvent.click(screen.getByText('inbox.tabs.code'))
     expect(mockRpcClient.inbox.diff).toHaveBeenCalledTimes(1)
     expect(mockRpcClient.pr.files).toHaveBeenCalledTimes(1)
@@ -653,7 +714,23 @@ describe('GitHubPrRightPanel', () => {
       })
       filesDef.resolve(toPrFiles(full))
     })
-    await waitFor(() => expect(screen.getByText('src/a.ts')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('diff-view-src/a.ts')).toBeTruthy())
+
+    // AC9: Clicking gutter opens dual-button inline box; Send to input calls propose with range + optional comment.
+    fireEvent.click(screen.getByTestId('gutter-src/a.ts'))
+    fireEvent.change(screen.getByPlaceholderText('pr.code.draft_comment_placeholder'), {
+      target: { value: 'Please double-check this line' }
+    })
+    fireEvent.click(screen.getByTestId('github-code-send-to-input'))
+    await waitFor(() =>
+      expect(mockPropose).toHaveBeenCalledWith({
+        file: 0,
+        side: 'right',
+        start: 1,
+        end: 1,
+        comment: 'Please double-check this line'
+      })
+    )
   })
 
   it('does not retry failed lazy checks or diff slices in a loop and reloads overview when files revision mismatches', async () => {
@@ -692,8 +769,8 @@ describe('GitHubPrRightPanel', () => {
     )
     await waitFor(() => expect(screen.getByText(fullA.title)).toBeTruthy())
 
-    // F3: Failed checks tab attempts once and renders scoped Retry without looping.
-    fireEvent.click(screen.getByText('pr.tabs.checks'))
+    // F3: Failed hover CI popover attempts once and shows scoped error without looping.
+    fireEvent.click(screen.getByTestId('github-pr-checks-hover-row'))
     await screen.findByText('Checks API offline')
     await new Promise((r) => setTimeout(r, 40))
     expect(mockRpcClient.pr.checks).toHaveBeenCalledTimes(1)
@@ -708,7 +785,7 @@ describe('GitHubPrRightPanel', () => {
     // F2: Explicit Retry sees mismatched files revision (headB vs headA), discards stale diff, and reloads overview+diff for headB.
     fireEvent.click(within(screen.getByText('Diff API offline').closest('div')!).getByText('common.retry'))
     await waitFor(() => expect(mockRpcClient.pr.overview).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.getByText('src/b.ts')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('diff-view-src/b.ts')).toBeTruthy())
     expect(mockRpcClient.inbox.diff).toHaveBeenLastCalledWith(
       expect.objectContaining({ baseRefOid: baseOid, headRefOid: headB })
     )

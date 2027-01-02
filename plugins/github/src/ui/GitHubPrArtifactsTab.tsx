@@ -40,8 +40,8 @@ function Report({
   const [source, setSource] = useState(false)
   const openLabel = t('pr.artifacts.open', { name: artifact.name })
   return (
-    <div className="@container min-w-0 overflow-hidden rounded-lg border border-border">
-      <div className="flex items-center gap-1 bg-background-subtle py-[3px] ps-[3px] pe-2 transition-colors hover:bg-muted">
+    <div className="@container min-w-0">
+      <div className="flex items-center gap-1 bg-background py-[3px] ps-[3px] pe-2 transition-colors hover:bg-resource-list-row-hover">
         <button
           type="button"
           aria-expanded={expanded}
@@ -92,7 +92,7 @@ function Report({
         </Tooltip>
       </div>
       {expanded && (
-        <div className="min-w-0 border-t border-border p-3">
+        <div className="min-w-0 border-t border-border-subtle bg-background-subtle/30 p-3">
           {source ? (
             <pre className="select-text whitespace-pre-wrap break-words text-xs">{artifact.body}</pre>
           ) : artifact.type === 'embedded_html' ? (
@@ -300,16 +300,20 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
           )}
         </div>
       )}
-      {reports?.map((item) => (
-        <Report
-          key={item.number}
-          artifact={item}
-          detail={detail}
-          onOpenUrl={onOpenUrl}
-          expanded={current === item}
-          onToggle={() => setSelected(current === item ? null : item.number)}
-        />
-      ))}
+      {reports && reports.length > 0 && (
+        <div className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle">
+          {reports.map((item) => (
+            <Report
+              key={item.number}
+              artifact={item}
+              detail={detail}
+              onOpenUrl={onOpenUrl}
+              expanded={current === item}
+              onToggle={() => setSelected(current === item ? null : item.number)}
+            />
+          ))}
+        </div>
+      )}
     </section>
   )
 }

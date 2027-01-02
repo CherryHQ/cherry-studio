@@ -1,4 +1,5 @@
 import {
+  canUseWASM,
   parsePatchFiles,
   registerCustomTheme,
   type DiffLineAnnotation,
@@ -12,6 +13,62 @@ import { CHERRY_CODE_THEME, cherryCodeTheme } from './code-highlight'
 
 // The worker pool resolves themes on the main thread, so one registration covers workers too.
 registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), 'zed')
+// Register a matching TextMate palette for shiki-js fallback when CSP blocks WebAssembly (plugin WebViews).
+registerCustomTheme(
+  CHERRY_CODE_THEME,
+  () =>
+    Promise.resolve({
+      name: CHERRY_CODE_THEME,
+      type: 'light',
+      colors: {
+        'editor.foreground': 'var(--cherry-code-foreground, oklch(0.213 0 0))',
+        'editor.background': 'var(--cherry-code-background, transparent)'
+      },
+      tokenColors: [
+        {
+          scope: ['comment', 'punctuation.definition.comment'],
+          settings: { foreground: 'var(--cherry-code-muted, oklch(0.556 0 0))', fontStyle: 'italic' }
+        },
+        {
+          scope: ['keyword', 'storage.type', 'storage.modifier'],
+          settings: { foreground: 'var(--cherry-code-keyword, oklch(0.49 0.242 292))' }
+        },
+        {
+          scope: ['string', 'string.quoted'],
+          settings: { foreground: 'var(--cherry-code-string, oklch(0.5 0.104 166))' }
+        },
+        {
+          scope: ['constant', 'constant.numeric', 'constant.language', 'entity.other.attribute-name'],
+          settings: { foreground: 'var(--cherry-code-constant, oklch(0.55 0.145 49))' }
+        },
+        {
+          scope: ['entity.name.type', 'support.type', 'entity.name.class', 'support.class'],
+          settings: { foreground: 'var(--cherry-code-type, oklch(0.52 0.093 223))' }
+        },
+        {
+          scope: ['entity.name.function', 'support.function'],
+          settings: { foreground: 'var(--cherry-code-function, oklch(0.54 0.215 263))' }
+        },
+        {
+          scope: ['entity.name.tag'],
+          settings: { foreground: 'var(--cherry-code-tag, oklch(0.52 0.199 17))' }
+        },
+        {
+          scope: ['punctuation'],
+          settings: { foreground: 'var(--cherry-code-muted, oklch(0.556 0 0))' }
+        },
+        {
+          scope: ['markup.inserted'],
+          settings: { foreground: 'var(--cherry-code-inserted, oklch(0.52 0.137 150))' }
+        },
+        {
+          scope: ['markup.deleted'],
+          settings: { foreground: 'var(--cherry-code-deleted, oklch(0.58 0.214 27))' }
+        }
+      ]
+    }),
+  'textmate'
+)
 
 /**
  * Line numbers scroll with the code: a sticky gutter would need an opaque fill that cannot match the host.
@@ -75,6 +132,10 @@ export function PatchDiff<T>({
   diffStyle,
   overflow,
   themeType,
+  diffIndicators = 'bars',
+  formatUnmodifiedLines,
+  fontSize,
+  lineHeight,
   lineAnnotations,
   renderAnnotation,
   onGutterAction
@@ -83,6 +144,10 @@ export function PatchDiff<T>({
   themeType: 'dark' | 'light'
   diffStyle: 'unified' | 'split'
   overflow: 'wrap' | 'scroll'
+  diffIndicators?: 'classic' | 'bars' | 'none'
+  formatUnmodifiedLines?: (count: number) => string
+  fontSize?: number
+  lineHeight?: number
   lineAnnotations?: readonly DiffLineAnnotation<T>[]
   renderAnnotation: (annotation: DiffLineAnnotation<T>) => ReactNode
   onGutterAction?: (range: DiffLineRange) => void
@@ -93,31 +158,44 @@ export function PatchDiff<T>({
     () => ({
       diffStyle,
       overflow,
-      diffIndicators: 'bars',
+      diffIndicators,
       lineDiffType: 'word-alt',
       hunkSeparators: 'line-info',
       disableFileHeader: true,
       enableLineSelection: true,
-      preferredHighlighter: 'highlights',
+      // Plugin WebViews enforce CSP without wasm-unsafe-eval; fall back to shiki-js when WASM is blocked.
+      preferredHighlighter: canUseWASM() ? 'highlights' : 'shiki-js',
       useTokenTransformer: true,
       theme: CHERRY_CODE_THEME,
       themeType,
+      ...(formatUnmodifiedLines ? { formatUnmodifiedLines } : undefined),
       unsafeCSS:
         CHERRY_EDITOR_CSS +
         (onGutterAction ? COMMENT_BUTTON_CSS : '') +
         (diffStyle === 'split' && overflow === 'wrap' ? SPLIT_WRAP_CSS : ''),
       ...(onGutterAction && { enableGutterUtility: true, onGutterUtilityClick: onGutterAction })
     }),
-    [diffStyle, overflow, onGutterAction, themeType]
+    [diffIndicators, diffStyle, formatUnmodifiedLines, overflow, onGutterAction, themeType]
+  )
+  const diffStyleVars = useMemo(
+    () =>
+      ({
+        '--diffs-font-family': 'var(--code-font-family)',
+        ...(fontSize !== undefined ? { '--diffs-font-size': `${fontSize}px` } : undefined),
+        ...(lineHeight !== undefined ? { '--diffs-line-height': `${lineHeight}px` } : undefined)
+      }) as CSSProperties,
+    [fontSize, lineHeight]
   )
   if (!file) return <pre className="text-xs break-words whitespace-pre-wrap">{patch}</pre>
   return (
-    <FileDiff
-      style={{ '--diffs-font-family': 'var(--code-font-family)' } as CSSProperties}
-      fileDiff={file}
-      options={options}
-      lineAnnotations={annotations}
-      renderAnnotation={renderAnnotation}
-    />
+    <div className={onGutterAction ? '@container min-w-0 select-text' : 'min-w-0 select-text'}>
+      <FileDiff
+        style={diffStyleVars}
+        fileDiff={file}
+        options={options}
+        lineAnnotations={annotations}
+        renderAnnotation={renderAnnotation}
+      />
+    </div>
   )
 }

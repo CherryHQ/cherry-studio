@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2027-01-01-github-pr-issue-progressive-detail.md
+2027-01-01-github-pr-issue-progressive-detail.md: 86a67960ab2918c2cfcdd358230293fac49547ba
+2027-01-01-github-pr-issue-progressive-detail.zh.md: 826978efecdbb5ac5ca155f1320f2ef4b3c8ae94

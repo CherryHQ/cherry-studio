@@ -131,7 +131,7 @@ it('shows the viewer and author through a single page read and keeps an initial 
     undefined,
     load
   )
-  await waitFor(() => expect(screen.getAllByRole('img', { name: 'alice' })).toHaveLength(2))
+  await waitFor(() => expect(screen.getAllByRole('img', { name: 'alice' })).toHaveLength(3))
   for (const image of screen.getAllByRole('img', { name: 'alice' })) expect(image.getAttribute('src')).toBe(png)
   expect(screen.getByLabelText('bob').textContent).toBe('b')
   expect(load).toHaveBeenCalledTimes(1)

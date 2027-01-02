@@ -36,3 +36,25 @@ it('renders and clears inline review notes in an isolated page without a host br
     CSSStyleSheet.prototype.replaceSync = replaceSync
   }
 })
+
+it('renders inline diff notes when WebAssembly is blocked by CSP', async () => {
+  vi.stubGlobal('Worker', undefined)
+  vi.stubGlobal('WebAssembly', undefined)
+  const replaceSync = CSSStyleSheet.prototype.replaceSync
+  CSSStyleSheet.prototype.replaceSync = () => {}
+  try {
+    render(
+      <PatchDiff<string>
+        patch={patch}
+        diffStyle="unified"
+        overflow="wrap"
+        themeType="dark"
+        lineAnnotations={[{ side: 'additions', lineNumber: 1, metadata: 'CSP fallback note' }]}
+        renderAnnotation={({ metadata }) => <span>{metadata}</span>}
+      />
+    )
+    expect(await screen.findByText('CSP fallback note')).toBeDefined()
+  } finally {
+    CSSStyleSheet.prototype.replaceSync = replaceSync
+  }
+})

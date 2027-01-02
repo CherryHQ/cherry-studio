@@ -597,7 +597,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       else {
         expect(row?.disabled).toBe(false)
         if (!isIssue)
-          expect(screen.getByRole<HTMLButtonElement>('button', { name: 'inbox.filter.all' }).disabled).toBe(true)
+          expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'inbox.filter.all' })[0].disabled).toBe(true)
       }
     }
     expectVisibleRows()
@@ -766,8 +766,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       requested: true
     })
 
-    // #10: Separate comment drafts across PR #1 and PR #2
-    fireEvent.click(screen.getByText('inbox.tabs.activity'))
+    // #10: Separate comment drafts across PR #1 and PR #2 (composer lives directly on Overview)
     const composer1 = screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder')
     fireEvent.change(composer1, { target: { value: 'Draft on PR 1' } })
 
@@ -1695,13 +1694,178 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
 
     render(<GitHubPrInboxPage />)
     await screen.findByText('Overview body stays readable')
-
-    await user.click(screen.getByText('inbox.tabs.activity'))
     await screen.findByText('Timeline query timed out')
     expect(screen.queryByText('pr.overview.no_comments')).toBeNull()
 
     await user.click(within(screen.getByText('Timeline query timed out').closest('div')!).getByText('common.retry'))
     await screen.findByText('Recovered conversation comment')
     expect(mockPrTimeline).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders single hover CI surface, single-rail timeline with commits/reviews/threads, and anchored inline diff threads with dual-button composer', async () => {
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValue({
+      ...viewer,
+      items: [
+        makePrItem(601, {
+          title: 'Unified Layout PR',
+          author: 'alice',
+          checksTotal: 2,
+          checksPassed: 1,
+          checksFailed: 1,
+          checksState: 'FAILURE'
+        })
+      ],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    const pr601 = makePrDetail(601, {
+      title: 'Unified Layout PR',
+      body: 'Unified description body',
+      baseRefOid: OID_1,
+      headRefOid: OID_2,
+      checksSummary: { state: 'FAILURE', total: 2, passed: 1, failed: 1, pending: 0 },
+      checks: [
+        {
+          id: 'c-fail',
+          name: 'lint',
+          status: 'COMPLETED',
+          conclusion: 'FAILURE',
+          normalizedState: 'FAILURE',
+          detailsUrl: null,
+          runId: '10',
+          workflowName: 'CI'
+        },
+        {
+          id: 'c-pass',
+          name: 'build',
+          status: 'COMPLETED',
+          conclusion: 'SUCCESS',
+          normalizedState: 'SUCCESS',
+          detailsUrl: null,
+          runId: '11',
+          workflowName: 'CI'
+        }
+      ],
+      commits: [
+        {
+          oid: OID_2,
+          messageHeadline: 'feat: unify detail view',
+          committedDate: '2026-12-02T01:00:00Z',
+          author: 'alice'
+        }
+      ],
+      reviews: [
+        {
+          id: 'rev-1',
+          author: 'carol',
+          authorAvatarUrl: null,
+          state: 'APPROVED',
+          body: '',
+          submittedAt: '2026-12-02T02:00:00Z'
+        }
+      ],
+      comments: [
+        {
+          id: 'com-1',
+          author: 'bob',
+          authorAvatarUrl: null,
+          body: 'Looks solid overall',
+          createdAt: '2026-12-02T03:00:00Z'
+        }
+      ],
+      reviewThreads: [
+        {
+          id: 'thr-anchored',
+          path: 'src/a.ts',
+          line: 2,
+          side: 'RIGHT',
+          isResolved: false,
+          isOutdated: false,
+          comments: [
+            {
+              id: 'tc-1',
+              author: 'carol',
+              authorAvatarUrl: null,
+              body: 'Anchored inline note',
+              createdAt: '2026-12-02T04:00:00Z'
+            }
+          ]
+        },
+        {
+          id: 'thr-orphan',
+          path: 'src/deleted.ts',
+          line: 99,
+          side: 'RIGHT',
+          isResolved: false,
+          isOutdated: true,
+          comments: [
+            {
+              id: 'tc-2',
+              author: 'dave',
+              authorAvatarUrl: null,
+              body: 'Outdated orphan note',
+              createdAt: '2026-12-02T05:00:00Z'
+            }
+          ]
+        }
+      ]
+    })
+    mockInboxDetail.mockResolvedValue(pr601)
+    mockInboxDiff.mockResolvedValue({
+      diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1,2 @@\n a\n+b',
+      truncated: false,
+      commitOid: OID_2
+    })
+
+    render(<GitHubPrInboxPage />)
+
+    await waitFor(() => expect(screen.getByText('Unified description body')).toBeTruthy())
+
+    // AC6: No standalone Checks tab or duplicate CI pill; single hover row on Status Decision Card.
+    expect(screen.queryByText('pr.tabs.checks')).toBeNull()
+    expect(screen.queryByTestId('github-pr-checks-pill')).toBeNull()
+    expect(screen.queryByTestId('github-pr-checks-section')).toBeNull()
+    expect(screen.getByTestId('github-pr-checks-hover-row')).toBeTruthy()
+    expect(screen.getByTestId('github-pr-checks-progress')).toBeTruthy()
+    expect(mockPrChecks).not.toHaveBeenCalled()
+
+    // Hovering/clicking the CI row lazily fetches pr.checks and reveals details.
+    fireEvent.click(screen.getByTestId('github-pr-checks-hover-row'))
+    await waitFor(() => expect(mockPrChecks).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByText('lint')).toBeTruthy())
+
+    // AC7: Single vertical timeline merges commit, body-less approval review, comment, and clickable thread jump.
+    const timeline = screen.getByTestId('github-pr-timeline')
+    expect(within(timeline).getByText('feat: unify detail view')).toBeTruthy()
+    expect(within(timeline).getByText('pr.review.state.approved')).toBeTruthy()
+    expect(within(timeline).getByText('Looks solid overall')).toBeTruthy()
+
+    // Clicking review thread jump switches to Code tab and renders anchored thread inline + orphan in banner (AC8).
+    fireEvent.click(within(timeline).getAllByTestId('timeline-thread-jump')[0])
+    await waitFor(() => expect(screen.getByTestId('github-pr-code-tab')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('diff-view-src/a.ts')).toBeTruthy())
+    expect(within(screen.getByTestId('diff-view-src/a.ts')).getByText('Anchored inline note')).toBeTruthy()
+    expect(screen.getByTestId('github-pr-orphan-threads')).toBeTruthy()
+
+    // AC9: Clicking gutter opens dual-button inline comment box (Send to input + Send to GitHub).
+    fireEvent.click(screen.getByTestId('gutter-src/a.ts'))
+    expect(screen.getByTestId('github-code-send-to-input')).toBeTruthy()
+    expect(screen.getByTestId('github-code-send-to-github')).toBeTruthy()
+    fireEvent.change(screen.getByPlaceholderText('pr.code.draft_comment_placeholder'), {
+      target: { value: 'Direct GitHub inline comment' }
+    })
+    fireEvent.click(screen.getByTestId('github-code-send-to-github'))
+    await waitFor(() =>
+      expect(mockInboxReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          number: 601,
+          event: 'COMMENT',
+          comments: [expect.objectContaining({ path: 'src/a.ts', line: 2, body: 'Direct GitHub inline comment' })]
+        })
+      )
+    )
   })
 })
