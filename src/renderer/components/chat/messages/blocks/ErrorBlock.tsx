@@ -21,6 +21,7 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
+  getProviderFailureSnapshot,
   isUnattributedClaudeCodeExit,
   isUpstreamGatewayRejection
 } from '@renderer/utils/errorClassifier'
@@ -100,10 +101,8 @@ const ErrorMessage: React.FC<{
     typeof terminalAttempt === 'object' && terminalAttempt !== null
       ? ((terminalAttempt as Record<string, unknown>).statusCode as number | undefined)
       : undefined
-  const errorStatus =
-    outerStatus ??
-    (storedFailure?.success ? storedFailure.data.failure.context?.statusCode : undefined) ??
-    (typeof terminalStatus === 'number' ? terminalStatus : undefined)
+  const storedStatus = storedFailure?.success ? storedFailure.data.failure.context?.statusCode : undefined
+  const errorStatus = outerStatus ?? storedStatus ?? (typeof terminalStatus === 'number' ? terminalStatus : undefined)
 
   if (i18n.exists(i18nKey)) {
     const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
@@ -167,11 +166,17 @@ const ErrorMessage: React.FC<{
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
 
+  const conflictingStoredPayment =
+    outerStatus === undefined &&
+    storedStatus === 402 &&
+    (category !== 'quota' || !error || getProviderFailureSnapshot(error)?.category !== 'quota')
+
   // Skip generic HTTP advice that conflicts with the provider diagnosis.
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !isUpstreamGatewayRejection(error) &&
+    !conflictingStoredPayment &&
     !(errorStatus === 429 && category === 'quota') &&
     !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&
     !(errorStatus === 400 && diagnosisKey === 'error.diagnosis.image_count_limit')

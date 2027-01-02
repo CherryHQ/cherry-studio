@@ -1389,6 +1389,37 @@ required service tier.`
     expect(screen.getByText(enUS['error.http.402'], { exact: false })).toBeVisible()
   })
 
+  it('shows both the quota heading and payment guidance for a restored 402 without a flat status', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.translations.set('HTTP 402', enUS['error.http.402'])
+    const error = { name: 'StreamError', message: '402 status code (no body)', stack: null }
+    const restored = { ...error, executionFailure: toExecutionFailure({ ...error, statusCode: 402 }, defaultModelId) }
+
+    render(<ErrorBlock partId="message-1-part-0" error={restored} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.quota'])).toBeVisible()
+    expect(screen.getByText(enUS['error.http.402'], { exact: false })).toBeVisible()
+  })
+
+  it.each([
+    [{ statusCode: 429, providerErrorCategory: 'quota' }, 'quota'],
+    [{ providerErrorCategory: 'permission' }, 'permission']
+  ] as const)('omits snapshot payment guidance when the error supplies %o', (override, category) => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.translations.set('HTTP 402', enUS['error.http.402'])
+    const error = { name: 'StreamError', message: '402 status code (no body)', stack: null }
+    const restored = {
+      ...error,
+      executionFailure: toExecutionFailure({ ...error, statusCode: 402 }, defaultModelId),
+      ...override
+    }
+
+    render(<ErrorBlock partId="message-1-part-0" error={restored} message={message} />)
+
+    expect(screen.getByText(enUS[`error.diagnosis.${category}`])).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.402'], { exact: false })).not.toBeInTheDocument()
+  })
+
   it('names the requested and affordable budgets for an OpenRouter max_tokens 402', () => {
     mocks.translations = new Map(Object.entries(enUS))
 
