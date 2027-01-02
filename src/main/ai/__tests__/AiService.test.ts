@@ -1000,7 +1000,9 @@ describe('AiService', () => {
       fileAttachments: []
     })
 
-    // The generation itself fails here; what matters is the dispatch it did or did not build.
+    // The generation is not the subject: this asserts the dispatch built for a handoff, and the
+    // rejection only marks the point where the stubbed params stop. It is not evidence that a
+    // provider failure is handled.
     await expect(
       service.generateHandoff('req-fallback', 'session-1', createUniqueModelId('test-provider', 'test-model'))
     ).rejects.toThrow()

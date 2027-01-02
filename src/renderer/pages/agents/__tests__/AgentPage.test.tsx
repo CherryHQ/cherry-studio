@@ -509,9 +509,30 @@ vi.mock('../AgentChat', () => {
                 agentId: 'agent-a',
                 workspace: { type: 'user', workspaceId: 'workspace-a' },
                 handoffDraft: {
-                  text: '# Reviewed handoff\n\n- evidence',
-                  tokens: [],
-                  files: [],
+                  // The shape ConversationHandoff.tsx sends: the reviewed note is a Markdown file
+                  // token, not inline text, so a fixture with plain text could not notice the
+                  // attachment being dropped on the way to the new session.
+                  text: '',
+                  tokens: [
+                    {
+                      id: 'file:handoff-file',
+                      kind: 'file',
+                      label: 'conversation-handoff.md',
+                      index: 0,
+                      textOffset: 0
+                    }
+                  ],
+                  files: [
+                    {
+                      fileTokenSourceId: 'handoff-file',
+                      blob: new Blob(['# Reviewed handoff\n\n- evidence'], { type: 'text/markdown' }),
+                      name: 'conversation-handoff',
+                      origin_name: 'conversation-handoff.md',
+                      ext: '.md',
+                      size: 29,
+                      type: 'text'
+                    }
+                  ],
                   knowledgeBaseIds: [],
                   mentionedModelIds: [],
                   modelMultiSelectMode: false
@@ -2193,7 +2214,9 @@ describe('AgentPage', () => {
       expect(agentPageMocks.dataApiPost).toHaveBeenCalledWith('/agent-sessions', {
         body: {
           agentId: 'agent-a',
-          name: 'Reviewed handoff',
+          // The handoff draft carries no inline text, so the name falls back to the default
+          // rather than to a first line it does not have.
+          name: 'handoff.new',
           workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: 'workspace-a' }
         }
       })
@@ -2206,7 +2229,8 @@ describe('AgentPage', () => {
       workspaceKey: 'workspace-a\0/workspace/a',
       agentId: 'agent-a'
     })
-    expect(draft.text).toBe('# Reviewed handoff\n\n- evidence')
+    expect(draft.files).toHaveLength(1)
+    expect(draft.files[0]?.origin_name).toBe('conversation-handoff.md')
     expect(draft.agentId).toBe('agent-a')
     expect(draft.workspaceKey).toBe('workspace-a\0/workspace/a')
   })
