@@ -10,7 +10,7 @@ import * as z from 'zod'
 // Search source registries
 // ============================================================================
 
-export const SkillSearchSourceSchema = z.enum(['claude-plugins.dev', 'skills.sh', 'clawhub.ai', 'github'])
+export const SkillSearchSourceSchema = z.enum(['claude-plugins.dev', 'skills.sh', 'clawhub.ai', 'github', 'gitea'])
 export const RepositorySkillRegistrySchema = SkillSearchSourceSchema.extract(['skills.sh', 'claude-plugins.dev'])
 export type RepositorySkillRegistry = z.infer<typeof RepositorySkillRegistrySchema>
 export type SkillSearchSource = z.infer<typeof SkillSearchSourceSchema>

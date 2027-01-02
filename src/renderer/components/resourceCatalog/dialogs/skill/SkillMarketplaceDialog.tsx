@@ -22,7 +22,7 @@ import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { useSkillInstall, useSkillSearch } from '@renderer/hooks/useSkills'
 import { toast } from '@renderer/services/toast'
 import type { SkillSearchResult, SkillSearchSource } from '@shared/types/skill'
-import { buildGithubSkillResult } from '@shared/utils/skillMarketplace'
+import { buildGiteaSkillResult, buildGithubSkillResult } from '@shared/utils/skillMarketplace'
 
 import { ResourceCatalogSearchInput } from '../../ResourceCatalogSearchInput'
 
@@ -36,9 +36,12 @@ const SOURCE_LABELS: Record<SkillSearchSource, string> = {
   'skills.sh': 'skills.sh',
   'claude-plugins.dev': 'claude-plugins.dev',
   'clawhub.ai': 'clawhub.ai',
-  github: 'GitHub'
+  github: 'GitHub',
+  // A Gitea SKILL.md URL installs through the same direct-URL tab as GitHub; it is not a
+  // searchable registry, so it gets no tab of its own.
+  gitea: 'Gitea'
 }
-const SEARCH_SOURCES = Object.keys(SOURCE_LABELS) as SkillSearchSource[]
+const SEARCH_SOURCES: SkillSearchSource[] = ['skills.sh', 'claude-plugins.dev', 'clawhub.ai', 'github']
 const DEFAULT_SEARCH_SOURCE: SkillSearchSource = 'skills.sh'
 const SEARCH_DEBOUNCE_MS = 300
 const SKILL_SEARCH_RESULT_ROW_ESTIMATE_PX = 64
@@ -77,16 +80,21 @@ export function SkillMarketplaceDialog({ open, onOpenChange, settingsLayout }: P
 
   useEffect(() => clearPendingSearch, [clearPendingSearch])
 
-  // GitHub installs one skill from the URL itself — the registries have nothing to search.
+  // A GitHub or Gitea SKILL.md URL installs one skill from the URL itself — the registries have
+  // nothing to search.
   const githubResult = useMemo(
-    () => (isGithubSource && submittedUrl.trim() ? buildGithubSkillResult(submittedUrl) : null),
+    () =>
+      isGithubSource && submittedUrl.trim()
+        ? (buildGithubSkillResult(submittedUrl) ?? buildGiteaSkillResult(submittedUrl))
+        : null,
     [isGithubSource, submittedUrl]
   )
 
   const sourceCounts = useMemo(() => {
     const counts = new Map<SkillSearchSource, number>()
     for (const result of githubResult ? [...results, githubResult] : results) {
-      counts.set(result.sourceRegistry, (counts.get(result.sourceRegistry) ?? 0) + 1)
+      const tab = result.sourceRegistry === 'gitea' ? 'github' : result.sourceRegistry
+      counts.set(tab, (counts.get(tab) ?? 0) + 1)
     }
     return counts
   }, [githubResult, results])
@@ -367,6 +375,9 @@ function SkillSearchResultRow({
       <div className="min-w-0 flex-1">
         <div className="flex h-4 min-w-0 items-center gap-1.5 text-[13px] leading-4">
           <div className="min-w-0 truncate leading-4 font-semibold text-foreground">{result.name}</div>
+          {result.sourceRegistry === 'gitea' ? (
+            <span className="shrink-0 text-[11px] font-normal text-foreground-tertiary">{SOURCE_LABELS.gitea}</span>
+          ) : null}
           {result.sourceUrl ? (
             <Tooltip asChild content={t('settings.skills.viewSource')} delay={300}>
               <Button

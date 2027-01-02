@@ -88,6 +88,30 @@ describe('skills MCP server', () => {
   })
 
   describe('search_skills', () => {
+    it.each(['https://', 'https:/', 'https:', 'https:\\', '//'])(
+      'rejects credential-bearing descriptor URLs (%s) without registry requests or secret echo',
+      async (prefix) => {
+        const result = await callTool(createServer(), 'search_skills', {
+          query: prefix + 'name:do-not-disclose@gitea.example/o/r/src/branch/main/SKILL.md'
+        })
+        expect(result.isError).toBe(true)
+        expect(JSON.stringify(result)).not.toContain('do-not-disclose')
+        expect(fetchMock).not.toHaveBeenCalled()
+      }
+    )
+
+    it(`searches marketplaces for keyword queries containing a colon label`, async () => {
+      mockMarketplace([])
+
+      const result = await callTool(createServer(), `search_skills`, { query: `TypeScript: AST refactoring` })
+
+      expect(result.isError).toBeFalsy()
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(
+        expect.arrayContaining([expect.stringContaining(`TypeScript`)])
+      )
+    })
+
     it('returns matches with an install_source built from the real directoryPath', async () => {
       mockMarketplace([
         {
