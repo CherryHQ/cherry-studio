@@ -47,6 +47,7 @@ import type {
   BinaryApplication,
   BinaryAvailability,
   BinaryInstallByNameRequest,
+  BinaryInstallStage,
   BinaryOperation,
   BinaryOperations,
   BinaryRemoveRequest,
@@ -758,11 +759,14 @@ export class BinaryManager extends BaseService {
         const version = activeEntry?.version ?? entries.at(-1)?.version
         if (!activeEntry) {
           // Installed artifacts are not an applied recipe. A leftover shim counts
-          // as runnable only when mise itself can still resolve its target.
+          // as runnable only when mise itself can still resolve its target, and only a runnable
+          // executable gives the broken entry a version to report: an inactive artifact's version
+          // must not be published as the current one.
           const runnable = await this.resolveRunnableShim(name, tool)
+          const brokenVersion = runnable ? version : undefined
           return {
-            application: { status: 'broken', ...(version ? { version } : {}) },
-            ...(runnable ? { mise: { path: runnable.path, ...(version ? { version } : {}) } } : {})
+            application: { status: 'broken', ...(brokenVersion ? { version: brokenVersion } : {}) },
+            ...(runnable ? { mise: { path: runnable.path, ...(brokenVersion ? { version: brokenVersion } : {}) } } : {})
           }
         }
         const runnable = await this.resolveRunnableShim(name, tool)
@@ -1742,10 +1746,15 @@ export class BinaryManager extends BaseService {
     if (definition.tool === 'claude' && isWin && process.arch === 'arm64') {
       const registries = claudeNpmRegistries((await this.getIsolatedEnv()).env.NPM_CONFIG_REGISTRY)
       for (const [index, source] of registries.entries()) {
+        // Each registry is a fresh attempt: a fallback retry starts at
+        // downloading, not at whatever stage the previous attempt died in.
+        this.setInstallStage(definition.name, 'downloading')
         try {
           const pkg = await resolveClaudeNpmPackage(source, requested)
           await this.runMise(['use', '-g', pkg.toolSpec], { timeoutMs: MISE_INSTALL_TIMEOUT_MS })
+          this.setInstallStage(definition.name, 'installing')
           await this.runMise(['reshim'])
+          this.setInstallStage(definition.name, 'verifying')
           return await this.getInstalledVersion(definition.tool, pkg.version)
         } catch (error) {
           if (index === registries.length - 1) throw error
@@ -1793,6 +1802,9 @@ export class BinaryManager extends BaseService {
         isMac && process.arch === 'x64' && normalizeToolIdentity(definition.tool) === 'pipx:babeldoc-stream'
       await this.installPipxTool(useArgs, pythonPath, includePrerelease, noBuild)
       await this.releaseMisePythonSelection()
+      // The tool itself is installed at this point: enforcing its pip dependencies is installation
+      // work, so a failure there must not be reported as a download failure.
+      this.setInstallStage(definition.name, 'installing')
       if (definition.pipDependencies?.length) {
         await this.enforcePipDependencies(definition, definition.pipDependencies, noBuild)
       }
@@ -1805,7 +1817,9 @@ export class BinaryManager extends BaseService {
         ...(engineStrict ? { env: { NPM_CONFIG_ENGINE_STRICT: 'true' } } : {})
       })
     }
+    this.setInstallStage(definition.name, 'installing')
     await this.runMise(['reshim'])
+    this.setInstallStage(definition.name, 'verifying')
     await this.prefer64BitWindowsAsset(definition, requested, includePrerelease, releaseAgeArgs)
     return this.getInstalledVersion(definition.tool, requested)
   }
@@ -1860,14 +1874,20 @@ export class BinaryManager extends BaseService {
       }
       const narrowedSpec = `${definition.tool}[matching_regex=${windows64BitAssetPattern(arch)}]@${version}`
       try {
+        // The replacement fetches an asset again, so the operation is downloading rather than verifying
+        // while it runs; both forced `mise use` calls can take the full install timeout.
+        this.setInstallStage(definition.name, 'downloading')
         await this.runMise(['use', '-g', '--force', ...releaseAgeArgs, narrowedSpec], {
           timeoutMs: MISE_INSTALL_TIMEOUT_MS,
           includePrerelease
         })
         await this.runMise(['reshim'])
+        this.setInstallStage(definition.name, 'verifying')
       } catch {
         let restored = false
         try {
+          // Restoring the staged copy and reshimming are installation work, not the fetch that failed.
+          this.setInstallStage(definition.name, 'installing')
           await fsp.mkdir(backup.installPath, { recursive: true })
           await fsp.cp(backup.copyPath, backup.installPath, { recursive: true })
           if (!backup.hadMarker) await fsp.rm(backup.markerPath, { force: true })
@@ -1881,6 +1901,8 @@ export class BinaryManager extends BaseService {
           logger.warn('Failed to restore the local mise installation', { name: definition.name, error })
         }
         if (restored) {
+          // The caller verifies the install again, so a successful local restore returns to verifying.
+          this.setInstallStage(definition.name, 'verifying')
           await this.removeMiseBackup(backup.tempDir)
           logger.warn('Release ships no matching 64-bit Windows asset; keeping the installed build', {
             name: definition.name,
@@ -1891,11 +1913,13 @@ export class BinaryManager extends BaseService {
         }
         // Restore the plain selection when either reinstalling or reshim fails.
         try {
+          this.setInstallStage(definition.name, 'downloading')
           await this.runMise(['use', '-g', '--force', ...releaseAgeArgs, `${definition.tool}@${version}`], {
             timeoutMs: MISE_INSTALL_TIMEOUT_MS,
             includePrerelease
           })
           await this.runMise(['reshim'])
+          this.setInstallStage(definition.name, 'verifying')
         } catch (restoreError) {
           logger.warn(
             'Failed to restore the original tool spec; the narrowed asset selection may still be configured',
@@ -2123,6 +2147,69 @@ export class BinaryManager extends BaseService {
     this.broadcastAvailabilityChanged()
   }
 
+  /** Publish a new install as `queued` before it waits on the global mutation lock. */
+  private startInstall(name: string, targetVersion: string | undefined) {
+    this.setOperation(name, {
+      status: 'installing',
+      stage: 'queued',
+      startedAt: Date.now(),
+      ...(targetVersion ? { targetVersion } : {})
+    })
+  }
+
+  /** Advance an in-flight install; a no-op once the operation was cleared or replaced. */
+  private setInstallStage(name: string, stage: BinaryInstallStage, currentVersion?: string) {
+    const operation = this.getOperations()[name]
+    if (operation?.status !== 'installing' || (operation.stage === stage && currentVersion === undefined)) return
+    this.setOperation(name, { ...operation, stage, ...(currentVersion ? { currentVersion } : {}) })
+  }
+
+  /**
+   * Record a failed install with the stage it died in, then log the diagnostic
+   * facts (stage, versions, elapsed time, sanitized reason).
+   */
+  private failInstall(name: string, error: string, targetVersion?: string) {
+    const operation = this.getOperations()[name]
+    const progress = operation?.status === 'installing' ? operation : undefined
+    // An explicit one-shot target wins; otherwise inherit the in-flight
+    // operation's target (e.g. a pinned Custom Add) so the failure keeps the
+    // known target version for diagnostics and Retry.
+    const explicitTarget = targetVersion !== undefined
+    const target = targetVersion ?? progress?.targetVersion
+    const elapsedMs = progress?.startedAt === undefined ? undefined : Date.now() - progress.startedAt
+    const failed: BinaryOperation = {
+      status: 'failed',
+      action: 'install',
+      error,
+      ...(target ? { targetVersion: target } : {}),
+      ...(target && !explicitTarget ? { targetInherited: true } : {}),
+      ...(progress?.stage ? { stage: progress.stage } : {}),
+      ...(progress?.startedAt === undefined ? {} : { startedAt: progress.startedAt }),
+      ...(elapsedMs === undefined ? {} : { elapsedMs }),
+      ...(progress?.currentVersion ? { currentVersion: progress.currentVersion } : {})
+    }
+    logger.warn('Managed tool install failed', {
+      name,
+      stage: failed.stage,
+      currentVersion: progress?.currentVersion,
+      targetVersion: target,
+      elapsedMs,
+      reason: this.errorMessage(error)
+    })
+    this.setOperation(name, failed)
+  }
+
+  private snapshotVersion(snapshot: BinaryToolSnapshot): string | undefined {
+    if (snapshot.application && 'version' in snapshot.application && snapshot.application.version) {
+      return snapshot.application.version
+    }
+    return 'version' in snapshot.availability ? snapshot.availability.version : undefined
+  }
+
+  private getOperations(): BinaryOperations {
+    return application.get('CacheService').get<BinaryOperations>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
+  }
+
   // Abandoned markers must not override live availability; queued mutations still count as active.
   private isStaleInFlightOperation(name: string, status: string | undefined): boolean {
     return (status === 'installing' || status === 'removing') && !this.activeMutations.has(name)
@@ -2197,12 +2284,14 @@ export class BinaryManager extends BaseService {
 
     // installWithMise resolves the installed version as verification that mise
     // actually applied the request; the value itself is not consumed.
+    this.setInstallStage(definition.name, 'downloading')
     await this.installWithMise(definition, targetVersion, definitions)
     const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
     if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
 
     // Only explicit updates clean versions no longer referenced by mise.
     if (targetVersion) {
+      this.setInstallStage(definition.name, 'migrating')
       try {
         await this.runMise(['prune', definition.tool])
       } catch (err) {
@@ -2239,7 +2328,8 @@ export class BinaryManager extends BaseService {
     if (targetVersion && !TOOL_KEY_RE.test(targetVersion)) {
       return Promise.reject(new Error(`Invalid tool version: ${targetVersion}`))
     }
-    if (!this.resolveDefinition(name)) {
+    const definition = this.resolveDefinition(name)
+    if (!definition) {
       return Promise.reject(new Error(`Unknown tool: ${name}`))
     }
     const active = this.activeMutations.get(name)
@@ -2254,18 +2344,23 @@ export class BinaryManager extends BaseService {
     }
     if (!this.miseBin) {
       const error = new Error('Binary backend not available')
-      this.setOperation(name, {
-        status: 'failed',
-        action: 'install',
-        error: error.message,
-        ...(targetVersion ? { targetVersion } : {})
-      })
+      // Record the preflight attempt before failing it so the diagnostic keeps a stage and timing.
+      // The target is inherited rather than passed explicitly: a name-only repair of a pinned custom
+      // definition must stay name-only when Retry runs after the backend recovers.
+      this.startInstall(name, targetVersion ?? definition.requestedVersion)
+      this.setInstallStage(name, 'verifying')
+      // Keep an explicit target on the failure so Retry still applies it once the backend is back;
+      // a name-only repair passes none and stays inherited, as the diagnostic comment above requires.
+      this.failInstall(name, error.message, targetVersion)
       return Promise.reject(error)
     }
 
     // Publish before queuing on the global mutex so every renderer can render the
-    // operation while another tool holds mise's process-wide lock.
-    this.setOperation(name, { status: 'installing' })
+    // operation while another tool holds mise's process-wide lock. A name-only
+    // repair of a pinned custom definition still installs its persisted
+    // requestedVersion, so publish that known target for progress display and
+    // failure diagnostics; an explicit one-shot target always wins.
+    this.startInstall(name, targetVersion ?? definition.requestedVersion)
     const promise = this.installByNameImpl(name, targetVersion)
     this.activeMutations.set(name, { action: 'installByName', targetVersion, promise })
     void promise
@@ -2345,9 +2440,13 @@ export class BinaryManager extends BaseService {
           const definition = this.resolveDefinition(name)
           if (!definition) return { kind: 'reject', error: `Unknown tool: ${name}` }
 
+          // The operation stops waiting the moment it holds the lock, and the shell capture below can
+          // take up to its own timeout, so publish the stage before it rather than after.
+          this.setInstallStage(name, 'verifying')
           // Refresh PATH so a mid-session system install is not shadowed by a managed copy.
           await refreshShellEnv()
           const snapshot = (await this.getToolSnapshots([name]))[name]
+          this.setInstallStage(name, 'verifying', this.snapshotVersion(snapshot))
           const status = snapshot.application?.status
           const availability = snapshot.availability
           const source = availability.source
@@ -2400,12 +2499,7 @@ export class BinaryManager extends BaseService {
     if (outcome.kind === 'failed') {
       // Retain the target so Retry cannot silently clear an unmet version
       // through an applied or external name-only no-op.
-      this.setOperation(name, {
-        status: 'failed',
-        action: 'install',
-        error: outcome.error,
-        ...(targetVersion ? { targetVersion } : {})
-      })
+      this.failInstall(name, outcome.error, targetVersion)
       throw new Error(outcome.error)
     }
     // Unknown name: validation found no fixed/custom recipe, so there is no card
@@ -2445,7 +2539,7 @@ export class BinaryManager extends BaseService {
       )
     }
 
-    this.setOperation(definition.name, { status: 'installing' })
+    this.startInstall(definition.name, definition.requestedVersion)
     const promise = this.addCustomToolImpl(definition)
     this.activeMutations.set(definition.name, { action: 'addCustom', definition, promise })
     void promise
@@ -2463,6 +2557,9 @@ export class BinaryManager extends BaseService {
         async (): Promise<{ ok: true } | { ok: false; error: string }> => {
           // Re-validate against the current custom registry under the lock.
           this.validateCustomDefinition(definition, this.getCustomDefinitions())
+          // Persistence broadcasts availability, which would otherwise still report the queued state
+          // while the mutation already holds the lock; publish the active stage first.
+          this.setInstallStage(definition.name, 'verifying')
           // Persist-first: the definition is durable before any backend command
           // runs, so a later install failure still leaves a removable, retry-able entry.
           await this.upsertCustomDefinition(definition)
@@ -2471,7 +2568,9 @@ export class BinaryManager extends BaseService {
           // Same stale-PATH guard as installByNameImpl: the external-satisfied
           // no-op below must see a live system probe, not the boot-time capture.
           await refreshShellEnv()
+          this.setInstallStage(definition.name, 'verifying')
           const snapshot = (await this.getToolSnapshots([definition.name]))[definition.name]
+          this.setInstallStage(definition.name, 'verifying', this.snapshotVersion(snapshot))
           const applicationFact = snapshot.application
           const status = applicationFact?.status
           const source = snapshot.availability.source
@@ -2516,16 +2615,14 @@ export class BinaryManager extends BaseService {
           }
         }
       )
-      this.setOperation(
-        definition.name,
-        result.ok ? null : { status: 'failed', action: 'install', error: result.error }
-      )
+      if (result.ok) this.setOperation(definition.name, null)
+      else this.failInstall(definition.name, result.error)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       if (persisted) {
         // Post-persistence failure (e.g. an unreadable backend while deciding):
         // keep the definition, record the failure, and still resolve so the modal closes.
-        this.setOperation(definition.name, { status: 'failed', action: 'install', error: message })
+        this.failInstall(definition.name, message)
         return
       }
       // Validation or the Preference write failed — no backend mutation happened,
