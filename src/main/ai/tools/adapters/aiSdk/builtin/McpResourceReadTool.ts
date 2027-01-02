@@ -6,6 +6,7 @@ import { tool } from 'ai'
 import { application } from '@application'
 import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
 import { chatResource } from '@main/ai/toolApproval/chatGate'
+import { isUsableDeclaredBase64Image } from '@main/ai/utils/imageUrl'
 import { isPathInside, openReadableFileSnapshot, realpath } from '@main/utils/file'
 import {
   MCP_RESOURCE_READ_CHAR_CAP,
@@ -40,7 +41,13 @@ async function readSavedImage(blob: McpResourceSavedBlob): Promise<string | null
   try {
     const chunks: Buffer[] = []
     for await (const chunk of snapshot.createReadStream()) chunks.push(Buffer.from(chunk))
-    return Buffer.concat(chunks).toString('base64')
+    const data = Buffer.concat(chunks).toString('base64')
+    // The resource MIME label is server-controlled: bytes that sniff as no
+    // recognized image under a magic-checkable label (e.g. `hello` labeled
+    // `image/png`) must not be projected as `image-data`, or strict decoders
+    // reject the request on every replay. Returning null keeps the saved
+    // file path in the JSON output instead.
+    return isUsableDeclaredBase64Image(data, blob.mimeType) ? data : null
   } finally {
     await snapshot.close()
   }

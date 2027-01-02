@@ -48,6 +48,12 @@ function createLmStudioProvider(id: string = SystemProviderIds.lmstudio) {
   })
 }
 
+// Real 1x1 PNG/JPEG payloads: the OpenAI-compatible wire guard magic-sniffs
+// `data:` heads declared as a sniffable image type, so dummy bytes would be
+// replaced with the omitted-image note before the LM Studio strip runs.
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAAhQGAhKmMIQAAAABJRU5ErkJggg=='
+const JPEG_1X1 = '/9j/4AAQSkZJRgABAQAAAABkYkNONE9zAAo='
+
 function fakeSuccessResponse() {
   return new Response(
     JSON.stringify({
@@ -82,8 +88,8 @@ describe('LM Studio multi-image request compatibility', () => {
           role: 'user',
           content: [
             { type: 'text', text: 'Compare these images' },
-            { type: 'file', mediaType: 'image/png', data: 'AQID' },
-            { type: 'file', mediaType: 'image/jpeg', data: 'BAUG' }
+            { type: 'file', mediaType: 'image/png', data: PNG_1X1 },
+            { type: 'file', mediaType: 'image/jpeg', data: JPEG_1X1 }
           ]
         }
       ]
@@ -92,8 +98,8 @@ describe('LM Studio multi-image request compatibility', () => {
     const body = JSON.parse(fetchSpy.mock.calls[0][1].body)
     expect(body.messages[0].content).toEqual([
       { type: 'text', text: 'Compare these images' },
-      { type: 'image_url', image_url: { url: 'AQID' } },
-      { type: 'image_url', image_url: { url: 'BAUG' } }
+      { type: 'image_url', image_url: { url: PNG_1X1 } },
+      { type: 'image_url', image_url: { url: JPEG_1X1 } }
     ])
   })
 
@@ -109,11 +115,13 @@ describe('LM Studio multi-image request compatibility', () => {
     const languageModel = await executor.languageModel('vision-model')
 
     await languageModel.doGenerate({
-      prompt: [{ role: 'user', content: [{ type: 'file', mediaType: 'image/png', data: 'AQID' }] }]
+      prompt: [{ role: 'user', content: [{ type: 'file', mediaType: 'image/png', data: PNG_1X1 }] }]
     })
 
     const body = JSON.parse(fetchSpy.mock.calls[0][1].body)
-    expect(body.messages[0].content).toEqual([{ type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } }])
+    expect(body.messages[0].content).toEqual([
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG_1X1}` } }
+    ])
   })
 
   it('does not transform multi-image requests for other OpenAI-compatible providers', async () => {
@@ -141,8 +149,8 @@ describe('LM Studio multi-image request compatibility', () => {
         {
           role: 'user',
           content: [
-            { type: 'file', mediaType: 'image/png', data: 'AQID' },
-            { type: 'file', mediaType: 'image/jpeg', data: 'BAUG' }
+            { type: 'file', mediaType: 'image/png', data: PNG_1X1 },
+            { type: 'file', mediaType: 'image/jpeg', data: JPEG_1X1 }
           ]
         }
       ]
@@ -150,8 +158,8 @@ describe('LM Studio multi-image request compatibility', () => {
 
     const body = JSON.parse(fetchSpy.mock.calls[0][1].body)
     expect(body.messages[0].content).toEqual([
-      { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } },
-      { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,BAUG' } }
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG_1X1}` } },
+      { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${JPEG_1X1}` } }
     ])
   })
 })
