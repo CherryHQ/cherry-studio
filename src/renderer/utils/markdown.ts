@@ -119,7 +119,8 @@ export const markdownToPlainText = (markdown: string): string => {
   if (!markdown) {
     return ''
   }
-  if (!/`|~~~/.test(markdown)) return removeMarkdown(markdown)
+  // Code indentation can also follow a list or quote marker. Let the parser decide where a block starts.
+  if (!/`|~~~| {4}|\t/.test(markdown)) return removeMarkdown(markdown)
 
   // remove-markdown strips `<T>`, `[i][j]`, `__x__` and `# comments` inside code too, so hide code from it.
   let sentinel = '\uE000'
