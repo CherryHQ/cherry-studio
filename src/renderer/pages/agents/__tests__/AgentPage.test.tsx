@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
-import { getAgentDraftCacheKey } from '@renderer/components/composer/variants/agent/agentDraftCache'
+import { getAgentDraftCacheKey, readAgentDraftCache } from '@renderer/components/composer/variants/agent/agentDraftCache'
 import { useCommandHandler } from '@renderer/hooks/command'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -407,6 +407,14 @@ vi.mock('../AgentChat', () => {
       onCreateEmptySession?: (defaults?: {
         agentId?: string | null
         workspace?: { type: string; workspaceId?: string }
+        handoffDraft?: {
+          text: string
+          tokens: unknown[]
+          files: unknown[]
+          knowledgeBaseIds: string[]
+          mentionedModelIds: string[]
+          modelMultiSelectMode: boolean
+        }
       }) => void | Promise<unknown>
       onMissingAgentSelectionAgentChange?: (agentId: string | null) => void | Promise<void>
       onVisibleAgentChange?: (agentId: string) => void
@@ -488,6 +496,26 @@ vi.mock('../AgentChat', () => {
               })
             }}>
             Create empty session from composer
+          </button>
+        )}
+        {onCreateEmptySession && (
+          <button
+            type="button"
+            onClick={() => {
+              void onCreateEmptySession({
+                agentId: 'agent-a',
+                workspace: { type: 'user', workspaceId: 'workspace-a' },
+                handoffDraft: {
+                  text: '# Reviewed handoff\n\n- evidence',
+                  tokens: [],
+                  files: [],
+                  knowledgeBaseIds: [],
+                  mentionedModelIds: [],
+                  modelMultiSelectMode: false
+                }
+              })
+            }}>
+            Create handoff session
           </button>
         )}
         <button type="button" onClick={() => void onMissingAgentSelectionAgentChange?.('agent-b')}>
@@ -2132,6 +2160,52 @@ describe('AgentPage', () => {
         topicId: 'agent-session:session-composer-empty'
       })
     )
+  })
+
+  it('writes the reviewed handoff draft under the destination session', async () => {
+    agentPageMocks.sessionDisplayMode = 'agent'
+    activeSessionMocks.session = {
+      ...agentPageMocks.persistedSession,
+      id: 'session-active',
+      agentId: 'agent-a',
+      updatedAt: '2026-01-03T01:00:00.000Z',
+      workspaceId: 'workspace-a',
+      workspace: agentPageMocks.workspace
+    }
+    activeSessionMocks.sessionSource = 'query'
+    agentPageMocks.dataApiPost.mockResolvedValue({
+      ...agentPageMocks.persistedSession,
+      id: 'session-handoff',
+      agentId: 'agent-a',
+      name: 'Reviewed handoff',
+      workspaceId: 'workspace-a',
+      workspace: agentPageMocks.workspace
+    })
+
+    render(<AgentPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create handoff session' }))
+
+    await waitFor(() =>
+      expect(agentPageMocks.dataApiPost).toHaveBeenCalledWith('/agent-sessions', {
+        body: {
+          agentId: 'agent-a',
+          name: 'Reviewed handoff',
+          workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: 'workspace-a' }
+        }
+      })
+    )
+    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-handoff')
+
+    // The destination keeps the reviewed artifact only in the session-keyed draft cache, so a
+    // regression that drops the write leaves the user in an empty conversation.
+    const draft = readAgentDraftCache(getAgentDraftCacheKey('session-handoff'), {
+      workspaceKey: 'workspace-a\0/workspace/a',
+      agentId: 'agent-a'
+    })
+    expect(draft.text).toBe('# Reviewed handoff\n\n- evidence')
+    expect(draft.agentId).toBe('agent-a')
+    expect(draft.workspaceKey).toBe('workspace-a\0/workspace/a')
   })
 
   it('prevents duplicate empty session creation from rapid classic-layout composer clicks', async () => {
