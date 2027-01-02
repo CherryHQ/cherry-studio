@@ -42,6 +42,7 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 import { useAppUpdateHandler } from './hooks/useAppUpdateHandler'
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
+import { useCherryCloudBrowserOpenFailedNotice } from './hooks/useCherryCloudBrowserOpenFailedNotice'
 import { useCherryCloudSubscriptionReminder } from './hooks/useCherryCloudSubscriptionReminder'
 import { useTopicNamingErrorNotification } from './hooks/useTopicNamingErrorNotification'
 import { MainWindowShell } from './MainWindowShell'
@@ -119,6 +120,7 @@ function MainWindowRuntime(): null {
   useStorageMonitorNotification()
   useTopicNamingErrorNotification()
   useCherryCloudSubscriptionReminder()
+  useCherryCloudBrowserOpenFailedNotice()
 
   return null
 }

@@ -1,5 +1,6 @@
-import { shell } from 'electron'
+import { clipboard, shell } from 'electron'
 
+import { application } from '@application'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -44,6 +45,9 @@ type ActiveSignIn = {
     phase: 'discovery' | 'callback' | 'exchange' | 'persist'
     requestIdsByWindow: Map<WindowId, Set<string>>
     context?: OAuthRuntimeProviderContext
+    /** Stays in main: observing windows copy or reopen it through IPC and never read it. */
+    authUrl?: string
+    browserOpenFailed: boolean
   }
   promise: Promise<OAuthAccount>
 }
@@ -172,11 +176,12 @@ export class OAuthRuntimeService extends BaseService {
       const { authUrl, state, codeVerifier } = client.createAuthorizationRequest()
 
       operation.phase = 'callback'
+      operation.authUrl = authUrl
       const codePromise = transport.waitForAuthorizationCode(state, signal)
       void codePromise.catch(() => undefined)
       await transport.ready
       if (signal.aborted) throw new OAuthSignInCancelledError(definition.providerId)
-      await Promise.race([shell.openExternal(authUrl), codePromise.then(() => undefined)])
+      void this.openSignInBrowser(definition.providerId, operation)
       const code = await codePromise
 
       operation.phase = 'exchange'
@@ -204,6 +209,68 @@ export class OAuthRuntimeService extends BaseService {
         ? error
         : new OAuthServiceError(`${definition.providerId} sign-in failed`, error)
     }
+  }
+
+  /** A browser that will not open leaves the sign-in waiting: its link works in any browser on this machine. */
+  private async openSignInBrowser(providerId: string, operation: ActiveSignIn['operation']): Promise<boolean> {
+    if (!operation.authUrl) return false
+    const opened = await shell.openExternal(operation.authUrl).then(
+      () => true,
+      (error: unknown) => {
+        this.logger.warn(`${providerId} sign-in could not open the browser`, {
+          reason: error instanceof Error ? error.name : typeof error
+        })
+        return false
+      }
+    )
+    if (!this.isAwaitingBrowser(operation)) return opened
+    operation.browserOpenFailed = !opened
+    if (!opened) {
+      for (const windowId of operation.requestIdsByWindow.keys()) this.notifyBrowserOpenFailed(providerId, windowId)
+    }
+    return opened
+  }
+
+  private isAwaitingBrowser(operation: ActiveSignIn['operation']): boolean {
+    return operation.phase === 'callback' && !operation.controller.signal.aborted
+  }
+
+  private notifyBrowserOpenFailed(providerId: string, windowId: WindowId): void {
+    application.get('IpcApiService').send(windowId, 'oauth.sign_in.browser_open_failed', { providerId })
+  }
+
+  /** The sign-in this window observes, while it is still waiting for the browser to return. */
+  private getObservedBrowserSignIn(
+    senderId: WindowId | null,
+    providerId: string,
+    requestId: string
+  ): ActiveSignIn['operation'] | null {
+    if (!senderId) throw new OAuthServiceError('OAuth flow caller is not a managed window')
+    this.getDefinition(providerId)
+    const operation = this.activeSignIns.get(providerId)?.operation
+    if (!operation || !this.isAwaitingBrowser(operation)) return null
+    return operation.requestIdsByWindow.get(senderId)?.has(requestId) ? operation : null
+  }
+
+  public copySignInLink = async (
+    senderId: WindowId | null,
+    providerId: string,
+    requestId: string
+  ): Promise<{ outcome: 'copied' | 'inactive' }> => {
+    const authUrl = this.getObservedBrowserSignIn(senderId, providerId, requestId)?.authUrl
+    if (!authUrl) return { outcome: 'inactive' }
+    await clipboard.writeText(authUrl)
+    return { outcome: 'copied' }
+  }
+
+  public reopenSignInBrowser = async (
+    senderId: WindowId | null,
+    providerId: string,
+    requestId: string
+  ): Promise<{ outcome: 'opened' | 'failed' | 'inactive' }> => {
+    const operation = this.getObservedBrowserSignIn(senderId, providerId, requestId)
+    if (!operation?.authUrl) return { outcome: 'inactive' }
+    return { outcome: (await this.openSignInBrowser(providerId, operation)) ? 'opened' : 'failed' }
   }
 
   public signIn(
@@ -240,6 +307,7 @@ export class OAuthRuntimeService extends BaseService {
         return Promise.reject(new OAuthServiceError('A sign-in for another server is already in progress'))
       }
       existing.operation.requestIdsByWindow.get(initiatorWindowId)?.add(requestId)
+      if (existing.operation.browserOpenFailed) this.notifyBrowserOpenFailed(providerId, initiatorWindowId)
       return existing.promise
     }
 
@@ -257,7 +325,8 @@ export class OAuthRuntimeService extends BaseService {
         controller: new AbortController(),
         phase: 'discovery',
         requestIdsByWindow: new Map([[initiatorWindowId, new Set([requestId])]]),
-        context
+        context,
+        browserOpenFailed: false
       }
       const activeSignIn: ActiveSignIn = {
         operation,
@@ -287,6 +356,7 @@ export class OAuthRuntimeService extends BaseService {
     const requestIds = activeSignIn.operation.requestIdsByWindow.get(senderId) ?? new Set<string>()
     requestIds.add(requestId)
     activeSignIn.operation.requestIdsByWindow.set(senderId, requestIds)
+    if (activeSignIn.operation.browserOpenFailed) this.notifyBrowserOpenFailed(providerId, senderId)
     const { accountId } = await activeSignIn.promise
     return { status: 'completed', account: { accountId } }
   }

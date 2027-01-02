@@ -24,9 +24,12 @@ import {
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
+import { BrowserSignInFallback } from '@renderer/components/BrowserSignInFallback'
+import { CherryAccountSignInFallback } from '@renderer/components/cherryCloud/CherryAccountSignInFallback'
 import { WindowControls } from '@renderer/components/WindowControls'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useDefaultModel, useModels } from '@renderer/hooks/useModel'
+import { useOAuthSignInBrowserFallback } from '@renderer/hooks/useOAuthSignInBrowserFallback'
 import { useProvider, useProviders } from '@renderer/hooks/useProvider'
 import { appLanguageOptions, isAppLanguage } from '@renderer/i18n/languages'
 import i18n from '@renderer/i18n/resolver'
@@ -93,6 +96,10 @@ export default function OnboardingPage() {
   const [showNoCloudModelsDialog, setShowNoCloudModelsDialog] = useState(false)
   const loginAttemptRef = useRef(0)
   const loginLoadingTimeoutRef = useRef<number | null>(null)
+  // The sign-in outlives the button's loading state, so the browser fallback follows the request itself.
+  const cherryInRequestIdRef = useRef<string | null>(null)
+  const [cherryInSignInPending, setCherryInSignInPending] = useState(false)
+  const cherryInBrowserFallback = useOAuthSignInBrowserFallback('cherryin', cherryInRequestIdRef, cherryInSignInPending)
   const cloudStatusRef = useRef<CherryCloudStatus | null>(null)
   const hasRoutedCloudLoginRef = useRef(false)
   // Models nobody chose: the shipped default and the Cloud default that sign-in adoption assigns.
@@ -280,6 +287,9 @@ export default function OnboardingPage() {
       window.clearTimeout(loginLoadingTimeoutRef.current)
     }
 
+    const requestId = crypto.randomUUID()
+    cherryInRequestIdRef.current = requestId
+    setCherryInSignInPending(true)
     setIsLoggingIn(true)
     loginLoadingTimeoutRef.current = window.setTimeout(() => {
       if (loginAttemptRef.current === attemptId) {
@@ -301,7 +311,7 @@ export default function OnboardingPage() {
           await Promise.all(keys.map((key) => addApiKey(key, 'OAuth')))
           await updateProvider({ isEnabled: true })
         },
-        { oauthServer: CHERRYIN_OAUTH_SERVER }
+        { oauthServer: CHERRYIN_OAUTH_SERVER, requestId }
       )
       if (loginAttemptRef.current !== attemptId) return
       setShowCherryInKeySetup(!apiKeys)
@@ -324,6 +334,10 @@ export default function OnboardingPage() {
         toast.error(t('settings.provider.oauth.error'))
       }
     } finally {
+      if (cherryInRequestIdRef.current === requestId) {
+        cherryInRequestIdRef.current = null
+        setCherryInSignInPending(false)
+      }
       if (loginAttemptRef.current === attemptId) {
         if (loginLoadingTimeoutRef.current !== null) {
           window.clearTimeout(loginLoadingTimeoutRef.current)
@@ -443,6 +457,16 @@ export default function OnboardingPage() {
                         onClick={() => void handleCherryCloudLoginCancel()}>
                         {t('common.cancel')}
                       </Button>
+                    ) : null}
+                    {shouldUseCherryAccountLogin ? (
+                      <CherryAccountSignInFallback status={cloudStatus} className="px-1" />
+                    ) : cherryInSignInPending ? (
+                      <BrowserSignInFallback
+                        className="px-1"
+                        openFailed={cherryInBrowserFallback.openFailed}
+                        onCopyLink={cherryInBrowserFallback.copyLink}
+                        onReopenBrowser={cherryInBrowserFallback.reopenBrowser}
+                      />
                     ) : null}
                     <Button
                       type="button"

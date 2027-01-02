@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { BrowserSignInFallback } from '@renderer/components/BrowserSignInFallback'
+import { useOAuthSignInBrowserFallback } from '@renderer/hooks/useOAuthSignInBrowserFallback'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -65,6 +67,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
   const mountedRef = useRef(false)
   const signInRequestRef = useRef<Promise<void> | null>(null)
   const signInRequestIdRef = useRef<string | null>(null)
+  const browserFallback = useOAuthSignInBrowserFallback(providerId, signInRequestIdRef, signingIn)
 
   useEffect(() => {
     mountedRef.current = true
@@ -259,6 +262,14 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
           </div>
         </div>
       )}
+      {!loggedIn && signingIn ? (
+        <BrowserSignInFallback
+          className="px-1"
+          openFailed={browserFallback.openFailed}
+          onCopyLink={browserFallback.copyLink}
+          onReopenBrowser={browserFallback.reopenBrowser}
+        />
+      ) : null}
     </div>
   )
 }

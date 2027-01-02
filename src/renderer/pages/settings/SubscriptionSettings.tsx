@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Skeleton } from '@cherrystudio/ui'
+import { CherryAccountSignInFallback } from '@renderer/components/cherryCloud/CherryAccountSignInFallback'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
 import { SettingGroup } from '@renderer/components/SettingsPrimitives'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
@@ -75,6 +76,7 @@ export function SubscriptionSettings() {
               </>
             )}
           </div>
+          <CherryAccountSignInFallback status={status} className="mt-3 border-t border-border-subtle pt-3" />
         </SettingGroup>
         <div>
           <h3 className="mb-2 text-sm font-medium">{t('settings.subscription.usage')}</h3>

@@ -7,6 +7,14 @@ login operation. Concurrent login callers share that result; status events show
 progress. Cancel, expiry and service stop settle pending callers. A browser-open
 continuation cannot reject an already committed successful login.
 
+A browser that cannot be opened does not end the login. The operation keeps
+waiting for the loopback callback, and the `authorizing` status carries
+`browserOpenFailed: true` until a later open succeeds or the login settles. The
+sign-in link stays in Main: `cherry_cloud.login.copy_link` writes it to the
+clipboard and `cherry_cloud.login.reopen_browser` opens it again, both only while
+the login is pending (`inactive` otherwise). Because the callback is a loopback
+address, the link completes the login from any browser on the same computer.
+
 Status and account receipts carry a `scopeId` derived from the existing lifecycle
 and session generations, plus a locally ordered `revision`. A receipt records
 account-read freshness and separate model/plan facts. Unknown facts carry no

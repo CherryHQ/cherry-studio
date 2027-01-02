@@ -1,4 +1,4 @@
-import { ChevronRight, CreditCard, Gauge, Loader2, LogIn, RotateCcw, Settings } from 'lucide-react'
+import { ChevronRight, Copy, CreditCard, Gauge, Loader2, LogIn, RotateCcw, Settings } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -23,8 +23,10 @@ import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession
 import { useCherryCloudPlans, useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { openCherryCloudAccountPortal } from '@renderer/services/cherryCloudAccountPortal'
+import { copyCherryLoginLink } from '@renderer/services/cherryCloudSignInLink'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { toast } from '@renderer/services/toast'
 import { formatQuotaPercent, getLowestRemainingPercent } from '@renderer/utils/cherryCloudQuota'
 import { isEmoji } from '@renderer/utils/naming'
 
@@ -154,6 +156,12 @@ export function UserAccountPanel({
             }
           : null
 
+  const copyLoginLink = async () => {
+    const outcome = await copyCherryLoginLink().catch(() => null)
+    if (outcome === 'copied') toast.success(t('common.copied'))
+    else toast.error(t(outcome ? 'auth.browser_fallback.link_unavailable' : 'common.copy_failed'))
+  }
+
   // The web account page has the full usage breakdown the desktop summary leaves out.
   const openUsage = () => {
     onRequestClose?.()
@@ -247,6 +255,17 @@ export function UserAccountPanel({
       />
       <AppearanceMenu onRequestClose={onRequestClose} />
       {children}
+      {cloudStatus?.phase === 'authorizing' ? (
+        <DropdownMenuItem
+          className="h-8 min-h-8 gap-2 py-0"
+          onSelect={(event) => {
+            event.preventDefault()
+            void copyLoginLink()
+          }}>
+          <Copy className="!text-muted-foreground size-4" aria-hidden />
+          {t('auth.browser_fallback.copy_link')}
+        </DropdownMenuItem>
+      ) : null}
       {cloudHeaderAction ? (
         <DropdownMenuItem
           className="h-8 min-h-8 gap-2 py-0"

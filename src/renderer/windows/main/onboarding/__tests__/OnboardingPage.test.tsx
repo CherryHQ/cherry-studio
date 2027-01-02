@@ -956,6 +956,44 @@ describe('OnboardingPage', () => {
     expect(await screen.findByRole('button', { name: 'onboarding.welcome.login_cherry_cloud' })).toBeEnabled()
   })
 
+  it('lets a waiting Cherry Cloud login copy its sign-in link', async () => {
+    const user = userEvent.setup()
+    cloudMocks.appEdition = 'cn'
+    const ipcRequest = cloudMocks.ipcRequest.getMockImplementation()!
+    cloudMocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'cherry_cloud.login.copy_link' ? { outcome: 'copied' } : ipcRequest(route)
+    )
+    renderAssignedCherryAI()
+    const login = await screen.findByRole('button', { name: 'onboarding.welcome.login_cherry_cloud' })
+    expect(screen.queryByRole('button', { name: 'auth.browser_fallback.toggle' })).not.toBeInTheDocument()
+
+    await user.click(login)
+    await user.click(await screen.findByRole('button', { name: 'auth.browser_fallback.toggle' }))
+    await user.click(screen.getByRole('button', { name: 'auth.browser_fallback.copy_link' }))
+
+    expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('cherry_cloud.login.copy_link')
+    expect(await screen.findByRole('button', { name: 'common.copied' })).toBeInTheDocument()
+  })
+
+  it('lets a waiting CherryIN login copy the link of the request it started', async () => {
+    const user = userEvent.setup()
+    oauthWithCherryInMock.mockImplementation(() => new Promise<string>(() => {}))
+    const ipcRequest = cloudMocks.ipcRequest.getMockImplementation()!
+    cloudMocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'oauth.sign_in.copy_link' ? { outcome: 'copied' } : ipcRequest(route)
+    )
+    render(<OnboardingPage />)
+
+    await user.click(screen.getByRole('button', { name: 'onboarding.welcome.login_cherryin' }))
+    await user.click(await screen.findByRole('button', { name: 'auth.browser_fallback.toggle' }))
+    await user.click(screen.getByRole('button', { name: 'auth.browser_fallback.copy_link' }))
+
+    const { requestId } = oauthWithCherryInMock.mock.calls[0][1] as { requestId: string }
+    expect(requestId).toEqual(expect.any(String))
+    expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('oauth.sign_in.copy_link', { providerId: 'cherryin', requestId })
+    expect(await screen.findByRole('button', { name: 'common.copied' })).toBeInTheDocument()
+  })
+
   it('selects the first available Cherry Cloud Agent model and completes onboarding', async () => {
     const chatOnlyCloudModelId = `${CHERRY_CLOUD_PROVIDER_ID}::chat-only-model`
     const firstCloudAgentModelId = `${CHERRY_CLOUD_PROVIDER_ID}::first-agent-model`

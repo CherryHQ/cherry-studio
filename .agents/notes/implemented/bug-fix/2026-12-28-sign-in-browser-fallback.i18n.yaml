@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-28-sign-in-browser-fallback.md
+2026-12-28-sign-in-browser-fallback.md: 8b7ebb7c71e4496119f18f009f9f9eb1762d6ffe
+2026-12-28-sign-in-browser-fallback.zh.md: da5a95486bf37b727db8dc68a02096d143ea2aff

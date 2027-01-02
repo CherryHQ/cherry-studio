@@ -10,7 +10,9 @@ export const cherryCloudStatusSchema = z.strictObject({
   phase: z.enum(['signed-out', 'authorizing', 'signed-in']),
   /** The signed-in account; consumers key account-scoped data by it. */
   accountId: z.string().nullable(),
-  displayName: z.string().nullable()
+  displayName: z.string().nullable(),
+  /** True only while `authorizing` and the system browser could not be opened; the sign-in is still waiting. */
+  browserOpenFailed: z.boolean().optional()
 })
 
 export type CherryCloudStatus = z.infer<typeof cherryCloudStatusSchema>
@@ -267,6 +269,15 @@ export const cherryCloudRequestSchemas = {
     output: z.void()
   }),
   'cherry_cloud.login.cancel': defineRoute({ input: z.void(), output: cherryCloudStatusSchema }),
+  /** Copies the pending sign-in link to the clipboard in main; `inactive` when no sign-in is waiting. */
+  'cherry_cloud.login.copy_link': defineRoute({
+    input: z.void(),
+    output: z.strictObject({ outcome: z.enum(['copied', 'inactive']) })
+  }),
+  'cherry_cloud.login.reopen_browser': defineRoute({
+    input: z.void(),
+    output: z.strictObject({ outcome: z.enum(['opened', 'failed', 'inactive']) })
+  }),
   'cherry_cloud.session.revoke': defineRoute({ input: z.void(), output: cherryCloudStatusSchema }),
   'cherry_cloud.models.sync': defineRoute({
     input: z.void(),

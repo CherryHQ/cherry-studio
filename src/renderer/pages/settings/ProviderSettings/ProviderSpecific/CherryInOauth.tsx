@@ -6,6 +6,8 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Button, Skeleton } from '@cherrystudio/ui'
 import { Cherryin } from '@cherrystudio/ui/icons/providers'
 import { loggerService } from '@logger'
+import { BrowserSignInFallback } from '@renderer/components/BrowserSignInFallback'
+import { useOAuthSignInBrowserFallback } from '@renderer/hooks/useOAuthSignInBrowserFallback'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { oauthCardClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
@@ -52,6 +54,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const [remoteHasOAuthToken, setRemoteHasOAuthToken] = useState<boolean | null>(null)
   const topupInProgressRef = useRef(false)
   const signInRequestIdRef = useRef<string | null>(null)
+  const browserFallback = useOAuthSignInBrowserFallback(SystemProviderIds.cherryin, signInRequestIdRef, isLoggingIn)
 
   const refreshHasToken = useCallback(async () => {
     try {
@@ -235,6 +238,14 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       ) : null}
     </div>
   )
+  const browserSignInFallback = isLoggingIn ? (
+    <BrowserSignInFallback
+      className="mt-3 border-t border-border-subtle pt-3"
+      openFailed={browserFallback.openFailed}
+      onCopyLink={browserFallback.copyLink}
+      onReopenBrowser={browserFallback.reopenBrowser}
+    />
+  ) : null
 
   if (!hasOAuthToken) {
     return (
@@ -254,6 +265,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
             </div>
             {authorizeActions}
           </div>
+          {browserSignInFallback}
         </div>
       </div>
     )
@@ -317,6 +329,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
               </Button>
               {authorizeActions}
             </div>
+            {browserSignInFallback}
           </div>
         ) : null}
         <p className={cn(oauthCardClasses.serviceAttribution, 'text-muted-foreground')}>
