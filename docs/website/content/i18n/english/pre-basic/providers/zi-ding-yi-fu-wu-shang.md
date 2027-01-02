@@ -190,6 +190,18 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
 
+## Using GetAPI as a Custom AI Service Provider
+
+[GetAPI](https://getapi.pro/) is a unified USD pay-as-you-go multi-model gateway offering native OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic Messages (`/v1/messages`, preserving prompt caching and extended thinking) endpoints, with verifiable per-call receipts via `/v1/generation`.
+
+1.  **Get an API Key:** Sign in at [GetAPI](https://getapi.pro/) and create an API key in the console.
+2.  **Add GetAPI in Cherry Studio:**
+    *   **Provider Name:** `GetAPI`
+    *   **API Key:** Paste your GetAPI API key.
+    *   **Endpoint (OpenAI):** `https://api.getapi.pro/v1`
+    *   **Endpoint (Anthropic):** `https://api.getapi.pro/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`.)
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `anthropic/claude-opus-5.6`, `openai/gpt-6.3-astra`, or `deepseek/deepseek-v4-pro-0813`. See the [Cherry Studio setup guide](https://getapi.pro/docs/cherry-studio) and live USD rates at [https://getapi.pro/pricing](https://getapi.pro/pricing).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
