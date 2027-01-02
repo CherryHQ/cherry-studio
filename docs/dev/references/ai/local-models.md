@@ -9,6 +9,7 @@ sources:
   - src/shared/data/cache/cacheSchemas.ts
   - src/shared/data/presets/localModel.ts
   - src/shared/data/presets/localLlm.ts
+  - src/shared/ai/modelSuitability.ts
   - src/main/ai/provider/custom/localLlm
   - src/shared/ipc/schemas/localModel.ts
 ---
@@ -17,7 +18,7 @@ sources:
 
 Cherry Studio runs six model tasks locally. These include knowledge-base embedding,
 PaddleOCR text recognition, [privacy redaction](./privacy-redaction.md) with AstrLink Guard,
-speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
+speech recognition with FunASR Nano, Qwen3-ASR or X-ASR, speech synthesis with Qwen3-TTS or Kokoro,
 and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
 Bridge (Windows and Linux x64). The app downloads model bundles and required native runtimes on demand.
 
@@ -208,7 +209,7 @@ Publish through the existing catalog generator. Update the engine bindings in `p
 ### Shared artifacts
 
 A **shared artifact** is a pinned native runtime. Embedding, OCR and redaction (`onnx-ner`) use
-`onnxruntime-node`. FunASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
+`onnxruntime-node`. FunASR, X-ASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
 Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
 `pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
@@ -709,8 +710,8 @@ model and provider to be enabled. Membership changes invalidate both list and de
 
 - Adding a native runtime or a new model format requires a desktop release.
 - No streaming download resume. A failed download restarts that file from zero.
-- ASR, embedding, OCR and redaction return complete results. Qwen3-TTS also supports bounded PCM
-  output; continuous ASR input and transcription revisions are separate capabilities.
+- FunASR, embedding, OCR and redaction return complete results. Qwen3-TTS also supports bounded PCM
+  output. Qwen3-ASR and X-ASR also take continuous audio and return text while it arrives.
 - Qwen3.5, Qwen3.6 and Qwen3.8 accept images and video. Gemma 4 E4B also accepts audio. LFM2.5 Instruct and gpt-oss accept text.
 - Switching to another conversation re-reads its whole prompt. An agent's prompt is about 35k
   tokens, roughly a minute or two on Apple Silicon; later turns in the same conversation resume
@@ -822,3 +823,41 @@ execution completion commits text, once, to the captured target. A lost target u
 recovery. Streaming failures have no saved recording to retry. Models without the PCM/revisions
 capability retain complete-recording recognition. Microphone waveform updates use the capture
 analyser and do not wait for recognition. The existing five-minute recording limit still applies.
+
+## Downloadable X-ASR
+
+`x-asr-zh-en-960ms-int8` recognises Chinese and English while people speak. It runs on the CPU
+through the shared Sherpa runtime, on every platform that has one. The official export is a
+`.tar.bz2` archive, which the installer cannot unpack. The catalog therefore pins single-file
+copies with the same digests and records the archive as provenance. The copies are in personal
+repositories, whose owners can remove them; the digests only rule out changed files. The bundle has
+its own copy of the Silero voice detection model.
+
+`AsrInferenceService.recognize(modelId, signal)` resolves once the model is loaded. The caller
+writes mono 16 kHz audio and reads **segments**, each one stretch of speech between two pauses:
+
+- A segment has versions. Each version replaces the one before it, and only its last word can
+  still change. The version with `final` closes the segment.
+- Every word carries its time since the start of the stream, so a caller can split a segment
+  into sentences. Word times run 0.2 to 0.3 seconds late.
+- Voice detection ends a stretch at a pause of 0.4 seconds. After 15 seconds it accepts a shorter
+  pause, and after 30 seconds the worker cuts the speech where it is.
+- `settle()` closes the open segment and keeps the stream. `finish()` ends the stream. Aborting
+  `signal` ends the process, as for every other recogniser.
+
+A stream has no length limit. The worker reuses one native stream for all segments, because only
+the garbage collector frees native streams and it cannot see how much memory they hold.
+
+`xAsr` in the voice adapters turns segments into full-text revisions for dictation. X-ASR stands
+last in the definition list, so automatic selection takes it only when no other recogniser is ready.
+
+## Choosing a recogniser
+
+`checkTranscriptionModel` in `src/shared/ai/modelSuitability.ts` compares a recogniser with a job:
+live or after a segment, the spoken languages and the length of the session. It returns `suitable`,
+or every reason against the model. It does not say whether the model is installed.
+
+Whether a model is live and where it runs follow from its adapter. Languages and the longest
+stream come from `transcription` in `LOCAL_VOICE_MODELS`. The operating system decides which
+languages Apple and Windows recognition offer, so callers pass the locales they got from the
+adapter. Without them the check answers `unknown-languages`.

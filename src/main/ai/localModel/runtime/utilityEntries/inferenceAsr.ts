@@ -5,11 +5,12 @@ import { serveUtilityProcess } from '@main/core/utilityProcess/runtime/serveUtil
 import { asrHandlers } from './inferenceAsrHandlers'
 import { asrStreamHandlers } from './inferenceQwen3Asr'
 import { applyInitData, disposeCachedResources } from './inferenceRuntime'
+import { recognizeStream } from './inferenceStreamingAsr'
 
 serveUtilityProcess<AsrInferenceContract, InferenceInitData>({
   id: 'inference.asr',
   initialize: (initData) => applyInitData(initData),
   handlers: asrHandlers,
-  streams: asrStreamHandlers,
+  streams: { ...asrStreamHandlers, recognize: recognizeStream },
   dispose: ({ logger }) => disposeCachedResources(logger)
 })

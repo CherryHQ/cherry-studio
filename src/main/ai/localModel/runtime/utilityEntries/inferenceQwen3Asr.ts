@@ -3,6 +3,7 @@ import type { Qwen3AsrModel, Qwen3AsrResult, Qwen3AsrStream } from '@mlx-node/as
 import type { AsrSegment, AsrTranscribePayload } from '@main/ai/localModel/capabilities/asr/protocol'
 import type { UtilityProcessStreamHandlers } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 import type { UtilityProcessHandlerContext } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
+import { QWEN3_ASR_STREAM_LIMIT_SECONDS } from '@shared/ai/voice'
 
 import type { AsrInferenceContract } from '../inferenceProcess'
 import { getMlxAsr } from './inferenceRuntime'
@@ -38,7 +39,7 @@ function loadModel(modelDir: string): Promise<Qwen3AsrModel> {
   return cached
 }
 
-export const asrStreamHandlers: UtilityProcessStreamHandlers<AsrInferenceContract> = {
+export const asrStreamHandlers: Pick<UtilityProcessStreamHandlers<AsrInferenceContract>, 'transcribe'> = {
   async transcribe({ modelDir, sampleRate }, { input, signal, write, logger }) {
     if (sampleRate !== 16000) throw new Error('Invalid ASR sample rate')
     const model = await loadModel(modelDir)
@@ -70,7 +71,7 @@ export const asrStreamHandlers: UtilityProcessStreamHandlers<AsrInferenceContrac
         )
           throw new Error('Invalid ASR PCM sequence')
         const samples = new Float32Array(chunk.payload.slice().buffer)
-        if (!samples.every(Number.isFinite) || frames + samples.length > sampleRate * 300)
+        if (!samples.every(Number.isFinite) || frames + samples.length > sampleRate * QWEN3_ASR_STREAM_LIMIT_SECONDS)
           throw new Error('Invalid ASR PCM')
         frames += samples.length
         stream ??= await model.createStream({ sampleRate, chunkSeconds: 2 })

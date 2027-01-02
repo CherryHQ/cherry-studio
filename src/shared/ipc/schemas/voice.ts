@@ -16,7 +16,8 @@ import {
   VOICE_SESSION_SOURCES,
   VOICE_SESSION_TRIGGERS,
   WINDOWS_ASR_MODEL_ID,
-  WINDOWS_TTS_MODEL_ID
+  WINDOWS_TTS_MODEL_ID,
+  X_ASR_MODEL_ID
 } from '@shared/ai/localVoice'
 import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 import type { SpeechStreamEvent, TranscriptionStreamEvent } from '@shared/ai/voice'
@@ -62,7 +63,13 @@ const sourceEntityId = z
 const sessionAdmission = request.extend({ sourceEntityId: sourceEntityId.optional() })
 const abort = session.extend({ requestId: z.uuid() })
 const modelId = z.enum(LOCAL_VOICE_MODEL_IDS)
-const asrModelId = z.enum([APPLE_ASR_MODEL_ID, WINDOWS_ASR_MODEL_ID, FUNASR_MODEL_ID, QWEN3_ASR_MODEL_ID])
+const asrModelId = z.enum([
+  APPLE_ASR_MODEL_ID,
+  WINDOWS_ASR_MODEL_ID,
+  FUNASR_MODEL_ID,
+  QWEN3_ASR_MODEL_ID,
+  X_ASR_MODEL_ID
+])
 const speechInput = sessionAdmission
   .extend({
     modelId: z.enum([APPLE_TTS_MODEL_ID, WINDOWS_TTS_MODEL_ID, QWEN3_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID]).optional(),

@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { localModelStorageService } from '../../../installation/LocalModelStorageService'
@@ -27,6 +29,21 @@ describe('selected ASR model resolution', () => {
     vi.spyOn(runtimeArtifactManager, 'isReady').mockReturnValue(true)
     expect(resolveAsrModelPaths('funasr-nano-int8')).toMatchObject({ engine: 'sherpa' })
     expect(() => resolveAsrModelPaths('qwen3-asr-1.7b-8bit')).toThrow('not fully downloaded')
+  })
+
+  it('gives the streaming recogniser every file of X-ASR', () => {
+    vi.spyOn(localModelStorageService, 'resolveInstalledDir').mockReturnValue('/models/x-asr')
+    vi.spyOn(runtimeArtifactManager, 'isReady').mockImplementation((id) => id === 'sherpa-onnx')
+    expect(resolveAsrModelPaths('x-asr-zh-en-960ms-int8')).toEqual({
+      engine: 'sherpa-streaming',
+      modelPaths: {
+        encoder: path.join('/models/x-asr', 'encoder.int8.onnx'),
+        decoder: path.join('/models/x-asr', 'decoder.onnx'),
+        joiner: path.join('/models/x-asr', 'joiner.int8.onnx'),
+        tokens: path.join('/models/x-asr', 'tokens.txt'),
+        voiceActivityDetector: path.join('/models/x-asr', 'silero_vad_v5.onnx')
+      }
+    })
   })
 
   it('rejects a bundle from another task', () => {

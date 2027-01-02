@@ -192,6 +192,7 @@ export function buildPathRegistry() {
     // ASR model files, downloaded on demand.
     'feature.asr.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-asr-1.7b-8bit'),
     'feature.asr.funasr': path.join(appUserDataRuntime, 'models', 'funasr-nano'),
+    'feature.asr.x_asr': path.join(appUserDataRuntime, 'models', 'x-asr-zh-en-960ms-int8'),
     'feature.mlx.binary': path.join(appUserDataToolchain, 'mlx-node'),
 
     'feature.ffmpeg.binary': path.join(appUserDataToolchain, 'ffmpeg'),

@@ -51,3 +51,6 @@ export type TranscriptionStreamEvent = { readonly sessionId: string; readonly re
 
 export const SPEECH_TEXT_STREAM_LIMIT = 5_000
 export type SpeechTextEvent = { readonly type: 'text'; readonly text: string } | { readonly type: 'flush' }
+
+/** The Qwen3-ASR worker refuses more audio in one stream. */
+export const QWEN3_ASR_STREAM_LIMIT_SECONDS = 300
