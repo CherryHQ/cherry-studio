@@ -54,6 +54,11 @@ export interface InterpretationEngineRun {
    * starts again if this takes longer than five seconds.
    */
   setDirections?(directions: readonly InterpretationDirection[]): Promise<void>
+  /**
+   * Someone else began to speak at this session time, which was a second or more ago. End a caption there if its words
+   * are still open. Leave it out if the engine separates speakers itself or cannot cut. Must not block.
+   */
+  beginTurn?(atMs: number): void
 }
 
 /** `Omit` alone would merge the local and cloud variants. */

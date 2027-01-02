@@ -1,12 +1,12 @@
 # Agent Note：在同声传译中区分说话人
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-31-interpretation-speakers.md) | 中文
 
 ## 问题
 
-几个人对话时，没有名字的字幕很难跟上：看不出是谁在问、是谁同意了。字幕窗、字幕记录和复制出来的文字已经能显示说话人，却没有东西来判断谁在说话。只有引擎能给字幕设置说话人，而且只能和文字一起给出。本地引擎做不到这一点，它又按文字切分字幕，所以一条字幕里可能有两个人。
+几个人对话时，没有名字的字幕很难跟上：看不出是谁在问、是谁同意了。字幕窗、字幕记录和复制出来的文字原本就能显示说话人，却没有东西来判断谁在说话。当时只有引擎能给字幕设置说话人，而且只能和文字一起给出。本地引擎做不到这一点，它又按文字切分字幕，所以一条字幕里可能有两个人。
 
 本文涵盖三件事：给一次会话中的声音编号，给编号起名字，以及在换人说话的地方结束字幕。它适用于所有引擎。
 
@@ -14,10 +14,12 @@ Status: proposed
 
 ## 当前行为与证据
 
-- `CaptionSegment.speaker` 已经在[会话契约](2026-12-30-live-interpretation-session.md)里，包含 ID、可选的名字，以及匹配的把握程度。窗口按字幕的先后顺序给说话人编号。
-- 已发布的字幕只有在引擎发出更高的修订号时才会改变。[字幕窗](2026-12-30-interpretation-caption-window.md)会让已完成的字幕原样留在屏幕上。
+在这项工作之前：
+
+- `CaptionSegment.speaker` 已经在[会话契约](../../proposed/feature/2026-12-30-live-interpretation-session.md)里，包含 ID、可选的名字，以及匹配的把握程度。窗口按字幕的先后顺序给说话人编号。
+- 已发布的字幕只有在引擎发出更高的修订号时才会改变。[字幕窗](../../proposed/feature/2026-12-30-interpretation-caption-window.md)会让已完成的字幕原样留在屏幕上。
 - 所有声音都经过 `InterpretationSessionService.writeAudio()`，而且只交给引擎。
-- [本地引擎](../../implemented/feature/2026-12-31-local-interpretation-engine.md)在标点处、达到长度上限时，或者没人接着说时结束分句。
+- [本地引擎](2026-12-31-local-interpretation-engine.md)在标点处、达到长度上限时，或者没人接着说时结束分句。
 
 我们在 Apple M5 电脑上，用带有精确说话人标注的公开会议录音比较了两个模型。两者都像在会话中那样，一小段一小段地收到声音。
 
@@ -151,7 +153,7 @@ Status: proposed
 - **把同时说话的两个人分成两条字幕。** 识别器只写出一个声音。这需要另一个识别器。
 - **出错后重新启动模型，用新的编号继续。** 一个人会显示成两个人。
 
-## 提案
+## 决策
 
 1. **说话人事件。** 会话服务可以给字幕加上标注、给说话人起名字，在会话期间和文字被删除之前都可以。新的会话事件 `speaker` 携带一个说话人（也可以没有）和它涉及的字幕。`ai.interpretation.session.rename_speaker` 设置或去掉名字。编号属于 `CaptionSpeaker`。屏幕上已完成的字幕也会显示晚到的标注。
 2. **说话人模型。** 新任务 `diarization`，模型目录中加入 `nemotron-3-diarization-q4`，来自 Hugging Face 和 ModelScope。`DiarizationInferenceService` 一次只打开一个流。各小段声音之间的衔接照 sherpa-onnx 的做法。
@@ -164,32 +166,32 @@ Status: proposed
 
 新增一个偏好设置，已存储的数据没有变化。`CaptionSpeaker` 多了一个编号，由会话服务设置，所以引擎保持不变。忽略新事件的窗口显示的内容与现在相同。保存字幕记录的功能也要接收这个事件，只存编号和名字，不存任何与声音有关的内容。
 
-## 验收标准
+## 后果
 
-- AC1 — 已经显示的字幕无需新的修订就能得到说话人、换成另一个说话人或重新变为没有，之后的修订会保留它；中途打开的窗口最终显示的说话人与从头监听的窗口相同。 (verification: unit)
-- AC2 — 说话人按首次被区分出来的顺序编号，较早的字幕晚一点得到标注时，编号都不改变。 (verification: unit; renderer)
-- AC3 — 名字适用于该说话人的所有字幕，包括之后的字幕和会话结束以后，并包含在复制的文字里；去掉名字后恢复之前已知的内容，即引擎给出的名字，没有时为编号；其他会话的说话人会被拒绝。 (verification: unit; renderer)
-- AC4 — 仍在屏幕上的已完成字幕会显示晚到的标注。 (verification: renderer)
-- AC5 — 这个模型及其卡片像其他模型一样安装、更新和删除。它在自己的进程里与识别和翻译同时运行，会话使用它时不能删除。 (verification: unit)
-- AC6 — 开关打开且模型已安装时，不带说话人标注的引擎的字幕会得到编号，声音不清楚的字幕最终没有编号，即使它有过早期标注；自带标注的引擎保留自己的标注。开关关闭时模型不启动，中途关闭会结束它。 (verification: unit)
-- AC7 — 说话人模型缺失、出错或太慢时，传译不会中断，字幕不会延迟。结束会话时，按 AC8 的要求等待进程退出。 (verification: unit)
-- AC8 — 无论发布 `stopped` 还是 `failed`，即使还有排队的音频或正在进行的推理，发布时说话人模型进程也已退出。进入终态后不再发送音频、执行冲刷或进行推理。之后的自动说话人事件只可发布已确定的标注或撤回未确认的标注。离开模型进程的只有声音活动。声音和活动都不写入日志或存储。 (verification: unit; integration, recorded run)
-- AC9 — 本地引擎的分句在换人处结束，简短的插话不会切断它，也不会丢词或重复写词。 (verification: unit)
-- AC10 — 在三场带字幕的会议录音中，最多 2.5% 的字幕标错人，至少 80% 标对人，95% 的标注在字幕完成后一秒内得到。 (verification: integration, recorded run)
-- AC11 — WebGPU 进程在模型就绪前意外退出时，如果启动请求仍有效，就用新的 CPU 进程尝试一次。应用重启前，后续会话都用 CPU。模型就绪后的失败会结束它在本次会话中的工作。CPU 熔断时，设置页显示恢复办法。移除模型后重新下载，下次会话可再次使用该模型。 (verification: unit; integration; renderer)
-
-## 风险
-
-测量中已知的不足：
-
+- 打开偏好设置并安装模型后，本地引擎的字幕会标明谁在说话。在此之前，字幕和以前一样。
+- 目前还没有页面显示这个开关，用户也还不能输入名字。偏好设置和路由都已经有了，设置页和字幕窗还需要为它们留出位置。
 - **一个人可能得到两个编号。** R8008 的三个人中，有一个在接近结尾时得到了第二个编号。给两个编号起同一个名字就能补救。
 - **戴耳机也会认错。** IS1009a 戴耳机录音时，8.7% 的语音归到了错误的编号，比同一房间用一个麦克风录音（2.6%）还多。另外四段耳机录音最多 0.8%。
 - **条件差的房间更容易把声音弄混。** ES2004a 中有 4.6% 的语音归到了错误的编号，IS1009a 和 R8008 中有 2.6%。
-
-其他风险：
-
 - 模型用这两个录音集里的其他会议训练过，所以在别处效果可能更差。
 - 在会议室里，离麦克风远的人更常被漏掉；几个人同时说话时，声音较小的人往往没有自己的字幕。
 - 没有 GPU 时，除了识别器以外，这个模型还会一直占用大约 0.7 个处理器核心。较慢的电脑可能跟不上，之后就没有标注。
 - 两个相似的声音可能共用一个编号。用户可以给编号起名字，但不能把单条字幕改到另一个人名下。
 - 用户输入的名字属于会话文字的一部分。保存字幕记录的地方也会保存名字。
+- 认出某个人、保存声音、在以后的会话里再次找到同一个人，都要等法律审查和单独的决定。
+
+## 验证
+
+录音运行使用正式的会话服务、说话人服务、模型服务和工作进程包，在 Apple M5 Mac 上的普通 Node 中进行，声音来自公开录音。其中不包括 Electron 自己的进程封装，也没有用麦克风。
+
+- AC1 — `InterpretationSessionService.test.ts`、`captionSession.test.tsx`：给已显示的字幕加标注，之后的修订会保留它，撤回标注，以及中途打开的窗口
+- AC2 — `InterpretationSessionService.test.ts`、`CaptionWindow.test.tsx`：按首次被区分出来的顺序编号，较早的字幕晚到标注后也不变
+- AC3 — `InterpretationSessionService.test.ts`、`CaptionWindow.test.tsx`：名字用于之前、之后和结束后的字幕，包含在复制的文字里，可以去掉，未知的说话人会被拒绝
+- AC4 — `CaptionWindow.test.tsx`：仍在屏幕上的已完成字幕显示晚到的标注
+- AC5 — `modelBundles.test.ts`、`DiarizationInferenceService.test.ts`、`LocalModelService.test.ts`，以及一次录音运行：用真正的安装程序安装两个模型文件，并与识别同时运行
+- AC6 — `InterpretationSpeakerService.test.ts`、`SpeakerRun.test.ts`：有标注和没有标注的引擎，不清楚的字幕和两人共有的字幕，完整字幕没有证实的早期标注，以及会话之前和会话中途的开关
+- AC7 — `InterpretationSpeakerService.test.ts`、`SpeakerRun.test.ts`：模型缺失、出错、没有答复或落后 30 秒
+- AC8 — `InterpretationSpeakerService.test.ts` 验证停止或失败发布终态时，说话人进程已确认退出，并覆盖启动中、音频积压和收尾期限。`DiarizationInferenceService.test.ts` 和 `ProcessHost.breaker.test.ts` 验证关闭、取消和退出确认。
+- AC9 — `VoiceTurns.test.ts`、`clauses.test.ts`、`LocalEngineRun.test.ts`：换人、插话，以及无论在哪里换人、何时得知，都不丢词也不重复
+- AC10 — 三场会议、1,701 条字幕的录音运行：87.4% 正确，2.3% 错误，10.3% 没有说话人，按录下的标注统计，其中三条未证实的算作已撤回；正常语速下，95% 的最终标注在字幕完成后 0.7 秒内得到
+- AC11 — `DiarizationInferenceService.test.ts` 通过进程适配器验证模型就绪前退出、一次 CPU 回退、后续会话继续用 CPU、熔断及成功移除后恢复。`LocalModelsSection.test.tsx` 验证设置中显示恢复办法。

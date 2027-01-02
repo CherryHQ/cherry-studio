@@ -145,3 +145,65 @@ describe('cutting speech into clauses', () => {
     expect(new ClauseSplitter().take(spoken, false)[0].endMs).toBe(1_100)
   })
 })
+
+describe('cutting where someone else begins to speak', () => {
+  const texts = (clauses: { text: string }[]) => clauses.map(({ text }) => text)
+
+  it('cuts before the first word of the next speaker, known before or after the words', () => {
+    const before = new ClauseSplitter()
+    expect(before.beginTurn(3_050)).toEqual([])
+    expect(speak(before, 'are you coming yes of course', { ends: false })).toEqual(['are you coming'])
+    expect(textOf(before.rest)).toBe('yes of course')
+
+    const after = new ClauseSplitter()
+    expect(speak(after, 'are you coming yes of course', { ends: false })).toEqual([])
+    expect(texts(after.beginTurn(3_050))).toEqual(['are you coming'])
+    expect(textOf(after.rest)).toBe('yes of course')
+  })
+
+  it('cuts between a sentence that was left open and the next stretch', () => {
+    const splitter = new ClauseSplitter()
+    splitter.beginTurn(9_000)
+    expect(speak(splitter, '我们需要')).toEqual([])
+    expect(speak(splitter, 'I think so', { ends: false, startSeconds: 9 })).toEqual(['我们需要'])
+    expect(speak(splitter, 'I think so too.', { startSeconds: 9 })).toEqual(['I think so too.'])
+  })
+
+  it('leaves clauses alone that were cut before the turn was known', () => {
+    const splitter = new ClauseSplitter()
+    expect(speak(splitter, '我们明天都去。好的', { ends: false })).toEqual(['我们明天都去。'])
+    expect(splitter.beginTurn(3_000)).toEqual([])
+    expect(textOf(splitter.rest)).toBe('好的')
+  })
+
+  it('remembers a turn for speech that does not continue the stretch', () => {
+    const splitter = new ClauseSplitter()
+    splitter.beginTurn(12_000)
+    expect(speak(splitter.successor(), 'see you later bye', { startSeconds: 9 })).toEqual(['see you later'])
+  })
+
+  it('neither loses nor repeats a word, wherever turns are and whenever they become known', () => {
+    const stretches = ['then we will go', 'to the shop, and 我们需要四十个人。And', 'now it is late']
+    const spoken = stretches.join('').replace(/\s/g, '')
+    for (let turnSeconds = 0; turnSeconds < 24; turnSeconds++) {
+      // In the middle of each stretch and after its end.
+      for (let known = 0; known < 6; known++) {
+        const splitter = new ClauseSplitter()
+        const heard = stretches.flatMap((text, index) => {
+          const all = words(text, index * 12)
+          const clauses = all.flatMap((_, word) => splitter.take(all.slice(0, word + 1), false))
+          if (known === index * 2) clauses.push(...splitter.beginTurn(turnSeconds * 1_000))
+          clauses.push(...splitter.take(all, true))
+          if (known === index * 2 + 1) clauses.push(...splitter.beginTurn(turnSeconds * 1_000))
+          return clauses
+        })
+        expect(
+          [...heard, ...splitter.flush()]
+            .map(({ text }) => text)
+            .join('')
+            .replace(/\s/g, '')
+        ).toBe(spoken)
+      }
+    }
+  })
+})

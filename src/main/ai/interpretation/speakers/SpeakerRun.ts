@@ -4,6 +4,7 @@ import type { CaptionSegment } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
 import { VoiceRecord } from './VoiceRecord'
+import { VoiceTurns } from './VoiceTurns'
 
 const logger = loggerService.withContext('InterpretationSpeakerRun')
 
@@ -17,12 +18,20 @@ const COMPLETE = { minMs: 300, share: 0.55 }
 /** Stricter, because the rest of the caption is still to come. */
 const UNFINISHED = { minMs: 1_000, share: 0.9 }
 
+export interface SpeakerListener {
+  /** Without a speaker, it takes back what was said before. */
+  label(segmentId: string, speakerId: string | undefined): void
+  /** Someone else began to speak at this session time. */
+  turn(atMs: number): void
+}
+
 /** Listens to one session and finds the speaker of each caption. A failed run never starts again. */
 export class SpeakerRun {
   private readonly controller = new AbortController()
   private readonly stream: VoiceActivityOpening
   private record: VoiceRecord | undefined = new VoiceRecord()
   private closing?: Promise<void>
+  private readonly turns = new VoiceTurns()
   private readonly captions = new Map<string, { startMs: number; endMs?: number; done: boolean }>()
   /** Tail of the calls to the stream, which run one at a time. */
   private work = Promise.resolve()
@@ -38,8 +47,7 @@ export class SpeakerRun {
 
   constructor(
     openStream: (signal: AbortSignal) => VoiceActivityOpening,
-    /** Without a speaker, it takes back what was said before. */
-    private readonly label: (segmentId: string, speakerId: string | undefined) => void
+    private readonly listener: SpeakerListener
   ) {
     this.stream = openStream(this.controller.signal)
     void this.read()
@@ -83,7 +91,7 @@ export class SpeakerRun {
     this.closing = Promise.all([this.stream.closed, this.work]).then(() => undefined)
     this.controller.abort()
     // An early label is only a first guess, and nothing can confirm it any more.
-    for (const [id, { done }] of this.captions) if (!done) this.label(id, undefined)
+    for (const [id, { done }] of this.captions) if (!done) this.listener.label(id, undefined)
     this.captions.clear()
     this.record = undefined
     return this.closing
@@ -102,7 +110,9 @@ export class SpeakerRun {
     try {
       for await (const activity of (await this.stream).activity) {
         if (!this.record) return
+        const turns = this.turns.add(this.answeredMs, activity)
         this.answeredMs = this.record.add(this.answeredMs, activity)
+        for (const atMs of turns) this.listener.turn(atMs)
         this.labelCaptions()
       }
       throw new Error('The speaker model ended by itself')
@@ -131,9 +141,9 @@ export class SpeakerRun {
       if (endMs !== undefined && !caption.done) continue
       const minMs = Math.min(COMPLETE.minMs, (toMs - startMs) / 2)
       const voice = this.record.clearVoice(startMs, toMs, caption.done ? { ...COMPLETE, minMs } : UNFINISHED)
-      if (voice !== undefined) this.label(id, `voice-${voice + 1}`)
+      if (voice !== undefined) this.listener.label(id, `voice-${voice + 1}`)
       // The rest of the caption can leave it open who spoke, although its beginning was clear.
-      else if (caption.done) this.label(id, undefined)
+      else if (caption.done) this.listener.label(id, undefined)
     }
   }
 

@@ -63,7 +63,10 @@ export class InterpretationSpeakerService extends BaseService {
     if (!application.get('LocalModelService').isModelReady(SPEAKER_MODEL)) return undefined
     return new SpeakerRun(
       (signal) => application.get('DiarizationInferenceService').openVoiceStream(SPEAKER_MODEL, signal),
-      (segmentId, speakerId) => sessions.labelSpeaker(sessionId, segmentId, speakerId)
+      {
+        label: (segmentId, speakerId) => sessions.labelSpeaker(sessionId, segmentId, speakerId),
+        turn: (atMs) => sessions.reportTurn(sessionId, atMs)
+      }
     )
   }
 }

@@ -907,7 +907,9 @@ others.
 `nemotron-3-diarization-q4` tells up to eight voices apart while people speak. Voices are numbered in the
 order in which they are first heard. The model is published under OpenMDW-1.1. Its card is installed beside it,
 and [NOTICE.txt](../../../../src/main/ai/localModel/capabilities/diarization/NOTICE.txt) holds the agreement. A copy on a
-server of ours would have to include both.
+server of ours would have to include both. The
+[decision](../../../../.agents/notes/implemented/feature/2026-12-31-interpretation-speakers.md) compares it with another
+model and lists its limits.
 
 `DiarizationInferenceService.openVoiceStream(modelId, signal)` resolves when the model is ready. Its
 `closed` promise remains available during startup and resolves after any worker for that opening has

@@ -314,6 +314,12 @@ export class InterpretationSessionService extends BaseService {
     if (change) this.publish(sessionId, { type: 'speaker', ...change })
   }
 
+  /** Tells the engine where someone else began to speak, so that a caption does not hold two people. */
+  reportTurn(sessionId: string, atMs: number): void {
+    const session = this.session
+    if (session?.id === sessionId && !session.stopping && !session.ending) session.run.controls?.beginTurn?.(atMs)
+  }
+
   /** Names a speaker in all captions, earlier and later ones. An empty name takes it away again. */
   renameSpeaker(sessionId: string, speakerId: string, name: string): void {
     const change = this.holdsTranscript(sessionId) ? this.transcript.rename(speakerId, name) : undefined
