@@ -930,9 +930,12 @@ const ChatComposerInner = ({
         { text: nextDraft.text, tokens: nextDraft.tokens },
         { emitUpdate: false, resetHistory: true }
       )
-      setTemporaryDraft(null)
+      // setTemporaryDraft bumps the draft revision, so an unconditional clear makes the binding
+      // project again and again; only clear when a temporary draft is actually showing.
+      if (temporaryDraft !== null) setTemporaryDraft(null)
     },
     [
+      temporaryDraft,
       setTemporaryDraft,
       actionsRef,
       editingMessage,
