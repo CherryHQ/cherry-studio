@@ -1,7 +1,9 @@
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as OsProxyConfigModule from 'os-proxy-config'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProxyBypassRuleMatcher } from '../bypassRules'
+import { buildNodeProxyEnvironment } from '../proxyEnv'
 
 const {
   nodeProxyConfigureMock,
@@ -496,6 +498,141 @@ describe('ProxyService — preference wiring', () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'system')
     await reconciler.flush()
     expect(intervalRegistrations).toHaveLength(2)
+  })
+
+  it('preserves credential case while normalizing scheme and host for system proxies', async () => {
+    getSystemProxyMock.mockResolvedValue({
+      proxyUrl: 'HTTP://Alice:MySecretPass!@PROXY.CORP:8080',
+      noProxy: ['localhost']
+    })
+
+    const manager = new ProxyService()
+    await (manager as any).onReady()
+    await reconcilerOf(manager).flush()
+
+    const expected = {
+      mode: 'system',
+      proxyRules: 'http://Alice:MySecretPass!@proxy.corp:8080',
+      proxyBypassRules: 'localhost'
+    }
+    expect(nodeProxyConfigureMock).toHaveBeenCalledWith({
+      proxyRules: 'http://Alice:MySecretPass!@proxy.corp:8080',
+      proxyBypassRules: 'localhost'
+    })
+    expect(sessionSetProxyMock).toHaveBeenCalledWith(expected)
+    expect(appSetProxyMock).toHaveBeenCalledWith(expected)
+  })
+
+  it.each([
+    { raw: 'http://PROXY.CORP:80', expected: 'http://proxy.corp:80' },
+    { raw: 'HTTP://PROXY.CORP:80/', expected: 'http://proxy.corp:80/' },
+    { raw: 'HTTP://Alice:MySecretPass!@PROXY.CORP:80', expected: 'http://Alice:MySecretPass!@proxy.corp:80' },
+    { raw: 'HTTPS://PROXY.CORP:443', expected: 'https://proxy.corp:443' },
+    { raw: 'HTTP://[::1]:80', expected: 'http://[::1]:80' },
+    { raw: 'HTTP://PROXY.CORP:080', expected: 'http://proxy.corp:80' },
+    { raw: 'HTTP://PROXY.CORP', expected: 'http://proxy.corp' }
+  ])('preserves explicit default ports when normalizing system proxy $raw', async ({ raw, expected }) => {
+    getSystemProxyMock.mockResolvedValue({ proxyUrl: raw, noProxy: ['localhost'] })
+
+    const manager = new ProxyService()
+    await (manager as any).onReady()
+    await reconcilerOf(manager).flush()
+
+    expect(nodeProxyConfigureMock).toHaveBeenCalledWith({
+      proxyRules: expected,
+      proxyBypassRules: 'localhost'
+    })
+    const childEnv = buildNodeProxyEnvironment({ proxyRules: expected, proxyBypassRules: 'localhost' })
+    expect(childEnv.HTTP_PROXY).toBe(expected)
+    expect(childEnv.HTTPS_PROXY).toBe(expected)
+  })
+
+  describe('Linux system proxy environment isolation', () => {
+    const linuxEnvKeys = ['HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy', 'NO_PROXY', 'no_proxy'] as const
+    let savedEnv: Record<string, string | undefined>
+
+    beforeEach(() => {
+      savedEnv = Object.fromEntries(linuxEnvKeys.map((key) => [key, process.env[key]]))
+      for (const key of linuxEnvKeys) delete process.env[key]
+      vi.stubGlobal('process', Object.defineProperty(Object.create(process), 'platform', { value: 'linux' }))
+      // Simulate NodeProxyController writing/clearing Cherry's active proxy in process.env.
+      nodeProxyConfigureMock.mockImplementation(async (config) => {
+        for (const key of linuxEnvKeys) delete process.env[key]
+        if (!config.proxyRules) return
+        const nextEnv = buildNodeProxyEnvironment(config)
+        for (const key of linuxEnvKeys) {
+          if (nextEnv[key] !== undefined) process.env[key] = nextEnv[key]
+        }
+      })
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      for (const key of linuxEnvKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key]
+        else process.env[key] = savedEnv[key]
+      }
+    })
+
+    it('restores the launch-time Linux system proxy after switching to custom or none and back to system', async () => {
+      const realOsProxy = await vi.importActual<typeof OsProxyConfigModule>('os-proxy-config')
+      getSystemProxyMock.mockImplementation(() => realOsProxy.getSystemProxy())
+      process.env.HTTPS_PROXY = 'HTTP://Alice:MySecretPass!@PROXY.CORP:8080'
+      process.env.NO_PROXY = 'localhost,.corp.local'
+
+      const manager = new ProxyService()
+      const reconciler = reconcilerOf(manager)
+      await (manager as any).onReady()
+      await reconciler.flush()
+      expect(nodeProxyConfigureMock).toHaveBeenLastCalledWith({
+        proxyRules: 'http://Alice:MySecretPass!@proxy.corp:8080',
+        proxyBypassRules: 'localhost,.corp.local'
+      })
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'custom')
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.url', 'http://127.0.0.1:7890')
+      await reconciler.flush()
+      expect(process.env.HTTPS_PROXY).toBe('http://127.0.0.1:7890')
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'system')
+      await reconciler.flush()
+      expect(nodeProxyConfigureMock).toHaveBeenLastCalledWith({
+        proxyRules: 'http://Alice:MySecretPass!@proxy.corp:8080',
+        proxyBypassRules: 'localhost,.corp.local'
+      })
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'none')
+      await reconciler.flush()
+      expect(process.env.HTTPS_PROXY).toBeUndefined()
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'system')
+      await reconciler.flush()
+      expect(nodeProxyConfigureMock).toHaveBeenLastCalledWith({
+        proxyRules: 'http://Alice:MySecretPass!@proxy.corp:8080',
+        proxyBypassRules: 'localhost,.corp.local'
+      })
+    })
+
+    it('does not trap a custom proxy as the Linux system proxy when launched without an OS proxy', async () => {
+      const realOsProxy = await vi.importActual<typeof OsProxyConfigModule>('os-proxy-config')
+      getSystemProxyMock.mockImplementation(() => realOsProxy.getSystemProxy())
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'custom')
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.url', 'http://127.0.0.1:7890')
+
+      const manager = new ProxyService()
+      const reconciler = reconcilerOf(manager)
+      await (manager as any).onReady()
+      await reconciler.flush()
+      expect(process.env.HTTPS_PROXY).toBe('http://127.0.0.1:7890')
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'system')
+      await reconciler.flush()
+      expect(nodeProxyConfigureMock).toHaveBeenLastCalledWith({
+        proxyRules: undefined,
+        proxyBypassRules: undefined
+      })
+      expect(sessionSetProxyMock).toHaveBeenLastCalledWith({ mode: 'system' })
+    })
   })
 })
 

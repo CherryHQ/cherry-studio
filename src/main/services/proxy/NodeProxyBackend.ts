@@ -81,9 +81,20 @@ export class NodeProxyBackend {
     applyEnvironment: () => void
   ): Promise<void> {
     const httpProxyAgents = endpoint ? await this.createHttpProxyAgents(proxyUrl!, endpoint) : null
+    // Build the fetch dispatcher before mutating matcher/env/globals so rejected URLs
+    // (such as non-root paths refused by undici) cannot leave stale proxy state behind.
+    let fetchDispatcher: Dispatcher | null = null
+    if (endpoint) {
+      try {
+        fetchDispatcher = this.createFetchProxyDispatcher(proxyUrl!, endpoint)
+      } catch (error) {
+        this.destroyHttpProxyAgents(httpProxyAgents)
+        throw error
+      }
+    }
     this.proxyBypassRuleMatcher.updateByPassRules(bypassRules, this.logger)
     applyEnvironment()
-    this.setGlobalFetchProxy(endpoint)
+    this.setGlobalFetchProxy(endpoint, fetchDispatcher)
     this.setGlobalHttpProxy(httpProxyAgents)
   }
 
@@ -116,7 +127,11 @@ export class NodeProxyBackend {
       https.request = this.bindHttpMethod(this.originalHttpsRequest, agents.https, 'https:')
     }
 
-    for (const agent of new Set(previousAgents ? [previousAgents.http, previousAgents.https] : [])) {
+    this.destroyHttpProxyAgents(previousAgents)
+  }
+
+  private destroyHttpProxyAgents(agents: HttpProxyAgents | null): void {
+    for (const agent of new Set(agents ? [agents.http, agents.https] : [])) {
       try {
         agent.destroy()
       } catch (error) {
@@ -179,32 +194,20 @@ export class NodeProxyBackend {
     }
   }
 
-  private setGlobalFetchProxy(endpoint: ProxyEndpoint | null): void {
-    if (!endpoint) {
-      setGlobalDispatcher(this.originalGlobalDispatcher)
-      globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = this.originalSocksDispatcher
-      void this.proxyDispatcher?.close()
-      this.proxyDispatcher = null
-      axios.defaults.adapter = this.originalAxiosAdapter
-      return
-    }
-
-    axios.defaults.adapter = 'fetch'
+  private createFetchProxyDispatcher(proxyUrl: string, endpoint: ProxyEndpoint): Dispatcher {
     if (endpoint.kind === 'http') {
       // NO_PROXY is disabled for the in-process agent: undici's NO_PROXY matching is flat, so it
       // would outvote the ordered `<-loopback>` semantics. SelectiveDispatcher's matcher is the
       // single bypass decision here; child processes still get NO_PROXY through the environment.
-      this.proxyDispatcher = new SelectiveDispatcher(
-        new EnvHttpProxyAgent({ noProxy: '' }),
+      return new SelectiveDispatcher(
+        new EnvHttpProxyAgent({ httpProxy: proxyUrl, httpsProxy: proxyUrl, noProxy: '' }),
         this.originalGlobalDispatcher,
         (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
         this.logger
       )
-      setGlobalDispatcher(this.proxyDispatcher)
-      return
     }
 
-    this.proxyDispatcher = new SelectiveDispatcher(
+    return new SelectiveDispatcher(
       socksDispatcher({
         port: endpoint.port,
         type: endpoint.version,
@@ -216,7 +219,23 @@ export class NodeProxyBackend {
       (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
       this.logger
     )
+  }
+
+  private setGlobalFetchProxy(endpoint: ProxyEndpoint | null, proxyDispatcher: Dispatcher | null): void {
+    if (!endpoint || !proxyDispatcher) {
+      setGlobalDispatcher(this.originalGlobalDispatcher)
+      globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = this.originalSocksDispatcher
+      void this.proxyDispatcher?.close()
+      this.proxyDispatcher = null
+      axios.defaults.adapter = this.originalAxiosAdapter
+      return
+    }
+
+    axios.defaults.adapter = 'fetch'
+    this.proxyDispatcher = proxyDispatcher
     setGlobalDispatcher(this.proxyDispatcher)
-    globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = this.proxyDispatcher
+    if (endpoint.kind === 'socks') {
+      globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = this.proxyDispatcher
+    }
   }
 }
