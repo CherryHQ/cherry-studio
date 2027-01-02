@@ -5,7 +5,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
+import { runtimeId, type RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
 import type {
   ClaudeObservation,
   ClaudeObservationSink,
@@ -15,16 +15,17 @@ import type * as ClaudeRuntimeModule from '@cherrystudio/agent-runtime-claude-co
 import { createClaudeCodeRuntime } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { LocalPermissionOptionsSchema, type LocalAgentConfiguration } from '@shared/ai/localAgent'
+import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveLocalLaunch } from '../../../agentSession/localContext'
-import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
-import type * as BrowserBridgeModule from '../../../mcp/localAgentBrowserBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent } from '../../types'
 import { LocalClaudeConnection } from '../LocalClaudeConnection'
@@ -41,11 +42,6 @@ vi.mock('../localClaudeLaunch', async (load) => ({
   resolveClaudeLaunch: vi.fn()
 }))
 
-vi.mock('../../../mcp/localAgentBrowserBridge', async (load) => ({
-  ...(await load<typeof BrowserBridgeModule>()),
-  acquireLocalAgentBrowserLease: vi.fn()
-}))
-
 const db = setupTestDatabase()
 const cleanups: Array<() => Promise<void>> = []
 
@@ -57,26 +53,82 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4.5', headless = false) {
+function linkTaskRunSession(sessionId: string, agentId: string): void {
+  const taskId = randomUUID()
+  db.db
+    .insert(jobScheduleTable)
+    .values({
+      id: taskId,
+      type: 'agent.task',
+      name: `Task ${taskId}`,
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    .run()
+  db.db
+    .insert(agentTaskRunTable)
+    .values({
+      taskId,
+      agentId,
+      trigger: 'schedule',
+      status: 'running',
+      scheduledAt: Date.now(),
+      runSessionId: sessionId
+    })
+    .run()
+}
+
+async function startLocalClaude(
+  nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
+  headless = false,
+  options?: {
+    sessionType?: 'conversation' | 'background'
+    linkedToTaskRun?: boolean
+    gatewayBound?: boolean
+    env?: Record<string, string>
+  }
+) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
+  const agentId = randomUUID()
   const cwd = `/tmp/local-claude-test-${workspaceId}`
   db.db
     .insert(agentWorkspaceTable)
     .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
     .run()
-  db.db.insert(agentSessionTable).values({ id: sessionId, workspaceId, name: 'Claude', orderKey: 'a0' }).run()
+  db.db
+    .insert(agentSessionTable)
+    .values({
+      id: sessionId,
+      type: options?.sessionType ?? 'conversation',
+      workspaceId,
+      name: 'Claude',
+      orderKey: 'a0'
+    })
+    .run()
 
   vi.mocked(resolveClaudeLaunch).mockResolvedValue({
     installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
     cwd,
     args: ['--verbose'],
-    env: {}
+    env: options?.env ?? {},
+    ...(options?.gatewayBound
+      ? {
+          modelBinding: {
+            model: 'cherry-gateway:claude-haiku-4.5',
+            env: {},
+            args: [],
+            files: {},
+            dispose: async () => {}
+          }
+        }
+      : {})
   })
-  vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
 
   let observationSink: ClaudeObservationSink | undefined
+  const observationSinks: ClaudeObservationSink[] = []
   let createdConfig: any
   const submitFollowUp = vi.fn(
     async ({ inputId }: { inputId: unknown; content: unknown }): Promise<any> => ({
@@ -118,6 +170,7 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
       },
       observe: async (sink) => {
         observationSink = sink
+        observationSinks.push(sink)
         return {
           status: 'confirmed',
           value: {
@@ -133,18 +186,26 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     lookupInput: vi.fn(),
     settled: async () => {},
     shutdown: async () => {
-      await observationSink?.({
-        events: [{ type: 'closed', reason: 'shutdown' }],
-        native: [],
-        retracted: []
-      })
+      for (const sink of observationSinks) {
+        await sink({
+          events: [{ type: 'closed', reason: 'shutdown' }],
+          native: [],
+          retracted: []
+        })
+      }
       return { status: 'confirmed', value: undefined }
     },
     create: async (config) => {
       createdConfig = config
       return { status: 'confirmed', value: handle }
     },
-    open: async () => ({ status: 'confirmed', value: handle })
+    open: async ({ id }) => ({
+      status: 'confirmed',
+      value: {
+        ...handle,
+        claude: { ...handle.claude, sessionId: id }
+      }
+    })
   } as unknown as ReturnType<typeof createClaudeCodeRuntime>)
 
   const config: LocalAgentConfiguration = {
@@ -154,11 +215,11 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     env: {},
     nativeModel
   }
-  const agentId = randomUUID()
   db.db
     .insert(agentTable)
     .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
     .run()
+  if (options?.linkedToTaskRun) linkTaskRunSession(sessionId, agentId)
   const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
   const launch = localLaunch(runtime, runtime.providerId)
   const connection = new LocalClaudeConnection(
@@ -180,6 +241,7 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
   return {
     connection,
     sessionId,
+    agentId,
     events,
     createdConfig,
     submitFollowUp,
@@ -243,8 +305,9 @@ describe('LocalClaudeConnection', () => {
       if (found?.type !== 'tool-approval-request') throw new Error('Waiting for Bash approval')
       return found
     })
-    const parsed = LocalPermissionOptionsSchema.parse(approval.request.input)
-    expect(parsed.localPermissionOptions).toEqual([
+    expect(
+      (approval.request.providerMetadata?.cherry as { approval?: { options?: unknown } })?.approval?.options
+    ).toEqual([
       { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
       { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
       { optionId: 'deny', decision: 'decline', label: 'deny', name: 'Deny' }
@@ -274,6 +337,7 @@ describe('LocalClaudeConnection', () => {
       if (found?.type !== 'tool-approval-request') throw new Error('Waiting for Write approval')
       return found
     })
+    expect(editApproval.request.providerMetadata?.cherry).toMatchObject({ approval: { acceptsDenialReason: true } })
     toolApprovalRegistry.dispatch(editApproval.request.approvalId, {
       approved: false,
       reason: 'User declined'
@@ -343,6 +407,38 @@ describe('LocalClaudeConnection', () => {
     ])
 
     expect(events.filter((e) => e.type === 'context-usage')).toEqual([])
+  })
+
+  it('reports gateway correlation when the local Claude launch has a Cherry gateway model binding', async () => {
+    const { events, emitObservation } = await startLocalClaude('cherryin:anthropic/claude-haiku-4.5', false, {
+      gatewayBound: true
+    })
+
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: 'msg-gateway-turn',
+            session_id: 'claude-native-gw',
+            is_error: false,
+            result: 'ok',
+            usage: { input_tokens: 10, output_tokens: 5 }
+          } as any
+        }
+      ]
+    })
+
+    await vi.waitFor(() => expect(events.filter((e) => e.type === 'local-turn-usage')).toHaveLength(1))
+    expect(events.find((e) => e.type === 'local-turn-usage')).toMatchObject({
+      type: 'local-turn-usage',
+      summary: {
+        nativeSessionId: 'claude-native-gw',
+        correlation: 'gateway'
+      }
+    })
   })
 
   it('passes promptSuggestions based on preference and headless, reads suggestions, and reconciles toggles', async () => {
@@ -428,7 +524,6 @@ describe('LocalClaudeConnection', () => {
       args: ['--verbose'],
       env: {}
     })
-    vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
     MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
 
     const createdModels: Array<string | undefined> = []
@@ -671,5 +766,351 @@ describe('LocalClaudeConnection', () => {
       controls: [{ type: 'input-boundary', inputIds: ['steer-1'] }]
     })
     await vi.waitFor(() => expect(events).toContainEqual({ type: 'steer-boundary', inputIds: ['steer-1'] }))
+  })
+
+  // AC6: local Claude task run sessions enforce the run result schema; conversations and unlinked sessions do not.
+  it('sets outputFormat only on background sessions linked to an agent task run', async () => {
+    const runSession = await startLocalClaude(undefined, true, { sessionType: 'background', linkedToTaskRun: true })
+    expect(runSession.createdConfig.outputFormat).toEqual({
+      type: 'json_schema',
+      schema: TASK_RUN_RESULT_JSON_SCHEMA
+    })
+
+    const conversation = await startLocalClaude(undefined, true, {
+      sessionType: 'conversation',
+      linkedToTaskRun: true
+    })
+    expect(conversation.createdConfig.outputFormat).toBeUndefined()
+
+    const unlinkedBackground = await startLocalClaude(undefined, true, {
+      sessionType: 'background',
+      linkedToTaskRun: false
+    })
+    expect(unlinkedBackground.createdConfig.outputFormat).toBeUndefined()
+  })
+
+  it('requests rebuild on reconcile when a background session becomes a task run session', async () => {
+    const { connection, sessionId, agentId, createdConfig } = await startLocalClaude(undefined, true, {
+      sessionType: 'background',
+      linkedToTaskRun: false
+    })
+    expect(createdConfig.outputFormat).toBeUndefined()
+    await expect(connection.reconcile({ headless: true })).resolves.toBe('current')
+
+    linkTaskRunSession(sessionId, agentId)
+    await expect(connection.reconcile({ headless: true })).resolves.toBe('rebuild')
+  })
+
+  it('re-delivers unchanged identity after a Claude session context replacement (/clear)', async () => {
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { application } = await import('@application')
+    const { agentDataDirectoryPath } = await import('@main/ai/agents/agentDataDirectory')
+    const builtinAgentPlugins = await import('@main/services/plugins/builtinAgentPlugins')
+
+    const agentsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'claude-identity-'))
+    const { connection, sessionId, agentId, submitFollowUp, emitObservation } = await startLocalClaude()
+    const agentDir = agentDataDirectoryPath(agentsRoot, agentId)
+    await fs.mkdir(path.join(agentDir, 'memory'), { recursive: true })
+    await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Claude persistent fact')
+    vi.spyOn(builtinAgentPlugins, 'isPluginToolEnabled').mockReturnValue(true)
+    const originalGetPath = vi.mocked(application.getPath).getMockImplementation()
+    vi.mocked(application.getPath).mockImplementation((key, ...rest) =>
+      key === 'feature.agents.data' ? agentsRoot : (originalGetPath?.(key, ...rest) ?? agentsRoot)
+    )
+
+    try {
+      const m1 = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
+      })
+      await connection.send({ message: m1 })
+      expect(submitFollowUp).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(submitFollowUp.mock.calls[0])).toContain('Claude persistent fact')
+
+      const m2 = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'second' }] } }
+      })
+      await connection.send({ message: m2 })
+      expect(submitFollowUp).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(submitFollowUp.mock.calls[1])).not.toContain('Claude persistent fact')
+
+      // Simulate native Claude session replacement (e.g., `/clear`).
+      await emitObservation({
+        controls: [{ type: 'session', sessionId: 'claude-native-cleared' }]
+      })
+
+      const m3 = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'after clear' }] } }
+      })
+      await connection.send({ message: m3 })
+      expect(submitFollowUp).toHaveBeenCalledTimes(3)
+      expect(JSON.stringify(submitFollowUp.mock.calls[2])).toContain('Claude persistent fact')
+    } finally {
+      await fs.rm(agentsRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('gates turnSignal on active turn state across send(), interrupt(), and control failure', async () => {
+    let capturedTurnSignal: (() => AbortSignal) | undefined
+    const { MockApplicationUtils: appMocks } = await import('@test-mocks/main/application')
+    appMocks.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async (input: { turnSignal?: () => AbortSignal }) => {
+        capturedTurnSignal = input.turnSignal
+        return undefined
+      })
+    })
+
+    const { connection, sessionId, emitObservation } = await startLocalClaude()
+    expect(capturedTurnSignal).toBeDefined()
+
+    // Idle before first turn -> aborted.
+    expect(capturedTurnSignal!().aborted).toBe(true)
+
+    const m1 = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'turn 1' }] } }
+    })
+    await connection.send({ message: m1 })
+    const turn1Signal = capturedTurnSignal!()
+    expect(turn1Signal.aborted).toBe(false)
+
+    // interrupt() aborts the active signal and keeps turnSignal aborted while idle.
+    await connection.interrupt()
+    expect(turn1Signal.aborted).toBe(true)
+    expect(capturedTurnSignal!().aborted).toBe(true)
+
+    // Next send() allocates a fresh unaborted signal.
+    const m2 = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'turn 2' }] } }
+    })
+    await connection.send({ message: m2 })
+    const turn2Signal = capturedTurnSignal!()
+    expect(turn2Signal.aborted).toBe(false)
+
+    // Terminal failure aborts turn2Signal and keeps turnSignal aborted while idle.
+    await emitObservation({
+      controls: [
+        {
+          type: 'result',
+          sessionId: 'claude-native-1',
+          terminal: true,
+          failure: { subtype: 'error_during_execution', errors: ['boom'] }
+        } as any
+      ]
+    })
+    expect(turn2Signal.aborted).toBe(true)
+    expect(capturedTurnSignal!().aborted).toBe(true)
+  })
+
+  it('renews turnSignal when an autonomous continuation starts after a terminal foreground turn', async () => {
+    const { SessionMcpGateway } = await import('@main/ai/mcp/gateway/SessionMcpGateway')
+    let capturedTurnSignal: (() => AbortSignal) | undefined
+    const { MockApplicationUtils: appMocks } = await import('@test-mocks/main/application')
+    appMocks.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async (input: { turnSignal?: () => AbortSignal }) => {
+        capturedTurnSignal = input.turnSignal
+        return undefined
+      })
+    })
+
+    const { connection, sessionId, emitObservation } = await startLocalClaude()
+    const m1 = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'start background job' }] } }
+    })
+    await connection.send({ message: m1 })
+    const foregroundSignal = capturedTurnSignal!()
+    expect(foregroundSignal.aborted).toBe(false)
+
+    await emitObservation({
+      controls: [{ type: 'result', sessionId: 'claude-native-1', terminal: true } as any]
+    })
+    expect(foregroundSignal.aborted).toBe(true)
+
+    await emitObservation({
+      controls: [{ type: 'autonomous-turn-state', state: 'started' } as any]
+    })
+    const autonomousSignal = capturedTurnSignal!()
+    expect(autonomousSignal.aborted).toBe(false)
+
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-autonomous',
+      sessionId,
+      agentId: 'agent-autonomous',
+      headless: false,
+      signal: new AbortController().signal,
+      turnSignal: capturedTurnSignal,
+      permissionMode: () => 'bypassPermissions',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [
+        {
+          id: 'builtin',
+          listTools: async () => [
+            {
+              canonicalKey: 'knowledge/kb_search',
+              wirePrefix: 'knowledge',
+              rawToolName: 'kb_search',
+              target: { kind: 'skills' as const },
+              tool: { name: 'kb_search', description: 'Search', inputSchema: { type: 'object', properties: {} } },
+              providerId: 'builtin'
+            }
+          ],
+          callTool: async () => ({ content: [{ type: 'text', text: 'provider ran' }] })
+        }
+      ]
+    })
+    try {
+      const initRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-autonomous', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream'
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } }
+          })
+        })
+      )
+      const mcpSessionId = initRes.headers.get('mcp-session-id')!
+      await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-autonomous', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-session-id': mcpSessionId
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+        })
+      )
+      const callRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-autonomous', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-session-id': mcpSessionId
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: { name: 'knowledge__kb_search', arguments: {} }
+          })
+        })
+      )
+      const callText = await callRes.text()
+      expect(callText).toContain('provider ran')
+      expect(callText).not.toContain('Turn completed')
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('keeps turnSignal coherent across pending background results, send submission window, interrupt+steer, and closed events', async () => {
+    let capturedTurnSignal: (() => AbortSignal) | undefined
+    const { MockApplicationUtils: appMocks } = await import('@test-mocks/main/application')
+    appMocks.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async (input: { turnSignal?: () => AbortSignal }) => {
+        capturedTurnSignal = input.turnSignal
+        return undefined
+      })
+    })
+
+    const { connection, sessionId, submitFollowUp, emitObservation } = await startLocalClaude()
+    const deferredSubmit = Promise.withResolvers<any>()
+    submitFollowUp.mockReturnValueOnce(deferredSubmit.promise)
+
+    // 1. In-flight send() submission window must expose an unaborted turnSignal immediately.
+    const m1 = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'in-flight' }] } }
+    })
+    const sendPromise = connection.send({ message: m1 })
+    await vi.waitFor(() => expect(submitFollowUp).toHaveBeenCalledTimes(1))
+    expect(capturedTurnSignal!().aborted).toBe(false)
+    deferredSubmit.resolve({ status: 'acknowledged', inputId: 'in-1', facts: ['accepted'] })
+    await sendPromise
+    expect(capturedTurnSignal!().aborted).toBe(false)
+
+    // 2. Pending background results keep turnSignal alive past foreground result until cleared.
+    await emitObservation({
+      controls: [{ type: 'background-results', result: { status: 'confirmed', value: [{ id: 'bg-1' }] } } as any]
+    })
+    await emitObservation({
+      controls: [{ type: 'result', sessionId: 'claude-native-1', terminal: true } as any]
+    })
+    expect(capturedTurnSignal!().aborted).toBe(false)
+    await emitObservation({
+      controls: [{ type: 'background-results', result: { status: 'confirmed', value: [] } } as any]
+    })
+    expect(capturedTurnSignal!().aborted).toBe(true)
+
+    // 3. After interrupt(), steer.submit() renews turnSignal even before result arrives.
+    await emitObservation({ controls: [{ type: 'autonomous-turn-state', state: 'started' } as any] })
+    const preInterrupt = capturedTurnSignal!()
+    expect(preInterrupt.aborted).toBe(false)
+    await connection.interrupt()
+    expect(preInterrupt.aborted).toBe(true)
+    const steerHandle = (connection as unknown as { handle?: { claude: { input?: { steer?: { submit: any } } } } })
+      .handle?.claude.input
+    expect(steerHandle).toBeDefined()
+    steerHandle!.steer = {
+      submit: vi.fn().mockResolvedValue({ status: 'acknowledged', inputId: 'steer-1', facts: ['accepted'] })
+    }
+    const mSteer = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'steer!' }] } }
+    })
+    const steerOutcome = await connection.threadInput!.steer!.submit({
+      inputId: runtimeId('steer-1'),
+      message: mSteer
+    })
+    expect(steerOutcome.status).toBe('acknowledged')
+    expect(capturedTurnSignal!().aborted).toBe(false)
+
+    // 4. Native closed event aborts the in-flight signal.
+    await emitObservation({ controls: [{ type: 'autonomous-turn-state', state: 'started' } as any] })
+    const beforeClose = capturedTurnSignal!()
+    expect(beforeClose.aborted).toBe(false)
+    await emitObservation({ events: [{ type: 'closed', reason: 'crash' } as any] })
+    expect(beforeClose.aborted).toBe(true)
+    expect(capturedTurnSignal!().aborted).toBe(true)
+  })
+
+  it('maps effective ENABLE_TOOL_SEARCH=false to on-demand and auto/unset to native-ts', async () => {
+    const capturedTiers: Array<string | undefined> = []
+    const { MockApplicationUtils: appMocks } = await import('@test-mocks/main/application')
+    appMocks.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async (input: { capabilityTier?: string }) => {
+        capturedTiers.push(input.capabilityTier)
+        return undefined
+      })
+    })
+
+    const cases: Array<{ env?: Record<string, string>; expected: string }> = [
+      { env: undefined, expected: 'native-ts' },
+      { env: { ENABLE_TOOL_SEARCH: 'false' }, expected: 'on-demand' },
+      { env: { Enable_Tool_Search: 'FALSE' }, expected: 'on-demand' },
+      { env: { ENABLE_TOOL_SEARCH: 'auto:5' }, expected: 'native-ts' },
+      { env: { ENABLE_TOOL_SEARCH: '' }, expected: 'native-ts' },
+      { env: { ENABLE_TOOL_SEARCH: 'off' }, expected: 'native-ts' }
+    ]
+    for (const testCase of cases) {
+      const started = await startLocalClaude(undefined, false, testCase.env ? { env: testCase.env } : undefined)
+      await started.connection.close()
+    }
+
+    expect(capturedTiers).toEqual(cases.map((testCase) => testCase.expected))
   })
 })

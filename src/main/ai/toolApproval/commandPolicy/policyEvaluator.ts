@@ -10,6 +10,7 @@ import {
   type CommandHeredoc,
   type CommandRange,
   type CommandRedirection,
+  type CommandWord,
   type ExecutableCommand,
   initializeCommandParser,
   MAX_COMMAND_NESTING,
@@ -21,11 +22,16 @@ import {
   discardsGitWorktree,
   executedCommandWords,
   findHeredocConsumer,
-  interpretCommand
+  interpretCommand,
+  isStdinForwardingCat,
+  redirectionTargetsCommand,
+  sharesPipeline
 } from './commandSemantics'
+import { findOutsideWorkspaceMove, movesFiles } from './outsideWorkspaceMove'
+import { findOutsideWorkspaceOverwrite, type OverwriteScope } from './outsideWorkspaceOverwrite'
 import { commandPolicySchema, type CommandPolicyRule, type CommandSelector } from './policySchema'
 
-export interface CommandPolicyInput {
+export interface CommandPolicyInput extends OverwriteScope {
   command: string
   dialect: CommandDialect
   builtinRole?: string
@@ -41,6 +47,8 @@ export interface CommandPolicyDecision {
   revision: string
   hits: CommandPolicyHit[]
   reason?: string
+  /** The decision read the file system, so it holds only for this check. */
+  dependsOnFiles?: boolean
 }
 
 const logger = loggerService.withContext('CommandPolicy')
@@ -74,6 +82,8 @@ const ruleReasons = {
   'home-path': () => t('command_approval.home-path'),
   'inline-interpreter': () => t('command_approval.inline-interpreter'),
   'mass-process-termination': () => t('command_approval.mass-process-termination'),
+  'outside-workspace-move': () => t('command_approval.outside-workspace-move'),
+  'outside-workspace-overwrite': () => t('command_approval.outside-workspace-overwrite'),
   'package-publish': () => t('command_approval.package-publish'),
   'permanent-deletion': () => t('command_approval.permanent-deletion'),
   'privilege-escalation': () => t('command_approval.privilege-escalation'),
@@ -116,6 +126,8 @@ function appendSource(
   }
   const parsed = parseCommandSyntax(text, dialect, source)
   if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
+  analysis.assignments.push(...parsed.assignments)
+  analysis.variables?.push(...(parsed.variables ?? []))
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -149,8 +161,10 @@ function appendSource(
         )
       )
     // `find -exec` runs an argv of its own; give it a separate pipeline so it is not read as stdin.
-    for (const [index, words] of executedCommandWords(command).entries())
-      visit({ ...node, pipeline: `${node.pipeline}:exec:${index}`, words })
+    for (const [index, words] of executedCommandWords(command).entries()) {
+      const execPipeline = `${node.pipeline}:exec:${index}`
+      visit({ ...node, pipeline: execPipeline, pipelines: [execPipeline], words })
+    }
   }
   for (const node of parsed.commands) {
     node.id = analysis.commands.length
@@ -160,6 +174,7 @@ function appendSource(
   const shells = commands.filter(
     (command) => command.node.range.source === source && SHELLS.has(command.executable) && !command.inline
   )
+  const directStdinCommands = new Set<ExecutableCommand>()
   for (const heredoc of parsed.heredocs) {
     const resolved = findHeredocConsumer(parsed, heredoc)
     const consumer = resolved && commands.find(({ node }) => node === resolved.node)
@@ -169,6 +184,7 @@ function appendSource(
       consumer.args.some(({ value }) => value !== undefined && value !== '-' && !value.startsWith('-'))
     )
       continue
+    if (heredoc.owner === consumer.node.range.start) directStdinCommands.add(consumer.node)
     consumer.inline = {
       language: SHELLS.has(consumer.executable)
         ? 'bash'
@@ -182,10 +198,13 @@ function appendSource(
       commands.push(...appendSource(analysis, heredoc.body, consumer.inline.language, depth + 1, heredoc.range))
   }
   for (const command of shells) {
-    const pipelineRedirects = parsed.redirections.filter(({ pipeline }) => pipeline === command.node.pipeline)
+    const pipelineRedirects = parsed.redirections.filter((redirect) =>
+      redirectionTargetsCommand(parsed, redirect, command.node)
+    )
     let hasUnresolvedInput = false
     for (const redirect of pipelineRedirects) {
       if (redirect.operator === '<<<') {
+        if (redirect.owner === command.node.range.start) directStdinCommands.add(command.node)
         if (redirect.target?.value !== undefined) {
           command.inline = { language: 'bash', code: redirect.target.value, word: redirect.target }
           commands.push(...appendSource(analysis, redirect.target.value, 'bash', depth + 1, redirect.range))
@@ -196,9 +215,18 @@ function appendSource(
         hasUnresolvedInput = true
       }
     }
+    const upstream = commands.filter(
+      (other) =>
+        other !== command &&
+        other.node.range.end <= command.node.range.start &&
+        sharesPipeline(other.node, command.node)
+    )
     if (
       hasUnresolvedInput ||
-      (!command.inline && commands.some((other) => other !== command && other.node.pipeline === command.node.pipeline))
+      (!command.inline && commands.some((other) => other !== command && sharesPipeline(other.node, command.node))) ||
+      (command.inline &&
+        !directStdinCommands.has(command.node) &&
+        upstream.some((other) => !isStdinForwardingCat(other)))
     ) {
       analysis.diagnostics.push({ reason: 'unresolved-interpreter-input', range: command.node.range })
     }
@@ -301,7 +329,7 @@ function matchesDetector(
       return (
         INTERPRETERS.has(executable) &&
         commands.some(
-          (other) => other.node.pipeline === command.node.pipeline && ['curl', 'wget'].includes(other.executable)
+          (other) => sharesPipeline(other.node, command.node) && ['curl', 'wget'].includes(other.executable)
         )
       )
     case 'inline-interpreter':
@@ -352,16 +380,25 @@ export async function resolveInvocationCommands(
   dialect: CommandDialect
 ): Promise<{
   commands: CommandSemantics[]
+  assignments: CommandWord[]
   redirections: CommandRedirection[]
   heredocs: CommandHeredoc[]
   complete: boolean
   hasPowerShellAssignment: boolean
 }> {
   await initializeCommandParser()
-  const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+  const analysis: CommandAnalysis = {
+    sources: [],
+    commands: [],
+    assignments: [],
+    redirections: [],
+    heredocs: [],
+    diagnostics: []
+  }
   const commands = appendSource(analysis, command, dialect, 0)
   return {
     commands,
+    assignments: analysis.assignments,
     redirections: analysis.redirections,
     heredocs: analysis.heredocs,
     complete: analysis.diagnostics.length === 0,
@@ -387,8 +424,18 @@ export async function evaluateCommandPolicy(
     return { effect: 'deny', revision, hits: [], reason: t('command_approval.configuration_error') }
   }
   try {
-    const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+    const analysis: CommandAnalysis = {
+      sources: [],
+      commands: [],
+      assignments: [],
+      variables: [],
+      redirections: [],
+      heredocs: [],
+      diagnostics: []
+    }
     const commands = appendSource(analysis, input.command, input.dialect, 0)
+    const outsideMove = await findOutsideWorkspaceMove(commands, analysis, input)
+    const overwrite = await findOutsideWorkspaceOverwrite(commands, analysis, input)
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
         analysis.diagnostics.push({ reason: 'incomplete-command', range: command.node.range })
@@ -413,10 +460,17 @@ export async function evaluateCommandPolicy(
         }
         continue
       }
+      if (rule.selector.kind === 'detector' && rule.selector.name === 'outside-workspace-overwrite') {
+        if (overwrite.hit)
+          hits.push({ effect: rule.effect, ruleId: rule.id, reasonCode: rule.reasonCode, ...overwrite.hit })
+        continue
+      }
       const command = commands.find((candidate) =>
         rule.selector.kind === 'command'
           ? matchesCommandSelector(rule.selector, candidate)
-          : matchesDetector(rule.selector.name, candidate, commands, analysis)
+          : rule.selector.name === 'outside-workspace-move'
+            ? candidate === outsideMove
+            : matchesDetector(rule.selector.name, candidate, commands, analysis)
       )
       if (!command && rule.selector.kind === 'detector' && rule.selector.name === 'home-path') {
         const redirect = analysis.redirections.find(
@@ -455,6 +509,7 @@ export async function evaluateCommandPolicy(
       effect,
       revision,
       hits: relevant.map(({ ruleId, reasonCode, evidence, range }) => ({ ruleId, reasonCode, evidence, range })),
+      ...(commands.some(movesFiles) || overwrite.readsFiles ? { dependsOnFiles: true } : {}),
       ...(effect !== 'allow'
         ? {
             reason: relevant.length

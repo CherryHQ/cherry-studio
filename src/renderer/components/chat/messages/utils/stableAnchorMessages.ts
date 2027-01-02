@@ -1,4 +1,5 @@
 import type { AnchorMessage, MessageListItem } from '../types'
+import { getScheduledRunReport } from './scheduledRunReport'
 
 export interface StableAnchorMessagesCache {
   previous: AnchorMessage[]
@@ -13,7 +14,8 @@ function sameTopology(previous: AnchorMessage, message: MessageListItem): boolea
     previous.id === message.id &&
     previous.role === message.role &&
     previous.isActiveBranch === message.isActiveBranch &&
-    previous.isContextBoundary === message.isContextBoundary
+    previous.isContextBoundary === message.isContextBoundary &&
+    previous.reportRun?.runId === getScheduledRunReport(message)?.runId
   )
 }
 
@@ -43,7 +45,8 @@ export function stableAnchorMessages(
     id: message.id,
     role: message.role,
     isActiveBranch: message.isActiveBranch,
-    isContextBoundary: message.isContextBoundary
+    isContextBoundary: message.isContextBoundary,
+    reportRun: getScheduledRunReport(message)
   }))
   cache.previous = next
   return next

@@ -1,4 +1,4 @@
-import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import type { MockUsePreferenceUtils as PreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useLayoutEffect, useState } from 'react'
@@ -8,11 +8,8 @@ import { Button as ToolbarButton } from '@cherrystudio/ui/components/primitives/
 import { VoiceTargetManager } from '@renderer/services/voice/VoiceTargetManager'
 
 import { COMPOSER_INPUT_MAX_LENGTH } from '../composerDraft'
-import ComposerSurface, {
-  type ComposerDeferredIntent,
-  type ComposerSurfaceActions,
-  type ComposerSurfaceProps
-} from '../ComposerSurface'
+import type ComposerSurfaceComponent from '../ComposerSurface'
+import type { ComposerDeferredIntent, ComposerSurfaceActions, ComposerSurfaceProps } from '../ComposerSurface'
 import type { ComposerDraftToken } from '../tokens'
 
 const mocks = vi.hoisted(() => ({
@@ -57,9 +54,7 @@ vi.mock('@renderer/components/SendMessageButton', () => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string) => (key === 'chat.input.ai_disclaimer' ? '内容由 AI 生成，仅供参考' : key)
-  })
+  useTranslation: () => ({ t: (key: string) => key })
 }))
 
 vi.mock('../ComposerSurfaceRuntime', () => {
@@ -144,9 +139,17 @@ function Harness(overrides: Partial<ComposerSurfaceProps> = {}) {
   return <ComposerSurface {...props} />
 }
 
+let ComposerSurface: typeof ComposerSurfaceComponent
+let MockUsePreferenceUtils: typeof PreferenceUtils
+
 describe('deferred ComposerSurface', () => {
-  beforeEach(() => {
-    vi.stubGlobal('__APP_EDITION__', 'global')
+  beforeEach(async () => {
+    vi.resetModules()
+    const { MockUsePreference, MockUsePreferenceUtils: preferenceUtils } =
+      await import('@test-mocks/renderer/usePreference')
+    vi.doMock('@data/hooks/usePreference', () => MockUsePreference)
+    MockUsePreferenceUtils = preferenceUtils
+    ComposerSurface = (await import('../ComposerSurface')).default
     vi.stubGlobal('DataTransfer', FakeDataTransfer)
     mocks.runtimeIntent = undefined
     mocks.runtimeTokens = []
@@ -168,17 +171,6 @@ describe('deferred ComposerSurface', () => {
 
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
     expect(mocks.runtimeLoads).toBe(0)
-  })
-
-  it('shows the AI-generated content disclaimer only in the CN edition', () => {
-    const view = render(<Harness showAiDisclaimer />)
-
-    expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()
-
-    vi.stubGlobal('__APP_EDITION__', 'cn')
-    view.rerender(<Harness showAiDisclaimer />)
-
-    expect(screen.getByText('内容由 AI 生成，仅供参考')).toBeInTheDocument()
   })
 
   it('keeps a whitespace-only draft on the fallback without loading the runtime', () => {
@@ -613,18 +605,14 @@ describe('deferred ComposerSurface', () => {
     expect(runtime).toHaveTextContent('draft你好')
   })
 
-  it('does not swap the toolbar out from under a click when the runtime chunk is already warm', async () => {
-    const warm = render(<Harness />)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'warm' } })
-    await screen.findByTestId('composer-runtime')
-    warm.unmount()
+  it.each([false, true])('reopens directly in the loaded editor (compact: %s)', async (compactWhenSingleLine) => {
+    const view = render(<Harness key="first" text="First draft" />)
+    expect(await screen.findByTestId('composer-runtime')).toHaveTextContent('First draft')
 
-    render(<Harness />)
-    const send = screen.getByRole('button', { name: 'Send' })
-    fireEvent.pointerDown(send)
-    fireEvent.click(send)
+    view.rerender(<Harness key="second" compactWhenSingleLine={compactWhenSingleLine} text="Second draft" />)
 
-    expect(mocks.onSendDraft).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('composer-runtime')).toHaveTextContent('Second draft')
   })
 
   it('names the fallback pause action for screen readers', () => {

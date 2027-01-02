@@ -132,6 +132,19 @@ describe.skipIf(process.platform === 'win32')('SystemSpeechNativeClient with POS
     ).rejects.toMatchObject({ code: 'native_helper_failed' })
   })
 
+  it('reports the locale limit as its own failure instead of a broken helper', async () => {
+    const setup = await helper(
+      response({ ok: false, error: { code: 'locale_limit_reached', message: 'locale_limit_reached' } })
+    )
+    await expect(
+      new SystemSpeechNativeClient(setup).request({
+        operation: 'install_asr_assets',
+        locale: 'en-GB',
+        confirmDownload: true
+      })
+    ).rejects.toMatchObject({ code: 'locale_limit_reached' })
+  })
+
   it('does not attach sensitive stderr or provider messages as error causes', async () => {
     const secret = '/private/user/audio.wav sensitive transcript'
     for (const source of [
@@ -183,5 +196,70 @@ describe.skipIf(process.platform === 'win32')('SystemSpeechNativeClient with POS
         new SystemSpeechNativeClient(setup).request({ operation: 'capabilities', locale: 'en-US' })
       ).rejects.toMatchObject({ code: 'native_helper_failed' })
     }
+  })
+
+  it('parses a valid synthesize response after leading non-JSON stdout lines from a subprocess', async () => {
+    const request = {
+      operation: 'synthesize',
+      voiceId: 'voice.piper',
+      text: 'Bonjour',
+      outputPath: '/private/output.wav',
+      speed: 1
+    } as const satisfies NativeRequest
+    const result = {
+      voiceId: request.voiceId,
+      outputPath: request.outputPath,
+      sampleRate: 16000,
+      channels: 1,
+      frameCount: 27509
+    }
+    const payload = JSON.stringify({ ok: true, value: { operation: 'synthesize', result } })
+    const stdout = `[info] RustTts: loaded wrapper\r\n[info] engine created\r\n${payload}\r\n\n`
+    const setup = await helper(
+      `process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(${JSON.stringify(stdout)}))`
+    )
+
+    await expect(new SystemSpeechNativeClient(setup).request(request)).resolves.toEqual({
+      operation: 'synthesize',
+      result
+    })
+  })
+
+  it.each([
+    ['truncated JSON after leading logs', '[info] secret-stdout-canary\n{"ok":true,"value":{"operation":"synthesize"'],
+    [
+      'trailing dirty line after valid JSON',
+      `[info] lead\n${JSON.stringify({
+        ok: true,
+        value: {
+          operation: 'synthesize',
+          result: {
+            voiceId: 'voice.piper',
+            outputPath: '/private/output.wav',
+            sampleRate: 16000,
+            channels: 1,
+            frameCount: 27509
+          }
+        }
+      })}\n[info] trailing secret-stdout-canary\n`
+    ]
+  ])('rejects subprocess stdout with %s without leaking output', async (_label, stdout) => {
+    const setup = await helper(
+      `process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(${JSON.stringify(stdout)}))`
+    )
+
+    const error = await new SystemSpeechNativeClient(setup)
+      .request({
+        operation: 'synthesize',
+        voiceId: 'voice.piper',
+        text: 'Bonjour',
+        outputPath: '/private/output.wav',
+        speed: 1
+      })
+      .catch((err: unknown) => err)
+
+    expect(error).toMatchObject({ code: 'native_helper_failed', message: 'native_helper_failed' })
+    expect((error as Error).cause).toBeUndefined()
+    expect(String(error)).not.toContain('secret-stdout-canary')
   })
 })

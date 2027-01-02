@@ -3,14 +3,23 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
 
-import { createSdkMcpServer, startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import {
+  createSdkMcpServer,
+  startup,
+  tool,
+  type SDKUserMessage,
+  type SpawnOptions
+} from '@anthropic-ai/claude-agent-sdk'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { checkApprovalTrace } from '@test-helpers/approvalTrace'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -21,28 +30,44 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
-import { agentSessionMessageTable as sessionMessagesTable } from '@data/db/schemas/agentSessionMessage'
+import {
+  agentSessionMessagePartTable,
+  agentSessionMessageTable as sessionMessagesTable,
+  agentSessionToolOutputTable
+} from '@data/db/schemas/agentSessionMessage'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { readStoredAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
+import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
+import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { isMac } from '@main/core/platform'
+import { aiHandlers } from '@main/ipc/handlers/ai'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
@@ -51,10 +76,14 @@ import { fixture, spawnChild } from '../../../../../../packages/agent-runtime-cl
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeConnectInput } from '../../types'
 import type * as AgentSessionWarmup from '../agentSessionWarmup'
+import { ClaudeCodeProcessManager } from '../ClaudeCodeProcessManager'
 import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
+import { buildClaudeCodeHooks } from '../hooks'
+import { buildMcpServers, buildMcpToolMetadata } from '../mcpCatalog'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
+import { decisionToPermissionResult } from '../ToolApprovalRegistry'
 
 // Live tests start the CLI with its sandbox on; Linux CI jobs that install its dependencies set this flag.
 const hostCanSandbox = isMac || process.env.AGENT_SANDBOX_LINUX_TESTS === '1'
@@ -112,7 +141,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
       }
     },
-    settings: { mcpServers: options.mcpServers },
+    settings: { mcpServers: options.mcpServers, assistantFileToolsEnabled: Boolean(options.mcpServers?.files) },
     sdkModelId: 'claude-sonnet-4-6',
     connectionConfig: {
       rebuildSignature: 'native-test',
@@ -185,7 +214,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   return { ...test, sessionId, input, connect, events, wait, nativeInputs }
 }
 
-function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
+function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>, reconcile = false) {
   const agentId = randomUUID()
   const modelId = 'native-test::claude-sonnet-4-6'
   dbh.db.insert(userProviderTable).values({ providerId: 'native-test', name: 'Test', orderKey: 'a0' }).run()
@@ -213,7 +242,7 @@ function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
     validateSession: () => {},
     connect: async (input) => {
       const connection = await test.connect(undefined, undefined, false, input)
-      vi.spyOn(connection, 'reconcile').mockResolvedValue('current')
+      if (!reconcile) vi.spyOn(connection, 'reconcile').mockResolvedValue('current')
       return connection
     }
   })
@@ -235,6 +264,525 @@ function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
   })
   return { agentId, modelId, service, unexpected } as const
 }
+
+it.each(['A idle Stop', 'B MCP rebuild'])(
+  '%s with large Claude history',
+  async (scenario) => {
+    const reportScale = process.env.CHERRY_27170_SCALE === 'report'
+    const serverId = 'catalog'
+    const toolName = `mcp__${serverId}__lookup`
+    const toolCallId = 'toolu_historical'
+    const toolOutput = 'Historical tool output '.repeat(5000)
+    let toolOutputBytes = Buffer.byteLength(toolOutput)
+    const test = await desktop({
+      mcpServers: {
+        [serverId]: createSdkMcpServer({
+          name: serverId,
+          tools: [tool('lookup', 'Look up an entry', {}, async () => ({ content: [{ type: 'text', text: 'Found' }] }))]
+        })
+      }
+    })
+    const { agentId, modelId, service } = setupBackgroundReply(test, true)
+    MockApplicationUtils.setService('AiStreamManager', new AiStreamManager())
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: () => [{ id: toolName, name: 'lookup', description: 'Look up an entry' }]
+    })
+    MockApplicationUtils.setService('McpRuntimeService', { getConnectedServerInstructions: () => undefined })
+    MockApplicationUtils.setService('ApiGatewayService', {
+      getInternalGatewayOrigin: () => test.options.env?.ANTHROPIC_BASE_URL
+    })
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
+    dbh.db.insert(mcpServerTable).values({ id: serverId, name: 'Original catalog', type: 'inMemory' }).run()
+    dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: serverId }).run()
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        defaultChatEndpoint: 'anthropic-messages',
+        endpointConfigs: { 'anthropic-messages': { baseUrl: test.options.env?.ANTHROPIC_BASE_URL } }
+      })
+      .where(eq(userProviderTable.providerId, 'native-test'))
+      .run()
+    const request = await ports.build()
+    ports.build.mockImplementation(
+      async (
+        sessionId,
+        _resume,
+        model,
+        reasoningEffort,
+        fastMode,
+        knowledgeBaseIds,
+        serviceTier,
+        headless,
+        permissionMode
+      ) => {
+        const config = await ports.derive(
+          sessionId,
+          model,
+          reasoningEffort,
+          fastMode,
+          knowledgeBaseIds,
+          serviceTier,
+          headless,
+          permissionMode
+        )
+        if (!config.ok)
+          throw mockMainLoggerService.warn.mock.calls.at(-1)?.[1]?.error ?? new Error('Unroutable fixture')
+        return {
+          ...request,
+          connectionConfig: config.config,
+          settings: {
+            ...request.settings,
+            mcpToolMetadata: await buildMcpToolMetadata(agentService.getAgent(agentId)!)
+          }
+        }
+      }
+    )
+
+    const sessionId = test.sessionId
+    const topicId = `agent-session:${sessionId}`
+    const context = prepareClaudeBranch(sessionId, test.configDir)
+    const nativeId = context.nativeThreadId!
+    contexts.activateContext(context.id, nativeId, { supersedeSession: false })
+    const history: Array<{ id: string; sources: string[] }> = []
+    const native: Array<
+      | ReturnType<typeof assistantMessage>
+      | {
+          type: 'user'
+          uuid: string
+          message: SDKUserMessage['message']
+        }
+    > = []
+    for (let turn = 0; turn < 160; turn++) {
+      const user = test.input(`Historical prompt ${turn}`).message
+      bindNativeInput(sessionId, context.id, user)
+      native.push({
+        type: 'user',
+        uuid: user.id,
+        message: { role: 'user', content: `Historical prompt ${turn}` }
+      })
+      const reply = messages.saveMessage({
+        sessionId,
+        message: { role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      dbh.db.transaction((tx) => messages.stampMessageContextTx(tx, sessionId, [reply.id], context.id))
+      const answer = assistantMessage(
+        nativeId,
+        Array.from({ length: 50 }, (_, part) => ({
+          type: 'text' as const,
+          text: `Historical answer ${turn}.${part}`.padEnd(reportScale ? 1480 : 0, ' File content from the archive.'),
+          citations: null
+        }))
+      )
+      answer.message.id = `msg_history_${turn}`
+      const sources = [answer.uuid]
+      if (turn < 3 || reportScale) {
+        const callId = turn === 0 ? toolCallId : `toolu_history_${turn}`
+        const result = `Read result for turn ${turn}\n`
+        const output =
+          turn === 0
+            ? toolOutput
+            : reportScale
+              ? result.padEnd(turn % 4 === 0 ? 36000 : 2400, ' Archived file line.\n')
+              : result
+        if (turn !== 0) toolOutputBytes += Buffer.byteLength(output)
+        const first = assistantMessage(nativeId, [
+          ...(turn === 0
+            ? [{ type: 'thinking' as const, thinking: 'Historical reasoning', signature: 'fixture' }]
+            : []),
+          {
+            type: 'tool_use',
+            id: callId,
+            name: turn === 0 ? toolName : turn === 2 && !reportScale ? 'mcp__removed__legacy' : 'Read',
+            input: turn === 0 ? { lookup: 'history' } : { file_path: `/workspace/history-${turn}.txt` }
+          }
+        ])
+        first.message.id = turn === 0 ? 'msg_historical_tool' : `msg_history_tool_${turn}`
+        first.message.stop_reason = 'tool_use'
+        native.push(first, {
+          type: 'user',
+          uuid: randomUUID(),
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: callId, content: output }] }
+        })
+        sources.unshift(first.uuid)
+      }
+      native.push(answer)
+      history.push({ id: user.id, sources: [] }, { id: reply.id, sources })
+    }
+    const archiveDir = path.join(
+      test.configDir,
+      'projects',
+      (await realpath(test.options.cwd)).replace(/[^a-zA-Z0-9]/g, '-')
+    )
+    await mkdir(archiveDir, { recursive: true })
+    await writeFile(
+      path.join(archiveDir, `${nativeId}.jsonl`),
+      native
+        .map((entry, index) =>
+          JSON.stringify({
+            ...entry,
+            isSidechain: false,
+            sessionId: nativeId,
+            cwd: test.options.cwd,
+            parentUuid: native[index - 1]?.uuid ?? null,
+            timestamp: new Date(1700000000000 + index).toISOString()
+          })
+        )
+        .join('\n') + '\n'
+    )
+
+    const seed = await test.connect(nativeId, undefined, true, { sessionId, agentId, modelId })
+    const initial = await test.wait('message-projection', (event) => event.projection.messages.length >= 320)
+    const sources = new Map(initial.projection.messages.map((message) => [message.id, message]))
+    const projection = new RootMessageProjection(context.id, { lastPos: messages.lastTimelinePosition(sessionId) })
+    for (const reply of history.filter(({ sources }) => sources.length)) {
+      const parts = reply.sources.map((id) => sources.get(id)!)
+      expect(parts.every(Boolean)).toBe(true)
+      projection.accept(
+        { contextId: context.id, messages: parts, live: reply.sources, removed: [], replaces: {} },
+        reply.id
+      )
+      messages.replaceMessageParts(sessionId, reply.id, projection.partBody(reply.id), projection.checkpoint())
+    }
+    await seed.close()
+    const entryConnection = () => service['ensureSessionConnection'](sessionId)
+    const connection = (await entryConnection())!
+    await connection.drainChildWrites!()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    const reasoning = { startedAt: 1700000000000, thinkingMs: 270 }
+    const firstReply = history[1].id
+    const stored = () =>
+      readStoredAgentSessionPath(dbh.db, sessionId).map(
+        ({ id }) => [id, messages.getStoredMessageParts(sessionId, id)] as const
+      )
+    const ledger = new RootMessageProjection(context.id, { lastPos: messages.lastTimelinePosition(sessionId) })
+    const first = sources.get(history[1].sources[0])!
+    ledger.accept({
+      contextId: context.id,
+      live: [],
+      removed: [],
+      replaces: {},
+      refresh: [first.id],
+      messages: [
+        {
+          ...first,
+          parts: first.parts.map((part) =>
+            part.type === 'reasoning'
+              ? { ...part, providerMetadata: { ...part.providerMetadata, cherry: reasoning } }
+              : part
+          )
+        }
+      ]
+    })
+    messages.replaceMessageParts(sessionId, firstReply, ledger.partBody(firstReply), ledger.checkpoint())
+    const before = stored()
+    const storedToolOutputs = () =>
+      dbh.db
+        .select({
+          toolCallId: agentSessionToolOutputTable.toolCallId,
+          partId: agentSessionToolOutputTable.partId,
+          output: agentSessionToolOutputTable.output
+        })
+        .from(agentSessionToolOutputTable)
+        .where(eq(agentSessionToolOutputTable.sessionId, sessionId))
+        .orderBy(agentSessionToolOutputTable.toolCallId, agentSessionToolOutputTable.partId)
+        .all()
+        .filter((output) => output.toolCallId !== toolCallId)
+    const beforeToolOutputs = reportScale ? storedToolOutputs() : undefined
+    const partCount = before.reduce((sum, [, parts]) => sum + parts.length, 0)
+    const partPayloadBytes = reportScale
+      ? dbh.db
+          .select({ bytes: sql<number>`sum(length(cast(${agentSessionMessagePartTable.payload} as blob)))` })
+          .from(agentSessionMessagePartTable)
+          .where(eq(agentSessionMessagePartTable.sessionId, sessionId))
+          .get()!.bytes
+      : undefined
+    expect(before.map(([id]) => id)).toEqual(history.map(({ id }) => id))
+    expect(history.length).toBeGreaterThanOrEqual(300)
+    expect(partCount).toBeGreaterThanOrEqual(8000)
+    expect(JSON.stringify(before[1])).toContain('$deferredToolResult')
+    expect(JSON.stringify(before[1])).toContain('"thinkingMs":270')
+    const entry = service['entries'].get(sessionId)!
+    const prediction = new AbortController()
+    entry.prediction = { replyId: firstReply, modelId, controller: prediction, result: new Promise(() => {}) }
+
+    const runtimeEvents = service as unknown as {
+      handleRuntimeEvent(entry: unknown, event: AgentRuntimeEvent): void | Promise<void>
+    }
+    using observed = vi.spyOn(runtimeEvents, 'handleRuntimeEvent')
+    using interrupt = vi.spyOn(connection, 'interrupt')
+    using close = vi.spyOn(connection, 'close')
+    using closeForEdit = vi.spyOn(connection, 'closeForEdit')
+    using refresh = vi.spyOn(ClaudeOwner.prototype, 'refresh')
+    using replace = vi.spyOn(messages, 'replaceMessageParts')
+    using saveProjection = reportScale ? vi.spyOn(contexts, 'saveRootProjectionTx') : undefined
+    const lag = monitorEventLoopDelay({ resolution: 1 })
+    async function measure(label: string, action: () => Promise<void>) {
+      for (const spy of [observed, interrupt, close, closeForEdit, refresh, replace]) spy.mockClear()
+      saveProjection?.mockClear()
+      lag.enable()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      lag.reset()
+      const started = performance.now()
+      let elapsedMs: number
+      try {
+        await action()
+        elapsedMs = Math.round(performance.now() - started)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      } finally {
+        lag.disable()
+      }
+      const stats = {
+        elapsedMs,
+        maxEventLoopDelayMs: Math.round(lag.max / 1e6),
+        interrupt: interrupt.mock.calls.length,
+        close: close.mock.calls.length,
+        closeForEdit: closeForEdit.mock.calls.length,
+        refresh: refresh.mock.calls.length,
+        replaceMessageParts: replace.mock.calls.length,
+        fullRootProjections: observed.mock.calls.filter(
+          ([, event]) =>
+            event.type === 'message-projection' && !event.toolOwner && event.projection.messages.length >= 320
+        ).length
+      }
+      const rootCheckpointBytes = saveProjection?.mock.calls.map(([, , checkpoint]) =>
+        Buffer.byteLength(JSON.stringify(checkpoint.root))
+      )
+      console.info(
+        label,
+        JSON.stringify({
+          messages: history.length,
+          parts: partCount,
+          ...stats,
+          ...(reportScale && {
+            partPayloadBytes,
+            toolOutputBytes,
+            deferredNonMcpOutputs: beforeToolOutputs?.length,
+            saveRootProjectionTx: rootCheckpointBytes?.length,
+            rootCheckpointBytes
+          })
+        })
+      )
+      return stats
+    }
+    async function continueOn(current: AgentRuntimeConnection) {
+      observed.mockClear()
+      const input = test.input('Continue the session')
+      await current.send(input)
+      const continuation = await test.request()
+      expect(JSON.stringify(continuation.body.messages).match(/Historical prompt 159/g)).toHaveLength(1)
+      continuation.reply.block({ type: 'text', text: 'Continuation received' })
+      continuation.reply.finish()
+      await expect.poll(() => observed.mock.calls.some(([, event]) => event.type === 'turn-complete')).toBe(true)
+      expect(observed.mock.calls.filter(([, event]) => event.type === 'error')).toEqual([])
+    }
+    if (scenario === 'A idle Stop') {
+      const stats = await measure(scenario, async () => {
+        await aiHandlers['ai.stream.abort']({ topicId }, { senderId: null })
+      })
+      expect(prediction.signal.aborted).toBe(true)
+      if (reportScale) expect.soft(stats.elapsedMs).toBeLessThan(1000)
+      expect.soft(stats).toMatchObject({
+        interrupt: 0,
+        close: 0,
+        closeForEdit: 0,
+        refresh: 0,
+        replaceMessageParts: 0,
+        fullRootProjections: 0
+      })
+      expect.soft(stored()).toEqual(before)
+      const next = (await entryConnection())!
+      expect.soft(next).toBe(connection)
+      await continueOn(next)
+      return
+    }
+
+    using reconcile = vi.spyOn(connection, 'reconcile')
+    let rebuilt: AgentRuntimeConnection | undefined
+    const stats = await measure(scenario, async () => {
+      dbh.db.update(mcpServerTable).set({ name: 'Renamed catalog' }).where(eq(mcpServerTable.id, serverId)).run()
+      rebuilt = await entryConnection()
+      await rebuilt!.drainChildWrites!()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    })
+    if (reportScale) expect(stats.maxEventLoopDelayMs).toBeLessThan(5000)
+    await expect(reconcile.mock.results[0].value).resolves.toBe('rebuild')
+    expect(rebuilt).not.toBe(connection)
+    const after = stored()
+    const ids = (snapshot: ReturnType<typeof stored>) =>
+      snapshot.map(([id, parts]) => [id, parts.map(({ partId }) => partId)])
+    expect(ids(after)).toEqual(ids(before))
+    expect(after.slice(2)).toEqual(before.slice(2))
+    expect(after[1][1].filter(({ payload }) => payload.type !== 'dynamic-tool')).toEqual(
+      before[1][1].filter(({ payload }) => payload.type !== 'dynamic-tool')
+    )
+    if (reportScale) expect(storedToolOutputs()).toEqual(beforeToolOutputs)
+    const rebuiltParts = messages.getSessionMessage(sessionId, firstReply).data.parts
+    expect(rebuiltParts?.find((part) => part.type === 'dynamic-tool')).toMatchObject({
+      title: 'Renamed catalog: lookup',
+      output: { content: toolOutput, metadata: { serverId, serverName: 'Renamed catalog' } }
+    })
+    expect
+      .soft(rebuiltParts?.find((part) => part.type === 'reasoning'))
+      .toMatchObject({ providerMetadata: { cherry: reasoning } })
+    if (!reportScale) {
+      const legacyParts = messages.getSessionMessage(sessionId, history[5].id).data.parts
+      expect(
+        legacyParts?.find((part) => part.type === 'dynamic-tool' && part.toolCallId === 'toolu_history_2')
+      ).toMatchObject({
+        title: 'removed: legacy',
+        output: { metadata: { type: 'mcp', name: 'legacy', serverName: 'removed', serverId: 'removed' } }
+      })
+      expect(stats).toMatchObject({
+        interrupt: 0,
+        close: 1,
+        closeForEdit: 1,
+        refresh: 2,
+        replaceMessageParts: 1,
+        fullRootProjections: 1
+      })
+    }
+
+    await continueOn(rebuilt!)
+  },
+  120000
+)
+
+it.each(['current Stop', 'baseline Stop'] as const)(
+  '%s retires a disconnected idle Claude owner before the next send',
+  async (scenario) => {
+    const test = await desktop()
+    const { service } = setupBackgroundReply(test, true)
+    const processManager = new ClaudeCodeProcessManager()
+    MockApplicationUtils.setService('ClaudeCodeProcessManager', processManager)
+    MockApplicationUtils.setService('AiStreamManager', new AiStreamManager())
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
+    using spawn = vi.spyOn(processManager, 'spawn')
+    let sourceLost = false
+    const deliverClose = Promise.withResolvers<void>()
+    const observe = ClaudeFeed.prototype.observe
+    // Hold the terminal batch so Stop runs after native loss and before Main retires the connection.
+    using feed = vi
+      .spyOn(ClaudeFeed.prototype, 'observe')
+      .mockImplementation(function (this: ClaudeFeed, sink, recover) {
+        return observe.call(
+          this,
+          async (batch) => {
+            if (batch.events.some((event) => event.type === 'closed' && event.reason === 'source-lost')) {
+              sourceLost = true
+              await deliverClose.promise
+            }
+            return sink(batch)
+          },
+          recover
+        )
+      })
+    const runtimeEvents = service as unknown as {
+      handleRuntimeEvent(entry: unknown, event: AgentRuntimeEvent): void | Promise<void>
+    }
+    using observed = vi.spyOn(runtimeEvents, 'handleRuntimeEvent')
+    const sessionId = test.sessionId
+    const first = test.input('First prompt')
+    const connection = (await service['ensureSessionConnection'](sessionId))!
+    await connection.send(first)
+    const request = await test.request()
+    request.reply.block({ type: 'text', text: 'First answer' })
+    request.reply.finish()
+    await connection.drainChildWrites!()
+    expect(connection.isIdleForStop?.()).toBe(true)
+    expect(service.isSessionBusy(sessionId)).toBe(false)
+    expect(spawn).toHaveBeenCalledOnce()
+    expect(feed).toHaveBeenCalled()
+
+    const interrupt = connection.interrupt!.bind(connection)
+    using retire = vi.spyOn(connection, 'interrupt').mockImplementation(() => {
+      deliverClose.resolve()
+      return interrupt()
+    })
+    using close = vi.spyOn(connection, 'closeForEdit')
+    using reconcile = vi.spyOn(connection, 'reconcile')
+    const { connectionConfig } = await ports.build()
+    try {
+      const child = spawn.mock.results[0].value
+      expect(child.kill('SIGTERM')).toBe(true)
+      await expect.poll(() => sourceLost).toBe(true)
+      expect(spawn.mock.calls[0][1]?.terminalReason).toBeDefined()
+      const idleAfterExit = connection.isIdleForStop?.()
+      if (scenario === 'baseline Stop') Object.defineProperty(connection, 'isIdleForStop', { value: undefined })
+      await aiHandlers['ai.stream.abort']({ topicId: `agent-session:${sessionId}` }, { senderId: null })
+      const retired = close.mock.calls.length
+
+      await ports.derive.withImplementation(
+        async () => ({ ok: true, config: connectionConfig }),
+        async () => {
+          const next = (await service['ensureSessionConnection'](sessionId))!
+          const outcome = await Promise.resolve(next.send(test.input('Next prompt'))).then(
+            () => 'acknowledged',
+            (error: Error) => error.message
+          )
+          console.info(scenario, {
+            idleAfterExit,
+            retired,
+            reusedConnection: next === connection,
+            reconcile: await reconcile.mock.results[0]?.value,
+            send: outcome
+          })
+          expect(outcome).toBe('acknowledged')
+          expect(retire).toHaveBeenCalledOnce()
+          expect(retired).toBe(1)
+          expect(next).not.toBe(connection)
+        }
+      )
+    } finally {
+      deliverClose.resolve()
+    }
+    const nextRequest = await test.request()
+    expect(JSON.stringify(nextRequest.body.messages)).toContain('Next prompt')
+    nextRequest.reply.block({ type: 'text', text: 'Next answer' })
+    nextRequest.reply.finish()
+    await expect.poll(() => observed.mock.calls.filter(([, event]) => event.type === 'turn-complete').length).toBe(2)
+    expect(spawn).toHaveBeenCalledTimes(2)
+  },
+  30000
+)
+
+it.each(['native active', 'run active', 'pending submission', 'exited before stderr drain'] as const)(
+  'interrupts and closes a host-idle Claude connection with %s',
+  async (condition) => {
+    const test = await desktop()
+    const { service } = setupBackgroundReply(test)
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
+    const connection = (await service['ensureSessionConnection'](test.sessionId))!
+    const state = connection as unknown as {
+      handle: ClaudeThreadHandle
+      runActive: boolean
+      pendingSubmissions: number
+      processDiagnostics: ClaudeCodeProcessDiagnostics
+    }
+    await connection.drainChildWrites!()
+    expect(connection.isIdleForStop?.()).toBe(true)
+    using nativeState = vi.spyOn(state.handle.claude, 'state')
+    if (condition === 'native active') {
+      const idle = state.handle.claude.state()
+      nativeState.mockReturnValue({ ...idle, active: true })
+    }
+    if (condition === 'run active') state.runActive = true
+    if (condition === 'pending submission') state.pendingSubmissions = 1
+    if (condition === 'exited before stderr drain') {
+      state.processDiagnostics.exitCode = 0
+      expect(state.processDiagnostics.terminalReason).toBeUndefined()
+      expect(connection.isIdleForStop?.()).toBe(false)
+    }
+    expect(service.isSessionBusy(test.sessionId)).toBe(false)
+    using interrupt = vi.spyOn(connection, 'interrupt')
+    using close = vi.spyOn(connection, 'closeForEdit')
+
+    await service.stopSession(test.sessionId, 'user-requested')
+
+    expect(interrupt).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
+  }
+)
 
 it('continues product history and keeps SDK background notifications in one Main reply', async () => {
   const test = await desktop()
@@ -1214,13 +1762,34 @@ it.each(['managed', 'external', 'failure', 'history'])(
     request.reply.block({ type: 'text', text: 'Image received' })
     request.reply.finish()
     await test.wait('turn-complete')
+
+    if (kind === 'external') {
+      const followUp = 'What color was the image?'
+      await connection.send(test.input(followUp))
+      const replay = await test.request()
+      const users = replay.body.messages.filter((message) => message.role === 'user')
+      const imagePrompt = users.findIndex(
+        ({ content }) =>
+          Array.isArray(content) && content.some((part) => part.type === 'text' && part.text === 'Describe this image')
+      )
+      expect(users[imagePrompt]?.content).toContainEqual({ type: 'image', source: image.source })
+      const followUpPrompt = users.findIndex(
+        ({ content }) =>
+          content === followUp ||
+          (Array.isArray(content) && content.some((part) => part.type === 'text' && part.text === followUp))
+      )
+      expect(followUpPrompt).toBeGreaterThan(imagePrompt)
+      replay.reply.block({ type: 'text', text: 'The image is blue' })
+      replay.reply.finish()
+      await expect.poll(() => test.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+    }
   },
   30000
 )
 
 // Switching input ownership to the package must retain native images and tool-readable attachment paths.
 it('submits native image blocks and local document paths through the common owner', async () => {
-  const test = await desktop({ mcpServers: { 'assistant-files': createSdkMcpServer({ name: 'assistant-files' }) } })
+  const test = await desktop({ mcpServers: { files: createSdkMcpServer({ name: 'files' }) } })
   const attachment = `${test.options.cwd}/details.txt`
   await writeFile(attachment, 'Local attachment')
   const fileEntryId = randomUUID()
@@ -1994,6 +2563,246 @@ it.each([
     expect(getSentryLogContext({ ...records[0], level: 'error' }) !== undefined).toBe(eligible)
     wire.exit()
   }
+)
+
+// Catches a task run that fails when structured-output retries run out; the run keeps its reply as the report.
+it('finishes the turn when Claude runs out of structured-output retries', async () => {
+  const wire = wireProcess()
+  const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+  const connection = await test.connect()
+  const context = sessionContexts(test.sessionId).find((context) => context.nativeThreadId)!
+  await connection.send(test.input('Report as JSON'))
+  await expect.poll(() => wire.inputs.length).toBe(1)
+  wire.send({
+    type: 'result',
+    subtype: 'error_max_structured_output_retries',
+    uuid: randomUUID(),
+    session_id: context.nativeThreadId!,
+    user_message_uuid: wire.inputs[0].uuid,
+    duration_ms: 1,
+    duration_api_ms: 1,
+    is_error: true,
+    num_turns: 1,
+    stop_reason: null,
+    total_cost_usd: 0,
+    errors: ['Structured output retries exhausted'],
+    modelUsage: {},
+    permission_denials: [],
+    usage: {
+      input_tokens: 1,
+      output_tokens: 0,
+      output_tokens_details: { thinking_tokens: 0 },
+      fallback_credit: null,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+      iterations: [],
+      server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 },
+      service_tier: 'standard',
+      inference_geo: 'us',
+      speed: 'standard'
+    }
+  })
+  await test.wait('turn-complete')
+  expect(test.events.some((event) => event.type === 'error')).toBe(false)
+  wire.exit()
+})
+it.each(['auto', 'bypassPermissions'] as const)(
+  'rejects a managed fallback from %s before approving tools',
+  async (permissionMode) => {
+    const test = await desktop({
+      permissionMode,
+      managedSettings: { permissions: { disableAutoMode: 'disable', disableBypassPermissionsMode: 'disable' } }
+    })
+    const agentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
+    const snapshot = await createClaudeAgentToolPolicySnapshot(agentService.getAgent(agentId)!)
+    const built = await ports.build()
+    built.settings.toolPolicySnapshot = snapshot
+    built.connectionConfig.live.toolPolicy.permissionMode = permissionMode
+    const connection = await test.connect()
+    await connection.send(test.input('Inspect the workspace'))
+    await expect
+      .poll(() => test.events.find((event) => event.type === 'error'), { timeout: 15000 })
+      .toMatchObject({ error: expect.objectContaining({ message: expect.stringContaining('effective: default') }) })
+    expect(snapshot.getPermissionMode()).not.toBe(permissionMode)
+    expect(test.events.some((event) => event.type === 'turn-complete')).toBe(false)
+  },
+  30000
+)
+
+it.each([
+  ['direct', 'allow'],
+  ['direct', 'deny'],
+  ['direct', 'revoke'],
+  ['task', 'allow'],
+  ['task', 'deny'],
+  ['task', 'revoke']
+] as const)(
+  'honors a live MCP ask over a stale SDK allowlist through the %s bridge on %s',
+  async (route, answer) => {
+    const name = 'mcp__docs__lookup'
+    const id = 'toolu_lookup'
+    const events: string[] = []
+    const steps: string[] = []
+    const test = await desktop({ tools: [], allowedTools: [name] })
+    const { agentId, service } = setupBackgroundReply(test)
+    const { sessionId } = test
+    dbh.db.insert(mcpServerTable).values({ id: 'docs', name: 'docs', type: 'inMemory', isActive: true }).run()
+    dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: 'docs' }).run()
+    const agent = agentService.getAgent(agentId)!
+    const runtime = new McpRuntimeService()
+    const listTools = () => [
+      {
+        id: name,
+        name: 'lookup',
+        description: 'Look up an entry',
+        inputSchema: { type: 'object', properties: { key: { type: 'string' } } }
+      }
+    ]
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools,
+      onToolsCacheUpdated: () => ({ dispose: () => {} })
+    })
+    MockApplicationUtils.setService('McpRuntimeService', runtime)
+    if (route === 'task') MockApplicationUtils.setService('McpTaskService', new McpTaskService())
+    const send = (path: string, toolName: string, args: unknown) => {
+      steps.push(toolName === 'lookup' && JSON.stringify(args) === '{"key":"a"}' ? 'Send(1,1)' : 'Send(1,2)')
+      events.push(`sent ${path} ${toolName} ${JSON.stringify(args)}`)
+      return { content: [{ type: 'text', text: 'Found' }] }
+    }
+    vi.spyOn(runtime as any, 'getOrCreateConnection').mockResolvedValue({
+      listTools: async () => {
+        events.push('discover')
+        if (answer === 'revoke') {
+          mcpServerService.update('docs', { isActive: false })
+          steps.push('Stop(1)')
+        }
+        return listTools()
+      },
+      callTool: async (toolName: string, args: unknown) => send('direct', toolName, args),
+      callToolOrTask: async (toolName: string, args: unknown) => ({
+        kind: 'complete',
+        result: send('task', toolName, args)
+      })
+    })
+    const mounted = new Set<string>()
+    const snapshot = await createClaudeAgentToolPolicySnapshot(agent)
+    const interaction = () => ({ currentTurn: 'interactive', userResponse: 'stream' }) as const
+    MockApplicationUtils.setService('ClaudeCodeSessionStateService', {
+      getToolPolicySnapshot: () => snapshot,
+      disposeToolPolicySnapshot: vi.fn()
+    })
+    vi.spyOn(service, 'getInteractionState').mockImplementation(interaction)
+    const session = agentSessionService.getById(sessionId)
+    const gate = createClaudeGate(mounted)
+    const hooks = buildClaudeCodeHooks({
+      sessionId,
+      cwd: test.options.cwd,
+      agentDataPath: test.options.cwd,
+      mountedServers: mounted,
+      gate,
+      builtinRole: undefined,
+      pluginDirectories: new Map(),
+      supportsImages: false,
+      sandboxed: false
+    })
+    const callback = gate.wrap(
+      async () => {
+        throw new Error('Unexpected native fallback')
+      },
+      decisionToPermissionResult,
+      sessionId,
+      () => snapshot,
+      interaction,
+      () => (request) => {
+        events.push(`card ${request.toolName} ${request.toolCallId}`)
+        steps.push('Begin(1)')
+        const approved = answer !== 'deny'
+        const receipt = toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        expect(receipt).toMatchObject({ sessionId, toolCallId: id })
+        steps.push(approved ? 'Answer(1,1)' : 'Stop(1)')
+      }
+    )
+    const built = await ports.build()
+    const servers = buildMcpServers(
+      session,
+      agent,
+      mounted,
+      undefined,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      gate.consume
+    )
+    const docs = servers?.docs
+    if (docs?.type !== 'sdk') throw new Error('Missing SDK bridge')
+    // Observe the actual SDK request before the bridge unwraps the transport metadata.
+    const connect = docs.instance.connect.bind(docs.instance)
+    docs.instance.connect = async (transport) => {
+      await connect(transport)
+      const receive = transport.onmessage
+      transport.onmessage = (message, extra) => {
+        if ('method' in message && message.method === 'tools/call') {
+          events.push(`bridge ${message.params?._meta?.['claudecode/toolUseId']}`)
+        }
+        return receive?.(message, extra)
+      }
+    }
+    built.options.mcpServers = servers
+    built.options.hooks = hooks
+    const guard = gate.guard
+    vi.spyOn(gate, 'guard').mockImplementation((...args) => {
+      events.push(`hook ${args[1].toolName} ${args[3]}`)
+      return guard(...args)
+    })
+    built.options.canUseTool = callback
+    mcpServerService.update('docs', { toolSettings: { lookup: { autoApprove: false } } })
+    const connection = await test.connect()
+    await connection.send(test.input('Look up the entry'))
+    const first = await test.request()
+    first.reply.block({ type: 'tool_use', id, name, input: { key: 'a' } })
+    first.reply.finish('tool_use')
+    const second = await test.request()
+    second.reply.block({ type: 'text', text: 'Done' })
+    second.reply.finish()
+    await test.wait('turn-complete')
+    expect(events).toEqual([
+      `hook ${name} ${id}`,
+      `card ${name} ${id}`,
+      ...(answer === 'deny' ? [] : [`bridge ${id}`, 'discover']),
+      ...(answer === 'allow' ? [`sent ${route} lookup {"key":"a"}`] : [])
+    ])
+    expect(toolApprovalRegistry.size()).toBe(0)
+    const end = answer === 'allow' ? 'sent' : 'dead'
+    await checkApprovalTrace(steps, end)
+
+    // Probe a second in-process client holding the mounted transport, outside the SDK.
+    const [tx, rx] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'approval-audit', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
+    await docs.instance.connect(rx)
+    try {
+      await client.connect(tx)
+      for (const call of [
+        { name: 'lookup', arguments: { key: 'a' }, _meta: { 'claudecode/toolUseId': id } },
+        { name: 'lookup', arguments: { key: 'b' }, _meta: { 'claudecode/toolUseId': id } },
+        { name: 'lookup', arguments: { key: 'a' } }
+      ]) {
+        await expect(client.callTool(call)).rejects.toThrow(/No matching approval/)
+      }
+    } finally {
+      await client.close()
+    }
+    await checkApprovalTrace(steps, end)
+  },
+  30000
 )
 
 // Catches a mid-turn mode switch that only reaches the next turn: the real SDK subprocess would run

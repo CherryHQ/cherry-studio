@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 
 import { runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 
+import { chatArgs } from '../src/configuration'
 import { CodexSession, listCodexBuiltinCommands, type CodexSessionEvent } from '../src/session'
 import { createPeer } from './peer'
 
@@ -12,12 +13,13 @@ async function openSession(
     approvalPolicy: 'on-request'
     approvalsReviewer: 'user' | 'auto_review' | 'guardian_subagent'
     sandbox: { type: 'workspaceWrite' }
-  }
+  },
+  options: Pick<Parameters<typeof CodexSession.open>[0], 'outputSchema' | 'threadMcps'> = {}
 ) {
   const peer = createPeer()
   const events: CodexSessionEvent[] = []
   const opened = CodexSession.open(
-    { cwd: '/workspace', headless: false, signal: new AbortController().signal },
+    { cwd: '/workspace', headless: false, signal: new AbortController().signal, ...options },
     {
       connect: (_args, handlers) => peer.connect(handlers),
       approve,
@@ -199,6 +201,35 @@ it('undoes only the native tail, including an interrupted turn that predates thi
   }
 })
 
+// Catches a run result schema missing from prompt turns or forced onto a slash command's turn.
+it('sends the output schema with prompt turns and leaves slash command turns free', async () => {
+  const outputSchema = { type: 'object', properties: {}, required: [], additionalProperties: false }
+  const { peer, session, complete } = await openSession(undefined, {}, undefined, { outputSchema })
+  try {
+    const sent = session.send([{ type: 'text', text: 'run the task' }])
+    const prompt = await peer.read()
+    expect(prompt).toMatchObject({ method: 'turn/start', params: { outputSchema } })
+    peer.send({ id: prompt.id, result: { turn: { id: 'prompt-turn' } } })
+    await sent
+    complete('prompt-turn')
+
+    const command = session.executeCommand({ name: 'design', args: 'review this', inputId: runtimeId('command') })
+    const discovery = await peer.read()
+    peer.send({
+      id: discovery.id,
+      result: { data: [{ skills: [{ name: 'design', path: '/workspace/design/SKILL.md', description: 'Design' }] }] }
+    })
+    const commandTurn = await peer.read()
+    expect(commandTurn.method).toBe('turn/start')
+    expect(commandTurn.params).not.toHaveProperty('outputSchema')
+    peer.send({ id: commandTurn.id, result: { turn: { id: 'command-turn' } } })
+    complete('command-turn')
+    await command
+  } finally {
+    peer.close()
+  }
+})
+
 it('executes the exported clear alias and publishes the new thread identity', async () => {
   const { peer, session, events } = await openSession()
   try {
@@ -210,6 +241,53 @@ it('executes the exported clear alias and publishes the new thread identity', as
     await sent
     expect(session.id).toBe('fresh')
     expect(events).toContainEqual({ type: 'thread-changed', threadId: 'fresh' })
+  } finally {
+    peer.close()
+  }
+})
+
+it('keeps both thread MCP servers on fork and attributes a tool result to the second server', async () => {
+  const catalog = { name: 'catalog', url: 'http://localhost/catalog', headers: {}, approvedTools: ['lookup'] }
+  const stock = { name: 'stock', url: 'http://localhost/stock', headers: { 'X-Site': 'pine' }, approvedTools: [] }
+  const { peer, session, events } = await openSession(undefined, {}, undefined, { threadMcps: [catalog, stock] })
+  try {
+    const forked = session.send([{ type: 'text', text: '/fork' }])
+    const request = await peer.read()
+    expect(request).toMatchObject({
+      method: 'thread/fork',
+      params: {
+        threadId: 'thread',
+        config: {
+          'mcp_servers.catalog.url': catalog.url,
+          'mcp_servers.catalog.tools.lookup.approval_mode': 'approve',
+          'mcp_servers.stock.url': stock.url,
+          'mcp_servers.stock.http_headers': stock.headers
+        }
+      }
+    })
+    peer.send({ id: request.id, result: { thread: { id: 'forked' } } })
+    await forked
+
+    const sent = session.send([{ type: 'text', text: 'Check stock for P-24' }])
+    const turn = await peer.read()
+    expect(turn).toMatchObject({ method: 'turn/start', params: { threadId: 'forked' } })
+    peer.send({ id: turn.id, result: { turn: { id: 'check' } } })
+    await sent
+    const input = { sku: 'P-24' }
+    const result = { content: [{ type: 'text', text: '37' }] }
+    const item = {
+      id: 'query',
+      type: 'mcpToolCall',
+      server: stock.name,
+      tool: 'lookup',
+      arguments: input,
+      status: 'completed',
+      result
+    }
+    peer.send({ method: 'item/completed', params: { threadId: 'forked', turnId: 'check', item } })
+    peer.send({ method: 'turn/completed', params: { threadId: 'forked', turn: { id: 'check', status: 'completed' } } })
+    expect(events).toContainEqual({ type: 'tool', itemId: 'query', name: 'mcp__stock__lookup', input })
+    expect(events).toContainEqual({ type: 'tool-result', itemId: 'query', output: result, failed: false })
   } finally {
     peer.close()
   }
@@ -528,6 +606,8 @@ it('observes the native goal and controls it during a Plan turn without losing s
     peer.send({ id: goal.id, result: { goal: savedGoal } })
     const session = await opened
     const commands = CodexSession.listBuiltinCommands(session)
+    expect(commands.find(({ name }) => name === 'clear')).toMatchObject({ aliases: ['new'], requiresIdle: true })
+    expect(commands.find(({ name }) => name === 'goal')?.requiresIdle).toBeUndefined()
     expect(commands.find(({ name }) => name === 'goal')).toMatchObject({
       goalStatus: true,
       subcommands: ['pause', 'resume', 'clear']
@@ -894,5 +974,697 @@ it('routes output deltas and completion for detached commandExecution items afte
     ])
   } finally {
     peer.close()
+  }
+})
+
+it('re-hydrates a completed subagent when completion arrives while an earlier thread/read is still in flight', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-race')
+
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-race',
+        item: {
+          type: 'subAgentActivity',
+          id: 'call_race_1',
+          kind: 'started',
+          agentThreadId: 'child-race-1',
+          agentPath: '/root/worker'
+        }
+      }
+    })
+    const firstRead = await peer.read()
+    expect(firstRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-race-1', includeTurns: true }
+    })
+
+    // Completion arrives while the initial thread/read is still in flight and stops polling.
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-race',
+        item: {
+          type: 'subAgentActivity',
+          id: 'subagent-done-1',
+          kind: 'completed',
+          agentThreadId: 'child-race-1',
+          agentPath: '/root/worker'
+        }
+      }
+    })
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-update',
+          threadId: 'child-race-1',
+          status: 'completed'
+        })
+      )
+    })
+
+    peer.send({
+      id: firstRead.id,
+      result: { thread: { id: 'child-race-1', turns: [] } }
+    })
+
+    const finalRead = await peer.read()
+    expect(finalRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-race-1', includeTurns: true }
+    })
+    peer.send({
+      id: finalRead.id,
+      result: {
+        thread: {
+          id: 'child-race-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'commandExecution',
+                  id: 'child-cmd-1',
+                  command: ['/bin/zsh', '-lc', 'pwd'],
+                  status: 'completed'
+                },
+                {
+                  type: 'agentMessage',
+                  id: 'child-msg-1',
+                  text: 'Final summary'
+                }
+              ]
+            }
+          ]
+        }
+      }
+    })
+
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-item',
+          threadId: 'child-race-1',
+          complete: true,
+          item: expect.objectContaining({ id: 'child-cmd-1', type: 'commandExecution' })
+        })
+      )
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-item',
+          threadId: 'child-race-1',
+          complete: true,
+          item: expect.objectContaining({ id: 'child-msg-1', type: 'agentMessage', text: 'Final summary' })
+        })
+      )
+    })
+
+    complete('turn-race')
+  } finally {
+    peer.close()
+  }
+})
+
+it('re-hydrates a child thread on turn/completed after a failed in-flight thread/read', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-err')
+
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-err',
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'call_spawn_err',
+          tool: 'spawnAgent',
+          status: 'inProgress',
+          receiverThreadIds: ['child-err-1']
+        }
+      }
+    })
+    const firstRead = await peer.read()
+    expect(firstRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-err-1', includeTurns: true }
+    })
+
+    peer.send({
+      method: 'turn/completed',
+      params: {
+        threadId: 'child-err-1',
+        turn: { id: 'child-turn-1', status: 'completed' }
+      }
+    })
+    // Completing the parent turn stops the polling interval so only the queued hydration can recover.
+    complete('turn-err')
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'finished')).toBe(true))
+
+    peer.send({
+      id: firstRead.id,
+      error: { code: -32000, message: 'rollout not ready' }
+    })
+
+    const retryRead = await peer.read()
+    expect(retryRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-err-1', includeTurns: true }
+    })
+    peer.send({
+      id: retryRead.id,
+      result: {
+        thread: {
+          id: 'child-err-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'agentMessage',
+                  id: 'child-err-msg',
+                  text: 'Recovered after rollout error'
+                }
+              ]
+            }
+          ]
+        }
+      }
+    })
+
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-item',
+          threadId: 'child-err-1',
+          complete: true,
+          item: expect.objectContaining({
+            id: 'child-err-msg',
+            type: 'agentMessage',
+            text: 'Recovered after rollout error'
+          })
+        })
+      )
+    })
+  } finally {
+    peer.close()
+  }
+})
+
+it('routes shared turns and approvals by thread and keeps the other session alive after interruption', async () => {
+  const peer = createPeer()
+  const connect = vi.fn((_args: string[], handlers: Parameters<typeof peer.connect>[0]) => peer.connect(handlers))
+  const pool = CodexSession.createPool({ cwd: '/workspace', headless: false, placement: 'shared', connect })
+  const signal = new AbortController().signal
+  async function open(id: string, first = false) {
+    const events: CodexSessionEvent[] = []
+    const approve = vi.fn(async () => ({ approved: true }))
+    const host = { approve, emit: (event: CodexSessionEvent) => events.push(event) }
+    const opening = pool.open({ signal }, host)
+    if (first) await peer.handshake()
+    const models = await peer.read()
+    expect(models.method).toBe('model/list')
+    peer.send({ id: models.id, result: { data: [] } })
+    const thread = await peer.read()
+    peer.send({
+      id: thread.id,
+      result: { thread: { id }, model: 'model', approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } }
+    })
+    const session = await opening
+    const sending = session.send([{ type: 'text', text: 'hello' }])
+    const turn = await peer.read()
+    expect(turn).toMatchObject({ method: 'turn/start', params: { threadId: id } })
+    peer.send({ id: turn.id, result: { turn: { id: 'same' } } })
+    await sending
+    return { events, approve, session, host }
+  }
+  try {
+    const a = await open('a', true)
+    const b = await open('b')
+    expect(connect).toHaveBeenCalledTimes(1)
+    await expect(pool.open({ signal, restore: { threadId: 'a', kind: 'required' } }, b.host)).rejects.toThrow(
+      'already bound'
+    )
+    function delta(threadId: string) {
+      peer.send({
+        method: 'item/agentMessage/delta',
+        params: { threadId, turnId: 'same', itemId: 'message', delta: threadId }
+      })
+    }
+    delta('a')
+    delta('b')
+    delta('unknown')
+    for (const threadId of ['b', 'unknown']) {
+      peer.send({
+        id: threadId,
+        method: 'item/fileChange/requestApproval',
+        params: { threadId, turnId: 'same', itemId: 'edit' }
+      })
+      expect(await peer.read()).toMatchObject(
+        threadId === 'b' ? { result: { decision: 'accept' } } : { error: { code: -32602 } }
+      )
+    }
+    expect(a.approve).not.toHaveBeenCalled()
+    expect(b.approve).toHaveBeenCalledTimes(1)
+    const stopping = a.session.interrupt()
+    const interrupt = await peer.read()
+    expect(interrupt).toMatchObject({ method: 'turn/interrupt', params: { threadId: 'a', turnId: 'same' } })
+    peer.send({ id: interrupt.id, result: {} })
+    await stopping
+    const closing = a.session.close()
+    peer.send({ method: 'turn/completed', params: { threadId: 'a', turn: { id: 'same', status: 'interrupted' } } })
+    await closing
+    delta('b')
+    const text = (events: CodexSessionEvent[]) => events.flatMap((e) => (e.type === 'text-append' ? [e.text] : []))
+    expect(text(a.events)).toEqual(['a'])
+    expect(text(b.events)).toEqual(['b', 'b'])
+    peer.stdout.destroy()
+    await vi.waitFor(() => expect(b.events).toContainEqual(expect.objectContaining({ type: 'disconnected' })))
+    expect(a.events.some((e) => e.type === 'disconnected')).toBe(false)
+    await b.session.close()
+  } finally {
+    peer.close()
+  }
+})
+
+it('cancels one pending shared open without breaking its peer or routing a late response', async () => {
+  const peer = createPeer()
+  const pool = CodexSession.createPool({
+    cwd: '/workspace',
+    headless: false,
+    placement: 'shared',
+    connect: (_args, handlers) => peer.connect(handlers)
+  })
+  const first = new AbortController()
+  const host = { approve: async () => ({ approved: false }), emit: vi.fn() }
+  const opening = pool.open({ signal: first.signal }, host)
+  await peer.handshake()
+  const one = await peer.read()
+  const second = pool.open({ signal: new AbortController().signal }, host)
+  const two = await peer.read()
+  first.abort()
+  await expect(opening).rejects.toMatchObject({ name: 'AbortError' })
+  peer.send({ id: one.id, result: { data: [] } })
+  peer.send({ id: two.id, result: { data: [] } })
+  const request = await peer.read()
+  expect(request.method).toBe('thread/start')
+  peer.send({ id: request.id, result: { thread: { id: 'survivor' }, model: 'model' } })
+  const session = await second
+  expect(session.id).toBe('survivor')
+  await session.close()
+  expect(peer.stdin.writableEnded).toBe(true)
+})
+
+it('preserves native skill and /init parsing when prefixContent is attached and commits on userMessage echo only', async () => {
+  const { peer, session, complete } = await openSession()
+  const skill = { name: 'design', path: '/workspace/design/SKILL.md' }
+  const identity = { type: 'text' as const, text: '<agent_identity>\nfact\n</agent_identity>' }
+  try {
+    const skillPlaced = vi.fn()
+    const skillSent = session.send([{ type: 'text', text: '/design review this' }], 'msg-skill', {
+      prefixContent: [identity],
+      onPrefixPlaced: skillPlaced
+    })
+    const discovery = await peer.read()
+    expect(discovery.method).toBe('skills/list')
+    peer.send({ id: discovery.id, result: { data: [{ skills: [{ ...skill, description: 'Review design' }] }] } })
+    const skillTurn = await peer.read()
+    expect(skillTurn).toMatchObject({
+      method: 'turn/start',
+      params: {
+        input: [identity, { type: 'skill', ...skill }, { type: 'text', text: 'review this' }]
+      }
+    })
+    peer.send({ id: skillTurn.id, result: { turn: { id: 't-skill' } } })
+    await skillSent
+    expect(skillPlaced).not.toHaveBeenCalled()
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 't-skill',
+        item: { type: 'userMessage', id: 'u-skill', clientId: 'msg-skill' }
+      }
+    })
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 't-skill',
+        item: { type: 'userMessage', id: 'u-skill', clientId: 'msg-skill' }
+      }
+    })
+    expect(skillPlaced).toHaveBeenCalledTimes(1)
+    expect(skillPlaced).toHaveBeenCalledWith('t-skill')
+    complete('t-skill')
+
+    const initPlaced = vi.fn()
+    const initSent = session.send([{ type: 'text', text: '/init focus on tests' }], 'msg-init', {
+      prefixContent: [identity],
+      onPrefixPlaced: initPlaced
+    })
+    const initTurn = await peer.read()
+    expect(initTurn).toMatchObject({
+      method: 'turn/start',
+      params: {
+        input: [identity, { type: 'text', text: expect.stringContaining('Create or update an AGENTS.md file') }]
+      }
+    })
+    peer.send({ id: initTurn.id, result: { turn: { id: 't-init' } } })
+    await initSent
+    expect(initPlaced).not.toHaveBeenCalled()
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 't-init',
+        item: { type: 'userMessage', id: 'u-init', clientId: 'msg-init' }
+      }
+    })
+    expect(initPlaced).toHaveBeenCalledTimes(1)
+    expect(initPlaced).toHaveBeenCalledWith('t-init')
+    complete('t-init')
+
+    const clearPlaced = vi.fn()
+    const clearSent = session.send([{ type: 'text', text: '/clear' }], 'msg-clear', {
+      prefixContent: [identity],
+      onPrefixPlaced: clearPlaced
+    })
+    const clearReq = await peer.read()
+    expect(clearReq.method).toBe('thread/start')
+    peer.send({ id: clearReq.id, result: { thread: { id: 'thread-cleared' }, model: 'model' } })
+    await clearSent
+    expect(clearPlaced).not.toHaveBeenCalled()
+  } finally {
+    peer.close()
+  }
+})
+
+it('fires onPrefixPlaced on matching userMessage echo even when interrupted and skips missing or mismatched echoes', async () => {
+  const { peer, session } = await openSession()
+  const identity = { type: 'text' as const, text: '<agent_identity>\nfact\n</agent_identity>' }
+  try {
+    const echoedPlaced = vi.fn()
+    const first = session.send([{ type: 'text', text: 'first' }], 'msg-echo', {
+      prefixContent: [identity],
+      onPrefixPlaced: echoedPlaced
+    })
+    const firstTurn = await peer.read()
+    peer.send({ id: firstTurn.id, result: { turn: { id: 't-echo' } } })
+    await first
+    peer.send({
+      method: 'item/started',
+      params: { threadId: 'thread', turnId: 't-echo', item: { type: 'userMessage', id: 'u-1', clientId: 'msg-echo' } }
+    })
+    peer.send({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 't-echo', status: 'interrupted' } }
+    })
+    expect(echoedPlaced).toHaveBeenCalledTimes(1)
+    expect(echoedPlaced).toHaveBeenCalledWith('t-echo')
+
+    const missingEchoPlaced = vi.fn()
+    const second = session.send([{ type: 'text', text: 'second' }], 'msg-missing', {
+      prefixContent: [identity],
+      onPrefixPlaced: missingEchoPlaced
+    })
+    const secondTurn = await peer.read()
+    peer.send({ id: secondTurn.id, result: { turn: { id: 't-missing' } } })
+    await second
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 't-missing',
+        item: { type: 'userMessage', id: 'u-2', clientId: 'other-id' }
+      }
+    })
+    peer.send({
+      method: 'turn/completed',
+      params: { threadId: 'thread', turn: { id: 't-missing', status: 'interrupted' } }
+    })
+    expect(missingEchoPlaced).not.toHaveBeenCalled()
+  } finally {
+    peer.close()
+  }
+})
+
+it('coalesces bare upstream thread/reverted notifications with local /undo across all orderings', async () => {
+  const { peer, session, events } = await openSession()
+  const reverted = () =>
+    events.filter(
+      (event): event is Extract<CodexSessionEvent, { type: 'thread-reverted' }> => event.type === 'thread-reverted'
+    )
+  try {
+    // 1. Upstream ordering: bare notification arrives BEFORE thread/revert response.
+    events.length = 0
+    const undoFirst = session.executeCommand({ name: 'undo', args: '' })
+    const list1 = await peer.read()
+    peer.send({ id: list1.id, result: { data: [{ id: 'turn-undo-1', status: 'completed' }] } })
+    const revert1 = await peer.read()
+    expect(revert1).toMatchObject({
+      method: 'thread/revert',
+      params: { threadId: 'thread', beforeTurnId: 'turn-undo-1' }
+    })
+    peer.send({ method: 'thread/reverted', params: { threadId: 'thread' } })
+    await Promise.resolve()
+    expect(reverted()).toEqual([])
+    peer.send({ id: revert1.id, result: { thread: { id: 'thread' } } })
+    await undoFirst
+    expect(reverted()).toEqual([{ type: 'thread-reverted', threadId: 'thread', beforeTurnId: 'turn-undo-1' }])
+
+    // 2. Reverse ordering: thread/revert response arrives BEFORE bare notification.
+    events.length = 0
+    const undoSecond = session.executeCommand({ name: 'undo', args: '' })
+    const list2 = await peer.read()
+    peer.send({ id: list2.id, result: { data: [{ id: 'turn-undo-2', status: 'completed' }] } })
+    const revert2 = await peer.read()
+    peer.send({ id: revert2.id, result: { thread: { id: 'thread' } } })
+    await undoSecond
+    peer.send({ method: 'thread/reverted', params: { threadId: 'thread' } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reverted()).toEqual([{ type: 'thread-reverted', threadId: 'thread', beforeTurnId: 'turn-undo-2' }])
+
+    // 3. Failed revert without notification emits nothing; with concurrent bare notification emits bare revert.
+    events.length = 0
+    const failedClean = session.executeCommand({ name: 'undo', args: '' })
+    const list3 = await peer.read()
+    peer.send({ id: list3.id, result: { data: [{ id: 'turn-undo-3', status: 'completed' }] } })
+    const revert3 = await peer.read()
+    peer.send({ id: revert3.id, error: { code: -32000, message: 'revert failed' } })
+    await expect(failedClean).rejects.toThrow('revert failed')
+    expect(reverted()).toEqual([])
+
+    events.length = 0
+    const failedWithExternal = session.executeCommand({ name: 'undo', args: '' })
+    const list4 = await peer.read()
+    peer.send({ id: list4.id, result: { data: [{ id: 'turn-undo-4', status: 'completed' }] } })
+    const revert4 = await peer.read()
+    peer.send({ method: 'thread/reverted', params: { threadId: 'thread' } })
+    await Promise.resolve()
+    peer.send({ id: revert4.id, error: { code: -32000, message: 'concurrent revert' } })
+    await expect(failedWithExternal).rejects.toThrow('concurrent revert')
+    expect(reverted()).toEqual([{ type: 'thread-reverted', threadId: 'thread' }])
+
+    // 4. Standalone external bare notification (including after a new send clears stale ack) emits bare revert.
+    events.length = 0
+    peer.send({ method: 'thread/reverted', params: { threadId: 'thread' } })
+    await vi.waitFor(() => {
+      expect(reverted()).toEqual([{ type: 'thread-reverted', threadId: 'thread' }])
+    })
+  } finally {
+    peer.close()
+  }
+})
+
+it('marks /fork thread-changed events as preservesHistory and omits it on /clear', async () => {
+  const { peer, session, events } = await openSession()
+  try {
+    events.length = 0
+    const clearCall = session.executeCommand({ name: 'clear', args: '' })
+    const clearReq = await peer.read()
+    expect(clearReq.method).toBe('thread/start')
+    peer.send({ id: clearReq.id, result: { thread: { id: 'thread-after-clear' }, model: 'model' } })
+    await clearCall
+
+    const clearEvent = events.find(
+      (event): event is Extract<CodexSessionEvent, { type: 'thread-changed' }> =>
+        event.type === 'thread-changed' && event.threadId === 'thread-after-clear'
+    )
+    expect(clearEvent).toEqual({ type: 'thread-changed', threadId: 'thread-after-clear' })
+    expect(clearEvent?.preservesHistory).toBeUndefined()
+
+    events.length = 0
+    const forkCall = session.executeCommand({ name: 'fork', args: '' })
+    const forkReq = await peer.read()
+    expect(forkReq.method).toBe('thread/fork')
+    peer.send({ id: forkReq.id, result: { thread: { id: 'thread-after-fork' }, model: 'model' } })
+    await forkCall
+
+    const forkEvent = events.find(
+      (event): event is Extract<CodexSessionEvent, { type: 'thread-changed' }> =>
+        event.type === 'thread-changed' && event.threadId === 'thread-after-fork'
+    )
+    expect(forkEvent).toEqual({
+      type: 'thread-changed',
+      threadId: 'thread-after-fork',
+      preservesHistory: true
+    })
+  } finally {
+    peer.close()
+  }
+})
+
+it('serializes stdio MCP servers in chatArgs as a TOML inline env table, envVars, and thread/start config', async () => {
+  const args = chatArgs({
+    headless: false,
+    mcp: {
+      name: 'cherry_studio',
+      command: '/usr/bin/node',
+      args: ['-e', 'console.log(1)'],
+      env: { ELECTRON_RUN_AS_NODE: '1', NODE_USE_ENV_PROXY: '0', 'ProgramFiles(x86)': 'C:\\x86', 'MY.KEY': 'v' },
+      envVars: ['CHERRY_MCP_TOKEN'],
+      approvedTools: ['knowledge__kb_search']
+    }
+  })
+  expect(args).toEqual([
+    '-c',
+    'mcp_servers.cherry_studio.command="/usr/bin/node"',
+    '-c',
+    'mcp_servers.cherry_studio.args=["-e","console.log(1)"]',
+    '-c',
+    'mcp_servers.cherry_studio.env={ELECTRON_RUN_AS_NODE="1", NODE_USE_ENV_PROXY="0", "ProgramFiles(x86)"="C:\\\\x86", "MY.KEY"="v"}',
+    '-c',
+    'mcp_servers.cherry_studio.env_vars=["CHERRY_MCP_TOKEN"]',
+    '-c',
+    'mcp_servers.cherry_studio.enabled=true',
+    '-c',
+    'mcp_servers.cherry_studio.tools.knowledge__kb_search.approval_mode="approve"'
+  ])
+
+  const { parse: parseToml } = await import('smol-toml')
+  const envOverride = args.find((arg) => arg.startsWith('mcp_servers.cherry_studio.env='))
+  expect(envOverride).toBeDefined()
+  const parsedConfig = parseToml(envOverride!) as {
+    mcp_servers: { cherry_studio: { env: Record<string, string> } }
+  }
+  expect(parsedConfig.mcp_servers.cherry_studio.env).toEqual({
+    ELECTRON_RUN_AS_NODE: '1',
+    NODE_USE_ENV_PROXY: '0',
+    'ProgramFiles(x86)': 'C:\\x86',
+    'MY.KEY': 'v'
+  })
+
+  const peer = createPeer()
+  const opened = CodexSession.open(
+    {
+      cwd: '/workspace',
+      headless: false,
+      signal: new AbortController().signal,
+      threadMcp: {
+        name: 'cherry_studio',
+        command: '/usr/bin/node',
+        args: ['-e', '1'],
+        env: { NODE_USE_ENV_PROXY: '0' },
+        envVars: ['CHERRY_MCP_TOKEN'],
+        approvedTools: ['skills__read_skill']
+      }
+    },
+    {
+      connect: (_args, handlers) => peer.connect(handlers),
+      approve: async () => ({ approved: false }),
+      emit: () => {}
+    }
+  )
+  try {
+    await peer.handshake()
+    const models = await peer.read()
+    peer.send({ id: models.id, result: { data: [] } })
+    const start = await peer.read()
+    expect(start).toMatchObject({
+      method: 'thread/start',
+      params: {
+        config: {
+          'mcp_servers.cherry_studio.command': '/usr/bin/node',
+          'mcp_servers.cherry_studio.args': ['-e', '1'],
+          'mcp_servers.cherry_studio.env': { NODE_USE_ENV_PROXY: '0' },
+          'mcp_servers.cherry_studio.env_vars': ['CHERRY_MCP_TOKEN'],
+          'mcp_servers.cherry_studio.enabled': true,
+          'mcp_servers.cherry_studio.tools.skills__read_skill.approval_mode': 'approve'
+        }
+      }
+    })
+    peer.send({ id: start.id, result: { thread: { id: 'stdio-thread' } } })
+    await opened
+  } finally {
+    peer.close()
+  }
+})
+
+it('serializes process-level stdio MCP servers in openThread for both headless and interactive sessions', async () => {
+  for (const headless of [true, false]) {
+    const peer = createPeer()
+    const opened = CodexSession.open(
+      {
+        cwd: '/workspace',
+        headless,
+        signal: new AbortController().signal,
+        mcp: {
+          name: 'cherry_studio',
+          command: '/usr/bin/node',
+          args: ['/tmp/shim.cjs'],
+          env: { NODE_USE_ENV_PROXY: '0' },
+          envVars: ['CHERRY_MCP_TOKEN'],
+          approvedTools: ['knowledge__kb_search']
+        }
+      },
+      {
+        connect: (_args, handlers) => peer.connect(handlers),
+        approve: async () => ({ approved: false }),
+        emit: () => {}
+      }
+    )
+    try {
+      await peer.handshake()
+      const models = await peer.read()
+      expect(models.method).toBe('model/list')
+      peer.send({ id: models.id, result: { data: [] } })
+      if (headless) {
+        const configRead = await peer.read()
+        expect(configRead.method).toBe('config/read')
+        peer.send({ id: configRead.id, result: { config: { mcp_servers: { legacy: {} } } } })
+      }
+      const start = await peer.read()
+      expect(start).toMatchObject({
+        method: 'thread/start',
+        params: {
+          config: {
+            'mcp_servers.cherry_studio.command': '/usr/bin/node',
+            'mcp_servers.cherry_studio.args': ['/tmp/shim.cjs'],
+            'mcp_servers.cherry_studio.env': { NODE_USE_ENV_PROXY: '0' },
+            'mcp_servers.cherry_studio.env_vars': ['CHERRY_MCP_TOKEN'],
+            'mcp_servers.cherry_studio.enabled': true,
+            ...(headless ? { 'mcp_servers.legacy.enabled': false } : {})
+          }
+        }
+      })
+      peer.send({
+        id: start.id,
+        result: {
+          thread: { id: headless ? 'headless-stdio' : 'interactive-stdio' },
+          approvalPolicy: headless ? 'never' : 'on-request',
+          sandbox: { type: headless ? 'readOnly' : 'workspaceWrite' }
+        }
+      })
+      await opened
+    } finally {
+      peer.close()
+    }
   }
 })

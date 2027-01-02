@@ -29,13 +29,18 @@ import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
-import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
+import { checkName, getName, readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
-import { isMarkdownNote } from '@shared/utils/markdownNotes'
+import {
+  decodeMarkdownNote,
+  isMarkdownNote,
+  type MarkdownNoteFallbackEncodingMap,
+  visibleNoteImportName
+} from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('FileStorage')
 
@@ -44,7 +49,9 @@ function normalizeTrashPath(filePath: string): string {
 }
 
 // Missing or destroyed sender window falls back to the unparented overload.
-function resolveSaveDialogParent(event: Electron.IpcMainInvokeEvent): Electron.BrowserWindow | undefined {
+function resolveSaveDialogParent(
+  event: Pick<Electron.IpcMainInvokeEvent, 'sender'>
+): Electron.BrowserWindow | undefined {
   const window = BrowserWindow.fromWebContents(event.sender)
   return window && !window.isDestroyed() ? window : undefined
 }
@@ -319,8 +326,11 @@ class FileStorage {
   }
 
   public createTempFile = async (_: Electron.IpcMainInvokeEvent, fileName: string): Promise<string> => {
+    const tempDir = this.tempDir
+    await assertOutsideManagedStorageMutation(tempDir)
+    await fs.promises.mkdir(tempDir, { recursive: true })
     // `fileName` is renderer-supplied; basename it so a value like `../../evil` can't escape tempDir.
-    return path.join(this.tempDir, `temp_file_${uuidv4()}_${path.basename(fileName)}`)
+    return path.join(tempDir, `temp_file_${uuidv4()}_${path.basename(fileName)}`)
   }
 
   public writeFile = async (
@@ -343,7 +353,7 @@ class FileStorage {
     // `finalName` is deduplicated by `getName`, so it never exists on disk.
     // `exists` must report whether the *requested* name is already taken,
     // which is what the notes rename flow relies on.
-    const requestedPath = path.join(dirPath, sanitizeFilename(safeName) + (isFile ? '.md' : ''))
+    const requestedPath = path.join(dirPath, getName(dirPath, safeName, isFile, false) + (isFile ? '.md' : ''))
     const exists = fs.existsSync(requestedPath)
 
     logger.debug(`File name guard: ${fileName} -> ${finalName}, exists: ${exists}`)
@@ -397,7 +407,7 @@ class FileStorage {
   }
 
   public save = async (
-    event: Electron.IpcMainInvokeEvent,
+    event: Pick<Electron.IpcMainInvokeEvent, 'sender'>,
     fileName: string,
     content: string,
     options?: SaveDialogOptions
@@ -457,7 +467,8 @@ class FileStorage {
   public batchUploadMarkdownFiles = async (
     _: Electron.IpcMainInvokeEvent,
     filePaths: string[],
-    targetPath: string
+    targetPath: string,
+    fallbackEncodings?: MarkdownNoteFallbackEncodingMap
   ): Promise<{
     fileCount: number
     folderCount: number
@@ -469,20 +480,25 @@ class FileStorage {
 
       const basePath = path.resolve(targetPath)
       await assertOutsideManagedStorageMutation(basePath)
-      const markdownFiles = filePaths.filter((filePath) => isMarkdownNote(path.basename(filePath)))
+      const markdownEntries: Array<{ filePath: string; sourceIndex: number }> = []
+      for (const [sourceIndex, filePath] of filePaths.entries()) {
+        if (isMarkdownNote(path.basename(filePath))) {
+          markdownEntries.push({ filePath, sourceIndex })
+        }
+      }
 
-      const skippedFiles = filePaths.length - markdownFiles.length
+      const skippedFiles = filePaths.length - markdownEntries.length
 
-      if (markdownFiles.length === 0) {
+      if (markdownEntries.length === 0) {
         return { fileCount: 0, folderCount: 0, skippedFiles, failedFiles: 0 }
       }
 
       // Collect unique folders needed
       const foldersSet = new Set<string>()
-      const fileOperations: Array<{ sourcePath: string; targetDir: string; name: string }> = []
+      const fileOperations: Array<{ sourceIndex: number; sourcePath: string; targetDir: string; name: string }> = []
       let failedFiles = 0
 
-      for (const filePath of markdownFiles) {
+      for (const { filePath, sourceIndex } of markdownEntries) {
         try {
           // Get relative path if file is from a directory upload
           const fileName = path.basename(filePath)
@@ -503,12 +519,17 @@ class FileStorage {
 
           // Build target directory path
           for (const part of folderParts) {
-            targetDir = path.join(targetDir, part)
+            targetDir = path.join(targetDir, visibleNoteImportName(part))
             foldersSet.add(targetDir)
           }
 
           // Determine final file name
-          fileOperations.push({ sourcePath: filePath, targetDir, name: fileName.slice(0, fileName.lastIndexOf('.')) })
+          fileOperations.push({
+            sourceIndex,
+            sourcePath: filePath,
+            targetDir,
+            name: visibleNoteImportName(fileName.slice(0, fileName.lastIndexOf('.')))
+          })
         } catch (error) {
           failedFiles += 1
           logger.error('Failed to prepare file operation:', error as Error, { filePath })
@@ -537,7 +558,10 @@ class FileStorage {
         const results = await Promise.allSettled(
           batch.map(async (op) => {
             // Read from source and write to target in Main process
-            const content = await fs.promises.readFile(op.sourcePath, 'utf-8')
+            const content = decodeMarkdownNote(
+              await fs.promises.readFile(op.sourcePath),
+              fallbackEncodings?.[op.sourceIndex]
+            )
             await this.noteImportWriteLock.runExclusive(async () => {
               const { safeName } = await this.fileNameGuard(_, op.targetDir, op.name, true)
               await fs.promises.writeFile(path.join(op.targetDir, safeName + '.md'), content, { flag: 'wx' })

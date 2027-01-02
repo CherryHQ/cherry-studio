@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-03-reply-illustrations.md
+2026-11-03-reply-illustrations.md: af1ba306f6cfb59ba8aa5dbcf7c3f1f9cb383dc2
+2026-11-03-reply-illustrations.zh.md: af999f650597429faf706a326dafba42a5c6d037

@@ -1,7 +1,8 @@
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpBackgroundTask, AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
+import type { AcpBackgroundTask, AcpHarnessAdapter, AcpTurnUsage } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { codeBuddyCli } from './cli'
+import { projectCodeBuddyToolCall } from './tools'
 
 function isIdleCodeBuddyState(state: unknown): boolean {
   if (state === 'idle') return true
@@ -21,9 +22,88 @@ function parseSessionUpdateEnvelope(params: unknown): ParsedSessionUpdateEnvelop
   return { sessionId: record.sessionId, update }
 }
 
+interface CodeBuddyUsageEntry {
+  readonly requestId?: string
+  readonly messageId?: string
+  readonly usage: AcpTurnUsage
+}
+
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
+function maxTokenCount(values: readonly (number | undefined)[]): number | undefined {
+  let result: number | undefined
+  for (const value of values) {
+    if (value !== undefined && (result === undefined || value > result)) result = value
+  }
+  return result
+}
+
+function parseCodeBuddyUsage(raw: unknown): AcpTurnUsage | undefined {
+  const usage = acpConfigRecord(raw)
+  if (!usage) return undefined
+  const inputTokens = nonNegativeInt(usage.prompt_tokens)
+  const outputTokens = nonNegativeInt(usage.completion_tokens)
+  if (inputTokens === undefined || outputTokens === undefined) return undefined
+  const totalTokens = nonNegativeInt(usage.total_tokens) ?? inputTokens + outputTokens
+  const promptDetails = acpConfigRecord(usage.prompt_tokens_details)
+  const completionDetails = acpConfigRecord(usage.completion_tokens_details)
+  const cachedReadTokens = maxTokenCount([
+    nonNegativeInt(usage.prompt_cache_hit_tokens),
+    nonNegativeInt(promptDetails?.cached_tokens),
+    nonNegativeInt(usage.cache_read_input_tokens),
+    nonNegativeInt(usage.cached_tokens)
+  ])
+  const cachedWriteTokens = maxTokenCount([
+    nonNegativeInt(usage.prompt_cache_write_tokens),
+    nonNegativeInt(usage.cache_creation_input_tokens)
+  ])
+  const thoughtTokens = maxTokenCount([
+    nonNegativeInt(usage.completion_thinking_tokens),
+    nonNegativeInt(completionDetails?.reasoning_tokens)
+  ])
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(cachedReadTokens !== undefined && { cachedReadTokens }),
+    ...(cachedWriteTokens !== undefined && { cachedWriteTokens }),
+    ...(thoughtTokens !== undefined && { thoughtTokens })
+  }
+}
+
+function sumTurnUsage(entries: readonly AcpTurnUsage[]): AcpTurnUsage | undefined {
+  if (entries.length === 0) return undefined
+  let inputTokens = 0
+  let outputTokens = 0
+  let totalTokens = 0
+  let cachedReadTokens: number | undefined
+  let cachedWriteTokens: number | undefined
+  let thoughtTokens: number | undefined
+  for (const entry of entries) {
+    inputTokens += entry.inputTokens
+    outputTokens += entry.outputTokens
+    totalTokens += entry.totalTokens
+    if (entry.cachedReadTokens != null) cachedReadTokens = (cachedReadTokens ?? 0) + entry.cachedReadTokens
+    if (entry.cachedWriteTokens != null) cachedWriteTokens = (cachedWriteTokens ?? 0) + entry.cachedWriteTokens
+    if (entry.thoughtTokens != null) thoughtTokens = (thoughtTokens ?? 0) + entry.thoughtTokens
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(cachedReadTokens !== undefined && { cachedReadTokens }),
+    ...(cachedWriteTokens !== undefined && { cachedWriteTokens }),
+    ...(thoughtTokens !== undefined && { thoughtTokens })
+  }
+}
+
 function createCodeBuddyProtocol(): AcpHarnessAdapter {
   const terminalsBySession = new Map<string, Map<string, AcpBackgroundTask>>()
+  const activeUsageBySession = new Map<string, CodeBuddyUsageEntry[]>()
   return {
+    projectToolCall: projectCodeBuddyToolCall,
     registerProtocol(host) {
       host.onSessionUpdate('session_end', { parse: parseSessionUpdateEnvelope }, (envelope) => {
         if (!envelope) return
@@ -64,10 +144,25 @@ function createCodeBuddyProtocol(): AcpHarnessAdapter {
         }
       })
       host.onSessionUpdate('terminal_output_chunk', { parse: (params) => params }, () => {})
-      return () => ({
-        read: () => undefined,
-        release: () => {}
-      })
+      return (sessionId) => {
+        const entries: CodeBuddyUsageEntry[] = []
+        activeUsageBySession.set(sessionId, entries)
+        return {
+          read(response) {
+            const responseMeta = acpConfigRecord(response._meta)
+            const requestId =
+              typeof responseMeta?.['codebuddy.ai/requestId'] === 'string'
+                ? responseMeta['codebuddy.ai/requestId']
+                : undefined
+            const matched = requestId ? entries.filter((entry) => entry.requestId === requestId) : []
+            const selected = matched.length > 0 ? matched : entries
+            return sumTurnUsage(selected.map((entry) => entry.usage))
+          },
+          release() {
+            if (activeUsageBySession.get(sessionId) === entries) activeUsageBySession.delete(sessionId)
+          }
+        }
+      }
     },
     bind: ({ agent, sessionId, nativeTurn }) => ({
       describeCommand: ({ name, _meta }) => {
@@ -77,6 +172,21 @@ function createCodeBuddyProtocol(): AcpHarnessAdapter {
       },
       postSettleContinuation: true,
       observeUpdate: (update) => {
+        if (update.sessionUpdate === 'usage_update') {
+          const entries = activeUsageBySession.get(sessionId)
+          const meta = acpConfigRecord(update._meta)
+          const parsed = entries && meta ? parseCodeBuddyUsage(meta.usage) : undefined
+          if (entries && parsed) {
+            const requestId =
+              typeof meta?.['codebuddy.ai/requestId'] === 'string' ? meta['codebuddy.ai/requestId'] : undefined
+            const messageId =
+              typeof meta?.['codebuddy.ai/messageId'] === 'string' ? meta['codebuddy.ai/messageId'] : undefined
+            if (!messageId || !entries.some((entry) => entry.messageId === messageId)) {
+              entries.push({ ...(requestId && { requestId }), ...(messageId && { messageId }), usage: parsed })
+            }
+          }
+          return
+        }
         if (update.sessionUpdate !== 'session_info_update') return
         const agentPhase = acpConfigRecord(acpConfigRecord(update._meta)?.['codebuddy.ai/agentPhase'])
         if (agentPhase?.phase === 'idle') {
@@ -85,6 +195,7 @@ function createCodeBuddyProtocol(): AcpHarnessAdapter {
       },
       close: () => {
         terminalsBySession.delete(sessionId)
+        activeUsageBySession.delete(sessionId)
       },
       steer: {
         whenIdle: 'reject',
@@ -279,7 +390,7 @@ export const codeBuddyWebUi = {
         : []
     )
   },
-  matches(html: string) {
-    return /<title>CodeBuddy\b/i.test(html)
+  matchesTitle(title: string) {
+    return /^\s*(?:CodeBuddy|WorkBuddy)\s+Code\b/i.test(title)
   }
 }

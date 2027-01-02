@@ -1,6 +1,48 @@
 import type { TFunction } from 'i18next'
 
 import type { ThinkingOption } from '@renderer/types/reasoning'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
+import type { Model, ServiceTierSelection } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+import { resolveWebToolRoutes } from '@shared/utils/provider'
+
+export const SERVICE_TIER_LABEL_KEYS: Record<ServiceTierSelection, string> = {
+  standard: 'agent.speed.service_tier.standard',
+  auto: 'agent.speed.service_tier.auto',
+  fast: 'agent.speed.service_tier.fast',
+  flex: 'agent.speed.service_tier.flex'
+}
+
+export const REASONING_EFFORT_ORDER: readonly ThinkingOption[] = [
+  'default',
+  'none',
+  'auto',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra'
+]
+
+export function getOrderedThinkingOptions(model: Model): ThinkingOption[] {
+  const declaredEfforts = new Set(deriveThinkingOptions(model) ?? [])
+  return REASONING_EFFORT_ORDER.filter((effort) => declaredEfforts.has(effort))
+}
+
+/** Hide only effort-specific conflicts that cannot use the configured client search fallback. */
+export function getUnavailableReasoningEfforts(
+  model: Model,
+  provider: Provider | undefined,
+  options: Omit<Parameters<typeof resolveWebToolRoutes>[2], 'reasoningEffort'>
+): ThinkingOption[] {
+  return getOrderedThinkingOptions(model).filter((effort) => {
+    if (effort === 'default') return false
+    const routes = resolveWebToolRoutes(model, provider, { ...options, reasoningEffort: effort })
+    return routes.webSearch === 'none' && routes.reasons?.webSearch === 'openai-minimal-reasoning'
+  })
+}
 
 const EFFORT_LABEL_KEYS: Record<ThinkingOption, string> = {
   default: 'assistants.settings.reasoning_effort.default',

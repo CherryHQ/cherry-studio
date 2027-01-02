@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-31-gen-ui-slot-layout.md
+2026-12-31-gen-ui-slot-layout.md: b2b7b27f3b044477ba897e2b7514479f8e951fda
+2026-12-31-gen-ui-slot-layout.zh.md: 92de4284f2e57230f74dc46c846ab306fbeaadbd

@@ -2,10 +2,12 @@ import fs from 'fs/promises'
 import path from 'path'
 
 import type { CallToolResult } from '@modelcontextprotocol/server'
+import iconv from 'iconv-lite'
 import * as z from 'zod'
 
-import { isTextByContent } from '@main/utils/file'
+import { getTextFileEncoding } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { GrepMatch } from '../types'
 import {
@@ -30,6 +32,7 @@ export const GrepToolSchema = z.object({
 
 // Tool definition with detailed description
 export const grepToolDefinition = {
+  title: 'Search file contents',
   description: `Search file contents by regex, returning paths and line numbers, max 100. Narrow with include and path.`,
   inputSchema: GrepToolSchema
 }
@@ -38,20 +41,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function decodeRipgrepText(value: unknown): string {
+function decodeRipgrepText(value: unknown, encoding = 'UTF-8'): string {
   if (!isRecord(value)) {
     throw new Error('Unexpected ripgrep text format')
   }
   if (typeof value.text === 'string') {
-    return value.text
+    // Ripgrep transcodes UTF-16. A legacy line may also happen to be valid UTF-8 in isolation.
+    if (encoding === 'UTF-8' || encoding.startsWith('UTF-16')) return value.text
+    return iconv.decode(Buffer.from(value.text), encoding)
   }
   if (typeof value.bytes === 'string') {
-    return Buffer.from(value.bytes, 'base64').toString('utf-8')
+    return iconv.decode(Buffer.from(value.bytes, 'base64'), encoding, { stripBOM: false })
   }
   throw new Error('Unexpected ripgrep text format')
 }
 
-function parseRipgrepMatch(line: string): GrepMatch | null {
+function parseRipgrepMatch(line: string): { file: string; line: number; lines: unknown } | null {
   let message: unknown
   try {
     message = JSON.parse(line)
@@ -76,7 +81,7 @@ function parseRipgrepMatch(line: string): GrepMatch | null {
   return {
     file: decodeRipgrepText(message.data.path),
     line: lineNum,
-    content: decodeRipgrepText(message.data.lines).replace(/\r?\n$/, '')
+    lines: message.data.lines
   }
 }
 
@@ -127,8 +132,9 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
   const searchPath = data.path || baseDir
   const validPath = await validatePath(searchPath, baseDir)
+  let isDirectory: boolean
   try {
-    await fs.stat(validPath)
+    isDirectory = (await fs.stat(validPath)).isDirectory()
   } catch (error: unknown) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       throw new Error(`Path not found: ${validPath}`)
@@ -149,7 +155,17 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     'auto',
     '--max-filesize',
     String(MAX_READ_FILE_BYTES),
-    '--ignore-case',
+    '--ignore-case'
+  ]
+
+  if (data.include) {
+    for (const pat of splitIncludePatterns(data.include)) {
+      rgArgs.push('--glob', pat)
+    }
+  }
+
+  // Apply default exclusions after user includes so broad patterns like `*.ts` do not re-include them.
+  rgArgs.push(
     '--glob',
     '!.git/**',
     '--glob',
@@ -160,20 +176,18 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     '!build/**',
     '--glob',
     '!__pycache__/**'
-  ]
-
-  if (data.include) {
-    for (const pat of splitIncludePatterns(data.include)) {
-      rgArgs.push('--glob', pat)
-    }
-  }
+  )
 
   // `--` ends ripgrep option parsing so a pattern like `--pre=<cmd>` is treated as a
   // literal search pattern instead of the preprocessor flag (arg-injection → RCE).
-  rgArgs.push('--', data.pattern, validPath)
+  rgArgs.push('--', data.pattern, isDirectory ? '.' : validPath)
 
-  const binaryFileCache = new Map<string, boolean>()
-  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS })
+  const fileEncodings = new Map<string, string | null>()
+  const rg = await streamRipgrep(rgArgs, {
+    timeoutMs: RIPGREP_TIMEOUT_MS,
+    ...(isDirectory ? { cwd: validPath } : {})
+  })
+  const matchBaseDir = isDirectory ? validPath : baseDir
   let sawOutput = false
   for await (const line of rg.lines) {
     if (!line) continue
@@ -183,7 +197,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
     const absoluteFilePath = path.isAbsolute(parsedMatch.file)
       ? parsedMatch.file
-      : path.resolve(baseDir, parsedMatch.file)
+      : path.resolve(matchBaseDir, parsedMatch.file)
 
     // Re-validate each result to filter out symlink escapes
     try {
@@ -195,22 +209,23 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
     // ripgrep only auto-skips binary files it reaches by traversal; one named
     // explicitly on the command line is searched up to its first NUL byte.
-    let binary = binaryFileCache.get(absoluteFilePath)
-    if (binary === undefined) {
-      binary = !(await isTextByContent(AbsoluteFilePathSchema.parse(absoluteFilePath)))
-      binaryFileCache.set(absoluteFilePath, binary)
+    let encoding = fileEncodings.get(absoluteFilePath)
+    if (encoding === undefined) {
+      encoding = await getTextFileEncoding(AbsoluteFilePathSchema.parse(absoluteFilePath))
+      fileEncodings.set(absoluteFilePath, encoding)
     }
-    if (binary) continue
+    if (encoding === null) continue
 
     if (matches.length >= MAX_GREP_MATCHES) {
       truncated = true
       break
     }
 
+    const content = decodeRipgrepText(parsedMatch.lines, encoding).replace(/\r?\n$/, '')
     const truncatedLine =
-      parsedMatch.content.length > MAX_LINE_LENGTH
-        ? parsedMatch.content.substring(0, MAX_LINE_LENGTH) + '...'
-        : parsedMatch.content
+      content.length > MAX_LINE_LENGTH
+        ? content.substring(0, clampSurrogateBoundary(content, MAX_LINE_LENGTH)) + '...'
+        : content
 
     matches.push({
       file: absoluteFilePath,
@@ -224,7 +239,11 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     throw new Error('grep is unavailable: the bundled ripgrep binary could not be started')
   }
   if (!truncated && !result.timedOut) {
-    // A search that ran always prints a summary record, so exit 2 with no output means ripgrep rejected the pattern or arguments.
+    /**
+     * @quirk ripgrep-exit-2-partial-matches: Treat ripgrep exit code 2 with stdout as partial matches instead of a fatal error
+     * @why ripgrep exits 2 whenever any path fails (e.g. unreadable directory) even after emitting valid JSON matches and a summary record
+     * @revisit Never remove; ripgrep intentionally uses exit code 2 for partial path errors
+     */
     if (result.exitCode === 2 && !sawOutput) {
       throw new Error(`grep failed: ${result.stderr.trim() || 'ripgrep exited with code 2'}`)
     }

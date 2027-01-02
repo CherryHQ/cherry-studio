@@ -3,10 +3,11 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { convertToModelMessages, generateText } from 'ai'
+import { convertToModelMessages, generateText, streamText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type OpenAI from '@cherrystudio/openai'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import {
   OpenAiResponsesMessageConverter,
@@ -15,6 +16,8 @@ import {
 import { AiSdkToOpenAiResponsesSse } from '../stream/AiSdkToOpenAiResponsesSse'
 
 const converter = new OpenAiResponsesMessageConverter()
+const ISSUE_PDF_BASE64 = 'JVBERi0xLjQKJSVFT0Y='
+const EXPECTED_PDF_FILE_DATA = 'data:application/pdf;base64,JVBERi0xLjQKJSVFT0Y='
 
 const params = (overrides: Partial<ResponsesCreateParams>): ResponsesCreateParams => ({
   model: 'openai:gpt-4',
@@ -63,14 +66,14 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
     ])
   })
 
-  it.each(['data:application/pdf', 'DATA:application/pdf', 'DATA:Application/PDF'])(
+  it.each(['data:application/pdf', 'DATA:application/pdf', 'DATA:Application/PDF', 'data:'])(
     'sends a single user input_file PDF attachment to the OpenAI-compatible provider for %s',
     async (prefix) => {
       const request = params({
         input: [
           {
             role: 'user',
-            content: [{ type: 'input_file', filename: 'report.pdf', file_data: `${prefix};base64,JVBERg==` }]
+            content: [{ type: 'input_file', filename: 'report.pdf', file_data: `${prefix};base64,${ISSUE_PDF_BASE64}` }]
           }
         ] as ResponsesCreateParams['input']
       })
@@ -86,23 +89,57 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
         }
       }).chatModel('fixture')
 
-      const result = await generateText({
+      const result = generateText({
         model,
         messages: await convertToModelMessages(converter.toUIMessages(request)),
         maxRetries: 0
       })
 
-      expect(result.text).toBe('OK')
+      await expect.soft(result.then((generation) => generation.text)).resolves.toBe('OK')
       expect(sent).toMatchObject({
         messages: [
           {
             role: 'user',
-            content: [{ type: 'file', file: { file_data: 'data:application/pdf;base64,JVBERg==' } }]
+            content: [{ type: 'file', file: { file_data: EXPECTED_PDF_FILE_DATA } }]
           }
         ]
       })
     }
   )
+
+  it('streams a response when user input_file carries a media-type-less PDF data URL', async () => {
+    const request = params({
+      input: [
+        {
+          role: 'user',
+          content: [{ type: 'input_file', filename: 'report.pdf', file_data: `data:;base64,${ISSUE_PDF_BASE64}` }]
+        }
+      ] as ResponsesCreateParams['input']
+    })
+    let sent: unknown
+    const model = createOpenAICompatible({
+      name: 'fixture',
+      baseURL: 'https://example.test/v1',
+      fetch: async (_url, init) => {
+        sent = JSON.parse(String(init?.body))
+        return new Response(
+          'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } }
+        )
+      }
+    }).chatModel('fixture')
+
+    const result = streamText({
+      model,
+      messages: await convertToModelMessages(converter.toUIMessages(request)),
+      maxRetries: 0
+    })
+
+    await expect.soft(result.text).resolves.toBe('OK')
+    expect(sent).toMatchObject({
+      messages: [{ role: 'user', content: [{ type: 'file', file: { file_data: EXPECTED_PDF_FILE_DATA } }] }]
+    })
+  })
 
   it('retains the original media type when the OpenAI-compatible provider rejects a PNG user input_file attachment', async () => {
     const fileData =
@@ -362,76 +399,102 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
     })
   })
 
-  it('sends a relocated function_call_output PDF input_file with mixed-case prefix to the OpenAI-compatible provider', async () => {
-    const request = params({
-      input: [
-        { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
-        {
-          type: 'function_call_output',
-          call_id: 'c1',
-          output: [{ type: 'input_file', filename: 'report.pdf', file_data: 'DATA:Application/PDF;base64,JVBERg==' }]
-        }
-      ] as ResponsesCreateParams['input']
-    })
-    let sent: unknown
-    const model = createOpenAICompatible({
-      name: 'fixture',
-      baseURL: 'https://example.test/v1',
-      fetch: async (_url, init) => {
-        sent = JSON.parse(String(init?.body))
-        return Response.json({
-          choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
-        })
-      }
-    }).chatModel('fixture')
-
-    const result = await generateText({
-      model,
-      messages: await convertToModelMessages(converter.toUIMessages(request)),
-      maxRetries: 0
-    })
-
-    expect(result.text).toBe('OK')
-    expect(sent).toMatchObject({
-      messages: expect.arrayContaining([
-        expect.objectContaining({
-          role: 'user',
-          content: expect.arrayContaining([
-            expect.objectContaining({
-              type: 'file',
-              file: expect.objectContaining({ file_data: 'data:application/pdf;base64,JVBERg==' })
-            })
-          ])
-        })
-      ])
-    })
-  })
-
-  it('does not double-wrap media-type-less data URLs in input_file items', () => {
-    const rawDataUrl = 'data:;base64,JVBERg=='
-    const msgs = converter.toUIMessages(
-      params({
+  it.each(['data:application/pdf', 'DATA:Application/PDF', 'data:'])(
+    'sends a relocated function_call_output PDF input_file to the OpenAI-compatible provider for %s',
+    async (prefix) => {
+      const request = params({
         input: [
-          { role: 'user', content: [{ type: 'input_file', filename: 'report.pdf', file_data: rawDataUrl }] },
           { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
           {
             type: 'function_call_output',
             call_id: 'c1',
-            output: [{ type: 'input_file', filename: 'output.pdf', file_data: rawDataUrl }]
+            output: [{ type: 'input_file', filename: 'report.pdf', file_data: `${prefix};base64,${ISSUE_PDF_BASE64}` }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+      let sent: unknown
+      const model = createOpenAICompatible({
+        name: 'fixture',
+        baseURL: 'https://example.test/v1',
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body))
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('fixture')
+
+      const result = generateText({
+        model,
+        messages: await convertToModelMessages(converter.toUIMessages(request)),
+        maxRetries: 0
+      })
+
+      await expect.soft(result.then((generation) => generation.text)).resolves.toBe('OK')
+      expect(sent).toMatchObject({
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            role: 'user',
+            content: expect.arrayContaining([
+              expect.objectContaining({
+                type: 'file',
+                file: expect.objectContaining({ file_data: EXPECTED_PDF_FILE_DATA })
+              })
+            ])
+          })
+        ])
+      })
+    }
+  )
+
+  it('normalizes media-type-less PDF data URLs without double-wrapping and leaves non-PDF data URLs unchanged', () => {
+    const rawPdfUrl = `data:;base64,${ISSUE_PDF_BASE64}`
+    const rawParameterizedPdfUrl = `DATA:;charset=UTF-8;BASE64,${ISSUE_PDF_BASE64}`
+    const expectedParameterizedPdfUrl = `data:application/pdf;charset=UTF-8;BASE64,${ISSUE_PDF_BASE64}`
+    const textUrl = 'data:;base64,SGVsbG8='
+    const pngUrl = `DATA:IMAGE/PNG;base64,${ISSUE_PDF_BASE64}`
+    const nonBase64Url = 'data:,%25PDF-1.4%0A%25%25EOF'
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_file', filename: 'report.pdf', file_data: rawParameterizedPdfUrl },
+              { type: 'input_file', file_data: rawPdfUrl },
+              { type: 'input_file', file_data: textUrl },
+              { type: 'input_file', filename: 'report.pdf', file_data: textUrl },
+              { type: 'input_file', filename: 'report.pdf', file_data: pngUrl },
+              { type: 'input_file', filename: 'report.pdf', file_data: nonBase64Url }
+            ]
+          },
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [
+              { type: 'input_file', filename: 'output.pdf', file_data: rawParameterizedPdfUrl },
+              { type: 'input_file', filename: 'output.pdf', file_data: textUrl },
+              { type: 'input_file', file_data: rawPdfUrl }
+            ]
           }
         ] as ResponsesCreateParams['input']
       })
     )
 
-    expect(msgs[0]?.parts).toEqual([
-      { type: 'file', mediaType: 'application/pdf', url: rawDataUrl, filename: 'report.pdf' }
+    expect(msgs[0]?.parts).toMatchObject([
+      { type: 'file', mediaType: 'application/pdf', url: expectedParameterizedPdfUrl },
+      { type: 'file', mediaType: 'application/pdf', url: EXPECTED_PDF_FILE_DATA },
+      { type: 'file', url: textUrl },
+      { type: 'file', url: textUrl },
+      { type: 'file', mediaType: 'image/png', url: pngUrl },
+      { type: 'file', url: nonBase64Url }
     ])
-    expect(msgs[2]?.parts[1]).toEqual({
-      type: 'file',
-      mediaType: 'application/pdf',
-      url: rawDataUrl,
-      filename: 'output.pdf'
-    })
+    expect(msgs[2]?.parts.filter((part) => part.type === 'file')).toMatchObject([
+      { type: 'file', mediaType: 'application/pdf', url: expectedParameterizedPdfUrl },
+      { type: 'file', url: textUrl },
+      { type: 'file', mediaType: 'application/octet-stream', url: rawPdfUrl }
+    ])
   })
 
   it.each([
@@ -773,6 +836,84 @@ describe('OpenAiResponsesMessageConverter.extractStreamOptions', () => {
       topP: 0.8
     })
   })
+
+  it.each(['auto', 'none', 'required'] as const)('forwards string tool_choice mode %s', (mode) => {
+    expect(converter.extractStreamOptions(params({ tool_choice: mode })).toolChoice).toBe(mode)
+  })
+
+  it('forwards forced function tool_choice and ignores blank function names', () => {
+    expect(
+      converter.extractStreamOptions(params({ tool_choice: { type: 'function', name: 'lookup' } })).toolChoice
+    ).toEqual({ type: 'tool', toolName: 'lookup' })
+    expect(
+      converter.extractStreamOptions(params({ tool_choice: { type: 'function', name: '   ' } })).toolChoice
+    ).toBeUndefined()
+  })
+
+  it('resolves namespaced forced function tool_choice even before toAiSdkTools runs', () => {
+    const freshConverter = new OpenAiResponsesMessageConverter()
+    const request = params({
+      tools: [
+        { type: 'function', name: 'mcp__automation__js', parameters: null, strict: null },
+        {
+          type: 'namespace',
+          name: 'mcp__automation',
+          tools: [{ type: 'function', name: 'js', parameters: { type: 'object' } }]
+        } as never
+      ],
+      tool_choice: { type: 'function', name: 'js', namespace: 'mcp__automation' } as never
+    })
+
+    expect(freshConverter.extractStreamOptions(request).toolChoice).toEqual({
+      type: 'tool',
+      toolName: 'mcp__automation__js__2'
+    })
+  })
+
+  it('forwards allowed_tools mode and restricts activeTools to non-blank function entries', () => {
+    const freshConverter = new OpenAiResponsesMessageConverter()
+    const request = params({
+      tools: [
+        { type: 'function', name: 'lookup', parameters: null, strict: null },
+        { type: 'function', name: 'mcp__automation__js', parameters: null, strict: null },
+        {
+          type: 'namespace',
+          name: 'mcp__automation',
+          tools: [{ type: 'function', name: 'js', parameters: { type: 'object' } }]
+        } as never
+      ],
+      tool_choice: {
+        type: 'allowed_tools',
+        mode: 'required',
+        tools: [
+          { type: 'function', name: 'lookup' },
+          { type: 'function', name: 'js', namespace: 'mcp__automation' },
+          { type: 'function', name: 'lookup' },
+          { type: 'function', name: '   ' },
+          { type: 'web_search_preview' }
+        ]
+      }
+    })
+
+    expect(freshConverter.extractStreamOptions(request)).toMatchObject({
+      toolChoice: 'required',
+      activeTools: ['lookup', 'mcp__automation__js__2']
+    })
+  })
+
+  it('ignores allowed_tools when it contains no client function tools', () => {
+    const options = converter.extractStreamOptions(
+      params({
+        tool_choice: {
+          type: 'allowed_tools',
+          mode: 'required',
+          tools: [{ type: 'web_search_preview' }]
+        }
+      })
+    )
+    expect(options.toolChoice).toBeUndefined()
+    expect(options.activeTools).toBeUndefined()
+  })
 })
 
 describe('OpenAiResponsesMessageConverter.toAiSdkTools blank names', () => {
@@ -892,6 +1033,34 @@ describe('OpenAiResponsesMessageConverter.toAiSdkTools blank names', () => {
     }
   )
 
+  it.each([
+    { namespace: 'mcp__company_github_enterprise', name: 'list_pull_request_review_comments' },
+    { namespace: 'mcp__company.github', name: 'list_issues' },
+    { name: 'mcp__company_github_enterprise__list_pull_request_review_comments' }
+  ])('uses one Chat-compatible name for $name and restores the caller identity', (identity) => {
+    const converter = new OpenAiResponsesMessageConverter(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const fn = { type: 'function' as const, name: identity.name, parameters: null, strict: false }
+    const request = params({
+      tools: ['namespace' in identity ? ({ type: 'namespace', name: identity.namespace, tools: [fn] } as never) : fn],
+      input: [{ type: 'function_call', ...identity, call_id: 'call_1', arguments: '{}' }],
+      tool_choice: { type: 'function', ...identity }
+    })
+    const [wireName] = Object.keys(converter.toAiSdkTools(request) ?? {})
+    expect(wireName).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
+    expect(converter.extractStreamOptions(request).toolChoice).toEqual({ type: 'tool', toolName: wireName })
+    const allowed = converter.extractStreamOptions({
+      ...request,
+      tool_choice: { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', ...identity }] }
+    })
+    expect(allowed.activeTools).toEqual([wireName])
+    expect(converter.toUIMessages(request)[0].parts[0]).toMatchObject({ toolName: wireName })
+    expect(converter.resolveClientToolCall(wireName)).toEqual(identity)
+    const native = new OpenAiResponsesMessageConverter(ENDPOINT_TYPE.OPENAI_RESPONSES)
+    expect(Object.keys(native.toAiSdkTools(request) ?? {})).toEqual([
+      'namespace' in identity ? `${identity.namespace}__${identity.name}` : identity.name
+    ])
+  })
+
   it('flattens Responses namespace tools, avoids collisions, and maps namespaced history round-trip', () => {
     const schema = { type: 'object' as const, properties: { code: { type: 'string' } }, required: ['code'] }
     const request = params({
@@ -953,6 +1122,56 @@ describe('OpenAiResponsesMessageConverter.toAiSdkTools blank names', () => {
     expect(converter.resolveClientToolCall('mcp__automation__reset')).toEqual({
       name: 'reset',
       namespace: 'mcp__automation'
+    })
+  })
+
+  it('forwards tool_choice, parallel_tool_calls, and reasoning.summary in stream and provider options', () => {
+    const converter = new OpenAiResponsesMessageConverter()
+    expect(
+      converter.extractStreamOptions({
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        tool_choice: { type: 'function', name: 'search_docs' }
+      }).toolChoice
+    ).toEqual({ type: 'tool', toolName: 'search_docs' })
+
+    expect(
+      converter.extractStreamOptions({
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        tool_choice: 'required'
+      }).toolChoice
+    ).toBe('required')
+
+    const provider = {
+      id: 'openai',
+      name: 'OpenAI',
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      settings: {},
+      isEnabled: true
+    } as Parameters<OpenAiResponsesMessageConverter['extractProviderOptions']>[0]
+    const model = {
+      id: 'openai::gpt-5.6',
+      providerId: 'openai',
+      apiModelId: 'gpt-5.6',
+      name: 'gpt-5.6',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Parameters<OpenAiResponsesMessageConverter['extractProviderOptions']>[1]
+
+    expect(
+      converter.extractProviderOptions(provider, model, {
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        reasoning: { summary: 'detailed' },
+        parallel_tool_calls: false
+      })
+    ).toMatchObject({
+      openai: { reasoningSummary: 'detailed', parallelToolCalls: false }
     })
   })
 })

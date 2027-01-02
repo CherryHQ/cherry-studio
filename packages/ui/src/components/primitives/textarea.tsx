@@ -1,7 +1,5 @@
-import { composeEventHandlers } from '@radix-ui/primitive'
-import { useCallbackRef } from '@radix-ui/react-use-callback-ref'
-import { useControllableState } from '@radix-ui/react-use-controllable-state'
-import { cva } from 'class-variance-authority'
+import { cva, type VariantProps } from 'class-variance-authority'
+import { composeEventHandlers, useCallbackRef, useControllableState } from 'radix-ui/internal'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -12,21 +10,25 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 const textareaVariants = cva(
   cn(
-    'flex field-sizing-content min-h-16 w-full resize-y border bg-transparent px-4 py-3 text-lg transition-[color,box-shadow] outline-none',
+    'flex field-sizing-content w-full resize-y border bg-transparent leading-relaxed transition-[color,box-shadow]',
     'rounded-md',
     'border-input text-foreground placeholder:text-muted-foreground',
-    'focus-visible:border-primary',
-    'disabled:cursor-not-allowed disabled:opacity-50',
-    'md:text-sm'
+    'focus-visible:border-ring',
+    'disabled:cursor-not-allowed disabled:opacity-50'
   ),
   {
     variants: {
+      size: {
+        default: 'min-h-16 px-3 py-2 text-sm',
+        sm: 'min-h-12 px-2.5 py-1.5 text-xs'
+      },
       hasError: {
         true: 'aria-invalid:border-destructive aria-invalid:ring-destructive/20',
         false: ''
       }
     },
     defaultVariants: {
+      size: 'default',
       hasError: false
     }
   }
@@ -38,7 +40,10 @@ const textareaVariants = cva(
 
 const INPUT_NAME = 'TextareaInput'
 
-interface TextareaInputProps extends Omit<React.ComponentPropsWithoutRef<'textarea'>, 'value' | 'defaultValue'> {
+interface TextareaInputProps
+  extends
+    Omit<React.ComponentPropsWithoutRef<'textarea'>, 'value' | 'defaultValue'>,
+    VariantProps<typeof textareaVariants> {
   value?: string
   defaultValue?: string
   onValueChange?: (value: string) => void
@@ -50,6 +55,7 @@ function TextareaInput({
   value: valueProp,
   defaultValue,
   onValueChange,
+  size,
   hasError = false,
   className,
   ref,
@@ -77,7 +83,7 @@ function TextareaInput({
       value={value}
       onChange={composeEventHandlers(props.onChange, handleChange)}
       aria-invalid={hasError}
-      className={cn(textareaVariants({ hasError }), className)}
+      className={cn(textareaVariants({ size, hasError }), className)}
     />
   )
 }
@@ -113,5 +119,5 @@ TextareaCharCount.displayName = CHAR_COUNT_NAME
 const Input = TextareaInput
 const CharCount = TextareaCharCount
 
-export { CharCount, Input }
+export { CharCount, Input, textareaVariants }
 export type { TextareaCharCountProps, TextareaInputProps }

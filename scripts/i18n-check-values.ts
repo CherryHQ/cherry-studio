@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 
 import { localeKeySpec } from './i18n-plurals'
+import { translationMarkerMismatch } from './validation/translationMarkers.mjs'
 
 /** Catalogs are flat: every key is a dotted path mapping straight to its translated string. */
 type I18N = { [key: string]: string }
@@ -12,11 +13,17 @@ const ROOT = path.resolve(__dirname, '..')
 const BASE_LOCALE = process.env.TRANSLATION_BASE_LOCALE ?? 'en-us'
 const CATALOG_DIRECTORIES = ['src/renderer/i18n/locales', 'src/main/i18n/locales', 'packages/file-preview/src/locales']
 
-const interpolations = (text: string) => (text.match(/{{[^}]*}}/g) ?? []).sort()
-// The name stays [\w-]+ so numeric Trans tags like <0> are still compared; [^>]* keeps
-// attribute-bearing tags like <a href="..."> in the comparison too.
-const tagPlaceholders = (text: string) => (text.match(/<\/?[\w-]+(?:\s[^>]*)?\/?>/g) ?? []).sort()
-const nestedKeys = (text: string) => (text.match(/\$t\([^)]*\)/g) ?? []).sort()
+/** Auto-discover `plugins/<name>/src/locales` directories so built-in plugins join i18n sync and validation. */
+export function discoverPluginLocaleDirectories(rootDir: string = ROOT): string[] {
+  const pluginsDir = path.join(rootDir, 'plugins')
+  if (!fs.existsSync(pluginsDir)) return []
+  return fs
+    .readdirSync(pluginsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join('plugins', entry.name, 'src', 'locales'))
+    .filter((rel) => fs.existsSync(path.join(rootDir, rel)))
+    .sort()
+}
 
 /** Case and separators vary legitimately: "Github", "Cherry-Studio-Diagnose". Spelling does not. */
 const foldForTermMatch = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -42,16 +49,8 @@ export const validate = (english: string, translation: string, doNotTranslate: s
     return 'suspiciously long - likely an explanation, not a translation'
   }
 
-  const sameList = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b)
-  if (!sameList(interpolations(english), interpolations(translation))) {
-    return `interpolation mismatch: expected ${interpolations(english).join(' ') || '(none)'}`
-  }
-  if (!sameList(tagPlaceholders(english), tagPlaceholders(translation))) {
-    return `tag placeholder mismatch: expected ${tagPlaceholders(english).join(' ') || '(none)'}`
-  }
-  if (!sameList(nestedKeys(english), nestedKeys(translation))) {
-    return `$t() reference mismatch: expected ${nestedKeys(english).join(' ') || '(none)'}`
-  }
+  const markerMismatch = translationMarkerMismatch(english, translation)
+  if (markerMismatch) return markerMismatch
 
   const foldedEnglish = foldForTermMatch(english)
   const foldedTranslation = foldForTermMatch(text)
@@ -72,7 +71,7 @@ export const checkTranslationValues = (): { checked: number; failures: string[] 
   const failures: string[] = []
   let checked = 0
 
-  for (const catalogDirectory of CATALOG_DIRECTORIES) {
+  for (const catalogDirectory of [...CATALOG_DIRECTORIES, ...discoverPluginLocaleDirectories(ROOT)]) {
     const catalogPath = path.join(ROOT, catalogDirectory)
     const basePath = path.join(catalogPath, `${BASE_LOCALE}.json`)
     const base = readJson(basePath)

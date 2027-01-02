@@ -5,11 +5,11 @@ import { createServer, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { LLMock } from '@copilotkit/aimock'
 import { expect, type Page } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
 import type { BranchMessagesResponse, CherryMessagePart, Message } from '../../../../src/shared/data/types/message'
+import { startAimockServer } from '../../../helpers/ai/aimockServer'
 import { efficiencyImage } from '../../regression/fixtures/chatEfficiencyServer'
 import { selectSidebarApp } from '../../regression/navigation'
 import { measure, png } from './conversation-performance'
@@ -37,7 +37,7 @@ function gate() {
 }
 
 async function startInteractionMock(video: Buffer, image: Buffer) {
-  const mock = new LLMock({ host: '127.0.0.1', port: 0, strict: true })
+  const mock = await startAimockServer()
   const startFinishReply = gate()
   const gates = { finish: gate(), pause: gate(), disconnect: gate(), retry: gate() }
   const requests: Turn[] = []
@@ -81,7 +81,6 @@ async function startInteractionMock(video: Buffer, image: Buffer) {
       { latency: 7, chunkSize: 120 }
     )
   }
-  await mock.start()
   const relay = createServer(async (req, res) => {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
     if (req.method === 'GET') {
@@ -166,7 +165,7 @@ async function startInteractionMock(video: Buffer, image: Buffer) {
       for (const gate of Object.values(gates)) gate.release()
       relay.closeAllConnections()
       await new Promise<void>((resolve) => relay.close(() => resolve()))
-      await mock.stop()
+      await mock.close()
     }
   }
 }

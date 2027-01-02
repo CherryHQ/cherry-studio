@@ -9,13 +9,14 @@ import type {
 } from '../NotesService'
 
 const mocks = vi.hoisted(() => ({
+  error: vi.fn(),
   request: vi.fn(),
   warn: vi.fn()
 }))
 
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: () => ({ warn: mocks.warn })
+    withContext: () => ({ error: mocks.error, warn: mocks.warn })
   }
 }))
 
@@ -35,15 +36,18 @@ describe('renameNode', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it.each([
+    ['file', 'Existing.md', 'Existing.md', 'Existing.md'],
     ['file', 'Existing.md', 'Existing.MD', 'Existing.md'],
     ['file', 'New.md', 'Renamed.md', 'Renamed.md'],
+    ['file', 'Existing.MD', 'Existing.md', 'Existing.MD'],
+    ['file', 'Guide.md.md', 'Guide.md', 'Guide.md.md'],
     ['folder', 'New', 'Folder.md', 'Folder.md']
   ] as const)('handles a .md title when renaming a %s (%s)', async (type, sourceName, title, targetName) => {
     const { renameNode } = await import('../NotesService')
     const externalPath = `/notes/${sourceName}`
     const targetPath = `/notes/${targetName}`
-    const collides = externalPath === targetPath
     const files = new Map([[externalPath, 'Content']])
+    mocks.request.mockImplementation(async (channel, path) => channel === 'file.has_exact_entry' && files.has(path))
     const rename = async (source: string, name: string) => {
       const content = files.get(source)
       if (content === undefined || files.has(name)) throw new Error('Invalid move')
@@ -65,7 +69,7 @@ describe('renameNode', () => {
         type,
         externalPath,
         id: externalPath,
-        name: sourceName,
+        name: type === 'file' ? sourceName.slice(0, -3) : sourceName,
         treePath: `/${sourceName}`,
         createdAt: '',
         updatedAt: ''
@@ -73,12 +77,71 @@ describe('renameNode', () => {
       title
     )
 
-    if (collides) {
-      await expect(result).rejects.toThrow('Target name already exists')
-    } else {
-      await expect(result).resolves.toEqual({ path: targetPath, name: type === 'file' ? 'Renamed' : targetName })
-    }
+    await expect(result).resolves.toEqual({
+      path: targetPath,
+      name: type === 'file' ? targetName.slice(0, -3) : targetName
+    })
     expect([...files]).toEqual([[targetPath, 'Content']])
+  })
+
+  it('does not report success when the directory cannot be checked', async () => {
+    const { renameNode } = await import('../NotesService')
+    mocks.request.mockRejectedValueOnce(new Error('Cannot read directory'))
+    await expect(
+      renameNode(
+        {
+          type: 'file',
+          id: '/notes/Existing.MD',
+          externalPath: '/notes/Existing.MD',
+          name: 'Existing',
+          treePath: '/Existing',
+          createdAt: '',
+          updatedAt: ''
+        },
+        'Existing.md'
+      )
+    ).rejects.toThrow('Cannot read directory')
+  })
+
+  it.each([
+    ['Draft.md', 'Existing.md'],
+    ['Existing.MD', 'Existing.md'],
+    ['Existing.md', 'Existing.MD']
+  ])('rejects renaming %s onto an occupied %s', async (sourceName, destination) => {
+    const { renameNode } = await import('../NotesService')
+    const externalPath = `/notes/${sourceName}`
+    const files = new Map([
+      [externalPath, 'Source'],
+      [`/notes/${destination}`, 'Destination']
+    ])
+    mocks.request.mockImplementation(async (channel, path) => channel === 'file.has_exact_entry' && files.has(path))
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async (dir: string, name: string) => ({
+          safeName: name,
+          exists: files.has(`${dir}/${name}.md`)
+        })
+      }
+    })
+
+    await expect(
+      renameNode(
+        {
+          type: 'file',
+          externalPath,
+          id: externalPath,
+          name: sourceName.slice(0, -3),
+          treePath: '/Draft',
+          createdAt: '',
+          updatedAt: ''
+        },
+        destination
+      )
+    ).rejects.toThrow('Target name already exists')
+    expect([...files]).toEqual([
+      [externalPath, 'Source'],
+      [`/notes/${destination}`, 'Destination']
+    ])
   })
 
   it.each(['file', 'folder'] as const)(
@@ -332,8 +395,8 @@ describe('addNoteInDirectory', () => {
 describe('uploadNotes', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('imports picker and folder Markdown files with one .md suffix and keeps both same-name notes', async () => {
-    const saved = new Map<string, string>()
+  it('imports picker and folder Markdown files under visible, distinct names with one .md suffix', async () => {
+    const saved = new Map([['/notes/_.NET.md', 'Existing']])
     const file = {
       mkdir: vi.fn(),
       checkFileName: async (dir: string, name: string) => ({
@@ -342,11 +405,13 @@ describe('uploadNotes', () => {
       write: async (path: string, content: string) => saved.set(path, content)
     }
     vi.stubGlobal('api', { file })
-    const inputs = ['README.md', 'README.markdown', 'guide/CHANGELOG.MD', 'guide/FAQ.MarkDown', 'skip.txt'].map(
+    const inputs = ['README.md', 'README.markdown', 'guide/.NET/CHANGELOG.MD', '.NET.MarkDown', 'skip.txt'].map(
       (path) => {
         const name = path.slice(path.lastIndexOf('/') + 1)
-        return Object.assign(new File([path], name), {
-          text: async () => path,
+        const bytes = name === 'README.markdown' ? Buffer.from('\uFEFF' + path, 'utf16le') : Buffer.from(path)
+        const data = Uint8Array.from(bytes).buffer
+        return Object.assign(new File([data], name), {
+          arrayBuffer: async () => data,
           webkitRelativePath: path.includes('/') ? path : ''
         })
       }
@@ -357,12 +422,106 @@ describe('uploadNotes', () => {
       skippedFiles: 1,
       failedFiles: 0
     })
-    expect(saved.size).toBe(4)
+    expect(saved.size).toBe(5)
+    expect(saved.get('/notes/_.NET.md')).toBe('Existing')
+    expect(saved.get('/notes/_.NET1.md')).toBe('.NET.MarkDown')
     expect(new Set([saved.get('/notes/README.md'), saved.get('/notes/README1.md')])).toEqual(
       new Set(['README.md', 'README.markdown'])
     )
-    expect(saved.get('/notes/guide/CHANGELOG.md')).toBe('guide/CHANGELOG.MD')
-    expect(saved.get('/notes/guide/FAQ.md')).toBe('guide/FAQ.MarkDown')
+    expect(saved.get('/notes/guide/_.NET/CHANGELOG.md')).toBe('guide/.NET/CHANGELOG.MD')
+  })
+
+  it('rejects unverified GBK notes before writing and decodes mixed batches using per-file encodings', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: async (path: string, content: string) => saved.set(path, content)
+    }
+    vi.stubGlobal('api', { file })
+
+    const makeFile = (name: string, bytes: Uint8Array) => {
+      const data = Uint8Array.from(bytes).buffer
+      return Object.assign(new File([data], name), {
+        arrayBuffer: async () => data,
+        webkitRelativePath: ''
+      })
+    }
+
+    const ignored = makeFile('ignored.txt', new TextEncoder().encode('ignored'))
+    const shortGbk = makeFile('short.md', Uint8Array.from([0x23, 0x20, 0xcf, 0xee, 0xc4, 0xbf, 0x0a]))
+    const mixedGbk = makeFile(
+      'mixed.md',
+      Uint8Array.from([
+        0x23, 0x23, 0x20, 0x52, 0x65, 0x6e, 0x64, 0x65, 0x72, 0x65, 0x72, 0x20, 0xcf, 0xfb, 0xb7, 0xd1, 0xd5, 0xdf
+      ])
+    )
+    const frenchWin1252 = makeFile(
+      'minutes.md',
+      Uint8Array.from([
+        0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a, 0x52, 0xe9, 0x73, 0x75, 0x6d, 0xe9, 0x20, 0x64, 0x75, 0x20, 0x70,
+        0x72, 0x6f, 0x6a, 0x65, 0x74, 0x20, 0x3a, 0x20, 0x63, 0x6f, 0xfb, 0x74, 0x20, 0x70, 0x72, 0xe9, 0x76, 0x75,
+        0x2c, 0x20, 0x32, 0x30, 0x20, 0x80, 0x2e
+      ])
+    )
+    const { findNotesNeedingEncoding, uploadNotes } = await import('../NotesService')
+
+    const batch = [ignored, shortGbk, mixedGbk, frenchWin1252]
+    const pending = await findNotesNeedingEncoding(batch)
+    expect(pending.map(({ fileIndex, name }) => ({ fileIndex, name }))).toEqual([
+      { fileIndex: 1, name: 'short.md' },
+      { fileIndex: 2, name: 'mixed.md' },
+      { fileIndex: 3, name: 'minutes.md' }
+    ])
+
+    await expect(uploadNotes(batch, '/notes')).resolves.toMatchObject({
+      fileCount: 0,
+      failedFiles: 3,
+      skippedFiles: 1
+    })
+    expect(saved.size).toBe(0)
+
+    await expect(
+      uploadNotes(batch, '/notes', { 1: 'gb18030', 2: 'gb18030', 3: 'windows-1252' })
+    ).resolves.toMatchObject({
+      fileCount: 3,
+      failedFiles: 0,
+      skippedFiles: 1
+    })
+    expect(saved.get('/notes/short.md')).toBe('# 项目\n')
+    expect(saved.get('/notes/mixed.md')).toBe('## Renderer 消费者')
+    expect(saved.get('/notes/minutes.md')).toBe('# Café\nRésumé du projet : coût prévu, 20 €.')
+  })
+
+  it('continues importing readable files when one selected file rejects arrayBuffer during pre-scan', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: async (path: string, content: string) => saved.set(path, content)
+    }
+    vi.stubGlobal('api', { file })
+
+    const unreadable = Object.assign(new File([''], 'broken.md'), {
+      arrayBuffer: async () => {
+        throw new Error('disk read error')
+      },
+      webkitRelativePath: ''
+    })
+    const validData = new TextEncoder().encode('# OK\n').buffer
+    const readable = Object.assign(new File([validData], 'good.md'), {
+      arrayBuffer: async () => validData,
+      webkitRelativePath: ''
+    })
+    const { findNotesNeedingEncoding, uploadNotes } = await import('../NotesService')
+
+    await expect(findNotesNeedingEncoding([unreadable, readable])).resolves.toEqual([])
+    await expect(uploadNotes([unreadable, readable], '/notes')).resolves.toMatchObject({
+      fileCount: 1,
+      failedFiles: 1,
+      skippedFiles: 0
+    })
+    expect(saved.get('/notes/good.md')).toBe('# OK\n')
   })
 })
 

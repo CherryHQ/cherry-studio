@@ -1,6 +1,7 @@
 import { createContext, use } from 'react'
 
 import type { Tab, TabType } from '@shared/data/cache/cacheValueTypes'
+import type { TabTransfer } from '@shared/types/tabTransfer'
 
 /**
  * Options for opening a tab
@@ -44,6 +45,8 @@ export interface TabsContextValue {
 
   // High-level Tab operations
   openTab: (url: string, options?: OpenTabOptions) => string
+  /** Replace the active route in sidebar mode, or return undefined so the caller can apply its normal fallback. */
+  replaceActiveRoute: (url: string, options?: Pick<OpenTabOptions, 'title' | 'icon' | 'metadata'>) => string | undefined
 
   // Pin operations
   pinTab: (id: string) => void
@@ -56,7 +59,7 @@ export interface TabsContextValue {
   detachTab: (tabId: string, activateId?: string) => void
 
   // Attach (from detached window)
-  attachTab: (tabData: Tab) => void
+  attachTab: (tabData: TabTransfer) => void
 }
 
 export const TabsContext = createContext<TabsContextValue | null>(null)

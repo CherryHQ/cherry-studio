@@ -3,10 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpHarnessAdapter, AcpHarnessSession } from '@cherrystudio/agent-runtime-acp/v1'
+import type { AcpHarnessAdapter, AcpHarnessSession, AcpTurnUsage } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { qwenCli, qwenModelId } from './cli'
 import { QwenSubagentBridge, type QwenSubagentWatcher } from './subagent'
+import { projectQwenToolCall } from './tools'
 
 export {
   QwenSubagentBridge,
@@ -133,9 +134,60 @@ const drainQueueRequest = {
 
 const messageCommands = new Set(['btw', 'init', 'insight', 'learn', 'summary'])
 
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
+function parseQwenChunkUsage(raw: unknown): AcpTurnUsage | undefined {
+  const usage = acpConfigRecord(raw)
+  if (!usage) return undefined
+  const inputTokens = nonNegativeInt(usage.inputTokens)
+  const outputTokens = nonNegativeInt(usage.outputTokens)
+  if (inputTokens === undefined || outputTokens === undefined) return undefined
+  const totalTokens = nonNegativeInt(usage.totalTokens) ?? inputTokens + outputTokens
+  const cachedReadTokens = nonNegativeInt(usage.cachedReadTokens)
+  const cachedWriteTokens = nonNegativeInt(usage.cachedWriteTokens)
+  const thoughtTokens = nonNegativeInt(usage.thoughtTokens)
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(cachedReadTokens !== undefined && { cachedReadTokens }),
+    ...(cachedWriteTokens !== undefined && { cachedWriteTokens }),
+    ...(thoughtTokens !== undefined && { thoughtTokens })
+  }
+}
+
+function sumQwenUsage(chunks: readonly AcpTurnUsage[]): AcpTurnUsage | undefined {
+  if (chunks.length === 0) return undefined
+  let inputTokens = 0
+  let outputTokens = 0
+  let totalTokens = 0
+  let cachedReadTokens: number | undefined
+  let cachedWriteTokens: number | undefined
+  let thoughtTokens: number | undefined
+  for (const chunk of chunks) {
+    inputTokens += chunk.inputTokens
+    outputTokens += chunk.outputTokens
+    totalTokens += chunk.totalTokens
+    if (chunk.cachedReadTokens != null) cachedReadTokens = (cachedReadTokens ?? 0) + chunk.cachedReadTokens
+    if (chunk.cachedWriteTokens != null) cachedWriteTokens = (cachedWriteTokens ?? 0) + chunk.cachedWriteTokens
+    if (chunk.thoughtTokens != null) thoughtTokens = (thoughtTokens ?? 0) + chunk.thoughtTokens
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(cachedReadTokens !== undefined && { cachedReadTokens }),
+    ...(cachedWriteTokens !== undefined && { cachedWriteTokens }),
+    ...(thoughtTokens !== undefined && { thoughtTokens })
+  }
+}
+
 export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWatcher }): AcpHarnessAdapter {
   const sessions = new Map<string, QwenPromptSuggestion>()
   const activePrompts = new Map<string, number>()
+  const pendingUsage = new Map<string, AcpTurnUsage[]>()
   const pendingSteers = new Map<string, QwenPendingSteer[]>()
   const getSession = (sessionId: string) => {
     let latch = sessions.get(sessionId)
@@ -159,6 +211,7 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
   }
 
   return {
+    projectToolCall: projectQwenToolCall,
     registerRequests(onRequest) {
       onRequest('craft/drainMidTurnQueue', drainQueueRequest, async ({ sessionId }) => {
         const queue = pendingSteers.get(sessionId)
@@ -166,7 +219,7 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
         pendingSteers.delete(sessionId)
         const items = queue.map((entry) => ({ content: entry.content }))
         for (const entry of queue) {
-          entry.resolve({ status: 'acknowledged', inputId: entry.inputId, facts: ['accepted'] })
+          entry.resolve({ status: 'acknowledged', inputId: entry.inputId, facts: ['accepted', 'placed'] })
         }
         return { items, hasQueuedPrompt: false }
       })
@@ -177,12 +230,15 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
       })
       return (sessionId) => {
         const latch = getSession(sessionId)
+        const usageChunks: AcpTurnUsage[] = []
+        pendingUsage.set(sessionId, usageChunks)
         activePrompts.set(sessionId, (activePrompts.get(sessionId) ?? 0) + 1)
         latch.beginPrompt()
         let settled = false
         const finishPrompt = () => {
           if (settled) return
           settled = true
+          if (pendingUsage.get(sessionId) === usageChunks) pendingUsage.delete(sessionId)
           const remaining = (activePrompts.get(sessionId) ?? 1) - 1
           if (remaining <= 0) {
             activePrompts.delete(sessionId)
@@ -195,7 +251,7 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
           read: (response) => {
             finishPrompt()
             latch.finishPrompt(response.stopReason)
-            return undefined
+            return sumQwenUsage(usageChunks)
           },
           release: () => {
             finishPrompt()
@@ -260,10 +316,18 @@ export function createQwenAcpAdapter(options?: { watchSubagents?: QwenSubagentWa
             })
           }
         },
-        observeUpdate: subagents ? (update) => subagents.observeUpdate(update) : undefined,
+        observeUpdate(update) {
+          subagents?.observeUpdate(update)
+          if (update.sessionUpdate === 'agent_message_chunk') {
+            const chunks = pendingUsage.get(sessionId)
+            const parsed = chunks ? parseQwenChunkUsage(acpConfigRecord(update._meta)?.usage) : undefined
+            if (chunks && parsed) chunks.push(parsed)
+          }
+        },
         predictPrompt: (signal) => latch.read(signal),
         close() {
           subagents?.close()
+          pendingUsage.delete(sessionId)
           activePrompts.delete(sessionId)
           rejectPendingSteers(sessionId, 'Qwen session closed before draining steer input')
           latch.clear()

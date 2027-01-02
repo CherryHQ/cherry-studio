@@ -1,6 +1,8 @@
 import PQueue from 'p-queue'
 
 import type { PlantUmlRenderResponse } from '@renderer/workers/plantUml.worker'
+// oxlint-disable-next-line import/default -- Vite exports the worker URL for ?worker&url.
+import plantUmlWorkerUrl from '@renderer/workers/plantUml.worker.ts?worker&url'
 
 class PlantUmlRenderService {
   private readonly queue = new PQueue({ concurrency: 1 })
@@ -11,9 +13,7 @@ class PlantUmlRenderService {
       () =>
         new Promise((resolve, reject) => {
           signal.throwIfAborted()
-          const activeWorker = (this.worker ??= new Worker(new URL('../workers/plantUml.worker.ts', import.meta.url), {
-            type: 'module'
-          }))
+          const activeWorker = (this.worker ??= new Worker(plantUmlWorkerUrl, { type: 'module' }))
           const clear = () => {
             clearTimeout(timeout)
             signal.removeEventListener('abort', abort)

@@ -117,11 +117,16 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       {children}
     </section>
   ),
-  ...(await importOriginal<typeof CherryUi>().then(({ Popover, PopoverContent, PopoverTrigger }) => ({
-    Popover,
-    PopoverContent,
-    PopoverTrigger
-  }))),
+  ...(await importOriginal<typeof CherryUi>().then(
+    ({ Popover, PopoverContent, PopoverTrigger, ControlRow, RadioGroup, RadioGroupItem }) => ({
+      ControlRow,
+      RadioGroup,
+      RadioGroupItem,
+      Popover,
+      PopoverContent,
+      PopoverTrigger
+    })
+  )),
   SegmentedControl: <TValue extends string>({
     options,
     onValueChange
@@ -137,8 +142,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       ))}
     </div>
   ),
-  RadioGroup: ({ children }: { children: React.ReactNode }) => <div role="radiogroup">{children}</div>,
-  RadioGroupItem: ({ value }: { value: string }) => <button type="button" role="radio" data-value={value} />,
   EditableNumber: ({ value, onChange }: { value: number; onChange: (value: number) => void }) => (
     <input type="number" value={value} onChange={(event) => onChange(Number(event.target.value))} />
   ),
@@ -465,7 +468,7 @@ describe('TranslateSettingsPanelContent', () => {
     const trigger = screen.getByRole('button', { name: '🌐' })
     trigger.focus()
     await user.keyboard('{Enter}')
-    const option = await screen.findByRole('button', { name: '🇨🇳' })
+    const option = await screen.findByRole('option', { name: '🇨🇳' })
     option.focus()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -473,7 +476,7 @@ describe('TranslateSettingsPanelContent', () => {
     expect(trigger).toHaveFocus()
 
     await user.keyboard('{Enter}')
-    const reopenedOption = await screen.findByRole('button', { name: '🇨🇳' })
+    const reopenedOption = await screen.findByRole('option', { name: '🇨🇳' })
     reopenedOption.focus()
     await user.keyboard('{Enter}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -638,8 +641,7 @@ describe('translate model parameters', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.speed.title' }))
 
-    // The effort slider commits on change, unlike the sampling sliders below it.
-    fireEvent.click(within(screen.getByRole('slider', { name: 'agent.speed.effort' })).getByTestId('slider-drag'))
+    fireEvent.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' }))
 
     await waitFor(() => expect(setterFor('feature.translate.reasoning_effort')).toHaveBeenCalledWith('high'))
   })

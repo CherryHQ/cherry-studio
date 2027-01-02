@@ -2,14 +2,14 @@ import * as z from 'zod'
 
 import type { RuntimeEffortControl, RuntimeModelOption } from '@cherrystudio/agent-runtime'
 import type { PermissionModeApplication, PermissionModeChoice } from '@cherrystudio/agent-runtime/cli'
-import { type AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { type AgentEntity, type AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import {
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
+  type LocalAgentPreset,
   type LocalAgentProtocol,
   type LocalCliAgentPreset,
-  type LocalRuntimeCapabilities,
-  PROTOCOL_CAPABILITIES
+  type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 
@@ -17,22 +17,71 @@ export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly',
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
+  getLocalAgentCliToolId,
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
-  LocalAgentSlashCommandIconSchema,
-  LocalAgentSlashCommandPresentationSchema,
-  LocalAgentSlashCommandUiSchema,
   LocalRuntimeCapabilitiesSchema,
   LocalRuntimeModelPickerCapabilitiesSchema,
-  PROTOCOL_CAPABILITIES,
   type LocalAgentPreset,
   type LocalAgentProtocol,
-  type LocalAgentSlashCommandIcon,
-  type LocalAgentSlashCommandPresentation,
-  type LocalAgentSlashCommandUi,
   type LocalCliAgentPreset,
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
+
+export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntime'>): boolean {
+  if (agent.type !== 'local') return true
+  const runtime = agent.localRuntime
+  return (
+    !!runtime?.enabled && (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
+  )
+}
+
+export type LocalAgentIdentityLike = {
+  type?: AgentEntity['type']
+  configuration?: Pick<NonNullable<AgentEntity['configuration']>, 'local_profile'> | null
+  localRuntime?: unknown
+}
+
+/** True for user-created Agent profiles backed by a shared local runtime provider. */
+export function isCustomLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
+  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile === true
+}
+
+/** True for the built-in singleton entry representing a local CLI/runtime itself. */
+export function isBaseLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
+  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile !== true
+}
+
+/** Locate the base runtime Agent entry that owns a local runtime binding (by providerId, falling back to presetId). */
+export function resolveBaseLocalRuntimeAgent<
+  T extends LocalAgentIdentityLike & {
+    id: string
+    localRuntime?: { providerId?: string; presetId?: string } | null
+  }
+>(agents: readonly T[], localRuntime: { providerId?: string; presetId?: string } | null | undefined): T | undefined {
+  if (!localRuntime) return undefined
+  if (localRuntime.providerId) {
+    const byProvider = agents.find(
+      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.providerId === localRuntime.providerId
+    )
+    if (byProvider) return byProvider
+  }
+  if (localRuntime.presetId) {
+    return agents.find(
+      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.presetId === localRuntime.presetId
+    )
+  }
+  return undefined
+}
+
+export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
+  return LOCAL_AGENT_PRESETS.find(
+    (preset) =>
+      preset.id === tool ||
+      ('legacyCliId' in preset && preset.legacyCliId === tool) ||
+      preset.modelConfig?.tool === tool
+  )
+}
 
 export function usesPresetAcpLaunch(config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>) {
   const preset = getLocalAgentPreset(config.presetId)
@@ -51,25 +100,27 @@ export function getLocalAgentProtocol(presetId: string | undefined): LocalAgentP
   return preset.protocol
 }
 
+export function isAcpLocalAgentProtocol(presetId: string | undefined): boolean {
+  return getLocalAgentProtocol(presetId) === 'acp'
+}
+
 export function getLocalRuntimeCapabilities(presetId: string | undefined): LocalRuntimeCapabilities {
-  const base: LocalRuntimeCapabilities = PROTOCOL_CAPABILITIES[getLocalAgentProtocol(presetId)]
-  const overrides = getLocalAgentPreset(presetId)?.runtimeCapabilities
-  if (!overrides) return base
+  const preset = getLocalAgentPreset(presetId)
+  const protocol = getLocalAgentProtocol(presetId)
+  const acpOrCursor = protocol === 'acp' || protocol === 'cursor'
   return {
-    ...base,
-    ...overrides,
-    ...(base.modelPicker || overrides.modelPicker
-      ? { modelPicker: { ...base.modelPicker, ...overrides.modelPicker } }
-      : {})
+    supportsSessionRestoreCheck: preset?.supportsSessionRestoreCheck ?? acpOrCursor,
+    ...(preset?.requiresActiveModelForSubscriptionUsage !== undefined
+      ? { requiresActiveModelForSubscriptionUsage: preset.requiresActiveModelForSubscriptionUsage }
+      : {}),
+    ...(preset?.modelPicker !== undefined ? { modelPicker: preset.modelPicker } : {})
   }
 }
 
 export function supportsPresetSubscriptionUsage(
   config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>
 ): boolean {
-  return getLocalRuntimeCapabilities(config.presetId).requiresPresetLaunchForSubscriptionUsage
-    ? usesPresetAcpLaunch(config)
-    : true
+  return isAcpLocalAgentProtocol(config.presetId) ? usesPresetAcpLaunch(config) : true
 }
 
 export const LocalAgentConfigurationSchema = z.strictObject({
@@ -192,6 +243,7 @@ export const LocalAgentModelCatalogSchema = z.object({
     z.object({
       id: z.string().min(1),
       name: z.string(),
+      resolvedModel: z.string().min(1).optional(),
       description: z.string().optional(),
       _meta: z.record(z.string(), z.unknown()).optional(),
       registryModel: ModelSchema.pick({ capabilities: true, inputModalities: true })
@@ -199,6 +251,7 @@ export const LocalAgentModelCatalogSchema = z.object({
         .optional(),
       effort: z
         .object({
+          id: z.string().min(1).optional(),
           options: z.array(z.object({ value: z.string(), name: z.string(), description: z.string().optional() })),
           defaultValue: z.string().optional()
         })
@@ -311,6 +364,7 @@ export type LocalAgentSessionView = {
 } & (
   | {
       info: LocalAgentSessionInfo
+      cachedInfo?: never
       connecting?: never
       permissionUnavailable?: never
       idleMode?: never
@@ -319,6 +373,7 @@ export type LocalAgentSessionView = {
     }
   | {
       info: null
+      cachedInfo?: LocalAgentSessionInfo
       connecting?: true
       permissionUnavailable?: true
       idleMode?: LocalAgentSelection
@@ -326,41 +381,6 @@ export type LocalAgentSessionView = {
       idleLaunchPermission?: LocalAgentSelection
     }
 )
-
-export const LocalApprovalDecisionSchema = z.enum(['accept', 'acceptForSession', 'acceptAlways', 'decline', 'cancel'])
-export type LocalApprovalDecision = z.infer<typeof LocalApprovalDecisionSchema>
-
-export function isLocalAllowDecision(decision: LocalApprovalDecision): boolean {
-  return decision === 'accept' || decision === 'acceptForSession' || decision === 'acceptAlways'
-}
-
-export const LocalPermissionOptionsSchema = z.object({
-  localPermissionOptions: z.array(
-    z.object({
-      optionId: z.string(),
-      decision: LocalApprovalDecisionSchema,
-      label: z
-        .enum([
-          'allow',
-          'allow_once',
-          'allow_session',
-          'allow_always',
-          'allow_always_target',
-          'allow_always_host',
-          'deny',
-          'deny_always',
-          'deny_always_host',
-          'cancel'
-        ])
-        .optional(),
-      labelTarget: z.string().optional(),
-      name: z.string(),
-      persistent: z.literal(true).optional(),
-      warning: z.string().optional()
-    })
-  )
-})
-export type LocalPermissionOption = z.infer<typeof LocalPermissionOptionsSchema>['localPermissionOptions'][number]
 
 export const LocalAgentCheckResultSchema = z.object({
   ok: z.boolean(),
@@ -379,6 +399,8 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'unsupported',
       'missing_runtime',
       'managed_runtime',
+      'package_resolution',
+      'incompatible_runtime',
       'failed',
       'not_detected',
       'stopping'
@@ -405,10 +427,13 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
 export const LocalAgentPlanEntrySchema = z.object({
+  id: z.string().optional(),
   content: z.string(),
-  priority: z.enum(['high', 'medium', 'low']),
-  status: z.enum(['pending', 'in_progress', 'completed'])
+  priority: z.enum(['high', 'medium', 'low']).optional(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'error']),
+  activeForm: z.string().optional()
 })
+export type LocalAgentPlanEntry = z.infer<typeof LocalAgentPlanEntrySchema>
 
 export const LocalAgentPlanSchema = z.object({
   entries: z.array(LocalAgentPlanEntrySchema).optional(),

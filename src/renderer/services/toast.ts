@@ -1,17 +1,18 @@
 import { getToastUtilities, type ToastLabels } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import { getCherryCloudErrorPresentation } from '@renderer/utils/cherryCloudErrorPresentation'
-import { isAbortError, providerErrorText } from '@renderer/utils/error'
+import { isAbortError } from '@renderer/utils/error'
 import { classifyError, type ErrorCategory } from '@renderer/utils/errorClassifier'
 import {
   type ErrorToastAction,
   type ErrorToastPresentation,
   errorToastPresentations,
+  LocalizedToastError,
   serializeToastError
 } from '@renderer/utils/errorToast'
 import type { Provider } from '@shared/data/types/provider'
 
-import { openSettingsTab } from './mainWindowNavigation'
+import { openRoute, openSettingsTab } from './mainWindowNavigation'
 import { openExternalWebsite } from './website'
 
 /**
@@ -26,7 +27,6 @@ import { openExternalWebsite } from './website'
  */
 const resolveToastLabels = (): Partial<ToastLabels> => ({
   close: i18n.t('common.close'),
-  details: i18n.t('error.diagnosis.view_details'),
   error: i18n.t('common.error'),
   errorDescription: i18n.t('error.unknown'),
   loading: i18n.t('common.loading'),
@@ -37,6 +37,11 @@ const notifications = getToastUtilities(resolveToastLabels)
 
 export interface ErrorToastContext {
   key?: string
+  /**
+   * Names the failed operation; the localized diagnosis then becomes the description. Without it, an
+   * unclassified error is titled generically and its raw text stays in details.
+   */
+  title?: string
   category?: ErrorCategory
   provider?: Pick<Provider, 'id' | 'name' | 'websites'>
   modelName?: string
@@ -47,23 +52,30 @@ export interface ErrorToastContext {
 }
 
 function errorFromException(error: unknown, context: ErrorToastContext = {}): string {
+  if (error instanceof LocalizedToastError) return errorFromException(error.cause, { ...context, title: error.message })
   const serialized = serializeToastError(error)
   const classification = classifyError(serialized, context.provider?.id)
   const category = context.category ?? classification.category
   const provider = context.provider
   const cloudPresentation = getCherryCloudErrorPresentation(serialized, provider?.id, category)
   const planQuota = cloudPresentation.quota
-  const presentation: ErrorToastPresentation = planQuota ? { type: 'warning' } : errorToastPresentations[category]
-  const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
+  const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
+  const presentation: ErrorToastPresentation =
+    planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
+  const opensAccountSettings = classification.navTarget === '/settings/profile'
+  const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
   const configure = provider
-    ? () => openSettingsTab(`/settings/provider?id=${encodeURIComponent(provider.id)}`)
+    ? () =>
+        openSettingsTab(
+          opensAccountSettings ? '/settings/profile' : `/settings/provider?id=${encodeURIComponent(provider.id)}`
+        )
     : undefined
   const billing = provider?.websites?.billing
   const actions = {
     configure,
     billing: billing ? () => openExternalWebsite(billing) : configure,
     mcp: context.mcpServer
-      ? () => openSettingsTab(`/settings/mcp/settings/${encodeURIComponent(context.mcpServer!.id)}`)
+      ? () => openRoute(`/app/marketplace/mcp/${encodeURIComponent(context.mcpServer!.id)}`)
       : undefined,
     ...context.actions
   }
@@ -72,34 +84,47 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
-  const actionLabelKey = `toast.error.${actionKind}`
   const run = actionKind ? actions[actionKind] : undefined
-  let running = false
-  const key = notifications[presentation.type]({
-    key: context.key,
-    title: planQuota
+  // Raw error text never titles a toast; it stays reachable through the detail (cause).
+  const diagnosis = outputLimit
+    ? i18n.t('error.output_token_limit_reached')
+    : planQuota
       ? i18n.t('models.detail.quota_insufficient_for_request')
       : category === 'unknown'
-        ? details || i18n.t('error.unknown')
-        : i18n.t(diagnosisKey),
-    description:
-      [
-        context.mcpServer?.name ?? provider?.name,
-        context.modelName,
-        category === 'rate_limit' && context.retryAfterSeconds !== undefined
-          ? i18n.t('toast.error.retry_after', { seconds: context.retryAfterSeconds })
-          : undefined
-      ]
-        .filter(Boolean)
-        .join(' · ') || undefined,
-    details: category === 'unknown' ? undefined : details,
+        ? undefined
+        : i18n.t(diagnosisKey)
+  const title = context.title ?? diagnosis ?? i18n.t('toast.error.unexpected')
+  const operationDiagnosis = context.title !== undefined ? (diagnosis ?? i18n.t(diagnosisKey)) : undefined
+  let running = false
+  const config = {
+    key: context.key,
+    title,
+    // Plan-quota text is Cherry's own localized wording (plan name, when it resets), not provider text.
+    description: planQuota
+      ? [operationDiagnosis, cloudPresentation.text].filter(Boolean).join(' · ') || undefined
+      : [
+          operationDiagnosis,
+          context.mcpServer?.name ?? provider?.name,
+          context.modelName,
+          category === 'rate_limit' && context.retryAfterSeconds !== undefined
+            ? i18n.t('toast.error.retry_after', { seconds: context.retryAfterSeconds })
+            : undefined,
+          category === 'unknown' && !context.title && !outputLimit ? i18n.t('toast.error.interrupted') : undefined
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
+    cause: error,
+    data: {
+      ...(context.mcpServer ? { source: 'mcp' } : provider ? { source: 'provider' } : {}),
+      operation: `toast.${category}`,
+      localizedErrorMessage: title,
+      ...(provider ? { providerId: provider.id } : {}),
+      ...(context.mcpServer ? { recordId: context.mcpServer.id } : {})
+    },
     action:
       run && actionKind
         ? {
-            label:
-              actionKind === 'billing' && !billing && !context.actions?.billing
-                ? i18n.t('toast.error.configure')
-                : i18n.t(actionLabelKey),
+            label: i18n.t(run === configure ? configureLabelKey : `toast.error.${actionKind}`),
             onClick: async () => {
               if (running || context.isCurrent?.() === false) return
               running = true
@@ -124,6 +149,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
                     ...context,
                     key,
                     category: undefined,
+                    title: undefined,
                     actions: tracksCompletion ? context.actions : {}
                   })
               } finally {
@@ -132,8 +158,17 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
             }
           }
         : undefined
-  })
+  }
+  const key = notifications[presentation.type](config)
   return key
+}
+
+/** An error toast that must not open another error-detail dialog. */
+export function toastInlineError(message: string): string {
+  return notifications.error({
+    title: message,
+    data: { suppressDetail: true }
+  })
 }
 
 export const toast = { ...notifications, errorFromException }

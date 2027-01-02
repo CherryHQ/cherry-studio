@@ -13,7 +13,16 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
+import {
+  applyHttpTrace,
+  beginProviderExchangeAttempt,
+  createHttpTraceFetch,
+  finishProviderExchangeAttempt,
+  readFailedHttpTrace
+} from '@main/ai/observability'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { diagnosticsErrorCodes } from '@shared/ipc/errors/diagnostics'
+import { REDACTED } from '@shared/utils/redaction'
 
 import type {
   ChatArchiveName,
@@ -49,13 +58,17 @@ vi.mock('../CherryDiagnosticUploadClient', () => ({
   cherryDiagnosticUploadClient: uploadMocks
 }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({
-  agentSessionMessageService: { getSessionMessage: vi.fn(), listLiveCreatedInRangeMetadataPage: vi.fn() }
+  agentSessionMessageService: {
+    getSessionMessage: vi.fn(),
+    listLiveCreatedInRangeMetadataPage: vi.fn(),
+    listSessionMessages: vi.fn()
+  }
 }))
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: vi.fn() }
 }))
 vi.mock('@data/services/MessageService', () => ({
-  messageService: { getById: vi.fn(), listLiveCreatedInRangeMetadataPage: vi.fn() }
+  messageService: { getById: vi.fn(), listLiveCreatedInRangeMetadataPage: vi.fn(), getBranchMessages: vi.fn() }
 }))
 vi.mock('@data/services/TopicService', () => ({
   topicService: { getById: vi.fn() }
@@ -176,6 +189,7 @@ describe('DiagnosticBundleService', () => {
       return fileName ? path.join(root, fileName) : root
     })
     vi.mocked(application.get).mockImplementation((name: string) => {
+      if (name === 'TraceStorageService') return { readFailedHttpTrace } as never
       if (name === 'PreferenceService') return preferenceService as never
       if (name === 'DbService') return MockMainDbServiceExport.dbService as never
       if (name === 'WindowManager') return { getWindow: () => parentWindow } as never
@@ -709,6 +723,260 @@ describe('DiagnosticBundleService', () => {
     await expect(first).resolves.toEqual({ status: 'canceled' })
   })
 
+  it('writes error-context.json for export and omits it when no context is supplied', async () => {
+    const errorContext = {
+      id: 'err-1',
+      occurredAt: '2026-10-14T00:00:00.000Z',
+      source: 'painting',
+      operation: 'painting.generate',
+      message: 'upstream failed',
+      stack: 'Error: upstream failed\n    at /Users/alice/app.js',
+      code: 'FILE_EDIT_NO_SPACE',
+      providerId: 'openai',
+      modelId: 'gpt-image-1',
+      imageOnly: true,
+      params: { size: '1024x1024', prompt: 'draw a cat', apiKey: 'plain-secret-value', n: 1 }
+    }
+    const service = new DiagnosticBundleService()
+    const absent = await service.exportBundle(
+      { includeChatRecords: false, includeLogs: false, includeTraces: false, range: '24h' },
+      'main-window'
+    )
+    expect(absent.status).toBe('saved')
+    if (absent.status !== 'saved') return
+    expect((await readZip(destination)).entries).not.toContain('error-context.json')
+
+    const saved = await service.exportBundle(
+      { includeChatRecords: false, includeLogs: false, includeTraces: false, range: '24h', errorContext },
+      'main-window'
+    )
+    expect(saved.status).toBe('saved')
+    const zip = await readZip(destination)
+    expect(zip.entries).toContain('error-context.json')
+    const context = JSON.parse(zip.contents['error-context.json'].toString())
+    expect(context.stack).toContain('Error: upstream failed')
+    expect(context.code).toBe('FILE_EDIT_NO_SPACE')
+    expect(context.params).toEqual({ size: '1024x1024', apiKey: '<redacted>', n: 1 })
+    expect(JSON.stringify(context)).not.toContain('draw a cat')
+    expect(JSON.stringify(context)).not.toContain('plain-secret-value')
+  })
+
+  it('uploads the error context without a stack and retries the same archive', async () => {
+    const errorContext = {
+      id: 'err-1',
+      occurredAt: '2026-10-14T00:00:00.000Z',
+      source: 'painting',
+      operation: 'painting.generate',
+      message: 'upstream failed',
+      stack: 'Error: upstream failed\n    at /Users/alice/app.js',
+      params: { size: '1024x1024', prompt: 'draw a cat', apiKey: 'plain-secret-value' }
+    }
+    let uploadedPath = ''
+    uploadMocks.upload.mockImplementation(async (input: { expectedFileSha256?: string; filePath: string }) => {
+      const zip = await readZip(input.filePath)
+      const context = JSON.parse(zip.contents['error-context.json'].toString())
+      expect(context.stack).toBeUndefined()
+      expect(context.params).toEqual({ size: '1024x1024', apiKey: '<redacted>' })
+      expect(JSON.stringify(context)).not.toContain('draw a cat')
+      uploadedPath = input.filePath
+      if (!input.expectedFileSha256) {
+        return { fileSha256: await sha256(input.filePath), reason: 'service_unavailable', status: 'rejected' }
+      }
+      return { reportId: RETRY_REPORT_ID, status: 'uploaded' }
+    })
+    const service = new DiagnosticBundleService()
+
+    const first = await service.uploadBundle({ ...UPLOAD_INPUT, errorContext })
+    expect(first.status).toBe('submission_failed')
+    if (first.status !== 'submission_failed') return
+    const retainedPath = await getRetainedUploadPath()
+    expect(retainedPath).toBe(uploadedPath)
+
+    await expect(service.retryUpload({ bundleId: first.bundleId })).resolves.toMatchObject({
+      reportId: RETRY_REPORT_ID,
+      status: 'uploaded'
+    })
+    expect(uploadMocks.upload).toHaveBeenLastCalledWith(expect.objectContaining({ filePath: retainedPath }))
+  })
+
+  it('writes a redacted ai-diagnosis.json and omits it when absent, invalid, or for another fault', async () => {
+    const errorContext = {
+      id: 'err-1',
+      occurredAt: '2026-10-14T00:00:00.000Z',
+      source: 'chat',
+      operation: 'message.error',
+      message: 'upstream failed'
+    }
+    const secret = 'plain-secret-value-123456'
+    const token = `sk-proj-${'a'.repeat(24)}`
+    const aiDiagnosis = {
+      source: 'doctor-agent' as const,
+      status: 'completed' as const,
+      text: `api_key=${secret}\n${token}\n${'finding '.repeat(2_000)}`,
+      truncated: true as const,
+      scope: 'chat:openai/gpt-4o',
+      runId: 'run-1',
+      reportRunId: 'report-1',
+      modelId: 'openai::gpt-4o',
+      startedAt: '2026-10-15T00:00:00.000Z',
+      errorId: 'err-1',
+      topicId: 'topic-1',
+      messageId: 'message-1'
+    }
+    const service = new DiagnosticBundleService()
+    const exportInput = { includeChatRecords: false, includeLogs: false, includeTraces: false, range: '24h' as const }
+
+    const absent = await service.exportBundle(exportInput, 'main-window')
+    expect(absent.status).toBe('saved')
+    expect((await readZip(destination)).entries).not.toContain('ai-diagnosis.json')
+
+    const mismatched = await service.exportBundle(
+      { ...exportInput, errorContext, aiDiagnosis: { ...aiDiagnosis, errorId: 'err-2', text: 'other fault' } },
+      'main-window'
+    )
+    expect(mismatched.status).toBe('saved')
+    const mismatchedZip = await readZip(destination)
+    expect(mismatchedZip.entries).toContain('error-context.json')
+    expect(mismatchedZip.entries).not.toContain('ai-diagnosis.json')
+
+    const invalidDiagnosis = { ...aiDiagnosis, toolCalls: ['write_file'], proposals: [{ id: 'p1' }] }
+    const invalid = await service.exportBundle(
+      { ...exportInput, errorContext, aiDiagnosis: invalidDiagnosis },
+      'main-window'
+    )
+    expect(invalid.status).toBe('saved')
+    expect((await readZip(destination)).entries).not.toContain('ai-diagnosis.json')
+
+    const withoutChatOptIn = await service.exportBundle({ ...exportInput, errorContext, aiDiagnosis }, 'main-window')
+    expect(withoutChatOptIn.status).toBe('saved')
+    expect((await readZip(destination)).entries).not.toContain('ai-diagnosis.json')
+
+    const collectSpy = vi.spyOn(chatRecordCollector, 'collectChatRecords').mockReturnValue(chatCollection([]))
+    const saved = await service
+      .exportBundle({ ...exportInput, includeChatRecords: true, errorContext, aiDiagnosis }, 'main-window')
+      .finally(() => collectSpy.mockRestore())
+    expect(saved.status).toBe('saved')
+    const zip = await readZip(destination)
+    expect(zip.entries).toContain('ai-diagnosis.json')
+    const diagnosis = JSON.parse(zip.contents['ai-diagnosis.json'].toString()) as Record<string, unknown>
+    expect(diagnosis).toMatchObject({
+      source: 'doctor-agent',
+      status: 'completed',
+      truncated: true,
+      scope: 'chat:openai/gpt-4o',
+      runId: 'run-1',
+      reportRunId: 'report-1',
+      modelId: 'openai::gpt-4o',
+      startedAt: '2026-10-15T00:00:00.000Z',
+      errorId: 'err-1',
+      topicId: 'topic-1',
+      messageId: 'message-1'
+    })
+    expect(String(diagnosis.text)).toContain('finding')
+    expect(String(diagnosis.text)).toContain(REDACTED)
+    expect(String(diagnosis.text)).not.toContain(secret)
+    expect(String(diagnosis.text)).not.toContain(token)
+    const archived = Object.values(zip.contents)
+      .map((entry) => entry.toString())
+      .join('\n')
+    expect(archived).not.toContain(secret)
+    expect(archived).not.toContain(token)
+    expect(archived).not.toContain('toolCalls')
+    expect(archived).not.toContain('write_file')
+  })
+
+  it('keeps the same ai-diagnosis.json through upload failure, retry, and retained save', async () => {
+    const marker = 'diagnosis-body-marker'
+    const errorContext = {
+      id: 'err-1',
+      occurredAt: '2026-10-14T00:00:00.000Z',
+      source: 'chat',
+      operation: 'message.error',
+      message: 'upstream failed'
+    }
+    const aiDiagnosis = {
+      source: 'error-summary' as const,
+      status: 'completed' as const,
+      text: `Quota exceeded. ${marker}`,
+      errorId: 'err-1'
+    }
+    let diagnosisBytes: Buffer | undefined
+    uploadMocks.upload.mockImplementation(async (input: { description: string; filePath: string }) => {
+      const zip = await readZip(input.filePath)
+      const entry = zip.contents['ai-diagnosis.json']
+      expect(entry).toBeDefined()
+      if (!diagnosisBytes) diagnosisBytes = entry
+      else expect(entry.equals(diagnosisBytes)).toBe(true)
+      expect(input.description).toBe('Line one\r\nLine two')
+      expect(input.description).not.toContain(marker)
+      return { fileSha256: await sha256(input.filePath), reason: 'service_unavailable', status: 'rejected' }
+    })
+    const service = new DiagnosticBundleService()
+
+    const first = await service.uploadBundle({ ...UPLOAD_INPUT, errorContext, aiDiagnosis })
+    expect(first.status).toBe('submission_failed')
+    if (first.status !== 'submission_failed') return
+    const retainedPath = await getRetainedUploadPath()
+    const retainedDiagnosis = (await readZip(retainedPath)).contents['ai-diagnosis.json']
+    if (!diagnosisBytes) throw new Error('upload did not capture ai-diagnosis.json')
+    expect(retainedDiagnosis.equals(diagnosisBytes)).toBe(true)
+    expect(retainedDiagnosis.toString()).toContain(marker)
+    expect(retainedDiagnosis.toString()).not.toContain('modelId')
+    expect(retainedDiagnosis.toString()).not.toContain('runId')
+
+    const retried = await service.retryUpload({ bundleId: first.bundleId })
+    expect(retried.status).toBe('submission_failed')
+    expect(uploadMocks.upload).toHaveBeenLastCalledWith(expect.objectContaining({ filePath: retainedPath }))
+    expect((await readZip(retainedPath)).contents['ai-diagnosis.json'].equals(diagnosisBytes)).toBe(true)
+
+    const savedPath = path.join(workDir, 'saved-ai-diagnosis.zip')
+    electronMocks.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: savedPath })
+    await expect(service.saveUploadBundle({ bundleId: first.bundleId }, 'main-window')).resolves.toMatchObject({
+      filePath: savedPath,
+      status: 'saved'
+    })
+    expect((await readZip(savedPath)).contents['ai-diagnosis.json'].equals(diagnosisBytes)).toBe(true)
+  })
+
+  it.each([false, true])(
+    'attaches a conversation-derived ai-diagnosis.json only with the chat opt-in (%s)',
+    async (optIn) => {
+      const excerpt = 'earlier-message-excerpt'
+      const aiDiagnosis = {
+        source: 'doctor-agent' as const,
+        status: 'completed' as const,
+        text: `The previous message said "${excerpt}".`,
+        topicId: 'topic-1',
+        messageId: 'message-1'
+      }
+      const collectSpy = vi.spyOn(chatRecordCollector, 'collectIncidentChatRecords').mockReturnValue(chatCollection([]))
+      let archived: string[] = []
+      let archivedText = ''
+      uploadMocks.upload.mockImplementationOnce(async ({ filePath }) => {
+        const zip = await readZip(filePath)
+        archived = zip.entries
+        archivedText = Object.values(zip.contents)
+          .map((entry) => entry.toString())
+          .join('\n')
+        return { reportId: REPORT_ID, status: 'uploaded' }
+      })
+
+      try {
+        await new DiagnosticBundleService().uploadBundle({
+          ...UPLOAD_INPUT,
+          aiDiagnosis,
+          incident: { topicId: 'topic-1', messageId: 'message-1' },
+          includeIncidentContext: optIn
+        })
+      } finally {
+        collectSpy.mockRestore()
+      }
+
+      expect(archived.includes('ai-diagnosis.json')).toBe(optIn)
+      expect(archivedText.includes(excerpt)).toBe(optIn)
+    }
+  )
+
   it('uploads a bundle with the normalized description and returns the opaque report id unchanged', async () => {
     let uploadedManifest: Record<string, unknown> | undefined
     uploadMocks.upload.mockImplementationOnce(async ({ description, fileName, filePath: uploadPath }) => {
@@ -730,45 +998,150 @@ describe('DiagnosticBundleService', () => {
   })
 
   it.each([
-    ['topic-1', 'chats/messages.jsonl', 'message-1'],
-    ['agent-session:session-1', 'chats/agent-session-messages.jsonl', 'agent-message-1']
-  ])('uploads only the opted-in conversation %s', async (chatTopicId, messagesFile, messageId) => {
-    const createdAt = new Date().toISOString()
-    const messages = ['1', '2'].map((id) => ({ id: `message-${id}`, topicId: `topic-${id}`, createdAt }))
-    const agentMessages = ['1', '2'].map((id) => ({
-      id: `agent-message-${id}`,
-      sessionId: `session-${id}`,
-      createdAt
-    }))
-    vi.mocked(messageService.listLiveCreatedInRangeMetadataPage).mockImplementation(({ topicId }) => ({
-      items: messages
-        .filter((message) => !topicId || message.topicId === topicId)
-        .map((message) => ({ ...message, entityJsonBytes: jsonlBytes(message) - 1 })),
-      nextCursor: undefined
-    }))
-    vi.mocked(agentSessionMessageService.listLiveCreatedInRangeMetadataPage).mockImplementation(({ sessionId }) => ({
-      items: agentMessages
-        .filter((message) => !sessionId || message.sessionId === sessionId)
-        .map((message) => ({ ...message, entityJsonBytes: jsonlBytes(message) - 1 })),
-      nextCursor: undefined
-    }))
-    vi.mocked(topicService.getById).mockImplementation((id) => ({ id }) as never)
-    vi.mocked(agentSessionService.getById).mockImplementation((id) => ({ id }) as never)
+    { optIn: true, sameTopic: true, agent: false },
+    { optIn: true, sameTopic: true, agent: true },
+    { optIn: false, sameTopic: true, agent: false },
+    { optIn: true, sameTopic: false, agent: false },
+    { optIn: true, sameTopic: true, agent: false, staleAttempt: true },
+    { optIn: true, sameTopic: true, agent: false, oversizedExchangeBytes: 50 * 1024 * 1024 },
+    { optIn: true, sameTopic: true, agent: false, oversizedExchangeBytes: 50 * 1024 * 1024 - 1024 }
+  ])('packages only the opted-in error context (%o)', async (scenario) => {
+    const { optIn, sameTopic, agent, staleAttempt, oversizedExchangeBytes } = scenario
+    const now = Date.now()
+    const topicId = agent ? 'agent-session:session-1' : 'topic-1'
+    const contextId = agent ? 'session-1' : topicId
+    const messageId = 'failed-message'
+    const context = agent ? { sessionId: contextId } : { topicId: contextId }
+    const anchor = {
+      ...context,
+      id: messageId,
+      createdAt: new Date(now).toISOString(),
+      role: 'assistant',
+      status: 'error',
+      data: {
+        parts: [
+          {
+            type: 'data-error',
+            data: {
+              message: '400: {"error":{"message":"fixture"},"access_token":"persisted-fixture-secret"}',
+              stack: 'Error: Bearer persisted-fixture-secret' + (oversizedExchangeBytes ? '\n' + 'x'.repeat(2048) : ''),
+              responseBody: 'persisted-fixture-secret'
+            }
+          }
+        ]
+      }
+    }
+    const old = {
+      ...context,
+      id: 'old-parent',
+      createdAt: new Date(now - 48 * 60 * 60 * 1000).toISOString(),
+      role: 'user',
+      status: 'success',
+      data: { parts: [] }
+    }
+    const messages = [anchor, old]
+    vi.mocked(topicService.getById).mockReturnValue({ id: contextId } as never)
+    vi.mocked(agentSessionService.getById).mockReturnValue({ id: contextId } as never)
     vi.mocked(messageService.getById).mockImplementation((id) => messages.find((message) => message.id === id) as never)
-    vi.mocked(agentSessionMessageService.getSessionMessage).mockImplementation(
-      (_, id) => agentMessages.find((message) => message.id === id) as never
+    vi.mocked(agentSessionMessageService.getSessionMessage).mockImplementation((sessionId, id) => {
+      if (sessionId !== contextId) throw DataApiErrorFactory.notFound('Message', id)
+      return messages.find((message) => message.id === id) as never
+    })
+    vi.mocked(messageService.getBranchMessages).mockReturnValue({
+      items: [{ message: old }, { message: anchor }]
+    } as never)
+    vi.mocked(agentSessionMessageService.listSessionMessages).mockReturnValue({ items: messages } as never)
+
+    await mkdir(path.join(tracesDir, 'unrelated-topic'))
+    await writeFile(
+      path.join(tracesDir, 'unrelated-topic', 'trace'),
+      JSON.stringify({ startTime: now, inputs: 'unrelated' }) + '\n'
     )
+    const logFile = `app.${formatLogDate(now)}.log`
+    await writeFile(
+      path.join(logsDir, logFile),
+      [
+        JSON.stringify({ level: 'debug', message: 'unrelated chat history', timestamp: new Date(now).toISOString() }),
+        JSON.stringify({ level: 'info', message: 'model request ended', timestamp: new Date(now).toISOString() })
+      ].join('\n') + '\n'
+    )
+
+    const attempt = beginProviderExchangeAttempt(topicId, messageId, String(now))
+    const settings = {
+      fetch: (async () => new Response('{"error":"provider failure"}', { status: 400 })) as typeof fetch
+    }
+    applyHttpTrace(settings, { topicId, attempt })
+    await (
+      await settings.fetch('http://localhost', { method: 'POST', body: '{"model":"test","apiKey":"credential"}' })
+    ).text()
+    if (oversizedExchangeBytes) {
+      await (
+        await settings.fetch('http://localhost', { method: 'POST', body: 'x'.repeat(oversizedExchangeBytes) })
+      ).text()
+    }
+    finishProviderExchangeAttempt(attempt, true)
+
+    if (staleAttempt) {
+      const newer = beginProviderExchangeAttempt(topicId, messageId, 'new-retry')
+      const fetch = createHttpTraceFetch(async () => new Response('retry B', { status: 400 }), {
+        topicId,
+        attempt: newer
+      })
+      await (await fetch('http://localhost', { method: 'POST', body: 'retry B input' })).text()
+      finishProviderExchangeAttempt(newer, true)
+    }
+    const attach = optIn && sameTopic
     uploadMocks.upload.mockImplementationOnce(async ({ filePath }) => {
       const zip = await readZip(filePath)
-      const conversations = zip.entries.filter((name) => name.startsWith('chats/'))
-      expect(conversations).toHaveLength(2)
-      expect(JSON.parse(zip.contents[messagesFile].toString()).id).toBe(messageId)
+      expect(zip.entries.some((name) => name.startsWith('traces/'))).toBe(false)
+      const manifest = JSON.parse(zip.contents['diagnostics.json'].toString())
+      if (oversizedExchangeBytes) {
+        const sourceBytes = Object.entries(zip.contents)
+          .filter(([name]) => /^(chats|incident|logs)\//.test(name))
+          .reduce((bytes, [, entry]) => bytes + entry.byteLength, 0)
+        expect(sourceBytes).toBeLessThanOrEqual(50 * 1024 * 1024)
+        expect(manifest.incidentContext.providerExchanges).toMatchObject({ status: 'included', omittedExchanges: 1 })
+        expect(manifest.warnings).toContain('size_limit_reached')
+        expect(JSON.parse(zip.contents['incident/trace.json'].toString()).spans).toHaveLength(1)
+      }
+      const log = zip.contents[`logs/${logFile}`].toString()
+      expect(log).toContain('model request ended')
+      expect(log).not.toContain('unrelated chat history')
+      if (attach) {
+        const messagesFile = agent ? 'chats/agent-session-messages.jsonl' : 'chats/messages.jsonl'
+        expect(zip.contents[messagesFile].toString()).not.toContain('persisted-fixture-secret')
+        const history = zip.contents[messagesFile]
+          .toString()
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line).id)
+        expect(history).toEqual([messageId, old.id])
+        if (staleAttempt) {
+          expect(zip.entries).not.toContain('incident/trace.json')
+          expect(manifest.incidentContext.providerExchanges.status).toBe('unavailable')
+        } else {
+          const payload = zip.contents['incident/trace.json'].toString()
+          expect(payload).toContain('provider failure')
+          expect(payload).toContain('<redacted>')
+          expect(payload).not.toContain('credential')
+          expect(manifest.incidentContext.providerExchanges.status).toBe('included')
+        }
+      } else {
+        expect(zip.entries.some((name) => /^(chats|incident)\//.test(name))).toBe(false)
+        expect(manifest.incidentContext?.providerExchanges.status).toBe(optIn ? 'unavailable' : undefined)
+      }
       return { reportId: REPORT_ID, status: 'uploaded' }
     })
 
-    await expect(new DiagnosticBundleService().uploadBundle({ ...UPLOAD_INPUT, chatTopicId })).resolves.toEqual(
-      uploadedResult(REPORT_ID)
-    )
+    await expect(
+      new DiagnosticBundleService().uploadBundle({
+        ...UPLOAD_INPUT,
+        includeLogs: true,
+        includeTraces: true,
+        incident: { topicId: sameTopic ? topicId : 'another-topic', messageId, traceAttemptId: attempt.reference },
+        includeIncidentContext: optIn
+      })
+    ).resolves.toEqual(uploadedResult(REPORT_ID))
   })
 
   it('keeps the confirmed upload result when saving local history fails', async () => {

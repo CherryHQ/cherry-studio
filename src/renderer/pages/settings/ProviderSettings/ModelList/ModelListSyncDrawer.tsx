@@ -3,7 +3,9 @@ import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -76,9 +78,37 @@ export default function ModelListSyncDrawer({
     : t('settings.models.manage.add_listed.label')
   const cleanStaleLabel = t('settings.models.manage.clean_stale_models')
 
+  // Only the unfiltered "all models" view (no search text, no type filter) gets the destructive
+  // confirmation: wiping the provider's whole catalogue at once is irreversible, while removing a
+  // searched or type-filtered subset stays the direct one-click action the issue preserves.
+  const isUnfilteredAllView = view.actualFilter === 'all' && view.searchText.trim().length === 0
+
   const handleBulkAction = useCallback(async () => {
     if (isAllFilteredInProvider) {
-      void onRemoveModels(removableFilteredModelIds)
+      if (removableFilteredModelIds.length === 0) {
+        return
+      }
+      if (isUnfilteredAllView) {
+        // Bulk removal is destructive and irreversible: assistants, default models and other
+        // settings that reference these models lose them at once, so confirm with the count first.
+        // ConfirmActionPopup runs the deletion inside the dialog with an OK spinner; a failed
+        // write keeps the dialog open with a retry instead of closing on a half-removed list.
+        await ConfirmActionPopup.show({
+          title: t('settings.models.manage.remove_listed_confirm_title'),
+          content: t('settings.models.manage.remove_listed_confirm_content', {
+            count: removableFilteredModelIds.length
+          }),
+          okText: t('settings.models.manage.remove_listed'),
+          danger: true,
+          action: () => onRemoveModels(removableFilteredModelIds)
+        })
+        return
+      }
+      try {
+        await onRemoveModels(removableFilteredModelIds)
+      } catch {
+        toast.error(t('settings.models.manage.operation_failed'))
+      }
       return
     }
 
@@ -96,6 +126,7 @@ export default function ModelListSyncDrawer({
     void onAddModels(modelsToAdd)
   }, [
     isAllFilteredInProvider,
+    isUnfilteredAllView,
     localModelIds,
     onAddModels,
     onRemoveModels,
@@ -135,38 +166,34 @@ export default function ModelListSyncDrawer({
             </Tooltip>
           ) : null}
           {staleModelCount > 0 && onCleanStaleModels ? (
-            <Tooltip content={cleanStaleLabel} placement="top">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={cleanStaleLabel}
-                disabled={busy}
-                className={modelSyncClasses.manageTitleActionButton}
-                onClick={() => void onCleanStaleModels()}>
-                <Trash2 className="size-4" />
-                <span>{cleanStaleLabel}</span>
-              </Button>
-            </Tooltip>
-          ) : null}
-          <Tooltip content={bulkActionLabel} placement="top">
             <Button
-              ref={bulkActionButtonRef}
               type="button"
               variant="ghost"
               size="sm"
-              aria-label={bulkActionLabel}
-              disabled={
-                busy ||
-                view.filteredModels.length === 0 ||
-                (isAllFilteredInProvider && removableFilteredModelIds.length === 0)
-              }
+              aria-label={cleanStaleLabel}
+              disabled={busy}
               className={modelSyncClasses.manageTitleActionButton}
-              onClick={handleBulkAction}>
-              {isAllFilteredInProvider ? <ListMinus className="size-4" /> : <ListPlus className="size-4" />}
-              <span>{bulkActionLabel}</span>
+              onClick={() => void onCleanStaleModels()}>
+              <Trash2 className="size-4" />
+              <span>{cleanStaleLabel}</span>
             </Button>
-          </Tooltip>
+          ) : null}
+          <Button
+            ref={bulkActionButtonRef}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={bulkActionLabel}
+            disabled={
+              busy ||
+              view.filteredModels.length === 0 ||
+              (isAllFilteredInProvider && removableFilteredModelIds.length === 0)
+            }
+            className={modelSyncClasses.manageTitleActionButton}
+            onClick={() => void handleBulkAction()}>
+            {isAllFilteredInProvider ? <ListMinus className="size-4" /> : <ListPlus className="size-4" />}
+            <span>{bulkActionLabel}</span>
+          </Button>
         </span>
       }
       bodyClassName="flex flex-col space-y-0 overflow-hidden pt-0"

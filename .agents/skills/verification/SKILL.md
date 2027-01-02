@@ -1,6 +1,6 @@
 ---
 name: verification
-description: Verify a Cherry Studio change from a reproducible scenario through evidence a reviewer can rerun. Use when reproducing a bug, validating an implementation or PR claim, checking an affected contract, capturing a screenshot or recording, diagnosing a performance symptom, or measuring a performance change.
+description: Verify a Cherry Studio change from a reproducible scenario through evidence a reviewer can rerun. Use when reproducing a bug, validating an implementation or PR claim, checking an affected contract, capturing a screenshot or recording, diagnosing a performance symptom, measuring a performance change, or publishing and reviewing GitHub PR Artifacts.
 ---
 
 # Verification
@@ -51,13 +51,33 @@ Keep local artifacts under `.context/verification/<scenario>/`, or link evidence
 - **Result** — observed outcome and supporting output, including any material side effect. Link labeled before and after media for UI fixes. For performance, include metric, unit, before and after values, delta, and raw samples when available.
 - **Coverage** — which claim or AC this proves, what was blocked or remains unverified, and why. Keep local, hosted CI, and interactive results identifiable.
 
-For PR delivery, put the result and reviewer-accessible artifact links in `Verification` per the [PR template](../../../.github/pull_request_template.md). Follow [gh-attach](../gh-attach/SKILL.md) when the PR workflow uses GitHub media attachments. Keep credentials, private inputs, and unredacted profile data out of evidence shared with reviewers.
+## Publish PR verification
+
+For each human-authored PR, collect the evidence above in a Markdown PR Artifact named `verification`, including text-only checks. Keep the [PR template](../../../.github/pull_request_template.md) section as a short summary with AC or regression results, measured deltas, gaps and the direct artifact link. Keep standalone runs local unless publication is requested.
+
+1. Check [Pull Request Artifacts](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request) under GitHub Feature preview and run `gh pr-artifact publish --help`. If missing, install the [official extension](https://github.com/github/gh-pr-artifact) with `gh extension install github/gh-pr-artifact`. Media uploads require write access to the target repository.
+2. Prepare `report.md` in the scenario directory. Inspect the text, every image and frames from each recording or GIF before uploading. Remove secrets, personal data, local paths, private conversations and raw profile data. Recapture unsafe media. Removing a report leaves uploaded media accessible.
+3. Use the full PR URL and the full SHA actually tested. Compare it with the live head before publishing. On mismatch, refresh scope and affected checks first. Run from the report directory. For text-only reports omit both attachment flags. For media, use labeled Markdown images with report-relative paths and pass each file with its own `--attach` flag.
+
+```bash
+gh pr-artifact publish "$pr_url" --name verification --commit "$tested_sha" \
+  --body-file report.md --attach ./before.png --attach ./after.png
+```
+
+4. Use the returned number to read back the saved report. Confirm the creator, commit, content and rendered media, then recheck the live head and use the returned `url` in the PR body.
+
+```bash
+gh pr-artifact list "$pr_url" --json number,name,creator,commitOid,url
+gh pr-artifact view "$pr_url" "$number" --json creator,commitOid,body,url
+```
+
+5. After a push or stack rewrite, repeat for each affected PR. Publishing under the same name updates your own report. If publication fails, check for a saved version and broken media before retrying with the complete report. Keep local evidence, state the exact blocker in `Verification` and leave readiness pending until verified. Do not substitute PR comments or body attachments.
 
 See [Replay examples](references/replay-examples.md) for an Electron regression and a development-tool benchmark with pinned revisions.
 
 ## Replay during review
 
-Start from the actual diff and affected callers. Open the evidence and check that the setup, revisions, observations, and claim agree. When an important result is in doubt, rerun the smallest decisive scenario in an isolated environment using the same inputs. If the run cannot be repeated, state the missing prerequisite or evidence and continue the rest of the review. Follow [gh-pr-review](../gh-pr-review/SKILL.md) for review scope, existing CI, and reporting.
+Start from the actual diff and affected callers. Read the linked PR Artifact with the commands above. Compare its commit to the reviewed head even when it appears in the default list, which also includes unassociated reports. Use `--commit all` on `list` to investigate stale versions. Check that the setup, revisions, observations, and claim agree. When an important result is in doubt, rerun the smallest decisive scenario in an isolated environment using the same inputs. If the run cannot be repeated, state the missing prerequisite or evidence and continue the rest of the review. Follow [gh-pr-review](../gh-pr-review/SKILL.md) for review scope, existing CI, and reporting.
 
 ## Maintain a replay
 

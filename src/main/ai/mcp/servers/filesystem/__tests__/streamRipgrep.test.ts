@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -64,10 +66,37 @@ describe('streamRipgrep', () => {
     expect(result.stderr).toBe('e'.repeat(8 * 1024))
   })
 
+  it('stops at the last whole character even when later stderr chunks would fit', async () => {
+    // A suffix larger than the pipe buffer forces more data after the cut through the emoji.
+    const script = `process.stderr.write('a' + '😀'.repeat(5000) + 'Z'.repeat(1024 * 1024)); process.exitCode = 2`
+    const rg = await streamRipgrep(['-e', script], { timeoutMs: 10_000 })
+    await collect(rg.lines)
+
+    expect(await rg.result).toMatchObject({ exitCode: 2, stderr: 'a' + '😀'.repeat(4095) })
+  })
+
   it('reports a binary that cannot be started', async () => {
     binaryPath.current = path.join(process.cwd(), 'no-such-ripgrep-binary')
     const rg = await streamRipgrep(['--version'], { timeoutMs: 10_000 })
     expect(await collect(rg.lines)).toEqual([])
     expect(await rg.result).toMatchObject({ started: false, exitCode: null })
+  })
+
+  it('runs the child process in options.cwd when provided', async () => {
+    const tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'stream-ripgrep-cwd-')))
+    try {
+      const rg = await streamRipgrep(['-e', 'console.log(process.cwd())'], {
+        timeoutMs: 10_000,
+        cwd: tempDir
+      })
+      const lines = await collect(rg.lines)
+      const result = await rg.result
+
+      expect(result).toMatchObject({ started: true, exitCode: 0 })
+      expect(lines).toHaveLength(1)
+      expect(await fs.realpath(lines[0])).toBe(tempDir)
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true })
+    }
   })
 })

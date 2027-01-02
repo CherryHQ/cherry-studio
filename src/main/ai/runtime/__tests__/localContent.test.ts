@@ -7,8 +7,10 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { serializeError } from '@main/ai/utils/serializeError'
 import { t } from '@main/i18n'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import { acpContent } from '../acp/acpContent'
 import { localContent } from '../localContent'
@@ -46,6 +48,32 @@ describe('localContent and acpContent', () => {
   })
 
   describe('localContent', () => {
+    // A local Agent relaying a task run's report gets the same host framing as built-in runtimes.
+    it('frames a session delivery with its host-authored envelope', async () => {
+      const scheduledRun = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+      const result = await localContent(
+        {
+          message: {
+            id: 'report-1',
+            data: { parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })] },
+            delivery: {
+              sender: { agentId: 'agent-a', sessionId: 'run-session' },
+              receiver: { agentId: 'agent-a', sessionId: 'bound' },
+              inReplyTo: null,
+              outcome: null,
+              scheduledRun
+            }
+          }
+        } as unknown as AgentRuntimeUserInput,
+        false
+      )
+
+      expect(result).toHaveLength(1)
+      const [block] = result
+      expect(block.type === 'text' && block.text).toMatch(/^\[SECURITY NOTICE:[\s\S]*SCHEDULED TASK REPORT/)
+      expect(block.type === 'text' && block.text).toContain('PR #12 needs your review.')
+    })
+
     it('sends both Attached files path and native image block for local images when images=true', async () => {
       const imagePath = path.join(cwd, 'shot.png')
       await writeFile(imagePath, pngBytes)
@@ -70,6 +98,54 @@ describe('localContent and acpContent', () => {
       })
       expect('uri' in result[1]).toBe(false)
     })
+
+    it('retries the inline when the attachment write is still in flight (#26967)', async () => {
+      managedFiles.read
+        .mockRejectedValueOnce(new Error('ENOENT: entry write still in flight'))
+        .mockResolvedValue({ content: pngBytes.toString('base64'), mime: 'image/png' })
+
+      const result = await localContent(
+        userInput([
+          { type: 'text', text: 'look' },
+          {
+            type: 'file',
+            mediaType: 'image/png',
+            url: '',
+            filename: 'paste.png',
+            providerMetadata: { cherry: { fileEntryId: 'entry-paste' } }
+          }
+        ]),
+        true
+      )
+
+      expect(result).toEqual([
+        { type: 'text', text: 'look' },
+        { type: 'image', mimeType: 'image/png', data: pngBytes.toString('base64') }
+      ])
+      expect(managedFiles.read).toHaveBeenCalledTimes(2)
+    })
+
+    it('still fails the turn when the attachment never becomes readable (#26967)', async () => {
+      managedFiles.read.mockRejectedValue(new Error('ENOENT: entry missing'))
+
+      await expect(
+        localContent(
+          userInput([
+            { type: 'text', text: 'look' },
+            {
+              type: 'file',
+              mediaType: 'image/png',
+              url: '',
+              filename: 'paste.png',
+              providerMetadata: { cherry: { fileEntryId: 'entry-missing' } }
+            }
+          ]),
+          true
+        )
+      ).rejects.toThrow(t('agent.session.attachment.unavailable', { name: 'paste.png' }))
+      // 1 initial attempt + 3 backoff retries
+      expect(managedFiles.read).toHaveBeenCalledTimes(4)
+    }, 10_000)
 
     it('sends non-image file:// and managed fileEntryId attachments with original filename and physical path', async () => {
       const externalPath = path.join(cwd, 'notes.md')
@@ -154,6 +230,17 @@ describe('localContent and acpContent', () => {
       ).rejects.toThrow(t('agent.session.attachment.image_unsupported'))
     })
 
+    it('serializes unreadable inline images as local attachment failures', async () => {
+      const result = localContent(
+        userInput([{ type: 'file', filename: 'image.png', mediaType: 'image/png', url: 'data:image/png;base64,AAA' }]),
+        true
+      )
+      await expect(result.catch(serializeError)).resolves.toMatchObject({
+        errorSource: 'local',
+        message: t('agent.session.attachment.unavailable', { name: 'image.png' })
+      })
+    })
+
     it('rejects missing files and directories', async () => {
       const missing = path.join(cwd, 'missing.txt')
       await expect(
@@ -173,7 +260,7 @@ describe('localContent and acpContent', () => {
       ).rejects.toThrow('dir')
     })
 
-    it('skips data-knowledge-scope and prepends input.context', async () => {
+    it('skips data-knowledge-scope and keeps usable history when an earlier file is gone', async () => {
       const ctxPath = path.join(cwd, 'ctx.txt')
       await writeFile(ctxPath, 'context')
 
@@ -185,6 +272,12 @@ describe('localContent and acpContent', () => {
           ],
           [
             { type: 'text', text: 'Prior turn' },
+            {
+              type: 'file',
+              mediaType: 'text/plain',
+              url: pathToFileURL(path.join(cwd, 'notes.txt')).href,
+              filename: 'notes.txt'
+            },
             { type: 'file', mediaType: 'text/plain', url: pathToFileURL(ctxPath).href, filename: 'ctx.txt' }
           ]
         ),
@@ -195,7 +288,7 @@ describe('localContent and acpContent', () => {
         {
           type: 'text',
           text:
-            `Prior turn\nCurrent question\n\n` +
+            `Prior turn\nUnavailable historical attachment: "notes.txt"\nCurrent question\n\n` +
             `Attached files (read them with your tools using these absolute paths):\n- "ctx.txt": ${ctxPath}`
         }
       ])
@@ -203,6 +296,20 @@ describe('localContent and acpContent', () => {
   })
 
   describe('acpContent', () => {
+    it('tolerates unavailable media only in history, even when the same file is attached again', async () => {
+      const file = {
+        type: 'file' as const,
+        mediaType: 'image/png',
+        filename: 'old.png',
+        url: pathToFileURL(path.join(cwd, 'old.png')).href
+      }
+      const capabilities = { image: true, audio: false, embeddedContext: false }
+      await expect(acpContent(userInput([{ type: 'text', text: 'Continue' }], [file]), capabilities)).resolves.toEqual([
+        { type: 'text', text: 'Unavailable historical attachment: "old.png"\nContinue' }
+      ])
+      await expect(acpContent(userInput([file], [file]), { ...capabilities, image: false })).rejects.toThrow('old.png')
+    })
+
     it('sends Attached files path and image block with file:// uri when image capability is enabled', async () => {
       const imagePath = path.join(cwd, 'diagram.png')
       await writeFile(imagePath, pngBytes)

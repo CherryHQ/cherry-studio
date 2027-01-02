@@ -32,9 +32,9 @@ const snapshot: AgentImportSnapshot = {
 it('previews the archive before starting and restores background progress after reopening', async () => {
   let current: AgentImportSnapshot | null = null
   vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-    if (route === 'ai.agent.import.status') return current as never
-    if (route === 'ai.agent.import.prepare') return (current = snapshot) as never
-    if (route === 'ai.agent.import.start') return (current = { ...snapshot, status: 'running', revision: 2 }) as never
+    if (route === 'ai.agent.import.status') return current
+    if (route === 'ai.agent.import.prepare') return (current = snapshot)
+    if (route === 'ai.agent.import.start') return (current = { ...snapshot, status: 'running', revision: 2 })
     throw new Error(`Unexpected command ${route}`)
   })
   const first = render(<AgentImportDialog open resolve={vi.fn()} />)

@@ -1,27 +1,34 @@
-import { useTranslation } from 'react-i18next'
-
-import { Kbd } from '@cherrystudio/ui'
+import { Button, Kbd } from '@cherrystudio/ui'
+import { cn } from '@renderer/utils/style'
 
 export function ComposerPromptSuggestion({
   text,
   fontSize,
-  compact = false
+  compact = false,
+  onAccept
 }: {
   text: string
   fontSize: number
   compact?: boolean
+  onAccept: () => void
 }) {
-  const { t } = useTranslation()
-  if (!text) return null
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 top-0 flex min-w-0 items-center gap-2 text-muted-foreground"
-      style={{ padding: compact ? '3px 0' : '6px 15px 0', fontSize, lineHeight: 1.4 }}>
+      className={cn(
+        'pointer-events-none absolute inset-x-0 flex min-w-0 items-center gap-2 text-muted-foreground',
+        compact ? 'inset-y-0' : 'top-0'
+      )}
+      style={{ padding: compact ? undefined : '6px 15px 0', fontSize, lineHeight: 1.4 }}>
       <span className="min-w-0 truncate">{text}</span>
-      <span className="flex shrink-0 items-center gap-2 text-xs">
-        <Kbd className="bg-muted text-muted-foreground">Tab</Kbd>
-        {t('agent.input.suggestions.accept')}
-      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        className="pointer-events-auto min-h-0 shrink-0 p-0 text-inherit"
+        style={{ height: fontSize * 1.4 }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onAccept}>
+        <Kbd className="bg-muted py-0 text-muted-foreground">Tab</Kbd>
+      </Button>
     </div>
   )
 }

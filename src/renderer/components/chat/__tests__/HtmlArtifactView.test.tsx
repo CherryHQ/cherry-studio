@@ -1,7 +1,11 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, ReactNode, Ref, RefObject } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as ImageUtils from '@renderer/utils/image'
+import { captureScrollableIframeAsDataUrl, ImageCaptureEvent } from '@renderer/utils/image'
 
 import { HtmlArtifactPopupHost } from '../HtmlArtifactPopupHost'
 import { HtmlArtifactView } from '../HtmlArtifactView'
@@ -83,6 +87,10 @@ vi.mock('@renderer/components/CodeBlockView/HtmlPreviewFrame', async (importOrig
     default: mocks.HtmlPreviewFrame
   }
 })
+vi.mock('@renderer/utils/image', async (importOriginal) => ({
+  ...(await importOriginal<typeof ImageUtils>()),
+  captureScrollableIframeAsDataUrl: vi.fn()
+}))
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({ error: mocks.loggerError })
@@ -131,6 +139,8 @@ describe('HtmlArtifactView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUsePreferenceUtils.resetMocks()
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.html_artifact.default_view', 'preview')
     mocks.resizeObserverCallbacks = []
     mocks.createTempFile.mockResolvedValue('/tmp/artifacts-preview.html')
     mocks.ipcRequest.mockResolvedValue(undefined)
@@ -210,6 +220,165 @@ describe('HtmlArtifactView', () => {
       mocks.resizeObserverCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
     }
   }
+
+  it.each([
+    { html: '<p>Static</p>', kind: 'document', isStreaming: false },
+    { html: '<script>run()</script>', kind: 'document', isStreaming: false },
+    { html: '<p>Partial', kind: 'fragment', isStreaming: true }
+  ] as const)('starts and remounts $html as source without preview', (props) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.html_artifact.default_view', 'code')
+    const view = render(<HtmlArtifactView {...props} title="Preview" />)
+    const checkSource = () => {
+      expect(screen.getByTestId('code-viewer').textContent).toBe(props.html)
+      expect(screen.queryByTestId('html-preview-frame')).toBeNull()
+      expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+      expect(screen.queryByTestId('html-artifact-consent-card')).toBeNull()
+    }
+    checkSource()
+    if (!props.isStreaming) {
+      fireEvent.click(screen.getByRole('button', { name: 'html_artifacts.preview' }))
+      expect(
+        screen.getByTestId(props.html.includes('script') ? 'html-artifact-consent-card' : 'html-preview-frame')
+      ).toBeInTheDocument()
+      expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+    }
+    view.unmount()
+    render(<HtmlArtifactView {...props} title="Preview" />)
+    checkSource()
+  })
+
+  it('copies and maximizes source without approving a script on close', async () => {
+    const user = userEvent.setup()
+    const html = ' <script>run()</script> '
+    render(<HtmlArtifactView title="Preview" html={html} />)
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(await navigator.clipboard.readText()).toBe(html)
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+    await user.click(screen.getByRole('button', { name: 'common.maximize' }))
+    await user.click(await screen.findByTestId('html-artifacts-popup-close'))
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.preview' }))
+    expect(screen.getByTestId('html-artifact-consent-card')).toBeInTheDocument()
+    expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+  })
+
+  it('rejects export preparation when restricted rasterization fails instead of leaving an unrestricted fallback', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce(undefined)
+    render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    expect(event.preparations).toHaveLength(1)
+    await expect(event.preparations[0]).rejects.toThrow('Restricted HTML preview image capture failed')
+    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), { restrictToLocalResources: true })
+  })
+
+  it('restores the iframe after a successful snapshot preparation', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
+    render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    const restore = await event.preparations[0]
+    expect(iframe.style.display).toBe('none')
+    expect(iframe.nextElementSibling?.tagName).toBe('IMG')
+    await restore()
+    expect(iframe.style.display).toBe('')
+    expect(iframe.nextElementSibling).toBeNull()
+  })
+
+  it('keeps a hidden preview out of source-view image export', async () => {
+    // Export prepares every marked descendant before the outer visibility filter, so a preview left
+    // mounted behind the source view would abort the whole capture with its restricted-iframe failure.
+    const user = userEvent.setup()
+    render(
+      <HtmlArtifactView
+        html='<iframe src="https://example.invalid/x" height="450"></iframe>'
+        title="Preview"
+        kind="fragment"
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+
+    const preview = screen.getByTestId('adaptive-html-preview')
+    expect(preview).not.toHaveAttribute('data-image-capture-content')
+
+    const event = new ImageCaptureEvent()
+    preview.dispatchEvent(event)
+    expect(event.preparations).toHaveLength(0)
+    expect(captureScrollableIframeAsDataUrl).not.toHaveBeenCalled()
+  })
+
+  it('offsets the full snapshot to the scrolled viewport inside the existing zoom layer', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
+    render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
+    fireEvent.click(screen.getByRole('button', { name: 'preview.zoom_in' }))
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    Object.defineProperty(iframe.contentWindow, 'scrollX', { configurable: true, value: 40 })
+    Object.defineProperty(iframe.contentWindow, 'scrollY', { configurable: true, value: 400 })
+    Object.defineProperty(iframe.contentDocument!.documentElement, 'scrollWidth', { configurable: true, value: 1200 })
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    const restore = await event.preparations[0]
+    const snapshot = iframe.nextElementSibling as HTMLImageElement
+    expect(snapshot.style.width).toBe('1200px')
+    expect(snapshot.style.maxWidth).toBe('none')
+    expect(snapshot.style.transform).toBe('translate(-40px, -400px)')
+    expect(screen.getByTestId('adaptive-html-zoom-layer').style.transform).toBe('scale(1.1)')
+    await restore()
+    expect(iframe.nextElementSibling).toBeNull()
+    expect(iframe.contentWindow!.scrollY).toBe(400)
+  })
+
+  it('restores iframe outer and inner scroll positions when display:none resets them during inline capture', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
+    render(
+      <HtmlArtifactView
+        html='<div id="table-wrap" style="height:100px;overflow-y:auto"><div style="height:400px">rows</div></div>'
+        title="Report"
+      />
+    )
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    const frameWindow = iframe.contentWindow!
+    const frameDoc = iframe.contentDocument!
+    frameDoc.body.innerHTML =
+      '<div id="table-wrap" style="height:100px;overflow-y:auto"><div style="height:400px">rows</div></div>'
+    let winScrollX = 12
+    let winScrollY = 40
+    Object.defineProperty(frameWindow, 'scrollX', { configurable: true, get: () => winScrollX })
+    Object.defineProperty(frameWindow, 'scrollY', { configurable: true, get: () => winScrollY })
+    Object.defineProperty(frameWindow, 'scrollTo', {
+      configurable: true,
+      value: (options: ScrollToOptions | number, y?: number) => {
+        if (typeof options === 'object') {
+          winScrollX = options.left ?? winScrollX
+          winScrollY = options.top ?? winScrollY
+        } else {
+          winScrollX = options
+          winScrollY = y ?? winScrollY
+        }
+      }
+    })
+    const tableWrap = frameDoc.querySelector<HTMLElement>('#table-wrap')!
+    tableWrap.scrollLeft = 15
+    tableWrap.scrollTop = 89
+
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    const restore = await event.preparations[0]
+    expect(iframe.style.display).toBe('none')
+
+    // Simulate Chromium resetting iframe viewport and inner scroll positions after display:none.
+    winScrollX = 0
+    winScrollY = 0
+    tableWrap.scrollLeft = 0
+    tableWrap.scrollTop = 0
+
+    await restore()
+    expect(iframe.style.display).toBe('')
+    expect(frameWindow.scrollX).toBe(12)
+    expect(frameWindow.scrollY).toBe(40)
+    expect(tableWrap.scrollLeft).toBe(15)
+    expect(tableWrap.scrollTop).toBe(89)
+  })
 
   it('switches directly between HTML and code in the message surface', () => {
     render(<HtmlArtifactView html="<h1>Hello</h1>" title="Preview" />)
@@ -1328,7 +1497,9 @@ describe('HtmlArtifactView', () => {
     ).join('\n')}\n\n<!-- SOURCE END -->\n\t `
     render(<HtmlArtifactView html={html} title="Preview" />)
 
-    expect(screen.queryByRole('button', { name: 'code_block.copy.source' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(html)
+    writeText.mockClear()
     await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
     await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
 
@@ -1393,13 +1564,13 @@ describe('HtmlArtifactView', () => {
     }
   )
 
-  it.each(['', ' \t\r\n '])('disables source copying for blank html %j and hides it in preview', async (html) => {
+  it.each(['', ' \t\r\n '])('disables source copying for blank html %j in both views', async (html) => {
     const user = userEvent.setup()
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(<HtmlArtifactView html={html} title="Preview" />)
 
-    expect(screen.queryByRole('button', { name: 'code_block.copy.source' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'code_block.copy.source' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
     const copyButton = screen.getByRole('button', { name: 'code_block.copy.source' })
     expect(copyButton).toBeDisabled()

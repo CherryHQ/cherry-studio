@@ -29,7 +29,7 @@ export const settingsPillClassName =
   'h-8 max-w-56 justify-between gap-1.5 rounded-lg border-0 bg-muted/50 px-2.5 font-normal text-[13px] text-foreground shadow-none hover:bg-muted focus-visible:bg-muted aria-expanded:bg-muted dark:bg-muted/50 dark:focus-visible:bg-muted'
 
 const inlineInputClassName =
-  'h-auto rounded-lg border-transparent bg-transparent px-2 text-center shadow-none hover:bg-muted/50 focus-visible:border-transparent focus-visible:bg-muted/50 focus-visible:ring-0 dark:bg-transparent dark:hover:bg-muted/50 dark:focus-visible:bg-muted/50'
+  'h-auto rounded-lg border-transparent bg-transparent px-2 text-center shadow-none hover:bg-muted/50 focus-visible:border-transparent focus-visible:bg-muted/50 focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent dark:hover:bg-muted/50 dark:focus-visible:bg-muted/50'
 
 /**
  * Narrow paged edit dialog: a header with the page title (and a back button on sub-pages) above
@@ -103,12 +103,17 @@ export function EditDialogPageShell<TValues extends FieldValues>({
             </div>
             <ScrollArea
               className="min-h-0 flex-1"
-              viewportProps={{ ref: scrollRef }}
-              contentProps={{ className: cn('px-6 pt-6 pb-2', fill && 'flex h-full flex-col') }}>
+              viewportProps={{
+                ref: scrollRef,
+                tabIndex: 0,
+                role: 'region',
+                'aria-label': title
+              }}
+              contentProps={{ className: cn('px-5 pt-4 pb-2', fill && 'flex h-full flex-col') }}>
               {children}
             </ScrollArea>
-            <div className="flex min-h-5 shrink-0 items-center px-6 pb-3" aria-live="polite">
-              {rootError ? <p className="text-destructive text-xs">{rootError}</p> : null}
+            <div className="flex min-h-5 shrink-0 items-center px-5 pb-3" aria-live="polite">
+              {rootError ? <p className="text-xs text-destructive">{rootError}</p> : null}
             </div>
           </form>
         </Form>
@@ -151,7 +156,7 @@ export function EditIdentityHeader({
                   {...field}
                   aria-label={t('common.name')}
                   placeholder={namePlaceholder}
-                  className={cn(inlineInputClassName, 'h-9 font-semibold text-lg md:text-lg')}
+                  className={cn(inlineInputClassName, 'h-9 text-lg font-semibold md:text-lg')}
                 />
               </FormControl>
               <FormMessage className="text-center text-xs" />
@@ -175,7 +180,7 @@ export function EditIdentityHeader({
           )}
         />
       </div>
-      <div className="min-w-0 max-w-full">{model}</div>
+      <div className="max-w-full min-w-0">{model}</div>
     </div>
   )
 }
@@ -184,7 +189,7 @@ export function EditIdentityHeader({
 export function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
-      <div className="mb-1.5 px-1 text-muted-foreground text-xs">{title}</div>
+      <div className="mb-1.5 px-1 text-xs text-muted-foreground">{title}</div>
       <div className="rounded-xl border border-border-subtle px-3.5 py-1.5">{children}</div>
     </section>
   )
@@ -207,8 +212,8 @@ export function SettingsRow({
     <div className="py-1.5">
       <div className="flex min-h-8 items-center justify-between gap-4">
         <div className="min-w-0">
-          <div className="text-foreground text-sm">{label}</div>
-          {hint ? <div className="text-muted-foreground text-xs">{hint}</div> : null}
+          <div className="text-sm text-foreground">{label}</div>
+          {hint ? <div className="text-xs text-muted-foreground">{hint}</div> : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">{children}</div>
       </div>
