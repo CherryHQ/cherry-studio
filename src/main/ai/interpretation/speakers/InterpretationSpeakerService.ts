@@ -10,63 +10,51 @@ const SWITCH = 'feature.interpretation.speakers.enabled'
 
 /**
  * Numbers the voices of a session when its engine does not, if somebody switched that on and the speaker model is
- * installed. It only adds labels: a session neither waits for it nor ends because of it.
+ * installed. Captions and audio capture run independently of the speaker model.
  */
 @Injectable('InterpretationSpeakerService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['InterpretationSessionService', 'DiarizationInferenceService', 'LocalModelService'])
 export class InterpretationSpeakerService extends BaseService {
   private run?: SpeakerRun
-  /** The session of the run. */
-  private sessionId?: string
 
   protected override onInit(): void {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(sessions.onStateChanged((state) => this.follow(state)))
     this.registerDisposable(sessions.onAudio((chunk) => this.run?.write(chunk)))
-    this.registerDisposable(sessions.onCaption((segment) => this.run?.caption(segment)))
+    this.registerDisposable(
+      sessions.onSessionEvent((event) => {
+        if (event.type === 'segment') this.run?.caption(event.segment)
+      })
+    )
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange(SWITCH, (enabled) => {
         // Switched on again, it waits for the next session: the voices heard so far are forgotten.
-        if (!enabled) this.run?.end()
+        if (!enabled) void this.run?.end()
       })
     )
   }
 
-  protected override onStop(): void {
-    this.run?.end()
+  protected override async onStop(): Promise<void> {
+    const { run } = this
     this.run = undefined
-  }
-
-  /**
-   * Resolves when no more labels follow for a session. That is at most five seconds after its end, and at once if
-   * nobody tells its speakers apart here.
-   */
-  async whenLabelled(sessionId: string): Promise<void> {
-    if (this.sessionId === sessionId) await this.run?.ended
+    await run?.end()
   }
 
   private follow(state: InterpretationSessionState): void {
     switch (state.phase) {
       case 'starting':
-        this.run?.end()
-        this.run = this.listen(state.sessionId)
-        this.sessionId = state.sessionId
+        this.run = application
+          .get('InterpretationSessionService')
+          .attachSpeakers(state.sessionId, () => this.listen(state.sessionId))
         return
       case 'paused':
-      case 'stopping':
-        this.run?.settle()
+        void this.run?.settle()
         return
       case 'stopped':
       case 'failed':
-        void this.finish()
+        this.run = undefined
     }
-  }
-
-  private async finish(): Promise<void> {
-    const { run } = this
-    await run?.finish()
-    if (this.run === run) this.run = undefined
   }
 
   private listen(sessionId: string): SpeakerRun | undefined {

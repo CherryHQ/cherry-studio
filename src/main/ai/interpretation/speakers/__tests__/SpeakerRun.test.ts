@@ -9,17 +9,15 @@ import { ANNA, BEN, FakeVoiceStream, speak } from './voiceStreamFake'
 describe('finding the speaker of each caption', () => {
   let stream: FakeVoiceStream
   let run: SpeakerRun
-  let labels: Record<string, string>
+  let labels: Record<string, string | undefined>
   let turns: number[]
 
   const begin = (ready: Promise<void> = Promise.resolve()) => {
-    run = new SpeakerRun(
-      async (signal) => {
-        await ready
-        return stream.open('model', signal)
-      },
-      { label: (segmentId, speakerId) => (labels[segmentId] = speakerId), turn: (atMs) => turns.push(atMs) }
-    )
+    stream.ready = ready
+    run = new SpeakerRun((signal) => stream.open('model', signal), {
+      label: (segmentId, speakerId) => (labels[segmentId] = speakerId),
+      turn: (atMs) => turns.push(atMs)
+    })
   }
   const hear = async (...chunks: ReturnType<typeof speak>) => {
     for (const chunk of chunks) run.write(chunk)
@@ -35,8 +33,8 @@ describe('finding the speaker of each caption', () => {
     turns = []
     begin()
   })
-  afterEach(() => {
-    run.end()
+  afterEach(async () => {
+    await run.end()
     vi.useRealTimers()
   })
 
@@ -60,6 +58,18 @@ describe('finding the speaker of each caption', () => {
     await hear(...speak(1_900, [BEN, 4_000], [0, 1_000]))
     caption('a', 0, 5_500)
     expect(labels).toEqual({ a: 'voice-2' })
+  })
+
+  it('takes an early label back when the complete caption leaves it open who spoke', async () => {
+    caption('a', 0)
+    await hear(...speak(0, [ANNA, 1_800]))
+    expect(labels).toEqual({ a: 'voice-1' })
+
+    // Until the caption is complete, one of them may still turn out to say most of it.
+    await hear(...speak(1_800, [BEN, 1_800], [0, 1_000]))
+    expect(labels).toEqual({ a: 'voice-1' })
+    caption('a', 0, 3_350)
+    expect(labels).toEqual({ a: undefined })
   })
 
   it('leaves a caption alone when two people share it or nobody is heard', async () => {
@@ -90,7 +100,7 @@ describe('finding the speaker of each caption', () => {
     await hear(...speak(0, [ANNA, 1_000]))
     caption('before', 0, 950)
     expect(labels).toEqual({})
-    run.settle()
+    await run.settle()
     await vi.waitFor(() => expect(labels).toEqual({ before: 'voice-1' }))
 
     caption('after', 1_000, 2_500)
@@ -99,7 +109,7 @@ describe('finding the speaker of each caption', () => {
   })
 
   it('catches up with what was said while the model was loading', async () => {
-    run.end()
+    await run.end()
     stream = new FakeVoiceStream()
     const loaded = Promise.withResolvers<void>()
     begin(loaded.promise)
@@ -130,36 +140,35 @@ describe('finding the speaker of each caption', () => {
 
     caption('a', 0, 400)
     await hear(...speak(500, [ANNA, 2_000]))
-    await run.finish()
+    await run.settle()
     expect(labels).toEqual({})
   })
 
-  it('labels the last captions of a session and then ends the model', async () => {
-    await hear(...speak(0, [ANNA, 1_000]))
-    caption('last', 0, 900)
-    await run.finish()
+  it('keeps checked labels after a failure, and takes back the ones that it could not check any more', async () => {
+    caption('checked', 0, 1_000)
+    caption('early', 1_500)
+    await hear(...speak(0, [ANNA, 3_600]))
+    expect(labels).toEqual({ checked: 'voice-1', early: 'voice-1' })
 
-    expect(labels).toEqual({ last: 'voice-1' })
-    expect(stream.ended).toBe(true)
+    stream.fail(new Error('device lost'))
+    await vi.waitFor(() => expect(labels).toEqual({ checked: 'voice-1', early: undefined }))
+    caption('early', 1_500, 9_000)
+    expect(labels).toEqual({ checked: 'voice-1', early: undefined })
   })
 
-  it('ends a model that does not answer five seconds after the session', async () => {
+  it('labels the last captions when the session settles and closes the model on end', async () => {
     await hear(...speak(0, [ANNA, 1_000]))
-    stream.stuck = new Promise((_, reject) =>
-      stream.signals[0].addEventListener('abort', () => reject(new Error('aborted')))
-    )
-    vi.useFakeTimers()
-    const finished = run.finish()
-    await vi.advanceTimersByTimeAsync(4_900)
-    expect(stream.ended).toBe(false)
-    await vi.advanceTimersByTimeAsync(200)
-    await finished
-    expect(stream.ended).toBe(true)
+    caption('last', 0, 900)
+    await run.settle()
+
+    expect(labels).toEqual({ last: 'voice-1' })
+    await run.end()
+    expect(stream.exited).toBe(true)
   })
 
   it('reports where someone else begins to speak and labels the caption that ends there', async () => {
     const order: unknown[] = []
-    run.end()
+    await run.end()
     stream = new FakeVoiceStream()
     run = new SpeakerRun((signal) => stream.open('model', signal), {
       label: (segmentId, speakerId) => order.push([segmentId, speakerId]),

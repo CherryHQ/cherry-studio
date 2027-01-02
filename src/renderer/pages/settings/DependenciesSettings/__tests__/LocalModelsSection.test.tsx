@@ -17,6 +17,7 @@ import { WindowFrameContext, type WindowFrameMode } from '@renderer/hooks/useWin
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import {
+  DIARIZATION_CIRCUIT_CACHE_KEY,
   LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelBundleId,
@@ -428,7 +429,7 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })
 
-  it('reads runtime installations on demand and persists the embedding and OCR acceleration switch', async () => {
+  it('identifies the acceleration backends on Apple Silicon and persists the switch', async () => {
     const user = userEvent.setup()
     mockRoutes((route) =>
       route === 'local_model.get_runtime_info'
@@ -455,7 +456,7 @@ describe('LocalModelsSection', () => {
     )
     await user.click(await screen.findByRole('button', { name: 'ONNX Runtime · common.settings' }))
     const acceleration = await screen.findByRole('switch', {
-      name: /settings\.dependencies\.localModels\.acceleration\.label/
+      name: 'settings.dependencies.localModels.acceleration.appleSilicon'
     })
     expect(acceleration).not.toBeChecked()
     await user.click(acceleration)
@@ -836,6 +837,30 @@ describe('LocalModelsSection', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe(
       'local-voice::apple-system-asr'
     )
+  })
+
+  it('shows the speaker model recovery instructions only while its circuit is open', async () => {
+    const id = 'nemotron-3-diarization-q4'
+    const notice = 'settings.dependencies.localModels.notice.speakerCircuitOpen'
+    mockRequest.mockImplementation(async (route) => {
+      if (route !== 'local_model.list') return undefined
+      return {
+        host: HOST,
+        models: [{ id, task: 'diarization', display: { name: 'Nemotron 3 Diarization' } }]
+      }
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    renderSection('embedded', id)
+
+    const detail = within(await screen.findByRole('article', { name: 'Nemotron 3 Diarization' }))
+    expect(detail.getByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
+    act(() => cacheService.setShared(DIARIZATION_CIRCUIT_CACHE_KEY, true))
+    expect(await detail.findByText(notice)).toBeInTheDocument()
+    expect(screen.getByText('settings.dependencies.localModels.notice.short.speakerCircuitOpen')).toBeInTheDocument()
+    expect(screen.queryByText('settings.dependencies.localModels.status.ready')).not.toBeInTheDocument()
+    act(() => cacheService.setShared(DIARIZATION_CIRCUIT_CACHE_KEY, false))
+    expect(await detail.findByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
   })
 
   it('shows all supported tasks in one list and filters speech models together', async () => {

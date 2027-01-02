@@ -1026,89 +1026,58 @@ describe('InterpretationMinutesService', () => {
     })
   })
 
-  describe('a session whose speakers are told apart on this computer', () => {
-    /** Four sentences of two people. The speaker model still has all of them to do when the session ends. */
-    async function holdWithLateLabels() {
-      prefer('feature.interpretation.speakers.enabled', true)
-      const sessionId = await hold({ ...sample, transcript: { ...sample.transcript, segments: [] } }, { end: false })
-      let answer = () => {}
-      voices.stuck = new Promise<void>((resolve) => (answer = resolve))
-      for (const chunk of speak(0, [ANNA, 1_900], [BEN, 2_000], [ANNA, 2_000], [BEN, 2_100])) {
-        sessions.writeAudio(sessionId, chunk)
+  describe('speaker labels at session end', () => {
+    it.each([
+      ['stopped', 'automatically'],
+      ['stopped', 'manually'],
+      ['failed', 'automatically'],
+      ['failed', 'manually']
+    ] as const)('uses confirmed labels after %s when writing %s', async (phase, mode) => {
+      if (mode === 'automatically') {
+        await service.allowAutomatic({ receiverId: service.getReceiver().id, confirm: true })
       }
+      prefer('feature.interpretation.speakers.enabled', true)
+      const meeting = { ...sample, transcript: { ...sample.transcript, segments: [] } }
+      const sessionId = await hold(meeting, { end: false })
       for (const [index, { speaker: _, ...said }] of sample.transcript.segments.slice(0, 4).entries()) {
         const startMs = index * 2_000
-        engine.emit({ type: 'segment', segment: { ...said, startMs, endMs: startMs + 1_500 } })
+        const final = index < 3
+        engine.emit({
+          type: 'segment',
+          segment: { ...said, startMs, final, endMs: final ? startMs + 1_500 : undefined }
+        })
       }
-      await sessions.stop(sessionId)
-      return { sessionId, answer }
-    }
-    const allowAutomatic = () => service.allowAutomatic({ receiverId: service.getReceiver().id, confirm: true })
-    const turn = () => new Promise((done) => setImmediate(done))
-    const speakersSent = () => requests[0].sentences.map(({ by }) => by)
+      for (const chunk of speak(0, [ANNA, 1_900], [BEN, 2_000], [ANNA, 2_000], [BEN, 4_000])) {
+        sessions.writeAudio(sessionId, chunk)
+      }
+      const numbers = () => sessions.getSnapshot().segments.map(({ speaker }) => speaker?.number)
+      await vi.waitFor(() => expect(numbers()).toEqual([1, 2, 1, 2]))
 
-    it('waits for the last labels before it writes by itself', async () => {
-      await allowAutomatic()
-      const { answer } = await holdWithLateLabels()
-      await new Promise((done) => setTimeout(done, 50))
-      expect(transport).not.toHaveBeenCalled()
+      const exit = Promise.withResolvers<void>()
+      voices.exit = exit.promise
+      const stopping = phase === 'stopped' ? sessions.stop(sessionId) : undefined
+      if (phase === 'failed') engine.emit({ type: 'failed', reason: 'engine_failed' })
+      try {
+        await vi.waitFor(() => expect(voices.ended).toBe(true))
+        expect(sessions.getSnapshot().state.phase).not.toBe(phase)
+        expect(transport).not.toHaveBeenCalled()
+      } finally {
+        exit.resolve()
+      }
+      await stopping
+      await vi.waitFor(() => expect(sessions.getSnapshot().state.phase).toBe(phase))
+      expect(numbers()).toEqual([1, 2, 1, undefined])
 
-      answer()
-      await ended()
-      expect(speakersSent()).toEqual(['@S1', '@S2', '@S1', '@S2'])
-    })
-
-    it('waits for them as well when somebody asks for minutes right after the end', async () => {
-      const { sessionId, answer } = await holdWithLateLabels()
-      const started = start(sessionId)
-      await new Promise((done) => setTimeout(done, 50))
-      expect(transport).not.toHaveBeenCalled()
-
-      answer()
-      await started
-      await ended()
-      expect(speakersSent()).toEqual(['@S1', '@S2', '@S1', '@S2'])
-    })
-
-    it('waits five seconds at most, and then writes without them', async () => {
-      await allowAutomatic()
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      await holdWithLateLabels()
-      await vi.advanceTimersByTimeAsync(4_990)
-      await turn()
-      expect(transport).not.toHaveBeenCalled()
-
-      await vi.advanceTimersByTimeAsync(10)
-      vi.useRealTimers()
-      await ended()
-      expect(speakersSent()).toEqual([undefined, undefined, undefined, undefined])
-    })
-
-    it('does not wait when nobody tells speakers apart', async () => {
-      await allowAutomatic()
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      await hold(sample)
-      for (let i = 0; i < 20 && service.getState().phase === 'idle'; i++) await turn()
-      expect(service.getState().phase).not.toBe('idle')
-    })
-
-    it('sends nothing if somebody turns automatic minutes off during the wait', async () => {
-      await allowAutomatic()
-      const { answer } = await holdWithLateLabels()
-      prefer('feature.interpretation.minutes.auto', false)
-      answer()
-      await new Promise((done) => setTimeout(done, 50))
-      expect(transport).not.toHaveBeenCalled()
-      expect(service.getState()).toEqual({ phase: 'idle' })
-    })
-
-    it('sends nothing if the application quits during the wait', async () => {
-      await allowAutomatic()
-      await holdWithLateLabels()
-      await quit()
-      await new Promise((done) => setTimeout(done, 50))
-      expect(transport).not.toHaveBeenCalled()
-      await launch()
+      if (mode === 'manually') {
+        const speakerId = sessions.getSnapshot().segments[0].speaker!.id
+        sessions.renameSpeaker(sessionId, speakerId, 'Avery')
+        await start(sessionId)
+      }
+      await vi.waitFor(() =>
+        expect(requests[0]?.sentences.map(({ by }) => by)).toEqual(['@S1', '@S2', '@S1', undefined])
+      )
+      if (mode === 'manually') expect(requests[0].names).toContainEqual({ speaker: '@S1', name: 'Avery' })
+      expect(await ended()).toMatchObject({ phase: 'done' })
     })
   })
 

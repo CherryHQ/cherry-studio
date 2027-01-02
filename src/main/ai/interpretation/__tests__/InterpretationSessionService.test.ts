@@ -376,6 +376,27 @@ describe('InterpretationSessionService', () => {
       expect(service.getSnapshot().segments).toMatchObject([{ revision: 5, speaker: { id: 'voice-2', number: 2 } }])
     })
 
+    it('takes a label back, which leaves what the engine says, and keeps the number for that voice', async () => {
+      const id = await running()
+      say('a', 1, 'Hi')
+      say('b', 1, 'Yes', { speaker: { id: 'from-engine', name: 'Lin', match: 'matched' } })
+      service.labelSpeaker(id, 'a', 'voice-1')
+      service.labelSpeaker(id, 'b', 'voice-1')
+
+      service.labelSpeaker(id, 'a', undefined)
+      expect(runtime.events.at(-1)).toMatchObject({ type: 'speaker', segmentIds: ['a'] })
+      expect(runtime.events.at(-1)).not.toHaveProperty('speaker.id')
+      say('a', 2, 'Hi there')
+      service.labelSpeaker(id, 'b', undefined)
+      expect(speakers()).toEqual([
+        ['a', undefined, undefined, undefined],
+        ['b', 1, 'Lin', 'matched']
+      ])
+
+      service.labelSpeaker(id, 'a', 'voice-1')
+      expect(speakers()[0]).toEqual(['a', 2, undefined, 'none'])
+    })
+
     it('publishes nothing for a label that changes nothing or has no caption', async () => {
       const id = await running()
       say('a', 1, 'Hi')
@@ -383,8 +404,12 @@ describe('InterpretationSessionService', () => {
       const published = runtime.events.length
       service.labelSpeaker(id, 'a', 'voice-1')
       service.labelSpeaker(id, 'missing', 'voice-1')
+      say('b', 1, 'Yes')
+      const afterSecond = runtime.events.length
+      service.labelSpeaker(id, 'b', undefined)
       service.labelSpeaker('another-session', 'a', 'voice-2')
-      expect(runtime.events).toHaveLength(published)
+      expect(afterSecond).toBe(published + 1)
+      expect(runtime.events).toHaveLength(afterSecond)
     })
 
     it('numbers speakers as they are told apart, also when an earlier caption gets its label later', async () => {

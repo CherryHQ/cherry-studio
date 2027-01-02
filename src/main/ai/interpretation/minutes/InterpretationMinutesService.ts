@@ -57,12 +57,7 @@ type Run = {
  */
 @Injectable('InterpretationMinutesService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn([
-  'InterpretationSessionService',
-  'InterpretationSpeakerService',
-  'InterpretationTranscriptService',
-  'AiService'
-])
+@DependsOn(['InterpretationSessionService', 'InterpretationTranscriptService', 'AiService'])
 export class InterpretationMinutesService extends BaseService {
   private run?: Run
   /** Between the request for a run and its beginning. */
@@ -234,18 +229,11 @@ export class InterpretationMinutesService extends BaseService {
     return { transcript, before: before.current.minutes }
   }
 
-  private assertEnded(sessionId: string): void {
-    const { state } = application.get('InterpretationSessionService').getSnapshot()
-    if (state.phase === 'idle' || state.sessionId !== sessionId) return
-    if (!ENDED.includes(state.phase)) throw new MinutesRefusedError('session_active')
-  }
-
   /** From memory if the text is still there, because it may not be kept. */
   private async readTranscript(sessionId: string): Promise<MinutesTranscript> {
-    this.assertEnded(sessionId)
-    await application.get('InterpretationSpeakerService').whenLabelled(sessionId)
     const { state, segments, gaps } = application.get('InterpretationSessionService').getSnapshot()
     const isLast = state.phase !== 'idle' && state.sessionId === sessionId
+    if (isLast && !ENDED.includes(state.phase)) throw new MinutesRefusedError('session_active')
     if (isLast && segments.length) return { sessionId, segments, gaps }
     try {
       const transcript = await application.get('InterpretationTranscriptService').read(sessionId)
@@ -262,8 +250,6 @@ export class InterpretationMinutesService extends BaseService {
     const preferences = application.get('PreferenceService')
     if (!preferences.get('feature.interpretation.minutes.auto')) return
     try {
-      // Before the choices are looked at, because they can change in the meantime.
-      await application.get('InterpretationSpeakerService').whenLabelled(sessionId)
       const receiver = await this.reviewAutomatic()
       const options = preferences.get('feature.interpretation.minutes.options')
       if (receiver) await this.start({ sessionId, options, receiverId: receiver.id })
