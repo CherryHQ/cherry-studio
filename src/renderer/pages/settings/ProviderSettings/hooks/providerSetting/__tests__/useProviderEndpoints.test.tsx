@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 import { useProviderEndpoints } from '../useProviderEndpoints'
 
@@ -144,5 +145,62 @@ describe('useProviderEndpoints', () => {
 
     expect(result.current.apiHost).toBe('https://draft.example.com')
     expect(result.current.providerApiHost).toBe('https://api.updated.example.com')
+  })
+})
+
+describe('Anthropic endpoint refresh', () => {
+  const savedHost = 'https://a.example.com'
+  const nextHost = 'https://b.example.com'
+
+  function setup(initial = savedHost) {
+    const initialProps: { host: string; id?: string } = { host: initial }
+    return renderHook(
+      ({ host, id = 'custom' }) =>
+        useProviderEndpoints({
+          id,
+          defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+          endpointConfigs: host ? { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: host } } : {}
+        } as Provider),
+      { initialProps }
+    )
+  }
+
+  it('displays a server change when there is no local edit', () => {
+    const { result, rerender } = setup()
+    rerender({ host: nextHost })
+    expect(result.current.anthropicApiHost).toBe(nextHost)
+  })
+
+  it.each([savedHost, ''])('keeps an edit back to "%s" across a refresh', (initial) => {
+    const { result, rerender } = setup(initial)
+    act(() => result.current.setAnthropicApiHost(nextHost))
+    act(() => result.current.setAnthropicApiHost(initial))
+    rerender({ host: nextHost })
+    expect(result.current.anthropicApiHost).toBe(initial)
+  })
+
+  it('accepts only the current save and resumes external updates once reconciled', () => {
+    const { result, rerender } = setup()
+    act(() => result.current.setAnthropicApiHost(nextHost))
+    const stale = result.current.getAnthropicApiHostRevision()
+    act(() => result.current.setAnthropicApiHost(' ' + nextHost))
+    act(() => result.current.syncAnthropicApiHost(nextHost, stale))
+    expect(result.current.anthropicApiHost).toBe(' ' + nextHost)
+    act(() => result.current.syncAnthropicApiHost(nextHost, result.current.getAnthropicApiHostRevision()))
+    expect(result.current.anthropicApiHost).toBe(nextHost)
+    rerender({ host: 'https://c.example.com' })
+    expect(result.current.anthropicApiHost).toBe('https://c.example.com')
+  })
+
+  it('discards the previous provider draft and ignores its late save after switching', () => {
+    const { result, rerender } = setup()
+    act(() => result.current.setAnthropicApiHost(''))
+    const stale = result.current.getAnthropicApiHostRevision()
+    rerender({ id: 'other', host: nextHost })
+    expect(result.current.anthropicApiHost).toBe(nextHost)
+    act(() => result.current.syncAnthropicApiHost(savedHost, stale))
+    expect(result.current.anthropicApiHost).toBe(nextHost)
+    rerender({ id: 'other', host: savedHost })
+    expect(result.current.anthropicApiHost).toBe(savedHost)
   })
 })
