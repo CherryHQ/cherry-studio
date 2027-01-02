@@ -15,11 +15,12 @@ import {
   readLocalModelDownloadSource
 } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
+import { LLM_INCOMPATIBLE_RUNTIME } from '../capabilities/llm/protocol'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { assertChatDownloadSpace } from './chatDownloadSpace'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
-import { chatDownloadSize, isBundleSupported, runtimeReady } from './modelResources'
+import { type BundleCompatibility, chatDownloadSize, getBundleCompatibility, runtimeReady } from './modelResources'
 import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
 import { sharedFiles, waitFor } from './sharedFiles'
 
@@ -42,6 +43,7 @@ interface InstallationAttempt {
 export type InstallationResult =
   | { kind: 'installed'; target: ModelBundle }
   | { kind: 'cancelled'; target: ModelBundle }
+  | { kind: 'incompatible'; target: ModelBundle; error: Error }
   | {
       kind: 'failed'
       target: ModelBundle
@@ -49,10 +51,27 @@ export type InstallationResult =
       detail: Pick<LocalModelStatusSnapshot, 'errorCode' | 'errorDetail'>
     }
 
+function createIncompatibleBundleError(
+  target: ModelBundle,
+  compatibility: Extract<BundleCompatibility, { supported: false }>
+): Error {
+  if (compatibility.reason === 'incompatible_runtime') {
+    const detail = compatibility.detail ? ` (${compatibility.detail})` : ''
+    return Object.assign(
+      new Error(`Local ${target.task} model ${target.id} is incompatible with the bundled runtime${detail}.`),
+      {
+        code: LLM_INCOMPATIBLE_RUNTIME,
+        ...(compatibility.detail && { detail: compatibility.detail })
+      }
+    )
+  }
+  return new Error(`Local ${target.task} model download is not supported on this platform.`)
+}
+
 export async function installBundle(attempt: InstallationAttempt): Promise<InstallationResult> {
   const { target, signal, resolvePreference, onProgress } = attempt
-  if (!isBundleSupported(target))
-    throw new Error(`Local ${target.task} model download is not supported on this platform.`)
+  const preCompatibility = getBundleCompatibility(target)
+  if (!preCompatibility.supported) throw createIncompatibleBundleError(target, preCompatibility)
   onProgress({ status: 'downloading', percent: 0, stage: 'preparing' })
   let releaseReservations: (() => void) | undefined
   let failure: unknown
@@ -82,12 +101,15 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
   }
 
   let installed = false
+  let postCompatibility: BundleCompatibility = { supported: true }
   try {
     if (target.task === 'llm' && !attempt.repairAccelerator) localModelStorageService.finishAttempt(target)
+    postCompatibility = getBundleCompatibility(target)
     installed =
       localModelStorageService.scanBundleFiles(target).status === 'installed' &&
       localModelStorageService.isCommitted(target) &&
-      runtimeReady(target)
+      runtimeReady(target) &&
+      postCompatibility.supported
   } catch (error) {
     failure ??= error
   }
@@ -95,6 +117,14 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
 
   if (attempt.repairAccelerator && signal.aborted) return { kind: 'cancelled', target }
   if (installed && (!failure || signal.aborted)) return { kind: 'installed', target }
+  if (!postCompatibility.supported) {
+    const error = failure instanceof Error ? failure : createIncompatibleBundleError(target, postCompatibility)
+    return { kind: 'incompatible', target, error }
+  }
+  if ((failure as { code?: string } | undefined)?.code === LLM_INCOMPATIBLE_RUNTIME) {
+    const error = failure instanceof Error ? failure : new Error(String(failure))
+    return { kind: 'incompatible', target, error }
+  }
   if (signal.aborted) {
     return { kind: 'cancelled', target }
   }
@@ -298,6 +328,8 @@ async function performDownload(
   }
   if (bundle.task === 'llm') {
     signal.throwIfAborted()
+    const postCompatibility = getBundleCompatibility(bundle)
+    if (!postCompatibility.supported) throw createIncompatibleBundleError(bundle, postCompatibility)
     const commit = () => localModelStorageService.commitRelease(bundle)
     if (attempt.replaceRelease) await attempt.replaceRelease(commit)
     else await commit()

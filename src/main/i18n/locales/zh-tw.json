@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "所選 GPU 執行環境無法使用。請在本機模型中重試下載，或選擇僅使用 CPU。",
   "local_model.errors.budget": "模型超出目前的記憶體預算。請釋放記憶體、縮短上下文，或在本機模型中選擇較小的模型。",
   "local_model.errors.chat_not_downloaded": "這個本機模型尚未完整下載。請在 設定 > 環境相依套件 > 本機模型 中重新下載。",
+  "local_model.errors.incompatible_runtime": "目前內建的本機推論引擎不支援此模型。請等待應用程式與推論引擎更新，或在 設定 > 相依套件 > 本機模型 中刪除此模型。",
+  "local_model.errors.incompatible_runtime_detail": "目前內建的本機推論引擎不支援此模型（{{detail}}）。請等待應用程式與推論引擎更新，或在 設定 > 相依套件 > 本機模型 中刪除此模型。",
   "local_model.errors.offload": "模型無法完整載入 GPU。請釋放記憶體、縮短上下文，或在本機模型中選擇僅使用 CPU。",
   "local_model.errors.unknown_memory": "無法確認可用顯示記憶體。請檢查驅動程式，或在本機模型中選擇僅使用 CPU。",
   "mcp.server.configuration_changed": "MCP 伺服器設定已變更，原連線已失效。",

@@ -43,6 +43,7 @@ const distribution = z.union([
     format: z.literal('gguf'),
     engine: z.literal('llama-server').default('llama-server'),
     architecture: z.never().optional(),
+    minRuntimeVersion: z.string().min(1).optional(),
     functionCall: z.boolean().optional(),
     files: z.array(ggufFile).min(1)
   })

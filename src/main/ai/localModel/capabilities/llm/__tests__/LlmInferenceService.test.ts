@@ -6,9 +6,11 @@ import type * as RuntimeStorage from '../../../acquisition/runtimeStorage'
 import { generationOutput } from '../../../engines/sdk'
 import { materializeChatModel } from '../../../installation/modelBundles'
 import { chatCandidates } from '../../../installation/modelResolution'
+import type * as ModelResourcesModule from '../../../installation/modelResources'
 import { resolveExecutionPlan } from '../../../runtime/executionPlan'
 import type * as ChatSettingsModule from '../chatSettings'
 import type * as HardwareModule from '../hardware'
+import { LLM_INCOMPATIBLE_RUNTIME } from '../protocol'
 
 const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleTimeoutMock } = vi.hoisted(() => ({
   clientRequestMock: vi.fn(),
@@ -48,6 +50,17 @@ vi.mock('@application', async () => {
 })
 
 const probe = vi.hoisted(() => vi.fn())
+const resolveChatDependenciesMock = vi.hoisted(() => vi.fn())
+vi.mock('../../../installation/modelResources', async (importOriginal) => {
+  const actual = await importOriginal<typeof ModelResourcesModule>()
+  return {
+    ...actual,
+    resolveChatDependencies: (...args: Parameters<typeof actual.resolveChatDependencies>) =>
+      resolveChatDependenciesMock.getMockImplementation()
+        ? resolveChatDependenciesMock(...args)
+        : actual.resolveChatDependencies(...args)
+  }
+})
 vi.mock('../hardware', async (original) => ({
   ...(await original<typeof HardwareModule>()),
   probeChatHost: probe
@@ -116,6 +129,7 @@ const service = new LlmInferenceService()
 beforeEach(async () => {
   await service.terminate()
   idle.minutes = 10
+  resolveChatDependenciesMock.mockReset()
   vi.clearAllMocks()
 })
 
@@ -256,6 +270,19 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
 
   it('rejects an available but uncommitted chat model before launching inference', async () => {
     await expect(service.generate('gpt-oss-20b-mxfp4', { prompt: [] }, { onEvent: vi.fn() })).rejects.toThrow()
+    expect(clientRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('throws LLM_INCOMPATIBLE_RUNTIME instead of chat_not_downloaded when dependencies are incompatible', async () => {
+    resolveChatDependenciesMock.mockReturnValue({
+      status: 'incompatible',
+      reason: 'incompatible_runtime',
+      detail: "pre-tokenizer 'qwen4'"
+    })
+    await expect(service.generate(MODEL_A, { prompt: [] }, { onEvent: vi.fn() })).rejects.toMatchObject({
+      code: LLM_INCOMPATIBLE_RUNTIME,
+      detail: "pre-tokenizer 'qwen4'"
+    })
     expect(clientRequestMock).not.toHaveBeenCalled()
   })
 

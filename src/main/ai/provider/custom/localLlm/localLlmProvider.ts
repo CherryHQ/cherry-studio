@@ -14,7 +14,13 @@ import {
 import { type FetchFunction, generateId } from '@ai-sdk/provider-utils'
 
 import { application } from '@application'
-import { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED, resolveLocalLlmModel } from '@main/ai/localModel'
+import {
+  LLM_CONTEXT_OVERFLOW,
+  LLM_INCOMPATIBLE_RUNTIME,
+  LLM_OFFLOAD_FAILED,
+  extractIncompatibleRuntimeDetail,
+  resolveLocalLlmModel
+} from '@main/ai/localModel'
 import { t } from '@main/i18n'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import { LOCAL_LLM_PROVIDER_ID, localLlmProgressKey, type LocalLlmModel } from '@shared/data/presets/localLlm'
@@ -152,6 +158,24 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
           statusCode: 400,
           isRetryable: false,
           data: { error: { code: 'context_length_exceeded' } },
+          cause: error
+        })
+      }
+      if (code === LLM_INCOMPATIBLE_RUNTIME) {
+        // remoteError strips custom fields across worker IPC, so parse the message when detail is absent.
+        const rawDetail = (error as { detail?: unknown }).detail
+        const detail =
+          typeof rawDetail === 'string' && rawDetail.trim()
+            ? rawDetail.trim()
+            : extractIncompatibleRuntimeDetail(error instanceof Error ? error.message : '')
+        throw new APICallError({
+          message: detail
+            ? t('local_model.errors.incompatible_runtime_detail', { detail })
+            : t('local_model.errors.incompatible_runtime'),
+          url: LOCAL_LLM_PROVIDER_ID,
+          requestBodyValues: {},
+          statusCode: 422,
+          isRetryable: false,
           cause: error
         })
       }

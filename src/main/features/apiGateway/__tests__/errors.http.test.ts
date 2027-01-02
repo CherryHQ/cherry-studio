@@ -1597,3 +1597,27 @@ describe('InvalidResponseDataError upstream classification (#12397)', () => {
     })
   })
 })
+
+describe('Local incompatible runtime error mapping (#31787)', () => {
+  it('returns HTTP 422 with the actionable message instead of generic 500 Internal server error', () => {
+    const message =
+      "The bundled local inference runtime does not support this model (pre-tokenizer 'qwen4'). Wait for an app and runtime update, or delete this model in Settings > Dependencies > Local Models."
+    const error = new APICallError({
+      message,
+      url: 'local-llm',
+      requestBodyValues: {},
+      statusCode: 422,
+      isRetryable: false
+    })
+    const serialized = serializeError(error)
+    const internalErr = objectGatewayError(error, serialized, 'openai') as Error & {
+      status?: number
+      error?: { error: { message: string } }
+    }
+    expect(internalErr.status).toBe(422)
+    expect(internalErr.error?.error.message).toBe(message)
+
+    const publicFrame = JSON.parse(buildStreamErrorFrame('openai', serialized).split('data: ')[1])
+    expect(publicFrame.error.message).toBe(message)
+  })
+})

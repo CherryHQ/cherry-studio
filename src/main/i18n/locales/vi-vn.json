@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "Môi trường GPU đã chọn không khả dụng. Hãy tải lại trong Mô hình cục bộ hoặc chọn Chỉ CPU.",
   "local_model.errors.budget": "Mô hình vượt quá giới hạn bộ nhớ hiện tại. Hãy giải phóng bộ nhớ, rút ngắn ngữ cảnh hoặc chọn mô hình nhỏ hơn trong Mô hình cục bộ.",
   "local_model.errors.chat_not_downloaded": "Mô hình cục bộ này chưa được tải xuống đầy đủ. Hãy tải lại trong Cài đặt > Phần phụ thuộc > Mô hình cục bộ.",
+  "local_model.errors.incompatible_runtime": "Môi trường suy luận cục bộ tích hợp không hỗ trợ mô hình này. Vui lòng chờ bản cập nhật ứng dụng và môi trường chạy, hoặc xóa mô hình này trong Cài đặt > Phụ thuộc > Mô hình cục bộ.",
+  "local_model.errors.incompatible_runtime_detail": "Môi trường suy luận cục bộ tích hợp không hỗ trợ mô hình này ({{detail}}). Vui lòng chờ bản cập nhật ứng dụng và môi trường chạy, hoặc xóa mô hình này trong Cài đặt > Phụ thuộc > Mô hình cục bộ.",
   "local_model.errors.offload": "Không thể nạp toàn bộ mô hình lên GPU. Hãy giải phóng bộ nhớ, rút ngắn ngữ cảnh hoặc chọn Chỉ CPU trong Mô hình cục bộ.",
   "local_model.errors.unknown_memory": "Không xác định được bộ nhớ đồ họa khả dụng. Hãy kiểm tra trình điều khiển hoặc chọn Chỉ CPU trong Mô hình cục bộ.",
   "mcp.server.configuration_changed": "Cấu hình máy chủ MCP đã thay đổi. Kết nối trước đó không còn hiệu lực.",

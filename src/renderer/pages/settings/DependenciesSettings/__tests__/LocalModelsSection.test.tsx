@@ -1713,10 +1713,13 @@ describe('LocalModelsSection', () => {
             host: { ...HOST, gpuVendor: 'amd' },
             models: [
               {
-                ...listedChat('qwen4-35b-a3b-ud-q4_k_m'),
+                id: 'qwen4-35b-a3b-ud-q4_k_m',
+                task: 'llm' as const,
                 weightBytes: 19_000_000_000,
                 priority: 1,
                 display: {
+                  modelId: 'qwen4-35b-a3b',
+                  format: 'gguf',
                   name: { 'en-US': 'Qwen4 35B A3B', 'zh-CN': 'Qwen4 35B A3B' },
                   vendor: 'Qwen',
                   quant: 'UD-Q4_K_M',
@@ -1749,6 +1752,90 @@ describe('LocalModelsSection', () => {
     await user.type(await openSearch(user), 'UD-Q4_K_M')
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getByText('Qwen4 35B A3B')).toBeVisible()
+  })
+
+  it('keeps an installed incompatible_runtime model visible in Local tab with uninstall action and notice', async () => {
+    const user = userEvent.setup()
+    const id = 'qwen4-35b-a3b-ud-iq2_xs'
+    publishLocalModelStatus(id, { status: 'unsupported', hintCode: 'incompatible_runtime', percent: 0 })
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') {
+        return {
+          host: HOST,
+          models: [
+            {
+              id,
+              task: 'llm',
+              weightBytes: 25_000_000_000,
+              display: {
+                modelId: 'qwen4-35b-a3b',
+                format: 'gguf',
+                name: 'Qwen4 35B A3B',
+                vendor: 'Qwen',
+                quant: 'UD-IQ2_XS'
+              },
+              versions: { installed: { engine: 'llama-server', contextSize: 32768 } }
+            }
+          ]
+        }
+      }
+      if (route === 'local_model.remove') return { removed: true }
+      return undefined
+    })
+
+    renderSection()
+    await user.click(await screen.findByRole('tab', { name: 'settings.skills.source.local' }))
+    const detail = within(await openModel('Qwen4 35B A3B'))
+    expect(detail.getByText('settings.dependencies.localModels.notice.short.incompatibleRuntime')).toBeVisible()
+    expect(detail.getByText('settings.dependencies.localModels.notice.incompatibleRuntime')).toBeVisible()
+    expect(detail.queryByRole('button', { name: 'settings.dependencies.localModels.download' })).not.toBeInTheDocument()
+    expect(detail.queryByRole('button', { name: 'settings.dependencies.localModels.use' })).not.toBeInTheDocument()
+
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+    const uninstallBtn = detail.getByRole('button', { name: 'settings.dependencies.localModels.uninstall' })
+    expect(uninstallBtn).toBeEnabled()
+    await user.click(uninstallBtn)
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id }))
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'settings.dependencies.localModels.uninstallConfirm' })
+    )
+  })
+
+  it('hides an uninstalled incompatible_runtime model from Local tab and disables download in Discover', async () => {
+    const user = userEvent.setup()
+    const id = 'qwen4-35b-a3b-ud-iq2_xs'
+    publishLocalModelStatus(id, { status: 'unsupported', hintCode: 'incompatible_runtime', percent: 0 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: HOST,
+            models: [
+              {
+                id,
+                task: 'llm',
+                weightBytes: 25_000_000_000,
+                display: {
+                  modelId: 'qwen4-35b-a3b',
+                  format: 'gguf',
+                  name: 'Qwen4 35B A3B',
+                  vendor: 'Qwen',
+                  quant: 'UD-IQ2_XS'
+                },
+                versions: { available: { engine: 'llama-server', contextSize: 32768 } }
+              }
+            ]
+          }
+        : undefined
+    )
+
+    renderSection()
+    const detail = within(await openModel('Qwen4 35B A3B'))
+    expect(detail.getByText('settings.dependencies.localModels.notice.short.incompatibleRuntime')).toBeVisible()
+    expect(detail.getByRole('button', { name: 'settings.dependencies.localModels.download' })).toBeDisabled()
+    await closeModel()
+
+    await user.click(screen.getByRole('tab', { name: 'settings.skills.source.local' }))
+    expect(screen.getByRole('status')).toHaveTextContent('settings.dependencies.localModels.emptyLocal')
   })
 
   it('lists a detected NPU under advanced and leaves the row out when none was found', async () => {

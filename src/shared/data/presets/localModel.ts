@@ -22,7 +22,7 @@ export type LocalModelStatus = (typeof LOCAL_MODEL_STATUSES)[number]
 export const LOCAL_MODEL_ERROR_CODES = ['download_failed', 'incomplete_cache', 'insufficient_disk'] as const
 export type LocalModelErrorCode = (typeof LOCAL_MODEL_ERROR_CODES)[number]
 
-export const LOCAL_MODEL_STATUS_HINT_CODES = ['missing_shared_runtime'] as const
+export const LOCAL_MODEL_STATUS_HINT_CODES = ['missing_shared_runtime', 'incompatible_runtime'] as const
 export type LocalModelStatusHintCode = (typeof LOCAL_MODEL_STATUS_HINT_CODES)[number]
 
 export const LOCAL_INFERENCE_RUNTIMES = ['llama-server', 'onnxruntime-node', 'mlx-node', 'sherpa-onnx'] as const

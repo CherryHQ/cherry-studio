@@ -14,7 +14,9 @@ import { Agent } from 'undici'
 
 import {
   LLM_CONTEXT_OVERFLOW,
+  LLM_INCOMPATIBLE_RUNTIME,
   LLM_OFFLOAD_FAILED,
+  extractIncompatibleRuntimeDetail,
   type LlmLoadPlan,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
@@ -208,7 +210,13 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     child.once('close', (code) => {
       cleanup()
       if (resident?.key === key) resident = undefined
-      reject(new Error(`Local llama-server exited (${code}): ${formatLlamaServerExitDiagnostic(recentLines)}`))
+      const diagnostic = formatLlamaServerExitDiagnostic(recentLines)
+      const error = new Error(`Local llama-server exited (${code}): ${diagnostic}`)
+      if (extractIncompatibleRuntimeDetail(diagnostic)) {
+        reject(Object.assign(error, { code: LLM_INCOMPATIBLE_RUNTIME }))
+        return
+      }
+      reject(error)
     })
   }).catch(async (error) => {
     await stop()

@@ -84,14 +84,21 @@ const {
   sweepStaleDownloads: vi.fn()
 }))
 
-const { syncLocalChatModels, notifyDataApiDataChange, chatRuntimeDir, acquireRemovalGuard, terminateEmbeddingRuntime } =
-  vi.hoisted(() => ({
-    syncLocalChatModels: vi.fn(() => true),
-    notifyDataApiDataChange: vi.fn(),
-    chatRuntimeDir: vi.fn(),
-    acquireRemovalGuard: vi.fn(),
-    terminateEmbeddingRuntime: vi.fn(async (after: () => Promise<unknown>) => after())
-  }))
+const {
+  syncLocalChatModels,
+  notifyDataApiDataChange,
+  chatRuntimeDir,
+  realChatRuntimeDir,
+  acquireRemovalGuard,
+  terminateEmbeddingRuntime
+} = vi.hoisted(() => ({
+  syncLocalChatModels: vi.fn(() => true),
+  notifyDataApiDataChange: vi.fn(),
+  chatRuntimeDir: vi.fn(),
+  realChatRuntimeDir: { current: null as null | typeof ResourcesModule.chatRuntimeDir },
+  acquireRemovalGuard: vi.fn(),
+  terminateEmbeddingRuntime: vi.fn(async (after: () => Promise<unknown>) => after())
+}))
 
 vi.mock('@data/services/ModelService', () => ({
   modelService: { syncLocalChatModels, isLocalChatAvailable: vi.fn(() => false) }
@@ -154,11 +161,15 @@ vi.mock('../installation/LocalModelStorageService', async (importOriginal) => {
     })
   }
 })
-vi.mock('../installation/modelResources', async (importOriginal) => ({
-  ...(await importOriginal<typeof ResourcesModule>()),
-  chatDownloadSize,
-  chatRuntimeDir
-}))
+vi.mock('../installation/modelResources', async (importOriginal) => {
+  const actual = await importOriginal<typeof ResourcesModule>()
+  realChatRuntimeDir.current = actual.chatRuntimeDir
+  return {
+    ...actual,
+    chatDownloadSize,
+    chatRuntimeDir
+  }
+})
 vi.mock('../acquisition/runtimeStorage', async (importOriginal) => ({
   ...(await importOriginal<typeof RuntimeStorageModule>()),
   installedArtifactVersion,
@@ -324,7 +335,7 @@ describe('lifecycle', () => {
     await expect(localModelService._doInit()).resolves.toBeUndefined()
 
     const swept = sweepStaleDownloads.mock.calls.map((call) => call[0].id).sort()
-    expect(swept).toEqual(expect.arrayContaining([...Object.keys(LOCAL_MODEL_BUNDLES), 'qwen4-35b-a3b-ud-iq1_s']))
+    expect(swept).toEqual(expect.arrayContaining([...Object.keys(LOCAL_MODEL_BUNDLES), 'qwen3.6-35b-a3b-iq4_xs']))
     expect(new Set(swept).size).toBe(swept.length)
   })
 
@@ -844,7 +855,7 @@ it('withholds priority from oversized weights and promotes runnable releases wit
         profileId: 'test',
         match: { gpuPattern: 'Test GPU' },
         models: [
-          { id: 'qwen4-35b-a3b-ud-q4_k_m', fit: 'recommended', priority: 1, contextSize: 8192 },
+          { id: 'qwen3.8-flash-next-iq4_nl', fit: 'recommended', priority: 1, contextSize: 8192 },
           { id: 'qwen3.5-4b-q4_k_m', fit: 'recommended', priority: 2, contextSize: 16384 }
         ]
       }
@@ -856,7 +867,7 @@ it('withholds priority from oversized weights and promotes runnable releases wit
     vi.unstubAllGlobals()
   })
   const { models } = await localModelService.listModels()
-  const large = models.find((m) => m.id === 'qwen4-35b-a3b-ud-q4_k_m')
+  const large = models.find((m) => m.id === 'qwen3.8-flash-next-iq4_nl')
   expect(large).toMatchObject({ fitSource: 'local', memory: { fit: 'not_recommended' } })
   expect(large).not.toHaveProperty('priority')
   expect(models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')).toMatchObject({
@@ -876,12 +887,203 @@ it('withdraws the MiniCPM5 recommendation while another app consumes unified mem
   })
 })
 
-it('lists Qwen4 quantizations without a hardware recommendation and evaluates them locally', async () => {
+it('withdraws Qwen4 entries from the bundled catalog until llama-server supports qwen4', async () => {
   const { models } = await localModelService.listModels()
-  for (const quant of ['ud-q4_k_m', 'ud-iq2_xs', 'ud-iq1_s']) {
-    const model = models.find(({ id }) => id === `qwen4-35b-a3b-${quant}`)
-    expect(model).toMatchObject({ task: 'llm', fitSource: 'local' })
+  expect(models.filter(({ id }) => id.startsWith('qwen4-35b-a3b-'))).toEqual([])
+})
+
+it('excludes incompatible installed qwen4 GGUF from Work model registration while keeping supported models registered', async ({
+  onTestFinished
+}) => {
+  const tmpDir = fs.mkdtempSync(os.tmpdir() + '/local-model-svc-compat-')
+  const encodeString = (value: string) => {
+    const bytes = Buffer.from(value, 'utf8')
+    const len = Buffer.alloc(8)
+    len.writeBigUInt64LE(BigInt(bytes.length), 0)
+    return Buffer.concat([len, bytes])
   }
+  const encodeStringKv = (key: string, value: string) => {
+    const type = Buffer.alloc(4)
+    type.writeUInt32LE(8, 0)
+    return Buffer.concat([encodeString(key), type, encodeString(value)])
+  }
+  const buildGguf = (arch: string, pre: string) => {
+    const header = Buffer.alloc(24)
+    header.write('GGUF', 0, 'ascii')
+    header.writeUInt32LE(3, 4)
+    header.writeBigUInt64LE(0n, 8)
+    header.writeBigUInt64LE(2n, 16)
+    return Buffer.concat([
+      header,
+      encodeStringKv('general.architecture', arch),
+      encodeStringKv('tokenizer.ggml.pre', pre)
+    ])
+  }
+  const qwen4File = `${tmpDir}/qwen4.gguf`
+  const qwen35File = `${tmpDir}/qwen35.gguf`
+  const qwen38File = `${tmpDir}/qwen38.gguf`
+  fs.writeFileSync(qwen4File, buildGguf('qwen4exp', 'qwen4'))
+  fs.writeFileSync(qwen35File, buildGguf('qwen35', 'qwen35'))
+  fs.writeFileSync(qwen38File, buildGguf('qwen4exp', 'qwen35'))
+
+  const base = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const qwen4Record = materializeChatModel({
+    ...base,
+    id: 'qwen4-35b-a3b-ud-iq2_xs',
+    files: [{ ...base.files[0], relPath: 'qwen4.gguf', sizeBytes: fs.statSync(qwen4File).size }]
+  })
+  const qwen35Record = materializeChatModel({
+    ...base,
+    id: 'qwen35-supported-test',
+    files: [{ ...base.files[0], relPath: 'qwen35.gguf', sizeBytes: fs.statSync(qwen35File).size }]
+  })
+  const qwen38Record = materializeChatModel({
+    ...base,
+    id: 'qwen3.8-flash-next-iq4_nl',
+    files: [{ ...base.files[0], relPath: 'qwen38.gguf', sizeBytes: fs.statSync(qwen38File).size }]
+  })
+
+  const { localModelStorageService } = await import('../installation/LocalModelStorageService')
+  const filePathSpy = vi
+    .spyOn(localModelStorageService, 'bundleFilePath')
+    .mockImplementation((bundle) =>
+      bundle.id === qwen4Record.id ? qwen4File : bundle.id === qwen38Record.id ? qwen38File : qwen35File
+    )
+  const installedDirSpy = vi.spyOn(localModelStorageService, 'resolveInstalledDir').mockReturnValue(tmpDir)
+  localInstallationIds.mockReturnValue([qwen4Record.id, qwen35Record.id, qwen38Record.id])
+  getInstallation.mockImplementation((id: string) =>
+    id === qwen4Record.id
+      ? qwen4Record
+      : id === qwen35Record.id
+        ? qwen35Record
+        : id === qwen38Record.id
+          ? qwen38Record
+          : undefined
+  )
+  onDisk({ [qwen4Record.id]: INSTALLED, [qwen35Record.id]: INSTALLED, [qwen38Record.id]: INSTALLED })
+  isArtifactReady.mockReturnValue(true)
+  chatRuntimeDir.mockImplementation((bundle, needsVideo) => realChatRuntimeDir.current!(bundle, needsVideo))
+  class TestService extends LocalModelService {}
+  const service = new TestService()
+  onTestFinished(async () => {
+    installedDirSpy.mockRestore()
+    filePathSpy.mockRestore()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    await service._doStop()
+  })
+
+  await service._doInit()
+  await service._doAllReady()
+  expect(syncLocalChatModels).toHaveBeenLastCalledWith([qwen35Record.llmModel, qwen38Record.llmModel])
+  expect(service.refreshStatus(qwen4Record.id)).toEqual({
+    status: 'unsupported',
+    hintCode: 'incompatible_runtime'
+  })
+  expect(service.refreshStatus(qwen35Record.id)).toEqual({ status: 'ready' })
+  expect(service.refreshStatus(qwen38Record.id)).toEqual({ status: 'ready' })
+})
+
+it('blocks resuming a withdrawn Qwen4 pending download before network acquisition and allows removal', async () => {
+  const base = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const qwen4Id = 'qwen4-35b-a3b-ud-iq2_xs'
+  const iq2xsSha256 = '790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155'
+  const pending = materializeChatModel({
+    ...base,
+    id: qwen4Id,
+    files: [{ ...base.files[0], key: 'weights', relPath: 'qwen4.gguf', sha256: iq2xsSha256, sizeBytes: 20_000_000 }]
+  })
+  localInstallationIds.mockReturnValue([qwen4Id])
+  getPendingInstallation.mockImplementation((id: string) => (id === qwen4Id ? pending : undefined))
+  const preference = vi.fn(async () => 'global-first' as const)
+
+  await expect(localModelService.download(qwen4Id, preference)).rejects.toMatchObject({
+    code: 'incompatible_runtime'
+  })
+  expect(preference).not.toHaveBeenCalled()
+  expect(localModelService.refreshStatus(qwen4Id)).toEqual({
+    status: 'unsupported',
+    hintCode: 'incompatible_runtime'
+  })
+  await expect(localModelService.remove(qwen4Id)).resolves.toEqual({ removed: true })
+  expect(fs.promises.rm).toHaveBeenCalledOnce()
+})
+
+it('rejects download and publishes incompatible_runtime instead of ready when completed unknown-sha256 GGUF uses qwen4 pre-tokenizer', async ({
+  onTestFinished
+}) => {
+  const tmpDir = fs.mkdtempSync(os.tmpdir() + '/local-model-svc-complete-qwen4-')
+  const encodeString = (value: string) => {
+    const bytes = Buffer.from(value, 'utf8')
+    const len = Buffer.alloc(8)
+    len.writeBigUInt64LE(BigInt(bytes.length), 0)
+    return Buffer.concat([len, bytes])
+  }
+  const encodeStringKv = (key: string, value: string) => {
+    const type = Buffer.alloc(4)
+    type.writeUInt32LE(8, 0)
+    return Buffer.concat([encodeString(key), type, encodeString(value)])
+  }
+  const header = Buffer.alloc(24)
+  header.write('GGUF', 0, 'ascii')
+  header.writeUInt32LE(3, 4)
+  header.writeBigUInt64LE(0n, 8)
+  header.writeBigUInt64LE(2n, 16)
+  const qwen4Bytes = Buffer.concat([
+    header,
+    encodeStringKv('general.architecture', 'qwen4exp'),
+    encodeStringKv('tokenizer.ggml.pre', 'qwen4')
+  ])
+  const qwen4File = `${tmpDir}/unknown-qwen4.gguf`
+  const id = 'unknown-qwen4-complete-test'
+  const base = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+  const record = materializeChatModel({
+    ...base,
+    id,
+    files: [
+      {
+        ...base.files[0],
+        key: 'weights',
+        relPath: 'unknown-qwen4.gguf',
+        sizeBytes: qwen4Bytes.length,
+        sha256: 'e'.repeat(64)
+      }
+    ]
+  })
+
+  const snapshot = vi
+    .spyOn(providerRegistryService, 'getLocalModels')
+    .mockReturnValue({ version: 'test', models: [record.bundle.release], officialProfiles: [] })
+  const { localModelStorageService } = await import('../installation/LocalModelStorageService')
+  const filePathSpy = vi.spyOn(localModelStorageService, 'bundleFilePath').mockReturnValue(qwen4File)
+  const installedDirSpy = vi.spyOn(localModelStorageService, 'resolveInstalledDir').mockReturnValue(tmpDir)
+  const beginReleaseSpy = vi.spyOn(localModelStorageService, 'beginRelease').mockImplementation(async () => {
+    fs.writeFileSync(qwen4File, qwen4Bytes)
+    onDisk({ [id]: INSTALLED })
+  })
+  const commitReleaseSpy = vi.spyOn(localModelStorageService, 'commitRelease')
+  commitReleaseSpy.mockClear()
+  chatRuntimeDir.mockImplementation((bundle, needsVideo) => realChatRuntimeDir.current!(bundle, needsVideo))
+  isArtifactReady.mockReturnValue(true)
+
+  onTestFinished(() => {
+    commitReleaseSpy.mockRestore()
+    beginReleaseSpy.mockRestore()
+    installedDirSpy.mockRestore()
+    filePathSpy.mockRestore()
+    snapshot.mockRestore()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
+  await expect(localModelService.download(id, async () => 'global-first')).rejects.toMatchObject({
+    code: 'incompatible_runtime'
+  })
+  expect(commitReleaseSpy).not.toHaveBeenCalled()
+  expect(syncLocalChatModels).toHaveBeenLastCalledWith([])
+  expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[id]).toEqual({
+    status: 'unsupported',
+    hintCode: 'incompatible_runtime',
+    percent: 0
+  })
 })
 
 it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async ({ onTestFinished }) => {

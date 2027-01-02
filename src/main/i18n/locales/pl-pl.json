@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "Wybrane środowisko GPU jest niedostępne. Ponów pobieranie w sekcji Modele lokalne lub wybierz opcję Tylko CPU.",
   "local_model.errors.budget": "Model przekracza bieżący limit pamięci. Zwolnij pamięć, skróć kontekst lub wybierz mniejszy model w sekcji Modele lokalne.",
   "local_model.errors.chat_not_downloaded": "Pobieranie tego modelu lokalnego jest niekompletne. Pobierz go ponownie w sekcji Ustawienia > Zależności > Modele lokalne.",
+  "local_model.errors.incompatible_runtime": "Wbudowane lokalne środowisko uruchomieniowe nie obsługuje tego modelu. Poczekaj na aktualizację aplikacji i środowiska uruchomieniowego lub usuń ten model w Ustawienia > Zależności > Modele lokalne.",
+  "local_model.errors.incompatible_runtime_detail": "Wbudowane lokalne środowisko uruchomieniowe nie obsługuje tego modelu ({{detail}}). Poczekaj na aktualizację aplikacji i środowiska uruchomieniowego lub usuń ten model w Ustawienia > Zależności > Modele lokalne.",
   "local_model.errors.offload": "Nie można wczytać całego modelu na GPU. Zwolnij pamięć, skróć kontekst lub wybierz opcję Tylko CPU w sekcji Modele lokalne.",
   "local_model.errors.unknown_memory": "Nie można określić dostępnej pamięci karty graficznej. Sprawdź sterownik lub wybierz opcję Tylko CPU w sekcji Modele lokalne.",
   "mcp.server.configuration_changed": "Konfiguracja serwera MCP uległa zmianie. Poprzednie połączenie jest już nieważne.",

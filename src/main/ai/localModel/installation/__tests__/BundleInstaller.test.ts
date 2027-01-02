@@ -14,6 +14,7 @@ import type * as BundleDownloadModule from '../../acquisition/bundleDownload'
 import type * as ArtifactModule from '../../acquisition/runtimeArtifacts'
 import type * as RuntimeStorageModule from '../../acquisition/runtimeStorage'
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
+import { LLM_INCOMPATIBLE_RUNTIME } from '../../capabilities/llm/protocol'
 import type { PublishLocalModelStatus } from '../BundleInstaller'
 import type { ModelBundle } from '../modelBundles'
 import { chatRuntimeDir, getBundleStatus } from '../modelResources'
@@ -669,4 +670,142 @@ it('shares verified GGUF bytes across releases and only reclaims the last refere
   expect(existsSync(shared)).toBe(true)
   await storage.removeBundle(b)
   expect(existsSync(shared)).toBe(false)
+})
+
+describe('GGUF runtime compatibility gates', () => {
+  function buildGgufHeader(architecture: string, preTokenizer: string): Buffer {
+    const encodeString = (value: string) => {
+      const bytes = Buffer.from(value, 'utf8')
+      const len = Buffer.alloc(8)
+      len.writeBigUInt64LE(BigInt(bytes.length), 0)
+      return Buffer.concat([len, bytes])
+    }
+    const encodeStringKv = (key: string, value: string) => {
+      const type = Buffer.alloc(4)
+      type.writeUInt32LE(8, 0)
+      return Buffer.concat([encodeString(key), type, encodeString(value)])
+    }
+    const header = Buffer.alloc(24)
+    header.write('GGUF', 0, 'ascii')
+    header.writeUInt32LE(3, 4)
+    header.writeBigUInt64LE(0n, 8)
+    header.writeBigUInt64LE(2n, 16)
+    return Buffer.concat([
+      header,
+      encodeStringKv('general.architecture', architecture),
+      encodeStringKv('tokenizer.ggml.pre', preTokenizer)
+    ])
+  }
+
+  it('rejects resuming a withdrawn Qwen4 pending .part bundle before starting any network download', async () => {
+    const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+    const { materializeChatModel } = await import('../modelBundles')
+    const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+    const iq2xsSha256 = '790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155'
+    const total = 20 * 1024 * 1024
+    const chunkBytes = 8 * 1024 * 1024
+    const { bundle } = materializeChatModel({
+      ...source,
+      id: 'qwen4-35b-a3b-ud-iq2_xs',
+      files: [{ ...source.files[0], key: 'weights', relPath: 'qwen4.gguf', sha256: iq2xsSha256, sizeBytes: total }]
+    })
+    await storage.beginRelease(bundle)
+    const weightsPath = storage.bundleFilePath(bundle, bundle.files[0])
+    mkdirSync(path.dirname(weightsPath), { recursive: true })
+    writeFileSync(`${weightsPath}.part`, Buffer.alloc(total))
+    writeFileSync(
+      `${weightsPath}.part.json`,
+      JSON.stringify({ sha256: iq2xsSha256, total, chunkBytes, completed: [0] })
+    )
+
+    await expect(install(bundle, GLOBAL_FIRST)).rejects.toMatchObject({ code: LLM_INCOMPATIBLE_RUNTIME })
+    expect(downloadBundleFiles).not.toHaveBeenCalled()
+    expect(publishStatus).not.toHaveBeenCalled()
+  })
+
+  it('returns incompatible and does not commit when a downloaded GGUF has unknown sha256 but qwen4 pre-tokenizer', async () => {
+    const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+    const { materializeChatModel } = await import('../modelBundles')
+    const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+    const contents = buildGgufHeader('qwen4exp', 'qwen4')
+    const { bundle } = materializeChatModel({
+      ...source,
+      id: 'unknown-qwen4-gguf',
+      files: [
+        {
+          ...source.files[0],
+          key: 'weights',
+          relPath: 'unknown-qwen4.gguf',
+          sizeBytes: contents.length,
+          sha256: createHash('sha256').update(contents).digest('hex')
+        }
+      ]
+    })
+    downloadBundleFiles.mockImplementationOnce(
+      async (targetBundle: ModelBundle, files: BundleFile[], options: BundleDownloadModule.BundleDownloadOptions) => {
+        const dest = path.join(options.installDir, files[0].relPath)
+        mkdirSync(path.dirname(dest), { recursive: true })
+        writeFileSync(dest, contents)
+        await options.onFileVerified?.(targetBundle.files[0])
+      }
+    )
+
+    const result = await install(bundle, GLOBAL_FIRST)
+    expect(result).toMatchObject({
+      kind: 'incompatible',
+      target: bundle,
+      error: expect.objectContaining({ code: LLM_INCOMPATIBLE_RUNTIME })
+    })
+    expect(storage.isCommitted(bundle)).toBe(false)
+    expect(getBundleStatus(bundle)).toEqual({ status: 'unsupported', hintCode: 'incompatible_runtime' })
+  })
+
+  it('allows resuming and installing qwen3.8-flash-next (qwen4exp + qwen35) after first shard lands', async () => {
+    const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
+    const { materializeChatModel } = await import('../modelBundles')
+    const { localModelStorageService: storage } = await import('../LocalModelStorageService')
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
+    const shard1 = buildGgufHeader('qwen4exp', 'qwen35')
+    const shard2 = Buffer.from('second-shard-payload')
+    const { bundle } = materializeChatModel({
+      ...source,
+      id: 'qwen3.8-flash-next-iq4_nl',
+      files: [
+        {
+          ...source.files[0],
+          key: 'weights',
+          relPath: 'shard-1.gguf',
+          sizeBytes: shard1.length,
+          sha256: createHash('sha256').update(shard1).digest('hex')
+        },
+        {
+          ...source.files[0],
+          key: 'weights-2',
+          relPath: 'shard-2.gguf',
+          sizeBytes: shard2.length,
+          sha256: createHash('sha256').update(shard2).digest('hex')
+        }
+      ]
+    })
+    await storage.beginRelease(bundle)
+    const dir = storage.bundleInstallDir(bundle)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, bundle.files[0].relPath), shard1)
+    await storage.recordVerifiedFile(bundle, bundle.files[0])
+
+    downloadBundleFiles.mockImplementationOnce(
+      async (_targetBundle: ModelBundle, files: BundleFile[], options: BundleDownloadModule.BundleDownloadOptions) => {
+        const dest = path.join(options.installDir, files[0].relPath)
+        mkdirSync(path.dirname(dest), { recursive: true })
+        writeFileSync(dest, shard2)
+        await options.onFileVerified?.(files[0])
+      }
+    )
+
+    await expect(install(bundle, GLOBAL_FIRST)).resolves.toEqual({ kind: 'installed', target: bundle })
+    expect(storage.isCommitted(bundle)).toBe(true)
+    expect(getBundleStatus(bundle)).toEqual({ status: 'ready' })
+  })
 })

@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { routeToolResultMedia } from '@main/ai/messages/messageCapabilities'
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
+import { LLM_INCOMPATIBLE_RUNTIME } from '../../../capabilities/llm/protocol'
 import type { LlamaServerGenerationRequest } from '../../../engines/llamaServer/adapter'
 
 const VISION_CAPS = { image: true, video: false, audio: false }
@@ -405,6 +406,25 @@ describe('multimodalServer', () => {
     expect(oomDiagnostic).toContain('ErrorOutOfDeviceMemory')
     expect(oomDiagnostic).toContain('failed to allocate buffer for kv cache')
     expect(classifyErrorCategory({ text: `Local llama-server exited (1): ${oomDiagnostic}` })).toBe('prefill_memory')
+  })
+
+  it('rejects with LLM_INCOMPATIBLE_RUNTIME and token detail when llama-server exits on unknown pre-tokenizer', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const run = generateMultimodal(
+      { ...REQUEST, loadPlan: { backend: 'cpu', slots: 1 } },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+    child.stderr.write(
+      "0.02.907.066 E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'\n"
+    )
+    child.emit('close', 1)
+    await expect(run).rejects.toMatchObject({
+      code: LLM_INCOMPATIBLE_RUNTIME,
+      message: expect.stringContaining("unknown pre-tokenizer type: 'qwen4'")
+    })
   })
 
   it('restarts resident llama-server when projector, ffmpegDir, or executable changes for the same model and context', async () => {

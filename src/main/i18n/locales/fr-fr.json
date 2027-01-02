@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "L’environnement GPU sélectionné est indisponible. Relancez le téléchargement dans Modèles locaux ou choisissez le processeur seul.",
   "local_model.errors.budget": "Le modèle dépasse le budget mémoire actuel. Libérez de la mémoire, réduisez le contexte ou choisissez un modèle plus petit dans Modèles locaux.",
   "local_model.errors.chat_not_downloaded": "Ce modèle local n'est pas entièrement téléchargé. Téléchargez-le à nouveau dans Paramètres > Dépendances de l'environnement > Modèles locaux.",
+  "local_model.errors.incompatible_runtime": "L’environnement d’exécution local intégré ne prend pas en charge ce modèle. Attendez une mise à jour de l’application et de l’environnement d’exécution, ou supprimez ce modèle dans Paramètres > Dépendances > Modèles locaux.",
+  "local_model.errors.incompatible_runtime_detail": "L’environnement d’exécution local intégré ne prend pas en charge ce modèle ({{detail}}). Attendez une mise à jour de l’application et de l’environnement d’exécution, ou supprimez ce modèle dans Paramètres > Dépendances > Modèles locaux.",
   "local_model.errors.offload": "Le modèle ne tient pas entièrement sur le GPU. Libérez de la mémoire, réduisez le contexte ou choisissez le processeur seul dans Modèles locaux.",
   "local_model.errors.unknown_memory": "Impossible de déterminer la mémoire vidéo disponible. Vérifiez le pilote ou choisissez le processeur seul dans Modèles locaux.",
   "mcp.server.configuration_changed": "La configuration du serveur MCP a changé. La connexion précédente n’est plus valide.",

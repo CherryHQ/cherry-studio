@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "選択した GPU 環境を利用できません。「ローカルモデル」でダウンロードを再試行するか、「CPU のみ」を選択してください。",
   "local_model.errors.budget": "モデルが現在のメモリ上限を超えています。メモリを解放するか、コンテキストを短くするか、「ローカルモデル」で小さいモデルを選択してください。",
   "local_model.errors.chat_not_downloaded": "このローカルモデルはダウンロードが完了していません。設定 > 環境依存 > ローカルモデル から再度ダウンロードしてください。",
+  "local_model.errors.incompatible_runtime": "同梱されているローカル推論ランタイムはこのモデルに対応していません。アプリとランタイムの更新を待つか、設定 > 依存関係 > ローカルモデル からこのモデルを削除してください。",
+  "local_model.errors.incompatible_runtime_detail": "同梱されているローカル推論ランタイムはこのモデルに対応していません（{{detail}}）。アプリとランタイムの更新を待つか、設定 > 依存関係 > ローカルモデル からこのモデルを削除してください。",
   "local_model.errors.offload": "モデル全体を GPU に読み込めません。メモリを解放するか、コンテキストを短くするか、「ローカルモデル」で「CPU のみ」を選択してください。",
   "local_model.errors.unknown_memory": "使用可能なビデオメモリを確認できません。ドライバーを確認するか、「ローカルモデル」で「CPU のみ」を選択してください。",
   "mcp.server.configuration_changed": "MCP サーバーの設定が変更されました。以前の接続は無効になりました。",

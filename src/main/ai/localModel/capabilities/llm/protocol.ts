@@ -8,6 +8,17 @@ import type { RequestByEngine } from '../../engines/registry'
 /** `code` of the error a generation fails with when the prompt does not fit the model's context. */
 export const LLM_CONTEXT_OVERFLOW = 'context_overflow'
 export const LLM_OFFLOAD_FAILED = 'offload_failed'
+export const LLM_INCOMPATIBLE_RUNTIME = 'incompatible_runtime'
+
+const INCOMPATIBLE_RUNTIME_DIAGNOSTIC_RE =
+  /unknown (pre-tokenizer type|model architecture)(?::\s*['"]?([^'"\s,)]+)['"]?)?/i
+
+export function extractIncompatibleRuntimeDetail(text: string): string | undefined {
+  const match = INCOMPATIBLE_RUNTIME_DIAGNOSTIC_RE.exec(text)
+  if (!match) return undefined
+  const kind = match[1].toLowerCase() === 'pre-tokenizer type' ? 'pre-tokenizer' : 'architecture'
+  return match[2] ? `${kind} '${match[2]}'` : kind
+}
 
 export type LlmWorkerGenerateEvent =
   | LanguageModelV3StreamPart

@@ -16,20 +16,14 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen4-35b-a3b', format: 'gguf', quant: 'UD-Q4_K_M' },
+        variant: { modelId: 'qwen3-8-flash-next', format: 'gguf', quant: 'IQ4_NL' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen3-8-flash-next', format: 'gguf', quant: 'IQ4_NL' },
-        priority: 2
-      },
-      {
-        contextSize: 32768,
-        fit: 'recommended',
         variant: { modelId: 'gemma-4-26b-a4b-it', format: 'gguf', quant: 'UD-Q4_K_M' },
-        priority: 3
+        priority: 2
       }
     ],
     profileId: 'apple-m5-ultra-256g'
@@ -48,20 +42,14 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen4-35b-a3b', format: 'gguf', quant: 'UD-Q4_K_M' },
+        variant: { modelId: 'qwen3-8-flash-next', format: 'gguf', quant: 'IQ4_NL' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen3-8-flash-next', format: 'gguf', quant: 'IQ4_NL' },
-        priority: 2
-      },
-      {
-        contextSize: 32768,
-        fit: 'recommended',
         variant: { modelId: 'gemma-4-26b-a4b-it', format: 'gguf', quant: 'UD-Q4_K_M' },
-        priority: 3
+        priority: 2
       }
     ],
     profileId: 'apple-silicon-192g'
@@ -81,20 +69,14 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen4-35b-a3b', format: 'gguf', quant: 'UD-Q4_K_M' },
+        variant: { modelId: 'gemma-4-26b-a4b-it', format: 'gguf', quant: 'UD-Q4_K_M' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'gemma-4-26b-a4b-it', format: 'gguf', quant: 'UD-Q4_K_M' },
-        priority: 2
-      },
-      {
-        contextSize: 32768,
-        fit: 'recommended',
         variant: { modelId: 'qwen3-6-27b', format: 'gguf', quant: 'Q4_K_M' },
-        priority: 3
+        priority: 2
       }
     ],
     profileId: 'apple-silicon-64g-128g'
@@ -114,20 +96,14 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen4-35b-a3b', format: 'gguf', quant: 'UD-IQ4_XS' },
+        variant: { modelId: 'gemma-4-26b-a4b-it', format: 'gguf', quant: 'UD-Q4_K_M' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'gemma-4-26b-a4b-it', format: 'gguf', quant: 'UD-Q4_K_M' },
-        priority: 2
-      },
-      {
-        contextSize: 32768,
-        fit: 'recommended',
         variant: { modelId: 'qwen3-6-27b', format: 'gguf', quant: 'Q4_K_M' },
-        priority: 3
+        priority: 2
       }
     ],
     profileId: 'apple-silicon-48g'
