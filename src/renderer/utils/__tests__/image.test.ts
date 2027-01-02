@@ -380,7 +380,7 @@ describe('utils/image', () => {
         return finalCanvas
       })
 
-      const result = await captureScrollable({ current: div } as React.RefObject<HTMLDivElement>)
+      const result = await captureScrollable({ current: div })
 
       expect(result).toBe(finalCanvas)
       expect(attempts).toBe(3)

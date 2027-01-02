@@ -1987,7 +1987,9 @@ describe('ExportService image capture serialization', () => {
     let canvasCalls = 0
     vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
       canvasCalls += 1
-      if (canvasCalls === 1) throw new Error('rasterization failed')
+      // The capture retries once with unresolvable resources neutralized, so both attempts of the
+      // first capture have to fail before the queue sees a rejection.
+      if (canvasCalls <= 2) throw new Error('rasterization failed')
       return canvasStub('data:image/png;base64,c2Vjb25k')
     })
 
@@ -1996,7 +1998,7 @@ describe('ExportService image capture serialization', () => {
 
     await expect(firstCapture).rejects.toThrow('rasterization failed')
     await expect(secondCapture).resolves.toBe('data:image/png;base64,c2Vjb25k')
-    expect(canvasCalls).toBe(3)
+    expect(canvasCalls).toBe(4)
   })
 
   it('resolves a queued note surface after a same-note rerender', async () => {
