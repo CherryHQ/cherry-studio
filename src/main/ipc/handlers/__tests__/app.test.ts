@@ -63,6 +63,7 @@ vi.mock('electron', () => ({
 import { app } from 'electron'
 
 import { WindowType } from '@main/core/window/types'
+import type * as NavigationModule from '@main/services/mainWindowNavigation'
 import { appRequestSchemas } from '@shared/ipc/schemas/app'
 
 import { appHandlers } from '../app'
@@ -121,7 +122,41 @@ describe('appHandlers', () => {
     deliverToReadyMainMock.mockReturnValue(false)
 
     await expect(appHandlers['app.error.handoff'](fault, ctx)).rejects.toMatchObject({ code: 'MAIN_UNAVAILABLE' })
-    expect(deliverToReadyMainMock).toHaveBeenCalledWith('app.error.open', fault)
+    expect(deliverToReadyMainMock).toHaveBeenCalledWith('app.error.open', fault, expect.anything())
+  })
+
+  it('delivers an overlay error handoff into a minimized main without raising it', async () => {
+    const navigation = await vi.importActual<typeof NavigationModule>('@main/services/mainWindowNavigation')
+    deliverToReadyMainMock.mockImplementation(navigation.deliverToReadyMain)
+    const mainWindow = {
+      isDestroyed: () => false,
+      isVisible: () => false,
+      isMinimized: () => true,
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+      webContents: { isLoadingMainFrame: () => false, isCrashed: () => false }
+    }
+    const ipcApiService = { send: vi.fn() }
+    const mainWindowManager = {
+      getWindowType: () => WindowType.Main,
+      getWindowsByType: () => [mainWindow],
+      getWindowId: () => 'main-1'
+    }
+    appGetMock.mockImplementation((name: string) => {
+      if (name === 'WindowManager') return mainWindowManager
+      if (name === 'IpcApiService') return ipcApiService
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    navigation.markMainRendererReadyForTabAttach('main-1')
+    navigation.setMainSurfaceReceiver('error', true)
+
+    await expect(appHandlers['app.error.handoff'](fault, ctx)).resolves.toBeUndefined()
+
+    expect(ipcApiService.send).toHaveBeenCalledWith('main-1', 'app.error.open', fault)
+    expect(mainWindow.restore).not.toHaveBeenCalled()
+    expect(mainWindow.show).not.toHaveBeenCalled()
+    expect(mainWindow.focus).not.toHaveBeenCalled()
   })
 
   it('shows a native dialog for a degraded error and keeps the stack off the primary message', async () => {

@@ -468,7 +468,7 @@ describe('runRestorePromotion', () => {
     sqlite.prepare("INSERT INTO app_state (key, value, created_at, updated_at) VALUES ('drift', '1', 0, 0)").run()
     sqlite.close()
 
-    await runRestorePromotion()
+    await expect(runRestorePromotion()).resolves.toMatch(/live fingerprint mismatch/)
 
     expect(journalState()).toBe('expired')
     expect(readMarker(livePath())).toBe('old')
@@ -695,7 +695,8 @@ describe('runRestorePromotion', () => {
     writeFileSync(livePath(), 'THIS IS NOT A SQLITE DATABASE'.repeat(300))
     writeRestoreJournal({ ...journal, state: 'promoting', step: 'work-promoted' })
 
-    await runRestorePromotion()
+    // The failure dialog copies this text, so it must name the cause.
+    await expect(runRestorePromotion()).resolves.toMatch(/not a database/)
 
     // Old DB is live again; the failed candidate is removed after rollback.
     expect(readMarker(livePath())).toBe('old')

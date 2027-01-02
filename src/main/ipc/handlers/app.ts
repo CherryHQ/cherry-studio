@@ -82,8 +82,10 @@ export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
   'app.updater.release_notes.get': async () => application.get('AppUpdaterService').getReleaseHistory(),
   'app.updater.upgrade_notes.get': async ({ targetVersion }) =>
     application.get('AppUpdaterService').getUpgradeReleaseNotes(targetVersion),
+  // Senders are overlays (screenshot, selection); raising main would break the user's task there.
+  // The handed-off toast is sticky, so it waits in a hidden or minimized main.
   'app.error.handoff': async (context) => {
-    if (!deliverToReadyMain('app.error.open', context)) {
+    if (!deliverToReadyMain('app.error.open', context, { reveal: false, deliverHidden: true })) {
       throw new IpcError('MAIN_UNAVAILABLE', 'The main window is not ready to show this error')
     }
   },
