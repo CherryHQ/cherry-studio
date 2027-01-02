@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 179
+ * Total icons: 180
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -21,6 +21,7 @@ export { AntAfuIcon as AntAfu } from './ant-afu/ant-afu'
 export { AnthropicIcon as Anthropic } from './anthropic'
 export { ApplicationIcon as Application } from './application'
 export { ArceeAiIcon as ArceeAi } from './arcee-ai'
+export { AutomIcon as Autom } from './autom/autom'
 export { AwsBedrockIcon as AwsBedrock } from './aws-bedrock'
 export { AzureaiIcon as Azureai } from './azureai'
 export { BaaiIcon as Baai } from './baai'

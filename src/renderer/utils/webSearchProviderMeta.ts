@@ -33,6 +33,12 @@ type WebSearchProviderDisplayMeta = {
 }
 
 const WEB_SEARCH_PROVIDER_DISPLAY_META: Record<WebSearchProviderId, WebSearchProviderDisplayMeta> = {
+  autom: {
+    descriptionKey: 'settings.tool.websearch.provider_description.autom',
+    iconRef: providerIconRef('autom'),
+    officialWebsite: 'https://autom.dev',
+    apiKeyWebsite: 'https://app.autom.dev'
+  },
   crawl4ai: {
     descriptionKey: 'settings.tool.websearch.provider_description.crawl4ai',
     officialWebsite: 'https://crawl4ai.com'
