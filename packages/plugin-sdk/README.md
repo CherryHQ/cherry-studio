@@ -82,8 +82,8 @@ Set `page: { react: 'src/ui/GitHubApp.tsx' }` in [the Vite config](../../plugins
 Use `definePage(setup)` from `@cherrystudio/plugin-sdk/page/react` for model loading, in-place retry, theme and cancellation. For a standalone script, set `page: 'src/index.ts'` and call `readPage` from `@cherrystudio/plugin-sdk/page`.
 
 1. Share a [model and RPC contract](../../plugins/github/src/server/pageContract.ts) between `SurfaceProvider<Model>` and the page. Import the contract as a type in the WebView.
-2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` for approval. A refresh invalidates requests from the previous model.
-3. Enforce the [per-route policy](../../plugins/github/src/pageCalls.ts) on the Server. Call `parsePageCall` on untrusted input and check the account and target before preparing the preview. Run only the validated command after confirmation. The client’s choice of transport grants no authority.
+2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` and execute after the host verifies a fresh single-use guest gesture and revalidates the active model and account. A refresh invalidates requests from the previous model.
+3. Enforce the [per-route policy](../../plugins/github/src/pageCalls.ts) on the Server. Call `parsePageCall` on untrusted input and check the account and target before returning the executable action. The client’s choice of transport grants no authority.
 
 The page receives a revision and rereads its current query. Keep drafts, filters and selection in the view. Use [`shouldRefresh`](../../plugins/github/src/server/surfaces.tsx) for independent events such as a session changing its target branch. An observed query already notifies its readers after a write.
 

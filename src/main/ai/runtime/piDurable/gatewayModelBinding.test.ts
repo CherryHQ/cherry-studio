@@ -14,11 +14,15 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
+import { nativeOutcomeTerminal } from '@main/ai/agentSession/nativeSubmission'
 import { modelRouterRegistry } from '@main/ai/routing'
+import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
 import { type AuthConfig, type Provider, ProviderSchema } from '@shared/data/types/provider'
+import { shouldReportFailure } from '@shared/utils/errorReporting'
 import { getRawModelId } from '@shared/utils/model'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
@@ -1302,6 +1306,94 @@ it('enables allowEmptySignature for non-Claude Anthropic models while keeping Cl
   const claude = await createPiGatewayModelBinding({ sessionId: 's3' }, anthropicProvider, claudeModel)
   expect(claude.model.api).toBe('anthropic-messages')
   expect((claude.model.compat as Record<string, unknown> | undefined)?.allowEmptySignature).toBeUndefined()
+})
+
+it('restores transport provenance for a production cherry-gateway registration', async () => {
+  const providerId = 'gateway-failure-fixture'
+  const providerName = `cherry-gateway/f46839c3a316480712729d625325c26c508adab3f42d55f7ffb1a9422e298ebb`
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: providerId,
+    name: 'Gateway failure fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'openai', baseUrl: 'https://upstream.invalid' }
+    }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: `${providerId}::logical-model`,
+    providerId,
+    name: 'Gateway failure fixture',
+    apiModelId: 'wire-model',
+    capabilities: []
+  })
+  registerGatewayModels(provider, [model])
+  const transportCode = 'net::ERR_NETWORK_ACCESS_DENIED'
+  gateway.respond = async () => {
+    throw Object.assign(new Error('Internal gateway failure'), {
+      status: 500,
+      body: JSON.stringify({
+        error: {
+          cause: { name: 'Error', message: transportCode },
+          message: transportCode,
+          type: 'server_error',
+          code: 'internal_error'
+        }
+      })
+    })
+  }
+  const binding = await createPiGatewayModelBinding(
+    { sessionId: 'session-1' },
+    provider,
+    model,
+    undefined,
+    undefined,
+    undefined,
+    { nativeProviders: [providerName] }
+  )
+  expect(binding.model.provider).toBe(providerName)
+  const reply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] })
+  )
+  expect(reply.stopReason).toBe('error')
+  expect(reply.errorMessage).toContain(`${providerName} API error (500):`)
+  expect(reply.errorMessage).toContain(transportCode)
+
+  const terminal = nativeOutcomeTerminal({
+    outcome: 'failed',
+    error: { operation: 'input', code: 'model-error', message: reply.errorMessage! }
+  })
+  if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+  expect(terminal.error).toMatchObject({
+    name: 'ProviderTransportError',
+    reason: 'network',
+    cause: { message: transportCode }
+  })
+  const failure = classifyAiSdkFailure(terminal.error)
+  expect(failure).toMatchObject({
+    runtime: 'ai-sdk',
+    source: 'environment',
+    kind: 'expected',
+    reason: 'network',
+    outcome: 'failed'
+  })
+  expect(shouldReportFailure(failure)).toBe(false)
+  const serialized = serializeError(terminal.error)
+  expect(serialized).toMatchObject({
+    name: 'ProviderTransportError',
+    providerErrorCategory: 'network'
+  })
+  expect(toExecutionFailure(serialized)).toMatchObject({
+    failure: { reasonCode: 'network', source: { layer: 'provider' } }
+  })
 })
 
 describe('Cherry Cloud Auto', () => {

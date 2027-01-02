@@ -1,5 +1,10 @@
 import type { RepositorySkillRegistry, SkillSearchResult } from '@shared/types/skill'
-import { parseRepositorySkillSource, parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
+import {
+  isGithubRepositoryPart,
+  parseRepositorySkillSource,
+  parseSkillSourceUrl,
+  repositorySkillSource
+} from '@shared/utils/skillMarketplace'
 
 export const SKILL_REGISTRY_SOURCES = ['skills.sh', 'claude-plugins.dev', 'clawhub.ai'] as const
 export type SkillRegistrySource = (typeof SKILL_REGISTRY_SOURCES)[number]
@@ -15,6 +20,22 @@ export type RegistryEntry = DisplayRegistryItem | RepositoryGroup
 
 export function skillKey(installSource: string) {
   return parseRepositorySkillSource(installSource)?.key ?? installSource
+}
+
+export function displaySkillAliasKeys(
+  item: Pick<SkillSearchResult, 'sourceRegistry' | 'installSource' | 'name'>
+): string[] {
+  if (item.sourceRegistry !== 'skills.sh') return []
+  const source = parseRepositorySkillSource(item.installSource)
+  if (
+    !source ||
+    item.name === source.member ||
+    !isGithubRepositoryPart(item.name) ||
+    item.name.toLowerCase() !== source.member
+  ) {
+    return []
+  }
+  return [repositorySkillSource('skills.sh', source.repository.toLowerCase(), item.name)]
 }
 
 export function catalogEntries(items: SkillSearchResult[]): RegistryEntry[] {
@@ -50,18 +71,40 @@ export function catalogEntries(items: SkillSearchResult[]): RegistryEntry[] {
 type RepositoryMember = Pick<SkillSearchResult, 'name' | 'installSource'> & {
   downloads?: number
   description?: string | null
+  aliasInstallSources?: readonly string[]
 }
 
 export function repositoryMembers(group: RepositoryGroup, discovered: RepositoryMember[] = []) {
   const members = new Map<string, RepositoryMember>()
-  for (const member of [...group.members, ...discovered]) {
+  const combined: RepositoryMember[] = [...group.members, ...discovered]
+  for (const member of combined) {
     const key = skillKey(member.installSource)
-    const existing = members.get(key)
-    if (!existing) members.set(key, member)
-    else if (member.description) members.set(key, { ...existing, description: member.description })
+    const aliasMatchKey = !members.has(key)
+      ? member.aliasInstallSources?.map(skillKey).find((aliasKey) => members.has(aliasKey))
+      : undefined
+    const existingKey = aliasMatchKey ?? key
+    const existing = members.get(existingKey)
+    if (!existing) {
+      members.set(key, member)
+      continue
+    }
+    const aliases = new Set<string>([
+      ...(existing.aliasInstallSources ?? []),
+      ...(member.aliasInstallSources ?? []),
+      ...(aliasMatchKey ? [existing.installSource] : [])
+    ])
+    const merged: RepositoryMember = {
+      ...existing,
+      ...(aliasMatchKey ? { name: member.name, installSource: member.installSource } : {}),
+      ...(member.description ? { description: member.description } : {}),
+      ...(aliases.size ? { aliasInstallSources: [...aliases] } : {})
+    }
+    if (aliasMatchKey) members.delete(aliasMatchKey)
+    members.set(key, merged)
   }
-  return Array.from(members, ([key, { name, installSource, description, downloads = 0 }]) => ({
+  return Array.from(members, ([key, { name, installSource, description, downloads = 0, aliasInstallSources }]) => ({
     key,
+    aliasKeys: [...new Set((aliasInstallSources ?? []).map(skillKey).filter((aliasKey) => aliasKey !== key))],
     name,
     installSource,
     downloads,

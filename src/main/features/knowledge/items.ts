@@ -1,5 +1,5 @@
 import type { PathReadability } from '@main/utils/file'
-import type { KnowledgeItem, KnowledgeItemOf } from '@shared/data/types/knowledge'
+import type { KnowledgeAddItemInput, KnowledgeItem, KnowledgeItemOf } from '@shared/data/types/knowledge'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { probeKnowledgeFile, probeKnowledgeSourcePath } from './pathStorage'
@@ -114,4 +114,39 @@ export async function classifyKnowledgeItemReacquireSource(item: KnowledgeItem):
  */
 export async function canKnowledgeItemReacquireSource(item: KnowledgeItem): Promise<boolean> {
   return (await classifyKnowledgeItemReacquireSource(item)) === 'rebuildable'
+}
+
+/**
+ * Classify a runtime add input's on-disk source before a destructive `replace`: files require a
+ * readable regular file at `data.path` (plus `data.indexedPath` when supplied), directories require
+ * a readable directory at `data.source`, and URLs with `data.snapshotPath` require a readable file.
+ */
+export async function classifyKnowledgeAddInputSource(input: KnowledgeAddItemInput): Promise<KnowledgeItemSourceState> {
+  if (input.type === 'directory') {
+    if (!AbsoluteFilePathSchema.safeParse(input.data.source).success) {
+      return 'missing'
+    }
+    return toSourceState(await probeKnowledgeSourcePath(input.data.source, 'directory'))
+  }
+  if (input.type === 'file') {
+    if (!AbsoluteFilePathSchema.safeParse(input.data.path).success) {
+      return 'missing'
+    }
+    const source = await probeKnowledgeSourcePath(input.data.path, 'file')
+    if (source === 'missing' || !input.data.indexedPath) {
+      return toSourceState(source)
+    }
+    if (!AbsoluteFilePathSchema.safeParse(input.data.indexedPath).success) {
+      return 'missing'
+    }
+    const artifact = await probeKnowledgeSourcePath(input.data.indexedPath, 'file')
+    return toSourceState(artifact === 'readable' ? source : artifact)
+  }
+  if (input.type === 'url' && input.data.snapshotPath) {
+    if (!AbsoluteFilePathSchema.safeParse(input.data.snapshotPath).success) {
+      return 'missing'
+    }
+    return toSourceState(await probeKnowledgeSourcePath(input.data.snapshotPath, 'file'))
+  }
+  return 'rebuildable'
 }

@@ -1737,6 +1737,24 @@ describe('useAgentChatRuntimeState', () => {
     expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
   })
 
+  it('does not report a delivered approval as failed when the history refresh aborts', async () => {
+    mocks.refresh.mockRejectedValueOnce(new Error('History read is no longer active'))
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    await act(async () => {
+      await expect(result.current.respondToolApproval(makeAskUserQuestionApproval())).resolves.toBeUndefined()
+    })
+
+    expect(mocks.respondToolApproval).toHaveBeenCalledTimes(1)
+    expect(mocks.refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('recovers undelivered form answers by field id while keeping notes with the displayed question', async () => {
     mocks.respondToolApproval.mockResolvedValueOnce({ ok: false, reason: 'undelivered' })
     const questions = [

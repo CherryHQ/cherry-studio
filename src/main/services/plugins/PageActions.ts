@@ -2,15 +2,14 @@ import { randomUUID } from 'node:crypto'
 
 import * as z from 'zod'
 
-import type { SurfacePageAction } from '@cherrystudio/plugin-sdk/server'
-import type { EventPayload, InputFor, OutputFor } from '@shared/ipc/types'
+import type { EventPayload, InputFor } from '@shared/ipc/types'
 import { pageActionPreviewLimit } from '@shared/utils/pluginSurfaces'
 
 import type { SurfacePublication } from './SurfacePublication'
 
 type Page = Awaited<ReturnType<SurfacePublication['openPage']>>
 type Reply = { status: 'cancelled' | 'error' } | { status: 'done'; data?: unknown }
-type Notice = EventPayload<'plugin.page.pending'>['action']
+type HostAction = EventPayload<'plugin.page.action'>['action']
 
 type Decision = { token: string; finish: (reply: Reply) => void; settled: Promise<Reply> }
 
@@ -39,10 +38,9 @@ async function readIntent(request: Request, limit = 32 * 1024) {
   }
 }
 
-/** One model and at most one pending confirmation per attached guest. */
+/** One model and at most one active gesture-gated action per attached guest. */
 export class PageActions {
   private model?: { id: string; data: unknown }
-  private pending?: Decision & { action: SurfacePageAction }
   private active?: Decision & { result?: { data: unknown; workspace: boolean } }
   private revision = 0
   private cacheVersion = 0
@@ -53,7 +51,8 @@ export class PageActions {
 
   constructor(
     private readonly page: Page,
-    private readonly notify: (notice: Notice) => void,
+    private readonly dispatch: (payload: { token: string; action: HostAction }) => void,
+    private readonly openLink: (url: string) => Promise<void>,
     private readonly refreshOnOpen = false
   ) {}
 
@@ -99,7 +98,7 @@ export class PageActions {
     const stream = new ReadableStream<Uint8Array>({
       start: (controller) => {
         const send = () => {
-          if (this.pending || this.active || sent === this.cacheVersion || !controller.desiredSize) return
+          if (this.active || sent === this.cacheVersion || !controller.desiredSize) return
           sent = this.cacheVersion
           controller.enqueue(new TextEncoder().encode('data: ' + sent + '\n\n'))
         }
@@ -129,17 +128,15 @@ export class PageActions {
   }
 
   cancel() {
-    const action = this.pending ?? this.active
+    const action = this.active
     if (!action) return
-    action.finish({ status: 'cancelled' })
-    this.pending = undefined
     this.active = undefined
-    this.notify(null)
+    action.finish({ status: 'cancelled' })
   }
 
   async read(signal: AbortSignal, query?: string) {
     const revision = ++this.revision
-    // A refresh can withdraw a preview, but an approved command may have already reached the remote.
+    // An in-flight command may have already reached the remote; wait for it to settle before replacing the model.
     if (this.active) await this.active.settled
     signal.throwIfAborted()
     if (this.revision !== revision) throw new Error('Superseded model')
@@ -175,37 +172,78 @@ export class PageActions {
   async refresh(request: Request, signal: AbortSignal) {
     const { modelId, intent } = await readIntent(request)
     if (intent !== null && typeof intent !== 'string') throw new Error('Invalid page focus')
-    if (this.model?.id !== modelId || this.pending || this.active) throw new Error('Stale model')
+    if (this.model?.id !== modelId || this.active) throw new Error('Stale model')
     await this.page.revalidate(signal)
-    if (this.model?.id !== modelId || this.pending || this.active) throw new Error('Stale model')
+    if (this.model?.id !== modelId || this.active) throw new Error('Stale model')
     const version = this.cacheVersion
     await this.page.refresh(this.model.data, intent ?? undefined)
     // An observed refresh may already have delivered the changed result.
     if (version === this.cacheVersion) this.invalidate()
   }
 
-  async propose(request: Request, signal: AbortSignal) {
+  async execute(request: Request, signal: AbortSignal) {
     const { modelId, intent } = await readIntent(request, maxCommandBytes)
     const model = this.model
-    if (!model || model.id !== modelId || this.pending || this.active) throw new Error('Stale model')
+    if (!model || model.id !== modelId || this.active) throw new Error('Stale model')
     const action = await this.page.prepare(model.data, intent, signal)
     const { kind, preview } = action
     if (
       this.model !== model ||
-      this.pending ||
       this.active ||
-      typeof preview !== 'string' ||
-      !preview.trim() ||
-      (kind === 'quote' ? preview.length > pageActionPreviewLimit : Buffer.byteLength(preview) > maxCommandBytes) ||
-      (kind === 'quote' ? !this.page.request.scope : kind !== 'command' || typeof action.run !== 'function')
+      (kind === 'quote'
+        ? typeof preview !== 'string' ||
+          !preview.trim() ||
+          preview.length > pageActionPreviewLimit ||
+          !this.page.request.scope
+        : kind !== 'command' ||
+          typeof action.run !== 'function' ||
+          (preview !== undefined && (typeof preview !== 'string' || Buffer.byteLength(preview) > maxCommandBytes)))
     )
-      throw new Error('Invalid page proposal')
+      throw new Error('Invalid page action')
     const token = randomUUID()
     const { promise, resolve } = Promise.withResolvers<Reply>()
-    this.pending = { token, action, finish: resolve, settled: promise }
-    this.notify({ token, kind, preview })
-    // Never replace the rendered model while the user is deciding or a command is running.
-    return { result: promise.finally(() => this.sendVersion?.()) }
+    const current: Decision & { result?: { data: unknown; workspace: boolean } } = {
+      token,
+      finish: resolve,
+      settled: promise
+    }
+    this.active = current
+    try {
+      await this.page.revalidate(signal)
+      if (this.model !== model || this.active !== current) throw new Error('Expired page model')
+      if (action.kind === 'quote') {
+        current.result = { data: undefined, workspace: false }
+        this.dispatch({
+          token,
+          action: { kind: 'quote', sessionId: this.page.request.scope!.sessionId, selectedText: action.preview }
+        })
+        return { result: promise.finally(() => this.sendVersion?.()) }
+      }
+      const reply = await action.run(signal)
+      signal.throwIfAborted()
+      const window = reply && (await this.page.revalidate(signal, reply.window))
+      if (this.model !== model || this.active !== current) throw new Error('Expired page model')
+      if (window?.kind === 'link') {
+        await this.openLink(window.url)
+        signal.throwIfAborted()
+        if (this.model !== model || this.active !== current) throw new Error('Expired page model')
+        this.active = undefined
+        resolve({ status: 'done', data: reply?.data })
+        return { result: promise.finally(() => this.sendVersion?.()) }
+      }
+      if (window) {
+        current.result = { data: reply?.data, workspace: window.kind === 'workspace' }
+        this.dispatch({ token, action: { kind: 'window', action: window } })
+        return { result: promise.finally(() => this.sendVersion?.()) }
+      }
+      this.active = undefined
+      resolve({ status: 'done', data: reply?.data })
+      return { result: promise.finally(() => this.sendVersion?.()) }
+    } catch {
+      if (this.active === current) this.active = undefined
+      resolve({ status: 'error' })
+      return { result: promise.finally(() => this.sendVersion?.()) }
+    }
   }
 
   complete({ token, status, workspaceId }: InputFor<'plugin.page.complete'>) {
@@ -216,40 +254,5 @@ export class PageActions {
     active.finish(
       status === 'done' ? { status, data: workspaceId ? { id: workspaceId } : active.result.data } : { status }
     )
-  }
-
-  async decide(token: string, accept: boolean, signal: AbortSignal): Promise<OutputFor<'plugin.page.decide'>> {
-    if (!this.pending || this.pending.token !== token) throw new Error('Expired page action')
-    const { action, finish, settled } = this.pending
-    this.pending = undefined
-    if (!accept) {
-      finish({ status: 'cancelled' })
-      return { kind: 'done' }
-    }
-    this.active = { token, finish, settled }
-    try {
-      const model = this.model
-      await this.page.revalidate(signal)
-      if (this.model !== model) throw new Error('Expired page model')
-      if (action.kind === 'quote') {
-        this.active.result = { data: undefined, workspace: false }
-        return { kind: 'quote', sessionId: this.page.request.scope!.sessionId, selectedText: action.preview }
-      }
-      const reply = await action.run(signal)
-      signal.throwIfAborted()
-      const window = reply && (await this.page.revalidate(signal, reply.window))
-      if (this.model !== model || this.active?.token !== token) throw new Error('Expired page model')
-      if (window) {
-        this.active.result = { data: reply?.data, workspace: window.kind === 'workspace' }
-        return { kind: 'window', action: window }
-      }
-      finish({ status: 'done', data: reply?.data })
-      return { kind: 'done' }
-    } catch (error) {
-      finish({ status: 'error' })
-      throw error
-    } finally {
-      if (this.active?.token === token && !this.active.result) this.active = undefined
-    }
   }
 }

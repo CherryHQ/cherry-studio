@@ -25,7 +25,9 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
 import { Dify } from '@cherrystudio/ui/icons/providers'
+import automatioLogo from '@renderer/assets/images/mcp/automatio.svg'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
+import brewserLogo from '@renderer/assets/images/mcp/brewser.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
 import markdownregistryLogo from '@renderer/assets/images/mcp/markdownregistry.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
@@ -86,7 +88,9 @@ const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = 
   [BuiltinMcpServerNames.braveSearch]: braveLogo,
   [BuiltinMcpServerNames.didiMcp]: didiLogo,
   [BuiltinMcpServerNames.supabird]: supabirdLogo,
-  [BuiltinMcpServerNames.markdownregistry]: markdownregistryLogo
+  [BuiltinMcpServerNames.markdownregistry]: markdownregistryLogo,
+  [BuiltinMcpServerNames.automatio]: automatioLogo,
+  [BuiltinMcpServerNames.brewser]: brewserLogo
 }
 
 const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
@@ -178,7 +182,11 @@ export function MarketplaceMcp({
   const visible = useMemo(() => {
     const matched = keyword
       ? catalog.presets.filter((preset) =>
-          [preset.name, description(preset)].join(' ').toLocaleLowerCase().includes(keyword)
+          [preset.name, description(preset), preset.provider]
+            .filter(Boolean)
+            .join(' ')
+            .toLocaleLowerCase()
+            .includes(keyword)
         )
       : catalog.presets
     return (preview ? matched.slice(0, 6) : matched).map((preset) => ({ ...preset, id: preset.name }))

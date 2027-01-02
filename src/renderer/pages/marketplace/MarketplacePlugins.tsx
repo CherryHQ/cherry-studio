@@ -116,6 +116,7 @@ function PluginCard({
     ) : (
       action
     )
+  const canOpenDetails = Boolean(manifest || introduction || changelog?.length || incompatible)
   return (
     <article aria-label={title} className="h-full">
       <MarketplaceCard
@@ -126,7 +127,7 @@ function PluginCard({
           </span>
         }
         icon={icon}
-        onOpen={manifest ? () => setOpen(true) : undefined}
+        onOpen={canOpenDetails ? () => setOpen(true) : undefined}
         opensDialog
         action={action}>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
@@ -146,10 +147,12 @@ function PluginCard({
           </span>
         </div>
       </MarketplaceCard>
-      {manifest && (
+      {canOpenDetails && (
         <Dialog open={open} onOpenChange={setOpen}>
           <MarketplacePluginDetails
             manifest={manifest}
+            name={title}
+            version={version}
             icon={icon}
             source={source}
             summary={localizedDescription}

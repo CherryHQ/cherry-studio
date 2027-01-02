@@ -21,6 +21,7 @@
   "changes.commit.generating": "Se generează mesajul…",
   "changes.commit.manual": "Mesajul nu a putut fi generat. Introduceți-l manual.",
   "changes.commit.placeholder": "Mesaj de commit",
+  "changes.commit.replacement_conflict": "Includeți ambele părți ale înlocuirilor de fișiere și directoare la commit",
   "changes.commit.review": "Toate modificările locale ({{count}} fișiere) · {{branch}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit și push",

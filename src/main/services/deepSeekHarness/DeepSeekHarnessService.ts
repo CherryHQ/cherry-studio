@@ -10,8 +10,9 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
 import { LocalWebProcess, readWebUrl } from '@main/services/process'
+import { mergeBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { executeCommand } from '@main/utils/processRunner'
-import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
+import { getRawShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { BinaryAvailability } from '@shared/types/binary'
@@ -386,7 +387,7 @@ export class DeepSeekHarnessService extends BaseService {
           // No storage-content gate by design (#20395): archive-only homes are valid to the
           // runtime, so only its own startup verdict fails launch; record its version for reports.
           const aborted = signal.aborted
-          const dshVersion = !aborted && runtime ? await readDshVersion(runtime.path) : undefined
+          const dshVersion = !aborted && runtime ? await readDshVersion(runtime.path, runtime.env) : undefined
           if (!aborted) logger.warn('DeepSeek Harness failed to start', { ...(dshVersion ? { dshVersion } : {}) })
           if (receipt) await this.rollbackConfig(receipt)
           await gateway?.dispose()
@@ -430,7 +431,9 @@ export class DeepSeekHarnessService extends BaseService {
   private async resolveRuntime(): Promise<DeepSeekHarnessRuntime> {
     const binary = await this.findBinary()
     if (!binary) throw new Error('DeepSeek Harness is not installed')
-    const env = binary.source === 'system' ? await getRawShellEnv() : await refreshShellEnv()
+    const shellEnv = await getRawShellEnv()
+    const env =
+      binary.source === 'system' ? shellEnv : mergeBinaryExecutionEnv(shellEnv, [application.getPath('cherry.bin')])
     return { path: AbsoluteFilePathSchema.parse(binary.path), env }
   }
 
@@ -554,12 +557,12 @@ function stripManagedCredentialEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env
 }
 
-async function readDshVersion(binaryPath: string): Promise<string | undefined> {
+async function readDshVersion(binaryPath: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   try {
     const stdout = await executeCommand(binaryPath, ['--version'], {
       timeout: 3000,
       maxOutputBytes: 4096,
-      env: stripManagedCredentialEnv({ ...process.env })
+      env: stripManagedCredentialEnv({ ...env })
     })
     return stdout.split('\n', 1)[0]?.trim().slice(0, 80) || undefined
   } catch {

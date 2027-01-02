@@ -302,6 +302,91 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(second.sourcePluginId).toBe(first.sourcePluginId)
       expect(second.sourceUrl).toBe(rawUrl)
     })
+
+    it('upgrades an existing mixed-case skills.sh install in place when reinstalled via its lowercase slug and preserves disabled state', async () => {
+      const legacyUrl = 'https://skills.sh/oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-AI-writing'
+      const canonicalUrl = 'https://skills.sh/oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-ai-writing'
+      const stageFixture = async (version: string, sourceUrl: string, aliasSourceUrls?: string[]) => {
+        const fetchedRoot = await createTempDir('remote-skills-sh-')
+        const skillDir = path.join(fetchedRoot, 'de-AI-writing')
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: de-AI-writing\ndescription: De-AI writing helper\nversion: ${version}\n---\n# De-AI\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl, ...(aliasSourceUrls ? { aliasSourceUrls } : {}) }
+      }
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockResolvedValueOnce(await stageFixture('1.0.0', legacyUrl, [canonicalUrl]))
+        .mockResolvedValueOnce(await stageFixture('2.0.0', canonicalUrl, [legacyUrl]))
+        .mockResolvedValueOnce(await stageFixture('3.0.0', canonicalUrl))
+
+      const first = await installRemoteSkill(manager, {
+        installSource: 'skills.sh:oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-AI-writing'
+      })
+      const legacyPluginId = deriveDeterministicPluginId('skill', legacyUrl, 'de-AI-writing')
+      expect(first.sourcePluginId).toBe(legacyPluginId)
+
+      await manager.setEnabled(legacyPluginId, false)
+      expect(pluginInstallationService.getById(legacyPluginId)?.installState).toBe('installed-disabled')
+      expect(agentGlobalSkillService.getById(first.id)?.isGlobalEnabled).toBe(false)
+
+      const second = await installRemoteSkill(manager, {
+        installSource: 'skills.sh:oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-ai-writing'
+      })
+      expect(second.id).toBe(first.id)
+      expect(second.sourcePluginId).toBe(legacyPluginId)
+      expect(second.folderName).toBe(first.folderName)
+      expect(second.sourceUrl).toBe(canonicalUrl)
+      expect(second.version).toBe('2.0.0')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(pluginInstallationService.getById(legacyPluginId)).toMatchObject({
+        id: legacyPluginId,
+        sourceUrl: canonicalUrl,
+        installState: 'installed-disabled'
+      })
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.getById(first.id)?.isGlobalEnabled).toBe(false)
+
+      // Subsequent reinstalls still match the migrated plugin row even if aliases are no longer emitted.
+      const third = await installRemoteSkill(manager, {
+        installSource: 'skills.sh:oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-ai-writing'
+      })
+      expect(third.id).toBe(first.id)
+      expect(third.sourcePluginId).toBe(legacyPluginId)
+      expect(third.version).toBe('3.0.0')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+    })
+
+    it('retains distinct plugin and skill identities when separate descriptors own mixed-case and lowercase names', async () => {
+      const upperUrl = 'https://skills.sh/owner/repo/de-AI-writing'
+      const lowerUrl = 'https://skills.sh/owner/repo/de-ai-writing'
+      const stageFixture = async (folder: string, name: string, sourceUrl: string) => {
+        const fetchedRoot = await createTempDir(`remote-skills-sh-${folder}-`)
+        const skillDir = path.join(fetchedRoot, folder)
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: ${folder} variant\nversion: 1.0.0\n---\n# ${name}\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl }
+      }
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockResolvedValueOnce(await stageFixture('upper', 'de-AI-writing', upperUrl))
+        .mockResolvedValueOnce(await stageFixture('lower', 'de-ai-writing', lowerUrl))
+
+      const upper = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-AI-writing' })
+      const lower = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-ai-writing' })
+
+      expect(upper.id).not.toBe(lower.id)
+      expect(upper.sourcePluginId).not.toBe(lower.sourcePluginId)
+      expect(upper.folderName).not.toBe(lower.folderName)
+      expect(pluginInstallationService.listAll()).toHaveLength(2)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(2)
+    })
   })
 
   describe('installSkillFromZip and installSkillFromDirectory', () => {

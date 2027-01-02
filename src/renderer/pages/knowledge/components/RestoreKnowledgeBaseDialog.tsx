@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog, DialogContent, DialogDescription, FieldError, Input, Label } from '@cherrystudio/ui'
@@ -56,6 +56,15 @@ const RestoreKnowledgeBaseDialog = ({
   const [submitError, setSubmitError] = useState<string | null>(null)
   const { fetchDimensions, isFetchingDimensions } = useEmbeddingDimensions()
   const handleSettingsNavigate = useCloseBeforeAction(onOpenChange)
+  // Ignore pending submissions after the dialog closes or switches to another base.
+  const sessionRef = useRef(0)
+
+  useEffect(
+    () => () => {
+      sessionRef.current += 1
+    },
+    [base.id, open]
+  )
 
   useEffect(() => {
     if (!open) return
@@ -71,6 +80,7 @@ const RestoreKnowledgeBaseDialog = ({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const session = sessionRef.current
     setHasAttemptedSubmit(true)
     setSubmitError(null)
 
@@ -84,9 +94,12 @@ const RestoreKnowledgeBaseDialog = ({
       try {
         dimensions = await fetchDimensions(values.embeddingModelId)
       } catch (error) {
-        setSubmitError(formatErrorMessageWithPrefix(error, t('message.error.get_embedding_dimensions')))
+        if (session === sessionRef.current) {
+          setSubmitError(formatErrorMessageWithPrefix(error, t('message.error.get_embedding_dimensions')))
+        }
         return
       }
+      if (session !== sessionRef.current) return
     }
 
     let result: RestoreKnowledgeBaseResult
@@ -99,9 +112,12 @@ const RestoreKnowledgeBaseDialog = ({
         dimensions
       })
     } catch (error) {
-      setSubmitError(formatErrorMessageWithPrefix(error, t('knowledge.restore.failed_to_restore')))
+      if (session === sessionRef.current) {
+        setSubmitError(formatErrorMessageWithPrefix(error, t('knowledge.restore.failed_to_restore')))
+      }
       return
     }
+    if (session !== sessionRef.current) return
 
     // Restore drops root items whose source is gone (a v1-migrated directory child's virtual path,
     // a deleted file). Tell the user instead of silently restoring fewer items than expected.

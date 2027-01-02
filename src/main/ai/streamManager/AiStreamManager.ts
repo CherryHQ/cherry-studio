@@ -392,18 +392,26 @@ function withCompactionAnchors(message: CherryUIMessage, exec: StreamExecution):
 }
 
 function ensureTerminalFinalMessage(exec: StreamExecution): CherryUIMessage {
-  const finalMessage: CherryUIMessage = exec.finalMessage ?? {
-    id: exec.anchorMessageId ?? randomUUID(),
-    role: 'assistant',
-    parts: []
-  }
+  // A continuation that fails before its first chunk keeps the message it resumed.
+  const finalMessage: CherryUIMessage = exec.finalMessage ??
+    exec.resumedMessage ?? {
+      id: exec.anchorMessageId ?? randomUUID(),
+      role: 'assistant',
+      parts: []
+    }
   exec.finalMessage = withCompactionAnchors(finalMessage, exec)
   return exec.finalMessage
 }
 
 function projectInitialAnchors(projection: TopicMessageProjection, exec: StreamExecution) {
-  if (exec.compactionAnchors?.length)
+  if (!exec.compactionAnchors?.length) return
+  // Keep the resumed reply visible without reporting it as output of the new turn.
+  if (exec.resumedMessage && !exec.finalMessage) {
+    exec.resumedMessage = withCompactionAnchors(exec.resumedMessage, exec)
+    projection.accumulate(exec.modelId, exec.attemptId, exec.resumedMessage)
+  } else {
     projection.accumulate(exec.modelId, exec.attemptId, ensureTerminalFinalMessage(exec))
+  }
 }
 
 function toolNameFromApprovalChunk(chunk: UIMessageChunk): string | undefined {
@@ -2475,6 +2483,7 @@ export class AiStreamManager extends BaseService {
     // `loopPromise` is overwritten right after launch; initialise to a resolved sentinel
     // so the `exec` object reference is stable inside the arrow function below.
     const userTaskId = request.messages?.findLast((message) => message.role === 'user')?.id
+    const lastIncoming = request.messages?.at(-1)
     const exec: StreamExecution = {
       modelId,
       taskIds: request.taskIds ?? (userTaskId ? [userTaskId] : undefined),
@@ -2487,6 +2496,10 @@ export class AiStreamManager extends BaseService {
       compactionAnchors: compactionAnchors?.map((anchor) => ({ ...anchor, insertIndex: 0 })),
       nativeTurnId: request.runtime?.kind === 'agent-session' ? request.runtime.turnId : undefined,
       seedFromEmpty,
+      resumedMessage:
+        lastIncoming?.role === 'assistant' && lastIncoming.id === request.messageId && lastIncoming.parts.length > 0
+          ? (lastIncoming as CherryUIMessage)
+          : undefined,
       abortController: abortController ?? new AbortController(),
       status: 'streaming',
       buffer: [],
@@ -2806,7 +2819,7 @@ export class AiStreamManager extends BaseService {
     isTopicDone = true
   ): Promise<void> {
     const result: StreamPausedResult = {
-      finalMessage: exec.finalMessage,
+      finalMessage: exec.finalMessage ?? exec.resumedMessage,
       status: 'paused',
       reason: typeof exec.abortController.signal.reason === 'string' ? exec.abortController.signal.reason : undefined,
       userMessageId: exec.userMessageId,

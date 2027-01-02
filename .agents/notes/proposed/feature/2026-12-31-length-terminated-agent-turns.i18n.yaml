@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-length-terminated-agent-turns.md
+2026-12-31-length-terminated-agent-turns.md: e4977a52e2dfc5fbb3507252fbb6cd77e5ed855b
+2026-12-31-length-terminated-agent-turns.zh.md: abb2f1d7981a746c3091936787088afbf2987f86

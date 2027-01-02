@@ -21,6 +21,7 @@
   "changes.commit.generating": "İleti oluşturuluyor…",
   "changes.commit.manual": "İleti oluşturulamadı. Devam etmek için elle girin.",
   "changes.commit.placeholder": "Commit mesajı",
+  "changes.commit.replacement_conflict": "Commit ederken dosya ve dizin değiştirmelerinin her iki tarafını da ekleyin",
   "changes.commit.review": "Tüm yerel değişiklikler ({{count}} dosya) · {{branch}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit ve push",

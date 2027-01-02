@@ -10,11 +10,16 @@
  */
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
-import { MIN_INPUT_ROOM_RATIO } from '@main/ai/constants'
+import { DEFAULT_MAX_TOKENS, MIN_INPUT_ROOM_RATIO } from '@main/ai/constants'
+import type { ContextOwner } from '@main/ai/types'
 import { providerService } from '@main/data/services/ProviderService'
 import type { Assistant } from '@shared/data/types/assistant'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+import { getRawModelId } from '@shared/utils/model'
+import { matchesPreset } from '@shared/utils/provider'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { resolveEffectiveEndpoint } from '../provider/endpoint'
 
@@ -38,20 +43,54 @@ export function boundAnthropicDefaultMaxOutputTokens(
   return Math.max(1, Math.floor(contextWindow * (1 - MIN_INPUT_ROOM_RATIO)))
 }
 
+const OFFICIAL_ANTHROPIC_ORIGIN = 'https://api.anthropic.com'
+// Matches @ai-sdk/anthropic's 4K-output legacy Claude branches so the relay fallback never raises them to 8192.
+const LEGACY_ANTHROPIC_4K_MODEL_RE = /claude-(?:instant(?:-|$)|v?2(?=$|[-.:])|3(?=$|[-.]))/
+
+export interface ResolveRequestedMaxOutputTokensOptions {
+  provider?: Pick<Provider, 'id' | 'presetProviderId' | 'endpointConfigs'>
+  contextOwner?: ContextOwner
+}
+
+function isOfficialAnthropicProvider(provider: Pick<Provider, 'id' | 'presetProviderId' | 'endpointConfigs'>): boolean {
+  if (
+    matchesPreset(provider, SystemProviderIds['aws-bedrock']) ||
+    matchesPreset(provider, SystemProviderIds.vertexai)
+  ) {
+    return true
+  }
+  if (!matchesPreset(provider, SystemProviderIds.anthropic)) return false
+  const rawBaseUrl = provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl?.trim()
+  if (!rawBaseUrl) return true
+  const normalizedUrl = rawBaseUrl.replace(/#+$/, '')
+  return URL.parse(normalizedUrl)?.origin === OFFICIAL_ANTHROPIC_ORIGIN
+}
+
+function resolveUndeclaredAnthropicRelayDefault(model: Model): number | undefined {
+  const wireModelId = getRawModelId(model)
+  if (!wireModelId.includes('claude-') || LEGACY_ANTHROPIC_4K_MODEL_RE.test(wireModelId)) return undefined
+  return boundAnthropicDefaultMaxOutputTokens({
+    maxOutputTokens: DEFAULT_MAX_TOKENS,
+    contextWindow: model.contextWindow
+  })
+}
+
 /**
  * The `max_tokens` this request will put on the wire, or `undefined` when it
  * will send none. Precedence: explicit call override → custom parameter →
- * the assistant's own limit when enabled → the model's ceiling, but only on the
- * Anthropic endpoint, whose API requires the field. The Anthropic default is
- * window-bounded so a window-sized catalogue ceiling does not reserve the whole
- * window (or, on OpenRouter, more credit than the balance holds).
+ * the assistant's own limit when enabled → the model's ceiling, or for normal
+ * chat on non-official Anthropic-compatible relays a window-bounded
+ * `DEFAULT_MAX_TOKENS` for undeclared non-legacy `claude-*` models (so the SDK
+ * does not silently inject 128K). Only on the Anthropic endpoint, whose API
+ * requires the field.
  */
 export function resolveRequestedMaxOutputTokens(
   requestMaxOutputTokens: number | undefined,
   customMaxOutputTokens: unknown,
   assistant: Assistant | undefined,
   model: Model,
-  endpointType: EndpointType | undefined
+  endpointType: EndpointType | undefined,
+  options?: ResolveRequestedMaxOutputTokensOptions
 ): number | undefined {
   if (requestMaxOutputTokens !== undefined) return requestMaxOutputTokens
   if (typeof customMaxOutputTokens === 'number') return customMaxOutputTokens
@@ -60,7 +99,12 @@ export function resolveRequestedMaxOutputTokens(
   if (enableMaxTokens) return assistant?.settings.maxTokens ?? DEFAULT_ASSISTANT_SETTINGS.maxTokens
 
   if (endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return undefined
-  return boundAnthropicDefaultMaxOutputTokens(model)
+  const declared = boundAnthropicDefaultMaxOutputTokens(model)
+  if (declared !== undefined) return declared
+  if (options?.contextOwner === 'caller' || !options?.provider || isOfficialAnthropicProvider(options.provider)) {
+    return undefined
+  }
+  return resolveUndeclaredAnthropicRelayDefault(model)
 }
 
 /**
@@ -81,7 +125,10 @@ export function resolveOutputReservation(
   const assistant = loadAssistant(assistantId)
   let largest: number | undefined
   for (const model of models) {
-    const reservation = resolveRequestedMaxOutputTokens(undefined, undefined, assistant, model, endpointTypeOf(model))
+    const { provider, endpointType } = endpointAndProviderOf(model)
+    const reservation = resolveRequestedMaxOutputTokens(undefined, undefined, assistant, model, endpointType, {
+      provider
+    })
     if (reservation !== undefined && (largest === undefined || reservation > largest)) largest = reservation
   }
   return largest
@@ -96,11 +143,12 @@ function loadAssistant(assistantId: string | undefined): Assistant | undefined {
   }
 }
 
-function endpointTypeOf(model: Model): EndpointType | undefined {
+function endpointAndProviderOf(model: Model): { provider?: Provider; endpointType?: EndpointType } {
   try {
-    return resolveEffectiveEndpoint(providerService.getByProviderId(model.providerId), model).endpointType
+    const provider = providerService.getByProviderId(model.providerId)
+    return { provider, endpointType: resolveEffectiveEndpoint(provider, model).endpointType }
   } catch (error) {
     logger.warn('could not resolve endpoint for output reservation', { modelId: model.id, error })
-    return undefined
+    return {}
   }
 }

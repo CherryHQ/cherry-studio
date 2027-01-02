@@ -111,9 +111,9 @@ flowchart TD
   Gate -->|command| Operation[Bound Server operation]
   Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
-  Page -->|proposed action| Confirm[Host preview and confirmation]
-  Confirm -->|approved excerpt| Draft[Host draft]
-  Confirm -->|approved creation| Create[Revalidate and create once]
+  Page -->|gesture-gated action| PageGate[Host gesture and model revalidation]
+  PageGate -->|validated excerpt| Draft[Host draft]
+  PageGate -->|validated command| Create[Revalidate and run once]
   Draft -->|user sends| Agent[Agent session]
 ```
 
@@ -121,7 +121,7 @@ flowchart TD
 
 **页面。** [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) 让每个打开的页面独占一个内存分区，每次打开都分配新的源。Electron 会保留分区直到进程退出。宿主等上个页面关闭并清空分区数据后再复用分区，使分区数量随并发峰值增长。页面不加载预处理脚本，禁止直连外网。页面从自己的源读取模型，自行管理样式和选区。收件箱、议题、差异与创建表单由 WebView 承载。设置、顶栏命令和对话由宿主渲染。启动台页面把搜索词交给提供方，提供方先搜索再限制结果数。刷新与重试会重新读取模型，页面无需跳转。
 
-**评审与确认。** [PageActions](../../../../src/main/services/plugins/PageActions.ts) 将操作请求绑定到当前显示的页面模型。页面按宿主提供的预览上限计算长度，计入来源信息。宿主校验完整预览。一次确认只授权创建一次 PR 或插入一段带版本的引用。创建时，本地分支必须与已确认仓库的同名上游分支同步。命令原样使用已确认的目标分支名，发现已有匹配的 PR 时拒绝创建。引用仅包含完整源码行，并保留所选差异侧的原始路径。只有仍在线且原输入框仍在时，宿主才会向该输入框追加引用。页面挂起时清除待确认的预览。只有最新一次决定能更新显示结果。发送草稿需要另行操作。
+**手势门控的页面动作。** [PageActions](../../../../src/main/services/plugins/PageActions.ts) 将每次操作绑定到当前显示的页面模型；当 [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) 消费该来宾页一次新鲜的单次用户手势（鼠标左键抬起、`Enter` 按下或 `Space` 抬起）后即直接执行，不再弹出宿主底部二次确认条。服务端在执行前仍校验账号、路由、目标和参数，宿主在转发窗口动作前仍复核身份与权限。经校验的 `https:` 外链直接在主进程通过 `MainWindowService.openWebsite(url, true)` 打开。创建 PR 仍要求本地分支与目标仓库同名上游同步、沿用精确目标分支名，并在已有匹配 PR 时拒绝创建。引用仅包含完整源码行且受宿主长度上限约束，保留所选差异侧的原始路径；宿主仅在在线且原输入框存活时直接追加到草稿，发送草稿仍是独立的用户操作。高风险页内操作（如合并 PR、关闭、回滚、删除分支）由页面自带的确认控件负责，目录选择与永久删除会话等宿主对话框仍在来宾页外部执行。页面挂起或关闭时会取消进行中的宿主动作。
 
 **工作区。** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) 在同一窗口、同一次登录期间为每个仓库选项保留一个不透明令牌。编辑失败任务时，加载到后续页就能恢复原选择。更换主机或登录身份会让旧令牌失效，即使仓库名称相同也需要重新选择。提供方在预检和克隆时都使用已核实的主机。宿主按窗口和操作 ID 分发进度和取消请求。页面关闭后，已接收的任务仍由原所有者管理。
 

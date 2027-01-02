@@ -21,6 +21,7 @@
   "changes.commit.generating": "Σύνταξη μηνύματος…",
   "changes.commit.manual": "Δεν ήταν δυνατή η δημιουργία μηνύματος. Γράψτε το μήνυμα για να συνεχίσετε.",
   "changes.commit.placeholder": "Μήνυμα commit",
+  "changes.commit.replacement_conflict": "Συμπεριλάβετε και τις δύο πλευρές των αντικαταστάσεων αρχείων και καταλόγων κατά το commit",
   "changes.commit.review": "Όλες οι τοπικές αλλαγές ({{count}} αρχεία) · {{branch}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit και push",

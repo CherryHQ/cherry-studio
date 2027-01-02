@@ -1,4 +1,11 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+  useParams
+} from '@tanstack/react-router'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -68,8 +75,16 @@ async function renderMarketplace(initialUrl = '/app/marketplace?type=skill') {
     path: '/app/marketplace/skills',
     component: () => <h1>Installed skills</h1>
   })
+  const pluginDetail = createRoute({
+    getParentRoute: () => root,
+    path: '/app/marketplace/plugins/$pluginId',
+    component: function PluginDetailRoute() {
+      const { pluginId } = useParams({ strict: false })
+      return <h1>Plugin detail: {pluginId}</h1>
+    }
+  })
   const router = createRouter({
-    routeTree: root.addChildren([marketplace, installedSkills]),
+    routeTree: root.addChildren([marketplace, installedSkills, pluginDetail]),
     history: createMemoryHistory({ initialEntries: [initialUrl] })
   })
   await router.load()
@@ -239,6 +254,94 @@ it('shows localized plugin metadata and details without catalog toolbar buttons'
   expect(content.queryByRole('button', { name: '搜索资源' })).not.toBeInTheDocument()
   expect(content.queryByRole('button', { name: '刷新' })).not.toBeInTheDocument()
   expect(request.mock.calls).toEqual([['plugin.official.list', { language: 'zh' }]])
+})
+
+it('keeps details, changelog, and manage navigation available when an incompatible official plugin manifest is missing', async () => {
+  const user = userEvent.setup()
+  const router = await renderMarketplace()
+  const { request } = marketplaceState
+  const introduction = {
+    title: 'Git guide',
+    summary: 'Inspect branches and worktrees locally.',
+    readme: 'https://github.com/CherryHQ/cherry-studio/blob/' + 'b'.repeat(40) + '/plugins/vcs/README.md'
+  }
+  const release = {
+    pluginId: 'cherry.git',
+    version: '1.2.1',
+    tarballLength: 2048,
+    base: { version: '1.2.0', digest: 'f'.repeat(128) },
+    managed: true,
+    incompatible: { cherry: '>=2.3.0 <3', sdk: '^1.1.0' },
+    introduction,
+    changelog: [
+      { version: '1.2.1', notes: '- Requires newer Cherry Studio runtime.' },
+      { version: '1.2.0', notes: '- Initial local branch view.' }
+    ]
+  }
+  request.mockResolvedValueOnce([release])
+  await openCatalog(router, { type: 'plugin' })
+
+  const git = within(await screen.findByRole('article', { name: 'Git guide' }))
+  expect(git.getByRole('button', { name: 'Upgrade app' })).toBeVisible()
+  expect(git.queryByRole('button', { name: 'Download' })).toBeNull()
+  expect(git.queryByRole('button', { name: 'Update' })).toBeNull()
+
+  await user.click(git.getByRole('button', { name: 'Git guide' }))
+  const detail = await screen.findByRole('dialog', { name: 'Git guide' })
+  const dialog = within(detail)
+  expect(dialog.getByText('1.2.1')).toBeVisible()
+  expect(dialog.getByText(/requires a newer version of Cherry Studio/i)).toBeVisible()
+  expect(detail).toHaveAccessibleDescription(introduction.summary)
+  expect(dialog.getByText(introduction.summary, { selector: 'p:not(.sr-only)' })).toBeVisible()
+  expect(dialog.getByRole('heading', { name: 'Release Notes' })).toBeVisible()
+  expect(dialog.getByText('Requires newer Cherry Studio runtime.')).toBeVisible()
+  expect(dialog.getByRole('button', { name: /v1\.2\.0.*Current version/ })).toBeVisible()
+  expect(dialog.queryByText('Requested access in Cherry Studio')).toBeNull()
+  expect(dialog.queryByRole('button', { name: 'Technical details' })).toBeNull()
+
+  await user.click(dialog.getByRole('button', { name: 'Manage' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByRole('heading', { name: 'Plugin detail: cherry.git' })).toBeVisible()
+  expect(router.state.location.pathname).toBe('/app/marketplace/plugins/cherry.git')
+})
+
+it('falls back to pluginId when manifest, introduction, and changelog are all missing', async () => {
+  const user = userEvent.setup()
+  const router = await renderMarketplace()
+  const { request } = marketplaceState
+  const incompatibleInstalled = {
+    pluginId: 'cherry.git',
+    version: '1.2.1',
+    tarballLength: 2048,
+    managed: true,
+    incompatible: { cherry: '>=2.3.0 <3', sdk: '^1.1.0' }
+  }
+  const plainRelease = {
+    pluginId: 'cherry.plain',
+    version: '1.0.0',
+    tarballLength: 128
+  }
+  request.mockResolvedValueOnce([incompatibleInstalled, plainRelease])
+  await openCatalog(router, { type: 'plugin' })
+
+  const plain = within(await screen.findByRole('article', { name: 'cherry.plain' }))
+  expect(plain.getByText('cherry.plain')).toBeVisible()
+  expect(plain.queryByRole('button', { name: 'cherry.plain' })).toBeNull()
+  expect(plain.getByRole('button', { name: 'Download' })).toBeEnabled()
+
+  const git = within(await screen.findByRole('article', { name: 'cherry.git' }))
+  await user.click(git.getByRole('button', { name: 'cherry.git' }))
+  const detail = await screen.findByRole('dialog', { name: 'cherry.git' })
+  const dialog = within(detail)
+  expect(dialog.getByText('1.2.1')).toBeVisible()
+  expect(dialog.getByText(/requires a newer version of Cherry Studio/i)).toBeVisible()
+  expect(dialog.queryByText('Requested access in Cherry Studio')).toBeNull()
+  expect(dialog.queryByRole('button', { name: 'Technical details' })).toBeNull()
+
+  await user.click(dialog.getByRole('button', { name: 'Manage' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByRole('heading', { name: 'Plugin detail: cherry.git' })).toBeVisible()
+  expect(router.state.location.pathname).toBe('/app/marketplace/plugins/cherry.git')
 })
 
 it('expands search on demand and restores each catalog’s filter', async () => {

@@ -21,6 +21,7 @@
   "changes.commit.generating": "Generando el mensaje…",
   "changes.commit.manual": "No se pudo generar el mensaje. Escríbelo para continuar.",
   "changes.commit.placeholder": "Mensaje de commit",
+  "changes.commit.replacement_conflict": "Incluye ambos lados de los reemplazos de archivos y directorios al confirmar",
   "changes.commit.review": "Todos los cambios locales ({{count}} archivos) · {{branch}}",
   "changes.commit.submit": "Confirmar",
   "changes.commit.submit_push": "Confirmar y subir",
