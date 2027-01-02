@@ -190,6 +190,24 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
 
+## Using Pengby Router as a Custom AI Service Provider
+
+[Pengby Router](https://github.com/pengby-ai/pengby-router) is an open-source (MIT) model router that you run yourself. It puts one OpenAI-compatible endpoint in front of the providers you already have keys for, such as OpenAI, Anthropic, Gemini, and DeepSeek.
+
+1.  **Install and Start Pengby Router:** Install it by following the [quick start](https://github.com/pengby-ai/pengby-router#quick-start), then set the API key of at least one provider and start it:
+
+    ```sh
+    export OPENAI_API_KEY='...' # and/or ANTHROPIC_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY
+    pengby-router
+    ```
+
+    It listens on `http://127.0.0.1:8080` by default; use `--port` to change the port. Provider keys stay with the router and are not entered in Cherry Studio.
+2.  **Add Pengby Router in Cherry Studio:**
+    *   **Provider Name:** `Pengby Router`
+    *   **API Key:** By default the router does not check a key, so enter any text, such as `unused`. If you started it with `--require-key`, enter the value of `PENGBY_ROUTER_KEY`.
+    *   **Endpoint settings → OpenAI:** `http://127.0.0.1:8080/v1`
+3.  **Add Models:** In the **Choose models** dialog that opens, select the models you want; later, click **Sync models** to refresh the list from `/v1/models`. You can also add IDs manually in the `provider/model` format, such as `openai/gpt-5-nano`, or use an alias from your router configuration. See the [setup documentation](https://pengby.com/docs/providers/router).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
