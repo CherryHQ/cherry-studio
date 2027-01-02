@@ -87,6 +87,71 @@ ${tail}`)
     expect(await renderInWorker(source)).toEqual({ svgs: [expect.stringContaining('first @enduml @startuml second')] })
   })
 
+  it('keeps interstitial comments from ending a continuation before @pause and newpage', async () => {
+    const source = [
+      '@startuml',
+      'Alice -> Bob: first \\',
+      "' interstitial comment",
+      '@pause',
+      'newpage',
+      'Bob -> Alice: second',
+      '@enduml'
+    ].join('\n')
+    expect(await renderInWorker(source)).toEqual({
+      svgs: [expect.stringContaining('first @pause'), expect.stringContaining('second')]
+    })
+  })
+
+  it.each(["/' comment '/", "  /' comment '/   "])(
+    'keeps block comment line %j from ending a continuation before @pause',
+    async (commentLine) => {
+      const source = [
+        '@startuml',
+        'Alice -> Bob: first \\',
+        commentLine,
+        '@pause',
+        'newpage',
+        'Bob -> Alice: second',
+        '@enduml'
+      ].join('\n')
+      expect(await renderInWorker(source)).toEqual({
+        svgs: [expect.stringContaining('first @pause'), expect.stringContaining('second')]
+      })
+    }
+  )
+
+  it.each(['@pause', '\\pause', '!exit'])(
+    'treats U+00A0-prefixed %s inside a note as literal text without suppressing newpage',
+    async (directive) => {
+      const source = [
+        '@startuml',
+        'note over Alice',
+        `\u00A0${directive}`,
+        'end note',
+        'newpage',
+        'Bob -> Alice: second',
+        '@enduml'
+      ].join('\n')
+      expect(await renderInWorker(source)).toEqual({
+        svgs: [expect.stringContaining(directive), expect.stringContaining('second')]
+      })
+    }
+  )
+
+  it('reports original source line numbers for errors in later diagrams', async () => {
+    const source = [
+      '@startuml',
+      'Alice -> Bob: First',
+      '@enduml',
+      '',
+      '@startuml',
+      '!include <awslib/AWSCommon>',
+      'Alice -> Bob',
+      '@enduml'
+    ].join('\n')
+    expect(await renderInWorker(source)).toEqual({ error: 'cannot include <awslib/AWSCommon>', line: 6 })
+  })
+
   it('renders consecutive diagrams closed with bare @end in order', async () => {
     const source = '@startuml\nAlice -> Bob: First message\n@end\n@startuml\nBob -> Alice: Second message\n@end'
     expect(await renderInWorker(source)).toEqual({

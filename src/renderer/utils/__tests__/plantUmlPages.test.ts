@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { splitPlantUmlPages } from '../plantUmlPages'
+import { splitPlantUmlPages, splitPlantUmlPageSources } from '../plantUmlPages'
 
 describe('splitPlantUmlPages', () => {
   it('returns a single-page source unchanged', () => {
@@ -71,5 +71,60 @@ describe('splitPlantUmlPages', () => {
   it('preserves arguments on the @start directive', () => {
     const source = '@startuml my-diagram\nA\nnewpage\nB\n@enduml'
     expect(splitPlantUmlPages(source)).toEqual(['@startuml my-diagram\nA\n@enduml', '@startuml my-diagram\nB\n@enduml'])
+  })
+
+  it('keeps interstitial comment lines from ending a backslash continuation', () => {
+    const source = [
+      '@startuml',
+      'Alice -> Bob: first \\',
+      "' interstitial comment",
+      '@pause',
+      'newpage',
+      'Bob -> Alice: second',
+      '@enduml'
+    ].join('\n')
+    expect(splitPlantUmlPages(source)).toEqual([
+      "@startuml\nAlice -> Bob: first \\\n' interstitial comment\n@pause\n@enduml",
+      '@startuml\nBob -> Alice: second\n@enduml'
+    ])
+  })
+
+  it('does not treat non-breaking-space-prefixed directives as structural pause directives', () => {
+    const source = [
+      '@startuml',
+      'note over Alice',
+      '\u00A0@pause',
+      'end note',
+      'newpage',
+      'Bob -> Alice: second',
+      '@enduml'
+    ].join('\n')
+    expect(splitPlantUmlPages(source)).toEqual([
+      '@startuml\nnote over Alice\n\u00A0@pause\nend note\n@enduml',
+      '@startuml\nBob -> Alice: second\n@enduml'
+    ])
+  })
+
+  it('maps lines back to the original source across diagrams and newpage splits', () => {
+    const source = [
+      '@startuml',
+      'Alice -> Bob: First',
+      '@enduml',
+      '',
+      '@startuml',
+      '!include <awslib/AWSCommon>',
+      'Alice -> Bob',
+      '@enduml'
+    ].join('\n')
+    expect(splitPlantUmlPageSources(source).map((page) => page.lineNumbers)).toEqual([
+      [1, 2, 3],
+      [5, 6, 7, 8]
+    ])
+
+    const paged = ['@startuml', 'Alice -> Bob: First', 'newpage', '!include <awslib/AWSCommon>', '@enduml'].join('\n')
+    expect(splitPlantUmlPageSources(paged).map((page) => page.lineNumbers)).toEqual([
+      [1, 2, 5],
+      [1, 4, 5]
+    ])
   })
 })
