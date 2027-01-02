@@ -19,6 +19,8 @@ vi.mock('@application', async () => {
     ApiGatewayService: { captureAgentSessionUsage: () => ({ headers: {}, release: () => {} }) }
   } as Parameters<typeof mockApplicationFactory>[0])
 })
+import { eq } from 'drizzle-orm'
+
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
@@ -40,8 +42,8 @@ vi.mock('@application', async () => {
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
-const openRouterKey = 'router/router:sonnet'
-const anthropicKey = 'anthropic/anthropic:sonnet'
+const openRouterKey = 'router:sonnet'
+const anthropicKey = 'anthropic:sonnet'
 
 describe('Pi behavior host model lookup', () => {
   const dbh = setupTestDatabase()
@@ -180,7 +182,7 @@ describe('Pi behavior host model lookup', () => {
       expect.arrayContaining([
         { key: openRouterKey, provider: 'router', model: 'sonnet', exact: false },
         { key: anthropicKey, provider: 'anthropic', model: 'sonnet', exact: false },
-        { key: 'router/router:text', provider: 'router', model: 'text', exact: false }
+        { key: 'router:text', provider: 'router', model: 'text', exact: false }
       ])
     )
     expect(await host.models.find('', root)).toHaveLength(3)
@@ -203,6 +205,43 @@ describe('Pi behavior host model lookup', () => {
       throw new Error('Catalog should already be cached')
     }
     expect((await configureChild({ thread: child, modelKey: openRouterKey })).model.id).toBe('router::sonnet')
+  })
+
+  it('resolves a legacy provider-repeated key from a saved ledger to the canonical gateway key', async () => {
+    const restored = await createHost()
+    const legacyKey = 'router/router:sonnet'
+    expect((await restored.configureChild({ thread: child, modelKey: legacyKey })).model).toMatchObject({
+      id: 'router::sonnet',
+      provider: 'router'
+    })
+    // A child spawned from the restored thread must not inherit the duplicated prefix.
+    expect(await restored.host.models.current(child.id)).toEqual({
+      parentModelKey: openRouterKey,
+      defaultChildModelKey: openRouterKey,
+      supportsTools: true
+    })
+  })
+
+  it('matches a legacy provider-repeated key through the named lookup path', async () => {
+    const { host, configureChild } = await createHost()
+    // The tool call names the old spelling; the decision owner requires find() itself to surface
+    // an exact candidate — configureChild's alias map never runs for a refused spawn.
+    const matches = await host.models.find('router/router:sonnet', root)
+    expect(matches).toEqual([{ key: openRouterKey, provider: 'router', model: 'sonnet', exact: true }])
+    expect((await configureChild({ thread: child, modelKey: matches[0].key })).model.id).toBe('router::sonnet')
+  })
+
+  it('restores a legacy root key after the root provider has been disabled', async () => {
+    const restored = await createHost()
+    dbh.db
+      .update(userProviderTable)
+      .set({ isEnabled: false })
+      .where(eq(userProviderTable.providerId, 'anthropic'))
+      .run()
+    // The host already holds the root binding; catalog filtering must not be the only alias source.
+    const childBinding = await restored.configureChild({ thread: child, modelKey: 'anthropic/anthropic:sonnet' })
+    expect(childBinding).toBeDefined()
+    expect(await restored.host.models.current(child.id)).toMatchObject({ parentModelKey: anthropicKey })
   })
 })
 

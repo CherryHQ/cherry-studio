@@ -269,8 +269,17 @@ export function createPiBehaviorHost(options: HostOptions): {
 } {
   const { input, approval, binding } = options
   const rootKey = options.rootModelKey ?? `${binding.model.provider}/${binding.model.id}`
+  // Ledgers written before gateway-ID keys persist `${providerId}/${gatewayId}`; keep them resolvable.
+  const legacyKeys = new Map<string, string>()
   const models = new Map<string, Model>([[rootKey, options.model]])
   const bindings = new Map<string, Binding>([[rootKey, binding]])
+  // A recovered ledger may address the root by its pre-dedup key even after the catalog entry is
+  // gone (provider disabled); register that alias now instead of relying on enabled-catalog discovery.
+  const legacyRootKey = `${options.model.providerId}/${rootKey}`
+  if (legacyRootKey !== rootKey) {
+    models.set(legacyRootKey, options.model)
+    legacyKeys.set(legacyRootKey, rootKey)
+  }
   const threads = new Map<ThreadId, string>([[options.root(), rootKey]])
   const host: DurableThreadHost = {
     ...createPiInteractionPorts(options),
@@ -283,8 +292,13 @@ export function createPiBehaviorHost(options: HostOptions): {
         return candidates.flatMap(({ model, provider }) => {
           const raw = getRawModelId(model)
           const gatewayId = formatGatewayModelId(model.providerId, raw)
-          const key = model.id === options.model.id ? rootKey : `${model.providerId}/${gatewayId}`
+          const key = model.id === options.model.id ? rootKey : gatewayId
           models.set(key, model)
+          const legacyKey = `${model.providerId}/${gatewayId}`
+          if (legacyKey !== key) {
+            models.set(legacyKey, model)
+            legacyKeys.set(legacyKey, key)
+          }
           const match = matchPiSubagentModel(query, {
             key,
             gatewayId,
@@ -382,10 +396,11 @@ export function createPiBehaviorHost(options: HostOptions): {
   return {
     host,
     async configureChild({ thread, modelKey }) {
-      if (!models.has(modelKey)) await host.models.find('', thread.id)
-      const model = models.get(modelKey)
+      if (!models.has(modelKey) && !legacyKeys.has(modelKey)) await host.models.find('', thread.id)
+      const key = legacyKeys.get(modelKey) ?? modelKey
+      const model = models.get(key)
       if (!model) throw new Error(`Unknown subagent model: ${modelKey}`)
-      let child = bindings.get(modelKey)
+      let child = bindings.get(key)
       if (!child) {
         child = await (options.bindModel?.(model) ??
           createPiGatewayModelBinding(
@@ -396,9 +411,9 @@ export function createPiBehaviorHost(options: HostOptions): {
             undefined,
             binding.onRetry
           ))
-        bindings.set(modelKey, child)
+        bindings.set(key, child)
       }
-      threads.set(thread.id, modelKey)
+      threads.set(thread.id, key)
       return child
     }
   }
