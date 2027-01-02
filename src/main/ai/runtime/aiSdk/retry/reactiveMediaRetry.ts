@@ -9,9 +9,12 @@ import {
   computeShortSha256,
   formatBudgetOmittedMediaPlaceholder,
   formatRejectedMediaPlaceholder,
+  PRESERVE_IMAGE_GEOMETRY_OPTION,
   resolveProtectedMessageIndex
 } from '@main/ai/messages/outboundMediaBudget'
+import { fitImageToWireBudget } from '@main/utils/image'
 import { parseDataUrl } from '@shared/utils/dataUrl'
+import { isQuickFrameLimitMessage } from '@shared/utils/errorCategory'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 import { getCompressedUserImageHashAliases } from '../params/features/cherryInImageCompression'
@@ -105,12 +108,24 @@ function extractParamPath(record: Record<string, unknown>) {
 }
 
 type MediaRejection =
+  | { kind: 'quick-frame'; error: Error }
   | { kind: 'image-budget' }
   | { kind: 'payload-budget' }
   | { kind: 'bad-image'; paths: Set<string>; body: unknown; wireHashAliases?: ReadonlyMap<string, string> }
 
 function classifyMediaRejection(error: unknown): MediaRejection | undefined {
-  if (isCloudGenerationConflict(error) || !APICallError.isInstance(error)) return
+  if (isCloudGenerationConflict(error)) return
+  if (
+    error instanceof Error &&
+    isQuickFrameLimitMessage(error.message) &&
+    (!APICallError.isInstance(error) ||
+      error.statusCode === undefined ||
+      error.statusCode === 400 ||
+      error.statusCode === 413)
+  ) {
+    return { kind: 'quick-frame', error }
+  }
+  if (!APICallError.isInstance(error)) return
   if (error.statusCode === 413) return { kind: 'payload-budget' }
   if (error.statusCode !== 400) return
 
@@ -352,10 +367,46 @@ function rewritePromptWithPlaceholders(
   })
 }
 
+const QUICK_FRAME_BYTES = 50_000
+
+async function fitQuickAttachments(prompt: LanguageModelV3Prompt, error: Error, signal?: AbortSignal) {
+  const next = prompt.slice()
+  let changed = false
+  for (let index = resolveProtectedMessageIndex(prompt); index < prompt.length; index++) {
+    const message = prompt[index]
+    if (message.role !== 'user') continue
+    const content = message.content.slice()
+    for (const [slot, part] of message.content.entries()) {
+      if (part.type !== 'file' || !part.mediaType.startsWith('image/') || !isInlineDataContent(part.data)) continue
+      const data = part.data
+      const url = typeof data === 'string' ? parseDataUrl(data) : null
+      if (data instanceof URL || (url && !url.isBase64)) continue
+      const bytes = typeof data === 'string' ? Buffer.from(url?.data ?? data, 'base64') : data
+      if (bytes.byteLength <= QUICK_FRAME_BYTES) continue
+      signal?.throwIfAborted()
+      // The provider limits decoded frames, while the image fitter budgets base64 characters.
+      const fitted =
+        part.providerOptions?.cherry?.[PRESERVE_IMAGE_GEOMETRY_OPTION] === true || part.mediaType === 'image/svg+xml'
+          ? null
+          : await fitImageToWireBudget(bytes, Math.floor(QUICK_FRAME_BYTES / 3) * 4).catch(() => null)
+      signal?.throwIfAborted()
+      if (!fitted || fitted.data.byteLength > QUICK_FRAME_BYTES) {
+        const name = part.filename?.split(/[\\/]/).at(-1)
+        if (!name) throw error
+        throw new Error(`${error.message} (${JSON.stringify(name)})`, { cause: error })
+      }
+      content[slot] = { ...part, data: fitted.data, mediaType: fitted.mimeType }
+      changed = true
+    }
+    next[index] = { ...message, content }
+  }
+  return changed ? next : undefined
+}
+
 export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel> {
   const retryCap = Math.min(maxRetries, MAX_REACTIVE_MEDIA_RETRIES)
 
-  return ({ current, attempts }) => {
+  return async ({ current, attempts }) => {
     if (retryCap <= 0 || !isErrorAttempt(current) || current.options.abortSignal?.aborted) return
 
     const terminalError = getTerminalModelError(current.error)
@@ -370,6 +421,13 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
         classifyMediaRejection(getTerminalModelError(attempt.error)) !== undefined
     ).length
     if (priorReactiveAttempts >= retryCap) return
+
+    if (rejection.kind === 'quick-frame') {
+      if (priorReactiveAttempts > 0) return
+      const prompt = await fitQuickAttachments(current.options.prompt, rejection.error, current.options.abortSignal)
+      if (!prompt) return
+      return { model: current.model, options: { ...current.options, prompt }, maxAttempts: retryCap + 1 }
+    }
 
     const locations = collectPromptMediaLocations(current.options.prompt)
     const candidates =
