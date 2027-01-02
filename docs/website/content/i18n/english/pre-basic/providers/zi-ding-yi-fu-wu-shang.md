@@ -167,6 +167,18 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.oaklm.com/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
 
+## Using Nodecode as a Custom AI Service Provider
+
+[Nodecode](https://nodecode.ai/cyber) serves Cyber v1, an abliterated DeepSeek V4.1 Flash 1214 for security work, through OpenAI-compatible and Anthropic-compatible endpoints.
+
+1.  **Get an API Key:** Sign in at [nodecode.ai](https://nodecode.ai/account/keys), add credit, and create an API key.
+2.  **Add Nodecode in Cherry Studio:**
+    *   **Provider Name:** `Nodecode`
+    *   **API Key:** Paste your Nodecode API key.
+    *   **Endpoint settings → OpenAI:** `https://api.nodecode.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.nodecode.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add `nodecode-cyber-v1` manually. See [Cyber v1](https://nodecode.ai/cyber) for the model and its prices, and the [Cherry Studio guide](https://nodecode.ai/docs/cyber-cherry-studio) for more detail.
+
 ## Using Hubris as a Custom AI Service Provider
 
 [Hubris](https://hubris.pro/) is a third-party gateway, billed in Russian rubles, that serves models from several makers through an OpenAI-compatible API.
