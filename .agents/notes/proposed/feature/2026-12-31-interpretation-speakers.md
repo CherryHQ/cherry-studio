@@ -69,7 +69,7 @@ For example, caption `s7` appears without a speaker. A moment later its voice is
 
 | Concern | Owner | Boundary |
 | --- | --- | --- |
-| Speakers of a session: IDs, numbers, names and labels | `InterpretationSessionService` and its transcript | The only place that publishes them. Keeps them through later revisions of a caption. |
+| Speakers of a session: IDs, numbers, names and labels | `InterpretationSessionService` and its transcript | The only place that publishes them. Keeps them through later revisions of a caption. Publishes `stopped` or `failed` after confirming speaker inference has ended and its process has exited. |
 | Voice activity | `DiarizationInferenceService` and its own process | Receives sound, returns activity. Knows nothing about captions. |
 | From activity to labels and changes of voice | `InterpretationSpeakerService` | Listens to the sound and captions of the session service and reports back. Does not touch the engine. |
 | Where a caption ends | The engine | Is told about changes of voice and decides what to do with them |
@@ -99,8 +99,8 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 
 ## Invariants
 
-- Voice features exist only in the memory of the speaker model's process. That process ends once the last captions are labelled, at most five seconds after the session, and no sound reaches it in that time. They are never written to disk or a log, and never sent to another process.
-- Sound for the speaker model is not kept after it was processed.
+- Voice features exist only in the memory of the speaker model's process. They are never written to disk or a log, or sent to another process. The process must exit before the session enters `stopped` or `failed`.
+- Sound for the speaker model is discarded after processing. Before either terminal state, cancel queued and in-flight speaker work and discard all remaining speaker audio. After the transition, automatic speaker updates are limited to labels already determined and retractions of unconfirmed labels.
 - The number of a speaker never changes within a session.
 - A caption only gets a speaker when one voice is clear. If in doubt it has none, because a wrong speaker is worse than no speaker. An early label is a first guess and only stays if the complete caption confirms it. A change that labels more captions may not raise the share of wrong ones.
 - Labels change neither the text nor the revision of a caption.
@@ -113,6 +113,7 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 | Event | Result | Recovery |
 | --- | --- | --- |
 | A session starts, the switch is on and the model is installed | The model loads beside the engine. Sound waits for it, for up to 30 s. | None needed |
+| On Apple Silicon, the WebGPU process exits unexpectedly before the model is ready | Once the process has exited, try starting once in a fresh CPU process if the session still needs it. Later sessions use the CPU until the application restarts. | The CPU has its own failure budget. If repeated CPU failures open the circuit, the settings show that the model is unavailable and direct the user to remove and download it again. |
 | The switch is off, or the model is missing or does not suit the computer | Captions without speakers, as today | Switch it on or install it before the next session |
 | The switch is turned off during a session | The process ends at once. Labels of complete captions stay. An early one is taken back, because nothing can confirm it any more. | The next session |
 | Two people talk at once in one caption | The caption belongs to the one who speaks more, or to nobody if it is close | None needed |
@@ -122,8 +123,8 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 | Pause | Everything up to the pause is labelled, and the voices stay known | Resume |
 | Sound was lost | Labels go on at the new position | None needed |
 | The model fails, or falls 30 s behind | No more labels in this session. Those of complete captions stay, early ones are taken back. | The next session loads it again |
-| Stop | The last captions are labelled, for up to five seconds after the session ended or until the next one starts. What they say by then stays. | None needed |
-| The session ends in any way | The process ends after these last labels, and its memory is free | None needed |
+| Stop | While `stopping`, the model can finish labels using audio already accepted, within the existing stop window. The remaining work is cancelled when that window closes. | None needed |
+| The session ends in any way | Cancel remaining speaker work and confirm the process has exited before publishing `stopped` or `failed`. On failure, cancel immediately. Confirmed labels stay and unconfirmed labels are taken back. | None needed |
 | The text of a session is deleted, or a new session starts | Names, numbers and labels are gone with it | None |
 
 After a failure the voices heard so far are unknown. A new start would give a second number to the same person, so there is none.
@@ -136,7 +137,7 @@ After a failure the voices heard so far are unknown. A new start would give a se
 - **6.4 seconds of recent sound keep voices apart.** The model looks at them besides the voices it remembers. With 3.2 seconds, two people in ES2004a shared a number for about two minutes. With 6.4 they did not, but one person in R8008 got a second number near the end. That is the milder mistake, because both numbers can get the same name. Revisit with more recordings.
 - **0.6 seconds of another voice are a change.** With 0.4 s more captions were cut without need; with 1 s more were cut too late.
 - **A cut does not have to wait for the model.** It usually knows a voice before the recogniser has written the words. Waiting up to 0.8 s longer would lower the captions with two people only from 1.5% to 1.0%.
-- **WebGPU works on Macs with Apple chips.** Other computers use the processor until somebody has measured them there.
+- **A supported WebGPU adapter is available on some Macs with Apple chips.** Revisit platform support when there are measurements for other computers. The CPU handles inference when acceleration is disabled or the process exits unexpectedly before the model is ready.
 
 ## Alternatives considered
 
@@ -171,10 +172,11 @@ One preference is added, and no stored data changes. `CaptionSpeaker` gains a nu
 - AC4 — A finished caption that is still on the screen shows a label that comes late. (verification: renderer)
 - AC5 — The model and its card are installed, updated and deleted like the others. It runs beside recognition and translation in its own process and cannot be deleted while a session uses it. (verification: unit)
 - AC6 — With the switch on and the model installed, captions of an engine without speaker labels get a number, a caption without a clear voice has none in the end, also if it had an early label, and an engine with labels keeps its own. With the switch off, the model does not start, and switching it off ends it. (verification: unit)
-- AC7 — A missing, failing or slow model never stops or delays a session or its captions. (verification: unit)
-- AC8 — The model's process ends at most five seconds after the session, however that ends, and gets no sound in that time; only voice activity leaves it; neither sound nor activity is logged or stored. (verification: unit; integration, recorded run)
+- AC7 — A missing, failing or slow speaker model does not interrupt interpretation or delay captions. Session teardown waits for the process exit required by AC8. (verification: unit)
+- AC8 — For both `stopped` and `failed`, the speaker process has exited when the terminal state is published, even with queued audio or inference in flight. No audio, flush or inference work follows the transition. Any later automatic speaker event only publishes a label already determined or retracts an unconfirmed one. Only voice activity leaves the model process. Sound and activity are neither logged nor stored. (verification: unit; integration, recorded run)
 - AC9 — A clause of the local engine ends where the voice changes, a short interjection does not cut it, and no word is lost or written twice. (verification: unit)
 - AC10 — In the three recorded meetings with captions, at most 2.5% of the captions name a wrong person, at least 80% name the right one, and 95% of the labels are known within one second after the caption is complete. (verification: integration, recorded run)
+- AC11 — An unexpected WebGPU process exit before the model is ready triggers one fresh CPU attempt if the opening is still active. Later sessions use the CPU until restart. Once the model is ready, a failure ends its work for the session. If the CPU circuit opens, settings show the recovery action and removing and downloading the model again allows the next session to use it. (verification: unit; integration; renderer)
 
 ## Risks
 
