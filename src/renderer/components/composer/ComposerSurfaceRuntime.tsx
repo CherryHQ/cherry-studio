@@ -253,6 +253,7 @@ interface ComposerFocusRestoreSnapshot {
 }
 
 export interface ComposerSurfaceActions {
+  beginPendingEdit?: () => () => void
   focus: (position?: 'start' | 'end' | 'all' | number | boolean | null) => void
   onTextChange: (updater: string | ((prev: string) => string)) => void
   replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => boolean
@@ -2199,6 +2200,7 @@ export default function ComposerSurfaceRuntime({
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
     onActionsChange?.({
+      beginPendingEdit,
       focus: focusEditor,
       onTextChange: handleTextChangeFromTool,
       replaceDraft,
@@ -2209,6 +2211,7 @@ export default function ComposerSurfaceRuntime({
       getDraft
     })
   }, [
+    beginPendingEdit,
     editor,
     focusEditor,
     getDraft,

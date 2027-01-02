@@ -1721,6 +1721,7 @@ const ChatComposerInner = ({
       ) {
         return
       }
+      const endPendingEdit = actionsRef.current.beginPendingEdit?.()
       try {
         const blob = await getImageBlobFromSource(reference.url)
         const extension = mime.getExtension(blob.type)
@@ -1772,6 +1773,8 @@ const ChatComposerInner = ({
       } catch (error) {
         logger.error('Failed to add generated image as a composer reference', error as Error)
         toast.error(tRef.current('common.error'))
+      } finally {
+        endPendingEdit?.()
       }
     })
     return () => {

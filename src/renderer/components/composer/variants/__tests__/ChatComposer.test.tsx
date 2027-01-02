@@ -15,7 +15,7 @@ import {
   useEffect
 } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -23,6 +23,7 @@ import { MessageEditingProvider, useMessageEditing } from '@renderer/components/
 import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
+import { preferenceService } from '@renderer/data/PreferenceService'
 import { ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
 import type * as ChatWriteContextModule from '@renderer/hooks/chat/ChatWriteContext'
 import type * as CommandHooks from '@renderer/hooks/command'
@@ -33,10 +34,13 @@ import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
+import { DictationService } from '@renderer/services/voice/DictationService'
 import {
   COMPOSER_CLIPBOARD_FRAGMENT_MIME,
   createComposerClipboardFragment
 } from '@renderer/utils/message/composerClipboard'
+import { QWEN3_ASR_MODEL_ID } from '@shared/ai/localVoice'
+import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { ContextUsageDisplayFormat, WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import { PRESETS_WEB_SEARCH_PROVIDERS } from '@shared/data/presets/webSearchProviders'
@@ -5817,6 +5821,176 @@ describe('ChatComposer', () => {
       })
       onTestFinished(() => rangeSpy.mockRestore())
       mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    })
+
+    describe('dictation with a generated image reference', () => {
+      const image = { content: new Uint8Array([137, 80, 78, 71]), mime: 'image/png' }
+      const transcript = 'Describe this image'
+
+      beforeEach(async ({ onTestFinished }) => {
+        mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+        if (!Blob.prototype.arrayBuffer) {
+          Blob.prototype.arrayBuffer = function () {
+            return new Promise<ArrayBuffer>((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () => resolve(reader.result as ArrayBuffer)
+              reader.onerror = () => reject(reader.error)
+              reader.readAsArrayBuffer(this)
+            })
+          }
+          onTestFinished(() => {
+            Reflect.deleteProperty(Blob.prototype, 'arrayBuffer')
+          })
+        }
+        await preferenceService.set('feature.voice.recognition.model_id', '')
+        await preferenceService.set('feature.voice.dictation.auto_send_enabled', true)
+        await preferenceService.set('feature.voice.dictation.auto_send_silence_ms', 1500)
+      })
+
+      afterEach(async () => {
+        await preferenceService.set('feature.voice.dictation.auto_send_enabled', false)
+      })
+
+      async function startPausedDictation() {
+        const result = Promise.withResolvers<{ text: string }>()
+        const preferences = { modelId: QWEN3_ASR_MODEL_ID, streaming: true }
+        let writePcm!: (chunk: SpeechPcmChunk) => Promise<void>
+        const unexpectedRecording = () => {
+          throw new Error('Expected streaming transcription')
+        }
+        const dictation = new DictationService({
+          voice: {
+            initialize: async () => {},
+            readTranscriptionPreferenceInput: async () => preferences,
+            resolveTranscriptionPreferences: async () => preferences,
+            subscribeCommands: () => () => {},
+            subscribeInterruptions: () => () => {},
+            startRecording: () => ({ sessionId: 'session', requestId: 'admit', result: Promise.resolve() }),
+            startStreamingTranscription: () => ({
+              sessionId: 'session',
+              requestId: 'transcribe',
+              ready: Promise.resolve(),
+              result: result.promise,
+              write: async () => {},
+              finish: async () => {}
+            }),
+            detectActivity: async () => ({ heardSpeech: true, silenceMs: 1500 }),
+            createRecording: unexpectedRecording,
+            transcribe: unexpectedRecording,
+            retryTranscription: unexpectedRecording,
+            abortTranscription: async () => {},
+            discardSession: async () => {}
+          },
+          createPcmCapture: (write) => {
+            writePcm = write
+            return { start: async () => {}, stop: async () => 1600, cancel: async () => {} }
+          },
+          readMicrophoneDeviceId: async () => null
+        })
+        onTestFinished(() => dictation.teardown())
+        await act(async () => dictation.start())
+        let startFrame = 0
+        await vi.waitFor(async () => {
+          if (dictation.getSnapshot().phase === 'recording') {
+            await act(async () => writePcm({ startFrame, samples: new Float32Array(1600) }))
+            startFrame += 1600
+          }
+          expect(dictation.getSnapshot().phase).toBe('transcribing')
+        })
+        return async () => {
+          await act(async () => result.resolve({ text: transcript }))
+          await waitFor(() => expect(dictation.getSnapshot().phase).toBe('idle'))
+        }
+      }
+
+      function startImageReference() {
+        const read = Promise.withResolvers<typeof image>()
+        const originalRequest = ipcRequestMock.getMockImplementation()
+        ipcRequestMock.mockImplementation((route: string, input: unknown) => {
+          if (route === 'file.read') return read.promise
+          if (route === 'file.get_metadata')
+            return Promise.resolve({ kind: 'file', mime: image.mime, size: 4, mtime: 0 })
+          return originalRequest!(route, input)
+        })
+        const receiveReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE') as (
+          payload: unknown
+        ) => Promise<void>
+        const added = receiveReference({ topicId: topic.id, url: 'file:///tmp/generated.png', name: 'generated.png' })
+        expect(ipcRequestMock).toHaveBeenCalledWith('file.read', expect.anything())
+        return async (outcome: 'loaded' | 'failed' = 'loaded') => {
+          await act(async () => {
+            if (outcome === 'loaded') read.resolve(image)
+            else read.reject(new Error('Image could not be read'))
+            await added
+          })
+        }
+      }
+
+      it.each(['transcript first', 'image first', 'image read fails'] as const)(
+        'keeps the dictation as a draft after selecting a reference (%s)',
+        async (order) => {
+          const onSend = vi.fn().mockResolvedValue(true)
+          const user = userEvent.setup()
+          const { container } = render(
+            <QuickPanelProvider>
+              <ChatComposer topic={topic} onSend={onSend} />
+            </QuickPanelProvider>
+          )
+          const editor = await focusDraftEditor(user, container)
+          expect(voiceTargetManager.captureCurrent()?.sourceEntityId).toBe(topic.id)
+          const finishDictation = await startPausedDictation()
+          const finishImage = startImageReference()
+
+          if (order !== 'transcript first') await finishImage(order === 'image first' ? 'loaded' : 'failed')
+          await finishDictation()
+          expect(onSend).not.toHaveBeenCalled()
+          expect(editor).toHaveTextContent(transcript)
+
+          if (order === 'transcript first') await finishImage()
+          if (order === 'image read fails') {
+            expect(toast.error).toHaveBeenCalledWith('common.error')
+            const target = voiceTargetManager.captureCurrent()!
+            expect(voiceTargetManager.captureDraft(target)).not.toBeNull()
+            await startImageReference()()
+          }
+          expect(editor).toHaveTextContent('generated.png')
+          expect(onSend).not.toHaveBeenCalled()
+          await user.click(screen.getByRole('button', { name: 'chat.input.send' }))
+          await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+          expect(onSend.mock.calls[0][1].userMessageParts).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ type: 'text', text: transcript }),
+              expect.objectContaining({ type: 'file', filename: 'generated.png', mediaType: 'image/png' })
+            ])
+          )
+        }
+      )
+
+      it('can automatically send in a different topic while the first topic reads its reference', async () => {
+        const onSend = vi.fn().mockResolvedValue(true)
+        const user = userEvent.setup()
+        const renderTopic = (current: typeof topic) => (
+          <QuickPanelProvider>
+            <ChatComposer topic={current} onSend={onSend} />
+          </QuickPanelProvider>
+        )
+        const view = render(renderTopic(topic))
+        await focusDraftEditor(user, view.container)
+        const finishImage = startImageReference()
+        view.rerender(renderTopic({ ...topic, id: 'topic-2' }))
+        const editor = await focusDraftEditor(user, view.container)
+        act(() => {
+          editor.blur()
+          editor.focus()
+        })
+        expect(voiceTargetManager.captureCurrent()?.sourceEntityId).toBe('topic-2')
+        const finishDictation = await startPausedDictation()
+        await finishDictation()
+        await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+        await finishImage()
+        expect(editor).not.toHaveTextContent('generated.png')
+        expect(onSend.mock.calls[0][1].userMessageParts).toMatchObject([{ type: 'text', text: transcript }])
+      })
     })
 
     it('can submit a rich clipboard file immediately after reopening the topic', async ({ onTestFinished }) => {

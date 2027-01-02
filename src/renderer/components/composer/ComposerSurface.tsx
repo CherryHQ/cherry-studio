@@ -167,14 +167,18 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     },
     [onCompositionChange]
   )
-  const pendingEditsRef = useRef(0)
+  // A read can outlive a topic switch while the surface stays mounted.
+  const pendingEditsRef = useRef(new Map<string | undefined, number>())
   const beginPendingEdit = useCallback(() => {
+    const pendingEdits = pendingEditsRef.current
     draftRevisionRef.current += 1
-    pendingEditsRef.current += 1
+    pendingEdits.set(voiceTargetId, (pendingEdits.get(voiceTargetId) ?? 0) + 1)
     return () => {
-      pendingEditsRef.current -= 1
+      const remaining = (pendingEdits.get(voiceTargetId) ?? 1) - 1
+      if (remaining) pendingEdits.set(voiceTargetId, remaining)
+      else pendingEdits.delete(voiceTargetId)
     }
-  }, [])
+  }, [voiceTargetId])
   const draftSourceRef = useRef(props)
   useLayoutEffect(() => {
     if (!isSameDraft(draftSourceRef.current, props)) draftRevisionRef.current += 1
@@ -182,10 +186,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   }, [props])
   const captureDraft = useCallback(() => {
     const { editingFollowup, editingState, editable } = draftSourceRef.current
-    if (composingRef.current || pendingEditsRef.current > 0) return null
+    if (composingRef.current || pendingEditsRef.current.has(voiceTargetId)) return null
     if (editable === false || editingState || editingFollowup) return null
     return String(draftRevisionRef.current)
-  }, [])
+  }, [voiceTargetId])
   const submitRequestedRef = useRef(false)
   const [submitRequest, setSubmitRequest] = useState(0)
   // Dictation inserts the text and asks to send at once; the composer must know the new text first.
@@ -352,11 +356,12 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         }
         requestRuntime()
       },
-      getDraft: getFallbackDraft
+      getDraft: getFallbackDraft,
+      beginPendingEdit
     }
 
     props.onActionsChange(actions)
-  }, [Runtime, focusTextarea, getFallbackDraft, props, requestRuntime])
+  }, [Runtime, beginPendingEdit, focusTextarea, getFallbackDraft, props, requestRuntime])
 
   if (ActiveRuntime) {
     return (
