@@ -33,7 +33,9 @@ export default function LocalAgentsPage({ routePath }: { routePath?: '/app/local
             }
           ]
         }}
-        renderCliConfig={(tool) => <LocalAgentCliConfig key={tool} tool={tool} />}
+        renderCliConfig={(tool, onDirtyChange) => (
+          <LocalAgentCliConfig key={tool} tool={tool} onDirtyChange={onDirtyChange} />
+        )}
         renderDetails={(props) =>
           props.preset?.id === 'deepseek-harness' || props.preset?.id === 'openclaw' ? (
             <ManagedLocalAgentDetails

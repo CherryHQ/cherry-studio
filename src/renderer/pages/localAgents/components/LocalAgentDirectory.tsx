@@ -189,7 +189,7 @@ export function LocalAgentDirectory({
 }: {
   routePath?: '/app/local-agents' | '/settings/local-agents'
   getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly MenuAction[]
-  renderCliConfig?: (tool: string) => ReactNode
+  renderCliConfig?: (tool: string, onDirtyChange: (dirty: boolean) => void) => ReactNode
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
 }) {
   const { t } = useTranslation()
@@ -223,21 +223,23 @@ export function LocalAgentDirectory({
         `cli:${search.tool}`))
   const [committedSelection, setSelected] = useState(requestedId)
   const [advancedDirty, setAdvancedDirty] = useState(false)
-  // The followed value is frozen while an unsaved Advanced Settings draft is open: a selection made
-  // in another window is navigation for this page, not a silent switch that would unmount the editor
-  // and discard the draft without the discard confirmation.
+  const [cliConfigDirty, setCliConfigDirty] = useState(false)
+  // The followed value is frozen while an unsaved draft is open in either editor, the Advanced Settings
+  // form or the CLI configuration editor: a selection made in another window is navigation for this
+  // page, not a silent switch that would unmount the editor and discard the draft without confirmation.
+  const draftDirty = advancedDirty || cliConfigDirty
   const followedSelection = useRef(lastSelectedId)
-  const selected = initialSelectedId(committedSelection, advancedDirty ? followedSelection.current : lastSelectedId)
+  const selected = initialSelectedId(committedSelection, draftDirty ? followedSelection.current : lastSelectedId)
   const selectedAgentPrefReady = preferenceService.isCached('feature.code_cli.selected_agent')
   const agentOrderReady = preferenceService.isCached('feature.code_cli.agent_order')
   const [pendingSelection, setPendingSelection] = useState<string>()
   useEffect(() => {
-    if (!advancedDirty) {
+    if (!draftDirty) {
       followedSelection.current = lastSelectedId
       return
     }
     if (lastSelectedId && lastSelectedId !== followedSelection.current) setPendingSelection(lastSelectedId)
-  }, [lastSelectedId, advancedDirty])
+  }, [lastSelectedId, draftDirty])
   const [openMenuId, setOpenMenuId] = useState<string>()
   const archivingAgent = useRef(false)
   const [installingAgents, setInstallingAgents] = useState<Map<string, string | undefined>>(() => new Map())
@@ -700,7 +702,7 @@ export function LocalAgentDirectory({
               installing: installingAgents.has(entry?.preset?.id ?? '') || sharedInstallEntry !== undefined,
               upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? '') ?? sharedInstallEntry?.targetVersion,
               onInstall: installAgent,
-              cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? ''),
+              cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? '', setCliConfigDirty),
               pendingSelection:
                 pendingSelection &&
                 pendingSelection !== selected &&

@@ -1,5 +1,5 @@
 import { FileCode2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -30,7 +30,13 @@ import { CLI_OWN_LOGIN_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import { CliConfigEditor } from './configEditPanel/CliConfigEditor'
 import { renderToolFields } from './configEditPanel/toolFieldRenderer'
 
-export function LocalAgentCliConfig({ tool }: { tool: string }) {
+export function LocalAgentCliConfig({
+  tool,
+  onDirtyChange
+}: {
+  tool: string
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -46,6 +52,11 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
   const hermesStatus = useSharedCacheValue('feature.hermes_dashboard.status')
   const deepSeekStatus = useSharedCacheValue('feature.deepseek_harness.status')
   const [stopping, setStopping] = useState(false)
+  const dirty = JSON.stringify(files) !== JSON.stringify(original)
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
   const service =
     tool === CodeCli.HERMES
       ? { name: 'Hermes', status: hermesStatus?.status, stop: 'hermes_dashboard.stop' as const }
@@ -66,7 +77,6 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
     }
   }
   if (!isFileConfiguredCli(tool)) return null
-  const dirty = JSON.stringify(files) !== JSON.stringify(original)
   const change = (next: CliConfigFileDraft[]) => {
     setFiles(next)
     try {

@@ -1483,6 +1483,25 @@ describe('local agent settings navigation', () => {
     expect(screen.getByRole('heading', { level: 1, hidden: true })).toHaveTextContent('Claude Code')
   })
 
+  it('confirms before an external preference change replaces a dirty CLI configuration draft', async () => {
+    navigation.search = {}
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'claude')
+    const renderCliConfig = (tool: string, onDirtyChange: (dirty: boolean) => void) => (
+      <button type="button" onClick={() => onDirtyChange(true)}>
+        edit {tool}
+      </button>
+    )
+    const { rerender } = render(<LocalAgentDirectory renderCliConfig={renderCliConfig} />)
+    await userEvent.click(await screen.findByRole('button', { name: /^edit / }))
+    // The CLI configuration editor holds its draft in its own state; a selection committed in another
+    // window must ask before that draft's editor is unmounted, not swap it out silently.
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'codex')
+    rerender(<LocalAgentDirectory renderCliConfig={renderCliConfig} />)
+    const confirmation = await screen.findByRole('alert')
+    expect(confirmation).toHaveTextContent('放弃未保存的修改？')
+    expect(screen.getByRole('heading', { level: 1, hidden: true })).toHaveTextContent('Claude Code')
+  })
+
   it('selects an agent with Enter', async () => {
     const user = userEvent.setup()
     render(<LocalAgentDirectory />)
