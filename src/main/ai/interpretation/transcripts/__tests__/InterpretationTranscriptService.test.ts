@@ -159,6 +159,7 @@ describe('InterpretationTranscriptService', () => {
       agree('off')
       await settle()
       expect(onDisk()).toEqual([before])
+      expect(result()).toEqual({ sessionId: before })
 
       agree('on')
       const running = await begin()
@@ -198,8 +199,7 @@ describe('InterpretationTranscriptService', () => {
         agree('off')
         await settle()
         expect(onDisk()).toEqual([id])
-        // The windows still say that it is kept, which is true.
-        expect(result()).toEqual({ sessionId: id })
+        expect(result()).toBeNull()
         return id
       }
 
@@ -207,7 +207,6 @@ describe('InterpretationTranscriptService', () => {
         await withdrawInVain()
         await passMinute()
         expect(onDisk()).toEqual([])
-        expect(result()).toBeNull()
       })
 
       it('tries again when the application quits', async () => {
@@ -218,8 +217,12 @@ describe('InterpretationTranscriptService', () => {
 
       it('removes it from the list and announces it once when the next session has begun', async () => {
         const id = await withdrawInVain()
+        say(BYE)
         await sessions.stop(id)
         expect(await listed()).toEqual([id])
+        await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [NUMBERED] })
+        expect(sessions.getSnapshot().segments).toEqual([NUMBERED, BYE])
+        expect(result()).toBeNull()
         await begin()
         await settle()
         expect(gone).toEqual([])
@@ -235,11 +238,53 @@ describe('InterpretationTranscriptService', () => {
 
       it('keeps it when someone agrees again', async () => {
         const id = await withdrawInVain()
+        say(BYE)
         agree('on')
         await passMinute()
         expect(onDisk()).toEqual([id])
         await sessions.stop(id)
-        await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
+        await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [NUMBERED, BYE] })
+        expect(result()).toEqual({ sessionId: id })
+      })
+
+      it('clears the result while a write and then the removal are still pending', async () => {
+        agree('on')
+        const id = await begin()
+        say(HELLO)
+        await passMinute()
+        expect(result()).toEqual({ sessionId: id })
+
+        const writing = Promise.withResolvers<void>()
+        const finishWrite = Promise.withResolvers<void>()
+        const deleting = Promise.withResolvers<void>()
+        const finishDelete = Promise.withResolvers<void>()
+        const actual = await vi.importActual<typeof FileUtils>('@main/utils/file')
+        vi.mocked(atomicWriteFile).mockImplementationOnce(async (...args) => {
+          writing.resolve()
+          await finishWrite.promise
+          await actual.atomicWriteFile(...args)
+        })
+        vi.mocked(rm).mockImplementationOnce(async () => {
+          deleting.resolve()
+          await finishDelete.promise
+          throw LOCKED
+        })
+
+        say(BYE)
+        vi.advanceTimersByTime(MINUTE)
+        await writing.promise
+        agree('off')
+        const resultWhileWriting = result()
+        finishWrite.resolve()
+        await deleting.promise
+        const resultWhileDeleting = result()
+        finishDelete.resolve()
+        await settle()
+
+        expect(onDisk()).toEqual([id])
+        expect(resultWhileWriting).toBeNull()
+        expect(resultWhileDeleting).toBeNull()
+        expect(result()).toBeNull()
       })
     })
 
