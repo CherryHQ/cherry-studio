@@ -2821,3 +2821,116 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('GenMagic model listing', () => {
+  const provider = makeProvider({
+    id: 'genmagic',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://genmagic.co/api/v1',
+        modelsApiUrls: { default: 'https://genmagic.co/api/v1/models?category=text' }
+      }
+    }
+  })
+
+  it('lists text chat models from GenMagic and filters non-text media entries', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'qwen/qwen4-35b-a3b',
+            name: 'Qwen: Qwen4 35B A3B',
+            owned_by: 'Qwen',
+            category: 'text',
+            context_length: 1048576
+          },
+          {
+            id: 'google/veo-3',
+            name: 'Veo 3',
+            owned_by: 'Google',
+            category: 'video'
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'qwen/qwen4-35b-a3b',
+      name: 'Qwen: Qwen4 35B A3B',
+      ownedBy: 'Qwen',
+      contextWindow: 1048576
+    })
+  })
+
+  it('keeps audio and video input, cache-write rates and long-prompt tiers from the catalog', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'openai/gpt-6.3-astra',
+            category: 'text',
+            input_modalities: ['file', 'image', 'text', 'audio', 'video'],
+            capabilities: { vision: true, tools: true, reasoning: true },
+            pricing: {
+              prompt_usd_per_million: 12,
+              completion_usd_per_million: 60,
+              cache_read_usd_per_million: 0.6,
+              cache_write_usd_per_million: 15,
+              tiers: [
+                {
+                  min_prompt_tokens: 272000,
+                  prompt_usd_per_million: 24,
+                  completion_usd_per_million: 90,
+                  cache_read_usd_per_million: 1.2,
+                  cache_write_usd_per_million: 30
+                }
+              ]
+            }
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models[0].capabilities).toEqual([
+      MODEL_CAPABILITY.IMAGE_RECOGNITION,
+      MODEL_CAPABILITY.AUDIO_RECOGNITION,
+      MODEL_CAPABILITY.VIDEO_RECOGNITION,
+      MODEL_CAPABILITY.FUNCTION_CALL,
+      MODEL_CAPABILITY.REASONING
+    ])
+    expect(models[0].pricing).toEqual({
+      input: { perMillionTokens: 12, currency: 'USD' },
+      output: { perMillionTokens: 60, currency: 'USD' },
+      cacheRead: { perMillionTokens: 0.6, currency: 'USD' },
+      cacheWrite: { perMillionTokens: 15, currency: 'USD' },
+      inputTokenTiers: [
+        {
+          minInputTokens: 272000,
+          input: { perMillionTokens: 24, currency: 'USD' },
+          output: { perMillionTokens: 90, currency: 'USD' },
+          cacheRead: { perMillionTokens: 1.2, currency: 'USD' },
+          cacheWrite: { perMillionTokens: 30, currency: 'USD' }
+        }
+      ]
+    })
+  })
+
+  it('keeps an explicit denial of every capability as an empty list', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'writer/palmyra-x5',
+            category: 'text',
+            input_modalities: ['text'],
+            capabilities: { vision: false, tools: false, reasoning: false }
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models[0].capabilities).toEqual([])
+  })
+})

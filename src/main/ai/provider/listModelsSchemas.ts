@@ -265,6 +265,40 @@ export const TokenDanceModelsResponseSchema = z.object({
   )
 })
 
+// === GenMagic (OpenAI-compatible unified media and LLM API) ===
+
+export const GenMagicRatesSchema = z.looseObject({
+  prompt_usd_per_million: z.number().nonnegative().optional(),
+  completion_usd_per_million: z.number().nonnegative().optional(),
+  cache_read_usd_per_million: z.number().nonnegative().optional(),
+  cache_write_usd_per_million: z.number().nonnegative().optional()
+})
+
+export const GenMagicModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      owned_by: z.string().optional(),
+      category: z.string().optional(),
+      context_length: z.number().optional(),
+      max_output_tokens: z.number().optional(),
+      capabilities: z
+        .looseObject({
+          vision: z.boolean().optional(),
+          tools: z.boolean().optional(),
+          reasoning: z.boolean().optional()
+        })
+        .optional(),
+      input_modalities: z.array(z.string()).optional(),
+      pricing: GenMagicRatesSchema.extend({
+        // From `min_prompt_tokens` up, the whole request is billed at the tier's rates.
+        tiers: z.array(GenMagicRatesSchema.extend({ min_prompt_tokens: z.number().int().positive() })).optional()
+      }).optional()
+    })
+  )
+})
+
 // === Command Code (OpenAI-compatible with advertised endpoint routes) ===
 
 export const CommandCodeModelsResponseSchema = z.object({

@@ -67,6 +67,7 @@ import { meta as firecrawlMeta } from './firecrawl/meta'
 import { meta as fireworksMeta } from './fireworks/meta'
 import { meta as flowithMeta } from './flowith/meta'
 import { meta as gammaMeta } from './gamma/meta'
+import { meta as genmagicMeta } from './genmagic/meta'
 import { meta as gensparkMeta } from './genspark/meta'
 import { meta as giteeAiMeta } from './gitee-ai/meta'
 import { meta as githubCopilotMeta } from './github-copilot/meta'
@@ -248,6 +249,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   fireworks: fireworksMeta,
   flowith: flowithMeta,
   gamma: gammaMeta,
+  genmagic: genmagicMeta,
   genspark: gensparkMeta,
   'gitee-ai': giteeAiMeta,
   github: githubMeta,

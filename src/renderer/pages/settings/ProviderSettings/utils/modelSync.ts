@@ -75,7 +75,13 @@ export function toCreateModelDto(
 ): CreateModelDto {
   const modelId = getRawModelId(model)
   const resolvedEndpointTypes = endpointTypes?.length ? endpointTypes : model.endpointTypes
-  const capabilities = !model.presetModelId && model.capabilities?.length ? model.capabilities : undefined
+  const preserveLiveGatewayMeta = providerId === SystemProviderIds.genmagic
+  const capabilities =
+    preserveLiveGatewayMeta && model.capabilities !== undefined
+      ? model.capabilities
+      : !model.presetModelId && model.capabilities?.length
+        ? model.capabilities
+        : undefined
   const providerReasoning = !model.presetModelId ? toProviderReasoningDto(model.reasoning) : undefined
 
   return {
@@ -83,11 +89,13 @@ export function toCreateModelDto(
     modelId,
     name: model.name,
     group: model.group,
-    ...(capabilities ? { capabilities: [...capabilities] } : {}),
+    ...(capabilities !== undefined ? { capabilities: [...capabilities] } : {}),
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+    ...(preserveLiveGatewayMeta && model.maxOutputTokens ? { maxOutputTokens: model.maxOutputTokens } : {}),
+    ...(preserveLiveGatewayMeta && model.pricing ? { pricing: model.pricing } : {}),
     ...(providerReasoning ? { providerReasoning } : {})
   }
 }
@@ -226,6 +234,8 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     // Fetchers use the raw id when the API has no display name; only then use the registry name.
     const keepFetchedName = !!base.name && base.name !== base.apiModelId
 
+    const preserveLiveGatewayMeta = providerId === SystemProviderIds.genmagic
+
     for (const field of REGISTRY_FIELDS) {
       if (field === 'endpointTypes' && base.endpointTypes?.length) {
         continue
@@ -235,6 +245,16 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
       }
       // Without a preset match, registry reasoning is an id-heuristic guess; prefer provider metadata.
       if (field === 'reasoning' && !registry.presetModelId && base.reasoning) {
+        continue
+      }
+      if (
+        preserveLiveGatewayMeta &&
+        (field === 'contextWindow' || field === 'maxOutputTokens' || field === 'pricing') &&
+        base[field] !== undefined
+      ) {
+        continue
+      }
+      if (preserveLiveGatewayMeta && field === 'capabilities' && base.capabilities !== undefined) {
         continue
       }
       const value = registry[field]
