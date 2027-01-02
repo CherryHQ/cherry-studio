@@ -270,7 +270,6 @@ describe('CloudEngineRun with a service that only recognises', () => {
       expect(live.log).toEqual([
         'gap not-translated',
         'gap not-translated',
-        'gap not-translated',
         'gap not-recognized',
         'failed translation_refused'
       ])
@@ -278,11 +277,11 @@ describe('CloudEngineRun with a service that only recognises', () => {
         { fromMs: 0, toMs: 1_000, reason: 'not-translated' },
         { fromMs: 1_500, toMs: 2_500, reason: 'not-translated' }
       ])
-      expect(live.gaps.at(-1)).toEqual({ fromMs: 3_300, toMs: 4_000, reason: 'not-recognized' })
+      expect(live.gaps.at(-1)).toEqual({ fromMs: 3_000, toMs: 4_000, reason: 'not-recognized' })
       expect(captions()).toEqual([
         { source: '我们开始吧。', translation: '', final: true },
         { source: '第一个问题。', translation: '', final: true },
-        { source: '谁', translation: '', final: true }
+        { source: '', translation: '', final: true }
       ])
       expect(translator.requests).toHaveLength(2)
     })
@@ -314,21 +313,32 @@ describe('CloudEngineRun with a service that only recognises', () => {
       expect(live.log).toEqual(['gap not-translated'])
     })
 
-    it.each([
-      ['ends the session after a minute without any translation', false],
-      ['goes on if one clause was translated in the meantime', true]
-    ])('%s', async (_what, recovers) => {
-      for (let id = 2; id <= 8; id++) {
-        if (recovers && id === 5) translator.latest.answer('It works.')
-        else translator.latest.fail('unsuitable')
-        await live.listen(9_000)
-        says(id, '还在吗？', [id * 9_000, id * 9_000 + 900], 'zh')
-        await settleNetwork()
-        expect(live.log).not.toContain('failed translation_unavailable')
-      }
+    it('ends at the translation deadline while the next attempt is still pending', async () => {
+      translator.latest.fail('passing')
+      await settleNetwork()
+      await live.listen(2_000)
+      expect(translator.requests).toHaveLength(2)
+      await live.listen(57_900)
+      expect(live.log).not.toContain('failed translation_unavailable')
+      await live.listen(100)
+      expect(live.log.at(-1)).toBe('failed translation_unavailable')
+      expect(live.gaps).toContainEqual({ fromMs: 0, toMs: 1_000, reason: 'not-translated' })
+      const sent = service.latest.soundMs
+      await live.listen(1_000)
+      expect(service.latest.soundMs).toBe(sent)
+    })
+
+    it('keeps listening past the deadline when a later clause succeeds', async () => {
       translator.latest.fail('unsuitable')
       await settleNetwork()
-      expect(live.log.at(-1)).toBe(recovers ? 'gap not-translated' : 'failed translation_unavailable')
+      await live.listen(20_000)
+      says(2, '还在吗？', [4_000, 4_900], 'zh')
+      await settleNetwork()
+      translator.latest.answer('Are you still there?')
+      await settleNetwork()
+      await live.listen(41_000)
+      expect(live.log).not.toContain('failed translation_unavailable')
+      expect(captions().at(-1)).toMatchObject({ translation: 'Are you still there?', final: true })
     })
   })
 
@@ -487,6 +497,27 @@ describe('CloudEngineRun with a service that only recognises', () => {
       for (const { answer, text } of translator.requests) answer(`[${text}]`)
       await stopping
       expect(live.gaps).toEqual([{ fromMs: 2_400, toMs: 3_000, reason: 'connection-lost' }])
+    })
+
+    it('translates only the fixed words when recognition breaks during a stop', async () => {
+      await begin([EN_ZH])
+      await live.listen(2_000)
+      await hears(1, 'see you then', [
+        ['see', 200, 500, true],
+        ['you', 500, 900],
+        ['then', 900, 1_400]
+      ])
+      const stopping = live.run.stop()
+      await until(() => service.latest.finishing)
+      expect(translator.requests).toHaveLength(0)
+      service.latest.drop()
+      await settleNetwork()
+      const texts = translator.texts
+      for (const request of translator.requests) request.answer('看见')
+      await stopping
+
+      expect(texts).toEqual(['see → zh'])
+      expect(live.gaps).toEqual([{ fromMs: 500, toMs: 2_000, reason: 'connection-lost' }])
     })
 
     it('asks for nothing more once the session is over', async () => {

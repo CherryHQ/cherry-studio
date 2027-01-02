@@ -1,7 +1,7 @@
 import type { InterpretationDirection } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
-import type { ClauseTranslator } from '../captions/TranslationQueue'
+import type { CloudTranslator } from './cloudTranslator'
 
 /** Why a service does not work for us. Only the first two can pass without somebody doing something. */
 export type LinkFailure = Extract<
@@ -81,7 +81,7 @@ export interface CloudService {
    * Translates what the service only recognises. One link then hears everybody, and its utterances have `words` and
    * follow one after another. Without it, the service translates too, and each link serves a single direction.
    */
-  readonly translator?: ClauseTranslator
+  readonly translator?: CloudTranslator
 }
 
 export const textOf = (words: readonly UtteranceWord[]): string =>

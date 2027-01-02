@@ -102,7 +102,7 @@ function createEngine(product: QwenProduct, platform: QwenPlatform): Interpretat
     id: product.id + platform.idSuffix,
     async getInfo() {
       const { status, region } = readSetup(providerId)
-      const translator = product.needsTranslator ? findTranslator()?.info : undefined
+      const translator = product.needsTranslator ? findTranslator({ preview: true })?.info : undefined
       const lacksTranslator = product.needsTranslator && !translator
       return {
         kind: 'cloud',
