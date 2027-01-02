@@ -7,6 +7,7 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequest, on: vi.fn(() => () => {}) }
 }))
 
+import { mockLocalTime } from '@test-helpers/renderer/localTime'
 import { mockUsePreference } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -38,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -224,6 +226,16 @@ describe('Obsidian export destination', () => {
 })
 
 describe('ObsidianExportDialog front matter', () => {
+  it.each([
+    { place: 'Shanghai', offsetHours: 8, now: '2027-01-01T23:30:00Z', today: '2027-01-02' },
+    { place: 'Los Angeles', offsetHours: -8, now: '2027-01-02T01:30:00Z', today: '2027-01-01' }
+  ])('exports the local calendar day as the created date in $place', async ({ offsetHours, now, today }) => {
+    mockLocalTime(now, offsetHours)
+    const note = await exportNewNote('Meeting', '')
+
+    expect(note.matter).toContain(`created: ${today}\n`)
+  })
+
   it('keeps a ": " title and turns comma-separated "#" tags into a plain tag list', async () => {
     const note = await exportNewNote('Meeting: sprint planning', '#work, notes')
 

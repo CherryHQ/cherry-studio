@@ -1,6 +1,8 @@
 import { Blocks } from 'lucide-react'
 import { type FC, useMemo } from 'react'
 
+import { Icon } from '@cherrystudio/ui'
+import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
 import {
   type UiPluginRegistry,
   uiPluginRegistry,
@@ -15,6 +17,32 @@ import {
   resolvePluginSvgIconSrc
 } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
+
+const iconTone = {
+  done: 'text-violet-600 dark:text-violet-400',
+  error: 'text-error',
+  muted: 'text-muted-foreground',
+  warning: 'text-warning-subtle-foreground',
+  success: 'text-success'
+}
+
+export function PluginStatusIcon({
+  icon,
+  className
+}: {
+  icon: NonNullable<SurfacePageTab['icon']>
+  className: string
+}) {
+  return (
+    <GenUiIcon
+      symbol={icon.symbol}
+      fallback={Blocks}
+      aria-hidden
+      className={cn('lucide-custom', iconTone[icon.tone], className)}
+    />
+  )
+}
 
 export interface RenderPluginIconProps {
   readonly icon?: PluginIconComponent
@@ -59,7 +87,8 @@ export function PluginIcon({
     }
     const IconComponent = icon ?? fallback
     return (
-      <IconComponent
+      <Icon
+        icon={IconComponent}
         size={size ?? 28}
         strokeWidth={strokeWidth ?? 1.75}
         className={cn('text-foreground/80', className)}
@@ -83,7 +112,7 @@ export function PluginIcon({
   }
 
   const IconComponent = icon ?? fallback
-  return <IconComponent size={size} strokeWidth={strokeWidth ?? 1.6} className={className} />
+  return <Icon icon={IconComponent} size={size} strokeWidth={strokeWidth} className={className} />
 }
 
 export function createPluginIconComponent(
@@ -107,7 +136,7 @@ export function PluginPageTabIcon({
   pluginId,
   pageId,
   size,
-  strokeWidth = 1.6,
+  strokeWidth,
   className,
   registry = uiPluginRegistry
 }: {

@@ -4,10 +4,15 @@ import {
   type LanguageModelV3GenerateResult,
   type LanguageModelV3StreamPart
 } from '@ai-sdk/provider'
+import { wrapLanguageModel } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { LLM_CONTEXT_OVERFLOW, type LlmInferenceService } from '@main/ai/localModel'
+import { isContextOverflowError } from '@cherrystudio/ai-core'
+import { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED, type LlmInferenceService } from '@main/ai/localModel'
+import { createOverflowRecoveryMiddleware } from '@main/ai/runtime/aiSdk/params/features/contextOverflowRecovery'
+import { providerErrorBoundaryMiddleware } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
+import { ProviderContextOverflowError } from '@shared/ai/providerError'
 
 const generate = vi.fn<LlmInferenceService['generate']>()
 
@@ -142,14 +147,72 @@ describe('local-llm language model', () => {
     expect(caller.signal.aborted).toBe(false)
   })
 
-  it('fails a prompt that cannot fit the context as a non-retryable request error', async () => {
-    generate.mockRejectedValue(Object.assign(new Error('Prompt is too long'), { code: LLM_CONTEXT_OVERFLOW }))
+  it('maps LLM_CONTEXT_OVERFLOW to ProviderContextOverflowError while keeping LLM_OFFLOAD_FAILED distinct', async () => {
+    generate.mockRejectedValueOnce(
+      Object.assign(new Error('Prompt contains 9000 tokens and exceeds the configured input limit of 8192'), {
+        code: LLM_CONTEXT_OVERFLOW
+      })
+    )
 
-    const parts = await readStream(callOptions())
+    const overflowParts = await readStream(callOptions())
 
-    const error = (parts.at(-1) as { error: unknown }).error
-    expect(APICallError.isInstance(error)).toBe(true)
-    expect(error).toMatchObject({ statusCode: 400, isRetryable: false, message: 'Prompt is too long' })
+    const overflowError = (overflowParts.at(-1) as { error: unknown }).error
+    expect(overflowError).toBeInstanceOf(ProviderContextOverflowError)
+    expect(APICallError.isInstance(overflowError)).toBe(true)
+    expect(isContextOverflowError(overflowError)).toBe(true)
+    expect(overflowError).toMatchObject({
+      statusCode: 400,
+      isRetryable: false,
+      providerErrorCategory: 'context_length',
+      message: 'Prompt contains 9000 tokens and exceeds the configured input limit of 8192'
+    })
+
+    generate.mockRejectedValueOnce(Object.assign(new Error('gpu offload failed'), { code: LLM_OFFLOAD_FAILED }))
+    const offloadParts = await readStream(callOptions())
+    const offloadError = (offloadParts.at(-1) as { error: unknown }).error
+    expect(APICallError.isInstance(offloadError)).toBe(true)
+    expect(offloadError).not.toBeInstanceOf(ProviderContextOverflowError)
+    expect(isContextOverflowError(offloadError)).toBe(false)
+    expect(offloadError).toMatchObject({ statusCode: 400, isRetryable: false })
+  })
+
+  it('allows overflow recovery middleware to recover non-standard local overflow errors', async () => {
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    generate.mockImplementation(async (_modelId, input, { onEvent }) => {
+      prompts.push(input.prompt)
+      if (prompts.length === 1) {
+        throw Object.assign(new Error('context_overflow'), { code: LLM_CONTEXT_OVERFLOW })
+      }
+      onEvent?.({ type: 'text-start', id: '0' })
+      onEvent?.({ type: 'text-delta', id: '0', delta: 'recovered' })
+      onEvent?.({ type: 'text-end', id: '0' })
+      onEvent?.({ type: 'finish', finishReason: RESULT.finishReason, usage: RESULT.usage })
+      return RESULT
+    })
+
+    const wrapped = wrapLanguageModel({
+      model: createLocalLlmProvider().languageModel('qwen3.5-4b-q4_k_m'),
+      middleware: [
+        createOverflowRecoveryMiddleware(async (prompt) => prompt.slice(-1)),
+        providerErrorBoundaryMiddleware
+      ]
+    })
+
+    const { stream } = await wrapped.doStream(
+      callOptions({
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'old' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'old reply' }] },
+          { role: 'user', content: [{ type: 'text', text: 'latest' }] }
+        ]
+      })
+    )
+    const parts: LanguageModelV3StreamPart[] = []
+    for await (const part of stream) parts.push(part)
+
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toEqual([{ role: 'user', content: [{ type: 'text', text: 'latest' }] }])
+    expect(parts.find((part) => part.type === 'text-delta')).toMatchObject({ delta: 'recovered' })
   })
 
   it('passes SDK content parts and historical reasoning through to the engine', async () => {

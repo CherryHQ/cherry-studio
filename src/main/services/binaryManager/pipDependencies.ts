@@ -29,6 +29,7 @@ export async function installToolDependencies(options: {
   installPath: string
   dependencies: readonly string[]
   env: Record<string, string>
+  noBuild?: boolean
 }): Promise<void> {
   const environment = await findToolEnvironment(options.installPath)
   if (!environment) throw new Error(`No Python tool environment found in ${options.installPath}`)
@@ -36,7 +37,7 @@ export async function installToolDependencies(options: {
   try {
     // uv audits satisfied requirements without changes, and repairs older environments with this same call.
     await runUv(
-      ['pip', 'install', '--python', environment, ...options.dependencies],
+      ['pip', 'install', ...(options.noBuild ? ['--no-build'] : []), '--python', environment, ...options.dependencies],
       { ...options.env, UV_PYTHON_DOWNLOADS: 'never', UV_HTTP_TIMEOUT: '30', UV_HTTP_RETRIES: '2' },
       120_000
     )

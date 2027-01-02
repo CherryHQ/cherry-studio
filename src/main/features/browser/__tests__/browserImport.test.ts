@@ -64,6 +64,39 @@ describe('Portable browser data parsing', () => {
     expect(data.origins).toHaveLength(1)
     expect(() => parsePortableBrowserData('{ invalid JSON')).toThrow()
   })
+
+  it('parses UTF-8 BOM portable files, decimal or negative Netscape expiry, case-insensitive flags, and blank lines', () => {
+    const netscape = parsePortableBrowserData(
+      '\uFEFF# Netscape HTTP Cookie File\n   \n#HttpOnly_Example.COM\tfalse\t/my app/\ttrue\t2000000000.5\tsid\tfixture\n.例え.jp\tTRUE\t/文档\tFALSE\t-1\tlang\tja\n'
+    )
+    expect(netscape.cookies.map((raw) => ImportedCookieSchema.parse(raw))).toEqual([
+      {
+        domain: 'Example.COM',
+        name: 'sid',
+        value: 'fixture',
+        path: '/my app/',
+        secure: true,
+        httpOnly: true,
+        expires: 2000000000.5
+      },
+      {
+        domain: '.例え.jp',
+        name: 'lang',
+        value: 'ja',
+        path: '/文档',
+        secure: false,
+        httpOnly: false,
+        expires: undefined
+      }
+    ])
+
+    const storageState = parsePortableBrowserData(
+      '\uFEFF' + JSON.stringify({ cookies: [{ domain: 'Example.COM', name: 'sid', value: 'fixture' }], origins: [] })
+    )
+    expect(storageState.cookies).toHaveLength(1)
+    expect(matchesImportDomain('xn--r8jz45g.jp', ['例え.jp'])).toBe(true)
+    expect(matchesImportDomain('例え.jp', ['xn--r8jz45g.jp'])).toBe(true)
+  })
 })
 
 describe('Foreign browser SQLite import', () => {
@@ -463,5 +496,117 @@ describe('Foreign browser SQLite import', () => {
       value: 'fixture',
       expirationDate: 2000000000
     })
+  })
+
+  it('imports valid JSON storage-state cookies with mixed-case or IDN domains and spaced or non-ASCII paths while rejecting malformed hosts and paths', async () => {
+    const file = path.join(root, 'storage-state.json')
+    await writeFile(
+      file,
+      JSON.stringify({
+        cookies: [
+          {
+            domain: 'Example.COM',
+            name: 'sid',
+            value: 'fixture',
+            path: '/my app/',
+            secure: true,
+            httpOnly: true,
+            expires: 2000000000.5
+          },
+          {
+            domain: '.例え.jp',
+            name: 'lang',
+            value: 'ja',
+            path: '/文档/报告',
+            secure: true,
+            httpOnly: false
+          },
+          { domain: 'evil.com:443', name: 'badport', value: '1', path: '/', secure: true },
+          { domain: 'example.com', name: 'badpath', value: '1', path: '/app?injected=1', secure: true },
+          { domain: 'user@example.com', name: 'baduser', value: '1', path: '/', secure: true }
+        ],
+        origins: []
+      }),
+      'utf8'
+    )
+
+    const result = await importBrowserData(
+      { history: false, cookies: true, localStorage: false, domains: [] },
+      file,
+      new AbortController().signal
+    )
+
+    expect(result.cookies).toEqual({ imported: 2, skipped: 0, failed: 3, unsupported: false })
+    const target = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
+    expect(vi.mocked(target.cookies.set).mock.calls.map(([cookie]) => cookie)).toEqual([
+      {
+        url: 'https://example.com/my%20app/',
+        name: 'sid',
+        value: 'fixture',
+        path: '/my app/',
+        secure: true,
+        httpOnly: true,
+        expirationDate: 2000000000.5,
+        sameSite: 'unspecified'
+      },
+      {
+        url: 'https://xn--r8jz45g.jp/%E6%96%87%E6%A1%A3/%E6%8A%A5%E5%91%8A',
+        domain: '.xn--r8jz45g.jp',
+        name: 'lang',
+        value: 'ja',
+        path: '/文档/报告',
+        secure: true,
+        httpOnly: false,
+        sameSite: 'unspecified'
+      }
+    ])
+  })
+
+  it('imports valid cookies with mixed-case or IDN domains and spaced or non-ASCII paths while rejecting malformed hosts and paths', async () => {
+    const file = path.join(root, 'cookies.txt')
+    await writeFile(
+      file,
+      [
+        '\uFEFF# Netscape HTTP Cookie File',
+        '   ',
+        '#HttpOnly_Example.COM\tFALSE\t/my app/\tTRUE\t2000000000.5\tsid\tfixture',
+        '.例え.jp\tTRUE\t/文档/报告\tTRUE\t-1\tlang\tja',
+        'evil.com:443\tFALSE\t/\tTRUE\t0\tbadport\t1',
+        'example.com\tFALSE\t/app?injected=1\tTRUE\t0\tbadpath\t1',
+        'user@example.com\tFALSE\t/\tTRUE\t0\tbaduser\t1'
+      ].join('\n'),
+      'utf8'
+    )
+
+    const result = await importBrowserData(
+      { history: false, cookies: true, localStorage: false, domains: [] },
+      file,
+      new AbortController().signal
+    )
+
+    expect(result.cookies).toEqual({ imported: 2, skipped: 0, failed: 3, unsupported: false })
+    const target = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
+    expect(vi.mocked(target.cookies.set).mock.calls.map(([cookie]) => cookie)).toEqual([
+      {
+        url: 'https://example.com/my%20app/',
+        name: 'sid',
+        value: 'fixture',
+        path: '/my app/',
+        secure: true,
+        httpOnly: true,
+        expirationDate: 2000000000.5,
+        sameSite: 'unspecified'
+      },
+      {
+        url: 'https://xn--r8jz45g.jp/%E6%96%87%E6%A1%A3/%E6%8A%A5%E5%91%8A',
+        domain: '.xn--r8jz45g.jp',
+        name: 'lang',
+        value: 'ja',
+        path: '/文档/报告',
+        secure: true,
+        httpOnly: false,
+        sameSite: 'unspecified'
+      }
+    ])
   })
 })

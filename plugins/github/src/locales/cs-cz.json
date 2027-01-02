@@ -401,6 +401,7 @@
   "pr.state.closed": "Zavřeno",
   "pr.state.draft": "KONCEPT",
   "pr.state.merged": "Sloučeno",
+  "pr.state.queued": "Ve frontě",
   "pr.tabs.artifacts": "Artefakty",
   "pr.tabs.checks": "Kontroly",
   "pr.tabs.overview": "Přehled",

@@ -92,11 +92,11 @@ import {
   synthesizeLegacyHistoryTaskPlans
 } from '@main/utils/taskPlanProjection'
 import {
-  extractFtsTokens,
   extractMatchTerms,
   extractShortTerms,
+  ftsTermSpellings,
   needsLikeFallback,
-  toFtsLikePattern,
+  toFtsLikePatterns,
   toFtsMatchQuery
 } from '@main/utils/trigramFtsQuery'
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
@@ -446,7 +446,7 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     'sessionId', ${sessionMessagesTable.sessionId},
     'role', ${sessionMessagesTable.role},
     'data', json_set(
-      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced'),
+      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.handoffSuppressed', '$.nativePlaced'),
       '$.parts',
       json((
         select json_group_array(json(ordered.payload)) from (
@@ -778,6 +778,7 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.deliveryReplyAnchor
   delete result.nativePlaced
   delete result.locallyHandled
+  delete result.handoffSuppressed
   delete result.stagedFollowup
   return result
 }
@@ -1157,6 +1158,23 @@ export class AgentSessionMessageService {
         )
       )
       .run()
+  }
+
+  /**
+   * Mark messages from a delta-handoff-suppressed maintenance turn (e.g. inline `/compact`)
+   * so branch resolution keeps `lastSeenMessageId` ahead of the undelivered cross-agent delta.
+   */
+  markHandoffSuppressed(sessionId: string, messageIds: readonly string[]): void {
+    const ids = [...new Set(messageIds.filter(Boolean))]
+    if (ids.length === 0) return
+    application.get('DbService').withWriteTx((tx) => {
+      tx.update(sessionMessagesTable)
+        .set({
+          data: sql`json_set(CASE WHEN json_valid(${sessionMessagesTable.data}) THEN ${sessionMessagesTable.data} ELSE '{}' END, '$.handoffSuppressed', json('true'))`
+        })
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), inArray(sessionMessagesTable.id, ids)))
+        .run()
+    })
   }
 
   inputBinding(sessionId: string, messageId: string) {
@@ -1973,6 +1991,7 @@ export class AgentSessionMessageService {
           ]
         : [])
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   readEditSnapshotTx(tx: DbOrTx, sessionId: string, messageId: string) {
@@ -2947,7 +2966,14 @@ export class AgentSessionMessageService {
       ? sql`s.agent_id IS NOT NULL AND a.id IS NOT NULL AND a.deleted_at IS NULL`
       : sql`1 = 1`
     const matchQuery = toFtsMatchQuery(query.q)
-    const snippetTerms = [...extractMatchTerms(query.q), ...extractShortTerms(query.q)]
+    const shortTerms = extractShortTerms(query.q)
+    const snippetTerms = [...extractMatchTerms(query.q), ...shortTerms.flatMap(ftsTermSpellings)]
+
+    const searchableTextContains = (term: string) =>
+      sql`(${sql.join(
+        toFtsLikePatterns(term).map((pattern) => sql`sm.searchable_text LIKE ${pattern} ESCAPE '\\'`),
+        sql` OR `
+      )})`
 
     const scanLimit = Math.max(limit, 20) * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
     const fastLimit = Math.min(Math.max(limit * 3, 40), scanLimit)
@@ -2967,9 +2993,7 @@ export class AgentSessionMessageService {
     // Two-stage adaptive dedup: fast bounded fetch first; escalate to single-pass ROW_NUMBER() CTE only if noisy sessions saturate fastLimit.
     const fetchDistinctMatchRows = (shortTerms: string[]): SessionMessageSearchRow[] => {
       if (!matchQuery) return []
-      const shortTermConditions = shortTerms.map(
-        (term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`
-      )
+      const shortTermConditions = shortTerms.map(searchableTextContains)
       const shortTermSql =
         shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``
 
@@ -3042,9 +3066,9 @@ export class AgentSessionMessageService {
 
     let rows: SessionMessageSearchRow[]
     if (needsLikeFallback(query.q)) {
-      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
+      const terms = shortTerms.slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
       if (terms.length === 0) return []
-      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
+      const conditions = terms.map(searchableTextContains)
       rows = database.all<SessionMessageSearchRow>(sql`
         WITH ranked_candidates AS (
           SELECT
@@ -3081,11 +3105,13 @@ export class AgentSessionMessageService {
         LIMIT ${limit}
       `)
       return rows.map((row) =>
-        mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
+        mapSessionMessageSearchRow(
+          row,
+          buildSearchSnippet(row.searchableText, terms.flatMap(ftsTermSpellings), 'substring')
+        )
       )
     }
 
-    const shortTerms = extractShortTerms(query.q)
     rows = fetchDistinctMatchRows(shortTerms)
     if (rows.length === 0 && shortTerms.length > 0) {
       rows = fetchDistinctMatchRows([])
@@ -4888,6 +4914,7 @@ export class AgentSessionMessageService {
       if (existingRow.data.deliveryReplyAnchor) data.deliveryReplyAnchor = existingRow.data.deliveryReplyAnchor
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
+      if (existingRow.data.handoffSuppressed) data.handoffSuppressed = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,

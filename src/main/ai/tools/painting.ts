@@ -15,6 +15,7 @@
  * propagates as the cancellation it is rather than a retryable error.
  */
 
+import { APICallError, RetryError } from 'ai'
 import * as z from 'zod'
 
 import { application } from '@application'
@@ -56,6 +57,13 @@ export type PaintingResult = GenerateImageOutput | PaintingError
 
 /** Transient failure (provider/network hiccup) — a retry can succeed. */
 export const PAINTING_ERROR_NOTE = 'Image generation failed (provider error); retry or inform the user.'
+
+/**
+ * Permanent provider rejection (e.g. HTTP 422 invalid request): repeating the same request fails
+ * identically, so the note must steer away from a retry loop.
+ */
+export const PAINTING_NON_RETRYABLE_ERROR_NOTE =
+  'Image generation failed (non-retryable provider error); do not retry — inform the user.'
 
 /**
  * The provider answered but returned no usable image. It may already have been billed, so the model
@@ -206,6 +214,18 @@ function extractParamValues(
   return Object.fromEntries([...regularEntries, ...pairedSizeEntries])
 }
 
+const MAX_ERROR_CHAIN_DEPTH = 10
+
+/** The SDK retry wrapper keeps the final attempt in `lastError`, not `cause`. */
+function isNonRetryableProviderError(error: unknown): boolean {
+  let current: unknown = error
+  for (let depth = 0; depth < MAX_ERROR_CHAIN_DEPTH && current instanceof Error; depth++) {
+    if (APICallError.isInstance(current)) return current.isRetryable === false
+    current = RetryError.isInstance(current) ? current.lastError : current.cause
+  }
+  return false
+}
+
 async function resolveInputImages(
   imageIds: readonly string[],
   support: ConfiguredPaintingModel['support']
@@ -272,6 +292,8 @@ export async function generateImageFromPrompt(
     // retryable error that keeps the tool loop running after the request was already aborted.
     if (signal?.aborted || isAbortError(error)) throw error
     logger.error('AiService.generateImage failed', error as Error, { uniqueModelId })
-    return { error: isImageResponseContractError(error) ? PAINTING_UNUSABLE_RESPONSE_NOTE : PAINTING_ERROR_NOTE }
+    if (isImageResponseContractError(error)) return { error: PAINTING_UNUSABLE_RESPONSE_NOTE }
+    if (isNonRetryableProviderError(error)) return { error: PAINTING_NON_RETRYABLE_ERROR_NOTE }
+    return { error: PAINTING_ERROR_NOTE }
   }
 }

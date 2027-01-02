@@ -33,10 +33,19 @@ const logger = loggerService.withContext('miniAppArchive')
 
 const MAX_ENTRIES = 2000
 const MANIFEST_NAME = 'manifest.json'
+const MACOSX_METADATA_DIR = '__MACOSX'
+const DS_STORE_NAME = '.DS_Store'
 const S_IFMT = 0xf000
 const S_IFLNK = 0xa000
 const S_IFREG = 0x8000
 const S_IFDIR = 0x4000
+
+// macOS Finder / Archive Utility writes `__MACOSX/` and `.DS_Store` alongside
+// user files; skip them for root detection and unpacking after security scans.
+function isIgnoredOsMetadata(name: string): boolean {
+  const segments = name.split('/').filter(Boolean)
+  return segments[0] === MACOSX_METADATA_DIR || segments.includes(DS_STORE_NAME)
+}
 
 /**
  * Tolerate the common "zipped the folder" mistake: exactly one top-level
@@ -153,7 +162,7 @@ async function scanArchive(zip: StreamZip.StreamZipAsync): Promise<{ prefix: str
     }
   }
 
-  const names = entries.map((e) => e.name)
+  const names = entries.map((e) => e.name).filter((name) => !isIgnoredOsMetadata(name))
   const prefix = resolvePrefix(names)
   for (const name of names) {
     const rel = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name
@@ -197,7 +206,9 @@ async function scanArchive(zip: StreamZip.StreamZipAsync): Promise<{ prefix: str
  * is what the package claims. This counts what actually inflates.
  */
 async function extractEntries(zip: StreamZip.StreamZipAsync, prefix: string, destDir: string): Promise<void> {
-  const entries = Object.values(await zip.entries()).filter((e) => e.name.startsWith(prefix) && e.name !== prefix)
+  const entries = Object.values(await zip.entries()).filter(
+    (e) => !isIgnoredOsMetadata(e.name) && e.name.startsWith(prefix) && e.name !== prefix
+  )
   const root = path.resolve(destDir)
   // node-stream-zip refuses `..`, absolute and drive names while reading the table; the
   // invariant is asserted here too, where the write happens, so it never depends on that.

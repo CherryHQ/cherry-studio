@@ -215,6 +215,7 @@ export interface MessageErrorDetailInput {
 
 export interface OpenAgentToolFlowInput {
   toolCallId: string
+  taskId?: string
   toolName?: string
   title?: string
   agentId?: string

@@ -21,22 +21,32 @@ export const PortableBrowserDataSchema = z.object({
 })
 
 export function parsePortableBrowserData(text: string): z.infer<typeof PortableBrowserDataSchema> {
-  if (text.trimStart().startsWith('{')) return PortableBrowserDataSchema.parse(JSON.parse(text))
+  const normalized = text.startsWith('\uFEFF') ? text.slice(1) : text
+  if (normalized.trimStart().startsWith('{')) return PortableBrowserDataSchema.parse(JSON.parse(normalized))
   const cookies: unknown[] = []
-  for (let line of text.split(/\r?\n/)) {
+  for (let line of normalized.split(/\r?\n/)) {
+    if (!line.trim()) continue
     const httpOnly = line.startsWith('#HttpOnly_')
     if (httpOnly) line = line.slice(10)
-    if (!line || line.startsWith('#')) continue
+    else if (line.startsWith('#')) continue
     const fields = line.split('\t')
     if (fields.length !== 7) throw new Error('Invalid Netscape cookie file')
     const [domain, includeSubdomains, cookiePath, secure, expires, name, value] = fields
-    if (!['TRUE', 'FALSE'].includes(includeSubdomains) || !['TRUE', 'FALSE'].includes(secure) || !/^\d+$/.test(expires))
+    const includeSubdomainsFlag = includeSubdomains.toUpperCase()
+    const secureFlag = secure.toUpperCase()
+    const parsedExpires = /^-?\d+(?:\.\d+)?$/.test(expires) ? Number(expires) : Number.NaN
+    if (
+      !['TRUE', 'FALSE'].includes(includeSubdomainsFlag) ||
+      !['TRUE', 'FALSE'].includes(secureFlag) ||
+      !Number.isFinite(parsedExpires)
+    ) {
       throw new Error('Invalid Netscape cookie flags')
+    }
     cookies.push({
-      domain: includeSubdomains === 'TRUE' ? `.${domain.replace(/^\./, '')}` : domain.replace(/^\./, ''),
+      domain: includeSubdomainsFlag === 'TRUE' ? `.${domain.replace(/^\./, '')}` : domain.replace(/^\./, ''),
       path: cookiePath,
-      secure: secure === 'TRUE',
-      expires: Number(expires) || undefined,
+      secure: secureFlag === 'TRUE',
+      expires: parsedExpires > 0 ? parsedExpires : undefined,
       name,
       value,
       httpOnly
@@ -45,12 +55,30 @@ export function parsePortableBrowserData(text: string): z.infer<typeof PortableB
   return PortableBrowserDataSchema.parse({ cookies })
 }
 
+export function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function normalizeMatchDomain(value: string): string {
+  const trimmed = value.trim().replace(/^\./, '')
+  if (!trimmed || hasControlChar(trimmed) || /[\s/?#\\@:]/.test(trimmed)) return trimmed.toLowerCase()
+  try {
+    return new URL(`http://${trimmed}/`).hostname
+  } catch {
+    return trimmed.toLowerCase()
+  }
+}
+
 export function matchesImportDomain(hostname: string, domains: readonly string[]): boolean {
-  const host = hostname.toLowerCase().replace(/^\./, '')
+  const host = normalizeMatchDomain(hostname)
   return (
     domains.length === 0 ||
     domains.some((domain) => {
-      const candidate = domain.toLowerCase().replace(/^\./, '')
+      const candidate = normalizeMatchDomain(domain)
       return host === candidate || host.endsWith(`.${candidate}`)
     })
   )

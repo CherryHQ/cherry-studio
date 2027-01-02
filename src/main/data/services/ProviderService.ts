@@ -18,9 +18,9 @@ import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteError
 import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
-  clearDeletedCompressionModelsTx,
   clearDeletedLocalAgentModelsTx,
-  type CompressionModelChanges,
+  clearDeletedModelReferencesTx,
+  createModelDeletionReferenceChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -249,37 +249,64 @@ function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
 
 function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[], previous: ApiKeyEntry[] = []) {
   const prior = new Map(previous.map((entry) => [entry.id, entry.key]))
+  const previousById = new Map(previous.map((entry) => [entry.id, entry]))
+  // Resolve each retained stored credential once, before any vault write: setSecretTx overwrites the
+  // same vault path, so reading it afterwards would return the replacement, and resolving it in each
+  // phase would decrypt the same secret several times per save. Entries this write removes are never
+  // resolved at all.
+  const keptIds = new Set(entries.map((entry) => entry.id))
+  // The raw stored value as well as its plaintext: a caller echoing a row hands back the vault
+  // reference, and comparing that against the decrypted value would read as a replacement.
+  const rawById = new Map(previous.map((entry) => [entry.id, entry.key]))
+  const previousPlaintext = new Map<string, string>()
+  for (const entry of previous) {
+    if (!keptIds.has(entry.id)) continue
+    previousPlaintext.set(
+      entry.id,
+      application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), entry.key)
+    )
+  }
   const normalized = normalizeApiKeyEntries(
-    entries.map((entry) => ({
-      ...entry,
-      key: (() => {
-        const current = prior.get(entry.id)
-        const input = entry.key.trim()
-        if (
-          current &&
-          (!input ||
-            input === current ||
-            input ===
-              maskSecret(
-                current,
-                application.get('VaultService').getMaskedHintTx(tx, providerApiKey(providerId, entry.id))
-              ))
-        ) {
-          return application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), current)
-        }
-        return input
-      })()
-    }))
+    entries.map((entry) => {
+      return {
+        ...entry,
+        key: (() => {
+          const current = previousPlaintext.get(entry.id)
+          const input = entry.key.trim()
+          if (
+            current &&
+            (!input ||
+              input === current ||
+              input === rawById.get(entry.id) ||
+              input ===
+                maskSecret(
+                  current,
+                  application.get('VaultService').getMaskedHintTx(tx, providerApiKey(providerId, entry.id))
+                ))
+          ) {
+            return current
+          }
+          return input
+        })()
+      }
+    })
   )
   const result = normalized.map((entry) => {
     const path = providerApiKey(providerId, entry.id)
     const old = prior.get(entry.id)
     prior.delete(entry.id)
     const key =
-      old && isVaultRef(old) && entry.key === application.get('VaultService').getSecretTx(tx, path, old)
+      old && isVaultRef(old) && entry.key === previousPlaintext.get(entry.id)
         ? old
         : application.get('VaultService').setSecretTx(tx, path, entry.key, old)
-    return { ...entry, key: key! }
+    // The revision names the credential, so only the stored row decides it: a caller echoes the
+    // entry it read (revision included), and trusting that echo would keep a replaced key's
+    // identity, letting evidence for the old credential read as current. Compare the resolved
+    // values, which is what "same credential" means once vault references are in play.
+    const stored = previousById.get(entry.id)
+    const keepsCredential = Boolean(stored) && previousPlaintext.get(entry.id) === entry.key
+    const revision = keepsCredential ? stored?.revision : uuidv4()
+    return { ...entry, key: key!, ...(revision ? { revision } : {}) }
   })
   for (const [id, value] of prior) {
     if (isVaultRef(value)) application.get('VaultService').deleteSecretTx(tx, providerApiKey(providerId, id))
@@ -1178,7 +1205,10 @@ class ProviderService {
         const updatedEntry = {
           ...entry,
           ...(updates.isEnabled !== undefined ? { isEnabled: updates.isEnabled } : {}),
-          ...(nextKeyValue ? { key: nextKeyValue } : {})
+          ...(nextKeyValue ? { key: nextKeyValue } : {}),
+          // Only the edited entry is touched: a metadata edit backfills the durable revision a
+          // legacy entry lacks, a credential replacement rotates it, siblings stay as they are.
+          revision: Boolean(nextKeyValue) && nextKeyValue !== entry.key ? uuidv4() : (entry.revision ?? uuidv4())
         }
 
         if (updates.label !== undefined) {
@@ -1260,7 +1290,7 @@ class ProviderService {
     const defaultModelIds = getUserDefaultModelIds()
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const referenceChanges = createModelDeletionReferenceChanges()
     const preferences = application.get('PreferenceService')
     const { deletedModelCount, redactionSettings } = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
@@ -1307,7 +1337,7 @@ class ProviderService {
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
         ...clearDeletedLocalAgentModelsTx(tx, providerModelIds)
       ]
-      clearDeletedCompressionModelsTx(tx, providerModelIds, compressionChanges)
+      clearDeletedModelReferencesTx(tx, providerModelIds, referenceChanges)
 
       // DB-only: drop the logo slot's ref (the file is preserved per the
       // file layer's policy). The FK cascade would also clear it on row delete;
@@ -1337,7 +1367,7 @@ class ProviderService {
         .catch(() => logger.warn('Failed to sync redaction exemptions after provider deletion'))
     }
     if (deletedModelCount > 0) pinService.notifyPurged()
-    notifyModelsDeleted(providerModelIds, affectedSessionIds, compressionChanges)
+    notifyModelsDeleted(providerModelIds, affectedSessionIds, referenceChanges)
 
     logger.info('Deleted provider', { providerId })
   }

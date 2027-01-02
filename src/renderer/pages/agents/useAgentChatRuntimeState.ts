@@ -358,7 +358,7 @@ export function useAgentChatRuntimeState({
         ? t(editFailureKeys[editReason])
         : forkReason
           ? agentSessionForkReasonLabel(t, forkReason)
-          : originalError
+          : undefined
       const details = [
         description,
         error instanceof IpcError ? `code: ${error.code}` : undefined,
@@ -372,7 +372,7 @@ export function useAgentChatRuntimeState({
       const notification: ToastConfig = {
         title: t('agent.edit_resend.label'),
         description,
-        details,
+        cause: error,
         timeout: 0,
         action: {
           label: t('common.copy'),
@@ -638,7 +638,12 @@ export function useAgentChatRuntimeState({
           throw error
         }
       }
-      await refresh()
+      try {
+        await refresh()
+      } catch (error) {
+        // The decision is already delivered; a stale or failed refresh must not report it as unsent.
+        logger.warn('Failed to refresh history after tool approval response', { approvalId, sessionId, error })
+      }
     },
     [refresh, removeOptimisticAskUserQuestionInput, sendMessage, sessionId, streamTopicId]
   )

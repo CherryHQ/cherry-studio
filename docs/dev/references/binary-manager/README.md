@@ -20,7 +20,7 @@ English | [中文](README.zh.md)
 
 - **Lifecycle & orchestration (`@ref src/main/services/binaryManager/BinaryManager.ts#BinaryManager`)**: Sole authority for `getToolSnapshots()`, `installByName()`, `addCustomTool()`, `removeTool()`, installed-size scanning, and the isolated mise environment (`buildIsolatedEnv()`, `feature.binary.install_settings`).
 - **Fixed catalog vs. custom registry**: Fixed tools (`PRESETS_BINARY_TOOLS` and Code CLIs) live in code-owned `FIXED_CATALOG` and write zero Preference. User-added custom tools (`CustomToolDefinition`) persist in `feature.binary.tools` Preference — written exclusively by main, with a one-time post-`onAllReady` `normalizeCustomDefinitions()` hygiene pass that never mutates the filesystem.
-- **Domain-owned exceptions**: `LocalAgentInstallService` owns user-system installation of Code CLI presets (never routed through `installByName()`); local model weights and shared inference runtimes belong to `LocalModelService`, not `BinaryManager`. The bundled `mise` binary is internal infrastructure, not a managed tool.
+- **Domain-owned exceptions**: `LocalAgentInstallService` owns system-first installation of Code CLI presets (never routed through `installByName()`), and may fall back to `BinaryManager.installManagedNpmCli()` (using Cherry's isolated Node 24 runtime with `NPM_CONFIG_ENGINE_STRICT=true`) when system `npm` is missing or rejects an npm Code CLI preset with `EBADENGINE`, or when upgrading an existing mise-managed npm Code CLI; local model weights and shared inference runtimes belong to `LocalModelService`, not `BinaryManager`. The bundled `mise` binary is internal infrastructure, not a managed tool.
 - **Session caches & IPC**: `feature.binary.install_states`, `feature.binary.latest_versions`, and `feature.binary.installed_sizes` are main-owned internal caches. Renderer controls route through IpcApi (`src/shared/ipc/schemas/binary.ts`, `src/main/ipc/handlers/binary.ts`) and refresh on `binary.availability_changed`.
 
 ## Domain model
@@ -64,7 +64,7 @@ type ManagedBinaryApplication =
 - **No `state.json` or startup reconcile**: Never auto-install binaries on startup or persist machine-local application facts in Preference.
 - **No `BinaryBackend` wrapper or consumer-side mise calls**: Never shell out to `mise`, write `feature.binary.tools`, or scan binary directories from consumer services; call `BinaryManager` and `application.getPath()`.
 - **No ambient GitHub token forwarding**: `buildIsolatedEnv()` never forwards `GITHUB_TOKEN`/`GH_TOKEN`; opt in only via `feature.binary.install_settings.githubToken` or `CHERRY_GITHUB_TOKEN`.
-- **No shadow installs or `availability`-driven mutation**: Never route `LocalAgentInstallService` through `installByName()`, never drive Update/Uninstall from `availability` alone, and never offer `definitionOnly` before a typed `cleanup_blocked` result.
+- **No shadow installs or `availability`-driven mutation**: Never route `LocalAgentInstallService` through `installByName()` (use only the controlled `installManagedNpmCli()` fallback for npm Code CLI presets when system `npm` is missing, rejects with `EBADENGINE`, or upgrades an existing mise-managed copy), never drive Update/Uninstall from `availability` alone, and never offer `definitionOnly` before a typed `cleanup_blocked` result.
 
 ## Documentation map
 

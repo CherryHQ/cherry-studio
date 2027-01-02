@@ -20,6 +20,8 @@ import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import type { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import { toast } from '@renderer/services/toast'
+import { getProviderDisplayName } from '@renderer/utils/naming'
+import { getProviderSearchString, matchesProviderQuery } from '@renderer/utils/providerSearch'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_REDACTION_BUNDLE_ID } from '@shared/data/presets/localModel'
 import type { RedactionFailureMode } from '@shared/data/types/redaction'
@@ -201,19 +203,28 @@ function DetectionLayers({ controller }: { controller: RedactionController }) {
   )
 }
 
+type ExemptionOption = ComboboxOption<{ searchText?: string }>
+
+function matchesExemptionOption(option: ExemptionOption, search: string): boolean {
+  const haystack = option.searchText ?? [option.label, option.value, option.description].filter(Boolean).join(' ')
+  return matchesProviderQuery(haystack, search)
+}
+
 function ExemptionPicker({
   title,
   description,
   searchPlaceholder,
   selected,
   options,
+  filterOption,
   onChange
 }: {
   title: string
   description: string
   searchPlaceholder: string
   selected: string[]
-  options: ComboboxOption[]
+  options: ExemptionOption[]
+  filterOption?: (option: ExemptionOption, search: string) => boolean
   onChange: (id: string, exempt: boolean) => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -253,6 +264,7 @@ function ExemptionPicker({
             aria-label={title}
             value={selected}
             options={[...missing, ...options]}
+            filterOption={filterOption}
             onChange={changeSelection}
             placeholder={t('common.select')}
             emptyText={t('common.no_results')}
@@ -304,12 +316,14 @@ function Exemptions({ controller }: { controller: RedactionController }) {
         description={t('settings.redaction.exemptions.providers.desc')}
         searchPlaceholder={t('settings.provider.search')}
         selected={settings.exemptProviderIds}
-        options={providers.map(({ id, name }) => ({
-          value: id,
-          label: name,
-          description: id,
-          icon: <ProviderIcon id={id} />
+        options={providers.map((provider) => ({
+          value: provider.id,
+          label: getProviderDisplayName(provider),
+          description: provider.id,
+          searchText: [getProviderSearchString(provider), getProviderDisplayName(provider), provider.name].join(' '),
+          icon: <ProviderIcon id={provider.id} />
         }))}
+        filterOption={matchesExemptionOption}
         onChange={controller.setProviderExemption}
       />
       <ExemptionPicker

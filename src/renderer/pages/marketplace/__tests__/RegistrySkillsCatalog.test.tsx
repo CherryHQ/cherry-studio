@@ -1,3 +1,4 @@
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ScrollArea } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
+import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 
 import type { SkillRegistrySource } from '../registrySkills'
 import { RegistrySkillsCatalog } from '../RegistrySkillsCatalog'
@@ -47,6 +49,7 @@ function Catalog() {
 
 beforeEach(async () => {
   await i18next.changeLanguage('en-us')
+  MockUseDataApiUtils.resetMocks()
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
   Element.prototype.scrollTo = vi.fn()
   vi.mocked(ipcApi.request).mockReset()
@@ -331,4 +334,132 @@ it('groups claude-plugins by repo and preserves distinct paths for matching name
       installSources: ['claude-plugins:anthropics/skills/two/pdf', 'claude-plugins:anthropics/skills/extra/pdf']
     })
   )
+})
+
+it('marks a canonical lowercase skills.sh entry as installed for a legacy mixed-case install only when aliased', async () => {
+  const user = userEvent.setup()
+  const makeInstalledSkill = (id: string, sourceUrl: string): InstalledSkill => ({
+    id,
+    name: 'de-AI-writing',
+    description: null,
+    folderName: 'skill-de-ai-writing-17429bd6',
+    source: 'plugin',
+    sourceUrl,
+    sourcePluginId: 'skill-de-ai-writing-17429bd6',
+    namespace: null,
+    author: null,
+    version: '1.0.0',
+    sourceTags: [],
+    contentHash: 'hash',
+    isGlobalEnabled: true,
+    mirrorEnabled: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    isEnabled: true
+  })
+
+  MockUseDataApiUtils.mockQueryData('/skills', [
+    makeInstalledSkill('installed-mixed', 'https://skills.sh/owner/repo/de-AI-writing')
+  ])
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        page: 0,
+        hasMore: false,
+        skills: [
+          { source: 'owner/repo', skillId: 'de-ai-writing', name: 'de-AI-writing', installs: 10 },
+          { source: 'owner/repo', skillId: 'other-skill', name: 'other-skill', installs: 5 }
+        ]
+      })
+    }))
+  )
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <RegistrySkillsCatalog source="skills.sh" query="" active />
+    </SWRConfig>
+  )
+  const opener = await screen.findByRole('button', { name: /owner\/repo/ })
+  vi.mocked(ipcApi.request).mockResolvedValueOnce([
+    {
+      name: 'de-AI-writing',
+      description: 'Unified descriptor',
+      installSource: 'skills.sh:owner/repo/de-ai-writing',
+      aliasInstallSources: ['skills.sh:owner/repo/de-AI-writing']
+    },
+    {
+      name: 'other-skill',
+      description: 'Another skill',
+      installSource: 'skills.sh:owner/repo/other-skill'
+    }
+  ])
+  await user.click(opener)
+  await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'de-AI-writing' })).toBeNull())
+  expect(screen.getByRole('button', { name: /de-AI-writing.*Installed/i })).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: 'other-skill' })).toBeEnabled()
+  cleanup()
+
+  MockUseDataApiUtils.mockQueryData('/skills', [
+    makeInstalledSkill('installed-distinct', 'https://skills.sh/owner/distinct/de-AI-writing')
+  ])
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        page: 0,
+        hasMore: false,
+        skills: [
+          { source: 'owner/distinct', skillId: 'de-AI-writing', name: 'de-AI-writing', installs: 10 },
+          { source: 'owner/distinct', skillId: 'de-ai-writing', name: 'de-ai-writing', installs: 5 }
+        ]
+      })
+    }))
+  )
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <RegistrySkillsCatalog source="skills.sh" query="" active />
+    </SWRConfig>
+  )
+  const distinctOpener = await screen.findByRole('button', { name: /owner\/distinct/ })
+  vi.mocked(ipcApi.request).mockResolvedValueOnce([
+    { name: 'de-AI-writing', installSource: 'skills.sh:owner/distinct/de-AI-writing' },
+    { name: 'de-ai-writing', installSource: 'skills.sh:owner/distinct/de-ai-writing' }
+  ])
+  await user.click(distinctOpener)
+  await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'de-AI-writing' })).toBeNull())
+  expect(screen.getByRole('checkbox', { name: 'de-ai-writing' })).toBeEnabled()
+  cleanup()
+
+  MockUseDataApiUtils.mockQueryData('/skills', [
+    makeInstalledSkill(
+      'installed-singleton',
+      'https://skills.sh/oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-AI-writing'
+    )
+  ])
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        page: 0,
+        hasMore: false,
+        skills: [
+          {
+            source: 'oubigfa/de-ai-prompt-enhancer-writer-booster-skill',
+            skillId: 'de-ai-writing',
+            name: 'de-AI-writing',
+            installs: 10
+          }
+        ]
+      })
+    }))
+  )
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <RegistrySkillsCatalog source="skills.sh" query="" active />
+    </SWRConfig>
+  )
+  expect(await screen.findByRole('button', { name: 'Added: de-AI-writing' })).toBeDisabled()
 })

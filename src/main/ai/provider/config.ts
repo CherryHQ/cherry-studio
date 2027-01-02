@@ -209,6 +209,11 @@ function deriveImageBaseURL(provider: Provider): string {
   return normalized.endsWith(compatSuffix) ? normalized.slice(0, -compatSuffix.length) : normalized
 }
 
+/** ModelScope's image transport appends `/v1/...` to an origin, while chat uses `/v1`. */
+function deriveModelscopeImageBaseURL(provider: Provider): string {
+  return withoutTrailingApiVersion(deriveImageBaseURL(provider))
+}
+
 // ── SDK Config Building ──
 
 type ProviderConfigBuilder = (ctx: BuilderContext) => ProviderConfig | Promise<ProviderConfig>
@@ -463,10 +468,14 @@ export async function resolveProviderAiSdkConfig(
         endpoint: ctx.endpoint,
         providerSettings: {
           ...ctx.baseConfig,
-          // QwenCloud's AIGC transport hangs off the chat host; the other presets
-          // pin their origin inside their transport defaults.
+          // QwenCloud's AIGC transport hangs off the chat host; ModelScope expects
+          // the origin before `/v1` so a configured host override reaches image calls.
+          // The other presets pin their origin inside their transport defaults.
           ...(imageExtensionPreset === SystemProviderIds.qwencloud && {
             imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
+          }),
+          ...(imageExtensionPreset === SystemProviderIds.modelscope && {
+            imageBaseURL: deriveModelscopeImageBaseURL(ctx.actualProvider)
           }),
           headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
         }

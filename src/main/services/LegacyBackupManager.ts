@@ -20,7 +20,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import { Transform } from 'node:stream'
+import { type Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as path from 'path'
@@ -74,7 +74,7 @@ import type WebDav from './WebDav'
 const logger = loggerService.withContext('BackupManager')
 const DIRECT_BACKUP_VERSION = 7
 const QUIESCE_TIMEOUT_MS = 30_000
-const REMOTE_UPLOAD_IDLE_TIMEOUT_MS = 5 * 60_000
+const REMOTE_TRANSFER_IDLE_TIMEOUT_MS = 5 * 60_000
 const STALE_TEMP_ARTIFACT_AGE_MS = 24 * 60 * 60 * 1000
 const BACKUP_OPERATION_DIR_PATTERN =
   /^(?:create|lan-create|extract|webdav-download|s3-download)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -303,7 +303,7 @@ class BackupManager {
   }
 
   private createRemoteCleanupSignal(signal?: AbortSignal): AbortSignal {
-    const timeoutSignal = AbortSignal.timeout(REMOTE_UPLOAD_IDLE_TIMEOUT_MS)
+    const timeoutSignal = AbortSignal.timeout(REMOTE_TRANSFER_IDLE_TIMEOUT_MS)
     return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
   }
 
@@ -649,7 +649,7 @@ class BackupManager {
         operationSignal
       )
       const webdavClient = await this.getWebDavInstance(webdavConfig)
-      const idleTimeout = new IdleTimeoutController(REMOTE_UPLOAD_IDLE_TIMEOUT_MS)
+      const idleTimeout = new IdleTimeoutController(REMOTE_TRANSFER_IDLE_TIMEOUT_MS)
       const uploadSignal = operationSignal ? AbortSignal.any([operationSignal, idleTimeout.signal]) : idleTimeout.signal
       let result: boolean
 
@@ -1371,6 +1371,24 @@ class BackupManager {
     }
   }
 
+  private async downloadRemoteBackup(
+    destination: string,
+    openStream: (signal: AbortSignal) => Promise<Readable>
+  ): Promise<void> {
+    const idleTimeout = new IdleTimeoutController(REMOTE_TRANSFER_IDLE_TIMEOUT_MS)
+    try {
+      const stream = await openStream(idleTimeout.signal)
+      idleTimeout.reset()
+      stream.on('data', () => idleTimeout.reset())
+      await pipeline(stream, fs.createWriteStream(destination), { signal: idleTimeout.signal })
+    } catch (error) {
+      idleTimeout.signal.throwIfAborted()
+      throw error
+    } finally {
+      idleTimeout.cleanup()
+    }
+  }
+
   /**
    * Restore from a WebDAV backup
    * Downloads the backup file from WebDAV server and restores it.
@@ -1385,7 +1403,7 @@ class BackupManager {
       const downloadDir = await this.createOperationDir('webdav-download')
       const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
-        await pipeline(await webdavClient.createReadStream(filename), fs.createWriteStream(backupedFilePath))
+        await this.downloadRemoteBackup(backupedFilePath, (signal) => webdavClient.createReadStream(filename, signal))
         await this.restoreUnlocked(backupedFilePath)
       } catch (error: any) {
         logFailure(
@@ -1421,7 +1439,7 @@ class BackupManager {
       const downloadDir = await this.createOperationDir('s3-download')
       const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
-        await pipeline(await s3Client.getFileStream(filename), fs.createWriteStream(backupedFilePath))
+        await this.downloadRemoteBackup(backupedFilePath, (signal) => s3Client.getFileStream(filename, signal))
 
         logger.info(`S3 restore file downloaded successfully: ${filename}`)
         await this.restoreUnlocked(backupedFilePath)

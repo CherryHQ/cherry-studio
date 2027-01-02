@@ -12,6 +12,7 @@ import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
+import { resetReasoningParamRejectionCache } from '@main/ai/utils/reasoningParamFallback'
 import { BaseService } from '@main/core/lifecycle'
 import { translateService } from '@main/services/translate/translateService'
 import { type CustomParameter, ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -78,6 +79,7 @@ describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)',
 
   beforeEach(() => {
     reasoningRejection = undefined
+    resetReasoningParamRejectionCache()
     MockMainPreferenceServiceUtils.resetMocks()
     BaseService.resetInstances()
     mocks.manager = new AiStreamManager()

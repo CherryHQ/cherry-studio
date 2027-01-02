@@ -114,6 +114,7 @@ import {
   upstreamBodyLimit
 } from './messages/outboundMediaBudget'
 import { applyHttpTrace } from './observability'
+import { usesServerReasoningDefault } from './provider/chatReasoningDefault'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
 import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
@@ -2170,7 +2171,10 @@ export class AiService extends BaseService {
     logger.info('rerank started', { assistantId: request.assistantId, count: request.documents.length })
     const signal = request.requestOptions?.signal
 
-    const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(request)
+    const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(
+      request,
+      ENDPOINT_TYPE.JINA_RERANK
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -2378,10 +2382,12 @@ export class AiService extends BaseService {
           // with the caller's key, no job row, no result download.
           const vendorTransport = imageSupport?.modes?.[probeMode]?.vendorTransport
           probe = (async () => {
+            const resolvedEndpoint = resolveEffectiveEndpoint(provider, model, undefined, 'image')
             const { config } = await resolveProviderAiSdkConfig(provider, model, {
-              apiKeyOverride: request.apiKeyOverride
+              apiKeyOverride: request.apiKeyOverride,
+              resolvedEndpoint
             })
-            const wireModelId = resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
+            const wireModelId = resolveWireModelId(model, resolvedEndpoint.endpointType)
             const transport = resolveImageTransport(config.providerId, wireModelId, config.providerSettings)
             if (!transport) {
               throw new Error(`Image health check: no transport for '${config.providerId}' (model '${wireModelId}')`)
@@ -2427,11 +2433,7 @@ export class AiService extends BaseService {
          * @why Some custom OpenAI-compatible servers reject explicit reasoning_effort='none' even though default-effort generation succeeds
          * @revisit If OpenAI-compatible servers universally accept or ignore reasoning_effort='none'
          */
-        const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
-        const useServerReasoningDefault =
-          (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
-          (provider.presetProviderId === undefined ||
-            !providerRegistryService.isRegistryProvider(provider.presetProviderId))
+        const useServerReasoningDefault = usesServerReasoningDefault(provider, model)
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.

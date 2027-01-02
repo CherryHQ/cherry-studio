@@ -187,7 +187,7 @@ describe('AgentExecutionTimeline', () => {
     'agent.askUserQuestion.title': 'Questions from Agent',
     'agent.askUserQuestion.answered': 'answered',
     'agent.askUserQuestion.skipInterview': 'Skip interview and plan',
-    'agent.builtin.cherry_support.diagnostics.prepared': 'Cherry Support prepared an editable description.',
+    'agent.builtin.cherry_support.diagnostics.prepared': 'An editable description is ready.',
     'agent.builtin.cherry_support.diagnostics.review': 'Review diagnostic report',
     'agent.sidebar_title': 'Agents',
     'message.tools.identity_card.updated': 'Updated',
@@ -1164,7 +1164,7 @@ describe('AgentExecutionTimeline', () => {
 
       render(<ToolPartRenderer view={preparedResponse} />)
 
-      expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
+      expect(screen.getByText('An editable description is ready.')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Review diagnostic report' }))
       expect(openReport).toHaveBeenCalledWith('Draft from this tool call')
       expect(navigateToRoute).not.toHaveBeenCalled()
@@ -1174,7 +1174,7 @@ describe('AgentExecutionTimeline', () => {
     it('shows the prepared state without a dead action when no launcher is available', () => {
       render(<ToolPartRenderer view={preparedResponse} />)
 
-      expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
+      expect(screen.getByText('An editable description is ready.')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Review diagnostic report' })).not.toBeInTheDocument()
     })
   })
@@ -1583,6 +1583,7 @@ describe('AgentExecutionTimeline', () => {
       await userEvent.setup().click(button)
       expect(openAgentToolFlow).toHaveBeenCalledWith({
         toolCallId: 'call-123',
+        taskId: 'kimi-session:agent-0',
         toolName: 'Tool',
         title: 'Inspect module A'
       })
@@ -1693,6 +1694,7 @@ describe('AgentExecutionTimeline', () => {
       await user.click(jumpBtn)
       expect(openAgentToolFlow).toHaveBeenCalledWith({
         toolCallId: 'call-123',
+        taskId: 'worker-1',
         toolName: 'SendMessage',
         title: 'worker-1'
       })
@@ -1706,6 +1708,61 @@ describe('AgentExecutionTimeline', () => {
       expect(content).toHaveTextContent('Please double-check edge cases')
       expect(content).not.toHaveTextContent('delivered')
       expect(screen.queryByText('Message')).not.toBeInTheDocument()
+    })
+
+    it('opens the linked spawn flow for a subagent control jump button', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const spawnPart = {
+        type: 'dynamic-tool',
+        toolCallId: 'spawn-1',
+        toolName: 'Agent',
+        state: 'output-available',
+        input: { description: 'Inspect renderer' },
+        output: { status: 'async_launched', agentId: 'worker-1' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: { kind: 'subagent', rawName: 'Agent', description: 'Inspect renderer' }
+          }
+        }
+      } as unknown as CherryMessagePart
+      const startedEvent = {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'worker-1',
+          toolUseId: 'spawn-1',
+          status: 'in_progress',
+          title: 'Inspect renderer'
+        }
+      } as unknown as CherryMessagePart
+      const toolResponse = createToolResponse({
+        tool: { id: 'SendMessage', name: 'SendMessage', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'SendMessage',
+          action: 'message',
+          targetIds: ['worker-1'],
+          targetLabel: 'worker-1',
+          message: 'Continue work'
+        }
+      })
+      const user = userEvent.setup()
+
+      render(
+        <SubagentStatusProvider messageIds={['m1', 'm2']} rows={{ m1: [spawnPart, startedEvent], m2: [] }}>
+          <AgentExecutionTimeline view={toolResponse} />
+        </SubagentStatusProvider>
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Open subagent' }))
+      expect(openAgentToolFlow).toHaveBeenCalledWith({
+        toolCallId: 'spawn-1',
+        taskId: 'worker-1',
+        toolName: 'SendMessage',
+        title: 'Inspect renderer'
+      })
     })
 
     it('renders subagent_control wait flat status list and keeps successful stop single-line while expanding errors', async () => {

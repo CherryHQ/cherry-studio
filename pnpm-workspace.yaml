@@ -289,3 +289,12 @@ minimumReleaseAgeExclude:
   - "@isaacs/nonrecursive-glob-match@1.1.11"
   - glob@15.0.12
   - minimatch@11.0.23
+  - "@webrtc-node/webrtc@1.0.3"
+  - "@webrtc-node/webrtc-darwin-arm64@1.0.3"
+  - "@webrtc-node/webrtc-darwin-x64@1.0.3"
+  - "@webrtc-node/webrtc-linux-arm64-glibc@1.0.3"
+  - "@webrtc-node/webrtc-linux-arm64-musl@1.0.3"
+  - "@webrtc-node/webrtc-linux-x64-glibc@1.0.3"
+  - "@webrtc-node/webrtc-linux-x64-musl@1.0.3"
+  - "@webrtc-node/webrtc-win32-arm64@1.0.3"
+  - "@webrtc-node/webrtc-win32-x64@1.0.3"

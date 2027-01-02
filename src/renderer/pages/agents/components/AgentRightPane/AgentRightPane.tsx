@@ -137,7 +137,12 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
+import {
+  SESSION_ALL_SCOPE_ID,
+  SessionChangeIndex,
+  createBuiltInSessionDiffSource,
+  isAgentDiffToolPart
+} from '../../diff/agentTurnDiffModel'
 import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
@@ -166,8 +171,10 @@ import {
   isAgentPreviewPart,
   isAgentStatusPart,
   isAgentPreviewUrlSourceAfterFrontier,
-  resolveAgentTaskFlowKind
+  resolveAgentTaskFlowKind,
+  resolveAgentToolFlowAnchor
 } from './agentRightPaneProjection'
+import { AgentSessionChangesSummary } from './AgentSessionChangesSummary'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
 import {
   AgentPlanTaskList,
@@ -275,6 +282,7 @@ function isSameFileSelection(
 
 interface AgentFlowTab {
   toolCallId: string
+  taskId?: string
   toolName?: string
   title: string
   agentId?: string
@@ -521,7 +529,10 @@ const AgentWorkbenchRenderContext = createContext<{
     options: { readonly active: boolean; readonly group: WorkbenchDockGroup; readonly resizeSuspended: boolean }
   ) => ReactNode
 } | null>(null)
-const AgentRightPaneDiffRequestContext = createContext<DiffReviewTargetRequest | null>(null)
+const AgentRightPaneDiffRequestContext = createContext<{
+  readonly request: DiffReviewTargetRequest | null
+  readonly consume: (seq: number) => void
+}>({ request: null, consume: () => {} })
 
 function useAgentRightPaneMeta(): AgentRightPaneMeta {
   const value = use(AgentRightPaneMetaContext)
@@ -562,7 +573,7 @@ interface AgentRightPaneActionsProviderProps {
   sessionId?: string
   workspacePath?: string
   acceptedWorkspacePath?: string
-  replaceFlowTab: (input: AgentToolFlowOpenInput, nested?: boolean) => void
+  replaceFlowTab: (input: AgentToolFlowOpenInput, nested?: boolean) => string
   openBrowserUrl: (url: string) => void
   previewFileSelection: ArtifactPaneFileSelection | null
   requestFileSelection: RequestFileSelection
@@ -680,8 +691,8 @@ function AgentRightPaneActionsProvider({
   const openAgentToolFlow = useCallback(
     (input: AgentToolFlowOpenInput, nested = false) => {
       if (!canOpenAgentToolFlow) return
-      replaceFlowTab(input, nested)
-      panelActions.requestOpen(getFlowTabValue(input.toolCallId), { userInitiated: true })
+      const toolCallId = replaceFlowTab(input, nested)
+      panelActions.requestOpen(getFlowTabValue(toolCallId), { userInitiated: true })
     },
     [canOpenAgentToolFlow, panelActions, replaceFlowTab]
   )
@@ -1176,17 +1187,31 @@ function AgentRightPaneStateProvider({
   } | null>(null)
   const diffReviewRequest =
     diffReviewRequestState && diffReviewRequestState.sessionId === sessionId ? diffReviewRequestState.request : null
+  const diffReviewRequestSeqRef = useRef(0)
   const requestDiffReviewTarget = useCallback(
     (target?: DiffReviewTarget) => {
-      setDiffReviewRequestState((prev) => ({
+      const seq = ++diffReviewRequestSeqRef.current
+      setDiffReviewRequestState({
         sessionId,
         request: {
-          seq: (prev?.request.seq ?? 0) + 1,
+          seq,
           target
         }
-      }))
+      })
     },
     [sessionId]
+  )
+  const consumeDiffReviewTarget = useCallback(
+    (seq: number) => {
+      setDiffReviewRequestState((prev) =>
+        prev && prev.sessionId === sessionId && prev.request.seq === seq ? null : prev
+      )
+    },
+    [sessionId]
+  )
+  const diffReviewRequestContextValue = useMemo(
+    () => ({ request: diffReviewRequest, consume: consumeDiffReviewTarget }),
+    [diffReviewRequest, consumeDiffReviewTarget]
   )
   const [browserUrlState, setBrowserUrlState] = useState<{
     sessionId?: string
@@ -1294,11 +1319,17 @@ function AgentRightPaneStateProvider({
   const flowTask = useMemo(() => {
     if (!flowTab) return undefined
     return buildAgentRightPaneStatus(messages, flowStatusParts, flowTaskEvents, flowLiveness).runTasks.find(
-      (task) => task.toolUseId === flowTab.toolCallId
+      (task) => task.toolUseId === flowTab.toolCallId || (flowTab.taskId !== undefined && task.id === flowTab.taskId)
     )
   }, [flowLiveness, flowStatusParts, flowTab, flowTaskEvents, messages])
   const liveFlowBackgroundTask = useMemo(
-    () => (flowTab ? flowBackgroundTasks.find((task) => task.toolCallId === flowTab.toolCallId) : undefined),
+    () =>
+      flowTab
+        ? flowBackgroundTasks.find(
+            (task) =>
+              task.toolCallId === flowTab.toolCallId || (flowTab.taskId !== undefined && task.id === flowTab.taskId)
+          )
+        : undefined,
     [flowBackgroundTasks, flowTab]
   )
   const flowTabMeta = useMemo<WorkbenchFlowTabMeta | null>(() => {
@@ -1571,28 +1602,33 @@ function AgentRightPaneStateProvider({
   }, [fileTabs, previewFileSelection, sessionId, showFileTabs])
 
   const replaceFlowTab = useCallback(
-    (input: AgentToolFlowOpenInput, nested = false) => {
+    (input: AgentToolFlowOpenInput, nested = false): string => {
       // Snapshot identity once on open so streaming renders never rescan conversation parts.
+      const source = flowLookupSourceRef.current
+      const isSpecialFlow = input.flowKind === 'shell' || input.flowKind === 'workflow'
+      const target = isSpecialFlow
+        ? undefined
+        : resolveAgentToolFlowAnchor(source.messages, source.partsByMessageId, input)
+      const toolCallId = target?.toolCallId ?? input.toolCallId
       const resolved =
-        input.flowKind === 'shell' || input.flowKind === 'workflow' || input.agentId
+        isSpecialFlow || input.agentId
           ? undefined
-          : findAgentToolFlowMeta(
-              flowLookupSourceRef.current.messages,
-              flowLookupSourceRef.current.partsByMessageId,
-              input.toolCallId
-            )
+          : findAgentToolFlowMeta(source.messages, source.partsByMessageId, toolCallId)
+      const resolvedTitle = toolCallId !== input.toolCallId || !input.title?.trim() ? target?.title : undefined
       const nextTab: AgentFlowTab = {
-        toolCallId: input.toolCallId,
+        toolCallId,
+        ...(target?.taskId && { taskId: target.taskId }),
         toolName: input.toolName,
-        title: getFlowTabTitle(input),
-        agentId: input.agentId ?? resolved?.agentId,
-        role: input.role ?? resolved?.role,
+        title: resolvedTitle?.trim() || getFlowTabTitle(input),
+        agentId: input.agentId ?? resolved?.agentId ?? target?.agentId,
+        role: input.role ?? resolved?.role ?? target?.role,
         flowKind: input.flowKind ?? (resolved?.isShell ? 'shell' : undefined)
       }
       setFlowTabState((state) => ({
         sessionId,
         tabs: nested && state.sessionId === sessionId ? [...state.tabs, nextTab] : [nextTab]
       }))
+      return toolCallId
     },
     [sessionId]
   )
@@ -1759,7 +1795,7 @@ function AgentRightPaneStateProvider({
               messages={messages}
               partsByMessageId={partsByMessageId}
               hasOlder={hasOlder}>
-              <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
+              <AgentRightPaneDiffRequestContext value={diffReviewRequestContextValue}>
                 <RightPanelProvider
                   capabilities={capabilities}
                   scope={scope}
@@ -2242,7 +2278,7 @@ function AgentChangesRightPanel({
 }: RightPanelComponentProps<AgentRightPanelScope> & { readonly group?: WorkbenchDockGroup }) {
   const { t } = useTranslation()
   const actions = useAgentRightPaneActions()
-  const diffReviewRequest = use(AgentRightPaneDiffRequestContext)
+  const { request: diffReviewRequest, consume: consumeDiffReviewTarget } = use(AgentRightPaneDiffRequestContext)
   const sessionId = scope.meta.sessionId
   const workspacePath = scope.meta.workspacePath
 
@@ -2346,6 +2382,7 @@ function AgentChangesRightPanel({
       scope={pluginScope}
       builtInSource={builtInSource}
       targetRequest={diffReviewRequest}
+      onTargetRequestConsumed={consumeDiffReviewTarget}
       paneActions={group ? undefined : <RightPanelHeaderControls canMaximize />}
       renderHeaderMenu={
         group
@@ -2407,8 +2444,25 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
   )
   const { openAgentToolFlow } = actions
   const openNestedFlow = useCallback(
-    (input: AgentToolFlowOpenInput) => openAgentToolFlow(input, true),
-    [openAgentToolFlow]
+    (input: AgentToolFlowOpenInput) => {
+      const target = resolveAgentToolFlowAnchor(messages, partsByMessageId, input)
+      const toolCallId = target.toolCallId
+      const resolvedTitle = toolCallId !== input.toolCallId || !input.title?.trim() ? target.title : undefined
+      openAgentToolFlow(
+        {
+          ...input,
+          toolCallId,
+          ...(target.taskId && {
+            taskId: target.taskId
+          }),
+          ...(resolvedTitle?.trim() && { title: resolvedTitle.trim() }),
+          ...(target.agentId && !input.agentId && { agentId: target.agentId }),
+          ...(target.role && !input.role && { role: target.role })
+        },
+        true
+      )
+    },
+    [messages, partsByMessageId, openAgentToolFlow]
   )
   const streamTopicId = useAgentSessionStreamTopic(meta.sessionId)
   const target = useMemo(
@@ -2840,7 +2894,12 @@ function useAgentRightPaneStatus(active = true): AgentRightPaneStatus {
 interface AgentComposerStatusCapsuleProps {
   sessionId?: string
   streaming?: boolean
-  onOpenToolFlow?: (input: { toolCallId: string; title?: string; flowKind?: AgentTaskFlowKind }) => void
+  onOpenToolFlow?: (input: {
+    toolCallId: string
+    taskId?: string
+    title?: string
+    flowKind?: AgentTaskFlowKind
+  }) => void
 }
 
 export function AgentComposerStatusCapsule({
@@ -3108,6 +3167,7 @@ function AgentDetailsContent() {
   const cost = useAgentSessionCost(sessionId)
   const sessionStats = useAgentSessionStats(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
+  const turnDiffModel = useSessionChanges(sessionId)
   const desktopControls = use(DesktopControlsContext)
   const mcpActivity = useOptionalSessionMcpActivity()
   const taskConversations = useTaskConversations(!!sessionId)
@@ -3146,6 +3206,21 @@ function AgentDetailsContent() {
         onPauseMcpWatch={(subscriptionId) => void mcpActivity?.pauseWatch(subscriptionId)}
         onResumeMcpWatch={(subscriptionId) => void mcpActivity?.resumeWatch(subscriptionId)}
         onDeleteMcpWatch={(subscriptionId) => void mcpActivity?.deleteWatch(subscriptionId)}
+        changesSummary={
+          turnDiffModel && turnDiffModel.sessionFiles.length > 0 ? (
+            <AgentSessionChangesSummary
+              model={turnDiffModel}
+              onOpenChanges={
+                actions.canOpenDiffReview
+                  ? () => {
+                      actions.openDiffReview({ kind: 'scope', scopeId: SESSION_ALL_SCOPE_ID, preferSaved: true })
+                      details.dismissPopup()
+                    }
+                  : undefined
+              }
+            />
+          ) : null
+        }
         contextUsage={
           usage?.used || hasAgentSessionStats(sessionStats) || cost ? (
             <AgentContextUsageSummary

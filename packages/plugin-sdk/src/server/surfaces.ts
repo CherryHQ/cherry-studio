@@ -1,92 +1,49 @@
 import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
 import type {
-  LabeledSlot,
-  LaunchpadSlot,
-  PanelSlot,
-  SettingsLabels,
-  SlotContributionBase,
-  WorkspaceSourceSlot
-} from '@cherrystudio/protocol/domain/plugin-slots'
+  PageWindowAction,
+  SurfaceAction,
+  SurfaceCommandMetadata,
+  SurfaceCommandResult,
+  SurfaceDeclaration,
+  SurfaceHostAction,
+  SurfaceIcon,
+  SurfacePageTab,
+  SurfaceScope,
+  SurfaceSlot,
+  SurfaceSnapshotData,
+  SurfaceStatusData,
+  SurfaceValues,
+  SurfaceWorkspaceChoiceData,
+  WorkspaceProgress
+} from '@cherrystudio/protocol/plugin/surfaces'
 
-import type { PluginEventToken, SettingsFieldSchema } from '../shared'
+import type { PluginEventToken } from '../shared'
 
-export interface SurfaceScope {
-  readonly sessionId: string
-  readonly workspaceId: string | null
-  readonly environmentId: string | null
-  /** Display metadata is available only to the plugin that provisioned the environment. */
-  readonly environment?: { readonly provisionerId: string; readonly label: string }
-  readonly workspacePath: string | null
-  readonly locale: string
+export type {
+  PageWindowAction,
+  SurfaceAction,
+  SurfaceCommandResult,
+  SurfaceDeclaration,
+  SurfaceHostAction,
+  SurfaceIcon,
+  SurfacePageTab,
+  SurfaceScope,
+  SurfaceSlot,
+  SurfaceValues,
+  WorkspaceProgress
 }
 
-interface Artwork {
-  /** A filename in the verified package's assets directory. Defaults to icon.svg. */
-  readonly artwork?: string
-  /** A semantic name or local icon hint. The host falls back to the plugin icon. */
-  readonly icon?: string
+/** Both phases stay inside the Server. Preparation may read the live target, but must never write. */
+export interface SurfaceCommand extends SurfaceCommandMetadata {
+  prepare(values: SurfaceValues, signal: AbortSignal): Promise<(signal: AbortSignal) => Promise<SurfaceCommandResult>>
 }
 
-type Contribution = LabeledSlot & Artwork & { readonly labelKey: string }
+export type SurfaceBinding = SurfaceAction | SurfaceHostAction | SurfaceCommand
 
-/** Native controls call the publishing server's VersionControlContract. A package opts into each placement separately. */
-interface VersionControlSlots {
-  readonly version: 1
-  readonly changeEvent?: string
-  readonly branch?: SlotContributionBase
-  readonly header?: SlotContributionBase & Artwork & { readonly labelKey: string }
-  readonly summary?: SlotContributionBase & Artwork & { readonly labelKey: string }
-  readonly clone?: WorkspaceSourceSlot & Artwork & { readonly progressEvent?: string }
-  readonly projectSettings?: SlotContributionBase
-  readonly options?: SlotContributionBase & { readonly provisionerId: string }
-  readonly diff?: SlotContributionBase & { readonly events?: readonly string[] }
-  readonly statusTitleKey?: string
-}
-
-/** A single activation publishes the entire set together. Page code belongs to an isolated guest. */
-export interface SurfaceDeclaration {
-  readonly versionControl?: VersionControlSlots
-  readonly launchpad?: readonly (LaunchpadSlot & Artwork & { readonly route: string })[]
-  readonly panel?: PanelSlot & Artwork & { readonly titleKey: string; readonly requiresWorkspace?: boolean }
-  /** Labels are keys in these flat language bundles or literal text without a bundle. */
-  readonly i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>
-  /** Account-level guidance shared by settings and workspace creation. */
-  readonly setup?: { readonly titleKey: string; readonly recheckKey: string }
-  readonly settings?: SettingsLabels & { readonly schema: readonly SettingsFieldSchema[] }
-  readonly badge?: Contribution
-  readonly summary?: Contribution
-  readonly workspace?: WorkspaceSourceSlot &
-    Artwork & { readonly search: string; readonly empty: string; readonly more: string }
-  /** A fixed route renders a shortcut. Omit it to publish a GenUI header with the reading. */
-  readonly header?: Contribution & { readonly route?: string }
-}
-
-export interface SurfaceAction {
-  readonly ref: string
-  readonly route: string
-  readonly target: Readonly<Record<string, string | number>>
-}
-
-type DisplayValue =
-  | string
-  | number
-  | boolean
-  | null
-  | readonly DisplayValue[]
-  | { readonly [key: string]: DisplayValue }
-
-export interface SurfaceSnapshot {
-  /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
-  readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, DisplayValue>>>>
-  readonly badge?: {
-    readonly label: string
-    readonly content?: GenUiInput
-    readonly tone: 'success' | 'warning' | 'error' | 'neutral'
-  }
-  readonly header?: GenUiInput
-  readonly summary?: GenUiInput
-  readonly summaryCount?: number
-  readonly actions: readonly SurfaceAction[]
+export interface SurfaceSnapshot<
+  Action extends SurfaceBinding = SurfaceBinding
+> extends SurfaceSnapshotData<GenUiInput> {
+  readonly actions: readonly Action[]
 }
 
 export interface SurfacePageRequest {
@@ -99,35 +56,16 @@ export interface SurfacePageRequest {
   readonly query?: string
 }
 
-export type PageWindowAction =
-  | { kind: 'link'; url: string }
-  | { kind: 'workspace' }
-  | { kind: 'open-session' | 'delete-session'; sessionId: string }
-  | { kind: 'conversation'; sessionId: string; title: string; context: { id: string; content: string } }
-
 /** Only the trusted server can prepare an operation. Its callback never leaves main. */
 export type SurfacePageAction =
   | { readonly kind: 'quote'; readonly preview: string }
   | {
       readonly kind: 'command'
-      readonly preview: string
+      readonly preview?: string
       run(signal: AbortSignal): Promise<void | { data: unknown; window?: PageWindowAction }>
     }
 
-export interface WorkspaceProgress {
-  readonly statusLine?: string
-  readonly logLines?: readonly string[]
-  readonly percent?: number
-}
-
-export interface SurfaceWorkspaceChoice {
-  readonly label: string
-  readonly name: string
-  readonly path: string
-  readonly description?: string
-  readonly avatarUrl?: string
-  readonly suggestAvatarAsIcon?: boolean
-  readonly badgeKey?: string
+export interface SurfaceWorkspaceChoice extends SurfaceWorkspaceChoiceData {
   preflight(signal: AbortSignal): Promise<{ status: 'ready'; path: string } | { status: 'background' }>
   prepare(operation: {
     operationId: string
@@ -153,7 +91,15 @@ export interface SurfaceReader {
   changed(): void
 }
 
-export interface SurfaceProvider<PageModel = unknown> {
+export interface SurfaceSlotReader extends SurfaceReader {
+  readonly demand: readonly SurfaceSlot[]
+  /** Older hosts reject unknown badge fields. Only supply an action when supported. */
+  readonly supportsBadgeAction?: boolean
+  /** Older hosts reject unknown badge fields. Only set opensSummary when supported. */
+  readonly supportsBadgeSummary?: boolean
+}
+
+export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBinding = SurfaceBinding> {
   readonly workspace?: SurfaceWorkspaceSource
   /** Match changes in the Server. An in-flight slot read has no settled actions yet. */
   shouldRefresh?(
@@ -161,7 +107,7 @@ export interface SurfaceProvider<PageModel = unknown> {
     matches: <T>(token: PluginEventToken<T>, match?: (payload: T) => boolean) => boolean
   ): boolean
   /** Read-only status. The host owns rechecking and never dispatches actions from content. */
-  readStatus?(locale: string, signal: AbortSignal): Promise<{ ready: boolean; label: string; content?: GenUiInput }>
+  readStatus?(locale: string, signal: AbortSignal): Promise<SurfaceStatusData<GenUiInput>>
   /** Only verified selections may update history. Persist a stable account key separately from the live identity. */
   rememberSelection?(sessionId: string, action: SurfaceAction, signal: AbortSignal): Promise<void>
   /** Validate untrusted intent against the issued model without performing the write. */
@@ -186,5 +132,5 @@ export interface SurfaceProvider<PageModel = unknown> {
   readonly declaration: SurfaceDeclaration
   /** Stable for one account lifetime, including a new login under the same name. */
   identity(signal: AbortSignal, refresh?: boolean): Promise<string>
-  read(scope: SurfaceScope, signal: AbortSignal, reader?: SurfaceReader): Promise<SurfaceSnapshot>
+  read(scope: SurfaceScope, signal: AbortSignal, reader?: SurfaceSlotReader): Promise<SurfaceSnapshot<Action>>
 }

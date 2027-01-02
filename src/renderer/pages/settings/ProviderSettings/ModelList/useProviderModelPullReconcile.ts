@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useMutation } from '@data/hooks/useDataApi'
-import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
@@ -22,6 +21,7 @@ import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/
 
 import { chunkArray } from '../utils/chunkArray'
 import { getModelInUseAsDefaultUniqueModelId } from './errorMessage'
+import { useDefaultModelIds } from './useDefaultModelIds'
 
 const logger = loggerService.withContext('ProviderModelManageDrawer')
 
@@ -79,9 +79,6 @@ export function useProviderModelPullReconcile(providerId: string) {
   const [hasLoadedCompleteRemoteModels, setHasLoadedCompleteRemoteModels] = useState(false)
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null)
   const loadModelsSequenceRef = useRef(0)
-  const [defaultModelId] = usePreference('chat.default_model_id')
-  const [quickAssistantModelId] = usePreference('feature.quick_assistant.model_id')
-  const [translateModelId] = usePreference('feature.translate.model_id')
   const { provider, enableProvider } = useProvider(providerId)
   const { models } = useModels({ providerId })
   const { createModels, deleteModels, isCreating, isDeleting, isBulkDeleting } = useModelMutations()
@@ -93,15 +90,7 @@ export function useProviderModelPullReconcile(providerId: string) {
 
   const allModels = useMemo(() => uniqueById([...fetchedModels, ...models]), [fetchedModels, models])
   const remoteModelIds = useMemo(() => new Set(fetchedModels.map((model) => model.id)), [fetchedModels])
-  const defaultModelIds = useMemo(
-    () =>
-      new Set(
-        [defaultModelId, quickAssistantModelId, translateModelId].filter(
-          (modelId): modelId is UniqueModelId => modelId != null
-        )
-      ),
-    [defaultModelId, quickAssistantModelId, translateModelId]
-  )
+  const defaultModelIds = useDefaultModelIds()
   const removableModelIds = useMemo(
     () => models.filter((model) => !defaultModelIds.has(model.id)).map((model) => model.id),
     [defaultModelIds, models]

@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-18-official-plugin-distribution-and-server.zh.md)
 
+[Independent plugin tooling](2026-12-31-plugin-authoring-and-publication.md) shares build and archive checks with community authors. This decision owns official identity, provenance, catalog signing and admission.
+
 The [online update decision](2026-12-29-official-plugin-online-updates.md) allows reviewed releases to switch without a restart after the old instance drains. This note still governs signed releases, revocation, consent and recovery on restart.
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) restricts official packages to server entries. Distribution trust and consent stay here.
@@ -109,7 +111,7 @@ Each plugin tests its own built behavior, including actions, settings, UI contri
 
 ### Publication and trust
 
-The [Changesets proposal](../../proposed/process/2026-12-30-official-plugin-changesets.md) revisits release triggers, approval and npm readback timing.
+The [Changesets release decision](../process/2026-12-30-official-plugin-changesets.md) governs release triggers, approvals and npm retries.
 
 The package tooling owns the npm layout, file limits and integrity checks. It can pack and verify a local build without a publisher, network access or an installed plugin. The publisher signs catalog entries for those bytes. The downloader, installer and activation service consume them unchanged. Only the host decides whether to admit a package.
 
@@ -119,8 +121,8 @@ Select exactly one checked-in `plugins/*/plugin.json` by ID. Run its reviewed bu
 
 | Order | Publication contract |
 | --- | --- |
-| Schema | CI commits generated files to a snapshot, tags the version in [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
-| Package | Derive `@cherrystudio/official-github@1.0.0` from `cherry.github` and its version. Publish the exact tested `.tgz` containing `package.json`, `plugin.json` and the declared plugin tree. Keep SDK and contract exports separate. Publish with provenance in a protected job using the [official npm authorization decision](../bug-fix/2026-12-30-official-plugin-npm-auth.md). Verify the public tarball against the local bytes before admission. Only identical bytes permit retry. |
+| Schema | CI commits generated files to a snapshot, tags the version in [distribution.json](../../../../packages/agent-plugin-format/src/distribution.json) and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
+| Package | Derive `@cherrystudio/official-github@1.0.0` from `cherry.github` and its version. Publish the exact tested `.tgz` containing `package.json`, `plugin.json` and the declared plugin tree. Keep SDK and contract exports separate. Publish with provenance in a protected job using the [official npm authorization decision](../bug-fix/2026-12-30-official-plugin-npm-auth.md). Sign the tested archive after npm accepts it. When the version already exists, compare the public tarball byte for byte before reuse. |
 | Catalog | Sign and publish `catalog.json` on the protected `catalog` branch last. Serialize updates against the latest catalog. Bind sequence, expiry, channel, source SHA, platform, compatibility, capability digest, npm SHA-512 integrity and tarball length, minimum safe version and revocations. Derive the registry URL from the ID and exact version. Failed publication leaves the previous catalog usable until expiry. |
 
 The host pins one catalog key. The catalog authenticates one npm tarball. Use its integrity value for revocation. Separate npm publication from catalog authorization. Verify npm integrity before reading the bounded tarball. Match npm name and version to the manifest and catalog. Read bounded regular files under `package/` in memory. Reject links, duplicates and unexpected entries. Never install dependencies, follow dist-tags or run package scripts on the client. Require reviewed key rotation and emergency revocation drills before production. Development keys work only in isolated profiles.

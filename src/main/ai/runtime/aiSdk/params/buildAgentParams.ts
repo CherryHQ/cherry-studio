@@ -1,5 +1,5 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
-import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
+import { isToolUIPart, stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
 import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
@@ -41,6 +41,7 @@ import {
 } from '@shared/data/types/assistant'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { resolveSearchEndpointType } from '@shared/utils/endpointResolution'
 import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
@@ -66,8 +67,9 @@ import { CODEX_SKIP_WEBSOCKET } from '../../../provider/codex'
 import { buildConversationHeaders } from '../../../provider/conversationHeader'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
-import { resolveSdkConfig } from '../../../provider/sdkConfig'
-import { getReplayRouteId } from '../../../replay/routePolicy'
+import { resolveReplayRouteId, resolveSdkConfig } from '../../../provider/sdkConfig'
+import { decideContinuationRoute, getReplayRouteId, needsPlainToolReasoning } from '../../../replay/routePolicy'
+import { type ActiveToolStep, readReplayBinding } from '../../../replay/types'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
@@ -166,27 +168,12 @@ export interface BuiltAgentParams {
 export async function buildAgentParams(input: BuildAgentParamsInput): Promise<BuiltAgentParams> {
   const { request, signal, provider, model, assistant, extraFeatures, compactionSink } = input
 
-  const resolvedEndpoint = resolveEffectiveEndpoint(provider, model)
-  const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
-    provider,
-    model,
-    resolvedEndpoint,
-    request.apiKeyOverride,
-    request.utilityTask,
-    input.promptProgressSink
-  )
-  const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
-  applyHttpTrace(sdkConfig.providerSettings, {
-    attempt: request.utilityTask
-      ? undefined
-      : resolveHttpTraceAttempt(
-          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
-          input.providerExchangeAttempt?.messageId ?? request.messageId,
-          input.providerExchangeAttempt
-        ),
-    topicId: input.traceContext?.topicId ?? request.conversation.topicId,
-    modelName: model.name ?? model.id
-  })
+  const defaultEndpoint = resolveEffectiveEndpoint(provider, model)
+  // Native search on these Qwen offers is Responses-only; ordinary chat keeps its configured default.
+  const searchEndpoint =
+    assistant?.settings.enableWebSearch === true
+      ? resolveEffectiveEndpoint(provider, model, resolveSearchEndpointType(provider, model))
+      : defaultEndpoint
   // Prefer the request-carried retained context: the persistent chat provider
   // computes it from the RAW message path, so attachments and persisted tool
   // outputs folded away by durable compaction stay readable via read_file /
@@ -219,7 +206,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     request.contextOwner === 'caller'
       ? NO_WEB_TOOL_ROUTES
       : await resolveRequestWebToolRoutes(model, provider, assistant, {
-          endpointType: resolvedEndpoint.endpointType,
+          endpointType: searchEndpoint.endpointType,
           hasFunctionToolSignals: toolSignals
             ? toolSignals.browserEnabled === true ||
               toolSignals.computerUseEnabled === true ||
@@ -238,6 +225,82 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             : false,
           reasoningEffort: request.reasoningEffort ?? assistant?.settings.reasoning_effort
         })
+  let resolvedEndpoint = webToolRoutes.webSearch === 'server' ? searchEndpoint : defaultEndpoint
+  const messages = request.messages ?? []
+  const active = messages.slice(messages.findLastIndex((message) => message.role === 'user') + 1)
+  const completed = new Set(
+    active.flatMap((message) =>
+      message.parts.flatMap((part) =>
+        isToolUIPart(part) &&
+        (part.state === 'approval-responded' ||
+          part.state === 'output-available' ||
+          part.state === 'output-error' ||
+          part.state === 'output-denied')
+          ? [part.toolCallId]
+          : []
+      )
+    )
+  )
+  // Every non-none binding pins its source route here: the endpoint choice below must find the
+  // route that produced the pending tool results, whatever the target would otherwise need.
+  const continuationSteps: ActiveToolStep<UIMessage>[] = active
+    .filter((message) => message.role === 'assistant')
+    .flatMap((message) => {
+      const toolCallIds = message.parts.flatMap((part) =>
+        isToolUIPart(part) && !part.providerExecuted ? [part.toolCallId] : []
+      )
+      return message.parts.flatMap((part) => {
+        const metadata = isToolUIPart(part)
+          ? part.callProviderMetadata
+          : 'providerMetadata' in part
+            ? part.providerMetadata
+            : undefined
+        const cherry = metadata?.cherry
+        const routeId = cherry?.replayRouteId
+        const binding = readReplayBinding(cherry)
+        return typeof routeId === 'string' && binding !== 'none'
+          ? [{ routeId, binding, toolCallIds, target: message }]
+          : []
+      })
+    })
+  const continuationDecision = decideContinuationRoute({
+    steps: continuationSteps,
+    completedToolCallIds: completed,
+    // A plain-reasoning step only constrains the route when the target still replays plain reasoning
+    // (DeepSeek on an OpenAI-style endpoint); leaving it for a signed route must not conflict.
+    targetRequiresPlainReasoning: needsPlainToolReasoning(resolvedEndpoint.endpointType, model)
+  })
+  const continuation = continuationDecision.kind === 'pin-origin' ? continuationDecision : undefined
+  if (continuation) {
+    const endpoints = new Set([resolvedEndpoint.endpointType, ...(model.endpointTypes ?? [])])
+    for (const endpoint of endpoints) {
+      const candidate = resolveEffectiveEndpoint(provider, model, endpoint)
+      if ((await resolveReplayRouteId(provider, model, candidate)) === continuation.routeId) {
+        resolvedEndpoint = candidate
+        break
+      }
+    }
+  }
+  const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
+    provider,
+    model,
+    resolvedEndpoint,
+    request.apiKeyOverride,
+    request.utilityTask,
+    input.promptProgressSink
+  )
+  const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
+  applyHttpTrace(sdkConfig.providerSettings, {
+    attempt: request.utilityTask
+      ? undefined
+      : resolveHttpTraceAttempt(
+          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
+          input.providerExchangeAttempt?.messageId ?? request.messageId,
+          input.providerExchangeAttempt
+        ),
+    topicId: input.traceContext?.topicId ?? request.conversation.topicId,
+    modelName: model.name ?? model.id
+  })
   const { tools, deferredEntries, citableTools, mcpToolIds, mcpResourceServerIds, mcpServerIds } = toolSignals
     ? await resolveTools(
         request,
@@ -328,7 +391,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     customParameters.standardParams.maxOutputTokens,
     assistant,
     model,
-    endpointType
+    endpointType,
+    { provider, contextOwner: request.contextOwner }
   )
   const requestedReasoningSelection = request.reasoningEffort ?? assistant?.settings.reasoning_effort ?? 'default'
   const reasoningSelection = normalizeRequestedSelection(requestedReasoningSelection, invocationModel)

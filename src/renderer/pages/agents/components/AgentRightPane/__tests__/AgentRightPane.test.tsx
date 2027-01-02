@@ -698,17 +698,21 @@ function OpenFlowButton({
   label = 'open flow',
   title = 'Inspect flow',
   toolCallId = 'flow-1',
+  taskId,
   nested = false
 }: {
   label?: string
   title?: string
   toolCallId?: string
+  taskId?: string
   nested?: boolean
 }) {
   const { openAgentToolFlow } = useAgentRightPaneActions()
 
   return (
-    <button type="button" onClick={() => openAgentToolFlow({ toolCallId, toolName: 'task', title }, nested)}>
+    <button
+      type="button"
+      onClick={() => openAgentToolFlow({ toolCallId, ...(taskId && { taskId }), toolName: 'task', title }, nested)}>
       {label}
     </button>
   )
@@ -2816,6 +2820,122 @@ describe('AgentRightPane', () => {
     })
   })
 
+  it('normalizes a continuation flow to the subagent spawn anchor with the unified title', async () => {
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'child-archive',
+            contextId: 'child-context',
+            revision: 1,
+            messages: [],
+            active: true,
+            available: true,
+            canSubmit: false
+          }
+        : undefined
+    )
+    const spawnPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'spawn-1',
+      toolName: 'Agent',
+      state: 'output-available',
+      input: { description: 'Inspect renderer', prompt: 'Check the renderer' },
+      output: { status: 'async_launched', agentId: 'agent-1' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent',
+            rawName: 'Agent',
+            description: 'Inspect renderer',
+            prompt: 'Check the renderer'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const sendMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'send-1',
+      toolName: 'SendMessage',
+      state: 'output-available',
+      input: { to: 'agent-1', message: 'Continue checking' },
+      output: 'Resuming agent a6c7068',
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent_control',
+            rawName: 'SendMessage',
+            action: 'message',
+            targetIds: ['agent-1'],
+            targetLabel: 'agent-1'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const spawnEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'in_progress',
+        title: 'Inspect renderer',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const spawnDone = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'notification',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'completed'
+      }
+    } as unknown as CherryMessagePart
+    const resumedEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'send-1',
+        runId: 'run-2',
+        status: 'in_progress',
+        title: 'Resuming agent a6c7068',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const m1 = [spawnPart, spawnEvent, spawnDone]
+    const m2 = [sendMessagePart, resumedEvent]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: m1, metadata: { status: 'success' } },
+      { id: 'm2', role: 'assistant', parts: m2, metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="claude-owner"
+        runtimeType="claude-code"
+        messages={messages}
+        partsByMessageId={{ m1, m2 }}>
+        <OpenFlowButton label="open continuation" toolCallId="send-1" taskId="agent-1" title="agent-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'open continuation' }))
+
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect renderer')
+    expect(activeWorkbenchTab()).toHaveTextContent('message.tools.status.running')
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
+        target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'spawn-1' },
+        subscriptionId: expect.any(String)
+      })
+    )
+  })
+
   it('shows the child context usage meter in the flow header and refreshes it on hover', async () => {
     ipcRequestMock.mockImplementation(async (route: string) =>
       route === 'ai.projection.attach'
@@ -4714,6 +4834,82 @@ describe('AgentRightPane', () => {
     } finally {
       offComment()
     }
+  })
+
+  it('clears consumed tool-call targets before remount and opens preferred diff scope from host Overview changes summary', async () => {
+    const user = userEvent.setup()
+
+    function ToolCallTrigger() {
+      const { openDiffReview } = useAgentRightPaneActions()
+      return (
+        <button
+          type="button"
+          onClick={() => openDiffReview({ kind: 'tool-call', toolCallId: 'tc-edit-1', filePath: 'src/main.ts' })}>
+          Open tool diff
+        </button>
+      )
+    }
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/workspace/src/main.ts',
+        old_string: 'const a = 1',
+        new_string: 'const a = 2'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-overview-changes"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ 'turn-1': [editPart] }}>
+        <ToolCallTrigger />
+        <ActivePanelProbe />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    // 1. Open explicit tool-call diff -> shows "Tool edit" scope.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+
+    // 2. Open Overview -> host built-in changes summary shows tool-edit totals and clicking it exits Tool edit.
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    const summaryButton = await screen.findByTestId('agent-session-changes-summary')
+    expect(summaryButton).toHaveTextContent('+1')
+    expect(summaryButton).toHaveTextContent('−1')
+    await user.click(summaryButton)
+    expect(screen.queryByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
+
+    // 3. Re-open tool-call diff, then close and reopen the Changes tab -> stale tool-call must not replay.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+    const changesTab = document.querySelector<HTMLElement>('[data-workbench-tab-key="changes"]')
+    expect(changesTab).toBeTruthy()
+    await user.click(within(changesTab!).getByRole('button', { name: /common\.close/i }))
+    await openWorkbenchTool(user, 'changes')
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
   })
 
   it('scopes plugin right-panel shortcut icons to their pluginId and isolates throwing shortcut icons', async () => {

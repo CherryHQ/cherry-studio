@@ -61,12 +61,14 @@ describe('AgentBackgroundTaskSegment', () => {
     fireEvent.click(within(details).getByRole('button', { name: 'pnpm test' }))
     expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({
       toolCallId: 'launch',
+      taskId: 'shell',
       title: 'pnpm test',
       flowKind: 'shell'
     })
     fireEvent.click(within(details).getByRole('button', { name: 'Review changes' }))
     expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({
       toolCallId: 'spawn',
+      taskId: 'subagent',
       title: 'Review changes',
       flowKind: 'subagent'
     })
@@ -91,6 +93,7 @@ describe('AgentBackgroundTaskSegment', () => {
     fireEvent.click(within(details).getByRole('button', { name: 'git log -S pending' }))
     expect(mocks.openAgentToolFlow).toHaveBeenCalledWith({
       toolCallId: 'cmd-shell',
+      taskId: 'shell',
       title: 'git log -S pending',
       flowKind: 'shell'
     })
