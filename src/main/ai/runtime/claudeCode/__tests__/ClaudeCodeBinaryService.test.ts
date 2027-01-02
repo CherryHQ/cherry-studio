@@ -58,7 +58,7 @@ beforeEach(async () => {
   }
   claudeCodeBinaryManifest.version = '1.2.3'
   vi.mocked(application.getPath).mockReturnValue(root)
-  vi.mocked(regionService.isInChina).mockResolvedValue(false)
+  vi.mocked(regionService.isInChina).mockClear().mockResolvedValue(false)
   vi.mocked(application.get('IpcApiService').broadcast).mockClear()
   vi.mocked(net.fetch)
     .mockReset()
@@ -84,26 +84,18 @@ describe('Claude runtime acquisition', () => {
     expect(claudeBinaryTarget(platform, arch, glibc)).toBe(expected)
   })
 
-  it('starts downloading after application startup without waiting for the network or opening an agent', async () => {
-    let release!: () => void
-    const network = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    vi.mocked(net.fetch).mockImplementation(async () => {
-      await network
-      return new Response(new Uint8Array(archive))
-    })
-    try {
-      await service._doAllReady()
-      expect(service.getStatus().phase).toBe('downloading')
-      expect(() => service.requireExecutable()).toThrow()
-      service.ensure()
-    } finally {
-      release()
-    }
-    expect((await settled()).phase).toBe('ready')
-    expect(await readFile(service.requireExecutable(), 'utf8')).toBe('native-cli-fixture')
-    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(1)
+  it('leaves a missing runtime untouched at startup until explicitly requested', async () => {
+    await service._doAllReady()
+
+    expect(service.getStatus().phase).toBe('missing')
+    expect(() => service.requireExecutable()).toThrow()
+    expect((await readdir(root)).sort()).toEqual(['fixture', 'fixture.tgz'])
+    expect(regionService.isInChina).not.toHaveBeenCalled()
+    expect(net.fetch).not.toHaveBeenCalled()
+
+    const executable = await service.ensureExecutable()
+    expect(await readFile(executable, 'utf8')).toBe('native-cli-fixture')
+    expect(service.getStatus().phase).toBe('ready')
   })
 
   it('installs a verified exact version once, rejects use before completion, and survives restart', async () => {
