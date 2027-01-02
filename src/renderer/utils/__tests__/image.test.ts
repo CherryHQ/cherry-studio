@@ -362,6 +362,31 @@ describe('utils/image', () => {
       expect(result).toBe(finalCanvas)
     })
 
+    it('retries once without the unresolvable CSS resources when the first capture rejects', async () => {
+      const finalCanvas = { toDataURL: vi.fn(() => 'final') } as unknown as HTMLCanvasElement
+      const div = document.createElement('div')
+      const icon = document.createElement('span')
+      icon.style.backgroundImage = 'url("https://blocked.example/icon.png")'
+      div.appendChild(icon)
+      Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
+      Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
+
+      let attempts = 0
+      vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('Failed to fetch')
+        // The retry, warm-up included, runs with the blocked reference neutralized.
+        expect(icon.style.getPropertyValue('background-image')).toBe('none')
+        return finalCanvas
+      })
+
+      const result = await captureScrollable({ current: div } as React.RefObject<HTMLDivElement>)
+
+      expect(result).toBe(finalCanvas)
+      expect(attempts).toBe(3)
+      expect(icon.style.getPropertyValue('background-image')).toBe('url("https://blocked.example/icon.png")')
+    })
+
     it('marks the capture root during capture and removes the marker afterward', async () => {
       const finalCanvas = { toDataURL: vi.fn(() => 'final') } as unknown as HTMLCanvasElement
       const div = document.createElement('div')

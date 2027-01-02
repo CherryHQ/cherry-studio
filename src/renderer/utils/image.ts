@@ -424,10 +424,31 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
       }
 
       // Warm up html-to-image resource caches before taking the final canvas.
-      const warmupCanvas = await htmlToImage.toCanvas(el, captureOptions)
-      warmupCanvas.width = 0
-      warmupCanvas.height = 0
-      return await htmlToImage.toCanvas(el, captureOptions)
+      const rasterize = async () => {
+        const warmupCanvas = await htmlToImage.toCanvas(el, captureOptions)
+        warmupCanvas.width = 0
+        warmupCanvas.height = 0
+        return htmlToImage.toCanvas(el, captureOptions)
+      }
+      try {
+        return await rasterize()
+      } catch (error) {
+        // One resource the clone cannot fetch (a blocked external icon in CSS, an unreachable background) rejects
+        // the whole capture, so the message is lost for the sake of a decoration. Drop those references and try
+        // once more; a real rasterization failure still surfaces below.
+        const baseUrl = el.ownerDocument.baseURI
+        const restoreNeutralizedCss = neutralizeNonLocalCssUrls(el, el.ownerDocument.defaultView ?? window, baseUrl)
+        const restoreNeutralizedSvg = neutralizeNonLocalSvgResources(el, baseUrl)
+        try {
+          logger.warn('Retrying image capture without unresolvable resources', error as Error)
+          return await rasterize()
+        } catch {
+          throw error
+        } finally {
+          restoreNeutralizedSvg()
+          restoreNeutralizedCss()
+        }
+      }
     } catch (error) {
       logger.error('Error capturing scrollable element:', error as Error)
       throw error
@@ -887,14 +908,14 @@ function isNonLocalCssUrl(url: string, baseUrl: string): boolean {
 }
 
 /** Neutralizes computed CSS `url()` values that point outside the local-only policy; returns a restore function. */
-function neutralizeNonLocalCssUrls(doc: Document, win: Window): () => void {
+function neutralizeNonLocalCssUrls(root: ParentNode, win: Window, baseUrl: string): () => void {
   const restores: Array<() => void> = []
-  doc.querySelectorAll<HTMLElement>('*').forEach((el) => {
+  root.querySelectorAll<HTMLElement>('*').forEach((el) => {
     const computed = win.getComputedStyle(el)
     for (const property of CSS_URL_PROPERTIES) {
       const value = computed.getPropertyValue(property)
       if (!value || !value.toLowerCase().includes('url(')) continue
-      const hasRemote = parseCssUrlTokens(value).some((token) => isNonLocalCssUrl(token.url, doc.baseURI))
+      const hasRemote = parseCssUrlTokens(value).some((token) => isNonLocalCssUrl(token.url, baseUrl))
       if (!hasRemote) continue
       const previousValue = el.style.getPropertyValue(property)
       const previousPriority = el.style.getPropertyPriority(property)
@@ -931,10 +952,9 @@ export function neutralizeCssText(text: string, baseUrl: string): string {
  * finds there. Strip non-local resource references (`href`/`xlink:href` on image, use, feImage, pattern, etc., inline
  * styles and `<style>` text) from every SVG subtree before cloning; returns a function that restores them.
  */
-function neutralizeNonLocalSvgResources(doc: Document): () => void {
+function neutralizeNonLocalSvgResources(root: ParentNode, baseUrl: string): () => void {
   const restores: Array<() => void> = []
-  const baseUrl = doc.baseURI
-  doc.querySelectorAll('svg').forEach((svg) => {
+  root.querySelectorAll('svg').forEach((svg) => {
     const nodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))]
     for (const el of nodes) {
       for (const attr of SVG_RESOURCE_ATTRIBUTES) {
@@ -1331,8 +1351,8 @@ export async function captureScrollableIframe(
     if (restrictToLocalResources) {
       assertRestrictedCaptureIsSafe(doc, win)
       restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
-      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
-      restoreSvgResources = neutralizeNonLocalSvgResources(doc)
+      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win, doc.baseURI)
+      restoreSvgResources = neutralizeNonLocalSvgResources(doc, doc.baseURI)
     }
 
     // 强制加载懒加载图片
