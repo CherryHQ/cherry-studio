@@ -339,15 +339,19 @@ describe('cloneGitRepository', () => {
     ])
   })
 
-  it.runIf(process.platform === 'linux')(
-    'allows a differently cased checkout while another clone is active',
-    async () => {
-      const { git, reposRoot } = await createBranchFixture()
-      const target = path.join(reposRoot, 'acme', 'REFS-demo')
-      const input = { url, reposRoot, activeCloneDirs: new Set([normalizeCloneDirKey(target)]) }
-      await expect(preflightGitClone(git, input)).resolves.toMatchObject({ status: 'clone' })
+  it('preserves platform-specific casing when another clone target is active', async () => {
+    const git = makeGit()
+    const reposRoot = await mkdtemp(path.join(tmpdir(), 'vcs-clone-case-'))
+    tempDirs.push(reposRoot)
+    const target = path.join(reposRoot, 'acme', 'REFS-demo')
+    const input = { url, reposRoot, activeCloneDirs: new Set([normalizeCloneDirKey(target)]) }
+    const preflight = preflightGitClone(git, input)
+    if (process.platform === 'linux') {
+      await expect(preflight).resolves.toMatchObject({ status: 'clone' })
+    } else {
+      await expect(preflight).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
     }
-  )
+  })
 
   it('preflights reused, conflicting, active-locked, and aborted clones safely and streams real git --progress output', async () => {
     const { bare, reposRoot } = await createBareRepo('vcs-preflight-stream-')
