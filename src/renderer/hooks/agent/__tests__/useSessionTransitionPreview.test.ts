@@ -235,4 +235,57 @@ describe('useSessionTransitionPreview', () => {
     })
     expect(result.current.preview).toEqual({ kind: 'none' })
   })
+
+  it('forwards targetAgentId and clears stale preview when targetAgentId changes', async () => {
+    const first = deferred<AgentSessionTransitionPreview>()
+    const second = deferred<AgentSessionTransitionPreview>()
+    requestMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+    const initialProps: UseSessionTransitionPreviewOptions = {
+      sessionId: 'session-1',
+      agentId: 'agent-a',
+      targetAgentId: 'agent-b',
+      branchHeadId: 'msg-2',
+      enabled: true
+    }
+    const { result, rerender } = renderHook(
+      (props: UseSessionTransitionPreviewOptions) => useSessionTransitionPreview(props),
+      { initialProps }
+    )
+
+    expect(requestMock).toHaveBeenCalledWith('ai.agent.session.get_transition_preview', {
+      sessionId: 'session-1',
+      branchHeadId: 'msg-2',
+      targetAgentId: 'agent-b'
+    })
+
+    await act(async () => {
+      first.resolve({
+        kind: 'full',
+        fromAgent: { id: 'agent-a', name: 'Agent A' },
+        toAgent: { id: 'agent-b', name: 'Agent B' }
+      })
+      await first.promise
+    })
+    expect(result.current.preview?.kind).toBe('full')
+
+    rerender({
+      sessionId: 'session-1',
+      agentId: 'agent-a',
+      targetAgentId: null,
+      branchHeadId: 'msg-2',
+      enabled: true
+    })
+    expect(result.current.preview).toBeNull()
+    expect(requestMock).toHaveBeenLastCalledWith('ai.agent.session.get_transition_preview', {
+      sessionId: 'session-1',
+      branchHeadId: 'msg-2'
+    })
+
+    await act(async () => {
+      second.resolve({ kind: 'none' })
+      await second.promise
+    })
+    expect(result.current.preview).toEqual({ kind: 'none' })
+  })
 })

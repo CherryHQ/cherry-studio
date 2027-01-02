@@ -1,6 +1,6 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,7 @@ import i18n from '@renderer/i18n/resolver'
 import {
   AgentConversationControls,
   type AgentConversationControlsProps,
+  AgentHandoffControl,
   AgentModelControl,
   WorkspaceControl
 } from '../AgentConversationControls'
@@ -55,6 +56,7 @@ describe('locked conversation workspace', () => {
   })
 
   beforeEach(async () => {
+    HTMLElement.prototype.scrollIntoView = () => {}
     MockUseCacheUtils.resetMocks()
     mockUseQuery.mockImplementation((path) => ({
       data: path === '/providers' || path === '/models' ? [] : undefined,
@@ -304,5 +306,84 @@ describe('locked conversation workspace', () => {
     renderVariant(workspace, true)
     const compactFolderSvg = screen.getByRole('button', { name: 'My workspace' }).querySelector('svg.lucide-folder')
     expect(compactFolderSvg).toHaveStyle({ width: '14px', height: '14px' })
+  })
+
+  it('keeps the profile trigger enabled while agentDisabled is true and falls back to the edit dialog without a right pane', async () => {
+    const user = userEvent.setup()
+    renderControls(
+      workspace,
+      {
+        id: 'agent-1',
+        name: 'Researcher',
+        type: 'pi-durable',
+        model: 'openai::gpt-4o',
+        modelName: 'gpt-4o',
+        orderKey: 'a0',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      },
+      {
+        agentTriggerMode: 'profile',
+        agentDisabled: true
+      }
+    )
+
+    const trigger = screen.getByRole('button', { name: /Researcher/ })
+    expect(trigger).toBeEnabled()
+    expect(trigger).not.toHaveAttribute('aria-haspopup', 'dialog')
+    await user.click(trigger)
+    expect(await screen.findByRole('dialog', { name: 'agent-1' })).toBeVisible()
+  })
+
+  it('renders AgentHandoffControl in idle and pending target states and cancels when selecting the current agent', async () => {
+    const user = userEvent.setup()
+    const agentA = {
+      id: 'agent-a',
+      name: 'Agent A',
+      type: 'pi-durable' as const,
+      model: null,
+      modelName: null,
+      orderKey: 'a0',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+    const agentB = { ...agentA, id: 'agent-b', name: 'Agent B', orderKey: 'a1' }
+    mockUseQuery.mockImplementation((path) => ({
+      data: path === '/agents' ? { items: [agentA, agentB] } : path === '/pins' ? [] : undefined,
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      mutate: vi.fn().mockResolvedValue(undefined)
+    }))
+
+    const onSelectAgent = vi.fn()
+    const { rerender } = render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentHandoffControl currentAgentId="agent-a" pendingAgent={null} onSelectAgent={onSelectAgent} />
+      </SWRConfig>
+    )
+
+    const trigger = screen.getByTestId('agent-handoff-trigger')
+    expect(trigger).toHaveTextContent(i18n.t('agent.session.handoff.trigger'))
+    expect(trigger).not.toHaveAttribute('data-handoff-pending')
+
+    await user.click(trigger)
+    const listbox = await screen.findByRole('listbox')
+    await user.click(within(listbox).getByRole('option', { name: /Agent B/ }))
+    expect(onSelectAgent).toHaveBeenCalledWith('agent-b')
+
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentHandoffControl currentAgentId="agent-a" pendingAgent={agentB} onSelectAgent={onSelectAgent} />
+      </SWRConfig>
+    )
+    const pendingTrigger = screen.getByTestId('agent-handoff-trigger')
+    expect(pendingTrigger).toHaveAttribute('data-handoff-pending', 'true')
+    expect(pendingTrigger).toHaveTextContent('Agent B')
+
+    await user.click(pendingTrigger)
+    const reopened = await screen.findByRole('listbox')
+    await user.click(within(reopened).getByRole('option', { name: /Agent A/ }))
+    expect(onSelectAgent).toHaveBeenLastCalledWith(null)
   })
 })

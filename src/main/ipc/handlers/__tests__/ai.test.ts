@@ -215,7 +215,7 @@ describe('aiHandlers', () => {
     )
   })
 
-  it('forwards transition preview requests with sessionId and optional branchHeadId', async () => {
+  it('forwards transition preview requests with sessionId, optional branchHeadId, and optional targetAgentId', async () => {
     const preview = {
       kind: 'delta' as const,
       fromAgent: { id: 'agent-a', name: 'Agent A', type: 'pi-durable' },
@@ -224,9 +224,12 @@ describe('aiHandlers', () => {
     }
     agentSessionRuntimeService.getTransitionPreview.mockResolvedValue(preview)
     await expect(
-      aiHandlers['ai.agent.session.get_transition_preview']({ sessionId: 'session-1', branchHeadId: 'msg-2' }, ctx)
+      aiHandlers['ai.agent.session.get_transition_preview'](
+        { sessionId: 'session-1', branchHeadId: 'msg-2', targetAgentId: 'agent-b' },
+        ctx
+      )
     ).resolves.toEqual(preview)
-    expect(agentSessionRuntimeService.getTransitionPreview).toHaveBeenCalledWith('session-1', 'msg-2')
+    expect(agentSessionRuntimeService.getTransitionPreview).toHaveBeenCalledWith('session-1', 'msg-2', 'agent-b')
   })
 
   it.each([

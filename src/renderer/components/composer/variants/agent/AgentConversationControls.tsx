@@ -1,9 +1,10 @@
-import { Bot, ChevronDown, CircleSlash, Sparkles, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeftRight, Bot, ChevronDown, CircleSlash, Sparkles, TriangleAlert, X } from 'lucide-react'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
 import { type ModelSelectorAlign, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
@@ -62,7 +63,7 @@ export interface AgentConversationControlsProps {
   iconOnly?: boolean
   agentNameRef?: React.Ref<HTMLSpanElement>
   showModelControl?: boolean
-  agentTriggerMode: 'selector' | 'edit' | 'hidden'
+  agentTriggerMode: 'profile' | 'selector' | 'edit' | 'hidden'
   canChangeModel: boolean
   onAgentChange: (agentId: string | null) => void | Promise<void>
   onModelSelect: (model: Model | undefined) => void
@@ -98,6 +99,8 @@ function AgentControl({
   | 'onAgentDialogCloseAutoFocus'
   | 'onAgentChange'
 >) {
+  const { t } = useTranslation()
+  const profile = useProfilePaneToggle()
   const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   // `side` is where menus open: the top bar's open downward.
   const triggerClassName = cn(
@@ -107,7 +110,10 @@ function AgentControl({
   const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
   const [agentEditDialogTarget, setAgentEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
 
-  const isDisabled = Boolean(agentChanging || agentDisabled || (agentTriggerMode === 'edit' && !agent))
+  const usesProfileToggle = agentTriggerMode === 'profile' && Boolean(profile)
+  const isDisabled = Boolean(
+    agentTriggerMode === 'profile' ? !agent : agentChanging || agentDisabled || (agentTriggerMode === 'edit' && !agent)
+  )
 
   const agentTrigger = (
     <Button
@@ -115,13 +121,19 @@ function AgentControl({
       size="sm"
       className={cn(
         triggerClassName,
-        agentDisabled && 'disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-transparent'
+        usesProfileToggle && 'aria-pressed:bg-secondary aria-pressed:text-secondary-foreground',
+        agentTriggerMode !== 'profile' &&
+          agentDisabled &&
+          'disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-transparent'
       )}
       disabled={isDisabled}
+      aria-pressed={usesProfileToggle ? profile?.active : undefined}
       onClick={
-        agentTriggerMode === 'edit' && agent
-          ? () => setAgentEditDialogTarget({ kind: 'agent', id: agent.id })
-          : undefined
+        usesProfileToggle
+          ? profile?.toggle
+          : (agentTriggerMode === 'edit' || agentTriggerMode === 'profile') && agent
+            ? () => setAgentEditDialogTarget({ kind: 'agent', id: agent.id })
+            : undefined
       }>
       {agent ? (
         <AgentLabel
@@ -147,9 +159,18 @@ function AgentControl({
   )
 
   if (agentTriggerMode !== 'selector') {
+    const wrappedTrigger =
+      agentTriggerMode === 'profile' && usesProfileToggle && agent && !iconOnly ? (
+        <Tooltip content={t('chat.profile_pane.open', { name: agent.name })} asChild>
+          {agentTrigger}
+        </Tooltip>
+      ) : (
+        agentTrigger
+      )
+
     return (
       <>
-        {agentTriggerMode === 'edit' ? agentTrigger : null}
+        {agentTriggerMode === 'edit' || agentTriggerMode === 'profile' ? wrappedTrigger : null}
         {agentEditDialogTarget ? (
           <React.Suspense fallback={null}>
             <ResourceEditDialogHost
@@ -514,6 +535,94 @@ export function WorkspaceControl({
 
   if (!hasWarning) return selector
   return <Tooltip content={workspaceWarning}>{selector}</Tooltip>
+}
+
+export interface AgentHandoffControlProps {
+  currentAgentId?: string | null
+  pendingAgent?: AgentEntity | null
+  disabled?: boolean
+  side?: 'top' | 'bottom'
+  onSelectAgent: (agentId: string | null) => void
+  onDialogCloseAutoFocus?: () => void
+}
+
+export function AgentHandoffControl({
+  currentAgentId,
+  pendingAgent,
+  disabled = false,
+  side = 'top',
+  onSelectAgent,
+  onDialogCloseAutoFocus
+}: AgentHandoffControlProps) {
+  const { t } = useTranslation()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const hasPendingTarget = Boolean(pendingAgent && pendingAgent.id !== currentAgentId)
+
+  const handleChange = (nextAgentId: string | null) => {
+    if (!nextAgentId || nextAgentId === currentAgentId) {
+      onSelectAgent(null)
+      return
+    }
+    onSelectAgent(nextAgentId)
+  }
+
+  const trigger = (
+    <Button
+      variant="ghost"
+      size="sm"
+      type="button"
+      data-testid="agent-handoff-trigger"
+      data-handoff-pending={hasPendingTarget ? 'true' : undefined}
+      disabled={disabled}
+      className={cn(
+        'h-6.5 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-normal shadow-none hover:bg-background/70 active:bg-background/80',
+        hasPendingTarget
+          ? 'bg-background/75 text-foreground'
+          : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+      )}>
+      <ArrowLeftRight
+        size={14}
+        className={cn('size-3.5 shrink-0', hasPendingTarget && 'text-muted-foreground')}
+        aria-hidden
+      />
+      {hasPendingTarget && pendingAgent ? (
+        <>
+          <AgentLabel
+            agent={pendingAgent}
+            avatarSize={14}
+            classNames={{
+              container: 'w-auto gap-1',
+              name: 'max-w-40 text-xs'
+            }}
+          />
+          <ChevronDown size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+        </>
+      ) : (
+        <span>{t('agent.session.handoff.trigger')}</span>
+      )}
+    </Button>
+  )
+
+  const selector = (
+    <AgentSelector
+      value={hasPendingTarget && pendingAgent ? pendingAgent.id : (currentAgentId ?? null)}
+      onChange={handleChange}
+      autoSelectOnCreate={false}
+      side={side}
+      align="start"
+      mountStrategy="lazy-keep"
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
+      onDialogCloseAutoFocus={onDialogCloseAutoFocus}
+      trigger={trigger}
+    />
+  )
+
+  return (
+    <Tooltip content={t('agent.session.handoff.trigger_tooltip')} isOpen={menuOpen || disabled ? false : undefined}>
+      {selector}
+    </Tooltip>
+  )
 }
 
 export function AgentConversationControls({

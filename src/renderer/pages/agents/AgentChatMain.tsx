@@ -53,6 +53,8 @@ interface AgentChatMainProps {
   respondToolApproval: (input: MessageToolApprovalInput) => Promise<void>
   readOnly?: boolean
   onLocalRestoreChecked?: (unavailable: boolean) => void
+  pendingHandoffAgentId?: string | null
+  onCancelPendingHandoff?: (fromAgentId?: string) => void
 }
 
 export default function AgentChatMain({
@@ -86,7 +88,9 @@ export default function AgentChatMain({
   isEditing,
   respondToolApproval,
   readOnly,
-  onLocalRestoreChecked
+  onLocalRestoreChecked,
+  pendingHandoffAgentId,
+  onCancelPendingHandoff
 }: AgentChatMainProps) {
   const navigateToWork = useNavigateToWork()
   const navigateToForkSource = useCallback<NavigateToForkSource>(
@@ -132,6 +136,8 @@ export default function AgentChatMain({
           respondToolApproval={agentId ? respondToolApproval : undefined}
           navigateToForkSource={navigateToForkSource}
           onLocalRestoreChecked={onLocalRestoreChecked}
+          pendingHandoffAgentId={pendingHandoffAgentId}
+          onCancelPendingHandoff={onCancelPendingHandoff}
         />
       </div>
     </div>

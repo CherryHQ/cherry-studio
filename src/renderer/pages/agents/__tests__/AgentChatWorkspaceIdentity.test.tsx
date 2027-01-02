@@ -189,20 +189,21 @@ describe('AgentChat top-bar controls', () => {
     }))
   })
 
-  it('keeps the agent switcher visible and hides workspace controls when the agent list is open', () => {
+  it('shows the agent profile trigger without a selector dropdown when grouped by agent', () => {
     MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
     const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
     const bar = within(screen.getByRole('banner'))
-    const openSwitcher = bar.getByRole('button', { name: 'My agent' })
-    expect(openSwitcher).toBeEnabled()
-    expect(openSwitcher.querySelector('img')).toHaveAttribute('src', bootstrap.resources.agent?.avatarSrc)
+    const profileTrigger = bar.getByRole('button', { name: 'My agent' })
+    expect(profileTrigger).toBeEnabled()
+    expect(profileTrigger.querySelector('img')).toHaveAttribute('src', bootstrap.resources.agent?.avatarSrc)
+    expect(profileTrigger).not.toHaveAttribute('aria-haspopup', 'dialog')
     expect(bar.queryByRole('button', { name: 'Select Model' })).not.toBeInTheDocument()
     expect(bar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
 
     view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)
-    const switcher = bar.getByRole('button', { name: 'My agent' })
-    expect(switcher.querySelector('img')).toHaveAttribute('src', bootstrap.resources.agent?.avatarSrc)
-    expect(switcher).toHaveAttribute('aria-haspopup', 'dialog')
+    const trigger = bar.getByRole('button', { name: 'My agent' })
+    expect(trigger.querySelector('img')).toHaveAttribute('src', bootstrap.resources.agent?.avatarSrc)
+    expect(trigger).not.toHaveAttribute('aria-haspopup', 'dialog')
   })
 
   it('shows the concrete local runtime name in the top bar for custom local agents even when grouped by agent', () => {
@@ -236,10 +237,12 @@ describe('AgentChat top-bar controls', () => {
     expect(bar.getByText('OpenCode')).toBeVisible()
   })
 
-  it.each(['time', 'workdir'])('keeps the agent button beside an open %s list', (mode) => {
+  it.each(['time', 'workdir'])('keeps the agent selector beside an open %s list on empty sessions', (mode) => {
     MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', mode)
     render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
-    expect(screen.getByRole('button', { name: 'My agent' })).toBeEnabled()
+    const switcher = screen.getByRole('button', { name: 'My agent' })
+    expect(switcher).toBeEnabled()
+    expect(switcher).toHaveAttribute('aria-haspopup', 'dialog')
   })
 
   it('always names the agent once while bubble messages hide their headers', () => {

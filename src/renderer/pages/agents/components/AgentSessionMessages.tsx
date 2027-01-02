@@ -83,6 +83,8 @@ type Props = {
   respondToolApproval?: MessageListActions['respondToolApproval']
   navigateToForkSource?: NavigateToForkSource
   onLocalRestoreChecked?: (unavailable: boolean) => void
+  pendingHandoffAgentId?: string | null
+  onCancelPendingHandoff?: (fromAgentId?: string) => void
 }
 
 const EMPTY_OPTIMISTIC_ASK_USER_INPUTS: Readonly<Record<string, unknown>> = Object.freeze({})
@@ -123,7 +125,9 @@ const AgentSessionMessages = ({
   isEditing,
   respondToolApproval,
   navigateToForkSource,
-  onLocalRestoreChecked
+  onLocalRestoreChecked,
+  pendingHandoffAgentId,
+  onCancelPendingHandoff
 }: Props) => {
   const minimalHome = useIsMinimalHome()
   const { session } = useSession(sessionId)
@@ -188,6 +192,7 @@ const AgentSessionMessages = ({
   const { preview } = useSessionTransitionPreview({
     sessionId,
     agentId: sessionAssistantId,
+    targetAgentId: pendingHandoffAgentId,
     branchHeadId: lastMessageId,
     revisionKey: previewRevisionKey,
     enabled: Boolean(sessionId && sessionAssistantId && !session?.deletedAt && (messages.length > 0 || hasOlder))
@@ -196,7 +201,7 @@ const AgentSessionMessages = ({
     () =>
       preview && preview.kind !== 'none'
         ? (preview.toAgent ??
-          (activeAgent
+          (!pendingHandoffAgentId && activeAgent
             ? {
                 id: activeAgent.id,
                 name: activeAgent.name,
@@ -206,7 +211,7 @@ const AgentSessionMessages = ({
               }
             : undefined))
         : undefined,
-    [activeAgent, preview]
+    [activeAgent, pendingHandoffAgentId, preview]
   )
   const pendingReply =
     lastMessage?.role === 'assistant' && lastMessageStatus === 'pending'
@@ -273,6 +278,9 @@ const AgentSessionMessages = ({
   }, [isPreviewForPendingReply, preview, previewToAgent, triggerUserMessage])
   const transitionPreview = matchesCommittedHandoff || isPreviewForPendingReply ? null : preview
   const pendingHandoffToAgent = transitionPreview && transitionPreview.kind !== 'none' ? previewToAgent : undefined
+  const canCancelHandoff = Boolean(
+    onCancelPendingHandoff && (pendingHandoffAgentId || transitionPreview?.fromAgent?.id)
+  )
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
   const { activity } = useAgentWorkspaceProvisioning(sessionId)
@@ -291,11 +299,20 @@ const AgentSessionMessages = ({
             fromAgent={transitionPreview.fromAgent}
             toAgent={pendingHandoffToAgent}
             deltaMessageCount={transitionPreview.deltaMessageCount}
+            onCancel={canCancelHandoff ? () => onCancelPendingHandoff?.(transitionPreview.fromAgent?.id) : undefined}
           />
         ) : null}
       </>
     ),
-    [messageIds, pendingActivity, pendingHandoffToAgent, sessionId, transitionPreview]
+    [
+      canCancelHandoff,
+      messageIds,
+      onCancelPendingHandoff,
+      pendingActivity,
+      pendingHandoffToAgent,
+      sessionId,
+      transitionPreview
+    ]
   )
   const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
   const firstTurnActivity = useMemo(

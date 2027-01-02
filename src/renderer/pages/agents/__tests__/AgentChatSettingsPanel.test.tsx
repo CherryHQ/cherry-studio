@@ -1,4 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ComponentProps, type PropsWithChildren, type ReactNode } from 'react'
@@ -251,6 +252,19 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
       onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
       change composer workspace
     </button>
+  ),
+  AgentHandoffControl: (props: any) => (
+    <div
+      data-testid="agent-handoff-control"
+      data-disabled={String(Boolean(props.disabled))}
+      data-pending-agent-id={props.pendingAgent?.id ?? ''}>
+      <button type="button" disabled={Boolean(props.disabled)} onClick={() => props.onSelectAgent?.('agent-2')}>
+        select handoff agent
+      </button>
+      <button type="button" onClick={() => props.onSelectAgent?.(null)}>
+        clear handoff agent
+      </button>
+    </div>
   )
 }))
 
@@ -364,18 +378,27 @@ vi.mock('../components/AgentSessionMessages', () => ({
   default: ({
     sessionId,
     onOpenCitationsPanel,
-    onLocalRestoreChecked
+    onLocalRestoreChecked,
+    pendingHandoffAgentId,
+    onCancelPendingHandoff
   }: {
     sessionId: string
     onOpenCitationsPanel: (payload: { citations: unknown[] }) => void
     onLocalRestoreChecked?: (unavailable: boolean) => void
+    pendingHandoffAgentId?: string | null
+    onCancelPendingHandoff?: (fromAgentId?: string) => void
   }) => (
-    <div data-testid="agent-messages">
+    <div data-testid="agent-messages" data-pending-handoff-agent-id={pendingHandoffAgentId ?? ''}>
       <button
         type="button"
         onClick={() => onOpenCitationsPanel({ citations: [{ number: 1, url: `/tmp/${sessionId}.md` }] })}>
         open citations
       </button>
+      {onCancelPendingHandoff ? (
+        <button type="button" onClick={() => onCancelPendingHandoff('agent-1')}>
+          cancel pending handoff
+        </button>
+      ) : null}
       {onLocalRestoreChecked && (
         <>
           <button type="button" onClick={() => onLocalRestoreChecked(true)}>
@@ -442,6 +465,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    MockUsePreferenceUtils.resetMocks()
     agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
@@ -806,33 +830,65 @@ describe('AgentChat settings panel', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('allows agent switching on non-empty sessions and locks it for deleted, task-preview, or busy sessions', () => {
+  it('uses profile mode in the top bar on non-empty sessions and exposes deferred handoff in the composer tray', async () => {
     partsByMessageIdMock.value = {
       'message-1': [{ type: 'text', text: 'hello' }]
     }
 
     const view = renderAgentChat()
     const controls = screen.getByTestId('agent-conversation-controls')
-    expect(controls).toHaveAttribute('data-agent-trigger-mode', 'selector')
-    expect(controls).toHaveAttribute('data-agent-disabled', 'false')
+    expect(controls).toHaveAttribute('data-agent-trigger-mode', 'profile')
+    expect(screen.getByTestId('agent-handoff-control')).toHaveAttribute('data-disabled', 'false')
+
+    // Selecting a handoff target defers reassignSessionAgent until send and forwards pendingHandoffAgentId to messages.
+    fireEvent.click(screen.getByRole('button', { name: 'select handoff agent' }))
+    expect(updateSessionMock.reassignSessionAgent).not.toHaveBeenCalled()
+    expect(screen.getByTestId('agent-messages')).toHaveAttribute('data-pending-handoff-agent-id', 'agent-2')
+
+    // Cancelling from the timeline divider clears pending handoff without mutating the session.
+    fireEvent.click(screen.getByRole('button', { name: 'cancel pending handoff' }))
+    expect(screen.getByTestId('agent-messages')).toHaveAttribute('data-pending-handoff-agent-id', '')
+    expect(updateSessionMock.reassignSessionAgent).not.toHaveBeenCalled()
+
+    // Re-selecting and sending commits reassignSessionAgent before dispatching the message.
+    updateSessionMock.reassignSessionAgent.mockResolvedValue({ ...defaultSession, agentId: 'agent-2' })
+    fireEvent.click(screen.getByRole('button', { name: 'select handoff agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'send composer message' }))
+    await waitFor(() => expect(updateSessionMock.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2'))
+    expect(screen.getByTestId('agent-messages')).toHaveAttribute('data-pending-handoff-agent-id', '')
 
     topicStreamStatusMock.isPending = true
     view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
-    expect(controls).toHaveAttribute('data-agent-disabled', 'true')
+    expect(screen.getByTestId('agent-handoff-control')).toHaveAttribute('data-disabled', 'true')
 
     topicStreamStatusMock.isPending = false
     view.rerender(
       <AgentChat conversationBootstrap={createConversationBootstrap({ ...defaultSession, deletedAt: '2026-01-01' })} />
     )
     expect(controls).toHaveAttribute('data-agent-trigger-mode', 'edit')
+    expect(screen.queryByTestId('agent-handoff-control')).not.toBeInTheDocument()
 
     view.rerender(
       <AgentChat conversationBootstrap={createConversationBootstrap()} onStartNewTaskConversation={vi.fn()} />
     )
     expect(controls).toHaveAttribute('data-agent-trigger-mode', 'edit')
+    expect(screen.queryByTestId('agent-handoff-control')).not.toBeInTheDocument()
   })
 
-  it('routes topbar agent switching through reassignSessionAgent', async () => {
+  it('uses selector mode on empty sessions in non-agent grouping and profile mode in agent grouping', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'time')
+    const view = renderAgentChat()
+    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-agent-trigger-mode', 'selector')
+    expect(screen.queryByTestId('agent-handoff-control')).not.toBeInTheDocument()
+
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
+    view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
+    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-agent-trigger-mode', 'profile')
+    expect(screen.queryByTestId('agent-handoff-control')).not.toBeInTheDocument()
+  })
+
+  it('routes empty-session topbar agent switching through reassignSessionAgent', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'time')
     renderAgentChat()
     fireEvent.click(screen.getByRole('button', { name: 'change topbar agent' }))
 
@@ -945,6 +1001,7 @@ describe('AgentChat workspace environment', () => {
   })
 
   beforeEach(() => {
+    MockUsePreferenceUtils.resetMocks()
     agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
