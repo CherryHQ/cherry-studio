@@ -1,21 +1,29 @@
+import path from 'node:path'
+
 import type { AgentChange, Extension } from '@earendil-works/pi-durable'
+import type { BashToolOptions } from '@earendil-works/pi-durable/tools'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { getBuiltinAgentPluginDirectory } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { formatShellTaskCompletionNotice, type ShellClaimToken } from '@main/ai/agentSession/shellCompletion'
 import {
   declaredUpstreamBodyLimit,
   outboundMediaBudgetFor,
   upstreamBodyLimit
 } from '@main/ai/messages/outboundMediaBudget'
+import { findShownFileTasksPlan } from '@main/ai/messages/shownFileTasksPlan'
+import { namesFileTasksScript } from '@main/ai/toolApproval/commandPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { terminalConversationId } from '@main/services/terminal/contracts'
+import { mergePathPrefixes } from '@main/utils/binaryEnv'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
@@ -151,7 +159,37 @@ export async function prepareDurableDesktop(
       }
     }
   )
-  const shellEnv = mergePiShellExecutionEnv(env)
+  const assistantPlugins =
+    agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT
+      ? getBuiltinAgentPluginDirectory(BUILTIN_AGENT_ROLE.ASSISTANT)
+      : undefined
+  const shellEnv = {
+    ...mergePiShellExecutionEnv(env),
+    // Read by the script of the `cherry-file-tasks` skill.
+    ...(assistantPlugins
+      ? {
+          CHERRY_STUDIO_AGENT_DATA_DIR: agentDataPath,
+          CHERRY_STUDIO_DOWNLOADS_DIR: application.getPath('sys.downloads'),
+          CHERRY_STUDIO_USER_DATA_DIR: application.getPath('app.userdata')
+        }
+      : {})
+  }
+  // The script runs on the bundled Bun, because a mise shim first runs what a mise.toml in the folder names.
+  const fileTasksPath = Object.fromEntries(
+    Object.entries(mergePathPrefixes(shellEnv, [application.getPath('cherry.bin')])).filter(
+      ([key]) => key.toLowerCase() === 'path'
+    )
+  )
+  const withFileTasksPath = (options: BashToolOptions): BashToolOptions =>
+    assistantPlugins
+      ? {
+          ...options,
+          async prepare(execution, api, context) {
+            await options.prepare?.(execution, api, context)
+            if (namesFileTasksScript(execution.command)) Object.assign(execution.env, fileTasksPath)
+          }
+        }
+      : options
   const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
   let sandbox: DurableSandbox | undefined
   try {
@@ -168,7 +206,9 @@ export async function prepareDurableDesktop(
     const coding = tools.createCodingTools({ images: await images.createNodePiImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-    const bashOptions = buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const bashOptions = withFileTasksPath(
+      buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    )
     const canManage = () =>
       !sandbox &&
       !resolveAgentCapabilities(agent).hostTools?.doctor &&
@@ -212,8 +252,10 @@ export async function prepareDurableDesktop(
           ...(process.platform === 'win32'
             ? [
                 sandbox
-                  ? withDurableShellTimeout(tools.createPowerShellTool())
-                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+                  ? withDurableShellTimeout(tools.createPowerShellTool(withFileTasksPath({})))
+                  : terminalTools.bindDurable(
+                      withDurableShellTimeout(tools.createPowerShellTool(withFileTasksPath({})))
+                    )
               ]
             : []),
           ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
@@ -417,6 +459,8 @@ export async function prepareDurableDesktop(
     }
     // Tracks the latest external MCP catalog signature applied to `mcp` so revert toggles re-sync without rebuilding.
     let appliedCatalogSignature = snapshot.signature
+    const getInteractionState = () =>
+      application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId)
     return {
       snapshot,
       registry,
@@ -429,10 +473,25 @@ export async function prepareDurableDesktop(
         sessionId: input.sessionId,
         workspacePath: cwd,
         agentDataPath,
-        getInteractionState: () =>
-          application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
+        getInteractionState,
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
+        ...(assistantPlugins
+          ? {
+              fileTasks: {
+                scriptPath: path.join(assistantPlugins, 'skills/cherry-file-tasks/scripts/file-tasks.mjs'),
+                agentDataPath,
+                searchPath: getPathFromEnvironment(fileTasksPath),
+                shownPlan: async (isPlanCall) => {
+                  // Nobody reads along in a scheduled run or an event turn, so no plan counts as shown there.
+                  const { autoApproveHeadlessTools, readonlyEventTurn } = getInteractionState()
+                  return autoApproveHeadlessTools || readonlyEventTurn
+                    ? undefined
+                    : findShownFileTasksPlan(input.sessionId, isPlanCall)
+                }
+              }
+            }
+          : {}),
         sandboxed: sandbox !== undefined,
         isDisabled,
         mcp: mcp.metadata,

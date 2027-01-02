@@ -42,6 +42,8 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceMove.ts
   - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceOverwrite.ts
   - src/main/ai/toolApproval/commandPolicy/overwriteTargets.ts
+  - src/main/ai/toolApproval/commandPolicy/fileTasks.ts
+  - src/main/ai/messages/shownFileTasksPlan.ts
   - src/main/ai/toolApproval/piToolGate.ts
   - src/main/ai/runtime/piDurable/durableMcp.ts
   - packages/agent-runtime-pi-durable/src/behavior/harness.ts
@@ -233,8 +235,8 @@ commands included) and whether any part stayed unresolved; it makes no policy de
 `PowerShell` invocations in `plan` mode. The parser, semantic adapters, JSON document and the
 built-in role's destructive-operation detector are private to the directory; lint rejects
 deep imports. Decisions are cached per command, dialect, role and directories, because one call
-is checked by a hook, a permission callback and again after approval. A decision about a move
-or an overwrite depends on the file system and is never cached.
+is checked by a hook, a permission callback and again after approval. A decision about a move,
+an overwrite or the `cherry-file-tasks` script depends on the file system and is never cached.
 
 The bundled [`command-policy.json`](../../../../src/main/ai/toolApproval/commandPolicy/command-policy.json)
 is validated atomically. Unknown versions, fields, roles, detectors, invalid selectors,
@@ -298,6 +300,47 @@ working files there (except the sandbox's per-session temporary directories), th
 Agent's data directory they already ask for new files too. The
 [decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-overwrite-approval.md)
 records the trade-offs.
+
+The `file-tasks` rule covers the script of the Assistant's `cherry-file-tasks` skill, because the text of
+such a call does not show that it moves files. In `auto`, `scan`, `plan`, `status` and `sheet` run
+without a card, and every `apply`, `undo` and unrecognized call asks. Recognition only withholds this
+rule's own question, so `default` still asks for each command and Full Access still asks for none. A
+recognized call is one direct command with only literal words: the Bun that ships with Cherry Studio, found
+first on the command's `PATH`; the installed script with unchanged contents; and no `bunfig.toml` in the
+working directory. The Pi Durable runtime passes these facts as `fileTasks` and puts the shipped Bun first
+on the `PATH` of every command that names the script. A Bun installed in the dependency settings is a mise
+shim, which would first run what a `mise.toml` in the working directory names. Cherry Assistant on Claude
+Code does not pass them and an open terminal can have its own shell state, so there each call asks.
+Reading the script file does not ask.
+
+The `file-tasks-unseen-plan` rule denies, in every permission mode, an `apply` of any plan but the newest
+one that the user saw before their latest message, or of a plan edited since. Main looks the plan up in
+the stored conversation, so the rule holds after a restart. A plan counts as seen once the run that saved
+it has finished with a reply; a run that failed, was stopped or is still going does not count. The plan's
+ID is read only from the output of a recognized `plan` call, so other tools and commands that print the
+same line do not count. Messages
+from other sessions and background work are not the user's, and scheduled runs have no plan that anyone
+saw.
+
+The rule covers only this skill's `apply`, and only for Cherry Assistant. Other agents, including
+ordinary Claude Code sessions, are not checked. The call is found among the parsed words of each command,
+so a commit message or a note that quotes it is left alone. So is another skill's script of the same
+name, unless it is given a plan of this skill. Within that scope the rule also covers calls that are not
+recognized, commands typed into an open terminal and sessions that pass no `fileTasks`. Where the words
+cannot be read, such as inline Python, `xargs` or text piped to a shell, a text that names the script,
+`apply` and an unseen plan is denied. `undo` is not restricted. The reason tells the model to show the
+current plan and end its reply.
+
+A command names its plan by the digest of the stored plan, and both Main and the script check it. For
+`apply` and `undo`, Main reads that plan and adds a `summary` to the approval details: the action, the
+number of files, the folder, and the old and new place of each file, never text from the model. It covers
+only the files that this run still has to move. Main works them out from the script's record and, after a
+run that was cut off, from the files themselves, by the same rules as the script. The card
+shows the sentence first and keeps the files behind **View files** and the command behind **View
+command**. Spaces, line breaks and invisible characters that a page would hide in a file name are marked
+the same way as in the plan that the script writes for the reply. The summary is part of the `context`
+fingerprint, so a plan or a set of files that changes while the card is open invalidates the grant. Without a readable plan the card shows the command as before. `summary` is
+optional and not specific to this skill.
 
 This is a usability guard, not operating-system isolation or proof of safety. Unmatched
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary

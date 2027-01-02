@@ -401,6 +401,64 @@ describe('PermissionRequestComposer', () => {
     expect(summary).not.toHaveTextContent('git reset --hard')
   })
 
+  // Catch the raw command, rule tags or cwd showing up before the user asks for them.
+  it('says what a summarized command does first and keeps the command behind a toggle', async () => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn()
+    const command = "bun '/app/file-tasks.mjs' apply --plan 0123"
+    const request = makeShellRequest(command, {
+      cwd: '/workspace/project',
+      revision: '1',
+      reason: 'Moves files',
+      summary: { text: 'Move 128 files in Downloads into 5 subfolders.', path: '/home/me/Downloads' },
+      rules: [{ ruleId: 'file-tasks', reasonCode: 'file-tasks', evidence: command, label: 'Moves files' }]
+    })
+    render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+
+    expect(screen.getByText('Move 128 files in Downloads into 5 subfolders.')).toBeVisible()
+    expect(screen.queryByTestId('permission-preview')).not.toBeInTheDocument()
+    expect(screen.queryByText('Moves files')).not.toBeInTheDocument()
+
+    const toggle = screen.getByRole('button', { name: 'agent.toolPermission.viewCommand' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('permission-preview')).toHaveTextContent('apply --plan 0123')
+    expect(screen.getByText('/home/me/Downloads')).toBeVisible()
+    expect(onRespond).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /Allow this invocation/ }))
+    expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
+  })
+
+  // Catch a user approving a move without any way to see which files go where.
+  it('lists the files of a summarized command behind their own toggle', async () => {
+    const user = userEvent.setup()
+    const request = makeShellRequest("bun '/app/file-tasks.mjs' apply --plan 0123", {
+      revision: '1',
+      reason: 'Moves files',
+      summary: {
+        text: 'Move 2 files in Downloads into 2 subfolders.',
+        files: [
+          { from: 'a.png', to: 'Images/a.png' },
+          { from: 'b.pdf', to: 'Documents/b.pdf' }
+        ]
+      },
+      rules: []
+    })
+    render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
+
+    const toggle = screen.getByRole('button', { name: /agent\.toolPermission\.viewFiles/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    const rows = within(screen.getByTestId('command-approval-files')).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual(['a.pngImages/a.png', 'b.pdfDocuments/b.pdf'])
+    expect(screen.getByRole('button', { name: 'agent.toolPermission.viewCommand' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+  })
+
   // Catch approvals persisted before rule labels existed rendering empty tags.
   it('falls back to the matched segment for rules persisted without a label', () => {
     render(

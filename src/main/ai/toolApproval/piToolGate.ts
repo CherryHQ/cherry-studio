@@ -10,7 +10,7 @@ import type { CallRef, DurableThreadHost } from '@cherrystudio/agent-runtime-pi-
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { hostedApproval } from '@main/ai/mcp/hostedMount'
-import { commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
+import { commandContextChangedReason, type FileTasksContext } from '@main/ai/toolApproval/commandPolicy'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
@@ -51,6 +51,8 @@ export interface PiApprovalContext {
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
   builtinRole?: string
+  /** Set when the shell tools can run the script of the `cherry-file-tasks` skill. */
+  fileTasks?: FileTasksContext
   mcp?: ReadonlyMap<string, Target>
   servers?: ReadonlyMap<string, { id: string } | undefined>
   mountedServers?: ReadonlySet<string>
@@ -127,6 +129,7 @@ async function inspectCall(
           workspacePath: ctx.workspacePath,
           agentDataPath: ctx.agentDataPath,
           builtinRole: ctx.builtinRole,
+          fileTasks: ctx.fileTasks && { ...ctx.fileTasks, openTerminal: Boolean(terminalCommand) },
           permissionMode: mode,
           checkReadOnly: planning || mode === 'plan'
         })

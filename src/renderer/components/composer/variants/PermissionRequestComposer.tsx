@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
@@ -39,7 +39,7 @@ import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/
 import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER, matchesCherryServer } from '@shared/ai/tools/cherryToolIdentity'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
-import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
+import type { CommandApprovalDetails, CommandApprovalSummary } from '@shared/data/types/uiParts'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import type { ComposerOverride } from '../ComposerContext'
@@ -482,6 +482,57 @@ function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }
           successFeedback="icon"
         />
       </div>
+    </div>
+  )
+}
+
+/** Says what the command does first; the files and the command itself stay one click away. */
+function SummarizedCommand({
+  summary,
+  command,
+  cwd
+}: {
+  summary: CommandApprovalSummary
+  command: string
+  cwd?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="mt-2 px-1" data-testid="command-approval-summary">
+      <p className="text-sm break-words text-foreground">{summary.text}</p>
+      {summary.files?.length ? (
+        <MessageDisclosure.Root className="mt-1">
+          <MessageDisclosure.Trigger className="text-xs">
+            {t('agent.toolPermission.viewFiles', { count: summary.files.length })}
+          </MessageDisclosure.Trigger>
+          <MessageDisclosure.Content>
+            <ScrollArea viewportProps={{ className: 'overflow-x-hidden' }} className="max-h-48 rounded-lg bg-muted/40">
+              <ul className="space-y-1.5 px-3 py-2 text-xs" data-testid="command-approval-files">
+                {summary.files.map(({ from, to }) => (
+                  <li key={from}>
+                    <div className="break-all text-muted-foreground">{from}</div>
+                    <div className="flex items-start gap-1 text-foreground">
+                      <ArrowRight aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 break-all">{to}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </ScrollArea>
+          </MessageDisclosure.Content>
+        </MessageDisclosure.Root>
+      ) : null}
+      <MessageDisclosure.Root className="mt-1">
+        <MessageDisclosure.Trigger className="text-xs">
+          {t('agent.toolPermission.viewCommand')}
+        </MessageDisclosure.Trigger>
+        <MessageDisclosure.Content>
+          {summary.path ? (
+            <p className="font-mono text-[11px] break-all text-muted-foreground">{summary.path}</p>
+          ) : null}
+          <ShellCommandPreview command={command} cwd={cwd} />
+        </MessageDisclosure.Content>
+      </MessageDisclosure.Root>
     </div>
   )
 }
@@ -1003,7 +1054,14 @@ export default function PermissionRequestComposer({
             }
           />
         )}
-        {shellPreview ? (
+        {shellPreview && request.commandPolicy?.summary ? (
+          <SummarizedCommand
+            key={request.approvalId}
+            summary={request.commandPolicy.summary}
+            command={shellPreview.command}
+            cwd={shellPreview.cwd}
+          />
+        ) : shellPreview ? (
           <ShellCommandPreview command={shellPreview.command} cwd={shellPreview.cwd} />
         ) : (
           <div className="mt-2 overflow-hidden rounded-lg bg-muted/40" data-testid="permission-preview">
@@ -1013,7 +1071,7 @@ export default function PermissionRequestComposer({
             />
           </div>
         )}
-        {request.commandPolicy ? (
+        {request.commandPolicy && !(shellPreview && request.commandPolicy.summary) ? (
           <CommandPolicySummary
             policy={request.commandPolicy}
             command={shellPreview?.command}

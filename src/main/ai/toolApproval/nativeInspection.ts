@@ -1,6 +1,12 @@
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
-import { type CommandCheck, type CommandDialect, checkCommand, isReadOnlyCommand } from './commandPolicy'
+import {
+  type CommandCheck,
+  type CommandDialect,
+  checkCommand,
+  type FileTasksContext,
+  isReadOnlyCommand
+} from './commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from './dependencyGuard'
 import { evaluateUserDataSqliteGuard, type UserDataSqliteGuardDecision } from './userDataSqliteGuard'
 
@@ -14,6 +20,7 @@ export interface ShellInspectionInput {
   readonly workspacePath: string
   readonly agentDataPath: string
   readonly builtinRole?: string
+  readonly fileTasks?: FileTasksContext
   readonly permissionMode?: AgentPermissionMode
   readonly checkReadOnly?: boolean
   readonly signal?: AbortSignal
@@ -38,6 +45,7 @@ export async function inspectShellCommand(input: ShellInspectionInput): Promise<
       workspacePath: input.workspacePath,
       agentDataPath: input.agentDataPath,
       builtinRole: input.builtinRole,
+      fileTasks: input.fileTasks,
       permissionMode: input.permissionMode
     }),
     detectGlobalInstall(input.command, input.dialect),

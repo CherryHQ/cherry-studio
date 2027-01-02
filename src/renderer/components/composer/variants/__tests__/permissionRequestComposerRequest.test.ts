@@ -51,6 +51,24 @@ describe('findNextPendingPermissionRequest', () => {
     expect(findNextPendingPermissionRequest({ live: [part] })?.commandPolicy).toEqual(commandPolicy)
   })
 
+  it('keeps a well-formed summary and drops any other shape', () => {
+    const project = (summary: unknown) =>
+      findNextPendingPermissionRequest({
+        live: [
+          makePart({
+            callProviderMetadata: { cherry: { commandPolicy: { revision: '1', reason: 'Reason', rules: [], summary } } }
+          })
+        ]
+      })?.commandPolicy
+    expect(project({ text: 'Move 3 files', path: '/data' })?.summary).toEqual({ text: 'Move 3 files', path: '/data' })
+    expect(project({ text: 'Move 3 files', path: 1 })?.summary).toEqual({ text: 'Move 3 files' })
+    const files = [{ from: 'a.png', to: 'Images/a.png' }]
+    expect(project({ text: 'Move 1 file', files: [...files, { from: 1 }, null] })?.summary?.files).toEqual(files)
+    expect(project({ text: 'Move 1 file', files: 'a.png' })?.summary).toEqual({ text: 'Move 1 file' })
+    for (const malformed of ['Move 3 files', { text: '' }, { path: '/data' }, null])
+      expect(project(malformed)).toEqual({ revision: '1', reason: 'Reason', rules: [] })
+  })
+
   it('ignores malformed display metadata without dropping the pending approval', () => {
     const result = findNextPendingPermissionRequest({
       live: [

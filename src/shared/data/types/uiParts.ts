@@ -282,10 +282,20 @@ export interface CherryToolMeta {
   }
 }
 
+/** What an invocation does in the user's language, worked out by Main and never taken from model text. */
+export type CommandApprovalSummary = {
+  text: string
+  /** The folder or file the invocation works on. */
+  path?: string
+  /** Each file the invocation moves or renames, relative to `path`. */
+  files?: { from: string; to: string }[]
+}
+
 export interface CommandApprovalDetails {
   cwd?: string
   revision: string
   reason: string
+  summary?: CommandApprovalSummary
   /** `label` is the localized rule name; approvals persisted before it existed omit it. */
   rules: { ruleId: string; reasonCode: string; evidence: string; label?: string }[]
 }

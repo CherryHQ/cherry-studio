@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import type { ConversationId, TaskId } from '@earendil-works/pi-durable'
 import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
@@ -80,6 +81,7 @@ function buildGate(
     isDisabled: (toolName: string) => boolean
     accessFor: FixtureAccess
     builtinRole: string
+    fileTasks: PiApprovalContext['fileTasks']
     sandboxed: boolean
   }> = {}
 ) {
@@ -208,6 +210,104 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted).toHaveLength(0)
     }
   )
+
+  describe('the file tasks script', () => {
+    const scriptPath = resolve(
+      'resources/builtin-agents/cherry-assistant/.claude/skills/cherry-file-tasks/scripts/file-tasks.mjs'
+    )
+    let planFile: string
+    let id: string
+    let apply: string
+
+    beforeEach(() => {
+      vi.mocked(application.getPath).mockImplementation((key) => (key === 'cherry.bin' ? outside : `/mock/${key}`))
+      writeFileSync(join(outside, process.platform === 'win32' ? 'bun.exe' : 'bun'), '')
+      const files = ['a', 'b'].map((name) => ({ from: `${name}.txt`, to: null, name: `new ${name}.txt`, id: '1:1:1' }))
+      const plan = JSON.stringify({ task: 'rename', folder: outside, files })
+      id = createHash('sha256').update(plan).digest('hex').slice(0, 32)
+      const plans = join(agentData, 'file-tasks', 'plans')
+      mkdirSync(plans, { recursive: true })
+      planFile = join(plans, `${id}.json`)
+      writeFileSync(planFile, plan)
+      apply = `bun '${scriptPath}' apply --plan ${id}`
+    })
+
+    const buildAssistant = (mode: AgentPermissionMode = 'auto') =>
+      buildGate({
+        builtinRole: 'assistant',
+        getPermissionMode: () => mode,
+        fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: async () => id }
+      })
+
+    it('scans without a card and shows one summarized card for each apply', async () => {
+      const { handler, emitted } = buildAssistant()
+      await expect(
+        handler(toolEvent('bash', { command: `bun '${scriptPath}' scan --downloads` }), extCtx)
+      ).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
+      for (let index = 0; index < 2; index++) {
+        const pending = handler(toolEvent('bash', { command: apply }), extCtx)
+        await vi.waitFor(() => expect(emitted).toHaveLength(index + 1))
+        expect(emitted[index].request.providerMetadata).toMatchObject({
+          cherry: { commandPolicy: { summary: { text: expect.stringContaining('2 files'), path: outside } } }
+        })
+        toolApprovalRegistry.dispatch(emitted[index].request.approvalId, { approved: true })
+        await expect(pending).resolves.toBeUndefined()
+      }
+    })
+
+    // Recognizing the script must not lift the question that Ask every time puts before each command.
+    it('asks for a scan too when the user chose to confirm every command', async () => {
+      const { handler, emitted } = buildAssistant('default')
+      void handler(toolEvent('bash', { command: `bun '${scriptPath}' scan --downloads` }), extCtx)
+      await vi.waitFor(() => expect(emitted).toHaveLength(1))
+    })
+
+    it('refuses an approved plan that changed while its card was open', async () => {
+      const { handler, emitted } = buildAssistant()
+      const pending = handler(toolEvent('bash', { command: apply }), extCtx)
+      await vi.waitFor(() => expect(emitted).toHaveLength(1))
+      writeFileSync(planFile, '{}')
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+      await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('changed') })
+    })
+
+    // Full Access shows no card, so this refusal is the only thing between an unseen plan and the user's files.
+    it('refuses a plan the user has not seen under Full Access, in the shell and in an open terminal', async () => {
+      const shellFacts = { kind: 'prompt', cwd: workspace }
+      MockApplicationUtils.setService('TerminalService', {
+        list: () => [{ id: 'terminal', kind: 'pty', controlRevision: 4, control: { kind: 'unassigned' }, shellFacts }]
+      })
+      const { handler, emitted } = buildAssistant('bypassPermissions')
+      const run = (command: string) => handler(toolEvent('bash', { command }), extCtx)
+      const type = (data: string) =>
+        handler(
+          toolEvent('terminal_send', { terminal_id: 'terminal', control_revision: 4, kind: 'command', data }),
+          extCtx
+        )
+      for (const send of [run, type]) {
+        await expect(send(apply)).resolves.toBeUndefined()
+        await expect(send(apply.replace(id, 'a'.repeat(32)))).resolves.toMatchObject({
+          block: true,
+          reason: expect.stringContaining('newest plan')
+        })
+      }
+      await expect(run(apply.replace(' apply ', ' undo '))).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
+    })
+
+    it('asks for a scan typed into an open terminal, whose shell Main cannot vouch for', async () => {
+      const shellFacts = { kind: 'prompt', cwd: workspace }
+      MockApplicationUtils.setService('TerminalService', {
+        list: () => [{ id: 'terminal', kind: 'pty', controlRevision: 4, control: { kind: 'unassigned' }, shellFacts }]
+      })
+      const { handler, emitted } = buildAssistant()
+      const data = `bun '${scriptPath}' scan --downloads`
+      const input = { terminal_id: 'terminal', control_revision: 4, kind: 'command', data }
+      void handler(toolEvent('terminal_send', input), extCtx)
+      await vi.waitFor(() => expect(emitted).toHaveLength(1))
+    })
+  })
 
   // Catches PowerShell reaching the guards as Bash, whose parser misses a submitter only PowerShell resolves.
   it('asks before the Assistant submits feedback through PowerShell syntax', async () => {
