@@ -81,6 +81,7 @@ export type ComboboxOption<TExtra extends object = Record<never, never>> = {
 export type ComboboxSearchPlacement = 'content' | 'trigger'
 
 interface ComboboxOptionListProps<TExtra extends object> {
+  listRef: React.Ref<HTMLDivElement>
   emptyText: string
   isSelected: (value: string) => boolean
   manualFilterEnabled: boolean
@@ -94,6 +95,7 @@ interface ComboboxOptionListProps<TExtra extends object> {
 function ComboboxOptionList<TExtra extends object>({
   emptyText,
   isSelected,
+  listRef,
   manualFilterEnabled,
   multiple,
   onSelect,
@@ -130,7 +132,7 @@ function ComboboxOptionList<TExtra extends object>({
   }
 
   return (
-    <CommandList aria-multiselectable={multiple || undefined}>
+    <CommandList ref={listRef} aria-multiselectable={multiple || undefined}>
       {manualFilterEnabled ? (
         visibleOptions.length === 0 ? (
           <div className="py-6 text-center text-sm text-muted-foreground">{emptyText}</div>
@@ -235,6 +237,7 @@ export function Combobox<TExtra extends object = Record<never, never>>({
   const [contentSearch, setContentSearch] = React.useState('')
   const [activeValue, setActiveValue] = React.useState('')
   const triggerInputRef = React.useRef<HTMLInputElement>(null)
+  const listRef = React.useRef<HTMLDivElement>(null)
   const defaultValueLabelId = React.useId()
   const defaultTriggerLabelledBy = ariaLabelledBy ? `${ariaLabelledBy} ${defaultValueLabelId}` : undefined
 
@@ -619,12 +622,11 @@ export function Combobox<TExtra extends object = Record<never, never>>({
         portalContainer={portalContainer}
         style={{ width: popoverWidth }}
         onOpenAutoFocus={(event) => {
-          if (!triggerSearchEnabled) {
-            return
-          }
+          if (contentSearchEnabled) return
 
           event.preventDefault()
-          triggerInputRef.current?.focus()
+          const target = triggerSearchEnabled ? triggerInputRef.current : listRef.current
+          target?.focus()
         }}>
         <Command
           shouldFilter={!manualFilterEnabled}
@@ -637,6 +639,7 @@ export function Combobox<TExtra extends object = Record<never, never>>({
             />
           )}
           <ComboboxOptionList
+            listRef={listRef}
             emptyText={emptyText}
             isSelected={isSelected}
             manualFilterEnabled={manualFilterEnabled}
