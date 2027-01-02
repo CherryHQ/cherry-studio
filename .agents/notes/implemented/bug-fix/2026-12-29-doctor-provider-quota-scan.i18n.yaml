@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-doctor-provider-quota-scan.md
+2026-12-29-doctor-provider-quota-scan.md: d4abb2c9fd0cb0e8ba6a6e232b64b05dd052d2f1
+2026-12-29-doctor-provider-quota-scan.zh.md: 396b714c99ce1df43840807e40367842777ca060
