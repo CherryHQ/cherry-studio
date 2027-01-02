@@ -713,6 +713,7 @@ export function LocalAgentDirectory({
               onNavigate: navigateToSelection,
               onCancelNavigation: cancelNavigation,
               onAdvancedDirtyChange: setAdvancedDirty,
+              draftDirty,
               preset: entry?.preset,
               agent: entry?.agent,
               detection: entry?.preset && detections.get(entry.preset.id),
@@ -747,6 +748,7 @@ export function LocalAgentDetails({
   onNavigate,
   onCancelNavigation,
   onAdvancedDirtyChange,
+  draftDirty,
   preset,
   agent,
   detection,
@@ -765,6 +767,8 @@ export function LocalAgentDetails({
   onNavigate: () => void
   onCancelNavigation: () => void
   onAdvancedDirtyChange?: (dirty: boolean) => void
+  /** Any editor in this pane holds an unsaved draft: Advanced Settings or the CLI configuration. */
+  draftDirty?: boolean
   preset?: LocalAgentPreset
   agent?: AgentEntity
   detection?: LocalAgentDetection
@@ -855,8 +859,10 @@ export function LocalAgentDetails({
   const [editing, setEditing] = useState(!preset && !agent)
   const [terminalOpen, setTerminalOpen] = useState(false)
   useEffect(() => {
-    if (pendingSelection && !editing && (!busy || installing)) onNavigate()
-  }, [pendingSelection, editing, busy, installing, onNavigate])
+    // Advanced Settings shows the confirmation inside its own dialog. The CLI configuration editor
+    // has no dialog in this pane, so hold the navigation and let the banner below ask instead.
+    if (pendingSelection && !editing && !draftDirty && (!busy || installing)) onNavigate()
+  }, [pendingSelection, editing, draftDirty, busy, installing, onNavigate])
   const openTerminal = async (options: { directory: string; terminal?: string }) => {
     if (busy) return false
     setBusyAction('terminal')
@@ -1280,6 +1286,17 @@ export function LocalAgentDetails({
         />
       )}
       <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', modelSavingClass)}>
+        {pendingSelection && !editing && draftDirty && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" role="alert">
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t('agent.preview_pane.edit.leave.title')}</p>
+            <Button variant="outline" size="sm" onClick={onCancelNavigation}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="destructive" size="sm" onClick={onNavigate}>
+              {t('agent.preview_pane.edit.discard')}
+            </Button>
+          </div>
+        )}
         <div className={modelSettingsDetailClasses.headerPad}>
           <div className={cn(modelSettingsDetailClasses.headerContentMaxWidth, 'flex min-h-7 items-center gap-3')}>
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
