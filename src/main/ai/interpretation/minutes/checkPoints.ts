@@ -75,12 +75,6 @@ const speakersIn = (text: MinutesText, { speakers }: Meeting) =>
 /** Without the speakers, whose labels are no statement. */
 export const wordsOf = (text: MinutesText) => text.map((part) => (typeof part === 'string' ? part : ' ')).join('')
 
-/** As the model wrote it, with labels for speakers. */
-export const withLabels = (text: MinutesText, { speakers }: Meeting) =>
-  text
-    .map((part) => (typeof part === 'string' ? part : speakers.find(({ id }) => id === part.speakerId)?.label))
-    .join('')
-
 interface TextCheck {
   readonly text: MinutesText
   readonly problems: readonly string[]

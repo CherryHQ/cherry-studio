@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import type { DirectEndpoint } from '@cherrystudio/remote-protocol'
 import type { RemoteProviderId, WebSearchCapability as SharedWebSearchCapability } from '@cherrystudio/web-search'
+import type { MinutesOptions } from '@shared/ai/interpretationMinutes'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { BootConfigPreferenceKeys } from '@shared/data/bootConfig/bootConfigTypes'
 import type { LocalChatSettings } from '@shared/data/presets/localLlm'
@@ -104,6 +105,8 @@ export type InterpretationCaptionEdge = 'none' | 'outline' | 'shadow'
 export type InterpretationMicrophoneSensitivity = 'sensitive' | 'medium' | 'noise-resistant'
 /** `ask` until someone has answered. Only `on` stores anything. */
 export type InterpretationTranscriptKeeping = 'ask' | 'on' | 'off'
+/** What minutes are asked for, unless somebody chooses something else for one session. */
+export type InterpretationMinutesOptions = Omit<MinutesOptions, 'changes'>
 
 export const SELECTION_ACTION_RUNNERS = ['default', 'assistant', 'agent'] as const
 export type SelectionActionRunner = (typeof SELECTION_ACTION_RUNNERS)[number]

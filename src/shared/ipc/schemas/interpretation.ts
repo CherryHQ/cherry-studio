@@ -13,6 +13,16 @@ import type {
   InterpretationTranscript,
   InterpretationTranscriptItem
 } from '@shared/ai/interpretation'
+import {
+  type KeptMinutes,
+  MINUTES_CHANGES_MAX,
+  MINUTES_REQUEST_MAX_LENGTH,
+  MINUTES_SECTIONS,
+  MINUTES_TEMPLATE_SECTIONS,
+  type MinutesReceiver,
+  type MinutesRunState,
+  type MinutesTemplate
+} from '@shared/ai/interpretationMinutes'
 
 import { defineRoute } from '../define'
 
@@ -28,6 +38,21 @@ const session = z.strictObject({ sessionId: z.uuid() })
 const sessionState = z.custom<InterpretationSessionState>()
 const cssPixels = z.number().finite().nonnegative()
 const capture = z.strictObject({ captureId: z.uuid() })
+const ownWords = z.string().max(MINUTES_REQUEST_MAX_LENGTH)
+const minutesOptions = z.strictObject({
+  template: z.enum(Object.keys(MINUTES_TEMPLATE_SECTIONS) as [MinutesTemplate, ...MinutesTemplate[]]),
+  without: z.array(z.enum(MINUTES_SECTIONS)).max(MINUTES_SECTIONS.length).readonly().optional(),
+  language: languageTag.nullable(),
+  request: ownWords.optional(),
+  changes: z.array(ownWords).max(MINUTES_CHANGES_MAX).readonly().optional()
+})
+/** The receiver that the person was shown, and whether they have just agreed to it. */
+const agreement = z.strictObject({ receiverId: z.string().min(1).max(4096), confirm: z.boolean().optional() })
+const minutesText = z
+  .array(z.union([z.string().max(10_000), z.strictObject({ speakerId: z.string().max(256) })]))
+  .min(1)
+  .max(200)
+  .readonly()
 /** 100 milliseconds of mono 16 kHz audio. */
 export const CAPTURE_CHUNK_FRAMES = 1600
 const screenPixels = z.number().int().min(-100_000).max(100_000)
@@ -82,6 +107,42 @@ export const interpretationRequestSchemas = {
   /** From the disk, from memory and from every window. Refused while the session is active. */
   'ai.interpretation.transcript.delete': defineRoute({ input: session, output: z.void() }),
   'ai.interpretation.transcript.delete_all': defineRoute({ input: z.void(), output: z.void() }),
+  /** Who would get the text of a session now. Rejects with the reason if no model can write minutes. */
+  'ai.interpretation.minutes.get_receiver': defineRoute({ input: z.void(), output: z.custom<MinutesReceiver>() }),
+  /** The last run, of whatever session. */
+  'ai.interpretation.minutes.get_run': defineRoute({ input: z.void(), output: z.custom<MinutesRunState>() }),
+  'ai.interpretation.minutes.read': defineRoute({ input: session, output: z.custom<KeptMinutes | null>() }),
+  /** Resolves once the run has begun. `get_run` has its outcome, and `read` what it wrote. */
+  'ai.interpretation.minutes.start': defineRoute({
+    input: agreement.extend({
+      sessionId: z.uuid(),
+      options: minutesOptions,
+      allowShort: z.boolean().optional()
+    }),
+    output: z.void()
+  }),
+  /** Writes what is missing after a failure or a cancellation. */
+  'ai.interpretation.minutes.retry': defineRoute({ input: agreement, output: z.void() }),
+  'ai.interpretation.minutes.cancel': defineRoute({ input: z.void(), output: z.void() }),
+  'ai.interpretation.minutes.edit_point': defineRoute({
+    input: session.extend({
+      /** Of the version that the person sees. */
+      writtenAt: z.number(),
+      pointId: z.string().max(64),
+      edit: z.union([
+        z.strictObject({ text: minutesText }),
+        z.strictObject({ owner: minutesText.nullable() }),
+        z.strictObject({ due: z.string().max(1000).nullable() }),
+        z.strictObject({ deleted: z.literal(true) })
+      ])
+    }),
+    output: z.void()
+  }),
+  /** Goes back to the minutes before. Doing it again undoes it. */
+  'ai.interpretation.minutes.restore_previous': defineRoute({ input: session, output: z.void() }),
+  'ai.interpretation.minutes.delete': defineRoute({ input: session, output: z.void() }),
+  /** Turns automatic minutes on. Turning them off is a preference. */
+  'ai.interpretation.minutes.allow_automatic': defineRoute({ input: agreement, output: z.void() }),
   'ai.interpretation.microphone.get_state': defineRoute({
     input: z.void(),
     output: z.custom<InterpretationMicrophoneState>()
@@ -158,6 +219,8 @@ export type InterpretationEventSchemas = {
   'ai.interpretation.session_event': InterpretationSessionEvent
   /** The list of kept transcripts is different. */
   'ai.interpretation.transcript.changed': void
+  /** The last run or the minutes of a session are different. */
+  'ai.interpretation.minutes.changed': void
   /** Sent to every window after someone moved or widened the captions. */
   'ai.interpretation.caption_window.place_changed': CaptionPlace
   /** Sent to the caption window after it moved or a display changed. */

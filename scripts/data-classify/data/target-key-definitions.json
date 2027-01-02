@@ -2226,6 +2226,18 @@
       "description": "UniqueModelId of the model that writes the minutes of interpretation sessions. Null for the default model"
     },
     {
+      "targetKey": "feature.interpretation.minutes.options",
+      "type": "PreferenceTypes.InterpretationMinutesOptions",
+      "defaultValue": {
+        "template": "general",
+        "without": [],
+        "language": null,
+        "request": ""
+      },
+      "status": "classified",
+      "description": "Template, sections, language and own request for the minutes of interpretation sessions"
+    },
+    {
       "targetKey": "feature.interpretation.transcript.keep",
       "type": "PreferenceTypes.InterpretationTranscriptKeeping",
       "defaultValue": "ask",

@@ -22,7 +22,8 @@ const options: z.ZodType<MinutesOptions> = z.looseObject({
   template,
   without: z.array(section).optional(),
   language: z.string().nullable(),
-  request: z.string().optional()
+  request: z.string().optional(),
+  changes: z.array(z.string()).optional()
 })
 const minutes: z.ZodType<InterpretationMinutes> = z.looseObject({
   sessionId: z.string(),
@@ -68,7 +69,8 @@ const version: z.ZodType<MinutesVersion> = z.looseObject({
   minutes,
   options,
   writer: z.looseObject({ modelName: z.string(), serviceName: z.string(), place: z.enum(['local', 'service']) }),
-  writtenAt: z.number()
+  writtenAt: z.number(),
+  edited: z.literal(true).optional()
 })
 const file = z.object({ format: z.literal(FORMAT), current: version, previous: version.optional() })
 
