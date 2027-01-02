@@ -570,8 +570,18 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     })
 
     const [row] = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'cherryin'))
+    // The registry-default endpoint keeps no URL in the row; its durable revision lives in the
+    // revision column, because a pristine registry endpoint is an authoritative configuration too.
     expect(row.endpointConfigs).toEqual({
-      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://proxy.corp.example' }
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://proxy.corp.example' },
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {}
+    })
+    // Every endpoint the provider can reach owns a revision, including the Responses endpoint the
+    // registry declares for cherryin and the user never touched.
+    expect(row.endpointRevisions).toEqual({
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: expect.any(String),
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: expect.any(String),
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: expect.any(String)
     })
     // The runtime still sees both endpoints — the dropped one from the registry.
     const runtime = providerService.getByProviderId('cherryin')
@@ -596,5 +606,218 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     const config = providerService.getByProviderId('cherryin').endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
     expect(config).not.toHaveProperty('reasoningFormatType')
+  })
+
+  it('starts a new endpoint revision when a customized URL is reset to the preset', () => {
+    const providerId = 'endpoint-reset-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: 'grok',
+        name: 'Probe',
+        orderKey: 'a3',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://custom.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_RESPONSES]
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const customized = revision()
+    expect(customized).toEqual(expect.any(String))
+
+    // Reset: echo the preset URL, which the delta reduction drops from the stored override.
+    const presetUrl = 'https://api.x.ai/v1'
+    providerService.update(providerId, {
+      endpointConfigs: {
+        ...providerService.getByProviderId(providerId).endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: presetUrl }
+      }
+    })
+
+    const afterReset = revision()
+    // Returning to an earlier URL must start a new revision, never revive the customized one.
+    expect(afterReset).toEqual(expect.any(String))
+    expect(afterReset).not.toBe(customized)
+  })
+
+  it('rotates endpoint revisions when the request configuration changes, not when a label does', () => {
+    const providerId = 'endpoint-request-config-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Probe',
+        orderKey: 'a4',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const first = revision()
+    expect(first).toEqual(expect.any(String))
+
+    // A note is not part of what the probe sends, so evidence stays current.
+    providerService.update(providerId, { providerSettings: { notes: 'checked by hand' } })
+    expect(revision()).toBe(first)
+
+    // Headers are: the same request now carries something different.
+    providerService.update(providerId, { providerSettings: { extraHeaders: { 'X-Trace': 'probe' } } })
+    const afterHeaders = revision()
+    expect(afterHeaders).toEqual(expect.any(String))
+    expect(afterHeaders).not.toBe(first)
+  })
+
+  it('rotates endpoint revisions when a vaulted sensitive header value is replaced', () => {
+    const providerId = 'endpoint-sensitive-header-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Probe',
+        orderKey: 'a6',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    providerService.update(providerId, { providerSettings: { extraHeaders: { Authorization: 'Bearer secret-a' } } })
+    const first = revision()
+    expect(first).toEqual(expect.any(String))
+
+    // The stored value is a vault ref derived from the provider id and header name, so both secrets
+    // store the identical string; only the resolved plaintext shows that the probe now sends another
+    // credential.
+    providerService.update(providerId, { providerSettings: { extraHeaders: { Authorization: 'Bearer secret-b' } } })
+    const second = revision()
+    expect(second).toEqual(expect.any(String))
+    expect(second).not.toBe(first)
+
+    // Re-saving the same plaintext changes nothing the probe sends, so evidence stays current.
+    providerService.update(providerId, { providerSettings: { extraHeaders: { Authorization: 'Bearer secret-b' } } })
+    expect(revision()).toBe(second)
+  })
+
+  it('rotates the endpoint revision when only the dialect changes', () => {
+    const providerId = 'endpoint-dialect-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Probe',
+        orderKey: 'a5',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const first = revision()
+
+    providerService.update(providerId, {
+      endpointConfigs: {
+        ...providerService.getByProviderId(providerId).endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1', dialect: { developerRole: true } }
+      }
+    })
+
+    const afterDialect = revision()
+    expect(afterDialect).toEqual(expect.any(String))
+    expect(afterDialect).not.toBe(first)
+  })
+
+  it('mints no revision for an endpoint that inherits its URL from another endpoint', () => {
+    const providerId = 'endpoint-inherit-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: 'grok',
+        name: 'Probe',
+        orderKey: 'a2',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://a.example/v1?token=one' }
+        }
+      })
+      .run()
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+
+    const stored = dbh.db
+      .select()
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, providerId))
+      .get()?.endpointRevisions
+
+    expect(stored?.[ENDPOINT_TYPE.OPENAI_RESPONSES]).toEqual(expect.any(String))
+    // The image endpoint owns no URL: it inherits the Responses host at read time, so it must not
+    // claim an identity that would survive an edit to the endpoint the URL really comes from.
+    expect(stored?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]).toBeUndefined()
+  })
+
+  it('keeps an endpoint revision across unrelated edits and rotates it when the URL changes', () => {
+    const providerId = 'endpoint-revision-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: 'openai',
+        name: 'Probe',
+        orderKey: 'a0',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const storedRevision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+
+    // A row written before revisions existed gains one on its first write back.
+    expect(storedRevision()).toBeUndefined()
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const first = storedRevision()
+    expect(first).toEqual(expect.any(String))
+
+    // Echoing the same configuration back - what a renderer PATCH does - keeps it.
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    expect(storedRevision()).toBe(first)
+
+    // A change to the URL rotates it, including one that only replaces a query credential.
+    providerService.update(providerId, {
+      endpointConfigs: {
+        ...providerService.getByProviderId(providerId).endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1?token=rotated' }
+      }
+    })
+    const rotated = storedRevision()
+    expect(rotated).toEqual(expect.any(String))
+    expect(rotated).not.toBe(first)
   })
 })

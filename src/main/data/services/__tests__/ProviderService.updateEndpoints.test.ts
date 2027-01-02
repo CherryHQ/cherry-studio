@@ -62,6 +62,7 @@ describe('ProviderService.update — endpoint config overrides', () => {
     const provider = providerService.getByProviderId('legacy-reasoning-format')
     const endpointConfig = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
 
+    // This row predates revisions and is only read here, so no revision is invented for it.
     expect(endpointConfig).toEqual({
       baseUrl: 'https://proxy.example/v1',
       adapterFamily: 'openai'
@@ -104,6 +105,8 @@ describe('ProviderService.update — endpoint config overrides', () => {
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual({
       baseUrl: 'https://express-ent-admin.cherryin.ai'
     })
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]).toEqual(expect.any(String))
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual(expect.any(String))
     // The runtime read supplies the preset family for the newly-added
     // endpoint instead of the openai-compatible fallback.
     const runtime = providerService.getByProviderId('cherryin-express')
@@ -138,6 +141,7 @@ describe('ProviderService.update — endpoint config overrides', () => {
       baseUrl: 'https://new-relay.example.com',
       adapterFamily: 'newapi'
     })
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual(expect.any(String))
     const runtime = providerService.getByProviderId('custom-newapi-relay')
     expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.adapterFamily).toBe('newapi')
   })
@@ -166,6 +170,7 @@ describe('ProviderService.update — endpoint config overrides', () => {
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]).toEqual({
       baseUrl: 'https://express-ent-admin.cherryin.ai'
     })
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_RESPONSES]).toEqual(expect.any(String))
     const runtime = providerService.getByProviderId('cherryin-express-2')
     expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.adapterFamily).toBe('cherryin')
   })

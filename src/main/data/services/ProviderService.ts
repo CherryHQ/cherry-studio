@@ -13,7 +13,11 @@ import { application } from '@application'
 import { providerLogoFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { InsertUserProviderRow, UserProviderRow } from '@data/db/schemas/userProvider'
-import { type StoredEndpointConfigOverride, userProviderTable } from '@data/db/schemas/userProvider'
+import {
+  type EndpointRevisions,
+  type StoredEndpointConfigOverride,
+  userProviderTable
+} from '@data/db/schemas/userProvider'
 import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
@@ -66,7 +70,7 @@ import { resolveEndpointDialect } from '@shared/utils/provider'
 import { isSensitiveKey } from '@shared/utils/redaction'
 import { providerApiKey, providerAuthConfig, providerHeader } from '@shared/utils/vault'
 import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
-import { isVaultRef } from '@shared/utils/vault'
+import { isCredentialPlaceholder, isVaultRef } from '@shared/utils/vault'
 
 import { isRetiredProvider } from '../retiredProviders'
 
@@ -108,7 +112,10 @@ function getAvailableProviderMetadata(row: ProviderIdentity): ProviderDisplayMet
 }
 
 function rowToReasoningProviderContext(
-  row: Pick<UserProviderRow, 'providerId' | 'presetProviderId' | 'endpointConfigs' | 'defaultChatEndpoint'>,
+  row: Pick<
+    UserProviderRow,
+    'providerId' | 'presetProviderId' | 'endpointConfigs' | 'endpointRevisions' | 'defaultChatEndpoint'
+  >,
   metadata: ProviderDisplayMetadata
 ): ReasoningProviderContext {
   const providerRegistryService = getDataService('ProviderRegistryService')
@@ -117,8 +124,12 @@ function rowToReasoningProviderContext(
     id: row.providerId,
     presetProviderId: row.presetProviderId,
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        row.endpointRevisions
+      ) ?? undefined,
     defaultChatEndpoint: row.defaultChatEndpoint ?? metadata.defaultChatEndpoint
   }
 }
@@ -400,6 +411,61 @@ function mapProviderHeaders(
   }
 }
 
+/**
+ * Resolve a provider's stored sensitive-header refs to plaintext so a before/after comparison can
+ * see a value swap. `setSecretTx` stores such a value behind a ref derived from the provider id and
+ * the header name alone, so swapping secret A for secret B leaves the identical stored string and
+ * `requestConfigurationChanged` would see nothing.
+ */
+function resolveProviderSettingsPlaintext(
+  tx: Pick<DbType, 'select'>,
+  id: string,
+  settings: ProviderSettings | null
+): ProviderSettings | null {
+  if (!settings?.extraHeaders) return settings
+  return {
+    ...settings,
+    extraHeaders: Object.fromEntries(
+      Object.entries(settings.extraHeaders).map(([name, value]) => [
+        name,
+        typeof value === 'string' ? resolveHeaderPlaintext(tx, id, name, value) : value
+      ])
+    )
+  }
+}
+
+function resolveHeaderPlaintext(tx: Pick<DbType, 'select'>, id: string, name: string, value: string): string {
+  if (!isVaultRef(value)) return value
+  try {
+    return application.get('VaultService').getSecretTx(tx, providerHeader(id, name), value)
+  } catch {
+    // A missing secret already breaks this provider's reads; compare the stored ref rather than
+    // failing the update, and let a false "changed" rotate evidence - the safe direction.
+    return value
+  }
+}
+
+/**
+ * Read an incoming settings patch as the caller meant it: a masked value or a stored ref is the
+ * renderer echoing what it was shown, not a new secret, so it stands for the previous plaintext.
+ */
+function resolveIncomingSettingsPlaintext(
+  previous: ProviderSettings | null,
+  incoming: Partial<ProviderSettings>
+): Partial<ProviderSettings> {
+  if (!incoming.extraHeaders) return incoming
+  const previousHeaders = previous?.extraHeaders ?? {}
+  return {
+    ...incoming,
+    extraHeaders: Object.fromEntries(
+      Object.entries(incoming.extraHeaders).map(([name, value]) => [
+        name,
+        typeof value === 'string' && isCredentialPlaceholder(value) ? (previousHeaders[name] ?? value) : value
+      ])
+    )
+  }
+}
+
 function storeProviderSettings(
   tx: DbOrTx,
   id: string,
@@ -451,6 +517,37 @@ function unknownCredential(value: string): ResolvedProviderApiKey {
  * (new-api/gateway) that endpoint-type inference cannot reproduce. Everything
  * else resolves from the registry at read time (#17096).
  */
+/** Settings that change what the probe actually sends. Labels, notes and billing do not. */
+const REQUEST_CONFIGURATION_KEYS = [
+  'streamOptions',
+  'apiVersion',
+  'cacheControl',
+  'keepAliveTime',
+  'rateLimit',
+  'timeout',
+  'extraHeaders'
+] as const
+
+function requestConfigurationChanged(
+  before: Partial<ProviderSettings> | null | undefined,
+  after: Partial<ProviderSettings> | null | undefined
+): boolean {
+  const pick = (settings: Partial<ProviderSettings> | null | undefined) =>
+    JSON.stringify(REQUEST_CONFIGURATION_KEYS.map((key) => settings?.[key] ?? null))
+  return pick(before) !== pick(after)
+}
+
+/**
+ * Rotate every endpoint revision in a row. A request-configuration change is provider-wide - the
+ * same headers, stream options and timeouts ride every endpoint - so the honest response is to
+ * stale all of a provider's evidence rather than pretend one endpoint is unaffected. Only the
+ * endpoints that own a revision rotate; an endpoint that inherits another's URL has none.
+ */
+function rotateEndpointRevisions(revisions: EndpointRevisions | null | undefined): EndpointRevisions | null {
+  if (!revisions) return null
+  return Object.fromEntries(Object.keys(revisions).map((endpointType) => [endpointType, uuidv4()])) as EndpointRevisions
+}
+
 function projectEndpointConfigOverrides(
   configs: Partial<Record<EndpointType, EndpointConfigOverride>> | null | undefined,
   providerId: string,
@@ -483,16 +580,61 @@ function projectEndpointConfigOverrides(
       )
     )
     if (Object.keys(dialect).length > 0) override.dialect = dialect
-    if (presetProviderId === null && storedConfigs?.[ep]?.adapterFamily !== undefined) {
-      override.adapterFamily = storedConfigs[ep].adapterFamily
+    const stored = storedConfigs?.[ep]
+    if (presetProviderId === null && stored?.adapterFamily !== undefined) {
+      override.adapterFamily = stored.adapterFamily
     }
-    // Drop entries fully covered by the registry; keep empty entries for
-    // endpoints the registry doesn't declare — key presence marks a
-    // user-configured endpoint and feeds the read-time key union.
-    if (Object.keys(override).length === 0 && presetConfig) continue
+    // An endpoint the registry does not declare and that has no override or stored row has
+    // nothing to keep; every other endpoint stays in the row as membership, with no revision
+    // inside it - revisions live in their own column so a reset cannot take one with it.
+    if (Object.keys(override).length === 0 && !presetConfig && !stored) continue
     result[ep] = override
   }
   return Object.keys(result).length > 0 ? result : null
+}
+
+/**
+ * Work out the durable revision of every endpoint that owns a configuration.
+ *
+ * The set is the union of the submitted overrides, the registry's endpoints and the stored row, so
+ * an endpoint that a PATCH omits - the reset-to-preset path - still gets an answer instead of
+ * silently losing the revision its evidence depends on. A revision is kept only while the endpoint
+ * supplies the same URL and dialect it did before; any change, including a reset back to the preset
+ * URL, mints a new one. An endpoint with no URL of its own inherits another endpoint's at read
+ * time, so it owns no identity and carries no revision.
+ */
+function projectEndpointRevisions(
+  providerId: string,
+  presetProviderId: string | null,
+  configs: Partial<Record<EndpointType, EndpointConfigOverride>> | null | undefined,
+  storedConfigs: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null | undefined,
+  storedRevisions: EndpointRevisions | null | undefined
+): EndpointRevisions | null {
+  const presetConfigs = getDataService('ProviderRegistryService').getProviderPreset(
+    providerId,
+    ['endpointConfigs'],
+    presetProviderId
+  ).endpointConfigs
+  const keys = new Set<string>([
+    ...Object.keys(configs ?? {}),
+    ...Object.keys(presetConfigs ?? {}),
+    ...Object.keys(storedConfigs ?? {})
+  ])
+  const revisions: EndpointRevisions = {}
+  for (const key of keys) {
+    const ep = key as EndpointType
+    const submitted = configs?.[ep]
+    const preset = presetConfigs?.[ep]
+    const stored = storedConfigs?.[ep]
+    const effectiveUrl = submitted?.baseUrl ?? preset?.baseUrl
+    if (effectiveUrl === undefined) continue
+    const previousUrl = stored?.baseUrl ?? preset?.baseUrl
+    const effectiveDialect = JSON.stringify({ ...preset?.dialect, ...submitted?.dialect })
+    const previousDialect = JSON.stringify({ ...preset?.dialect, ...stored?.dialect })
+    const kept = storedRevisions?.[ep]
+    revisions[ep] = kept && previousUrl === effectiveUrl && previousDialect === effectiveDialect ? kept : uuidv4()
+  }
+  return Object.keys(revisions).length > 0 ? revisions : null
 }
 
 /**
@@ -558,8 +700,12 @@ function rowToRuntimeProvider(
     // the row contributes user-owned baseUrl and dialect overrides. Legacy
     // registry-only fields such as `reasoningFormatType` are stripped first.
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        row.endpointRevisions
+      ) ?? undefined,
     defaultChatEndpoint: row.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint,
     modelListSource: presetMetadata.modelListSource,
     supplementModelsFromRegistry: presetMetadata.supplementModelsFromRegistry,
@@ -699,6 +845,7 @@ class ProviderService {
       .select({
         ...providerAvailabilityColumns,
         endpointConfigs: userProviderTable.endpointConfigs,
+        endpointRevisions: userProviderTable.endpointRevisions,
         defaultChatEndpoint: userProviderTable.defaultChatEndpoint
       })
       .from(userProviderTable)
@@ -786,6 +933,13 @@ class ProviderService {
       dto.providerId,
       dto.presetProviderId ?? null
     )
+    const endpointRevisions = projectEndpointRevisions(
+      dto.providerId,
+      dto.presetProviderId ?? null,
+      dto.endpointConfigs,
+      null,
+      null
+    )
     const presetMetadata = getDataService('ProviderRegistryService').getProviderDisplayMetadata(
       dto.providerId,
       dto.presetProviderId ?? null
@@ -805,6 +959,7 @@ class ProviderService {
             name: dto.name,
             logoKey: logoCols.logoKey,
             endpointConfigs,
+            endpointRevisions,
             defaultChatEndpoint,
             apiKeys: storeProviderKeys(tx, dto.providerId, dto.apiKeys ?? []),
             authConfig: storeProviderAuth(tx, dto.providerId, dto.authConfig ?? null),
@@ -847,6 +1002,7 @@ class ProviderService {
         .select({
           ...providerAvailabilityColumns,
           endpointConfigs: userProviderTable.endpointConfigs,
+          endpointRevisions: userProviderTable.endpointRevisions,
           authConfig: userProviderTable.authConfig,
           providerSettings: userProviderTable.providerSettings
         })
@@ -874,6 +1030,13 @@ class ProviderService {
           current.presetProviderId,
           current.endpointConfigs
         )
+        updates.endpointRevisions = projectEndpointRevisions(
+          providerId,
+          current.presetProviderId,
+          dto.endpointConfigs,
+          current.endpointConfigs,
+          current.endpointRevisions
+        )
       }
       if (dto.authConfig !== undefined)
         updates.authConfig = storeProviderAuth(
@@ -900,12 +1063,29 @@ class ProviderService {
           dto.providerSettings
         ) as Partial<ProviderSettings>
         if (updates.providerSettings?.billing) ProviderBillingSchema.parse(updates.providerSettings.billing)
+        // A sensitive header is stored behind a ref built from the provider id and header name, so a
+        // replaced secret stores identically and the post-store comparison below cannot see it.
+        // Resolve both sides to plaintext before the vault write overwrites the previous value.
+        const previousPlaintext = resolveProviderSettingsPlaintext(tx, providerId, current.providerSettings)
+        const requestConfigurationChangedBeforeStore = requestConfigurationChanged(
+          previousPlaintext,
+          resolveIncomingSettingsPlaintext(previousPlaintext, updates.providerSettings)
+        )
         updates.providerSettings = storeProviderSettings(
           tx,
           providerId,
           updates.providerSettings,
           current.providerSettings
         )
+        // A change to what the probe sends has to stale evidence even when the URL, key and model
+        // are untouched, which is the case a URL-only identity cannot see.
+        if (
+          requestConfigurationChangedBeforeStore ||
+          requestConfigurationChanged(current.providerSettings, updates.providerSettings)
+        ) {
+          const rotated = rotateEndpointRevisions(updates.endpointRevisions ?? current.endpointRevisions)
+          if (rotated) updates.endpointRevisions = rotated
+        }
       }
 
       if (dto.isEnabled !== undefined) updates.isEnabled = dto.isEnabled

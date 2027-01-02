@@ -84,7 +84,8 @@ describe('ProviderService.create — endpoint config overrides', () => {
     // baseUrls are preserved; adapterFamily is derived.
     expect(created.endpointConfigs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]).toEqual({
       baseUrl: 'https://express-ent-admin.cherryin.ai/v1beta',
-      adapterFamily: 'cherryin'
+      adapterFamily: 'cherryin',
+      revision: expect.any(String)
     })
     expect(created.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.adapterFamily).toBe('cherryin')
     expect(created.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.adapterFamily).toBe('cherryin')
@@ -98,6 +99,7 @@ describe('ProviderService.create — endpoint config overrides', () => {
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]).toEqual({
       baseUrl: 'https://express-ent-admin.cherryin.ai/v1beta'
     })
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]).toEqual(expect.any(String))
     expect(row.defaultChatEndpoint).toBeNull()
   })
 

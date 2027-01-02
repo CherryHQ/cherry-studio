@@ -518,6 +518,13 @@
       "when": 1798701540938,
       "tag": "0073_redaction_audit_source_agent_id",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1798705140938,
+      "tag": "0074_endpoint_revisions",
+      "breakpoints": true
     }
   ],
   "version": "7"
