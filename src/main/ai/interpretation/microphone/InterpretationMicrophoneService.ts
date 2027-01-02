@@ -81,7 +81,7 @@ export class InterpretationMicrophoneService extends BaseService {
     grant: (source) => this.grant(source),
     sendRequests: () => this.sendRequests(),
     stateChanged: (source) => this.handleCaptureChanged(source),
-    gap: (source, sessionId, gap) => this.reportGap(source, sessionId, gap),
+    gap: (sessionId, gap, missing) => this.reportGap(sessionId, gap, missing),
     goesOnWithout: (source) => this.goesOnWithout(source),
     gaveUp: (sessionId) => this.handleNothingLeft(sessionId)
   }
@@ -402,7 +402,8 @@ export class InterpretationMicrophoneService extends BaseService {
         this.listeningSessionId = state.sessionId
         this.pendingUnavailableSessionId = undefined
         this.levels.clear()
-        for (const source of this.sources) this.captures[source].begin(state.sessionId)
+        const nameMissingSource = this.sources.length > 1
+        for (const source of this.sources) this.captures[source].begin(state.sessionId, nameMissingSource)
       }
       return
     }
@@ -447,8 +448,8 @@ export class InterpretationMicrophoneService extends BaseService {
     return this.sources.length === 1 ? UNAVAILABLE_REASONS[this.sources[0]] : 'sound-unavailable'
   }
 
-  private reportGap(source: InterpretationSoundSource, sessionId: string, gap: InterpretationGap): void {
-    const named = this.sources.length === 1 ? gap : { ...gap, missing: source }
+  private reportGap(sessionId: string, gap: InterpretationGap, missing?: InterpretationSoundSource): void {
+    const named = missing ? { ...gap, missing } : gap
     application.get('InterpretationSessionService').reportGap(sessionId, named)
   }
 
@@ -458,11 +459,15 @@ export class InterpretationMicrophoneService extends BaseService {
     sessionId: string,
     { fromFrame, toFrame }: { readonly fromFrame: number; readonly toFrame: number }
   ): void {
-    this.reportGap(source, sessionId, {
-      fromMs: Math.round(fromFrame / FRAMES_PER_MS),
-      toMs: Math.round(toFrame / FRAMES_PER_MS),
-      reason: 'audio-lost'
-    })
+    this.reportGap(
+      sessionId,
+      {
+        fromMs: Math.round(fromFrame / FRAMES_PER_MS),
+        toMs: Math.round(toFrame / FRAMES_PER_MS),
+        reason: 'audio-lost'
+      },
+      this.sources.length > 1 ? source : undefined
+    )
   }
 
   private handleCaptureChanged(source: InterpretationSoundSource): void {

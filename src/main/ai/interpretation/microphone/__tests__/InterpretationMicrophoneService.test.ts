@@ -394,7 +394,7 @@ describe('InterpretationMicrophoneService', () => {
       }
     }
 
-    async function start(choice: 'system' | 'both', allowed = true) {
+    async function start(choice: InterpretationSoundSource | 'both', allowed = true) {
       MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.audio_source', choice)
       microphone.attach(CAPTION_WINDOW_ID)
       await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
@@ -584,6 +584,48 @@ describe('InterpretationMicrophoneService', () => {
         { fromMs: 1_000, toMs: 1_300, reason: 'audio-lost', missing: 'microphone' },
         { fromMs: 1_000, toMs: 1_200, reason: 'audio-lost', missing: 'system' }
       ])
+    })
+
+    it.each([
+      ['both', 'microphone', 'closed'],
+      ['system', 'both', 'closed'],
+      ['both', 'microphone', 'timeout'],
+      ['system', 'both', 'timeout']
+    ] as const)('reports a late gap from %s to %s using the ended session (%s)', async (previous, next, settlement) => {
+      await start(previous)
+      const sessionId = currentSessionId()
+      const captureId = opened('system')
+      const captures = { [captureId]: 0.1 }
+      const microphoneId = previous === 'both' ? opened('microphone') : undefined
+      if (microphoneId) captures[microphoneId] = 0.1
+      await playFor(1_000, captures)
+      await vi.advanceTimersByTimeAsync(100)
+
+      const reportGap = vi.spyOn(sessions, 'reportGap')
+      await sessions.stop(sessionId)
+      expect(state().phase).toBe('stopped')
+      if (microphoneId) {
+        microphone.report(CAPTION_WINDOW_ID, { captureId: microphoneId, event: { type: 'closed', frames: 10 * 1_600 } })
+      }
+      await start(next)
+      expect(state().phase).toBe('running')
+      expect(currentSessionId()).not.toBe(sessionId)
+      expect(requested.at(-1)?.[1].map(({ source }) => source)).toEqual(
+        next === 'both' ? ['microphone', 'system'] : ['microphone']
+      )
+      expect(reportGap).not.toHaveBeenCalled()
+
+      if (settlement === 'timeout') await vi.advanceTimersByTimeAsync(1_000)
+      else microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'closed', frames: 11 * 1_600 } })
+
+      const systemGap = {
+        fromMs: 1_000,
+        toMs: 1_100,
+        reason: 'audio-lost',
+        ...(previous === 'both' && { missing: 'system' })
+      }
+      expect(reportGap.mock.calls).toEqual([[sessionId, systemGap]])
+      expect(sessions.getSnapshot().gaps).toEqual([])
     })
 
     it('pauses only when neither is left', async () => {

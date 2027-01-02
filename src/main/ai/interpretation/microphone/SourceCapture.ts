@@ -40,7 +40,7 @@ export interface SourceCaptureHost {
   /** The wanted captures changed. */
   sendRequests(): void
   stateChanged(source: InterpretationSoundSource): void
-  gap(source: InterpretationSoundSource, sessionId: string, gap: InterpretationGap): void
+  gap(sessionId: string, gap: InterpretationGap, missing?: InterpretationSoundSource): void
   /** The source is gone for now. Returns whether the session goes on with another one. */
   goesOnWithout(source: InterpretationSoundSource): boolean
   /** Nothing is left to listen to. */
@@ -53,6 +53,7 @@ export class SourceCapture {
   private readonly gain = new AutomaticGain()
   private deviceId: string | null = null
   private sessionId?: string
+  private missingSource?: InterpretationSoundSource
   private active?: ActiveCapture
   /** A capture whose page has not yet said how much of it was never delivered. Without frames it is estimated. */
   private ended?: { readonly settle: (captureId?: string, capturedFrames?: number) => void }
@@ -108,8 +109,9 @@ export class SourceCapture {
     this.replace()
   }
 
-  begin(sessionId: string): void {
+  begin(sessionId: string, nameMissingSource: boolean): void {
     this.sessionId = sessionId
+    this.missingSource = nameMissingSource ? this.source : undefined
     this.retryDeadline = undefined
     this.timeline.beginListening(this.host.elapsedMs(sessionId))
     this.open()
@@ -129,6 +131,7 @@ export class SourceCapture {
 
   stop(): void {
     this.sessionId = undefined
+    this.missingSource = undefined
     this.giveUp()
   }
 
@@ -187,7 +190,7 @@ export class SourceCapture {
       samples.length,
       this.sessionTimeAt(active, sessionId, capturedAt)
     )
-    if (placed.gap) this.host.gap(this.source, sessionId, placed.gap)
+    if (placed.gap) this.host.gap(sessionId, placed.gap, this.missingSource)
     return {
       chunk: { startFrame: placed.startFrame, samples: autoGain ? this.gain.process(samples) : samples },
       level: computeRms(samples)
@@ -260,8 +263,10 @@ export class SourceCapture {
 
   /** Call it before the capture is released, so that its page can still be asked. */
   private endTimeline(sessionId: string): void {
+    // The page can answer after another session has started.
+    const { missingSource } = this
     const { gap, undelivered } = this.timeline.endListening(this.host.elapsedMs(sessionId))
-    if (gap) this.host.gap(this.source, sessionId, gap)
+    if (gap) this.host.gap(sessionId, gap, missingSource)
     this.settle()
     const captureId = this.active?.captureId
     if (!undelivered || !captureId) return
@@ -270,7 +275,7 @@ export class SourceCapture {
       clearTimeout(timer)
       this.ended = undefined
       const lost = undeliveredGap(undelivered, capturedFrames)
-      if (lost) this.host.gap(this.source, sessionId, lost)
+      if (lost) this.host.gap(sessionId, lost, missingSource)
     }
     const timer = setTimeout(settle, CAPTURE_END_TIMEOUT_MS)
     this.ended = { settle }
