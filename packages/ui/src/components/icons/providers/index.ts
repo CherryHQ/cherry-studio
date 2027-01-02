@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 179
+ * Total icons: 180
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -151,6 +151,7 @@ export { SearxngIcon as Searxng } from './searxng'
 export { SensetimeIcon as Sensetime } from './sensetime'
 export { SerpKiteIcon as SerpKite } from './serpkite/serpkite'
 export { SerplyIcon as Serply } from './serply'
+export { SidehopIcon as Sidehop } from './sidehop'
 export { SiliconIcon as Silicon } from './silicon'
 export { SkyworkIcon as Skywork } from './skywork'
 export { SmitheryIcon as Smithery } from './smithery'

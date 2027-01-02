@@ -71,6 +71,104 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Sidehop as an OpenAI-compatible provider with its served chat models', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('sidehop')
+
+    expect(provider).toMatchObject({
+      name: 'Sidehop',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.sidehop.com/v1'
+        }
+      }
+    })
+    expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
+
+    const overrides = registry.getOverridesForProvider('sidehop')
+    expect(overrides).toHaveLength(45)
+    expect(overrides.map((o) => o.apiModelId)).not.toContain('clef-2')
+    expect(registry.findOverride('sidehop', 'glm-5-3')).toMatchObject({
+      apiModelId: 'glm-5.3',
+      limits: { contextWindow: 1048576 },
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 0.47 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.094 },
+        output: { currency: 'USD', perMillionTokens: 1.57 }
+      }
+    })
+    expect(registry.findOverride('sidehop', 'glm-5-3-uncensored')).toMatchObject({
+      apiModelId: 'glm-5.3-uncensored',
+      name: 'GLM-5.3 Uncensored',
+      capabilities: { force: ['function-call'] }
+    })
+    expect(registry.findOverride('sidehop', 'venice-uncensored-1-2')?.capabilities?.force).not.toContain(
+      'function-call'
+    )
+  })
+
+  it('states the reply limits and sampling Sidehop accepts where the creator entry differs', () => {
+    const registry = createRegistry(bundledCatalog)
+    const models = new Map(bundledCatalog.models.models.map((model) => [model.id, model]))
+
+    for (const override of registry.getOverridesForProvider('sidehop')) {
+      const creator = models.get(override.modelId)
+      const maxOutputTokens = override.limits?.maxOutputTokens ?? creator?.maxOutputTokens ?? 0
+      expect(maxOutputTokens, override.apiModelId).toBeLessThanOrEqual(32768)
+    }
+    expect(registry.findOverride('sidehop', 'gpt-oss-120b')?.limits?.maxOutputTokens).toBe(16384)
+
+    for (const modelId of ['kimi-k3-1-pro', 'kimi-k3', 'minimax-m3-1-flash']) {
+      expect(registry.findOverride('sidehop', modelId)?.parameterSupport, modelId).toMatchObject({
+        temperature: { supported: true, range: { min: 0, max: 2 } },
+        topP: { supported: true, range: { min: 0, max: 1 } },
+        topK: { supported: false },
+        frequencyPenalty: false,
+        presencePenalty: false
+      })
+    }
+  })
+
+  it('offers no video on any Sidehop model, and images where Sidehop documents them', () => {
+    const registry = createRegistry(bundledCatalog)
+    const models = new Map(bundledCatalog.models.models.map((model) => [model.id, model]))
+
+    for (const override of registry.getOverridesForProvider('sidehop')) {
+      const creator = models.get(override.modelId)
+      const capabilities =
+        override.capabilities?.force ??
+        (creator?.capabilities ?? []).filter((item) => !override.capabilities?.remove?.includes(item))
+      expect(capabilities, override.apiModelId).not.toContain('video-recognition')
+      expect(override.inputModalities ?? creator?.inputModalities ?? [], override.apiModelId).not.toContain('video')
+    }
+    for (const modelId of [
+      'abliterated-large-flash',
+      'abliterated-large-flash-v2',
+      'arlen-1',
+      'deepseek-v4-1-flash-1017-uncensored',
+      'deepseek-v4-1-flash-1214-uncensored',
+      'glm-5-4-uncensored',
+      'kimi-k3-2-flash',
+      'qwen4-35b-a3b-uncensored'
+    ]) {
+      const override = registry.findOverride('sidehop', modelId)
+      expect(override?.capabilities?.force, modelId).toContain('image-recognition')
+      expect(override?.inputModalities, modelId).toEqual(['text', 'image'])
+    }
+  })
+
+  it('offers no effort levels on Sidehop models that ignore them', () => {
+    const registry = createRegistry(bundledCatalog)
+    for (const modelId of ['gpt-oss-120b', 'gpt-oss-20b', 'gemma-4-26b-a4b', 'gemma-4-31b']) {
+      expect(registry.findOverride('sidehop', modelId)?.reasoningContracts, modelId).toMatchObject({
+        'openai-chat-completions': { support: { controls: [] } }
+      })
+    }
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
