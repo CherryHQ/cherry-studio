@@ -29,6 +29,28 @@ describe('computeModelFieldReset', () => {
     prefetchMock.mockReset()
   })
 
+  it('clears image params the destination never declares when the previous model had no registry block', async () => {
+    mockSupportPerModel({
+      'dall-e-3': generateSupport({
+        quality: { type: 'enum', options: ['standard', 'hd'] }
+      })
+    })
+    const patch = await computeModelFieldReset({
+      providerId: 'dmxapi',
+      oldModelId: 'my-custom-model',
+      newModelId: 'dall-e-3',
+      mode: 'generate',
+      currentValues: { background: 'transparent', outputFormat: 'webp', quality: 'hd' }
+    })
+    expect('background' in patch).toBe(true)
+    expect(patch.background).toBeUndefined()
+    // An absent property would survive the caller's spread over the previous parameters and keep the
+    // old format, so the patch has to clear it explicitly.
+    expect(Object.hasOwn(patch, 'outputFormat')).toBe(true)
+    expect(patch.outputFormat).toBeUndefined()
+    expect('quality' in patch ? patch.quality : 'hd').toBe('hd')
+  })
+
   it.each([undefined, '1024x1024'])(
     'preserves an explicit size but leaves an untouched size unset through a model round trip (%s)',
     async (size) => {

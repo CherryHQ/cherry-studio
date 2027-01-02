@@ -1560,6 +1560,50 @@ describe('AiService', () => {
     expect(result).toEqual({ files: [fileEntry] })
   })
 
+  it('carries DMXAPI GIF output from the provider options through to the persisted data URL', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: { providerId: 'dmxapi', providerSettings: {}, modelId: 'gpt-image-1' },
+      model: {
+        id: 'dmxapi::gpt-image-1',
+        providerId: 'dmxapi',
+        modelId: 'gpt-image-1',
+        pricing: { input: { perMillionTokens: null }, output: { perMillionTokens: null }, perImage: { price: 0.04 } }
+      }
+    })
+
+    // The adapter answers with GIF bytes and the GIF media type; the extension the file keeps is
+    // derived from that media type, not from the requested format.
+    mockGenerateImage.mockResolvedValue({
+      images: [{ base64: 'Z2lmYnl0ZXM=', mediaType: 'image/gif' }],
+      providerMetadata: {}
+    })
+
+    const fileEntry = { id: 'file-gif', origin: 'internal', ext: 'gif', name: 'img', size: 9, createdAt: 0 }
+    const createInternalEntry = vi.fn().mockResolvedValue(fileEntry)
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry } : undefined
+    )
+
+    const result = await service.generateImage({
+      uniqueModelId: 'dmxapi::gpt-image-1',
+      cleanupPolicy: 'delete_when_unreferenced',
+      prompt: 'draw a cat',
+      paramValues: { numImages: 1, size: '1024x1024', outputFormat: 'gif', frameCount: 9, frameDurationMs: 200 }
+    })
+
+    // The gpt-image model reads only the `openai` sibling key, so the timing has to land there
+    // exactly rather than merely somewhere in the options bag.
+    const providerOptions = mockGenerateImage.mock.calls[0]?.[2]?.providerOptions as Record<string, unknown> | undefined
+    expect(providerOptions?.openai).toEqual({ outputFormat: 'gif', frameCount: 9, frameDurationMs: 200 })
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'base64',
+      data: 'data:image/gif;base64,Z2lmYnl0ZXM=',
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    expect(result).toEqual({ files: [fileEntry] })
+  })
+
   it.each([
     { providerId: 'google', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' },
     { providerId: 'google', hasUrl: false, message: 'may still have been billed' },
