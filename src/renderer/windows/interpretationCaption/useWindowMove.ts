@@ -62,7 +62,8 @@ export function useWindowWiden(side: CaptionBoxSide) {
   const complain = (error: unknown) => logger.error('Failed to change the width of the captions', error as Error)
   return {
     ...useWindowDrag(
-      (step) => void ipcApi.request('ai.interpretation.caption_window.drag_side', { side, step }).catch(complain)
+      (step) => void ipcApi.request('ai.interpretation.caption_window.drag_side', { side, step }).catch(complain),
+      'horizontal'
     ),
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
       const step = WIDTH_STEPS[event.key]
@@ -77,7 +78,7 @@ export function useWindowWiden(side: CaptionBoxSide) {
 }
 
 /** Tells the main process when a drag starts, goes on and ends. It reads the pointer's position itself. */
-function useWindowDrag(tell: (step: DragStep) => void) {
+function useWindowDrag(tell: (step: DragStep) => void, axis: 'both' | 'horizontal' = 'both') {
   const press = useRef<{ x: number; y: number; dragging: boolean; frame?: number }>(undefined)
 
   const release = () => {
@@ -100,7 +101,9 @@ function useWindowDrag(tell: (step: DragStep) => void) {
       const { current } = press
       if (!current) return
       if (!current.dragging) {
-        if (Math.hypot(event.screenX - current.x, event.screenY - current.y) < DRAG_THRESHOLD) return
+        const dx = event.screenX - current.x
+        const distance = axis === 'horizontal' ? Math.abs(dx) : Math.hypot(dx, event.screenY - current.y)
+        if (distance < DRAG_THRESHOLD) return
         current.dragging = true
       }
       // At most one move per frame: the main process reads the latest position anyway.
