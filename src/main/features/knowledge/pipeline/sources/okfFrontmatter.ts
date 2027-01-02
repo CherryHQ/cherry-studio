@@ -13,8 +13,24 @@
  * intact. Only snapshot readers call `strip`; user-uploaded files never do.
  */
 
+/** One §5.1 `sources` entry. `resource` is REQUIRED inside the entry by the spec. */
+// Data-layer counterpart (persisted item metadata): `KnowledgeSynthesisMeta` in
+// `@shared/data/types/knowledge` — the persisted schema is the strict {resource,title} shape.
+export interface OkfSourceEntry {
+  /** Bundle-relative path (`/concept.md`) for same-base material, or a cross-base kb URI (`kb://<baseId>/<concept>.md`). */
+  resource: string
+  /** Human-readable label of the referenced material. */
+  title?: string
+}
+
+/** §5.2 `generated` / `verified` trust records: who/what, and when. */
+export interface OkfTrustRecord {
+  by: string
+  at: string
+}
+
 export interface OkfFrontmatter {
-  /** OKF-required: the kind of concept (e.g. 'URL', 'Note'). */
+  /** OKF-required: the kind of concept (e.g. 'URL', 'Note', 'Synthesis'). */
   type: string
   /** Human-readable display name (the page/note title). */
   title?: string
@@ -22,6 +38,12 @@ export interface OkfFrontmatter {
   resource?: string
   /** ISO 8601 datetime of the last meaningful change (the capture/write time). */
   timestamp?: string
+  /** §5.1 materials a synthesis concept derives from (only on Synthesis snapshots). */
+  sources?: OkfSourceEntry[]
+  /** §5.2 what produced the content and when. */
+  generated?: OkfTrustRecord
+  /** §5.2 who confirmed the content and when. */
+  verified?: OkfTrustRecord
 }
 
 /**
@@ -41,6 +63,18 @@ export function serializeOkfFrontmatter(fields: OkfFrontmatter): string {
   }
   if (fields.timestamp !== undefined) {
     lines.push(`timestamp: ${JSON.stringify(fields.timestamp)}`)
+  }
+  // Synthesis-only keys. JSON-encoded one-liners keep the module's invariant: no
+  // emitted line can ever equal `---`, so `strip` stays byte-identical logic and
+  // serialize/strip remain exact inverses for arbitrarily quoted values.
+  if (fields.sources !== undefined) {
+    lines.push(`sources: ${JSON.stringify(fields.sources)}`)
+  }
+  if (fields.generated !== undefined) {
+    lines.push(`generated: ${JSON.stringify(fields.generated)}`)
+  }
+  if (fields.verified !== undefined) {
+    lines.push(`verified: ${JSON.stringify(fields.verified)}`)
   }
   lines.push('---', '')
   return lines.join('\n')

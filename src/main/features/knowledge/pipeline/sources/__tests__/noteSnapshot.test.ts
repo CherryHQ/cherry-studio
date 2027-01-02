@@ -105,6 +105,46 @@ describe('captureNoteSnapshotFile', () => {
     expect(stripOkfFrontmatter(written)).toBe(content)
   })
 
+  it('writes a Synthesis snapshot carrying sources/generated/verified when synthesis meta is given', async () => {
+    const content = '# Analysis\n\nA implies B.'
+    const synthesis = {
+      sources: [{ resource: '/readme.md', title: 'README' }, { resource: 'kb://base-2/policy.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' },
+      verified: { by: 'human:owner', at: '2026-06-11T10:05:00.000Z' }
+    }
+
+    const relativePath = await captureNoteSnapshotFile('kb-1', 'Analysis', content, new Set(), synthesis)
+
+    expect(relativePath).toBe('Analysis.md')
+    const written = writeFileIntoKnowledgeBaseAtMock.mock.calls.at(-1)?.[2] as string
+    expect(written.startsWith('---\ntype: "Synthesis"\n')).toBe(true)
+    expect(written).toContain(
+      'sources: [{"resource":"/readme.md","title":"README"},{"resource":"kb://base-2/policy.md"}]'
+    )
+    expect(written).toContain('generated: {"by":"cherry-agent","at":"2026-06-11T10:00:00.000Z"}')
+    expect(written).toContain('verified: {"by":"human:owner","at":"2026-06-11T10:05:00.000Z"}')
+    // Indexing must still recover the canonical body byte-for-byte.
+    expect(stripOkfFrontmatter(written)).toBe(content)
+  })
+
+  // An automatic execution has no human review to record (PR #31408 review finding 4): the
+  // writer must serialize the meta exactly as given, with no `verified` line invented.
+  it('writes no verified line when synthesis meta carries no verification record', async () => {
+    const synthesis = {
+      sources: [{ resource: '/a.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' }
+    }
+
+    const relativePath = await captureNoteSnapshotFile('kb-1', 'Auto', 'body', new Set(), synthesis)
+
+    expect(relativePath).toBe('Auto.md')
+    const written = writeFileIntoKnowledgeBaseAtMock.mock.calls.at(-1)?.[2] as string
+    expect(written).toContain('type: "Synthesis"')
+    expect(written).toContain('generated: {"by":"cherry-agent","at":"2026-06-11T10:00:00.000Z"}')
+    expect(written).not.toContain('verified')
+    expect(stripOkfFrontmatter(written)).toBe('body')
+  })
+
   it('renames around an already-reserved snapshot name', async () => {
     const reserved = new Set<string>(['My note.md'])
     const relativePath = await captureNoteSnapshotFile('kb-1', 'My note', 'body', reserved)

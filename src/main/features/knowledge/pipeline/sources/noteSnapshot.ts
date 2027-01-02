@@ -1,4 +1,8 @@
-import { deriveNoteSnapshotSlug, getKnowledgeNoteFirstLine } from '@shared/data/types/knowledge'
+import {
+  deriveNoteSnapshotSlug,
+  getKnowledgeNoteFirstLine,
+  type KnowledgeSynthesisMeta
+} from '@shared/data/types/knowledge'
 
 import { reserveImportedFileRelativePath, writeFileIntoKnowledgeBaseAt } from '../../pathStorage'
 import { serializeOkfFrontmatter } from './okfFrontmatter'
@@ -18,14 +22,18 @@ export { deriveNoteSnapshotSlug }
 export function buildNoteSnapshotFile(
   source: string,
   content: string,
-  timestamp: string
+  timestamp: string,
+  synthesis?: KnowledgeSynthesisMeta
 ): { slug: string; fileText: string } {
   const frontmatter = serializeOkfFrontmatter({
-    type: 'Note',
+    // A synthesis note is still a captured note file; the type value is the only
+    // shape difference consumers see (plus the §5.1/§5.2 keys serialize carries).
+    type: synthesis ? 'Synthesis' : 'Note',
     // The same first-line name the slug and the conflict key use: a migrated `source` can be the
     // entire note body, and recording that as the title would restate the body in the header.
     title: getKnowledgeNoteFirstLine(source),
-    timestamp
+    timestamp,
+    ...(synthesis ? { sources: synthesis.sources, generated: synthesis.generated, verified: synthesis.verified } : {})
   })
   return {
     slug: deriveNoteSnapshotSlug(source),
@@ -46,9 +54,10 @@ export async function captureNoteSnapshotFile(
   baseId: string,
   source: string,
   content: string,
-  reservedPaths: Set<string>
+  reservedPaths: Set<string>,
+  synthesis?: KnowledgeSynthesisMeta
 ): Promise<string> {
-  const { slug, fileText } = buildNoteSnapshotFile(source, content, new Date().toISOString())
+  const { slug, fileText } = buildNoteSnapshotFile(source, content, new Date().toISOString(), synthesis)
   const relativePath = reserveImportedFileRelativePath(`${slug}.md`, false, reservedPaths)
   return await writeFileIntoKnowledgeBaseAt(baseId, relativePath, fileText)
 }

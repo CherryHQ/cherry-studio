@@ -1,8 +1,9 @@
 import { application } from '@application'
 import type { BuiltinPluginPreset, BuiltinPluginSkillPreset } from '@data/services/PluginService'
+import { KB_MANAGE_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
-import { buildCitationInstructions } from './builtin/citationInstructions'
+import { buildCitationInstructions, buildSynthesisFileBackInstructions } from './builtin/citationInstructions'
 import type { GuidanceContext } from './builtin/guidance'
 import {
   type automationPlugins,
@@ -93,23 +94,43 @@ export function builtinMcpGuidanceWithServers(context: GuidanceContext) {
       }
     }
   }
+  // Request-local: the file-back discipline quotes kb_search concept ids, so it must not ride
+  // kb_read-only or web-only citation sections (assembleSystemPrompt keeps those tool-scope
+  // clean), and it only advertises a write tool the session can call, in that runtime's call form
+  // (PR #31408 review finding 5). Native sessions resolve kb_manage from the final tool set like
+  // gen_ui does: the citations-derived citable set excludes prompt tools (PR #31408 gating defect).
+  let knowledgeSearchRef: string | undefined
+  const knowledgeManageRef = context.citableTools
+    ? context.knowledgeManageTool
+    : context.referenceTool?.(knowledgeMcp.name, KB_MANAGE_TOOL_NAME)
   const lookups = citationSources.flatMap((mcp) => {
     if (mcp === knowledgeMcp && !context.includeKnowledgeCitations && !context.citableTools) return []
-    const tools = mcp.citations
-      .map((name) =>
-        context.citableTools ? context.citableTools.includes(name) && name : context.referenceTool?.(mcp.name, name)
-      )
-      .filter(Boolean)
-    return tools.length ? [tools.join(' / ')] : []
+    const cited = mcp.citations
+      .map((name) => ({
+        name,
+        cited: context.citableTools
+          ? context.citableTools.includes(name) && name
+          : context.referenceTool?.(mcp.name, name)
+      }))
+      .filter((entry) => entry.cited)
+    if (mcp === knowledgeMcp) {
+      const search = cited.find((entry) => entry.name === KB_SEARCH_TOOL_NAME)
+      if (search) knowledgeSearchRef = String(search.cited)
+    }
+    return cited.length ? [cited.map((entry) => String(entry.cited)).join(' / ')] : []
   })
   const citations = buildCitationInstructions(lookups)
-  if (citations) {
+  const synthesis = knowledgeSearchRef
+    ? buildSynthesisFileBackInstructions(knowledgeSearchRef, knowledgeManageRef)
+    : undefined
+  const citationsText = citations && synthesis ? `${citations}\n\n${synthesis}` : citations
+  if (citationsText) {
     const server =
       context.webSearchEnabled ||
       webPlugin.mcpServers[0].tools.some((tool) => context.referenceTool?.(CHERRY_MCP_SERVER.WEB_SEARCH, tool))
         ? CHERRY_MCP_SERVER.WEB_SEARCH
         : CHERRY_MCP_SERVER.KNOWLEDGE
-    sections.push(['citations', 'guidance', citations, server] as const)
+    sections.push(['citations', 'guidance', citationsText, server] as const)
   }
   return sections
 }
@@ -120,7 +141,7 @@ export function builtinMcpGuidance(context: GuidanceContext) {
 
 // Native search still needs a local date when the user has switched off Cherry's web tools.
 export function builtinChatGuidance(
-  context: Pick<GuidanceContext, 'citableTools' | 'genUiTool' | 'webSearchEnabled'>,
+  context: Pick<GuidanceContext, 'citableTools' | 'genUiTool' | 'knowledgeManageTool' | 'webSearchEnabled'>,
   now?: Date
 ) {
   const sections = builtinMcpGuidance({

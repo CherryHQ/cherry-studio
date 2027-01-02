@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { describe, expect, it } from 'vitest'
 
 import { PosixRelativeFilePathSchema } from '@shared/utils/file'
@@ -9,6 +11,7 @@ import {
   getKnowledgeItemDisplayTitle,
   getKnowledgeNoteFirstLine,
   getKnowledgePathBasename,
+  KnowledgeAddItemInputSchema,
   KnowledgeRelativePathSchema,
   KnowledgeSearchResultSchema
 } from '../knowledge'
@@ -233,5 +236,46 @@ describe('getKnowledgeItemConflictKey', () => {
     expect(
       getKnowledgeItemConflictKey({ type: 'url', data: { url: 'https://x.com', relativePath: 'Page Title.md' } })
     ).toBe('https://x.com')
+  })
+})
+
+// Regression (PR #31408 f7, I2): the runtime note schema accepted `snapshotPath` and
+// `snapshotName` independently, so an add carrying only `snapshotPath` slipped past the
+// early return in planRuntimeAddItemInput, reached createActive verbatim, and left a
+// row the strict persisted schema cannot parse. `snapshotPath` is meaningless without
+// the pinned name, so the add surface must reject the lone field.
+describe('KnowledgeAddItemInputSchema note restore-only coupling', () => {
+  const captured = path.resolve('captured', 'Example.md')
+
+  it('rejects a note that carries snapshotPath without snapshotName', () => {
+    const result = KnowledgeAddItemInputSchema.safeParse({
+      type: 'note',
+      data: { source: 'Example', content: 'body', snapshotPath: captured }
+    })
+    expect(result.success).toBe(false)
+  })
+
+  it('accepts a note carrying both restore-only fields (the readable-bytes restore case)', () => {
+    const result = KnowledgeAddItemInputSchema.safeParse({
+      type: 'note',
+      data: { source: 'Example', content: 'body', snapshotPath: captured, snapshotName: 'Example.md' }
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('accepts a note carrying snapshotName alone (the rebuild-from-content case)', () => {
+    const result = KnowledgeAddItemInputSchema.safeParse({
+      type: 'note',
+      data: { source: 'Example', content: 'body', snapshotName: 'Example.md' }
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('accepts a plain note carrying neither field (every ordinary add)', () => {
+    const result = KnowledgeAddItemInputSchema.safeParse({
+      type: 'note',
+      data: { source: 'Example', content: 'body' }
+    })
+    expect(result.success).toBe(true)
   })
 })

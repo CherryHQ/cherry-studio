@@ -8,6 +8,7 @@ import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { getEffectiveAssistantLanguage } from '@main/ai/utils/agentLanguage'
 import { builtinChatGuidance } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
+import { KB_MANAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'
 
@@ -56,7 +57,10 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
       {
         citableTools,
         webSearchEnabled,
-        genUiTool: tools && GEN_UI_TOOL_NAME in tools ? `\`${GEN_UI_TOOL_NAME}\`` : undefined
+        genUiTool: tools && GEN_UI_TOOL_NAME in tools ? `\`${GEN_UI_TOOL_NAME}\`` : undefined,
+        // kb_manage is a prompt tool, so the citations-derived `citableTools` can never carry it:
+        // the save offer resolves from the final tool set, the same way gen_ui availability does.
+        knowledgeManageTool: tools && KB_MANAGE_TOOL_NAME in tools ? KB_MANAGE_TOOL_NAME : undefined
       },
       input.now
     )

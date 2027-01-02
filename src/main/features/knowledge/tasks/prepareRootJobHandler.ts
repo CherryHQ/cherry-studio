@@ -138,7 +138,30 @@ async function deletePreviousLeafExpansion(
     if ('item' in result && result.item.type === 'directory') {
       const prefix = result.item.data.relativePath
       if (prefix) {
-        await removeDir(getKnowledgeBaseFilePath(baseId, prefix))
+        // Foreign-ownership guard (PR #31408 f9, I2): rows from the old POSIX fold can store
+        // a LIVE document outside this subtree inside the shell (`docs\extra.md` saved as
+        // `docs/extra.md`). Recursing the shell rm would delete its only copy while its row
+        // stayed `completed` — leak crash orphans instead, and let the warn locate the corrupt rows.
+        const shell = `${prefix}/`
+        const subtreeIds = new Set(descendants.map((descendant) => descendant.id))
+        subtreeIds.add(itemId)
+        const foreignOwned = knowledgeItemService
+          .getItemsByBaseId(baseId, { includeDeleting: true })
+          .some(
+            (row) =>
+              !subtreeIds.has(row.id) &&
+              typeof row.data.relativePath === 'string' &&
+              row.data.relativePath.startsWith(shell)
+          )
+        if (foreignOwned) {
+          logger.warn('Skipping directory shell reclaim: paths inside are owned by rows outside the subtree', {
+            baseId,
+            itemId,
+            prefix
+          })
+        } else {
+          await removeDir(getKnowledgeBaseFilePath(baseId, prefix))
+        }
       }
     }
   })

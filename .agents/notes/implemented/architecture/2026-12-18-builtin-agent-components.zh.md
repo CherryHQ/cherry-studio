@@ -49,7 +49,7 @@ Main 按原始服务器身份解析工具。对于相同的权限条件，Claude
 - AC13 — `assistant, doctorTools, BuiltinAgentProvisioner` — Feedback 独立管理反馈草稿和反馈流程。角色和技能不要求调用已停用插件的工具。Doctor 通过 MCP 和 Pi 提供专属诊断流程，保留原有文件访问限制。
 - AC14 — `cherryAutonomyTools, buildAgentPrompt` — Onboarding 管理 config 中完成和重置引导的操作，其余操作归智能体管理。两个开关分别控制操作参数、说明和旧连接调用。保留引导完成状态、已有名称和交互限制。
 - AC15 — `identity.sdkContract, automationRepl` — Memory 统一提供记忆操作说明，保留用户改写和宿主身份快照。浏览器和电脑控制均声明共享服务的 js 和 reset。
-- AC16 — `assembleSystemPrompt, citationInstructions, buildAgentParams` — 联网和知识库根据本轮可引用的工具共同提供一份引用说明。保留工具别名、用户改写和模型原生搜索的日期，排除同名客户端工具。
+- AC16 — `assembleSystemPrompt, citationInstructions, buildAgentParams` — 联网和知识库根据本轮可引用的工具共同提供一份引用说明。保留工具别名、用户改写和模型原生搜索的日期，排除同名客户端工具。综合回灌已实现并接管、扩展本条的引用节贡献：[knowledge synthesis file-back](../feature/2026-12-31-knowledge-synthesis-file-back.md)。
 - AC17 — `registerBuiltinTools, cherryAutonomyTools` — 每个内置插件声明自己的技能、工具和适配器。宿主按声明注册，共享的 config 和自动化工具只注册一次。保留工具身份、请求权限和既有资源路径。
 - AC18 — `PluginsSettings, Electron` — 插件详情支持分别停用内置技能、MCP 组件和工具。保留子项偏好，外部插件仍使用已安装服务器的设置。
 - AC19 — `cherryBuiltinTools, cherryAutonomyTools, automationRepl` — 关闭工具后，后续回合不展示相关工具和指导，旧连接也无法调用。共享 config 和自动化服务保留其他插件的授权范围。

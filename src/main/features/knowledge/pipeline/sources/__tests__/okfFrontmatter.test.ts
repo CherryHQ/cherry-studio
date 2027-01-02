@@ -12,6 +12,46 @@ describe('serializeOkfFrontmatter', () => {
 
     expect(block).not.toContain('resource')
   })
+
+  it('keeps the classic four-key output byte-identical when no synthesis fields are present', () => {
+    const block = serializeOkfFrontmatter({
+      type: 'Note',
+      title: 'Plain',
+      timestamp: '2026-06-11T10:00:00.000Z'
+    })
+    expect(block).toBe('---\ntype: "Note"\ntitle: "Plain"\ntimestamp: "2026-06-11T10:00:00.000Z"\n---\n')
+  })
+
+  it('emits sources as a single-line YAML flow of JSON entries, after the classic keys', () => {
+    const block = serializeOkfFrontmatter({
+      type: 'Synthesis',
+      title: 'Cross-source analysis',
+      timestamp: '2026-06-11T10:00:00.000Z',
+      sources: [{ resource: '/readme.md', title: 'README' }, { resource: 'kb://base2/policy.md' }]
+    })
+    expect(block).toContain('type: "Synthesis"')
+    const sourcesLine = block.split('\n').find((line) => line.startsWith('sources: '))
+    expect(sourcesLine).toBeDefined()
+    expect(sourcesLine).not.toContain('\n')
+    const parsed = JSON.parse(sourcesLine!.slice('sources: '.length))
+    expect(parsed).toEqual([{ resource: '/readme.md', title: 'README' }, { resource: 'kb://base2/policy.md' }])
+    // sources must not reorder the classic keys: type < title < timestamp < sources
+    expect(block.indexOf('sources: ')).toBeGreaterThan(block.indexOf('timestamp: '))
+  })
+
+  it('emits generated and verified as single-line JSON objects', () => {
+    const block = serializeOkfFrontmatter({
+      type: 'Synthesis',
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' },
+      verified: { by: 'human:owner', at: '2026-06-11T10:05:00.000Z' }
+    })
+    expect(block).toContain('generated: {"by":"cherry-agent","at":"2026-06-11T10:00:00.000Z"}')
+    expect(block).toContain('verified: {"by":"human:owner","at":"2026-06-11T10:05:00.000Z"}')
+    // title/resource/timestamp absent -> no lines for them
+    expect(block).not.toContain('title:')
+    expect(block).not.toContain('resource:')
+    expect(block).not.toContain('timestamp:')
+  })
 })
 
 describe('stripOkfFrontmatter', () => {
@@ -45,6 +85,20 @@ describe('stripOkfFrontmatter', () => {
         title: 'a "quoted" --- # title\nwith newline',
         resource: 'https://example.com/p?q="x"#frag',
         timestamp: '2026-06-11T00:00:00.000Z'
+      }) + body
+    expect(stripOkfFrontmatter(file)).toBe(body)
+  })
+
+  it('round-trips with synthesis fields whose values carry ---, # and quotes', () => {
+    const body = 'conclusion sentence\n\n---\n\nmore\n'
+    const file =
+      serializeOkfFrontmatter({
+        type: 'Synthesis',
+        title: 'a "---" title',
+        timestamp: '2026-06-11T00:00:00.000Z',
+        sources: [{ resource: '/weird---name.md', title: 'T #1' }, { resource: 'kb://other base/x.md' }],
+        generated: { by: 'cherry-agent', at: '2026-06-11T00:00:00.000Z' },
+        verified: { by: 'human:owner', at: '2026-06-11T00:01:00.000Z' }
       }) + body
     expect(stripOkfFrontmatter(file)).toBe(body)
   })

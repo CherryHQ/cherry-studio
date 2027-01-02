@@ -46,6 +46,7 @@ const mcpEntries = {
   chatGate: {
     bindChatApprovals: ['ai/runtime/aiSdk/params/buildAgentParams'],
     bindBuiltinChatTool: ['ai/tools/adapters/aiSdk/builtin/builtinPluginTools'],
+    hasHumanApproval: ['ai/tools/adapters/aiSdk/builtin/KnowledgeManageTool'],
     bindExternalChatTool: ['ai/tools/adapters/aiSdk/mcp/mcpTools'],
     chatTool: ['ai/tools/adapters/aiSdk/mcp/mcpTools', 'ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'],
     chatResource: [

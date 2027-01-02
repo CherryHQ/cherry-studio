@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { KB_SEARCH_NO_MATCHES_PREFIX, kbTreeOutputSchema } from '@shared/ai/builtinTools'
+import { KB_SEARCH_NO_MATCHES_PREFIX, kbManageInputSchema, kbTreeOutputSchema } from '@shared/ai/builtinTools'
 
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
@@ -168,6 +168,238 @@ describe('manageKnowledge add for file type', () => {
         })
       })
     ])
+  })
+})
+
+// Synthesis file-back (issue #31382): a note add carrying `sources` becomes a Synthesis snapshot.
+// The tool layer resolves concept references to §5.1 resource strings (same-base bundle-relative,
+// cross-base kb://) preserving the exact material path kb_search reported — appending `.md` merged
+// `report.txt` with `report.txt.md` into one identity (PR #31408 review finding 2). The §5.2
+// `verified` record is only stamped when the runtime proves a human approval was actually
+// consumed (review finding 4): manageKnowledge takes that evidence as a third argument and
+// omits `verified` without it.
+describe('manageKnowledge add for synthesis notes', () => {
+  it('resolves sources verbatim and attaches synthesis metadata for an approved add', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    const result = await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: '# Analysis\n\nA implies B.',
+        title: 'Analysis',
+        sources: [{ conceptId: 'readme.md' }, { baseId: 'base-2', conceptId: 'docs/policy.md', title: 'Policy' }]
+      },
+      [],
+      { humanApproved: true }
+    )
+
+    expect(result).toEqual({ action: 'add', added: ['Analysis'] })
+    expect(addItemsMock).toHaveBeenCalledWith('base-1', [
+      expect.objectContaining({
+        type: 'note',
+        data: expect.objectContaining({
+          synthesis: {
+            sources: [
+              { resource: '/readme.md', title: undefined },
+              { resource: 'kb://base-2/docs/policy.md', title: 'Policy' }
+            ],
+            generated: { by: 'cherry-agent', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+            verified: { by: 'human:owner', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) }
+          }
+        })
+      })
+    ])
+  })
+
+  // Review finding 4: `kb_manage` can be set to run automatically — an automatic execution has
+  // no human review to record, so claiming `human:owner` would fabricate a trust classification.
+  it('omits the human verification record when no approval evidence is supplied', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: 'body',
+        title: 'Auto',
+        sources: [{ conceptId: 'a.md' }]
+      },
+      []
+    )
+
+    const call = addItemsMock.mock.calls.at(-1) as unknown as [
+      string,
+      { data: { synthesis: Record<string, unknown> } }[]
+    ]
+    expect(call[1][0].data.synthesis).not.toHaveProperty('verified')
+    expect(call[1][0].data.synthesis.generated).toEqual({
+      by: 'cherry-agent',
+      at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+    })
+  })
+
+  // Review finding 2: `report.txt` and `report.txt.md` are two documents a base can hold; the
+  // old `.md` append collapsed both provenances onto the same resource string.
+  it('keeps distinct resources for paths differing by a trailing .md', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: 'body',
+        title: 'Report',
+        sources: [{ conceptId: 'report.txt' }, { conceptId: 'report.txt.md' }]
+      },
+      [],
+      { humanApproved: true }
+    )
+
+    const call = addItemsMock.mock.calls.at(-1) as unknown as [
+      string,
+      { data: { synthesis: { sources: { resource: string }[] } } }[]
+    ]
+    expect(call[1][0].data.synthesis.sources.map((entry) => entry.resource)).toEqual(['/report.txt', '/report.txt.md'])
+  })
+
+  // Review finding G2: a material path may legitimately begin with a space on POSIX (` report.pdf`),
+  // so `KnowledgeRelativePathSchema` accepts it; trimming rewrote it onto `report.pdf`'s identity.
+  it('carries a space-leading conceptId verbatim into the resource', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: 'body',
+        title: 'Spaced',
+        sources: [{ conceptId: ' report.pdf' }]
+      },
+      [],
+      { humanApproved: true }
+    )
+
+    const call = addItemsMock.mock.calls.at(-1) as unknown as [
+      string,
+      { data: { synthesis: { sources: { resource: string }[] } } }[]
+    ]
+    expect(call[1][0].data.synthesis.sources.map((entry) => entry.resource)).toEqual(['/ report.pdf'])
+  })
+
+  // G2 guard: without a trim, a whitespace-only id would survive the non-empty checks. It steers as
+  // a missing conceptId (never mutated, never written) instead of reaching `KnowledgeRelativePathSchema`,
+  // which legitimately accepts a POSIX filename of spaces.
+  it('steers a whitespace-only conceptId and writes nothing', async () => {
+    addItemsMock.mockClear()
+
+    const result = await manageKnowledge(
+      { action: 'add', baseId: 'base-1', type: 'note', content: 'body', sources: [{ conceptId: '   ' }] },
+      []
+    )
+
+    expect(result).toEqual({ error: expect.stringContaining('sources') })
+    expect(addItemsMock).not.toHaveBeenCalled()
+  })
+
+  // Review finding G4: `a\b.txt` is one legal Linux filename segment (KnowledgeRelativePathSchema
+  // accepts it — `\` is not a POSIX separator), so the blanket rejection broke round-tripping.
+  it('carries a backslash conceptId verbatim into the resource', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: 'body',
+        title: 'Backslash',
+        sources: [{ conceptId: 'a\\b.txt' }]
+      },
+      [],
+      { humanApproved: true }
+    )
+
+    const call = addItemsMock.mock.calls.at(-1) as unknown as [
+      string,
+      { data: { synthesis: { sources: { resource: string }[] } } }[]
+    ]
+    expect(call[1][0].data.synthesis.sources.map((entry) => entry.resource)).toEqual(['/a\\b.txt'])
+  })
+
+  // Review finding 1: the prompt's single-note form must survive the actual tool schema
+  // (`kbManageInputSchema` — the input schema both adapters parse with). Previously `sources`
+  // existed only on the batch-entry schema, so Zod stripped it and the approved synthesis
+  // silently persisted as a plain Note.
+  it('carries single-form sources through the tool schema into the synthesis write', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    const parsed = kbManageInputSchema.parse({
+      action: 'add',
+      baseId: 'base-1',
+      type: 'note',
+      content: 'Combined analysis',
+      title: 'combined',
+      sources: [{ conceptId: 'a.md' }, { conceptId: 'b.md' }]
+    })
+    const result = await manageKnowledge(parsed, [])
+
+    expect(result).toEqual({ action: 'add', added: ['combined'] })
+    const call = addItemsMock.mock.calls.at(-1) as unknown as [string, { data: { synthesis?: unknown } }[]]
+    expect(call[1][0].data.synthesis).toBeDefined()
+  })
+
+  it('leaves a plain note add untouched (no synthesis key)', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge({ action: 'add', baseId: 'base-1', type: 'note', content: 'body', title: 'Plain' }, [])
+
+    const lastCall = addItemsMock.mock.calls.at(-1) as unknown as [string, { data: Record<string, unknown> }[]]
+    expect(lastCall[1][0].data).not.toHaveProperty('synthesis')
+  })
+
+  it('rejects top-level sources combined with items (mixed forms)', async () => {
+    addItemsMock.mockClear()
+
+    const result = await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        items: [{ type: 'note', content: 'x' }],
+        sources: [{ conceptId: 'a.md' }]
+      } as unknown as Parameters<typeof manageKnowledge>[0],
+      []
+    )
+
+    expect(result).toEqual({ error: expect.stringContaining('not both') })
+    expect(addItemsMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['empty sources array', { sources: [] }],
+    ['entry without conceptId', { sources: [{ baseId: 'base-2' }] }],
+    ['conceptId climbing out of the base', { sources: [{ conceptId: '../secret' }] }],
+    ['conceptId climbing out after a folder', { sources: [{ conceptId: 'a/../../b' }] }],
+    ['absolute conceptId', { sources: [{ conceptId: '/etc/passwd' }] }],
+    ['non-canonical conceptId', { sources: [{ conceptId: 'docs/../a.md' }] }],
+    ['non-canonical empty segment', { sources: [{ conceptId: 'docs//a.md' }] }],
+    ['cross-base id carrying a path separator', { sources: [{ baseId: 'a/b', conceptId: 'a.md' }] }]
+  ] as const)('steers an invalid sources payload: %s', async (_label, override) => {
+    addItemsMock.mockClear()
+
+    const result = await manageKnowledge(
+      { action: 'add', baseId: 'base-1', type: 'note', content: 'body', ...override } as unknown as Parameters<
+        typeof manageKnowledge
+      >[0],
+      []
+    )
+
+    expect(result).toEqual({ error: expect.stringContaining('sources') })
+    expect(addItemsMock).not.toHaveBeenCalled()
   })
 })
 

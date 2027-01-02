@@ -36,7 +36,7 @@ interface DirectoryEntryNode {
 export type ExpandedDirectoryNode =
   | {
       type: 'directory'
-      data: Pick<DirectoryItemData, 'source'>
+      data: Pick<DirectoryItemData, 'source' | 'relativePath'>
       children: ExpandedDirectoryNode[]
     }
   | {
@@ -63,7 +63,11 @@ async function readDirectoryTree(
 
     const entryPath = path.join(dirPath, entry.name)
     const relativePath = path.relative(rootPath, entryPath)
-    const treePath = `/${relativePath.replace(/\\/g, '/')}`
+    // Fold only the host separator: on POSIX `\` is an ordinary filename character, and
+    // folding it split a sibling literally named `docs\extra.md` INTO the `docs` shell, where
+    // nested reindex cleanup deleted the stored copy (PR #31408 f9, I2).
+    const posixRelative = path.sep === '\\' ? relativePath.replace(/\\/g, '/') : relativePath
+    const treePath = `/${posixRelative}`
 
     if (entry.isDirectory()) {
       nodes.push({
@@ -141,10 +145,21 @@ async function expandDirectoryNode(
     return null
   }
 
+  // The scan's file rows already resolve under `pathPrefix/<treePath>`; the directory's own
+  // namespace is the same join, and it is what later single-subfolder reindexes reuse as the
+  // container prefix (see `chooseDirectoryPathPrefix`), so assert it the same way.
+  const nestedNamespace = `${pathPrefix}/${node.treePath.replace(/^\/+/, '')}`
+  assertSafeKnowledgeRelativePath(nestedNamespace)
+
   return {
     type: 'directory',
     data: {
-      source: node.externalPath
+      source: node.externalPath,
+      // Record the ancestor-relative namespace on the row itself (PR #31408 f8, I1): it is the
+      // material identity the subtree's files live under (`project/docs`). Without it, a later
+      // single-subfolder reindex fell through to a fresh top-level name, silently moving every
+      // document out from under the citations that resolve them by path.
+      relativePath: nestedNamespace
     },
     children
   }
@@ -158,10 +173,61 @@ async function expandDirectoryNode(
  * reserveImportedFileRelativePath). Pure — no I/O — so the caller can pin it onto the
  * container's `relativePath` BEFORE any byte is copied, making a mid-expansion crash
  * recoverable (the retry reclaims `raw/<pathPrefix>` from the pinned row).
+ *
+ * Identity reuse (PR #31408 f7, I1): the pinned prefix is the material identity that
+ * synthesis-page citations resolve by (`/docs_1/a.md`). A container that already owns a
+ * single-segment prefix keeps it whenever no other item occupies that name — re-selecting
+ * from the folder basename would silently shift suffixed names down (`docs_1` → `docs`)
+ * once a same-titled sibling is deleted, redirecting preserved citations to another
+ * document. Fresh selection stays for never-pinned containers and for the corrupt case
+ * where another item already owns the pinned name (the caller warns on that rename).
+ *
+ * Nested containers (PR #31408 f8, I1): a subfolder created by a scan owns an
+ * ANCESTOR-RELATIVE namespace (`project/docs`), not a top-level name. Such a pin is
+ * reused whenever it still sits directly inside `parentPrefix` — the caller's current
+ * pinned parent namespace. That keeps a single-subfolder reindex from moving the whole
+ * subtree to a fresh top-level name (the drift that redirected synthesis citations after
+ * a restore), while shell cleanup stays scoped to exactly that subtree. A nested pin
+ * outside the parent shell (only reachable from corrupt rows) is NOT reused — bytes
+ * would land outside the shell the parent's cleanup removes — and falls back to the
+ * fresh top-level selection below (the caller warns).
+ *
+ * Legacy rows (PR #31408 f9, I1): rows written before pinning existed carry no
+ * `relativePath` on scan-created subfolders, so the reuse rules above cannot speak for
+ * them. When the caller offers a `recoveredPrefix` — the ancestor-relative namespace
+ * rebuilt from the nearest pinned ancestor plus the source-relative chain — an unpinned
+ * row takes it in preference to a fresh top-level selection (which is the drift that
+ * silently redirected approved citations). The candidate must be a contained relative
+ * path; the storage schema alone tolerates `../x`, so the segments are checked here.
  */
-export function chooseDirectoryPathPrefix(owner: KnowledgeItem, reservedTopLevelNames: Set<string>): string {
+export function chooseDirectoryPathPrefix(
+  owner: KnowledgeItem,
+  reservedTopLevelNames: Set<string>,
+  parentPrefix?: string,
+  recoveredPrefix?: string
+): string {
   if (owner.type !== 'directory') {
     throw new Error(`Knowledge item '${owner.id}' must be type 'directory', received '${owner.type}'`)
+  }
+
+  // Reuse rule: a single top-level segment, or — for scan-created subfolders — one segment
+  // appended to the current parent namespace (shell cleanup deletes `raw/<relativePath>`
+  // as one unit either way). A name may not clash with another owner.
+  const pinnedPrefix = owner.data.relativePath
+  if (typeof pinnedPrefix === 'string' && pinnedPrefix.length > 0) {
+    const reusable = !pinnedPrefix.includes('/')
+      ? !reservedTopLevelNames.has(pinnedPrefix)
+      : isDirectChildNamespace(parentPrefix, pinnedPrefix)
+    if (reusable) {
+      return pinnedPrefix
+    }
+  }
+
+  // Recovery rule (f9): only for rows that carry no usable pin — an offered candidate that
+  // stays inside the storage contract wins over picking a brand-new top-level name.
+  if (recoveredPrefix && isContainedPosixRelativePath(recoveredPrefix)) {
+    assertSafeKnowledgeRelativePath(recoveredPrefix)
+    return recoveredPrefix
   }
 
   // The original folder to scan lives in `source` (shared by every item type). `path`
@@ -176,6 +242,24 @@ export function chooseDirectoryPathPrefix(owner: KnowledgeItem, reservedTopLevel
   )
   assertSafeKnowledgeRelativePath(pathPrefix)
   return pathPrefix
+}
+
+/** Whether `pinned` is exactly one segment below `parentPrefix` (a scan-created subfolder's namespace). */
+function isDirectChildNamespace(parentPrefix: string | undefined, pinned: string): boolean {
+  if (!parentPrefix) {
+    return false
+  }
+  const remainder = pinned.startsWith(`${parentPrefix}/`) ? pinned.slice(parentPrefix.length + 1) : ''
+  return remainder.length > 0 && !remainder.includes('/')
+}
+
+/** Whether every segment is a plain name — no `.`, `..`, or empty hop that could escape a shell. */
+function isContainedPosixRelativePath(candidate: string): boolean {
+  return (
+    candidate.length > 0 &&
+    !candidate.startsWith('/') &&
+    candidate.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
+  )
 }
 
 /**

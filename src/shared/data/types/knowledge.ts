@@ -356,10 +356,52 @@ export const UrlItemDataSchema = KnowledgeItemSharedSchema.extend({
 })
 
 /**
+ * Synthesis file-back provenance (OKF v0.2 §5.1 sources / §5.2 generated+verified).
+ *
+ * `resource` strings are final at approval time: the tool layer resolves concept
+ * references (same-base bundle-relative `/<material path>`, cross-base
+ * `kb://<baseId>/<material path>`) before the item is stored, keeping the exact
+ * path kb_search reported, so the snapshot writer serializes these entries
+ * verbatim and readers never re-resolve anything.
+ */
+export const KnowledgeSynthesisSourceSchema = z.strictObject({
+  resource: z
+    .string()
+    .min(1)
+    .describe(
+      'Bundle-relative material path ("/docs/a.md", exactly the path the search reported) or cross-base kb URI ("kb://<baseId>/<path>").'
+    ),
+  title: z.string().trim().min(1).optional().describe('Display label of the referenced material.')
+})
+export type KnowledgeSynthesisSource = z.infer<typeof KnowledgeSynthesisSourceSchema>
+
+export const KnowledgeSynthesisTrustSchema = z.strictObject({
+  by: z.string().min(1).describe('Actor identifier of the trust record, e.g. "cherry-agent" or "human:owner".'),
+  at: z.string().min(1).describe('ISO 8601 timestamp of the generation / approval moment.')
+})
+export type KnowledgeSynthesisTrust = z.infer<typeof KnowledgeSynthesisTrustSchema>
+
+export const KnowledgeSynthesisMetaSchema = z.strictObject({
+  sources: z.array(KnowledgeSynthesisSourceSchema).min(1).describe('Materials the synthesis derives from (§5.1).'),
+  generated: KnowledgeSynthesisTrustSchema.describe('What produced the content and when (§5.2).'),
+  // Optional by design (PR #31408 review): `human:` carries a human-reviewed trust
+  // classification, so it is recorded only when the runtime actually consumed a user
+  // approval — an automatic execution writes `generated` alone.
+  verified: KnowledgeSynthesisTrustSchema.optional().describe(
+    'Who confirmed the content and when (§5.2); absent when no human approval was evidenced.'
+  )
+})
+export type KnowledgeSynthesisMeta = z.infer<typeof KnowledgeSynthesisMetaSchema>
+
+/**
  * Note item data.
  */
 export const NoteItemDataSchema = KnowledgeItemSharedSchema.extend({
   content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.'),
+  // Written by the approved kb_manage synthesis file-back only; plain notes omit it.
+  synthesis: KnowledgeSynthesisMetaSchema.optional().describe(
+    'Provenance to serialize into the snapshot frontmatter (type becomes "Synthesis").'
+  ),
   // Written lazily by main on first index, never by raw caller input (add omits
   // it).
   relativePath: KnowledgeRelativePathSchema.optional().describe(
@@ -374,8 +416,11 @@ export const NoteItemDataSchema = KnowledgeItemSharedSchema.extend({
  */
 export const DirectoryItemDataSchema = z.strictObject({
   source: KnowledgeFilesystemSourceSchema,
-  // Written lazily by main on first expansion (add omits it): the deduped, base-relative
-  // `raw/` directory prefix the container's files live under (e.g. `docs` or `docs_2`).
+  // Written by main, never by raw caller input (add omits it): for a top-level container, the
+  // deduped `raw/` directory prefix its files live under (`docs` or `docs_2`), pinned on first
+  // expansion; for a scan-created subfolder, its ancestor-relative namespace (`project/docs`),
+  // written when the parent's expansion creates the row — both are material identities that
+  // synthesis citations resolve by, so a later reindex keeps them (PR #31408 f7/f8, I1).
   relativePath: KnowledgeRelativePathSchema.optional().describe(
     'Knowledge-base-relative `raw/` directory prefix the expanded files are stored under, written on first expansion.'
   )
@@ -761,8 +806,42 @@ export const KnowledgeRestoreUrlItemInputSchema = CreateKnowledgeItemBaseSchema.
 // written lazily by main on first index (see ensureSnapshot), never by raw
 // caller input, so it is omitted from the add surface.
 const RuntimeNoteItemDataSchema = KnowledgeItemSharedSchema.extend({
-  content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.')
+  content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.'),
+  // Accepted on the add surface for synthesis file-back: already-resolved §5.1/§5.2 metadata
+  // (see KnowledgeSynthesisMetaSchema); the writer never mutates it afterwards.
+  synthesis: KnowledgeSynthesisMetaSchema.optional(),
+  // Restore-only (mirrors the URL `snapshotPath`): absolute path to a captured note snapshot
+  // markdown in the source base. When present, Knowledge copies it in and pins the item to the
+  // original name, so material-path citations recorded in a synthesis page's `sources` keep
+  // identifying the same document (a lazily re-captured name is re-allocated against the current
+  // reserved names and shifts after deletions). Omitted by a normal add, which captures lazily.
+  snapshotPath: AbsoluteFilePathSchema.optional().describe(
+    'Absolute path to a captured note snapshot markdown to copy in, pinning the original path name.'
+  ),
+  // Restore-only fallback for a note that was indexed (it has an original snapshot name) but whose
+  // snapshot bytes the disk no longer holds: there is no file to copy, so Knowledge deterministically
+  // rebuilds the snapshot markdown from `content`/`synthesis` and pins it to this original name.
+  // Pinning the name (rather than lazily re-capturing) is what keeps material-path citations stable
+  // when same-titled notes both lose their bytes — a re-capture would re-allocate `_<n>` by schedule
+  // order and let two notes swap identities. When the snapshot bytes are readable, restore sets this
+  // name together with `snapshotPath`; alone it means “rebuild from content”.
+  snapshotName: KnowledgeRelativePathSchema.optional().describe(
+    'Original snapshot path name to rebuild and pin when the snapshot bytes are unreadable.'
+  )
 })
+  // Coupling (PR #31408 f7, I2): `snapshotPath` is only meaningful together with the pinned name it
+  // is copied under — the ingestion plan keys its whole restore branch off `snapshotName`, so a lone
+  // `snapshotPath` would pass through untouched and land a carrier key on the persisted row, which
+  // the strict note schema then refuses to parse. Reject it at the add boundary instead.
+  .superRefine((data, ctx) => {
+    if (data.snapshotPath !== undefined && data.snapshotName === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['snapshotName'],
+        message: 'snapshotPath requires snapshotName: the copied snapshot must pin its original name'
+      })
+    }
+  })
 
 const RuntimeNoteItemMemberSchema = CreateKnowledgeItemBaseSchema.extend({
   type: z.literal('note'),

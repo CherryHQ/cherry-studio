@@ -87,6 +87,60 @@ describe('builtin tool contracts', () => {
     expect(kbManageInputSchema.safeParse({ baseId: 'kb-1', action: 'add', items: [] }).success).toBe(false)
   })
 
+  // PR #31408 review finding 1: the prompt teaches the single-note form (top-level `type: note`
+  // + `content` + `sources`), but `sources` existed only on the batch-entry schema. Zod strips
+  // unknown keys, so an approved synthesis call parsed through this schema lost `sources` and
+  // wrote a plain Note. The single-note form must carry sources through the top-level schema.
+  it('keeps top-level sources on a single-note synthesis add', () => {
+    const parsed = kbManageInputSchema.parse({
+      baseId: 'kb-1',
+      action: 'add',
+      type: 'note',
+      content: 'Combined analysis',
+      sources: [{ conceptId: 'a.md' }, { baseId: 'kb-2', conceptId: 'docs/b.md' }]
+    })
+
+    expect(parsed.sources).toHaveLength(2)
+    expect(parsed.sources?.[1]).toEqual({ baseId: 'kb-2', conceptId: 'docs/b.md' })
+  })
+
+  // Review findings 2/3: search reports the exact material-relative path (directory imports carry
+  // folders; imported files keep their own extension), so the schema must not pretend ids are
+  // extensionless plain names.
+  it('accepts base-relative paths in sources on both schema layers', () => {
+    const single = kbManageInputSchema.safeParse({
+      baseId: 'kb-1',
+      action: 'add',
+      type: 'note',
+      content: 'x',
+      sources: [{ conceptId: 'docs/a.md' }, { conceptId: 'report.txt' }]
+    })
+    const batch = kbManageInputSchema.safeParse({
+      baseId: 'kb-1',
+      action: 'add',
+      items: [{ type: 'note', content: 'x', sources: [{ conceptId: 'docs/a.md' }] }]
+    })
+
+    expect(single.success).toBe(true)
+    expect(batch.success).toBe(true)
+    expect(batch.success && batch.data.items?.[0].sources?.[0].conceptId).toBe('docs/a.md')
+  })
+
+  // Review finding G2: the conceptId schema must not trim — ` report.pdf` is a legal POSIX material
+  // path distinct from `report.pdf`, and a parse-time trim would rewrite the id (the core steers on
+  // whitespace-only ids instead, without mutating them).
+  it('carries synthesis source conceptIds through the schema verbatim', () => {
+    const parsed = kbManageInputSchema.parse({
+      baseId: 'kb-1',
+      action: 'add',
+      type: 'note',
+      content: 'x',
+      sources: [{ conceptId: ' report.pdf' }, { conceptId: 'a\\b.txt' }]
+    })
+
+    expect(parsed.sources?.map((source) => source.conceptId)).toEqual([' report.pdf', 'a\\b.txt'])
+  })
+
   it('lets kb_read omit mode-specific fields', () => {
     expect(kbReadInputSchema.safeParse({ baseId: 'kb-1', conceptId: 'docs/intro.md' }).success).toBe(true)
   })

@@ -25,6 +25,7 @@ import {
 } from '@shared/data/types/knowledge'
 import type { KeyedMutex } from '@shared/utils/async'
 import { knowledgeSupportedFileExts } from '@shared/utils/file'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { assertBaseCanRunRuntimeOperation } from '../base/baseGuards'
 import { classifyKnowledgeAddInputSource, classifyKnowledgeItemReacquireSource } from '../items'
@@ -37,8 +38,10 @@ import {
   getKnowledgeSourceRelativePath,
   getProcessedMarkdownRelativePath,
   needsProcessedArtifactReservation,
-  reserveImportedFileRelativePath
+  reserveImportedFileRelativePath,
+  writeFileIntoKnowledgeBaseAt
 } from '../pathStorage'
+import { buildNoteSnapshotFile } from '../pipeline/sources/noteSnapshot'
 import {
   type KnowledgeSourcePlan,
   type KnowledgeSourcePlanOptions,
@@ -164,7 +167,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         }
 
         // Reserve names excluding items about to be purged, and plan every input before purging
-        // so an invalid input or path error never leaves replaced items deleted.
+        // so an invalid input or path error never leaves replaced items deleted. Planning grows
+        // the reserved set per input, so a same-named batch add auto-renames instead of throwing.
         const excludedItemIds = new Set(conflictingSubtreeItems.map((item) => item.id))
         const reservedPaths = this.loadReservedKnowledgeFilePaths(base.id, base.fileProcessorId, excludedItemIds)
         const plannedItems = itemsToAdd.map((input) =>
@@ -178,7 +182,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           })
         }
 
-        for (const { createInput, copies } of plannedItems) {
+        for (const { createInput, copies, snapshotWrites } of plannedItems) {
           if (options.copyInline) {
             for (const copy of copies) {
               await copyFileIntoKnowledgeBaseAt(base.id, copy.from, copy.relativePath)
@@ -188,6 +192,18 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
             // snapshot and a same-titled re-restore later hard-fails on the leftover file
             // (the add-side twin of the delete-side leak fixed in deleteKnowledgeItemFiles).
             if (copies.length > 0) {
+              copiedFileItems.push(createInput)
+            }
+          }
+          // A restore rebuilding an unreadable note snapshot writes the rebuilt markdown under the
+          // pinned name. Unlike a byte copy this text is already in hand (small, local), so it is
+          // written inline regardless of copyInline — otherwise a pinned name could be left with no
+          // bytes. Tracked with the copied items so a mid-batch failure rolls it back too.
+          if (snapshotWrites.length > 0) {
+            for (const write of snapshotWrites) {
+              await writeFileIntoKnowledgeBaseAt(base.id, write.relativePath, write.text)
+            }
+            if (copies.length === 0) {
               copiedFileItems.push(createInput)
             }
           }
@@ -835,10 +851,14 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     fileProcessorId: string | null | undefined,
     input: KnowledgeAddItemInput,
     reservedPaths: Set<string>
-  ): { createInput: CreateKnowledgeItemDto; copies: KnowledgeSourceCopy[] } {
+  ): {
+    createInput: CreateKnowledgeItemDto
+    copies: KnowledgeSourceCopy[]
+    snapshotWrites: Array<{ relativePath: PosixRelativeFilePath; text: string }>
+  } {
     if (input.type === 'url') {
       if (!input.data.snapshotPath) {
-        return { createInput: input, copies: [] }
+        return { createInput: input, copies: [], snapshotWrites: [] }
       }
       // Restore: copy the captured snapshot markdown into this base under a
       // collision-free name and pin the item to it, so the first index reads the
@@ -851,12 +871,62 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           type: 'url',
           data: { source: input.data.source, url: input.data.url, relativePath }
         },
-        copies: [{ from: input.data.snapshotPath, relativePath }]
+        copies: [{ from: input.data.snapshotPath, relativePath }],
+        snapshotWrites: []
       }
     }
 
+    if (input.type === 'note') {
+      if (!input.data.snapshotName) {
+        // No pinned name: capture lazily on first index. Build the persisted data explicitly
+        // (PR #31408 f7, I2) so runtime-only carrier fields can never reach the row even if a
+        // caller bypasses the schema coupling — the strict persisted note schema would refuse
+        // such a row only on read-back, leaving an unparseable processing item behind.
+        return {
+          createInput: {
+            groupId: input.groupId,
+            type: 'note',
+            data: {
+              source: input.data.source,
+              content: input.data.content,
+              ...(input.data.synthesis ? { synthesis: input.data.synthesis } : {})
+            }
+          },
+          copies: [],
+          snapshotWrites: []
+        }
+      }
+      // Restore: pin the note to its original snapshot name (collision-deduped) so material-path
+      // citations resolve to the same document. If the source base still holds the bytes, copy them
+      // verbatim (original timestamp). If not, deterministically rebuild the snapshot markdown from
+      // the in-hand content/synthesis — never leave a pinned name pointing at nothing, and never
+      // let first-index lazy re-capture re-allocate the name (which would drift across same-titled
+      // notes). `ensureSnapshot` then reads the present file instead of re-capturing.
+      const relativePath = reserveImportedFileRelativePath(input.data.snapshotName, false, reservedPaths)
+      const createInput: CreateKnowledgeItemDto = {
+        groupId: input.groupId,
+        type: 'note',
+        data: {
+          source: input.data.source,
+          content: input.data.content,
+          ...(input.data.synthesis ? { synthesis: input.data.synthesis } : {}),
+          relativePath
+        }
+      }
+      if (input.data.snapshotPath) {
+        return { createInput, copies: [{ from: input.data.snapshotPath, relativePath }], snapshotWrites: [] }
+      }
+      const { fileText } = buildNoteSnapshotFile(
+        input.data.source,
+        input.data.content,
+        new Date().toISOString(),
+        input.data.synthesis
+      )
+      return { createInput, copies: [], snapshotWrites: [{ relativePath, text: fileText }] }
+    }
+
     if (input.type !== 'file') {
-      return { createInput: input, copies: [] }
+      return { createInput: input, copies: [], snapshotWrites: [] }
     }
 
     assertSupportedKnowledgeFilePath(input.data.path)
@@ -878,7 +948,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           type: 'file',
           data: { source: input.data.source, relativePath, indexedRelativePath }
         },
-        copies: [sourceCopy, { from: input.data.indexedPath, relativePath: indexedRelativePath }]
+        copies: [sourceCopy, { from: input.data.indexedPath, relativePath: indexedRelativePath }],
+        snapshotWrites: []
       }
     }
 
@@ -891,7 +962,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           relativePath
         }
       },
-      copies: [sourceCopy]
+      copies: [sourceCopy],
+      snapshotWrites: []
     }
   }
 

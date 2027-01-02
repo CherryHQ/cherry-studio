@@ -331,6 +331,30 @@ export const KB_MANAGE_TOOL_NAME = 'kb_manage'
 
 export const KB_MANAGE_ACTIONS = ['add', 'delete', 'refresh', 'create'] as const
 export const KB_MANAGE_ADD_TYPES = ['file', 'url', 'note'] as const
+
+// A concept reference as the model reports it (ids straight off a kb_search hit);
+// the tool core resolves it to the final OKF `resource` string, so nothing
+// downstream re-derives paths.
+export const kbManageSynthesisSourceSchema = z.object({
+  baseId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Omit for material inside the target base; set it for a reference to another knowledge base.'),
+  // No `.trim()`: material paths may legitimately begin or end with a space on POSIX
+  // (` report.pdf`), and a parse-time trim would rewrite the id onto another document's
+  // identity. The core steers on whitespace-only ids without mutating the value.
+  conceptId: z
+    .string()
+    .min(1)
+    .describe(
+      'The concept id a kb_search hit carried for the contributing document — pass it exactly as reported ' +
+        '(a base-relative path; directory-imported documents carry folders, imported files keep their extension).'
+    ),
+  title: z.string().trim().min(1).optional().describe('Optional display label recorded with the source entry.')
+})
+export type KbManageSynthesisSource = z.infer<typeof kbManageSynthesisSourceSchema>
 // Batch add shares the ingestion pipeline's batch bound (`knowledge.add_items` enforces the same
 // constant), so the tool can never advertise a size the service would reject.
 export const KB_MANAGE_ADD_MAX_ITEMS = KNOWLEDGE_RUNTIME_ITEMS_MAX
@@ -358,6 +382,13 @@ export const kbManageAddItemSchema = z.object({
     .min(1)
     .optional()
     .describe('For type="note": optional display title (defaults to the note\'s first line).'),
+  sources: z
+    .array(kbManageSynthesisSourceSchema)
+    .optional()
+    .describe(
+      'For type="note": the knowledge results the analysis combines. Presence marks the note as a ' +
+        'Synthesis page and records §5.1 provenance in the snapshot; list every contributing result by its exact kb_search ids.'
+    ),
   groupId: z
     .string()
     .trim()
@@ -423,6 +454,17 @@ export const kbManageInputSchema = z.object({
     .min(1)
     .optional()
     .describe('For action="add", type="note": the plain-text note content to index.'),
+  // Mirrors kbManageAddItemSchema.sources: the single-source form must carry provenance too — the
+  // prompt teaches this form, and a schema that strips `sources` here silently downgrades an
+  // approved synthesis to a plain note.
+  sources: z
+    .array(kbManageSynthesisSourceSchema)
+    .optional()
+    .describe(
+      'For action="add", type="note" without `items`: the knowledge results the analysis combines. ' +
+        'Presence marks the note as a Synthesis page and records §5.1 provenance in the snapshot; ' +
+        'list every contributing result by its exact kb_search ids.'
+    ),
   title: z
     .string()
     .trim()

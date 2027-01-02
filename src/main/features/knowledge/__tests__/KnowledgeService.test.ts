@@ -18,11 +18,13 @@ import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
   type KnowledgeBase,
-  type KnowledgeItemOf
+  type KnowledgeItemOf,
+  type KnowledgeSynthesisMeta
 } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
+import { getKnowledgeBaseFilePath } from '../pathStorage'
 import type * as PathStorage from '../pathStorage'
 
 const {
@@ -62,6 +64,7 @@ const {
   registerHandlerMock,
   rerankKnowledgeSearchResultsMock,
   copyFileIntoKnowledgeBaseAtMock,
+  writeFileIntoKnowledgeBaseAtMock,
   deleteKnowledgeItemFilesBestEffortMock,
   fsLstatMock,
   fsStatMock,
@@ -109,6 +112,7 @@ const {
   registerHandlerMock: vi.fn(),
   rerankKnowledgeSearchResultsMock: vi.fn(),
   copyFileIntoKnowledgeBaseAtMock: vi.fn(),
+  writeFileIntoKnowledgeBaseAtMock: vi.fn(),
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
   fsLstatMock: vi.fn(),
   fsStatMock: vi.fn(),
@@ -226,6 +230,7 @@ vi.mock('../pathStorage', async () => {
   return {
     ...actual,
     copyFileIntoKnowledgeBaseAt: copyFileIntoKnowledgeBaseAtMock,
+    writeFileIntoKnowledgeBaseAt: writeFileIntoKnowledgeBaseAtMock,
     deleteKnowledgeItemFilesBestEffort: deleteKnowledgeItemFilesBestEffortMock,
     probeKnowledgeFile: probeKnowledgeFileMock,
     probeKnowledgeSourcePath: probeKnowledgeSourcePathMock
@@ -440,6 +445,9 @@ describe('KnowledgeService', () => {
     probeKnowledgeSourcePathMock.mockResolvedValue('readable')
     copyFileIntoKnowledgeBaseAtMock.mockImplementation(
       async (_baseId: string, _sourcePath: string, relativePath: string) => relativePath
+    )
+    writeFileIntoKnowledgeBaseAtMock.mockImplementation(
+      async (_baseId: string, relativePath: string, _content: string) => relativePath
     )
     knowledgeItemCreateActiveMock.mockImplementation(
       (baseId: string, input: { type?: string; data: { source: string } }) => {
@@ -743,6 +751,291 @@ describe('KnowledgeService', () => {
       'knowledge.index-documents',
       expect.objectContaining({ baseId: 'restored-kb' }),
       expect.objectContaining({ idempotencyKey: expect.stringContaining('knowledge:restored-kb:') })
+    )
+  })
+
+  it('carries synthesis provenance through restore instead of downgrading the page to a plain note', async () => {
+    // Regression (PR #31408 review): `toRestoreRuntimeInput` rebuilt note data as
+    // { source, content }, dropping the persisted `data.synthesis` — the restored base
+    // then re-captured the page as a plain Note, losing its §5.1 sources and §5.2 trust
+    // records. Review f7 extended the carry to the snapshot path: the row pins the original
+    // name and its bytes are copied, so citations to this page keep resolving to it.
+    const service = new KnowledgeService()
+    const sourceBase = createBase({ id: 'source-kb' })
+    const restoredBase = createBase({ id: 'restored-kb' })
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(sourceBase).mockReturnValue(restoredBase)
+    knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
+    const synthesis: KnowledgeSynthesisMeta = {
+      sources: [{ resource: '/docs/a.md', title: 'A' }, { resource: 'kb://other/x.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' },
+      verified: { by: 'human:owner', at: '2026-06-11T10:05:00.000Z' }
+    }
+    const sourceNote: KnowledgeItemOf<'note'> = {
+      ...createNoteItem('source-note', 'source-kb'),
+      data: {
+        source: 'source-note',
+        content: 'synthesis body',
+        synthesis,
+        relativePath: 'source-note.md' as PosixRelativeFilePath
+      }
+    }
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([sourceNote])
+
+    await service.restoreBase({
+      sourceBaseId: 'source-kb',
+      name: 'Restored KB',
+      embeddingModelId: 'provider::embed',
+      dimensions: 3
+    })
+
+    expect(knowledgeItemCreateActiveMock).toHaveBeenCalledWith(
+      'restored-kb',
+      expect.objectContaining({
+        type: 'note',
+        data: { source: 'source-note', content: 'synthesis body', synthesis, relativePath: 'source-note.md' }
+      }),
+      expect.anything()
+    )
+  })
+
+  it('carries the original note snapshot path and bytes through restore so synthesis citations stay accurate', async () => {
+    // Regression (PR #31408 f6, I1): restore discarded each note's material relativePath and
+    // re-captured lazily, so same-titled notes were renamed on re-capture while a synthesis page's
+    // preserved `/Research_1.md`-style citations silently redirected to another document (or
+    // vanished). Restore must carry the snapshot path/name (and its bytes) so a restored note keeps
+    // the identity its citations point at. Mirror the URL restore: carry the source snapshot file
+    // so first index reads it offline instead of re-capturing under a fresh name.
+    const service = new KnowledgeService()
+    const sourceBase = createBase({ id: 'source-kb' })
+    const restoredBase = createBase({ id: 'restored-kb' })
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(sourceBase).mockReturnValue(restoredBase)
+    knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
+    const synthesis: KnowledgeSynthesisMeta = {
+      sources: [{ resource: '/Research_1.md' }, { resource: '/Research_2.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' },
+      verified: { by: 'human:owner', at: '2026-06-11T10:05:00.000Z' }
+    }
+    const synthNote: KnowledgeItemOf<'note'> = {
+      ...createNoteItem('synth', 'source-kb'),
+      data: {
+        source: 'Synthesis',
+        content: 'combined body',
+        synthesis,
+        relativePath: 'Synthesis.md' as PosixRelativeFilePath
+      }
+    }
+    const cited1: KnowledgeItemOf<'note'> = {
+      ...createNoteItem('cited-1', 'source-kb'),
+      data: { source: 'Research', content: 'body one', relativePath: 'Research_1.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([synthNote, cited1])
+
+    await service.restoreBase({
+      sourceBaseId: 'source-kb',
+      name: 'Restored KB',
+      embeddingModelId: 'provider::embed',
+      dimensions: 3
+    })
+
+    // The restored rows pin the original snapshot name (first index then reads the copied file
+    // instead of re-capturing under a fresh name), and the original bytes are copied in under the
+    // same names — so the citation `/Research_1.md` still resolves to its body.
+    expect(knowledgeItemCreateActiveMock.mock.calls.map(([, input]) => input.data)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: 'Synthesis',
+          content: 'combined body',
+          synthesis,
+          relativePath: 'Synthesis.md'
+        }),
+        expect.objectContaining({
+          source: 'Research',
+          content: 'body one',
+          relativePath: 'Research_1.md'
+        })
+      ])
+    )
+    expect(copyFileIntoKnowledgeBaseAtMock.mock.calls).toEqual(
+      expect.arrayContaining([
+        ['restored-kb', getKnowledgeBaseFilePath('source-kb', 'Synthesis.md' as PosixRelativeFilePath), 'Synthesis.md'],
+        [
+          'restored-kb',
+          getKnowledgeBaseFilePath('source-kb', 'Research_1.md' as PosixRelativeFilePath),
+          'Research_1.md'
+        ]
+      ])
+    )
+    // Pinned rows persist only source/content/synthesis/relativePath — the restore-only carrier
+    // fields never reach the strict row schema.
+    for (const [, row] of knowledgeItemCreateActiveMock.mock.calls) {
+      expect(row.data).not.toHaveProperty('snapshotName')
+      expect(row.data).not.toHaveProperty('snapshotPath')
+    }
+  })
+
+  it('rebuilds a note snapshot at its original name when the snapshot file is unreadable', async () => {
+    // Remedy (PR #31408 f6 review P2-1): a note whose captured snapshot the disk no longer
+    // holds must NOT fall back to lazy re-capture — the name re-allocation would drift with
+    // scheduling order and re-open the misdirection hole. The content is in-hand, so restore
+    // deterministically rebuilds the snapshot bytes under the original name instead.
+    const service = new KnowledgeService()
+    const sourceBase = createBase({ id: 'source-kb' })
+    const restoredBase = createBase({ id: 'restored-kb' })
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(sourceBase).mockReturnValue(restoredBase)
+    knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
+    probeKnowledgeFileMock.mockImplementation(async (_baseId: string, relativePath: string) =>
+      relativePath === 'Gone.md' ? 'missing' : 'readable'
+    )
+    const stale: KnowledgeItemOf<'note'> = {
+      ...createNoteItem('stale-note', 'source-kb'),
+      data: { source: 'Gone', content: 'still in db', relativePath: 'Gone.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([stale])
+
+    await expect(
+      service.restoreBase({
+        sourceBaseId: 'source-kb',
+        name: 'Restored KB',
+        embeddingModelId: 'provider::embed',
+        dimensions: 3
+      })
+    ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 0 })
+
+    // The note's snapshot was probed, found missing, and rebuilt: the row still pins the
+    // original name, and the snapshot bytes (OKF frontmatter + in-hand content) are written there.
+    expect(probeKnowledgeFileMock).toHaveBeenCalledWith('source-kb', 'Gone.md')
+    expect(knowledgeItemCreateActiveMock).toHaveBeenCalledWith(
+      'restored-kb',
+      expect.objectContaining({
+        type: 'note',
+        data: { source: 'Gone', content: 'still in db', relativePath: 'Gone.md' }
+      }),
+      expect.anything()
+    )
+    expect(writeFileIntoKnowledgeBaseAtMock).toHaveBeenCalledWith(
+      'restored-kb',
+      'Gone.md',
+      expect.stringContaining('still in db')
+    )
+    expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
+    // The restore-only carrier fields must not persist onto the row (createInput is rebuilt from
+    // source/content/synthesis + pinned name only). A leaked key would hit the strict row schema.
+    const rebuiltRow = knowledgeItemCreateActiveMock.mock.calls.find(([, i]) => i.data.relativePath === 'Gone.md')?.[1]
+    expect(rebuiltRow?.data).not.toHaveProperty('snapshotName')
+    expect(rebuiltRow?.data).not.toHaveProperty('snapshotPath')
+  })
+
+  // Regression (PR #31408 f7, I1 directory face): synthesis pages also cite folder-imported
+  // materials, whose identity is the container's pinned `raw/` prefix. Restore must carry that
+  // pinned prefix through verbatim (the expansion side keeps it — see chooseDirectoryPathPrefix);
+  // a refactor that rebuilt directory data without `relativePath` would silently hand the
+  // citation-identity fix back to re-allocation.
+  it('carries pinned directory prefixes through restore so expanded citations keep their identity', async () => {
+    const service = new KnowledgeService()
+    const sourceBase = createBase({ id: 'source-kb' })
+    const restoredBase = createBase({ id: 'restored-kb' })
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(sourceBase).mockReturnValue(restoredBase)
+    knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
+    const synthesis: KnowledgeSynthesisMeta = {
+      sources: [{ resource: '/docs_1/a.md' }, { resource: '/docs_2/a.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' }
+    }
+    const synthNote: KnowledgeItemOf<'note'> = {
+      ...createNoteItem('synth', 'source-kb'),
+      data: {
+        source: 'Synthesis',
+        content: 'combined body',
+        synthesis,
+        relativePath: 'Synthesis.md' as PosixRelativeFilePath
+      }
+    }
+    const dirB: KnowledgeItemOf<'directory'> = {
+      ...createDirectoryItem('dir-b'),
+      baseId: 'source-kb',
+      data: { source: resolvePath('/parents/second/docs'), relativePath: 'docs_1' as PosixRelativeFilePath }
+    }
+    const dirC: KnowledgeItemOf<'directory'> = {
+      ...createDirectoryItem('dir-c'),
+      baseId: 'source-kb',
+      data: { source: resolvePath('/parents/third/docs'), relativePath: 'docs_2' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([synthNote, dirB, dirC])
+
+    await service.restoreBase({
+      sourceBaseId: 'source-kb',
+      name: 'Restored KB',
+      embeddingModelId: 'provider::embed',
+      dimensions: 3
+    })
+
+    const directoryRows = knowledgeItemCreateActiveMock.mock.calls
+      .filter(([, input]) => input.type === 'directory')
+      .map(([, input]) => input.data)
+    expect(directoryRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ relativePath: 'docs_1' }),
+        expect.objectContaining({ relativePath: 'docs_2' })
+      ])
+    )
+    // The citing page's `sources` survive verbatim — every citation path still names the prefix
+    // its container was pinned to, so after expansion each resolves to the approved document.
+    const synthRow = knowledgeItemCreateActiveMock.mock.calls.find(([, input]) => input.type === 'note')?.[1]
+    expect(synthRow?.data).toEqual(expect.objectContaining({ synthesis }))
+  })
+
+  it('keeps same-titled notes apart when both snapshots are unreadable (restore-order independence)', async () => {
+    // The compound state that kept I1 alive (PR #31408 f6 review P2-1): two same-titled notes
+    // whose snapshot bytes are BOTH gone previously fell back to lazy re-capture, where names
+    // are re-allocated against scheduling order — the `_1` suffixes could swap and a synthesis
+    // citation would silently redirect to the other note's bytes. Rebuilding each under its
+    // own original name keeps the identities fixed regardless of scheduling.
+    const service = new KnowledgeService()
+    const sourceBase = createBase({ id: 'source-kb' })
+    const restoredBase = createBase({ id: 'restored-kb' })
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(sourceBase).mockReturnValue(restoredBase)
+    knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
+    probeKnowledgeFileMock.mockResolvedValue('missing')
+    const synthesis: KnowledgeSynthesisMeta = {
+      sources: [{ resource: '/Research_1.md' }, { resource: '/Research_2.md' }],
+      generated: { by: 'cherry-agent', at: '2026-06-11T10:00:00.000Z' },
+      verified: { by: 'human:owner', at: '2026-06-11T10:05:00.000Z' }
+    }
+    const note = (id: string, relativePath: string, content: string): KnowledgeItemOf<'note'> => ({
+      ...createNoteItem(id, 'source-kb'),
+      data: { source: 'Research', content, relativePath: relativePath as PosixRelativeFilePath }
+    })
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
+      note('cited-b', 'Research_1.md', 'body one'),
+      note('cited-c', 'Research_2.md', 'body two'),
+      {
+        ...createNoteItem('synth', 'source-kb'),
+        data: {
+          source: 'Weekly',
+          content: 'combined',
+          synthesis,
+          relativePath: 'Weekly.md' as PosixRelativeFilePath
+        }
+      }
+    ])
+
+    await service.restoreBase({
+      sourceBaseId: 'source-kb',
+      name: 'Restored KB',
+      embeddingModelId: 'provider::embed',
+      dimensions: 3
+    })
+
+    // Each cited note pins its own original name and receives its own rebuilt bytes.
+    const written = new Map(writeFileIntoKnowledgeBaseAtMock.mock.calls.map(([, rel, text]) => [rel, text]))
+    expect(written.get('Research_1.md')).toContain('body one')
+    expect(written.get('Research_2.md')).toContain('body two')
+    // So the synthesis citation `/Research_1.md` still identifies "body one", never its twin.
+    expect(knowledgeItemCreateActiveMock.mock.calls.map(([, input]) => input.data)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ content: 'body one', relativePath: 'Research_1.md' }),
+        expect.objectContaining({ content: 'body two', relativePath: 'Research_2.md' }),
+        expect.objectContaining({ content: 'combined', synthesis, relativePath: 'Weekly.md' })
+      ])
     )
   })
 
@@ -1118,6 +1411,27 @@ describe('KnowledgeService', () => {
       { awaitingCopy: false }
     )
     expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
+  })
+
+  // Guard (PR #31408 f7, I2): the add boundary rejects a lone `snapshotPath` (schema coupling
+  // test in shared/data/types), and the ingestion plan must additionally make it structurally
+  // impossible for restore-only carrier fields to reach the persisted row — a leaked key breaks
+  // strict row parsing later. Cast simulates a caller bypassing the schema.
+  it('never persists restore-only note fields even when snapshotPath arrives without snapshotName', async () => {
+    const service = new KnowledgeService()
+
+    await service.addItems('kb-1', [
+      {
+        type: 'note',
+        data: { source: 'smuggled', content: 'body', snapshotPath: resolvePath('/captured/Smuggled.md') }
+      } as never
+    ])
+
+    const row = knowledgeItemCreateActiveMock.mock.calls.find(([, input]) => input.type === 'note')?.[1]
+    expect(row).toBeDefined()
+    expect(row?.data).not.toHaveProperty('snapshotPath')
+    expect(row?.data).not.toHaveProperty('snapshotName')
+    expect(row?.data).toEqual(expect.objectContaining({ source: 'smuggled', content: 'body' }))
   })
 
   it('schedules add, delete, and reindex through the new workflow jobs', async () => {

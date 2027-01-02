@@ -18,7 +18,7 @@ import type { KeyedMutex } from '@shared/utils/async'
 import type { FileProcessingWaitManager } from '../ingestion/FileProcessingWaitManager'
 import type { KnowledgeIngestionService } from '../ingestion/KnowledgeIngestionService'
 import { classifyKnowledgeItemRestoreSource } from '../items'
-import { getKnowledgeBaseFilePath } from '../pathStorage'
+import { getKnowledgeBaseFilePath, probeKnowledgeFile } from '../pathStorage'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
 import { isIndependentDirectoryDocument } from '../tasks/utils/directoryRebuildSafety'
 import { inspectOrphanBaseArtifacts, type OrphanBaseArtifactsInspection } from './orphanBaseArtifacts'
@@ -169,7 +169,10 @@ export class KnowledgeBaseAdminService {
       })
     }
 
-    const inputs = restorableRootItems.map((item) => this.toRestoreRuntimeInput(sourceBase.id, item))
+    const inputs: KnowledgeAddItemInput[] = []
+    for (const item of restorableRootItems) {
+      inputs.push(await this.toRestoreRuntimeInput(sourceBase.id, item))
+    }
     const restoredBase = await this.createBase(createDto)
     try {
       await this.ingestionService.addItems(restoredBase.id, inputs, undefined, { copyInline: true })
@@ -208,7 +211,7 @@ export class KnowledgeBaseAdminService {
     return total > 0
   }
 
-  private toRestoreRuntimeInput(sourceBaseId: string, item: KnowledgeItem): KnowledgeAddItemInput {
+  private async toRestoreRuntimeInput(sourceBaseId: string, item: KnowledgeItem): Promise<KnowledgeAddItemInput> {
     try {
       if (item.type === 'file') {
         return KnowledgeAddItemInputSchema.parse({
@@ -249,12 +252,38 @@ export class KnowledgeBaseAdminService {
       }
 
       if (item.type === 'note') {
+        // Carry the persisted synthesis metadata (the add surface accepts it): dropping it
+        // would silently downgrade a restored Synthesis page to a plain Note. An indexed note
+        // (it has a snapshot name) is also pinned to that original name (PR #31408 f6, I1 +
+        // P2-1): a synthesis page's `sources` cite material paths, and a lazily re-captured
+        // name is re-allocated against the current reserved names — after a same-titled
+        // sibling's deletion the same notes shift (`Research_1.md` → `Research.md`), and when
+        // two same-titled notes both lose their bytes the re-capture order can even swap them.
+        // Pinning the name keeps every citation resolving to the document it was approved
+        // against. When the disk still holds the snapshot we copy its bytes verbatim
+        // (`snapshotPath`, original timestamp preserved); when it does not, Knowledge rebuilds
+        // the snapshot markdown deterministically from the in-hand content at the pinned name.
+        // A never-indexed note (no snapshot name) still captures lazily as before.
+        const originalName = item.data.relativePath
+        let snapshotPath: string | undefined
+        if (originalName && (await probeKnowledgeFile(sourceBaseId, originalName)) === 'readable') {
+          snapshotPath = getKnowledgeBaseFilePath(sourceBaseId, originalName)
+        } else if (originalName) {
+          logger.warn('Restore rebuilds a note snapshot from content because the file is not readable', {
+            sourceBaseId,
+            itemId: item.id,
+            relativePath: originalName
+          })
+        }
         return KnowledgeAddItemInputSchema.parse({
           type: 'note',
-          // The snapshot relativePath is intentionally dropped: the content is the
-          // source of truth and re-capturing it into the new base on first index is
-          // free and deterministic, so there is no snapshot file to carry across.
-          data: { source: item.data.source, content: item.data.content }
+          data: {
+            source: item.data.source,
+            content: item.data.content,
+            ...(item.data.synthesis ? { synthesis: item.data.synthesis } : {}),
+            ...(originalName ? { snapshotName: originalName } : {}),
+            ...(snapshotPath ? { snapshotPath } : {})
+          }
         })
       }
 

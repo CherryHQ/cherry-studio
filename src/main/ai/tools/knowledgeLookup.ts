@@ -33,6 +33,7 @@ import type {
   KbListOutputItem,
   KbManageAddItem,
   KbManageOutput,
+  KbManageSynthesisSource,
   KbReadInput,
   KbReadOutput,
   KbSearchOutput,
@@ -44,9 +45,12 @@ import type {
   KnowledgeAddItemInput,
   KnowledgeBase,
   KnowledgeItem,
-  KnowledgeSearchResult
+  KnowledgeSearchResult,
+  KnowledgeSynthesisMeta,
+  KnowledgeSynthesisSource
 } from '@shared/data/types/knowledge'
-import { KnowledgeAddItemInputSchema } from '@shared/data/types/knowledge'
+import { KnowledgeAddItemInputSchema, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
+import { resolvePosixRelativeSegments } from '@shared/utils/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('KnowledgeLookup')
@@ -460,10 +464,11 @@ type ManageKnowledgeInput = {
   title?: string
   groupId?: string
   conceptIds?: string[]
+  sources?: readonly KbManageSynthesisSource[]
 }
 
 /** The add-source fields, shared verbatim by the single-source form (top level) and each `items` entry. */
-type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'content' | 'title' | 'groupId'>
+type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'content' | 'title' | 'groupId' | 'sources'>
 
 /**
  * Apply a destructive knowledge-base change (add / delete / refresh / create). Like the
@@ -482,7 +487,8 @@ type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'con
  */
 export async function manageKnowledge(
   input: ManageKnowledgeInput,
-  allowedIds: readonly string[]
+  allowedIds: readonly string[],
+  approval?: SynthesisApprovalEvidence
 ): Promise<KnowledgeManageResultOrError> {
   try {
     const service = application.get('KnowledgeService')
@@ -504,7 +510,7 @@ export async function manageKnowledge(
     switch (input.action) {
       case 'add': {
         if (input.items) {
-          if (input.type || input.path || input.url || input.content || input.title) {
+          if (input.type || input.path || input.url || input.content || input.title || input.sources) {
             return {
               error:
                 'kb_manage add accepts either `items` (batch) or the single-source form (`type` + its field) — not both in one call.'
@@ -512,7 +518,7 @@ export async function manageKnowledge(
           }
           const built: ValidatedAddInput[] = []
           for (const [index, item] of input.items.entries()) {
-            const result = buildAddInput({ ...item, groupId: item.groupId ?? input.groupId })
+            const result = buildAddInput({ ...item, groupId: item.groupId ?? input.groupId }, input.baseId, approval)
             if (!result.ok) return { error: `items[${index}]: ${result.error}` }
             built.push(result)
           }
@@ -522,7 +528,7 @@ export async function manageKnowledge(
           )
           return { action: 'add', added: built.map((entry) => entry.source) }
         }
-        const built = buildAddInput(input)
+        const built = buildAddInput(input, input.baseId, approval)
         if (!built.ok) return { error: built.error }
         await service.addItems(input.baseId, [built.input])
         return { action: 'add', added: [built.source] }
@@ -587,7 +593,11 @@ type ValidatedAddInput = Extract<AddInputResult, { ok: true }>
  * rejected before it reaches the filesystem boundary. `source` is the identifier reported
  * back as `added`.
  */
-function buildAddInput(input: ManageAddSource): AddInputResult {
+function buildAddInput(
+  input: ManageAddSource,
+  targetBaseId: string,
+  approval?: SynthesisApprovalEvidence
+): AddInputResult {
   switch (input.type) {
     case 'file': {
       if (!input.path) {
@@ -613,14 +623,112 @@ function buildAddInput(input: ManageAddSource): AddInputResult {
       if (!input.content) {
         return { ok: false, error: 'kb_manage add with type "note" requires `content`.' }
       }
+      // `sources` present => this is a synthesis file-back: resolve the concept references to
+      // final §5.1 resource strings and stamp the §5.2 trust records at the approval moment
+      // (the `human:owner` record only when the runtime proves the approval was a human act).
+      let synthesis: KnowledgeSynthesisMeta | undefined
+      if (input.sources !== undefined) {
+        const built = buildSynthesisMeta(input.sources, targetBaseId, approval?.humanApproved === true)
+        if (!built.ok) {
+          return { ok: false, error: built.error }
+        }
+        synthesis = built.meta
+      }
       const source = deriveNoteSource(input.content, input.title)
       return validateAddInput(
-        { type: 'note', groupId: input.groupId, data: { source, content: input.content } },
+        {
+          type: 'note',
+          groupId: input.groupId,
+          data: { source, content: input.content, ...(synthesis ? { synthesis } : {}) }
+        },
         source
       )
     }
     default:
       return { ok: false, error: 'kb_manage add requires `type` to be "file", "url", or "note".' }
+  }
+}
+
+/** §5.2 trust-record actors stamped on an approved synthesis file-back. */
+const SYNTHESIS_GENERATED_BY = 'cherry-agent'
+const SYNTHESIS_VERIFIED_BY = 'human:owner'
+
+/**
+ * Whether this execution can prove a human approved it. `humanApproved` must come from the
+ * approval layer (chatGate consumed a user approval response for this exact call), never from
+ * model input — `kb_manage` can be set to run automatically, and an automatic execution has no
+ * human review to record (OKF gives `human:` a human-reviewed trust classification).
+ */
+export type SynthesisApprovalEvidence = { humanApproved: boolean }
+
+/**
+ * Turn kb_manage `sources` concept references into persisted {@link KnowledgeSynthesisMeta}.
+ * Same-base entries become bundle-relative `/<concept id>`; a different `baseId` becomes the
+ * cross-base `kb://<baseId>/<concept id>` form (kb:// is a Cherry-owned scheme — only Cherry
+ * consumers resolve it). The id is carried verbatim: kb_search reports the exact material path,
+ * and rewriting it (appending `.md`, or trimming) would merge distinct documents — `report.txt`
+ * and `report.txt.md`, or ` report.pdf` and `report.pdf` — onto one provenance identity.
+ */
+function buildSynthesisMeta(
+  refs: readonly KbManageSynthesisSource[],
+  targetBaseId: string,
+  humanApproved: boolean
+): { ok: true; meta: KnowledgeSynthesisMeta } | { ok: false; error: string } {
+  if (refs.length === 0) {
+    return {
+      ok: false,
+      error:
+        'kb_manage add with type "note" needs `sources` to list at least one contributing knowledge result — omit `sources` to store a plain note.'
+    }
+  }
+  const entries: KnowledgeSynthesisSource[] = []
+  for (const ref of refs) {
+    // Never trimmed: a leading/trailing space is a legal POSIX filename character, so
+    // ` report.pdf` is a distinct document. Whitespace-only ids steer as missing instead.
+    const conceptId = ref.conceptId
+    if (!conceptId?.trim()) {
+      return {
+        ok: false,
+        error: 'kb_manage add `sources` entries each require `conceptId` — the exact id from a kb_search hit.'
+      }
+    }
+    // The existing knowledge path rules (KnowledgeRelativePathSchema): a base-relative POSIX
+    // path that stays inside the base. Canonical spelling is required on top — `docs/../a.md`
+    // and `a//b.md` resolve onto other documents' identities. Directory imports legitimately
+    // carry folders (`docs/a.md`), and `\` is an ordinary filename character under POSIX (a
+    // Linux file named `a\b.txt` must round-trip), so it is accepted inside a segment.
+    const segments = resolvePosixRelativeSegments(conceptId)
+    if (
+      !KnowledgeRelativePathSchema.safeParse(conceptId).success ||
+      segments === null ||
+      segments.join('/') !== conceptId
+    ) {
+      return {
+        ok: false,
+        error: `kb_manage add \`sources\` conceptId "${conceptId}" is not a base-relative document path — pass the id exactly as kb_search reports it (no "..", no leading "/", no empty segments).`
+      }
+    }
+    const refBaseId = ref.baseId?.trim()
+    if (refBaseId?.includes('/')) {
+      return {
+        ok: false,
+        error: `kb_manage add \`sources\` baseId "${refBaseId}" must be a base id from kb_list — not a path.`
+      }
+    }
+    const resource = !refBaseId || refBaseId === targetBaseId ? `/${conceptId}` : `kb://${refBaseId}/${conceptId}`
+    const title = ref.title?.trim()
+    entries.push(title ? { resource, title } : { resource })
+  }
+  const at = new Date().toISOString()
+  return {
+    ok: true,
+    meta: {
+      sources: entries,
+      generated: { by: SYNTHESIS_GENERATED_BY, at },
+      // Only a proven human approval earns the §5.2 human record; automatic executions persist
+      // `generated` alone instead of fabricating a verification nobody performed.
+      ...(humanApproved ? { verified: { by: SYNTHESIS_VERIFIED_BY, at } } : {})
+    }
   }
 }
 
