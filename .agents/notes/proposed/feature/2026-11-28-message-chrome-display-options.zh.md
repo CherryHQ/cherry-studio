@@ -25,10 +25,10 @@ Status: proposed
 
 七个独立偏好，涉及双方时按用户与助手分别设置：
 
-- `chat.message.chrome.avatar.user` 与 `chat.message.chrome.avatar.assistant` —— 隐藏头像会同时移除它占用的空间，头部其余部分保持对齐；作者名称不受影响。
+- `chat.message.chrome.avatar.user` 与 `chat.message.chrome.avatar.assistant` —— 三态：`null` 跟随简化呈现，`true` 显示头像，`false` 隐藏头像。隐藏头像会同时移除它占用的空间，头部其余部分保持对齐；作者名称不受影响。
 - `chat.message.chrome.background.user` 与 `chat.message.chrome.background.assistant` —— 三态：`null` 跟随消息样式，`true` 显示填充，`false` 去掉填充。默认是 `null`，因此切换样式不会写入背景偏好。纯文本样式没有填充；气泡样式保留用户侧填充。显式值在样式切换和重启后依然生效，预览提供"跟随消息样式"操作把它恢复为 `null`。
 - `chat.message.chrome.provider_name` —— 仅助手消息，默认关闭。根据回复保存的服务商 ID 解析出可选的服务商标签；元数据缺失时不渲染标签。作者和模型标签保持不变。
-- `chat.message.chrome.timestamp.user` 与 `chat.message.chrome.timestamp.assistant` —— 头部与底部已经渲染的时间戳按此分别控制。
+- `chat.message.chrome.timestamp.user` 与 `chat.message.chrome.timestamp.assistant` —— 三态：`null` 跟随简化呈现，`true` 显示时间戳，`false` 隐藏时间戳。它们覆盖该侧框架渲染的每一处时间戳，无论框架把它放在哪里。
 
 优先级在此明确，以免实现时再猜。消息框架本身已经逐条消息决定是否渲染作者行与头部；这些偏好建立在那个决定之上，而不是取代它：
 
@@ -36,7 +36,7 @@ Status: proposed
 - 判定边界是有效的头部与作者可见性，而不是保存的开关值。框架依据样式、消息所属方、多选模式、投递状态和分组回复推导它。当框架保留精简头部以便区分消息时——并排回复、仍需显示模型标识的分组回复、投递消息及其标记、多选及其复选框——保留的元素与现在完全一致地渲染，头像与时间戳选择只作用于剩下的元素。
 - 时间戳由头部渲染，部分样式下也由底部渲染。时间戳偏好覆盖该角色在该处渲染的每一个时间戳。
 - 简化呈现是独立模式，不是 `show_header` 的另一种状态：无论开关如何，它都不渲染作者与模型标识。显式设置的显示偏好优先于简化呈现，未设置的则跟随它。
-- 每个新偏好的默认值都是保持当前渲染的那个值，因此什么都不改的用户在两种呈现下都看不到变化。
+- 六个按侧区分的选项都是三态，默认值为 `null`，即保持当前渲染的那个值：`null` 跟随界面，`true` 是显式显示，`false` 是显式隐藏。服务商标签是普通布尔值，默认为 `false`，因为存下的 `true` 必然是显式选择。由于未设置的选择存为 `null` 而不是布尔值，什么都不改的用户在两种呈现下都看不到变化，显式选择也永远不会与默认值混淆。
 
 显式的用户侧填充使用 `--chat-user`。目前没有助手侧填充令牌，实现时可在共享产品令牌注册表、主题定义与变量目录中新增 `--chat-assistant`，在明暗两种主题下都默认为 `var(--chat-user)`；未设置的助手侧选择不得因此产生填充。两者都可被自定义 CSS 覆盖。保持现有 DOM 钩子稳定：CSS 可以覆盖填充之类的呈现属性，但无法恢复可见性选择根本没有渲染的元素，本 Spec 也不作此承诺。
 
