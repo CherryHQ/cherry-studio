@@ -653,9 +653,18 @@ async function executeAgentCreate({
  */
 function planAssistantCreate(input: z.infer<typeof CreateAssistantToolInputSchema>, fallbackModel: string | undefined) {
   const knowledgeBaseIds = unique(input.knowledgeBaseIds ?? [])
-  const mcpServerIds = unique(input.mcpServerIds ?? [])
+  // Omission inherits the configured default; an explicit (possibly empty) selection is intentional.
+  const mcpServerIds = input.mcpServerIds === undefined ? undefined : unique(input.mcpServerIds)
+  // Omission inherits the configured default. Snapshot it here so the approval card shows the servers
+  // the assistant will actually receive: resolving the preference at execution would attach a default
+  // the user enabled after reviewing this card.
+  const reviewedMcpServerIds =
+    mcpServerIds === undefined
+      ? unique(application.get('PreferenceService').get('assistant.default_mcp_server_ids'))
+      : undefined
   assertKnownIds('knowledge base', knowledgeBaseIds, listKnowledgeBaseCatalog())
-  assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog('assistant'))
+  // Omitted ids inherit the configured default, so there is nothing to validate in that case.
+  if (mcpServerIds) assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog('assistant'))
   const replyLanguage = input.language === undefined ? undefined : parseLanguage(input.language)
   const modelId = input.model ? resolveModel(input.model, 'assistant') : resolveDefaultModel(fallbackModel, 'assistant')
   const emoji = (input.emoji && toAvatarEmoji(input.emoji)) || DEFAULT_ASSISTANT_CREATE_AVATAR
@@ -665,11 +674,11 @@ function planAssistantCreate(input: z.infer<typeof CreateAssistantToolInputSchem
     model: modelId,
     instructions: input.prompt.trim(),
     knowledgeBaseIds,
-    mcps: mcpServerIds,
+    mcps: mcpServerIds ?? reviewedMcpServerIds ?? [],
     languageMode: replyLanguage?.mode ?? 'off',
     languageCustom: replyLanguage?.mode === 'custom' ? replyLanguage.language : ''
   }
-  return { knowledgeBaseIds, mcpServerIds, replyLanguage, modelId, emoji, form }
+  return { knowledgeBaseIds, mcpServerIds, reviewedMcpServerIds, replyLanguage, modelId, emoji, form }
 }
 
 export function createAssistantFromTool(
@@ -682,7 +691,15 @@ export function createAssistantFromTool(
 
 function executeAssistantCreate(
   input: z.infer<typeof CreateAssistantToolInputSchema>,
-  { knowledgeBaseIds, mcpServerIds, replyLanguage, modelId, emoji, form }: ReturnType<typeof planAssistantCreate>
+  {
+    knowledgeBaseIds,
+    mcpServerIds,
+    reviewedMcpServerIds,
+    replyLanguage,
+    modelId,
+    emoji,
+    form
+  }: ReturnType<typeof planAssistantCreate>
 ): AssistantCreateToolOutput {
   resolveModel(modelId, 'assistant')
   const assistant = assistantDataService.create(
@@ -694,6 +711,7 @@ function executeAssistantCreate(
       prompt: input.prompt.trim(),
       knowledgeBaseIds,
       mcpServerIds,
+      reviewedMcpServerIds,
       enableWebSearch: input.webSearch,
       replyLanguage
     }),
@@ -707,7 +725,7 @@ function executeAssistantCreate(
     setLine('model', form),
     setLine('instructions', form),
     ...(knowledgeBaseIds.length ? [setLine('knowledgeBases', form)] : []),
-    ...(mcpServerIds.length ? [setLine('mcpServers', form)] : []),
+    ...(mcpServerIds?.length ? [setLine('mcpServers', form)] : []),
     ...(input.webSearch ? [setLine('webSearch', form)] : []),
     ...(replyLanguage ? [setLine('language', form)] : [])
   ]

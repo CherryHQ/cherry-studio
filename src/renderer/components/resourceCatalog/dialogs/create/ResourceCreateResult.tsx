@@ -7,6 +7,7 @@ import { Button, EmojiAvatar } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChannelQrLoginDialog } from '@renderer/components/channel/ChannelQrLoginDialog'
 import { letters, StreamText } from '@renderer/components/StreamText'
+import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import type { AutoConfigProgressView } from '@renderer/hooks/resourceCatalog'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
@@ -306,6 +307,11 @@ export function ResourceCreateResultView({
     : rawSkills
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
+  const { data: savedAssistant, error: savedAssistantError } = useQuery('/assistants/:id', {
+    params: { id: created.id },
+    enabled: !isAgent,
+    swrOptions: { revalidateOnMount: true }
+  })
   const toolsSummary = useAgentBuiltinToolsSummary(
     values.agentType,
     values.knowledgeBaseIds.length > 0,
@@ -372,11 +378,13 @@ export function ResourceCreateResultView({
           ) : null}
           {supportsSessionMcp ? (
             <SummaryRow label={t('library.config.agent.section.tools.tab.mcp')}>
-              {namesOf(
-                mcpServers,
-                values.mcpServerIds ?? [],
-                isAgent ? t('library.config.dialogs.create.result.empty.not_bound') : notAdded
-              )}
+              {!isAgent && !savedAssistant
+                ? t(savedAssistantError ? 'common.error' : 'common.loading')
+                : namesOf(
+                    mcpServers,
+                    isAgent ? (values.mcpServerIds ?? []) : (savedAssistant?.mcpServerIds ?? []),
+                    isAgent ? t('library.config.dialogs.create.result.empty.not_bound') : notAdded
+                  )}
             </SummaryRow>
           ) : null}
           {supportsSessionMcp ? (
