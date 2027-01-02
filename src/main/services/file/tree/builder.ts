@@ -69,9 +69,10 @@ function statsToFields(s: { mtimeMs: number; birthtimeMs: number }): TreeNodeSta
   return { mtime: s.mtimeMs, birthtime: birth }
 }
 
-async function statQuiet(absPath: string): Promise<TreeNodeStats | undefined> {
+async function statQuiet(absPath: string, excludeDirectories = false): Promise<TreeNodeStats | undefined> {
   try {
     const s = await nodeStat(absPath)
+    if (excludeDirectories && s.isDirectory()) return undefined
     return statsToFields(s)
   } catch {
     return undefined
@@ -145,11 +146,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   private readonly options: ResolvedTreeOptions
   private readonly rootPath: string
   private watcherRootPath: string
-  // Loaded once during `init()`; what the user's `.gitignore` (plus the
-  // always-on `.git` exclusion) says to skip. `null` when the caller
-  // opted out via `respectGitignore: false` or the file isn't readable.
-  // Defaults to a permissive predicate (matches nothing) so any code path
-  // that consults it before `init()` resolves is safe.
+  // Shared by the initial scan and watcher so they apply the same exclusions.
   private ignorePredicate: GitignorePredicate | null = null
   private disposed = false
   private initialEvents: ObservationEvent[] | null = []
@@ -168,7 +165,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     this.map.set(this.rootPath, this.root)
   }
 
-  private shouldIgnorePath(absPath: string): boolean {
+  private shouldIgnorePath(absPath: string, isDirectory = false): boolean {
     const normalized = normalizePath(absPath)
     const relativePath = path.posix.relative(this.rootPath, normalized)
     const isDescendant = relativePath !== '..' && !relativePath.startsWith('../')
@@ -179,16 +176,15 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     ) {
       return true
     }
-    return this.ignorePredicate?.(normalized) ?? false
+    const matchPath =
+      !this.options.respectGitignore && isDirectory && isDescendant && relativePath !== ''
+        ? `${normalized}/`
+        : normalized
+    return this.ignorePredicate?.(matchPath) ?? false
   }
 
   async init(): Promise<void> {
-    // Load `.gitignore` off the event loop before the scan starts — slow
-    // FS reads (network shares, fuse) must not block other main-process
-    // work during construction.
-    if (this.options.respectGitignore) {
-      this.ignorePredicate = await loadGitignorePredicate(this.rootPath)
-    }
+    this.ignorePredicate = await loadGitignorePredicate(this.rootPath, this.options.respectGitignore)
     if (this.options.watchMissingRoot) {
       try {
         await nodeStat(this.rootPath)
@@ -298,6 +294,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         kind: 'tree',
         root: this.rootPath,
         includeHidden: this.options.includeHidden,
+        respectGitignore: this.options.respectGitignore,
         gitignoreRules: this.ignorePredicate?.rules,
         missingRoot: this.rootMissingAtInit
       }
@@ -337,7 +334,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     // Belt-and-suspenders: chokidar's ignore predicate runs before
     // recursion, but in case of races (a `node_modules` event arrives
     // before chokidar processes the ignore for it), drop it here too.
-    if (this.shouldIgnorePath(evPath)) return
+    if (this.shouldIgnorePath(evPath, ev.kind === 'addDir')) return
 
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
@@ -365,7 +362,16 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
 
     if (ev.kind === 'change') {
       const existing = this.map.get(evPath)
-      if (!existing) return
+      if (!existing) {
+        if (!passesExtensionFilter(evPath, this.options)) return
+        const pending = Symbol()
+        this.pendingAdds.set(evPath, pending)
+        const stats = await statQuiet(evPath, /* excludeDirectories */ true)
+        if (this.pendingAdds.get(evPath) !== pending) return
+        this.pendingAdds.delete(evPath)
+        if (stats) this.insertNode(evPath, 'file', stats, /* emit */ true)
+        return
+      }
       if (this.options.withStats) {
         const stats = await statQuiet(evPath)
         if (stats) {
@@ -501,7 +507,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
 
     this.invalidatePendingAdds(oldNorm)
     this.pendingAdds.delete(newNorm)
-    if (this.shouldIgnorePath(newNorm)) {
+    if (this.shouldIgnorePath(newNorm, node.isTreeDir())) {
       this.removeNode(oldNorm, /* emit */ true)
       return true
     }
