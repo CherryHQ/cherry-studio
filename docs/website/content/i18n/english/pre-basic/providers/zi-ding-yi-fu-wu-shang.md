@@ -190,6 +190,20 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
 
+## Using Wireseal as a Custom AI Service Provider
+
+[Wireseal](https://wireseal.dev/) is an open-source AI gateway that unifies zero-card free AI tiers and BYOK providers behind OpenAI-compatible and Anthropic-compatible endpoints, with optional Ed25519 cryptographic receipts.
+
+1.  **Choose Hosted or Self-Hosted:**
+    *   **Hosted (`wireseal.dev`):** Sign in at [wireseal.dev/keys](https://wireseal.dev/keys) to create a scoped API key (`wsl_live_...`). Base URL: `https://api.wireseal.dev/v1`.
+    *   **Self-Hosted (Docker / Railway):** Deploy [github.com/arshiaxbt/wireseal](https://github.com/arshiaxbt/wireseal) and set `WIRESEAL_SELFHOST_API_KEY` (only send that key to your own self-hosted instance). Default local Docker base URL: `http://localhost:8787/v1` (or `<your-selfhost-url>/v1`).
+2.  **Add Wireseal in Cherry Studio:**
+    *   **Provider Name:** `Wireseal`
+    *   **API Key:** Paste `wsl_live_...` (hosted) or your `WIRESEAL_SELFHOST_API_KEY` (self-hosted).
+    *   **Endpoint settings → OpenAI:** `https://api.wireseal.dev/v1` (hosted) or `http://localhost:8787/v1` / `<your-selfhost-url>/v1` (self-hosted).
+    *   **Endpoint settings → Anthropic:** `https://api.wireseal.dev/v1` (hosted) or `http://localhost:8787/v1` / `<your-selfhost-url>/v1` (self-hosted). Cherry Studio appends `/messages` automatically; do not include `/messages`.
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `<base-url>/models`, or add IDs manually such as `wireseal/auto`, `wireseal/never-stop`, `deepseek/deepseek-v4.1-flash-1214`, or `qwen/qwen4-35b-a3b`. For hosted deployments, see [https://api.wireseal.dev/v1/models](https://api.wireseal.dev/v1/models) and the [Wireseal developer documentation](https://wireseal.dev/developers).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.

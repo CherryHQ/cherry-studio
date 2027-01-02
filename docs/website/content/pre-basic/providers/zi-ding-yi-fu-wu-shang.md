@@ -194,6 +194,20 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://api.quicksilverpro.io/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`gpt-6.2-sol` 等模型 ID。列表中还包含图像和语音模型，用于聊天时请添加文本模型。全部模型与价格可查看 [https://quicksilverpro.io/zh/pricing/](https://quicksilverpro.io/zh/pricing/)。
 
+## 使用 Wireseal 作为自定义 AI 服务商
+
+[Wireseal](https://wireseal.dev/) 是一个开源 AI 网关，将免信用卡免费 AI 额度与自带密钥（BYOK）服务商统一到兼容 OpenAI 与 Anthropic 的接口后面，并提供可选的 Ed25519 加密回执。
+
+1. **选择托管或自托管：**
+   * **托管版（`wireseal.dev`）：** 登录 [wireseal.dev/keys](https://wireseal.dev/keys) 创建作用域 API Key（`wsl_live_...`），基础地址为 `https://api.wireseal.dev/v1`。
+   * **自托管（Docker / Railway）：** 部署 [github.com/arshiaxbt/wireseal](https://github.com/arshiaxbt/wireseal) 并配置 `WIRESEAL_SELFHOST_API_KEY`（请仅将该密钥发送到您自己的自托管实例），默认本地 Docker 基础地址为 `http://localhost:8787/v1`（或 `<您的自托管地址>/v1`）。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Wireseal`
+   * **API 密钥：** 填入 `wsl_live_...`（托管版）或 `WIRESEAL_SELFHOST_API_KEY`（自托管）。
+   * **端点设置 → OpenAI：** `https://api.wireseal.dev/v1`（托管版），或 `http://localhost:8787/v1` / `<您的自托管地址>/v1`（自托管）。
+   * **端点设置 → Anthropic：** `https://api.wireseal.dev/v1`（托管版），或 `http://localhost:8787/v1` / `<您的自托管地址>/v1`（自托管）。Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `<base-url>/models` 自动发现可用模型，或手动添加如 `wireseal/auto`、`wireseal/never-stop`、`deepseek/deepseek-v4.1-flash-1214`、`qwen/qwen4-35b-a3b` 等模型 ID。托管版实时模型列表可查看 [https://api.wireseal.dev/v1/models](https://api.wireseal.dev/v1/models)，开发说明见 [Wireseal 文档](https://wireseal.dev/developers)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
