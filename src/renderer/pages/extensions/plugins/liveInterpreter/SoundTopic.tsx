@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { isLinux } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { InterpretationListeningState, MicrophonePermission } from '@shared/ai/interpretation'
 import type { InterpretationMicrophoneSensitivity } from '@shared/data/preference/preferenceTypes'
@@ -49,6 +50,9 @@ export function SoundTopic() {
   })
   const microphones = useMicrophones(`${state?.permission} ${testing}`, sound.usesMicrophone && !sound.isLoading)
   const inUse = testing === 'running' || state?.capture === 'on'
+  const permission = state?.permission
+  // Linux retains the result of the last capture and cannot check the current permission.
+  const permissionBlocked = permission === 'restricted' || (permission === 'denied' && !isLinux)
   const sensitivityLabel = t('interpretation.settings.sensitivity')
   const microphoneLabel = t('settings.voice.microphone.label')
   const systemDefault = microphones?.systemDefault?.label
@@ -92,8 +96,7 @@ export function SoundTopic() {
               </SelectContent>
             </Select>
             {inUse && <LevelMeter label={t('settings.voice.microphone.level')} level={microphone} />}
-            {(testing ||
-              (state?.capture === 'off' && state.permission !== 'denied' && state.permission !== 'restricted')) && (
+            {(testing || (state?.capture === 'off' && !permissionBlocked)) && (
               <Button variant="outline" size="sm" onClick={() => (testing ? void stop() : start())}>
                 {testing ? (
                   <Square aria-hidden className="size-3 fill-current" />
@@ -105,7 +108,7 @@ export function SoundTopic() {
             )}
           </Setting>
           {state && <Permission permission={state.permission} />}
-          {error && !['denied', 'restricted'].includes(state?.permission ?? '') && (
+          {error && !permissionBlocked && !(error === 'microphone_permission' && permission === 'denied') && (
             <SourceProblem>{t(TEST_ERRORS[error] ?? 'settings.voice.status.operation_failed')}</SourceProblem>
           )}
         </>
@@ -140,7 +143,7 @@ function Permission({ permission }: { readonly permission: MicrophonePermission 
   if (permission === 'unknown') return null
   if (permission === 'denied' || permission === 'restricted')
     return (
-      <SourceProblem action={<SystemSettingsButton source="microphone" />}>
+      <SourceProblem action={isLinux ? undefined : <SystemSettingsButton source="microphone" />}>
         {t('interpretation.error.microphone_permission')}
       </SourceProblem>
     )

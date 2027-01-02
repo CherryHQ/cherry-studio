@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "หน้าจอสว่าง",
   "interpretation.settings.second_language": "ภาษาที่สอง",
   "interpretation.settings.sensitivity": "ความไว",
-  "interpretation.settings.sensitivity_hint": "กำหนดว่าเสียงใดนับเป็นเสียงพูด ใช้กับภาพด้านบนและข้อความอย่าง “ไม่มีใครพูด” โดยไม่เปลี่ยนผลการรู้จำ “ไว” จะจับเสียงเบาและเสียงไกลได้ด้วย ส่วน “ทนเสียงรบกวน” เหมาะกับการใช้หูฟังเมื่อมีคนอื่นพูดอยู่ใกล้ ๆ",
+  "interpretation.settings.sensitivity_hint": "กำหนดว่าเสียงใดนับเป็นเสียงพูด ใช้กับกราฟเสียงระหว่างฟังหรือทดสอบและข้อความอย่าง “ไม่มีใครพูด” โดยไม่เปลี่ยนผลการรู้จำ “ไว” จะจับเสียงเบาและเสียงไกลได้ด้วย ส่วน “ทนเสียงรบกวน” เหมาะกับการใช้หูฟังเมื่อมีคนอื่นพูดอยู่ใกล้ ๆ",
   "interpretation.settings.sensitivity_medium": "ปานกลาง",
   "interpretation.settings.sensitivity_noise_resistant": "ทนเสียงรบกวน",
   "interpretation.settings.sensitivity_sensitive": "ไว",

@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "亮畫面",
   "interpretation.settings.second_language": "第二種語言",
   "interpretation.settings.sensitivity": "靈敏度",
-  "interpretation.settings.sensitivity_hint": "決定哪些聲音算人聲，用於上方的聲音圖和「沒有人說話」這類提示，不影響辨識結果。「靈敏」也能聽到較輕和較遠的聲音；「抗噪」適合戴耳機、旁邊有人說話的時候。",
+  "interpretation.settings.sensitivity_hint": "決定哪些聲音算人聲，用於聆聽或測試時顯示的聲音圖和「沒有人說話」這類提示，不影響辨識結果。「靈敏」也能聽到較輕和較遠的聲音；「抗噪」適合戴耳機、旁邊有人說話的時候。",
   "interpretation.settings.sensitivity_medium": "適中",
   "interpretation.settings.sensitivity_noise_resistant": "抗噪",
   "interpretation.settings.sensitivity_sensitive": "靈敏",

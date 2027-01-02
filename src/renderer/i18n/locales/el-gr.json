@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "Φωτεινή οθόνη",
   "interpretation.settings.second_language": "Δεύτερη γλώσσα",
   "interpretation.settings.sensitivity": "Ευαισθησία",
-  "interpretation.settings.sensitivity_hint": "Ποιοι ήχοι θεωρούνται ομιλία, για την παραπάνω εικόνα και για μηνύματα όπως «Δεν μιλάει κανείς». Δεν αλλάζει το τι αναγνωρίζεται. Το «Ευαίσθητο» εντοπίζει και χαμηλές ή μακρινές φωνές. Το «Ανθεκτικό στον θόρυβο» ταιριάζει σε ακουστικά όταν άλλοι μιλούν κοντά.",
+  "interpretation.settings.sensitivity_hint": "Ποιοι ήχοι θεωρούνται ομιλία, για το γράφημα ήχου κατά την ακρόαση ή τη δοκιμή και για μηνύματα όπως «Δεν μιλάει κανείς». Δεν αλλάζει το τι αναγνωρίζεται. Το «Ευαίσθητο» εντοπίζει και χαμηλές ή μακρινές φωνές. Το «Ανθεκτικό στον θόρυβο» ταιριάζει σε ακουστικά όταν άλλοι μιλούν κοντά.",
   "interpretation.settings.sensitivity_medium": "Μεσαίο",
   "interpretation.settings.sensitivity_noise_resistant": "Ανθεκτικό στον θόρυβο",
   "interpretation.settings.sensitivity_sensitive": "Ευαίσθητο",

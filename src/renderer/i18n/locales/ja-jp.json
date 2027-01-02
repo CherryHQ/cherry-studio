@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "明るい画面",
   "interpretation.settings.second_language": "第 2 言語",
   "interpretation.settings.sensitivity": "感度",
-  "interpretation.settings.sensitivity_hint": "どの音を話し声とみなすかを決めます。上の図と「誰も話していません」などのメッセージに使われ、認識結果は変わりません。「高感度」は小さな声や遠い声も拾います。「ノイズに強い」は、近くで他の人が話している場所でヘッドセットを使うときに向いています。",
+  "interpretation.settings.sensitivity_hint": "どの音を話し声とみなすかを決めます。聴き取り中やテスト中の音声グラフと「誰も話していません」などのメッセージに使われ、認識結果は変わりません。「高感度」は小さな声や遠い声も拾います。「ノイズに強い」は、近くで他の人が話している場所でヘッドセットを使うときに向いています。",
   "interpretation.settings.sensitivity_medium": "標準",
   "interpretation.settings.sensitivity_noise_resistant": "ノイズに強い",
   "interpretation.settings.sensitivity_sensitive": "高感度",

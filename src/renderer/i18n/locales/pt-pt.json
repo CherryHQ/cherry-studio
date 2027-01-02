@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "Ecrã claro",
   "interpretation.settings.second_language": "Segundo idioma",
   "interpretation.settings.sensitivity": "Sensibilidade",
-  "interpretation.settings.sensitivity_hint": "Que sons contam como fala, para a imagem acima e para mensagens como “Ninguém está a falar”. Não altera o que é reconhecido. “Sensível” também deteta vozes baixas e distantes. “Resistente ao ruído” é adequado para auscultadores quando outros falam por perto.",
+  "interpretation.settings.sensitivity_hint": "Que sons contam como fala, para o gráfico do som durante a escuta ou o teste e para mensagens como “Ninguém está a falar”. Não altera o que é reconhecido. “Sensível” também deteta vozes baixas e distantes. “Resistente ao ruído” é adequado para auscultadores quando outros falam por perto.",
   "interpretation.settings.sensitivity_medium": "Média",
   "interpretation.settings.sensitivity_noise_resistant": "Resistente ao ruído",
   "interpretation.settings.sensitivity_sensitive": "Sensível",

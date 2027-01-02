@@ -2797,7 +2797,7 @@
   "interpretation.settings.scene_light": "Ecran luminos",
   "interpretation.settings.second_language": "A doua limbă",
   "interpretation.settings.sensitivity": "Sensibilitate",
-  "interpretation.settings.sensitivity_hint": "Ce sunete sunt considerate vorbire, pentru imaginea de mai sus și pentru mesaje precum „Nu vorbește nimeni”. Nu schimbă ce este recunoscut. „Sensibil” observă și vocile slabe sau îndepărtate. „Rezistent la zgomot” este potrivit pentru căști când alții vorbesc în apropiere.",
+  "interpretation.settings.sensitivity_hint": "Ce sunete sunt considerate vorbire, pentru graficul audio afișat în timpul ascultării sau testării și pentru mesaje precum „Nu vorbește nimeni”. Nu schimbă ce este recunoscut. „Sensibil” observă și vocile slabe sau îndepărtate. „Rezistent la zgomot” este potrivit pentru căști când alții vorbesc în apropiere.",
   "interpretation.settings.sensitivity_medium": "Mediu",
   "interpretation.settings.sensitivity_noise_resistant": "Rezistent la zgomot",
   "interpretation.settings.sensitivity_sensitive": "Sensibil",

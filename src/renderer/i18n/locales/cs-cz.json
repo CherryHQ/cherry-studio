@@ -2797,7 +2797,7 @@
   "interpretation.settings.scene_light": "Světlá obrazovka",
   "interpretation.settings.second_language": "Druhý jazyk",
   "interpretation.settings.sensitivity": "Citlivost",
-  "interpretation.settings.sensitivity_hint": "Které zvuky se počítají jako řeč, pro obrázek výše a pro zprávy jako „Nikdo nemluví“. Rozpoznávání to nemění. „Citlivé“ zachytí i tiché a vzdálené hlasy. „Odolné proti hluku“ se hodí pro náhlavní soupravu, když poblíž mluví jiní.",
+  "interpretation.settings.sensitivity_hint": "Které zvuky se počítají jako řeč, pro graf zvuku při poslechu nebo testování a pro zprávy jako „Nikdo nemluví“. Rozpoznávání to nemění. „Citlivé“ zachytí i tiché a vzdálené hlasy. „Odolné proti hluku“ se hodí pro náhlavní soupravu, když poblíž mluví jiní.",
   "interpretation.settings.sensitivity_medium": "Střední",
   "interpretation.settings.sensitivity_noise_resistant": "Odolné proti hluku",
   "interpretation.settings.sensitivity_sensitive": "Citlivé",

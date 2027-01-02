@@ -45,11 +45,14 @@ vi.unmock('@data/hooks/usePreference')
 vi.mock('@renderer/services/popup', (importOriginal) => importOriginal())
 vi.stubGlobal('api', { preference: storedPreferences.api })
 vi.mock('@renderer/services/interpretation', () => ({ testInterpretationMicrophone: vi.fn() }))
-const platform = vi.hoisted(() => ({ isMac: false }))
+const platform = vi.hoisted(() => ({ isMac: false, isLinux: false }))
 vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
   ...(await importOriginal()),
   get isMac() {
     return platform.isMac
+  },
+  get isLinux() {
+    return platform.isLinux
   }
 }))
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
@@ -183,6 +186,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   enabled = true
   platform.isMac = false
+  platform.isLinux = false
   vi.mocked(testInterpretationMicrophone).mockReset()
   engines = [LOCAL, CLOUD]
   models = []
@@ -368,7 +372,6 @@ describe('the first page', () => {
     await button('Start')
     await session('failed', { reason: 'microphone_permission' })
     expect(await screen.findByRole('alert')).toHaveTextContent('Microphone permission is required')
-    expect(screen.queryByRole('button', { name: 'Test microphone' })).toBeNull()
     await userEvent.click(await button('Open system settings'))
     expect(requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
     expect(await button('Start')).toBeEnabled()
@@ -636,16 +639,33 @@ describe('sound', () => {
     await waitFor(() => expect(read('feature.interpretation.microphone.sensitivity')).toBe('sensitive'))
   })
 
-  it('leads to the system settings when the permission is missing', async () => {
+  it.each(['denied', 'restricted'] as const)(
+    'leads to system settings while microphone access is %s',
+    async (permission) => {
+      microphone = { permission, capture: 'off' }
+      openAt(SOUND)
+      expect(await screen.findByRole('alert')).toHaveTextContent('Microphone permission is required')
+      expect(screen.queryByRole('button', { name: 'Test microphone' })).toBeNull()
+      await userEvent.click(await button('Open system settings'))
+      expect(requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
+
+      await microphoneState({ permission: 'granted' })
+      expect(await button('Test microphone')).toBeVisible()
+      expect(screen.queryByRole('alert')).toBeNull()
+    }
+  )
+
+  it('allows a microphone test after a retained denial on Linux', async () => {
+    platform.isLinux = true
     microphone = { permission: 'denied', capture: 'off' }
+    microphoneTest({ level: 0.35 })
     openAt(SOUND)
     expect(await screen.findByRole('alert')).toHaveTextContent('Microphone permission is required')
-    await userEvent.click(await button('Open system settings'))
-    expect(requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
-
-    await microphoneState({ permission: 'granted' })
-    expect(await button('Test microphone')).toBeVisible()
-    expect(screen.queryByRole('alert')).toBeNull()
+    const retry = screen.getByRole('button', { name: 'Test microphone' })
+    expect(screen.queryByRole('button', { name: 'Open system settings' })).toBeNull()
+    await userEvent.click(retry)
+    expect(await screen.findByRole('meter', { name: 'Input level' })).toHaveAttribute('aria-valuenow', '35')
+    await userEvent.click(await button('Stop test'))
   })
 
   it('shows the level of the running session and what counted as speech', async () => {

@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "Bright screen",
   "interpretation.settings.second_language": "Second language",
   "interpretation.settings.sensitivity": "Sensitivity",
-  "interpretation.settings.sensitivity_hint": "Which sounds count as speech, for the picture above and for messages such as “Nobody is speaking”. It does not change what is recognized. “Sensitive” also notices quiet and distant voices. “Noise-resistant” suits a headset while others talk nearby.",
+  "interpretation.settings.sensitivity_hint": "Which sounds count as speech, for the sound graph during listening or testing and for messages such as “Nobody is speaking”. It does not change what is recognized. “Sensitive” also notices quiet and distant voices. “Noise-resistant” suits a headset while others talk nearby.",
   "interpretation.settings.sensitivity_medium": "Medium",
   "interpretation.settings.sensitivity_noise_resistant": "Noise-resistant",
   "interpretation.settings.sensitivity_sensitive": "Sensitive",

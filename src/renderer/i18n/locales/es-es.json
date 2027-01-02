@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "Pantalla clara",
   "interpretation.settings.second_language": "Segundo idioma",
   "interpretation.settings.sensitivity": "Sensibilidad",
-  "interpretation.settings.sensitivity_hint": "Qué sonidos cuentan como voz, para la imagen de arriba y para mensajes como «Nadie está hablando». No cambia lo que se reconoce. «Sensible» también detecta voces bajas y lejanas. «Resistente al ruido» es adecuado para auriculares cuando otros hablan cerca.",
+  "interpretation.settings.sensitivity_hint": "Qué sonidos cuentan como voz, para el gráfico de sonido durante la escucha o la prueba y para mensajes como «Nadie está hablando». No cambia lo que se reconoce. «Sensible» también detecta voces bajas y lejanas. «Resistente al ruido» es adecuado para auriculares cuando otros hablan cerca.",
   "interpretation.settings.sensitivity_medium": "Media",
   "interpretation.settings.sensitivity_noise_resistant": "Resistente al ruido",
   "interpretation.settings.sensitivity_sensitive": "Sensible",

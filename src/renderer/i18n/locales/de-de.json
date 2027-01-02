@@ -2793,7 +2793,7 @@
   "interpretation.settings.scene_light": "Heller Bildschirm",
   "interpretation.settings.second_language": "Zweite Sprache",
   "interpretation.settings.sensitivity": "Empfindlichkeit",
-  "interpretation.settings.sensitivity_hint": "Welche Geräusche als Sprache gelten, für das Bild oben und für Hinweise wie „Niemand spricht“. Was erkannt wird, ändert sich dadurch nicht. „Empfindlich“ bemerkt auch leise und entfernte Stimmen. „Störfest“ passt zu einem Headset, wenn in der Nähe andere sprechen.",
+  "interpretation.settings.sensitivity_hint": "Welche Geräusche als Sprache gelten, für das Pegeldiagramm beim Zuhören oder Testen und für Hinweise wie „Niemand spricht“. Was erkannt wird, ändert sich dadurch nicht. „Empfindlich“ bemerkt auch leise und entfernte Stimmen. „Störfest“ passt zu einem Headset, wenn in der Nähe andere sprechen.",
   "interpretation.settings.sensitivity_medium": "Mittel",
   "interpretation.settings.sensitivity_noise_resistant": "Störfest",
   "interpretation.settings.sensitivity_sensitive": "Empfindlich",
