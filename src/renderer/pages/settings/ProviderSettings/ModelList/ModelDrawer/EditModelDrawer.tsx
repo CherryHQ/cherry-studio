@@ -28,6 +28,7 @@ import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
 import { ModelCustomParameters } from './ModelCustomParameters'
 import { ModelPricingFields } from './ModelPricingFields'
+import { ModelProviderMetadataControls } from './ModelProviderMetadataControls'
 import {
   applyModelPurpose,
   getInitialChatEndpointType,
@@ -108,6 +109,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [maxInputTokens, setMaxInputTokens] = useState<number | null>(null)
   const [maxOutputTokens, setMaxOutputTokens] = useState<number | null>(null)
   const [pricing, setPricing] = useState<Model['pricing']>()
+  const [isSaving, setIsSaving] = useState(false)
+  const [metadataModel, setMetadataModel] = useState<Model | null>(null)
   const [failedPricing, setFailedPricing] = useState<Model['pricing']>()
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
@@ -147,11 +150,13 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setMaxOutputTokens(model.maxOutputTokens ?? null)
     setPricing(model.pricing)
     setInitializedModel(model)
+    setMetadataModel(model)
   }, [model, open, savedClassification])
 
   const handleUpdateModel = useCallback(
     async ({ providerId, modelId, patch }: AutoSaveQueueItem) => {
-      await updateModel(providerId, modelId, patch)
+      const updated = await updateModel(providerId, modelId, patch)
+      if (updated) setMetadataModel(updated)
     },
     [updateModel]
   )
@@ -269,6 +274,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     }
 
     autoSaveRunningRef.current = true
+    setIsSaving(true)
     try {
       while (autoSavePendingItemsRef.current.size > 0) {
         const [key, item] = autoSavePendingItemsRef.current.entries().next().value!
@@ -283,6 +289,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       }
     } finally {
       autoSaveRunningRef.current = false
+      setIsSaving(false)
     }
   }, [handleUpdateModel, t])
 
@@ -499,6 +506,24 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               </div>
 
               <div className={drawerClasses.sectionCard}>
+                {model && (mode === 'purpose' || model.providerMetadata !== undefined) && (
+                  <ModelProviderMetadataControls
+                    model={metadataModel?.id === model.id ? metadataModel : model}
+                    disabled={isSaving}
+                    onChange={(updated) => {
+                      setMetadataModel(updated)
+                      setContextWindow(updated.contextWindow ?? null)
+                      setMaxOutputTokens(updated.maxOutputTokens ?? null)
+                      setClassification(getInitialModelClassification(updated))
+                      setPurposeFields({
+                        endpointTypes: updated.endpointTypes,
+                        capabilities: updated.capabilities,
+                        inputModalities: updated.inputModalities,
+                        outputModalities: updated.outputModalities
+                      })
+                    }}
+                  />
+                )}
                 <ModelContextWindowFields
                   contextWindow={contextWindow}
                   maxInputTokens={maxInputTokens}

@@ -13,6 +13,7 @@ import { isEqual } from 'es-toolkit/compat'
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
 import { inferReasoningOwnedBy, REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -69,8 +70,15 @@ import type {
   RuntimeReasoning
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
+import {
+  MODEL_METADATA_FIELDS,
+  type ModelMetadataField,
+  type ProviderModelMetadata
+} from '@shared/data/types/modelMetadata'
 import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
 import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
+
+import { getModelMetadataSources, providerMetadataPatch } from './modelMetadata'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
@@ -625,6 +633,22 @@ class ModelService {
   }
 
   private buildCreateValues(dto: CreateModelDto, registryData?: CreateModelRegistryData): NewUserModelInput {
+    const values = this.buildCreateBaseValues(dto, registryData)
+    const sources = getModelMetadataSources({ ...values, metadataSources: null } as UserModelRow)
+    if (dto.capabilities === undefined) sources.capabilities = values.presetModelId ? 'registry' : 'unknown'
+    for (const field of MODEL_METADATA_FIELDS) {
+      const value = dto.providerMetadata?.[field]
+      if (value === undefined) continue
+      if (dto[field] !== undefined && !isEqual(dto[field], value)) continue
+      ;(values as Record<string, unknown>)[field] = value
+      sources[field] = 'provider'
+    }
+    values.providerMetadata = dto.providerMetadata
+    values.metadataSources = sources
+    return values
+  }
+
+  private buildCreateBaseValues(dto: CreateModelDto, registryData?: CreateModelRegistryData): NewUserModelInput {
     if (registryData?.providerModel) {
       return {
         ...dtoToNewUserModel({ ...registryData.providerModel, ...dto, presetModelId: undefined }),
@@ -725,6 +749,21 @@ class ModelService {
       }
     }
     if (dto.inputModalities !== undefined) updates.inputModalitiesExplicit = true
+    const editedMetadata = MODEL_METADATA_FIELDS.filter((field) => dto[field] !== undefined)
+    if (editedMetadata.length) {
+      const sources = getModelMetadataSources(existing, this.enrichRowsFromRegistryTx(tx, [existing])[0])
+      const effective = this.enrichRowsFromRegistryTx(tx, [existing])[0]
+      for (const field of editedMetadata) {
+        // null and undefined both represent an absent limit: tabbing through an
+        // already blank field submits null while the effective value is
+        // undefined, and marking that as 'user' would freeze refresh. A real
+        // clear of a populated field (null vs a number) still counts as 'user'.
+        const submitted = dto[field] === null ? undefined : dto[field]
+        const current = effective[field] === null ? undefined : effective[field]
+        if (JSON.stringify(submitted) !== JSON.stringify(current)) sources[field] = 'user'
+      }
+      updates.metadataSources = sources
+    }
     return updates
   }
 
@@ -865,6 +904,20 @@ class ModelService {
    * enrichment plus missing limits and pricing. Nothing is written back.
    */
   private enrichRowsFromRegistryTx(tx: Pick<DbType, 'select'>, rows: UserModelRow[]): Model[] {
+    // Pair each resolved model with its source row: registry resolution can
+    // rewrite the model id (logical -> wire via gateway routing), so an
+    // id-keyed remap loses rows. Nothing is written back.
+    return this.resolveRowsFromRegistryTx(tx, rows).map(({ row, model }) => ({
+      ...model,
+      providerMetadata: row.providerMetadata ?? undefined,
+      metadataSources: getModelMetadataSources(row, model)
+    }))
+  }
+
+  private resolveRowsFromRegistryTx(
+    tx: Pick<DbType, 'select'>,
+    rows: UserModelRow[]
+  ): Array<{ row: UserModelRow; model: Model }> {
     const providerContexts = providerService.getReasoningContextsByProviderIdsTx(
       tx,
       rows.map((row) => row.providerId)
@@ -877,10 +930,13 @@ class ModelService {
           const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
             providerRegistryService.resolveModel(providerContext, row.modelId, row.endpointTypes ?? undefined)
           if (providerModel) {
-            return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+            return {
+              row,
+              model: { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+            }
           }
           if (!presetModel) {
-            return createPresetFallback(row, reasoningProfile.wire, serviceTierControl)
+            return { row, model: createPresetFallback(row, reasoningProfile.wire, serviceTierControl) }
           }
 
           const baseline = mergePresetModel(
@@ -893,29 +949,35 @@ class ModelService {
           )
           const resolved = applyStoredPresetDeltas(baseline, row)
           const imageGeneration = registryOverride?.imageGeneration ?? presetModel.imageGeneration
-          return applyStoredModelState(imageGeneration ? { ...resolved, imageGeneration } : resolved, row)
+          return {
+            row,
+            model: applyStoredModelState(imageGeneration ? { ...resolved, imageGeneration } : resolved, row)
+          }
         } catch (error) {
           logger.warn('Registry enrichment failed; serving preset-backed model with a minimal fallback', {
             providerId: row.providerId,
             modelId: row.modelId,
             error
           })
-          return createPresetFallback(row)
+          return { row, model: createPresetFallback(row) }
         }
       }
 
       const model = customRowToRuntimeModel(row)
       const modelId = model.apiModelId
-      if (!modelId) return model
+      if (!modelId) return { row, model }
       if (row.providerId === LOCAL_LLM_PROVIDER_ID) {
-        if (!model.reasoning?.controls?.length) return model
+        if (!model.reasoning?.controls?.length) return { row, model }
         // Skip cloud registry lookups for local bundles while still materializing runtime efforts.
         const reasoning = projectRuntimeReasoning(model.reasoning, REASONING_FORMAT_PROFILES['openai-chat'].wire)
         return {
-          ...model,
-          reasoning: {
-            ...reasoning,
-            ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
+          row,
+          model: {
+            ...model,
+            reasoning: {
+              ...reasoning,
+              ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
+            }
           }
         }
       }
@@ -923,7 +985,10 @@ class ModelService {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
           providerRegistryService.resolveModel(providerContext, modelId, row.endpointTypes ?? undefined)
         if (providerModel) {
-          return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+          return {
+            row,
+            model: { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+          }
         }
         const imageGeneration = registryOverride?.imageGeneration ?? presetModel?.imageGeneration
         const registryModel = presetModel
@@ -991,7 +1056,7 @@ class ModelService {
             ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
           }
         else if (model.reasoning) updates.reasoning = undefined
-        return Object.keys(updates).length > 0 ? { ...model, ...updates } : model
+        return { row, model: Object.keys(updates).length > 0 ? { ...model, ...updates } : model }
       } catch (error) {
         // A registry-lookup failure must not silently strip a model's
         // imageGeneration / capabilities — log so a real registry/IO fault
@@ -1001,15 +1066,19 @@ class ModelService {
           modelId,
           error
         })
-        return model
+        return { row, model }
       }
     })
 
-    return models.map((model) => {
+    return models.map(({ row, model }) => {
       const provider = providerContexts.get(model.providerId)
-      return provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))
-        ? { ...model, isEnabled: false, supportsChat: false }
-        : model
+      return {
+        row,
+        model:
+          provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))
+            ? { ...model, isEnabled: false, supportsChat: false }
+            : model
+      }
     })
   }
 
@@ -1178,6 +1247,42 @@ class ModelService {
     }
 
     return this.enrichRowsFromRegistryTx(db, rows)
+  }
+
+  /** Explicit opt-in refresh or single-field reset. Listing never calls this. */
+  applyProviderMetadata(
+    providerId: string,
+    modelId: string,
+    incoming: ProviderModelMetadata,
+    resetField?: ModelMetadataField
+  ): Model {
+    providerService.assertAvailable(providerId)
+    assertManagedCherryAiDefaultModelMutationAllowed(providerId, modelId, 'refresh model metadata')
+    const db = application.get('DbService').getDb()
+    const result = db.transaction((tx) => {
+      const [existing] = tx
+        .select()
+        .from(userModelTable)
+        .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+        .limit(1)
+        .all()
+      if (!existing) throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+      if (resetField && existing.providerMetadata?.[resetField] === undefined) {
+        throw DataApiErrorFactory.invalidOperation(
+          'reset provider metadata',
+          'No provider value is available for this field'
+        )
+      }
+      const resolved = this.enrichRowsFromRegistryTx(tx, [existing])[0]
+      const updates = providerMetadataPatch(existing, resetField ? {} : incoming, resolved, resetField)
+      const [row] = tx.update(userModelTable).set(updates).where(eq(userModelTable.id, existing.id)).returning().all()
+      return this.enrichRowsFromRegistryTx(tx, [row])[0]
+    })
+    notifyDataApiDataChange([
+      { endpoint: '/models', kind: 'projection' },
+      { endpoint: '/models/:uniqueModelId*', routeParams: { uniqueModelId: result.id } }
+    ])
+    return result
   }
 
   /**

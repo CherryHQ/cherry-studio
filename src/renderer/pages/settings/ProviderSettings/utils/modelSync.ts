@@ -81,13 +81,19 @@ export function toCreateModelDto(
   return {
     providerId,
     modelId,
+    ...(model.providerMetadata ? { providerMetadata: model.providerMetadata } : {}),
     name: model.name,
     group: model.group,
     ...(capabilities ? { capabilities: [...capabilities] } : {}),
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
-    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+    ...(Number.isSafeInteger(model.contextWindow) && model.contextWindow! > 0
+      ? { contextWindow: model.contextWindow }
+      : {}),
+    ...(Number.isSafeInteger(model.maxOutputTokens) && model.maxOutputTokens! > 0
+      ? { maxOutputTokens: model.maxOutputTokens }
+      : {}),
     ...(providerReasoning ? { providerReasoning } : {})
   }
 }
@@ -225,6 +231,9 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     const merged = { ...base }
     // Fetchers use the raw id when the API has no display name; only then use the registry name.
     const keepFetchedName = !!base.name && base.name !== base.apiModelId
+    // A field the provider itself declared outranks the registry: the catalog is a guess about
+    // someone else's model, while the provider's own listing is what the endpoint actually accepts.
+    const providerDeclared = (base.providerMetadata ?? {}) as Record<string, unknown>
 
     for (const field of REGISTRY_FIELDS) {
       if (field === 'endpointTypes' && base.endpointTypes?.length) {
@@ -235,6 +244,9 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
       }
       // Without a preset match, registry reasoning is an id-heuristic guess; prefer provider metadata.
       if (field === 'reasoning' && !registry.presetModelId && base.reasoning) {
+        continue
+      }
+      if (providerDeclared[field] !== undefined) {
         continue
       }
       const value = registry[field]
