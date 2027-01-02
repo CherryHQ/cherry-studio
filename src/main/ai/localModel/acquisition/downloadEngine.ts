@@ -323,6 +323,7 @@ export async function rankMirrorsBySpeed(
     try {
       const response = await net.fetch(url, {
         headers: { Range: `bytes=0-${probeBytes - 1}` },
+        cache: 'no-store',
         signal: raceController.signal
       })
       bodyStart = performance.now()
@@ -385,6 +386,8 @@ async function fetchWithHeaderTimeout(
   timeoutMs: number,
   requestController = new AbortController()
 ): Promise<Response> {
+  // Chromium would keep a second copy that is rarely read again: Hugging Face signs a new address for each request.
+  init = { ...init, cache: 'no-store' }
   if (url.startsWith('https://release-assets.githubusercontent.com/'))
     init = { ...init, credentials: 'omit', redirect: 'error' }
   const signal = AbortSignal.any([parentSignal, requestController.signal])
