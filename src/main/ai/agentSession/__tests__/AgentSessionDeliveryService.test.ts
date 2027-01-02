@@ -211,6 +211,7 @@ vi.mock('@application', () => ({
         }
       if (name === 'AgentWorkspaceStorageService')
         return {
+          icons: defaultServiceInstances.AgentWorkspaceStorageService.icons,
           reserveWorkspaceStorage: () => () => {},
           workspaceStoragePaths: (path: string) => [path],
           archiveWorkspace: async () => {},

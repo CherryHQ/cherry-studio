@@ -1,12 +1,9 @@
 import { readdir } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 
-import { dialog } from 'electron'
-
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { logFailure } from '@main/core/logger/logFailure'
-import { t } from '@main/i18n'
 import {
   assertOutsideManagedStorageMutation,
   ContentCommittedMetadataPendingError,
@@ -33,7 +30,9 @@ import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { fileRequestSchemas } from '@shared/ipc/schemas/file'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
-import { AbsoluteFilePathSchema, type FileStat } from '@shared/types/file'
+import type { FileStat } from '@shared/types/file'
+
+import { selectFolder } from './selectFolder'
 
 /**
  * The caller window's WebContents — the directory tree addresses its mutation
@@ -259,14 +258,7 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       (path) => safeOpen(path, { channel: 'file.open' })
     )
   },
-  'file.select_folder': async ({ defaultPath, title, canCreateDirectory }) => {
-    const { canceled, filePaths } = await dialog.showOpenDialog({
-      title: title ?? t('dialog.select_folder'),
-      properties: canCreateDirectory ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
-      defaultPath
-    })
-    return canceled || !filePaths[0] ? null : AbsoluteFilePathSchema.parse(filePaths[0])
-  },
+  'file.select_folder': selectFolder,
   'file.show_in_folder': async (handle) => {
     const fileManager = application.get('FileManager')
     return dispatchHandle(handle as FileHandle, (entryId) => fileManager.showInFolder(entryId), showPathInFolder)
