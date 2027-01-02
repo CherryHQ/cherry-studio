@@ -167,9 +167,14 @@ function resolvePermissionMode(mode: AgentPermissionMode, agentType: AgentType):
 }
 
 function listSkillCatalog(): CatalogItem[] {
+  // Match the settings UI (SkillCatalogPicker shows every globally-enabled skill
+  // including builtins): globally-enabled builtin ids validate so the config
+  // preview stays usable. Globally-disabled skills stay rejected (Unknown skill
+  // ID) because agent-scoped queries and runtime capabilities omit them, so
+  // approving them would persist a binding sessions cannot use.
   return agentGlobalSkillService
     .listAll()
-    .filter((skill) => skill.source !== 'builtin' && skill.isGlobalEnabled)
+    .filter((skill) => skill.isGlobalEnabled)
     .map(({ id, name }) => ({ id, name }))
 }
 
@@ -623,6 +628,9 @@ async function executeAgentCreate({
   model
 }: ReturnType<typeof planAgentCreate>): Promise<AgentConfigToolOutput> {
   resolveModel(model, NEW_AGENT_TYPE)
+  // A skill disabled since the approved preview is no longer in the catalog; refuse rather than
+  // persist an enabled binding agent sessions cannot use.
+  assertKnownIds('skill', created.skillIds, listSkillCatalog())
 
   const agent = await createAgent(
     buildCreateAgentCommand({
@@ -915,6 +923,12 @@ export function updateAgentFromTool(
   // The approved values stay exact, but their model may have been disabled since the preview.
   const agentType = approved && dto.model ? agentService.getAgent(agentId)?.type : undefined
   if (agentType && dto.model) resolveModel(dto.model, agentType)
+  // Likewise, a skill enabled by this update may have been globally disabled since the preview.
+  assertKnownIds(
+    'skill',
+    (dto.skillUpdates ?? []).filter((update) => update.isEnabled).map((update) => update.skillId),
+    listSkillCatalog()
+  )
   const updated = agentService.updateAgent(agentId, dto, { replaceAvatarImage, expected })
   if (!updated) throw new Error(`Agent not found: ${agentId}`)
   return toOutput(updated, summary)
