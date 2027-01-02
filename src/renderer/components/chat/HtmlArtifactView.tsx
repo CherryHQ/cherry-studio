@@ -406,7 +406,10 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
         frameDocument?.documentElement.scrollWidth ?? 0,
         iframe.clientWidth
       )
-      const dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, { restrictToLocalResources: true })
+      const dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, {
+        restrictToLocalResources: true,
+        preserveViewportFixedElements: true
+      })
       // Both outer export entry points abort on a rejected preparation. Never leave the
       // live iframe for an unrestricted retry: the parent clone is outside its CSP.
       if (!dataUrl) throw new Error('Restricted HTML preview image capture failed')

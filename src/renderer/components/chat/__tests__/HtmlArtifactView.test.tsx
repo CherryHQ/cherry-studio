@@ -268,7 +268,10 @@ describe('HtmlArtifactView', () => {
     screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
     expect(event.preparations).toHaveLength(1)
     await expect(event.preparations[0]).rejects.toThrow('Restricted HTML preview image capture failed')
-    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), { restrictToLocalResources: true })
+    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), {
+      restrictToLocalResources: true,
+      preserveViewportFixedElements: true
+    })
   })
 
   it('restores the iframe after a successful snapshot preparation', async () => {
