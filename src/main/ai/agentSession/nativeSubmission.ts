@@ -126,13 +126,24 @@ export function nativeOutcomeTerminal(
       return { status: 'paused' }
     case 'failed':
     case 'unanswered': {
-      const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const errorCode = input.error?.code
+      const outputLimited = errorCode === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
       const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
       const statusCode = extractHttpStatus(failure.message)
       const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
       const serverStatus =
         transport || outputLimited || compactionFiltered ? undefined : extractProviderServerStatus(failure.message)
+      // A provider that rejected the request reports it as the input's error code; without a structured status the
+      // failure reads as an unknown application failure and the renderer falls back to a stream diagnosis.
+      const requestStatus =
+        transport === undefined &&
+        serverStatus === undefined &&
+        !outputLimited &&
+        !compactionFiltered &&
+        errorCode === 'invalid_request'
+          ? 400
+          : undefined
       const providerFailure =
         serverStatus === undefined
           ? undefined
@@ -148,8 +159,9 @@ export function nativeOutcomeTerminal(
         error:
           transport ??
           Object.assign(providerFailure ?? failure, {
-            reason: input.error?.code,
+            reason: errorCode,
             ...(statusCode === 402 ? { statusCode } : {}),
+            ...(requestStatus === undefined ? {} : { statusCode: requestStatus }),
             ...(outputLimited && outputLimit),
             ...(compactionFiltered && compactionContentFiltered)
           })
