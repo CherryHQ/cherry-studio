@@ -195,7 +195,8 @@ export class InterpretationMinutesService extends BaseService {
   }
 
   private assertFree(): void {
-    if (!application.get('PreferenceService').get('feature.interpretation.enabled'))
+    // A run that waited for its text may not begin while the application quits either.
+    if (!this.isReady || !application.get('PreferenceService').get('feature.interpretation.enabled'))
       throw new MinutesRefusedError('plugin_disabled')
     if (this.preparing || this.isActive()) throw new MinutesRefusedError('busy')
   }

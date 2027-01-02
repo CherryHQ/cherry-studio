@@ -377,7 +377,8 @@ ask again after `ai.interpretation.minutes.changed`, which carries nothing.
    offer `retry`, which sends only those.
 
 The service reads the text itself and never takes it from a caller: from memory while it is there, and otherwise with
-`InterpretationTranscriptService.read`. Finished minutes are read with `readMinutes`. [`MinutesStore`](minutes/MinutesStore.ts)
+`InterpretationTranscriptService.read`. At `stopped` or `failed`, minutes use the confirmed speaker labels already
+in the transcript. Finished minutes are read with `readMinutes`. [`MinutesStore`](minutes/MinutesStore.ts)
 keeps them, and those they replaced, as `minutes.json` in the folder of their transcript. It never creates that folder.
 Without it, minutes stay in memory until the transcript is stored or its text is gone.
 

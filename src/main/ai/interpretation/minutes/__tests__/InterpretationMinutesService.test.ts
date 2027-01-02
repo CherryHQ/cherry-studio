@@ -29,6 +29,8 @@ import { ENDPOINT_TYPE, type UniqueModelId } from '@shared/data/types/model'
 
 import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
+import { ANNA, BEN, FakeVoiceStream, speak } from '../../speakers/__tests__/voiceStreamFake'
+import { InterpretationSpeakerService } from '../../speakers/InterpretationSpeakerService'
 import { InterpretationTranscriptService } from '../../transcripts/InterpretationTranscriptService'
 import { InterpretationMinutesService, type StartMinutes } from '../InterpretationMinutesService'
 import { RETRY_PAUSES_MS } from '../minutesModel'
@@ -96,6 +98,8 @@ describe('InterpretationMinutesService', () => {
   const dbh = setupTestDatabase()
   let root: string
   let sessions: InterpretationSessionService
+  let speakers: InterpretationSpeakerService
+  let voices: FakeVoiceStream
   let transcripts: InterpretationTranscriptService
   let service: InterpretationMinutesService
   let engine: ManualEngine
@@ -197,6 +201,9 @@ describe('InterpretationMinutesService', () => {
       VoiceSessionService: () => ({ reserveAudio: async () => ({ dispose: vi.fn() }) }),
       AiService: () => ai,
       InterpretationSessionService: () => sessions,
+      InterpretationSpeakerService: () => speakers,
+      LocalModelService: () => ({ isModelReady: () => true }),
+      DiarizationInferenceService: () => ({ openVoiceStream: voices.open }),
       IpcApiService: () => ({ send: vi.fn(), broadcastToType: vi.fn(), broadcast }),
       InterpretationTranscriptService: () => transcripts
     })
@@ -224,9 +231,11 @@ describe('InterpretationMinutesService', () => {
   async function launch() {
     BaseService.resetInstances()
     sessions = new InterpretationSessionService()
+    voices = new FakeVoiceStream()
+    speakers = new InterpretationSpeakerService()
     transcripts = new InterpretationTranscriptService()
     service = new InterpretationMinutesService()
-    for (const each of [sessions, transcripts, service]) await each._doInit()
+    for (const each of [sessions, speakers, transcripts, service]) await each._doInit()
     engine = new ManualEngine('engine')
     sessions.registerEngine(engine)
     service.onStateChanged((state) => states.push(state))
@@ -234,7 +243,7 @@ describe('InterpretationMinutesService', () => {
 
   /** In the order in which the application stops them. */
   async function quit() {
-    for (const each of [service, transcripts, sessions]) await each._doStop()
+    for (const each of [service, transcripts, speakers, sessions]) await each._doStop()
   }
 
   const agreeToKeep = (keep: 'on' | 'off') =>
@@ -1014,6 +1023,61 @@ describe('InterpretationMinutesService', () => {
       await vi.waitFor(() => expect(saved('feature.interpretation.minutes.auto')).toBe(false))
       expect(transport).not.toHaveBeenCalled()
       expect(service.getState()).toEqual({ phase: 'idle' })
+    })
+  })
+
+  describe('speaker labels at session end', () => {
+    it.each([
+      ['stopped', 'automatically'],
+      ['stopped', 'manually'],
+      ['failed', 'automatically'],
+      ['failed', 'manually']
+    ] as const)('uses confirmed labels after %s when writing %s', async (phase, mode) => {
+      if (mode === 'automatically') {
+        await service.allowAutomatic({ receiverId: service.getReceiver().id, confirm: true })
+      }
+      prefer('feature.interpretation.speakers.enabled', true)
+      const meeting = { ...sample, transcript: { ...sample.transcript, segments: [] } }
+      const sessionId = await hold(meeting, { end: false })
+      for (const [index, { speaker: _, ...said }] of sample.transcript.segments.slice(0, 4).entries()) {
+        const startMs = index * 2_000
+        const final = index < 3
+        engine.emit({
+          type: 'segment',
+          segment: { ...said, startMs, final, endMs: final ? startMs + 1_500 : undefined }
+        })
+      }
+      for (const chunk of speak(0, [ANNA, 1_900], [BEN, 2_000], [ANNA, 2_000], [BEN, 4_000])) {
+        sessions.writeAudio(sessionId, chunk)
+      }
+      const numbers = () => sessions.getSnapshot().segments.map(({ speaker }) => speaker?.number)
+      await vi.waitFor(() => expect(numbers()).toEqual([1, 2, 1, 2]))
+
+      const exit = Promise.withResolvers<void>()
+      voices.exit = exit.promise
+      const stopping = phase === 'stopped' ? sessions.stop(sessionId) : undefined
+      if (phase === 'failed') engine.emit({ type: 'failed', reason: 'engine_failed' })
+      try {
+        await vi.waitFor(() => expect(voices.ended).toBe(true))
+        expect(sessions.getSnapshot().state.phase).not.toBe(phase)
+        expect(transport).not.toHaveBeenCalled()
+      } finally {
+        exit.resolve()
+      }
+      await stopping
+      await vi.waitFor(() => expect(sessions.getSnapshot().state.phase).toBe(phase))
+      expect(numbers()).toEqual([1, 2, 1, undefined])
+
+      if (mode === 'manually') {
+        const speakerId = sessions.getSnapshot().segments[0].speaker!.id
+        sessions.renameSpeaker(sessionId, speakerId, 'Avery')
+        await start(sessionId)
+      }
+      await vi.waitFor(() =>
+        expect(requests[0]?.sentences.map(({ by }) => by)).toEqual(['@S1', '@S2', '@S1', undefined])
+      )
+      if (mode === 'manually') expect(requests[0].names).toContainEqual({ speaker: '@S1', name: 'Avery' })
+      expect(await ended()).toMatchObject({ phase: 'done' })
     })
   })
 
