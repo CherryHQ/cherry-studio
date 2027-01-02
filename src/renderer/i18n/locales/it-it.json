@@ -2677,6 +2677,7 @@
   "interpretation.caption.notice.gap_direction_change": "La lingua è cambiata. {{seconds}} s senza sottotitoli.",
   "interpretation.caption.notice.gap_not_recognized": "Una parte del parlato non è stata riconosciuta. {{seconds}} s senza sottotitoli.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s di parlato non sono stati tradotti.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s senza sottotitoli.",
   "interpretation.caption.notice.listening": "In ascolto. I sottotitoli compaiono quando qualcuno parla.",
   "interpretation.caption.notice.no_signal": "Non arriva alcun suono. Controlla se il microfono è disattivato.",
   "interpretation.caption.notice.noise": "C’è rumore, ma nessuno sta parlando.",

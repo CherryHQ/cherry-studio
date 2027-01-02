@@ -348,6 +348,16 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.read(next)).resolves.toMatchObject({ gaps: [GAP] })
     })
 
+    it.each(['reading-aloud', 'from-a-later-version'])('contains a gap with the reason "%s"', async (reason) => {
+      const gap = { ...GAP, reason } as never
+      const id = await begin()
+      say(HELLO)
+      engine.emit({ type: 'gap', gap })
+      await sessions.stop(id)
+      expect(await listed()).toEqual([id])
+      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO], gaps: [gap] })
+    })
+
     it('contains the words that the end cut off, but no session without any', async () => {
       const cutOff = segment('c', 1, ['We should '], { startMs: 5_000 })
       const id = await begin()

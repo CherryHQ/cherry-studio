@@ -119,6 +119,8 @@ owns the rules. Each session has a folder named by its ID, outside everything th
   the preference, into what the closing card and the transcript page say.
 - The text of a kept transcript never goes into a cache of a window, because it has to be gone once it is deleted.
   `transcriptExport.ts` writes subtitles and Markdown from the same entries that the windows show.
+- A gap is read whatever its reason is, and windows show a reason that they do not know as an ordinary gap. So a new
+  reason needs no change of the format, but other new values do.
 - Everything that touches the files goes through one queue. Keep it that way: a late write would bring back what was
   deleted. An error of the parser quotes the text, so log its name only.
 
