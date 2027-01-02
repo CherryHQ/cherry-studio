@@ -109,5 +109,6 @@ export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK = {
   asr: 'funasr-nano-int8',
   tts: 'qwen3-tts-0.6b-customvoice-8bit',
   llm: 'qwen3.5-4b-q4_k_m',
-  redaction: LOCAL_REDACTION_BUNDLE_ID
+  redaction: LOCAL_REDACTION_BUNDLE_ID,
+  translation: 'hy-mt3-1.8b-q4_k_m'
 } as const satisfies Record<ModelTask, LocalModelBundleId>

@@ -1,3 +1,4 @@
+import { type LocalTranslationModelFacts, type TranslationDirection, translationLanguage } from './localTranslation'
 import { VoiceModelSupport, type VoiceModelLookup } from './localVoice'
 import { TranscriptionInputKind, TranscriptionOutputKind } from './voice'
 
@@ -63,4 +64,23 @@ export function checkTranscriptionModel(
   if (!known) reasons.push('unknown-languages')
   else if (!coversLanguages(known, needs.languages)) reasons.push('unsupported-language')
   return suitability(reasons)
+}
+
+export type TranslationSuitability =
+  /** `measured` is false when only the publisher vouches for this direction. */
+  { readonly suitable: true; readonly measured: boolean } | Extract<ModelSuitability, { suitable: false }>
+
+/** The same answer for one direction of a translation model. */
+export function checkTranslationModel(
+  { support, model }: { support: VoiceModelSupport; model: LocalTranslationModelFacts | null },
+  direction: TranslationDirection
+): TranslationSuitability {
+  if (!model) return { suitable: false, reasons: [VoiceModelSupport.UnknownModel] }
+  const reasons: UnsuitableReason[] = support === VoiceModelSupport.Supported ? [] : [support]
+  const from = translationLanguage(model, direction.from)
+  const to = translationLanguage(model, direction.to)
+  if (!from || !to || from === to) reasons.push('unsupported-language')
+  const result = suitability(reasons)
+  if (!result.suitable) return result
+  return { suitable: true, measured: model.measured.some((known) => known.from === from && known.to === to) }
 }

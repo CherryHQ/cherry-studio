@@ -139,9 +139,10 @@ async function performDownload(
 ): Promise<void> {
   const { target: bundle, signal, onProgress } = attempt
   let pending = localModelStorageService.pendingBundleFiles(bundle)
-  const backend = bundle.task === 'llm' && !attempt.cpuOnly ? await detectLlamaAcceleration() : undefined
+  const artifacts = requiredArtifacts(bundle.runtime)
+  const backend = artifacts.includes('llama-server') && !attempt.cpuOnly ? await detectLlamaAcceleration() : undefined
   signal.throwIfAborted()
-  const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
+  const plans = runtimeArtifactManager.plan(artifacts, backend)
   if (attempt.repairAccelerator && (pending.length || !backend || !runtimeReady(bundle))) {
     throw new Error('Cannot repair acceleration without the installed release')
   }

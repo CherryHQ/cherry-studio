@@ -841,6 +841,7 @@ describe('LocalModelsSection', () => {
             ...LISTED_MODELS.models,
             { id: 'funasr-nano-int8', task: 'asr', display: { nameKey: 'settings.voice.model.funasr' } },
             { id: 'kokoro-multi-lang-v1.1', task: 'tts', display: { nameKey: 'settings.voice.model.kokoro_tts' } },
+            { id: 'hy-mt3-1.8b-q4_k_m', task: 'translation', display: { name: 'Hy-MT3 1.8B' } },
             listedChat(chat)
           ]
         }
@@ -851,9 +852,9 @@ describe('LocalModelsSection', () => {
 
     renderSection()
 
-    expect(await screen.findAllByRole('listitem')).toHaveLength(5)
-    expect(screen.queryByText('5')).not.toBeInTheDocument()
-    for (const key of ['embedding', 'ocr', 'asr', 'tts']) {
+    expect(await screen.findAllByRole('listitem')).toHaveLength(6)
+    expect(screen.queryByText('6')).not.toBeInTheDocument()
+    for (const key of ['embedding', 'ocr', 'asr', 'tts', 'translation']) {
       expect(
         within(screen.getByRole('list')).getByText(`settings.dependencies.localModels.group.${key}`)
       ).toBeInTheDocument()
@@ -865,7 +866,8 @@ describe('LocalModelsSection', () => {
       'settings.dependencies.localModels.category.llm',
       'settings.dependencies.localModels.category.embedding',
       'settings.dependencies.localModels.category.ocr',
-      'settings.dependencies.localModels.category.audio'
+      'settings.dependencies.localModels.category.audio',
+      'settings.dependencies.localModels.category.translation'
     ])
     await userEvent.click(screen.getByRole('menuitem', { name: /category\.audio/ }))
     const audio = screen.getAllByRole('listitem').map((card) => card.textContent)

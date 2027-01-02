@@ -12,7 +12,8 @@ export const GROUP_TITLE_KEYS = {
   ocr: 'settings.dependencies.localModels.group.ocr',
   redaction: 'settings.dependencies.localModels.group.redaction',
   asr: 'settings.dependencies.localModels.group.asr',
-  tts: 'settings.dependencies.localModels.group.tts'
+  tts: 'settings.dependencies.localModels.group.tts',
+  translation: 'settings.dependencies.localModels.group.translation'
 } as const satisfies Record<ModelTask, string>
 
 const SECTION_ORDER = Object.keys(GROUP_TITLE_KEYS) as ModelTask[]
@@ -23,7 +24,8 @@ export const CATEGORY_LABEL_KEYS = {
   embedding: 'settings.dependencies.localModels.category.embedding',
   ocr: 'settings.dependencies.localModels.category.ocr',
   redaction: 'settings.dependencies.localModels.category.redaction',
-  audio: 'settings.dependencies.localModels.category.audio'
+  audio: 'settings.dependencies.localModels.category.audio',
+  translation: 'settings.dependencies.localModels.category.translation'
 } as const
 type Category = keyof typeof CATEGORY_LABEL_KEYS
 const categoryOf = (task: ModelTask): Category => (task === 'asr' || task === 'tts' ? 'audio' : task)
