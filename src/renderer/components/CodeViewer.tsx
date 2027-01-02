@@ -9,7 +9,18 @@ import {
 import type { EditorState } from '@uiw/react-codemirror'
 import { debounce } from 'es-toolkit/compat'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  type Dispatch,
+  memo,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -67,6 +78,301 @@ interface SavedSelection {
   startOffset: number
   endLine: number
   endOffset: number
+}
+
+function getWrapContentWidth(
+  scroller: HTMLDivElement | null,
+  fontSize: number,
+  gutterDigits: number,
+  hasJson: boolean,
+  lineNumbers: boolean
+) {
+  if (!scroller || scroller.clientWidth <= 0) return 0
+  const gutterPx = lineNumbers ? gutterDigits * fontSize * 0.6 + 16 : 0
+  const horizontalPadding = fontSize * 2 + (hasJson ? 16 : 0)
+  return Math.max(1, scroller.clientWidth - gutterPx - horizontalPadding)
+}
+
+function estimateWrappedVisualRows(line: string, contentWidth: number, fontSize: number, wrapped: boolean) {
+  if (!wrapped || contentWidth <= 0) return 1
+  if (line.length === 0) return 1
+  const charWidth = fontSize * 0.6
+  const charsPerRow = Math.max(1, Math.floor(contentWidth / charWidth))
+  return Math.max(1, Math.ceil(line.length / charsPerRow))
+}
+
+interface CodeViewerActionDeps {
+  autoScrollToBottom: boolean
+  capture: { lines: string[]; tokens: HighlightResult | null } | null
+  expanded: boolean
+  gestureRef: RefObject<{ active: boolean; anchor: SourcePoint | null; focus: SourcePoint | null } | null>
+  listRef: RefObject<HTMLDivElement | null>
+  onRequestExpand?: () => void
+  rawLines: string[]
+  savedSelectionRef: RefObject<SavedSelection | null>
+  scrollerRef: RefObject<HTMLDivElement | null>
+  setFolds: Dispatch<SetStateAction<{ value: string; lines: Set<number> } | null>>
+  shouldStickToBottomRef: RefObject<boolean>
+  value: string
+  virtualizerRef: RefObject<Virtualizer<HTMLElement, Element> | Virtualizer<Window, Element> | null>
+}
+
+function createCodeViewerActions(depsRef: { current: CodeViewerActionDeps }) {
+  const selectionBelongsToViewer = (sel: Selection | null) => {
+    const scroller = depsRef.current.scrollerRef.current
+    if (!scroller || !sel || sel.rangeCount === 0) return false
+
+    const range = sel.getRangeAt(0)
+    return scroller.contains(range.commonAncestorContainer)
+  }
+
+  const toggleFold = (line: number) => {
+    const { setFolds, value } = depsRef.current
+    setFolds((previous) => {
+      const lines = new Set(previous?.value === value ? previous.lines : undefined)
+      if (!lines.delete(line)) lines.add(line)
+      return { value, lines }
+    })
+  }
+
+  const saveSelection = (): SavedSelection | null => {
+    const { gestureRef, savedSelectionRef, scrollerRef } = depsRef.current
+    const gesture = gestureRef.current
+    if (gesture && !gesture.active) return savedSelectionRef.current
+    const selection = window.getSelection()
+    if (!selection || selection.rangeCount === 0 || (selection.isCollapsed && !gesture)) {
+      return null
+    }
+
+    if (!selectionBelongsToViewer(selection)) {
+      return null
+    }
+
+    const range = selection.getRangeAt(0)
+    const scroller = scrollerRef.current
+    if (!scroller) return null
+
+    const findLineAndOffset = (node: Node, offset: number): { line: number; offset: number } | null => {
+      const element = node instanceof Element ? node : node.parentElement
+      const row = element?.closest('[data-source-line]')
+      const lineContent = row?.querySelector('.line-content')
+      if (!row || !lineContent) {
+        logger.warn('Could not find source line for selection', {
+          nodeName: node.nodeName,
+          nodeType: node.nodeType
+        })
+        return null
+      }
+
+      const lineIndex = Number(row.getAttribute('data-source-line'))
+      if (!lineContent.contains(node)) return { line: lineIndex, offset: 0 }
+
+      const prefix = document.createRange()
+      prefix.selectNodeContents(lineContent)
+      prefix.setEnd(node, offset)
+      const charOffset = prefix.toString().length
+
+      logger.debug('findLineAndOffset result', {
+        lineIndex,
+        charOffset
+      })
+
+      return { line: lineIndex, offset: charOffset }
+    }
+
+    let start: SourcePoint | null
+    let end: SourcePoint | null
+    if (gesture) {
+      gesture.anchor ??= selection.anchorNode && findLineAndOffset(selection.anchorNode, selection.anchorOffset)
+      const focus = selection.focusNode && findLineAndOffset(selection.focusNode, selection.focusOffset)
+      if (focus) gesture.focus = focus
+      const { anchor } = gesture
+      if (!anchor || !gesture.focus) return savedSelectionRef.current
+      const forward =
+        anchor.line < gesture.focus.line ||
+        (anchor.line === gesture.focus.line && anchor.offset <= gesture.focus.offset)
+      start = forward ? anchor : gesture.focus
+      end = forward ? gesture.focus : anchor
+    } else {
+      start = findLineAndOffset(range.startContainer, range.startOffset)
+      end = findLineAndOffset(range.endContainer, range.endOffset)
+    }
+
+    if (!start || !end) {
+      logger.warn('saveSelection failed', {
+        hasStart: !!start,
+        hasEnd: !!end
+      })
+      return null
+    }
+
+    logger.debug('saveSelection success', {
+      startLine: start.line,
+      startOffset: start.offset,
+      endLine: end.line,
+      endOffset: end.offset
+    })
+
+    if (start.line === end.line && start.offset === end.offset) {
+      savedSelectionRef.current = null
+      return null
+    }
+    return { startLine: start.line, startOffset: start.offset, endLine: end.line, endOffset: end.offset }
+  }
+
+  const handleScroll = () => {
+    const { autoScrollToBottom, expanded, savedSelectionRef, scrollerRef, shouldStickToBottomRef } = depsRef.current
+    const scroller = scrollerRef.current
+    if (scroller && autoScrollToBottom && !expanded) {
+      const distanceToBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
+      shouldStickToBottomRef.current = distanceToBottom <= 8
+    }
+
+    // 只保存选择状态用于复制，不在滚动时恢复选择
+    const saved = saveSelection()
+    if (saved) {
+      savedSelectionRef.current = saved
+      codeViewerSelectionManager.retain(scroller!)
+      logger.debug('Selection saved for copy', {
+        startLine: saved.startLine,
+        endLine: saved.endLine
+      })
+    }
+  }
+
+  const handleCopy = (event: ClipboardEvent) => {
+    const { expanded, rawLines, savedSelectionRef } = depsRef.current
+    // During a pointer gesture, saveSelection keeps the source anchor even when Chromium reanchors the DOM range.
+    const saved = saveSelection() ?? savedSelectionRef.current
+
+    if (!saved) {
+      logger.warn('Cannot get selection, using browser default')
+      return
+    }
+
+    const { startLine, startOffset, endLine, endOffset } = saved
+
+    logger.debug('Copy event', {
+      startLine,
+      endLine,
+      startOffset,
+      endOffset,
+      expanded,
+      usedSavedSelection: !!savedSelectionRef.current
+    })
+
+    try {
+      const selectedLines: string[] = []
+
+      for (let i = startLine; i <= endLine; i++) {
+        const line = rawLines[i] || ''
+
+        if (i === startLine && i === endLine) {
+          selectedLines.push(line.slice(startOffset, endOffset))
+        } else if (i === startLine) {
+          selectedLines.push(line.slice(startOffset))
+        } else if (i === endLine) {
+          selectedLines.push(line.slice(0, endOffset))
+        } else {
+          selectedLines.push(line)
+        }
+      }
+
+      const fullText = selectedLines.join('\n')
+
+      logger.debug('Custom copy success', {
+        linesCount: selectedLines.length,
+        totalLength: fullText.length,
+        firstLine: selectedLines[0]?.slice(0, 30),
+        lastLine: selectedLines[selectedLines.length - 1]?.slice(0, 30)
+      })
+
+      if (!event.clipboardData) {
+        logger.warn('clipboardData unavailable, using browser default copy')
+        return
+      }
+      event.clipboardData.setData('text/plain', fullText)
+      event.preventDefault()
+    } catch (error) {
+      logger.error('Custom copy failed', { error })
+    }
+  }
+
+  // measure() drops every cached size and mounted rows never re-run measureElement, so seed
+  // the rebuild from the DOM. Real deltas apply first; after measure() they are estimate error.
+  /**
+   * @quirk tanstack-virtual-measure-reseed: Observe a zero-height width probe and synchronously reseed mounted row offsetHeights after virtualizer.measure()
+   * @why TanStack measure() drops cached sizes without re-measuring mounted rows, causing CJK wrap underestimates, scrollbar oscillation, and ResizeObserver loops
+   * @revisit Remove manual DOM reseed if TanStack Virtual preserves or re-measures mounted row sizes synchronously during measure()
+   */
+  const remeasureRows = () => {
+    const { capture, listRef, scrollerRef, virtualizerRef } = depsRef.current
+    const scroller = scrollerRef.current
+    const virtualizer = virtualizerRef.current
+    if (!scroller || !virtualizer || capture) return
+    const rows = [...scroller.querySelectorAll<HTMLElement>('[data-index]')].map(
+      (element) => [Number(element.dataset.index), element.offsetHeight] as const
+    )
+    for (const [index, height] of rows) virtualizer.resizeItem(index, height)
+    virtualizer.measure()
+    virtualizer.getTotalSize()
+    const adjustBefore = virtualizer.shouldAdjustScrollPositionOnItemSizeChange
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false
+    try {
+      for (const [index, height] of rows) virtualizer.resizeItem(index, height)
+    } finally {
+      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = adjustBefore
+    }
+    // React commits after paint; sync the height now so the reflowed rows cannot
+    // flash a scrollbar for a frame.
+    if (listRef.current) listRef.current.style.height = `${virtualizer.getTotalSize()}px`
+  }
+
+  const handleSelectionChange = (selection: Selection | null) => {
+    const { expanded, gestureRef, onRequestExpand, savedSelectionRef, scrollerRef } = depsRef.current
+    if (!selection || !selectionBelongsToViewer(selection)) {
+      savedSelectionRef.current = null
+      gestureRef.current = null
+      return
+    }
+
+    const current = saveSelection()
+    if (current) {
+      savedSelectionRef.current = current
+      codeViewerSelectionManager.retain(scrollerRef.current!)
+    }
+
+    // In collapsed state, detect multi-line selection and request expand
+    if (!expanded && onRequestExpand) {
+      const saved = saveSelection()
+      if (saved && saved.endLine > saved.startLine) {
+        logger.debug('Multi-line selection detected in collapsed state, requesting expand', {
+          startLine: saved.startLine,
+          endLine: saved.endLine
+        })
+        onRequestExpand()
+      }
+    }
+  }
+
+  const handleGesture = (active: boolean) => {
+    const { gestureRef, savedSelectionRef } = depsRef.current
+    if (active) {
+      gestureRef.current = { active: true, anchor: null, focus: null }
+    } else if (gestureRef.current) {
+      savedSelectionRef.current = saveSelection()
+      gestureRef.current.active = false
+    }
+  }
+
+  return {
+    handleCopy,
+    handleGesture,
+    handleScroll,
+    handleSelectionChange,
+    remeasureRows,
+    toggleFold
+  }
 }
 
 interface CodeViewerProps {
@@ -167,15 +473,8 @@ const CodeViewer = ({
   const shouldStickToBottomRef = useRef(true)
   const wasHighlightEnabledRef = useRef(options?.highlight ?? true)
   const hasRequestedHighlightRef = useRef(false)
-  // Ensure the active selection actually belongs to this CodeViewer instance
-  const selectionBelongsToViewer = useCallback((sel: Selection | null) => {
-    const scroller = scrollerRef.current
-    if (!scroller || !sel || sel.rangeCount === 0) return false
-
-    // Check if selection intersects with scroller
-    const range = sel.getRangeAt(0)
-    return scroller.contains(range.commonAncestorContainer)
-  }, [])
+  const listRef = useRef<HTMLDivElement>(null)
+  const virtualizerRef = useRef<Virtualizer<HTMLElement, Element> | Virtualizer<Window, Element> | null>(null)
 
   const fontSize = useMemo(() => customFontSize ?? _fontSize - 1, [customFontSize, _fontSize])
   const lineNumbers = useMemo(() => options?.lineNumbers ?? _lineNumbers, [options?.lineNumbers, _lineNumbers])
@@ -196,16 +495,26 @@ const CodeViewer = ({
     return lines
   }, [foldedLines, json, rawLines.length])
   const visibleCount = visibleLines?.length ?? rawLines.length
-  const toggleFold = useCallback(
-    (line: number) => {
-      setFolds((previous) => {
-        const lines = new Set(previous?.value === value ? previous.lines : undefined)
-        if (!lines.delete(line)) lines.add(line)
-        return { value, lines }
-      })
-    },
-    [value]
-  )
+
+  const [depsRef] = useState<{ current: CodeViewerActionDeps }>(() => ({
+    current: {
+      autoScrollToBottom,
+      capture,
+      expanded,
+      gestureRef,
+      listRef,
+      onRequestExpand,
+      rawLines,
+      savedSelectionRef,
+      scrollerRef,
+      setFolds,
+      shouldStickToBottomRef,
+      value,
+      virtualizerRef
+    }
+  }))
+  const [actions] = useState(() => createCodeViewerActions(depsRef))
+  const { handleCopy, handleGesture, handleScroll, handleSelectionChange, remeasureRows, toggleFold } = actions
 
   useLayoutEffect(() => {
     const root = shikiThemeRef.current
@@ -257,180 +566,7 @@ const CodeViewer = ({
     [lineNumbers, rawLines.length]
   )
 
-  // 保存当前选区的逻辑位置
-  const saveSelection = useCallback((): SavedSelection | null => {
-    const gesture = gestureRef.current
-    if (gesture && !gesture.active) return savedSelectionRef.current
-    const selection = window.getSelection()
-    if (!selection || selection.rangeCount === 0 || (selection.isCollapsed && !gesture)) {
-      return null
-    }
-
-    // Only capture selections within this viewer's scroller
-    if (!selectionBelongsToViewer(selection)) {
-      return null
-    }
-
-    const range = selection.getRangeAt(0)
-    const scroller = scrollerRef.current
-    if (!scroller) return null
-
-    // 查找选区起始和结束位置对应的行号
-    const findLineAndOffset = (node: Node, offset: number): { line: number; offset: number } | null => {
-      const element = node instanceof Element ? node : node.parentElement
-      const row = element?.closest('[data-source-line]')
-      const lineContent = row?.querySelector('.line-content')
-      if (!row || !lineContent) {
-        logger.warn('Could not find source line for selection', {
-          nodeName: node.nodeName,
-          nodeType: node.nodeType
-        })
-        return null
-      }
-
-      const lineIndex = Number(row.getAttribute('data-source-line'))
-      if (!lineContent.contains(node)) return { line: lineIndex, offset: 0 }
-
-      const prefix = document.createRange()
-      prefix.selectNodeContents(lineContent)
-      prefix.setEnd(node, offset)
-      const charOffset = prefix.toString().length
-
-      logger.debug('findLineAndOffset result', {
-        lineIndex,
-        charOffset
-      })
-
-      return { line: lineIndex, offset: charOffset }
-    }
-
-    let start: SourcePoint | null
-    let end: SourcePoint | null
-    if (gesture) {
-      gesture.anchor ??= selection.anchorNode && findLineAndOffset(selection.anchorNode, selection.anchorOffset)
-      const focus = selection.focusNode && findLineAndOffset(selection.focusNode, selection.focusOffset)
-      if (focus) gesture.focus = focus
-      const { anchor } = gesture
-      if (!anchor || !gesture.focus) return savedSelectionRef.current
-      const forward =
-        anchor.line < gesture.focus.line ||
-        (anchor.line === gesture.focus.line && anchor.offset <= gesture.focus.offset)
-      start = forward ? anchor : gesture.focus
-      end = forward ? gesture.focus : anchor
-    } else {
-      start = findLineAndOffset(range.startContainer, range.startOffset)
-      end = findLineAndOffset(range.endContainer, range.endOffset)
-    }
-
-    if (!start || !end) {
-      logger.warn('saveSelection failed', {
-        hasStart: !!start,
-        hasEnd: !!end
-      })
-      return null
-    }
-
-    logger.debug('saveSelection success', {
-      startLine: start.line,
-      startOffset: start.offset,
-      endLine: end.line,
-      endOffset: end.offset
-    })
-
-    if (start.line === end.line && start.offset === end.offset) {
-      savedSelectionRef.current = null
-      return null
-    }
-    return { startLine: start.line, startOffset: start.offset, endLine: end.line, endOffset: end.offset }
-  }, [selectionBelongsToViewer])
-
-  // 滚动事件处理：保存选择用于复制，但不恢复（避免选择高亮问题）
-  const handleScroll = useCallback(() => {
-    const scroller = scrollerRef.current
-    if (scroller && autoScrollToBottom && !expanded) {
-      const distanceToBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
-      shouldStickToBottomRef.current = distanceToBottom <= 8
-    }
-
-    // 只保存选择状态用于复制，不在滚动时恢复选择
-    const saved = saveSelection()
-    if (saved) {
-      savedSelectionRef.current = saved
-      codeViewerSelectionManager.retain(scroller!)
-      logger.debug('Selection saved for copy', {
-        startLine: saved.startLine,
-        endLine: saved.endLine
-      })
-    }
-  }, [autoScrollToBottom, expanded, saveSelection])
-
-  // 处理复制事件，确保跨虚拟滚动的复制能获取完整内容
-  const handleCopy = useCallback(
-    (event: ClipboardEvent) => {
-      // During a pointer gesture, saveSelection keeps the source anchor even when Chromium reanchors the DOM range.
-      const saved = saveSelection() ?? savedSelectionRef.current
-
-      if (!saved) {
-        logger.warn('Cannot get selection, using browser default')
-        return
-      }
-
-      const { startLine, startOffset, endLine, endOffset } = saved
-
-      logger.debug('Copy event', {
-        startLine,
-        endLine,
-        startOffset,
-        endOffset,
-        expanded,
-        usedSavedSelection: !!savedSelectionRef.current
-      })
-
-      try {
-        const selectedLines: string[] = []
-
-        for (let i = startLine; i <= endLine; i++) {
-          const line = rawLines[i] || ''
-
-          if (i === startLine && i === endLine) {
-            // 单行选择
-            selectedLines.push(line.slice(startOffset, endOffset))
-          } else if (i === startLine) {
-            // 第一行，从 startOffset 到行尾
-            selectedLines.push(line.slice(startOffset))
-          } else if (i === endLine) {
-            // 最后一行，从行首到 endOffset
-            selectedLines.push(line.slice(0, endOffset))
-          } else {
-            // 中间的完整行
-            selectedLines.push(line)
-          }
-        }
-
-        const fullText = selectedLines.join('\n')
-
-        logger.debug('Custom copy success', {
-          linesCount: selectedLines.length,
-          totalLength: fullText.length,
-          firstLine: selectedLines[0]?.slice(0, 30),
-          lastLine: selectedLines[selectedLines.length - 1]?.slice(0, 30)
-        })
-
-        if (!event.clipboardData) {
-          logger.warn('clipboardData unavailable, using browser default copy')
-          return
-        }
-        event.clipboardData.setData('text/plain', fullText)
-        event.preventDefault()
-      } catch (error) {
-        logger.error('Custom copy failed', { error })
-      }
-    },
-    [expanded, saveSelection, rawLines]
-  )
-
   // Virtualizer 配置
-  const listRef = useRef<HTMLDivElement>(null)
   const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
   const hasMeasuredScrollMarginRef = useRef(false)
@@ -539,32 +675,19 @@ const CodeViewer = ({
   // `line-height: 1.6` 为全局样式，但是为了避免测量误差在这里取整
   const lineHeight = useMemo(() => Math.round(fontSize * 1.6), [fontSize])
 
-  const getWrapContentWidth = useCallback(() => {
-    const scroller = scrollerRef.current
-    if (!scroller || scroller.clientWidth <= 0) return 0
-    const gutterPx = lineNumbers ? gutterDigits * fontSize * 0.6 + 16 : 0
-    const horizontalPadding = fontSize * 2 + (json ? 16 : 0)
-    return Math.max(1, scroller.clientWidth - gutterPx - horizontalPadding)
-  }, [fontSize, gutterDigits, json, lineNumbers])
-
-  const estimateWrappedVisualRows = useCallback(
-    (line: string, contentWidth: number) => {
-      if (!wrapped || contentWidth <= 0) return 1
-      if (line.length === 0) return 1
-      const charWidth = fontSize * 0.6
-      const charsPerRow = Math.max(1, Math.floor(contentWidth / charWidth))
-      return Math.max(1, Math.ceil(line.length / charsPerRow))
-    },
-    [fontSize, wrapped]
-  )
-
+  const hasJson = Boolean(json)
   const estimateSize = useCallback(
     (index: number) => {
-      const contentWidth = getWrapContentWidth()
-      const visualRows = estimateWrappedVisualRows(rawLines[visibleLines?.[index] ?? index] ?? '', contentWidth)
+      const contentWidth = getWrapContentWidth(scrollerRef.current, fontSize, gutterDigits, hasJson, lineNumbers)
+      const visualRows = estimateWrappedVisualRows(
+        rawLines[visibleLines?.[index] ?? index] ?? '',
+        contentWidth,
+        fontSize,
+        wrapped
+      )
       return lineHeight * visualRows
     },
-    [estimateWrappedVisualRows, getWrapContentWidth, lineHeight, rawLines, visibleLines]
+    [fontSize, gutterDigits, hasJson, lineHeight, lineNumbers, rawLines, visibleLines, wrapped]
   )
 
   const isViewportOwned = useIsScrollViewportOwned()
@@ -604,33 +727,24 @@ const CodeViewer = ({
   })
   const virtualizer = expanded && scrollParent === null ? windowVirtualizer : elementVirtualizer
 
-  // measure() drops every cached size and mounted rows never re-run measureElement, so seed
-  // the rebuild from the DOM. Real deltas apply first; after measure() they are estimate error.
-  /**
-   * @quirk tanstack-virtual-measure-reseed: Observe a zero-height width probe and synchronously reseed mounted row offsetHeights after virtualizer.measure()
-   * @why TanStack measure() drops cached sizes without re-measuring mounted rows, causing CJK wrap underestimates, scrollbar oscillation, and ResizeObserver loops
-   * @revisit Remove manual DOM reseed if TanStack Virtual preserves or re-measures mounted row sizes synchronously during measure()
-   */
-  const remeasureRows = useCallback(() => {
-    const scroller = scrollerRef.current
-    if (!scroller || capture) return
-    const rows = [...scroller.querySelectorAll<HTMLElement>('[data-index]')].map(
-      (element) => [Number(element.dataset.index), element.offsetHeight] as const
-    )
-    for (const [index, height] of rows) virtualizer.resizeItem(index, height)
-    virtualizer.measure()
-    virtualizer.getTotalSize()
-    const adjustBefore = virtualizer.shouldAdjustScrollPositionOnItemSizeChange
-    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false
-    try {
-      for (const [index, height] of rows) virtualizer.resizeItem(index, height)
-    } finally {
-      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = adjustBefore
+  useLayoutEffect(() => {
+    virtualizerRef.current = virtualizer
+    depsRef.current = {
+      autoScrollToBottom,
+      capture,
+      expanded,
+      gestureRef,
+      listRef,
+      onRequestExpand,
+      rawLines,
+      savedSelectionRef,
+      scrollerRef,
+      setFolds,
+      shouldStickToBottomRef,
+      value,
+      virtualizerRef
     }
-    // React commits after paint; sync the height now so the reflowed rows cannot
-    // flash a scrollbar for a frame.
-    if (listRef.current) listRef.current.style.height = `${virtualizer.getTotalSize()}px`
-  }, [capture, virtualizer])
+  }, [autoScrollToBottom, capture, depsRef, expanded, onRequestExpand, rawLines, value, virtualizer])
 
   const previousRawLinesRef = useRef<string[] | null>(null)
 
@@ -768,63 +882,12 @@ const CodeViewer = ({
     return undefined
   }, [firstIndex, lastIndex, debouncedHighlightLines, highlightLines, highlight])
 
-  // Monitor selection changes, clear stale selection state, and auto-expand in collapsed state
-  const handleSelectionChange = useCallback(
-    (selection: Selection | null) => {
-      if (!selection || !selectionBelongsToViewer(selection)) {
-        savedSelectionRef.current = null
-        gestureRef.current = null
-        return
-      }
-
-      const current = saveSelection()
-      if (current) {
-        savedSelectionRef.current = current
-        codeViewerSelectionManager.retain(scrollerRef.current!)
-      }
-
-      // In collapsed state, detect multi-line selection and request expand
-      if (!expanded && onRequestExpand) {
-        const saved = saveSelection()
-        if (saved && saved.endLine > saved.startLine) {
-          logger.debug('Multi-line selection detected in collapsed state, requesting expand', {
-            startLine: saved.startLine,
-            endLine: saved.endLine
-          })
-          onRequestExpand()
-        }
-      }
-    },
-    [expanded, onRequestExpand, saveSelection, selectionBelongsToViewer]
-  )
-  const selectionChangeHandlerRef = useRef(handleSelectionChange)
-  const copyHandlerRef = useRef(handleCopy)
-  const gestureHandlerRef = useRef<(active: boolean) => void>(() => {})
-
-  useLayoutEffect(() => {
-    selectionChangeHandlerRef.current = handleSelectionChange
-    copyHandlerRef.current = handleCopy
-    gestureHandlerRef.current = (active) => {
-      if (active) {
-        gestureRef.current = { active: true, anchor: null, focus: null }
-      } else if (gestureRef.current) {
-        savedSelectionRef.current = saveSelection()
-        gestureRef.current.active = false
-      }
-    }
-  }, [handleSelectionChange, handleCopy, saveSelection])
-
   useEffect(() => {
     const scroller = scrollerRef.current
     if (!scroller) return
 
-    return codeViewerSelectionManager.register(
-      scroller,
-      (selection) => selectionChangeHandlerRef.current(selection),
-      (event) => copyHandlerRef.current(event),
-      (active) => gestureHandlerRef.current(active)
-    )
-  }, [])
+    return codeViewerSelectionManager.register(scroller, handleSelectionChange, handleCopy, handleGesture)
+  }, [handleCopy, handleGesture, handleSelectionChange])
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current

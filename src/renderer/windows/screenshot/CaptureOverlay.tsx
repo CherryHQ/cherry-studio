@@ -1,5 +1,5 @@
 import type { Dispatch, FC, MouseEvent as ReactMouseEvent, RefObject } from 'react'
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 
 import { loggerService } from '@logger'
@@ -29,6 +29,111 @@ import { generateSelectionPng } from './utils/generateBlob'
 import { isPointInSelection } from './utils/isPointInSelection'
 
 const logger = loggerService.withContext('CaptureOverlay')
+
+interface CaptureOverlayActionDeps {
+  activeTool: ReturnType<typeof useAnnotation>['state']['activeTool']
+  annotationCanvasRef: RefObject<HTMLCanvasElement | null>
+  exportRef: RefObject<{ mediaId: string } | null>
+  imageRef: RefObject<HTMLImageElement | null>
+  initData: ScreenshotInitData | null
+  mediaId: string | undefined
+  phase: OverlayState['phase']
+  readyReportedRef: RefObject<boolean>
+  selection: OverlayState['selection']
+}
+
+function createCaptureOverlayActions(depsRef: { current: CaptureOverlayActionDeps }) {
+  /**
+   * Main reveals this window on this signal.
+   *
+   * Fired from the capture canvas's first completed draw, then deferred one frame:
+   * `ready-to-show` and even image decode both precede anything being painted, so
+   * reporting earlier reveals a blank full-screen window over the user's desktop.
+   */
+  const handleFirstPaint = () => {
+    const { mediaId, readyReportedRef } = depsRef.current
+    if (!mediaId || readyReportedRef.current) return
+    readyReportedRef.current = true
+    requestAnimationFrame(() => {
+      void ipcApi.request('screenshot.overlay_ready', { mediaId })
+    })
+  }
+
+  // Capture phase, not bubble: toolbar, panel, canvas and text editor all stopPropagation on
+  // pointerdown, so the active-overlay slot would go unclaimed and another display keep its selection.
+  const handlePointerDownCapture = () => {
+    void ipcApi.request('screenshot.overlay_active')
+  }
+
+  const handleExport = async (action: 'commit' | 'copy' | 'save' | 'result', text = '') => {
+    const { annotationCanvasRef, exportRef, imageRef, initData, selection } = depsRef.current
+    if (!imageRef.current || !selection || !initData) return
+    if (exportRef.current?.mediaId === initData.mediaId) {
+      if (action === 'result') throw new Error('A screenshot export is already pending')
+      return
+    }
+    const token = { mediaId: initData.mediaId }
+    exportRef.current = token
+    try {
+      const pngBytes = await generateSelectionPng(
+        imageRef.current,
+        selection,
+        initData.display.scaleFactor,
+        annotationCanvasRef.current
+      )
+      if (exportRef.current !== token) return
+      const result = { pngBytes, mediaId: token.mediaId }
+      if (action === 'result') await ipcApi.request('screenshot.submit_result', { ...result, text })
+      else {
+        const route =
+          action === 'commit' ? 'screenshot.commit' : action === 'copy' ? 'screenshot.copy' : 'screenshot.save'
+        await ipcApi.request(route, result)
+      }
+    } catch (error) {
+      logger.error('Failed to export the selection', error as Error)
+      if (action === 'result') throw error
+    } finally {
+      if (exportRef.current === token) exportRef.current = null
+    }
+  }
+
+  const handleOk = () => void handleExport('commit')
+  const handleCopy = () => void handleExport('copy')
+  const handleSave = () => void handleExport('save')
+  const handleSubmitResult = (text: string) => handleExport('result', text)
+  const handleCancel = () => {
+    void ipcApi.request('screenshot.cancel')
+  }
+
+  /**
+   * Double-click inside a settled selection confirms it, the convention every other
+   * screenshot tool follows.
+   *
+   * On the root rather than the capture canvas, so a double-click landing on a layer
+   * above it — the OCR text, a rendered annotation — confirms too instead of being
+   * swallowed. Controls that overlap the selection stop the event themselves, the way
+   * they already do for pointerdown. Suppressed while a tool is active: a double-click
+   * there is part of drawing, not an intent to confirm.
+   */
+  const handleDoubleClick = (e: ReactMouseEvent) => {
+    const { activeTool, phase, selection } = depsRef.current
+    if (phase !== 'selected' || activeTool !== null) return
+    // The overlay covers the whole display, so viewport coordinates are already logical ones.
+    if (!isPointInSelection(e.clientX, e.clientY, selection)) return
+    void handleExport('commit')
+  }
+
+  return {
+    handleCancel,
+    handleCopy,
+    handleDoubleClick,
+    handleFirstPaint,
+    handleOk,
+    handlePointerDownCapture,
+    handleSave,
+    handleSubmitResult
+  }
+}
 
 /**
  * One display's overlay: the frozen capture, the selection machinery, the annotation
@@ -193,88 +298,43 @@ const CaptureOverlay: FC = () => {
     void ipcApi.request('screenshot.cancel')
   })
 
-  /**
-   * Main reveals this window on this signal.
-   *
-   * Fired from the capture canvas's first completed draw, then deferred one frame:
-   * `ready-to-show` and even image decode both precede anything being painted, so
-   * reporting earlier reveals a blank full-screen window over the user's desktop.
-   */
-  const handleFirstPaint = useCallback(() => {
-    if (!mediaId || readyReportedRef.current) return
-    readyReportedRef.current = true
-    requestAnimationFrame(() => {
-      void ipcApi.request('screenshot.overlay_ready', { mediaId })
-    })
-  }, [mediaId])
-
-  // Capture phase, not bubble: toolbar, panel, canvas and text editor all stopPropagation on
-  // pointerdown, so the active-overlay slot would go unclaimed and another display keep its selection.
-  const handlePointerDownCapture = useCallback(() => {
-    void ipcApi.request('screenshot.overlay_active')
-  }, [])
-
-  const handleExport = useCallback(
-    async (action: 'commit' | 'copy' | 'save' | 'result', text = '') => {
-      if (!imageRef.current || !state.selection || !initData) return
-      if (exportRef.current?.mediaId === initData.mediaId) {
-        if (action === 'result') throw new Error('A screenshot export is already pending')
-        return
-      }
-      const token = { mediaId: initData.mediaId }
-      exportRef.current = token
-      try {
-        const pngBytes = await generateSelectionPng(
-          imageRef.current,
-          state.selection,
-          initData.display.scaleFactor,
-          annotationCanvasRef.current
-        )
-        if (exportRef.current !== token) return
-        const result = { pngBytes, mediaId: token.mediaId }
-        if (action === 'result') await ipcApi.request('screenshot.submit_result', { ...result, text })
-        else {
-          const route =
-            action === 'commit' ? 'screenshot.commit' : action === 'copy' ? 'screenshot.copy' : 'screenshot.save'
-          await ipcApi.request(route, result)
-        }
-      } catch (error) {
-        logger.error('Failed to export the selection', error as Error)
-        if (action === 'result') throw error
-      } finally {
-        if (exportRef.current === token) exportRef.current = null
-      }
-    },
-    [state.selection, initData]
-  )
-
-  const handleOk = useCallback(() => void handleExport('commit'), [handleExport])
-  const handleCopy = useCallback(() => void handleExport('copy'), [handleExport])
-  const handleSave = useCallback(() => void handleExport('save'), [handleExport])
-  const handleSubmitResult = useCallback((text: string) => handleExport('result', text), [handleExport])
-  const handleCancel = useCallback(() => {
-    void ipcApi.request('screenshot.cancel')
-  }, [])
-
-  /**
-   * Double-click inside a settled selection confirms it, the convention every other
-   * screenshot tool follows.
-   *
-   * On the root rather than the capture canvas, so a double-click landing on a layer
-   * above it — the OCR text, a rendered annotation — confirms too instead of being
-   * swallowed. Controls that overlap the selection stop the event themselves, the way
-   * they already do for pointerdown. Suppressed while a tool is active: a double-click
-   * there is part of drawing, not an intent to confirm.
-   */
-  const handleDoubleClick = useCallback(
-    (e: ReactMouseEvent) => {
-      if (state.phase !== 'selected' || annotation.state.activeTool !== null) return
-      // The overlay covers the whole display, so viewport coordinates are already logical ones.
-      if (!isPointInSelection(e.clientX, e.clientY, state.selection)) return
-      void handleExport('commit')
-    },
-    [state.phase, state.selection, annotation.state.activeTool, handleExport]
-  )
+  const [depsRef] = useState<{ current: CaptureOverlayActionDeps }>(() => ({
+    current: {
+      activeTool: annotation.state.activeTool,
+      annotationCanvasRef,
+      exportRef,
+      imageRef,
+      initData,
+      mediaId,
+      phase: state.phase,
+      readyReportedRef,
+      selection: state.selection
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      activeTool: annotation.state.activeTool,
+      annotationCanvasRef,
+      exportRef,
+      imageRef,
+      initData,
+      mediaId,
+      phase: state.phase,
+      readyReportedRef,
+      selection: state.selection
+    }
+  }, [depsRef, annotation.state.activeTool, initData, mediaId, state.phase, state.selection])
+  const [actions] = useState(() => createCaptureOverlayActions(depsRef))
+  const {
+    handleCancel,
+    handleCopy,
+    handleDoubleClick,
+    handleFirstPaint,
+    handleOk,
+    handlePointerDownCapture,
+    handleSave,
+    handleSubmitResult
+  } = actions
 
   if (!initData) return null
 

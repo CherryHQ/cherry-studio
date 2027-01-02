@@ -2,7 +2,16 @@ import './pdfViewer.css'
 import { AlertCircle, FileWarning, LoaderCircle } from 'lucide-react'
 import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
 import { EventBus, PDFLinkService, type PDFPageView, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+  type SetStateAction,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog, DialogContent, DialogTitle, EmptyState } from '@cherrystudio/ui'
@@ -88,6 +97,185 @@ function detachDocument(viewer: PdfJsViewer): void {
   ;(viewer.setDocument as (pdfDocument: PDFDocumentProxy | null) => void)(null)
 }
 
+interface PdfFilePreviewActionDeps {
+  background: string | null
+  containerRef: RefObject<HTMLDivElement | null>
+  documentProxy: PDFDocumentProxy | null
+  linkServiceRef: RefObject<PdfJsLinkService | null>
+  logger: ReturnType<typeof usePreviewLogger>
+  onSelection: FilePreviewPluginProps['onSelection']
+  outlineLayout: 'overlay' | 'panel'
+  outlineNavigatedRef: RefObject<boolean>
+  pageCount: number
+  pdfViewerRef: RefObject<PdfJsViewer | null>
+  pickedPage: number | null
+  pickTokenRef: RefObject<number>
+  previewDocument: FilePreviewPluginProps['document']
+  restoredViewerRef: RefObject<PdfJsViewer | null>
+  rootRef: RefObject<HTMLDivElement | null>
+  setBackground: Dispatch<SetStateAction<string | null>>
+  setCurrentPage: Dispatch<SetStateAction<number>>
+  setIsOutlineOpen: Dispatch<SetStateAction<boolean>>
+  setPickedPage: Dispatch<SetStateAction<number | null>>
+  setZoom: Dispatch<SetStateAction<number>>
+  sourceId: string
+  viewerRef: RefObject<HTMLDivElement | null>
+}
+
+function createPdfFilePreviewActions(depsRef: { current: PdfFilePreviewActionDeps }) {
+  const captureReadingPosition = () => {
+    const { containerRef, pdfViewerRef, restoredViewerRef } = depsRef.current
+    const viewer = pdfViewerRef.current
+    const container = containerRef.current
+    if (!viewer || restoredViewerRef.current !== viewer || !container || container.clientHeight === 0) return
+    // Recompute PDF.js's first-visible-page anchor before teardown, including a scroll in this frame.
+    viewer.update()
+  }
+
+  const applyViewerBackground = (nextBackground: string | null) => {
+    const viewer = depsRef.current.viewerRef.current
+    if (!viewer) return
+
+    if (nextBackground) {
+      viewer.style.setProperty('--page-bg-color', nextBackground)
+    } else {
+      viewer.style.removeProperty('--page-bg-color')
+    }
+
+    viewer.querySelectorAll<HTMLElement>('.page').forEach((page) => {
+      if (nextBackground) {
+        page.style.setProperty('--page-bg-color', nextBackground)
+      } else {
+        page.style.removeProperty('--page-bg-color')
+      }
+    })
+    viewer.querySelectorAll<HTMLCanvasElement>('canvas').forEach((canvas) => {
+      canvas.style.backgroundColor = nextBackground ?? ''
+    })
+  }
+
+  const updateBackground = () => {
+    const { rootRef, setBackground } = depsRef.current
+    const nextBackground = resolveThemeBackground(rootRef.current)
+    setBackground(nextBackground)
+    applyViewerBackground(nextBackground)
+  }
+
+  const focusContainer = () => {
+    depsRef.current.containerRef.current?.focus({ preventScroll: true })
+  }
+
+  const jumpToPage = (pageNumber: number) => {
+    const { pageCount, pdfViewerRef, setCurrentPage } = depsRef.current
+    const pdfViewer = pdfViewerRef.current
+    if (!pdfViewer || pageCount <= 0) return
+
+    const nextPage = clamp(pageNumber, 1, pageCount)
+    pdfViewer.currentPageNumber = nextPage
+    setCurrentPage(nextPage)
+    focusContainer()
+  }
+
+  const handlePick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const { documentProxy, logger, onSelection, pickedPage, pickTokenRef, previewDocument, setPickedPage, sourceId } =
+      depsRef.current
+    if (!onSelection || !(event.target instanceof Element)) return
+    if (event.target.closest('a[href]')) event.preventDefault()
+
+    const resolved = pageToPdfAnchor(event.target)
+    const token = ++pickTokenRef.current
+    if (!resolved || resolved.page === pickedPage || !documentProxy) {
+      setPickedPage(null)
+      onSelection(null)
+      return
+    }
+
+    setPickedPage(resolved.page)
+    onSelection(null)
+    void documentProxy
+      .getPage(resolved.page)
+      .then(async (page) => {
+        const content = await page.getTextContent()
+        if (token !== pickTokenRef.current) return
+        const excerpt = content.items.map((item) => ('str' in item ? item.str : '')).join(' ')
+        const reference = createPreviewSelection({
+          sourceId,
+          anchor: { format: 'pdf', page: resolved.page },
+          excerpt,
+          revision: previewDocument.revision
+        })
+        // A page with no text at all: drop the marker the click put on, so no page stays outlined
+        // as picked while the host holds nothing.
+        if (!reference) setPickedPage(null)
+        onSelection(reference)
+      })
+      .catch((error: unknown) => {
+        if (token !== pickTokenRef.current) return
+        setPickedPage(null)
+        logger.warn(`Failed to read PDF page text for a pick: ${sourceId}`, error)
+        onSelection(null)
+      })
+  }
+
+  const zoomBy = (direction: 'in' | 'out') => {
+    const { pdfViewerRef, setZoom } = depsRef.current
+    const pdfViewer = pdfViewerRef.current
+    if (!pdfViewer) return
+
+    const zoomOptions = { drawingDelay: ZOOM_DRAWING_DELAY }
+    if (direction === 'in') {
+      pdfViewer.increaseScale(zoomOptions)
+    } else {
+      pdfViewer.decreaseScale(zoomOptions)
+    }
+
+    if (Number.isFinite(pdfViewer.currentScale) && pdfViewer.currentScale > 0) {
+      setZoom(pdfViewer.currentScale)
+    }
+    focusContainer()
+  }
+
+  const resetZoom = () => {
+    const { pdfViewerRef, setZoom } = depsRef.current
+    const pdfViewer = pdfViewerRef.current
+    if (!pdfViewer) return
+
+    pdfViewer.currentScaleValue = DEFAULT_PDF_SCALE
+    setZoom(
+      Number.isFinite(pdfViewer.currentScale) && pdfViewer.currentScale > 0 ? pdfViewer.currentScale : DEFAULT_ZOOM
+    )
+    focusContainer()
+  }
+
+  const navigateToOutlineDestination = (destination: PdfDestination) => {
+    const { linkServiceRef, logger, outlineLayout, outlineNavigatedRef, setIsOutlineOpen, sourceId } = depsRef.current
+    const linkService = linkServiceRef.current
+    if (!linkService) return
+
+    if (outlineLayout === 'overlay') {
+      outlineNavigatedRef.current = true
+      setIsOutlineOpen(false)
+    }
+
+    void linkService.goToDestination(destination).catch((error: unknown) => {
+      const normalized = error instanceof Error ? error : new Error(String(error))
+      logger.error(`Failed to navigate PDF outline: ${sourceId}`, normalized, 'navigation_error')
+    })
+  }
+
+  return {
+    applyViewerBackground,
+    captureReadingPosition,
+    focusContainer,
+    handlePick,
+    jumpToPage,
+    navigateToOutlineDestination,
+    resetZoom,
+    updateBackground,
+    zoomBy
+  }
+}
+
 function PdfPreviewTooLarge() {
   const { t } = useTranslation()
 
@@ -140,18 +328,7 @@ export default function PdfFilePreview({
     left: number
     viewBox: number[]
   } | null>(null)
-  const captureReadingPosition = useCallback(() => {
-    const viewer = pdfViewerRef.current
-    const container = containerRef.current
-    if (!viewer || restoredViewerRef.current !== viewer || !container || container.clientHeight === 0) return
-    // Recompute PDF.js's first-visible-page anchor before teardown, including a scroll in this frame.
-    viewer.update()
-  }, [])
-  // Activity disconnects layout effects before hiding the DOM; passive cleanup sees a zero-sized viewport.
-  useLayoutEffect(() => captureReadingPosition, [captureReadingPosition])
   const [background, setBackground] = useState(() => resolveThemeBackground(null))
-  const backgroundRef = useRef(background)
-  backgroundRef.current = background
   const [documentProxy, setDocumentProxy] = useState<PDFDocumentProxy | null>(null)
   const [status, setStatus] = useState<'error' | 'loading' | 'ready' | 'too_large'>('loading')
   const [currentPage, setCurrentPage] = useState(0)
@@ -165,96 +342,88 @@ export default function PdfFilePreview({
   const responsiveLayout = options?.pdf?.outlineLayout !== undefined
   const outlineTriggerRef = useRef<HTMLElement | null>(null)
   const outlineNavigatedRef = useRef(false)
-
-  const applyViewerBackground = useCallback((nextBackground: string | null) => {
-    const viewer = viewerRef.current
-    if (!viewer) return
-
-    if (nextBackground) {
-      viewer.style.setProperty('--page-bg-color', nextBackground)
-    } else {
-      viewer.style.removeProperty('--page-bg-color')
-    }
-
-    viewer.querySelectorAll<HTMLElement>('.page').forEach((page) => {
-      if (nextBackground) {
-        page.style.setProperty('--page-bg-color', nextBackground)
-      } else {
-        page.style.removeProperty('--page-bg-color')
-      }
-    })
-    viewer.querySelectorAll<HTMLCanvasElement>('canvas').forEach((canvas) => {
-      canvas.style.backgroundColor = nextBackground ?? ''
-    })
-  }, [])
-
-  const updateBackground = useCallback(() => {
-    const nextBackground = resolveThemeBackground(rootRef.current)
-    setBackground(nextBackground)
-    applyViewerBackground(nextBackground)
-  }, [applyViewerBackground])
-
-  const focusContainer = useCallback(() => {
-    containerRef.current?.focus({ preventScroll: true })
-  }, [])
-
-  const jumpToPage = useCallback(
-    (pageNumber: number) => {
-      const pdfViewer = pdfViewerRef.current
-      if (!pdfViewer || pageCount <= 0) return
-
-      const nextPage = clamp(pageNumber, 1, pageCount)
-      pdfViewer.currentPageNumber = nextPage
-      setCurrentPage(nextPage)
-      focusContainer()
-    },
-    [focusContainer, pageCount]
-  )
-
   // The token guards against a slow text fetch reporting a stale pick: a new pick empties the host
   // while that page's text is in flight, so the chip can never quote the page the marker just left.
   const pickTokenRef = useRef(0)
-  const handlePick = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (!onSelection || !(event.target instanceof Element)) return
-      if (event.target.closest('a[href]')) event.preventDefault()
 
-      const resolved = pageToPdfAnchor(event.target)
-      const token = ++pickTokenRef.current
-      if (!resolved || resolved.page === pickedPage || !documentProxy) {
-        setPickedPage(null)
-        onSelection(null)
-        return
-      }
+  const [depsRef] = useState<{ current: PdfFilePreviewActionDeps }>(() => ({
+    current: {
+      background,
+      containerRef,
+      documentProxy,
+      linkServiceRef,
+      logger,
+      onSelection,
+      outlineLayout,
+      outlineNavigatedRef,
+      pageCount,
+      pdfViewerRef,
+      pickedPage,
+      pickTokenRef,
+      previewDocument,
+      restoredViewerRef,
+      rootRef,
+      setBackground,
+      setCurrentPage,
+      setIsOutlineOpen,
+      setPickedPage,
+      setZoom,
+      sourceId,
+      viewerRef
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      background,
+      containerRef,
+      documentProxy,
+      linkServiceRef,
+      logger,
+      onSelection,
+      outlineLayout,
+      outlineNavigatedRef,
+      pageCount,
+      pdfViewerRef,
+      pickedPage,
+      pickTokenRef,
+      previewDocument,
+      restoredViewerRef,
+      rootRef,
+      setBackground,
+      setCurrentPage,
+      setIsOutlineOpen,
+      setPickedPage,
+      setZoom,
+      sourceId,
+      viewerRef
+    }
+  }, [
+    depsRef,
+    background,
+    documentProxy,
+    logger,
+    onSelection,
+    outlineLayout,
+    pageCount,
+    pickedPage,
+    previewDocument,
+    sourceId
+  ])
+  const [actions] = useState(() => createPdfFilePreviewActions(depsRef))
+  const {
+    applyViewerBackground,
+    captureReadingPosition,
+    focusContainer,
+    handlePick,
+    jumpToPage,
+    navigateToOutlineDestination,
+    resetZoom,
+    updateBackground,
+    zoomBy
+  } = actions
 
-      setPickedPage(resolved.page)
-      onSelection(null)
-      void documentProxy
-        .getPage(resolved.page)
-        .then(async (page) => {
-          const content = await page.getTextContent()
-          if (token !== pickTokenRef.current) return
-          const excerpt = content.items.map((item) => ('str' in item ? item.str : '')).join(' ')
-          const reference = createPreviewSelection({
-            sourceId,
-            anchor: { format: 'pdf', page: resolved.page },
-            excerpt,
-            revision: previewDocument.revision
-          })
-          // A page with no text at all: drop the marker the click put on, so no page stays outlined
-          // as picked while the host holds nothing.
-          if (!reference) setPickedPage(null)
-          onSelection(reference)
-        })
-        .catch((error: unknown) => {
-          if (token !== pickTokenRef.current) return
-          setPickedPage(null)
-          logger.warn(`Failed to read PDF page text for a pick: ${sourceId}`, error)
-          onSelection(null)
-        })
-    },
-    [documentProxy, sourceId, previewDocument, onSelection, pickedPage, logger]
-  )
+  // Activity disconnects layout effects before hiding the DOM; passive cleanup sees a zero-sized viewport.
+  useLayoutEffect(() => captureReadingPosition, [captureReadingPosition])
 
   // Sole owner of the marker: pdf.js rebuilds the viewer's page divs, so a childList mutation (or a
   // `zoom` change, which re-renders in place) repaints it. A rebuild is not a pick — report nothing.
@@ -293,55 +462,6 @@ export default function PdfFilePreview({
       pickTokenRef.current += 1
     },
     []
-  )
-
-  const zoomBy = useCallback(
-    (direction: 'in' | 'out') => {
-      const pdfViewer = pdfViewerRef.current
-      if (!pdfViewer) return
-
-      const options = { drawingDelay: ZOOM_DRAWING_DELAY }
-      if (direction === 'in') {
-        pdfViewer.increaseScale(options)
-      } else {
-        pdfViewer.decreaseScale(options)
-      }
-
-      if (Number.isFinite(pdfViewer.currentScale) && pdfViewer.currentScale > 0) {
-        setZoom(pdfViewer.currentScale)
-      }
-      focusContainer()
-    },
-    [focusContainer]
-  )
-
-  const resetZoom = useCallback(() => {
-    const pdfViewer = pdfViewerRef.current
-    if (!pdfViewer) return
-
-    pdfViewer.currentScaleValue = DEFAULT_PDF_SCALE
-    setZoom(
-      Number.isFinite(pdfViewer.currentScale) && pdfViewer.currentScale > 0 ? pdfViewer.currentScale : DEFAULT_ZOOM
-    )
-    focusContainer()
-  }, [focusContainer])
-
-  const navigateToOutlineDestination = useCallback(
-    (destination: PdfDestination) => {
-      const linkService = linkServiceRef.current
-      if (!linkService) return
-
-      if (outlineLayout === 'overlay') {
-        outlineNavigatedRef.current = true
-        setIsOutlineOpen(false)
-      }
-
-      void linkService.goToDestination(destination).catch((error: unknown) => {
-        const normalized = error instanceof Error ? error : new Error(String(error))
-        logger.error(`Failed to navigate PDF outline: ${sourceId}`, normalized, 'navigation_error')
-      })
-    },
-    [sourceId, logger, outlineLayout]
   )
 
   useEffect(() => {
@@ -532,7 +652,7 @@ export default function PdfFilePreview({
         linkService,
         abortSignal: viewerAbortController.signal,
         annotationMode: AnnotationMode.ENABLE,
-        ...(backgroundRef.current ? { pageColors: { background: backgroundRef.current } } : {}),
+        ...(depsRef.current.background ? { pageColors: { background: depsRef.current.background } } : {}),
         supportsPinchToZoom: true
       }
       pdfViewer = new PDFViewer(viewerOptions)
@@ -544,7 +664,7 @@ export default function PdfFilePreview({
       return
     }
 
-    const syncBackground = () => applyViewerBackground(backgroundRef.current)
+    const syncBackground = () => applyViewerBackground(depsRef.current.background)
     const syncPreviewControls = () => {
       const nextPageCount = documentProxy.numPages
       setPageCount(nextPageCount)
@@ -804,7 +924,7 @@ export default function PdfFilePreview({
         linkServiceRef.current = null
       }
     }
-  }, [applyViewerBackground, documentProxy, sourceId, focusContainer, logger, failDocument, isCurrentDocument])
+  }, [applyViewerBackground, depsRef, documentProxy, sourceId, focusContainer, logger, failDocument, isCurrentDocument])
 
   const hasPages = status === 'ready' && pageCount > 0
 

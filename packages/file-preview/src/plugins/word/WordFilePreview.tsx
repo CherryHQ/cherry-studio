@@ -35,6 +35,15 @@ const SAFE_HYPERLINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 const formatDocxZoom = (zoom: number): string => `${Math.round(zoom * 100)}%`
 
+function computeDocxFitZoom(container: HTMLElement, body: HTMLElement): number | null {
+  const width = body.offsetWidth
+  if (container.clientWidth > 0 && width > 0) {
+    // Fit both ways: a pane wider than the paper should scale the page up instead of leaving gutters.
+    return Math.min(DOCX_PREVIEW_MAX_ZOOM, container.clientWidth / width)
+  }
+  return null
+}
+
 function getRenderedPages(body: HTMLElement): HTMLElement[] {
   const sections = Array.from(body.querySelectorAll<HTMLElement>('section'))
   if (sections.length > 0) return sections
@@ -88,11 +97,13 @@ export default function WordFilePreview({
   const [zoom, setZoom] = useState(DOCX_PREVIEW_DEFAULT_ZOOM)
   const [fitZoom, setFitZoom] = useState(DOCX_PREVIEW_DEFAULT_ZOOM)
   const [manualZoom, setManualZoom] = useState(false)
+  const fitWidth = options?.docx?.initialZoom === 'fit-width'
   const normalizeSymbolBulletsRef = useRef(options?.docx?.normalizeSymbolBullets === true)
+  const fitWidthRef = useRef(fitWidth)
   useLayoutEffect(() => {
     normalizeSymbolBulletsRef.current = options?.docx?.normalizeSymbolBullets === true
-  }, [options?.docx?.normalizeSymbolBullets])
-  const fitWidth = options?.docx?.initialZoom === 'fit-width'
+    fitWidthRef.current = fitWidth
+  }, [options?.docx?.normalizeSymbolBullets, fitWidth])
   const minZoom = fitWidth ? Math.min(DOCX_PREVIEW_MIN_ZOOM, fitZoom) : DOCX_PREVIEW_MIN_ZOOM
 
   useLayoutEffect(() => {
@@ -114,11 +125,8 @@ export default function WordFilePreview({
     if (!fitWidth || !container || !body || pageCount <= 0) return
 
     const fit = () => {
-      const width = body.offsetWidth
-      if (container.clientWidth > 0 && width > 0) {
-        // Fit both ways: a pane wider than the paper should scale the page up instead of leaving gutters.
-        setFitZoom(Math.min(DOCX_PREVIEW_MAX_ZOOM, container.clientWidth / width))
-      }
+      const nextFitZoom = computeDocxFitZoom(container, body)
+      if (nextFitZoom !== null) setFitZoom(nextFitZoom)
     }
     fit()
     const observer = new ResizeObserver(fit)
@@ -243,6 +251,10 @@ export default function WordFilePreview({
         if (containerRef.current) {
           containerRef.current.scrollTop = scrollTop
           containerRef.current.scrollLeft = scrollLeft
+          if (fitWidthRef.current) {
+            const nextFitZoom = computeDocxFitZoom(containerRef.current, bodyContainer)
+            if (nextFitZoom !== null) setFitZoom(nextFitZoom)
+          }
         }
 
         const nextPageCount = Math.max(pages.length, 1)

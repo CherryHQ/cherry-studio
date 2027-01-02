@@ -64,6 +64,68 @@ const transformsEqual = (left: ImagePreviewTransform, right: ImagePreviewTransfo
   left.rotation === right.rotation &&
   left.zoom === right.zoom
 
+interface ImagePreviewTransformActionDeps {
+  initialValue: ImagePreviewTransform
+  maxZoom: number
+  minZoom: number
+  setTransform: React.Dispatch<React.SetStateAction<ImagePreviewTransform>>
+  zoomStep: number
+}
+
+function createImagePreviewTransformActions(depsRef: { current: ImagePreviewTransformActionDeps }) {
+  const update = (nextUpdate: ImagePreviewTransformUpdate) => {
+    const { maxZoom, minZoom, setTransform } = depsRef.current
+    setTransform((current) => {
+      const patch = typeof nextUpdate === 'function' ? nextUpdate(current) : nextUpdate
+      const next = normalizeTransform({ ...current, ...patch }, minZoom, maxZoom)
+      return transformsEqual(current, next) ? current : next
+    })
+  }
+
+  const reset = () => {
+    const { initialValue, setTransform } = depsRef.current
+    setTransform(initialValue)
+  }
+
+  const zoomIn = () => {
+    const { zoomStep } = depsRef.current
+    update((current) => ({ zoom: current.zoom + zoomStep }))
+  }
+
+  const zoomOut = () => {
+    const { zoomStep } = depsRef.current
+    update((current) => ({ zoom: current.zoom - zoomStep }))
+  }
+
+  const rotateLeft = () => {
+    update((current) => ({ offsetX: 0, offsetY: 0, rotation: current.rotation - 90 }))
+  }
+
+  const rotateRight = () => {
+    update((current) => ({ offsetX: 0, offsetY: 0, rotation: current.rotation + 90 }))
+  }
+
+  const flipHorizontal = () => {
+    // Reflect the rotation too, so the local-axis flip acts along the screen axis.
+    update((current) => ({ flipX: !current.flipX, rotation: -current.rotation }))
+  }
+
+  const flipVertical = () => {
+    update((current) => ({ flipY: !current.flipY, rotation: -current.rotation }))
+  }
+
+  return {
+    flipHorizontal,
+    flipVertical,
+    reset,
+    rotateLeft,
+    rotateRight,
+    update,
+    zoomIn,
+    zoomOut
+  }
+}
+
 export function useImagePreviewTransform({
   initialTransform,
   maxZoom = 5,
@@ -84,59 +146,27 @@ export function useImagePreviewTransform({
   )
   const [transform, setTransform] = React.useState<ImagePreviewTransform>(initialValue)
 
-  const update = React.useCallback(
-    (nextUpdate: ImagePreviewTransformUpdate) => {
-      setTransform((current) => {
-        const patch = typeof nextUpdate === 'function' ? nextUpdate(current) : nextUpdate
-        const next = normalizeTransform({ ...current, ...patch }, minZoom, maxZoom)
-        return transformsEqual(current, next) ? current : next
-      })
-    },
-    [maxZoom, minZoom]
-  )
-
-  const reset = React.useCallback(() => {
-    setTransform(initialValue)
-  }, [initialValue])
-
-  const zoomIn = React.useCallback(() => {
-    update((current) => ({ zoom: current.zoom + zoomStep }))
-  }, [update, zoomStep])
-
-  const zoomOut = React.useCallback(() => {
-    update((current) => ({ zoom: current.zoom - zoomStep }))
-  }, [update, zoomStep])
-
-  const rotateLeft = React.useCallback(() => {
-    update((current) => ({ offsetX: 0, offsetY: 0, rotation: current.rotation - 90 }))
-  }, [update])
-
-  const rotateRight = React.useCallback(() => {
-    update((current) => ({ offsetX: 0, offsetY: 0, rotation: current.rotation + 90 }))
-  }, [update])
-
-  const flipHorizontal = React.useCallback(() => {
-    // Reflect the rotation too, so the local-axis flip acts along the screen axis.
-    update((current) => ({ flipX: !current.flipX, rotation: -current.rotation }))
-  }, [update])
-
-  const flipVertical = React.useCallback(() => {
-    update((current) => ({ flipY: !current.flipY, rotation: -current.rotation }))
-  }, [update])
+  const [depsRef] = React.useState<{ current: ImagePreviewTransformActionDeps }>(() => ({
+    current: { initialValue, maxZoom, minZoom, setTransform, zoomStep }
+  }))
+  React.useLayoutEffect(() => {
+    depsRef.current = { initialValue, maxZoom, minZoom, setTransform, zoomStep }
+  }, [depsRef, initialValue, maxZoom, minZoom, setTransform, zoomStep])
+  const [actions] = React.useState(() => createImagePreviewTransformActions(depsRef))
 
   return {
     canZoomIn: transform.zoom < maxZoom,
     canZoomOut: transform.zoom > minZoom,
-    flipHorizontal,
-    flipVertical,
+    flipHorizontal: actions.flipHorizontal,
+    flipVertical: actions.flipVertical,
     maxZoom,
     minZoom,
-    reset,
-    rotateLeft,
-    rotateRight,
+    reset: actions.reset,
+    rotateLeft: actions.rotateLeft,
+    rotateRight: actions.rotateRight,
     transform,
-    update,
-    zoomIn,
-    zoomOut
+    update: actions.update,
+    zoomIn: actions.zoomIn,
+    zoomOut: actions.zoomOut
   }
 }

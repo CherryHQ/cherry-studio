@@ -1,5 +1,16 @@
-import { useVirtualizer } from '@tanstack/react-virtual'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
+import {
+  type Dispatch,
+  memo,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -342,6 +353,388 @@ const ChartHost = ({ chart, renderChart }: ChartHostProps) => {
 const isFloatingObject = (target: EventTarget | null) =>
   target instanceof Element && target.closest('[data-xlsx-floating]') !== null
 
+function readViewport(el: HTMLDivElement): ViewportRect {
+  return {
+    top: el.scrollTop,
+    left: el.scrollLeft,
+    bottom: el.scrollTop + el.clientHeight,
+    right: el.scrollLeft + el.clientWidth
+  }
+}
+
+function getCellAt(sheet: SheetRenderModel, row: number, col: number): CellRenderModel | undefined {
+  return sheet.cells[`${row}:${col}`]
+}
+
+function getCellStyle(styles: CellStyle[], cell: CellRenderModel | undefined): CellStyle | undefined {
+  return cell?.styleId !== undefined ? styles[cell.styleId] : undefined
+}
+
+/** Returns the merged range containing (row, col), if any. */
+function findMergeAt(
+  merges: SheetRenderModel['merges'],
+  visibleMergeByCell: ReadonlyMap<number, SheetRenderModel['merges'][number]>,
+  mergeKeyStride: number,
+  row: number,
+  col: number
+) {
+  const visible = visibleMergeByCell.get(row * mergeKeyStride + col)
+  if (visible) return visible
+  // Non-render interactions may target a cell just outside the current virtual window. This path runs only on
+  // keyboard/selection events, not per rendered cell, and merge parsing is capped upstream.
+  return merges.find((merge) => row >= merge.top && row <= merge.bottom && col >= merge.left && col <= merge.right)
+}
+
+interface XlsxGridActionDeps {
+  colLayout: AxisLayout
+  colVirtualizer: Virtualizer<HTMLDivElement, Element>
+  dragRef: RefObject<{ pointerId: number; selection: GridSelection } | null>
+  lastPointerRef: RefObject<{ x: number; y: number } | null>
+  mergeKeyStride: number
+  onSelectCell?: (info: SelectedCellInfo | null) => void
+  pendingKeyCommitRef: RefObject<boolean>
+  pickerActive?: boolean
+  rowLayout: AxisLayout
+  rowVirtualizer: Virtualizer<HTMLDivElement, Element>
+  scaledHeaderHeight: number
+  scaledHeaderWidth: number
+  scrollElRef: RefObject<HTMLDivElement | null>
+  selected: GridSelection | null
+  selectionRef: RefObject<GridSelection | null>
+  setHoverRect: Dispatch<SetStateAction<CellRangeRect | null>>
+  setSelected: Dispatch<SetStateAction<GridSelection | null>>
+  setViewport: Dispatch<SetStateAction<ViewportRect>>
+  sheet: SheetRenderModel
+  suppressClickRef: RefObject<boolean>
+  touchTapRef: RefObject<number | null>
+  visibleMergeByCell: ReadonlyMap<number, SheetRenderModel['merges'][number]>
+  zoom: number
+}
+
+function createXlsxGridActions(depsRef: { current: XlsxGridActionDeps }) {
+  const findMerge = (row: number, col: number) => {
+    const { mergeKeyStride, sheet, visibleMergeByCell } = depsRef.current
+    return findMergeAt(sheet.merges, visibleMergeByCell, mergeKeyStride, row, col)
+  }
+
+  const scrollElCallback = (node: HTMLDivElement | null) => {
+    const { scrollElRef, setViewport } = depsRef.current
+    scrollElRef.current = node
+    if (node) setViewport(readViewport(node))
+  }
+
+  const applySelection = (next: GridSelection | null) => {
+    const { selectionRef, setSelected } = depsRef.current
+    selectionRef.current = next
+    setSelected(next)
+  }
+
+  const commitSelection = (selection: GridSelection | null) => {
+    const { onSelectCell, sheet } = depsRef.current
+    if (!selection) {
+      onSelectCell?.(null)
+      return
+    }
+    const rect = expandRangeToMerges(cornersToRect(selection.anchor, selection.active), sheet.merges)
+    const anchorMerge = findMerge(selection.anchor.row, selection.anchor.col)
+    // rect.top/left is the master of a merged selection, so a single logical cell always reads from that corner.
+    const single = isSingleLogicalCell(rect, anchorMerge)
+    onSelectCell?.({
+      // A selection covering exactly one merged range addresses its master, the way Excel's name box does.
+      range: single ? cellAddress(rect.top, rect.left) : rangeAddress(rect),
+      rect,
+      cell: single ? (getCellAt(sheet, rect.top, rect.left) ?? null) : null
+    })
+  }
+
+  const selectCell = (row: number, col: number) => {
+    const merge = findMerge(row, col)
+    const cell: CellRef = { row: merge?.top ?? row, col: merge?.left ?? col }
+    const next: GridSelection = { anchor: cell, active: cell }
+    applySelection(next)
+    commitSelection(next)
+  }
+
+  const clearSelection = () => {
+    const { dragRef, pendingKeyCommitRef } = depsRef.current
+    // Abandon any in-flight drag too: pointerup commits `drag.selection` unconditionally, so the release
+    // would re-commit the range the user just cancelled.
+    dragRef.current = null
+    pendingKeyCommitRef.current = false
+    applySelection(null)
+    commitSelection(null)
+  }
+
+  // Keyboard navigation may target an unmounted virtualized cell, so scroll to it after moving.
+  const moveSelection = (dRow: number, dCol: number) => {
+    const { colVirtualizer, rowVirtualizer, selected, sheet } = depsRef.current
+    // With no current selection, the first arrow key lands on A1 instead of advancing from A1.
+    if (!selected) {
+      selectCell(1, 1)
+      rowVirtualizer.scrollToIndex(0)
+      colVirtualizer.scrollToIndex(0)
+      return
+    }
+    // When starting from a merged range, jump past the whole range in the travel direction to avoid looping on master.
+    const from = selected.active
+    const merge = findMerge(from.row, from.col)
+    let nextRow = from.row
+    let nextCol = from.col
+    if (dRow > 0) nextRow = (merge?.bottom ?? from.row) + 1
+    else if (dRow < 0) nextRow = from.row - 1
+    if (dCol > 0) nextCol = (merge?.right ?? from.col) + 1
+    else if (dCol < 0) nextCol = from.col - 1
+    nextRow = Math.min(Math.max(nextRow, 1), sheet.rowCount)
+    nextCol = Math.min(Math.max(nextCol, 1), sheet.colCount)
+    selectCell(nextRow, nextCol)
+    rowVirtualizer.scrollToIndex(nextRow - 1)
+    colVirtualizer.scrollToIndex(nextCol - 1)
+  }
+
+  // Shift+Arrow walks the active corner one cell at a time. Unlike moveSelection it must not jump over a merged
+  // range: merge jumping is navigation semantics, and reusing it here would overshoot the range by a whole merge.
+  const extendSelection = (dRow: number, dCol: number) => {
+    const { colVirtualizer, pendingKeyCommitRef, rowVirtualizer, selectionRef, sheet } = depsRef.current
+    const current = selectionRef.current
+    if (!current) {
+      selectCell(1, 1)
+      rowVirtualizer.scrollToIndex(0)
+      colVirtualizer.scrollToIndex(0)
+      return
+    }
+    const active: CellRef = {
+      row: Math.min(Math.max(current.active.row + dRow, 1), sheet.rowCount),
+      col: Math.min(Math.max(current.active.col + dCol, 1), sheet.colCount)
+    }
+    applySelection({ anchor: current.anchor, active })
+    pendingKeyCommitRef.current = true
+    rowVirtualizer.scrollToIndex(active.row - 1)
+    colVirtualizer.scrollToIndex(active.col - 1)
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const { colVirtualizer, rowVirtualizer, selected } = depsRef.current
+    const step = e.shiftKey ? extendSelection : moveSelection
+    switch (e.key) {
+      case 'Escape':
+        clearSelection()
+        return
+      case 'ArrowUp':
+        e.preventDefault()
+        step(-1, 0)
+        return
+      case 'ArrowDown':
+        e.preventDefault()
+        step(1, 0)
+        return
+      case 'ArrowLeft':
+        e.preventDefault()
+        step(0, -1)
+        return
+      case 'ArrowRight':
+        e.preventDefault()
+        step(0, 1)
+        return
+      case 'Enter':
+      case ' ': {
+        e.preventDefault()
+        const target = selected?.active ?? { row: 1, col: 1 }
+        selectCell(target.row, target.col)
+        rowVirtualizer.scrollToIndex(target.row - 1)
+        colVirtualizer.scrollToIndex(target.col - 1)
+        return
+      }
+    }
+  }
+
+  // Held Shift+Arrow repeats keydown; committing on release keeps the parent off the per-repeat render path.
+  // Also runs on blur, where the keyup never arrives and would strand the parent on the pre-extend selection.
+  const commitPendingKeySelection = () => {
+    const { pendingKeyCommitRef, selectionRef } = depsRef.current
+    if (!pendingKeyCommitRef.current) return
+    pendingKeyCommitRef.current = false
+    commitSelection(selectionRef.current)
+  }
+
+  /** Pointer position -> 1-based cell, plus whether the pointer is over the sticky row/column headers. */
+  const cellAtPointer = (clientX: number, clientY: number): { row: number; col: number; inHeader: boolean } | null => {
+    const { colLayout, rowLayout, scaledHeaderHeight, scaledHeaderWidth, scrollElRef, zoom } = depsRef.current
+    const el = scrollElRef.current
+    if (!el) return null
+    const bounds = el.getBoundingClientRect()
+    const offsetX = clientX - bounds.left
+    const offsetY = clientY - bounds.top
+    // Scroll coordinates -> zoom=1 content coordinates, the space both axis layouts are built in.
+    const x = (offsetX + el.scrollLeft - scaledHeaderWidth) / zoom
+    const y = (offsetY + el.scrollTop - scaledHeaderHeight) / zoom
+    return {
+      row: axisIndexAt(rowLayout, y) + 1,
+      col: axisIndexAt(colLayout, x) + 1,
+      inHeader: offsetX < scaledHeaderWidth || offsetY < scaledHeaderHeight
+    }
+  }
+
+  const selectionAtPointer = (clientX: number, clientY: number, extend: boolean): GridSelection | null => {
+    const { selectionRef, sheet } = depsRef.current
+    const target = cellAtPointer(clientX, clientY)
+    if (!target || target.inHeader || target.row > sheet.rowCount || target.col > sheet.colCount) return null
+    // Address a merged range by its master, the way selectCell does: the stored corner is where later
+    // Shift+Arrow steps start from, and stepping off a follower walks back into the same merge.
+    const merge = findMerge(target.row, target.col)
+    const cell: CellRef = { row: merge?.top ?? target.row, col: merge?.left ?? target.col }
+    const current = selectionRef.current
+    // Shift+Click is the v1 way to select a range whose corners sit in different viewports.
+    return extend && current !== null ? { anchor: current.anchor, active: cell } : { anchor: cell, active: cell }
+  }
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const { dragRef, pickerActive, setHoverRect, suppressClickRef, touchTapRef } = depsRef.current
+    // A drag released outside the window never gets its trailing click, so clear the flag when the next one starts.
+    suppressClickRef.current = false
+    // Charts and images sit above the grid and handle their own presses; capturing the pointer here would
+    // swallow the click ECharts needs for its legend and tooltip.
+    if (isFloatingObject(e.target)) return
+    if (e.button !== 0) return
+    // A touch press may turn into a scroll, so it selects on release as a tap instead of starting a drag.
+    if (e.pointerType === 'touch') {
+      touchTapRef.current = e.pointerId
+      return
+    }
+    // The selection visuals own the screen from here, so the hover highlight steps aside.
+    if (pickerActive) setHoverRect(null)
+    const next = selectionAtPointer(e.clientX, e.clientY, e.shiftKey)
+    if (!next) return
+    applySelection(next)
+    dragRef.current = { pointerId: e.pointerId, selection: next }
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+  }
+
+  // pointermove fires at display refresh rate, so an unchanged hover keeps the current rect and never reaches render.
+  const updateHoverRect = (next: CellRangeRect | null) => {
+    depsRef.current.setHoverRect((current) => (sameRect(current, next) ? current : next))
+  }
+
+  // cellAtPointer reads scrollTop/scrollLeft live, so the same client point resolves exactly after a scroll too.
+  const resolveHover = (clientX: number, clientY: number) => {
+    const { sheet } = depsRef.current
+    const hovered = cellAtPointer(clientX, clientY)
+    if (!hovered || hovered.inHeader || hovered.row > sheet.rowCount || hovered.col > sheet.colCount) {
+      updateHoverRect(null)
+      return
+    }
+    // A merged range highlights as the one unit a click on it would pick.
+    const hoveredMerge = findMerge(hovered.row, hovered.col)
+    updateHoverRect(hoveredMerge ?? { top: hovered.row, left: hovered.col, bottom: hovered.row, right: hovered.col })
+  }
+
+  // A scroll slides a different cell under a stationary pointer, which emits no pointermove of its own, so the
+  // highlight is recomputed here from the last position instead of being left on the cell that used to be there.
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const { dragRef, lastPointerRef, pickerActive, setViewport } = depsRef.current
+    setViewport(readViewport(e.currentTarget))
+    const last = lastPointerRef.current
+    if (!pickerActive || dragRef.current || !last) return
+    resolveHover(last.x, last.y)
+  }
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const { dragRef, lastPointerRef, pickerActive, sheet } = depsRef.current
+    const drag = dragRef.current
+    if (!drag) {
+      // No drag in flight: while picking, the highlight follows the pointer. With the picker off the grid has
+      // no hover visual at all, so a plain move stays the no-op it has always been.
+      if (!pickerActive) return
+      if (isFloatingObject(e.target)) {
+        // A chart or image is not a pickable cell, so entering one ends the hover and forgets the position.
+        lastPointerRef.current = null
+        updateHoverRect(null)
+        return
+      }
+      lastPointerRef.current = { x: e.clientX, y: e.clientY }
+      resolveHover(e.clientX, e.clientY)
+      return
+    }
+    if (drag.pointerId !== e.pointerId) return
+    const target = cellAtPointer(e.clientX, e.clientY)
+    if (!target) return
+    // Dragging back over the sticky headers gives a negative content offset. Clamp to at least 1 so the
+    // drag stops at the edge instead of pulling the selection onto a hidden leading row or column.
+    const clamped: CellRef = {
+      row: Math.min(Math.max(target.row, 1), sheet.rowCount),
+      col: Math.min(Math.max(target.col, 1), sheet.colCount)
+    }
+    // Address the merge by its master here too, for the reason pointerdown gives: pointerdown normalizes,
+    // then the first pointermove — a millimetre of hand tremor — writes the raw coordinate straight back.
+    const merge = findMerge(clamped.row, clamped.col)
+    const active: CellRef = { row: merge?.top ?? clamped.row, col: merge?.left ?? clamped.col }
+    if (active.row === drag.selection.active.row && active.col === drag.selection.active.col) return
+    const next: GridSelection = { anchor: drag.selection.anchor, active }
+    dragRef.current = { pointerId: drag.pointerId, selection: next }
+    applySelection(next)
+  }
+
+  // Every pointer termination commits what the grid already shows: pointerdown moves the visual selection
+  // without committing, and the trailing click cannot be relied on — the grid captured the pointer.
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const { dragRef, suppressClickRef, touchTapRef } = depsRef.current
+    if (touchTapRef.current === e.pointerId) {
+      touchTapRef.current = null
+      const tapped = selectionAtPointer(e.clientX, e.clientY, false)
+      if (!tapped) return
+      applySelection(tapped)
+      suppressClickRef.current = true
+      commitSelection(tapped)
+      return
+    }
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    dragRef.current = null
+    e.currentTarget.releasePointerCapture?.(e.pointerId)
+    suppressClickRef.current = true
+    commitSelection(drag.selection)
+  }
+
+  // A cancelled pointer (lost capture, gesture taken over by the OS) still leaves the extended selection on
+  // screen, so it commits like a release rather than abandoning the parent on the pre-drag selection.
+  const handlePointerCancel = () => {
+    const { dragRef, touchTapRef } = depsRef.current
+    touchTapRef.current = null
+    const drag = dragRef.current
+    if (!drag) return
+    dragRef.current = null
+    commitSelection(drag.selection)
+  }
+
+  // The pointer left the grid, so there is no cell under it to highlight any more.
+  const handlePointerLeave = () => {
+    const { lastPointerRef, pickerActive, setHoverRect } = depsRef.current
+    lastPointerRef.current = null
+    if (pickerActive) setHoverRect(null)
+  }
+
+  const handleClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    const { suppressClickRef } = depsRef.current
+    if (!suppressClickRef.current) return
+    suppressClickRef.current = false
+    e.stopPropagation()
+  }
+
+  return {
+    clearSelection,
+    commitPendingKeySelection,
+    handleClickCapture,
+    handleKeyDown,
+    handlePointerCancel,
+    handlePointerDown,
+    handlePointerLeave,
+    handlePointerMove,
+    handlePointerUp,
+    handleScroll,
+    scrollElCallback,
+    selectCell
+  }
+}
+
 const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, renderChart }: XlsxGridProps) => {
   const { options } = usePreviewHost()
   const scrollElRef = useRef<HTMLDivElement>(null)
@@ -407,24 +800,6 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
   const virtualRows = rowVirtualizer.getVirtualItems()
   const virtualCols = colVirtualizer.getVirtualItems()
 
-  const readViewport = useCallback(
-    (el: HTMLDivElement): ViewportRect => ({
-      top: el.scrollTop,
-      left: el.scrollLeft,
-      bottom: el.scrollTop + el.clientHeight,
-      right: el.scrollLeft + el.clientWidth
-    }),
-    []
-  )
-
-  const scrollElCallback = useCallback(
-    (node: HTMLDivElement | null) => {
-      scrollElRef.current = node
-      if (node) setViewport(readViewport(node))
-    },
-    [readViewport]
-  )
-
   // Panel resizes do not emit scroll events, so ResizeObserver remeasures the viewport.
   useEffect(() => {
     const el = scrollElRef.current
@@ -432,7 +807,7 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
     const observer = new ResizeObserver(() => setViewport(readViewport(el)))
     observer.observe(el)
     return () => observer.disconnect()
-  }, [readViewport])
+  }, [])
 
   // Merge visibility is computed at zoom=1 by converting the scroll viewport back to content coordinates.
   const contentViewport = useMemo<ViewportRect>(
@@ -475,73 +850,92 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
     return index
   }, [mergeKeyStride, mergesVisible, virtualCols, virtualRows])
 
-  const getCell = useCallback((row: number, col: number) => sheet.cells[`${row}:${col}`], [sheet.cells])
-  const getStyle = useCallback(
-    (cell: CellRenderModel | undefined) => (cell?.styleId !== undefined ? styles[cell.styleId] : undefined),
-    [styles]
-  )
+  const [depsRef] = useState<{ current: XlsxGridActionDeps }>(() => ({
+    current: {
+      colLayout,
+      colVirtualizer,
+      dragRef,
+      lastPointerRef,
+      mergeKeyStride,
+      onSelectCell,
+      pendingKeyCommitRef,
+      pickerActive,
+      rowLayout,
+      rowVirtualizer,
+      scaledHeaderHeight,
+      scaledHeaderWidth,
+      scrollElRef,
+      selected,
+      selectionRef,
+      setHoverRect,
+      setSelected,
+      setViewport,
+      sheet,
+      suppressClickRef,
+      touchTapRef,
+      visibleMergeByCell,
+      zoom
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      colLayout,
+      colVirtualizer,
+      dragRef,
+      lastPointerRef,
+      mergeKeyStride,
+      onSelectCell,
+      pendingKeyCommitRef,
+      pickerActive,
+      rowLayout,
+      rowVirtualizer,
+      scaledHeaderHeight,
+      scaledHeaderWidth,
+      scrollElRef,
+      selected,
+      selectionRef,
+      setHoverRect,
+      setSelected,
+      setViewport,
+      sheet,
+      suppressClickRef,
+      touchTapRef,
+      visibleMergeByCell,
+      zoom
+    }
+  }, [
+    depsRef,
+    colLayout,
+    colVirtualizer,
+    mergeKeyStride,
+    onSelectCell,
+    pickerActive,
+    rowLayout,
+    rowVirtualizer,
+    scaledHeaderHeight,
+    scaledHeaderWidth,
+    selected,
+    sheet,
+    visibleMergeByCell,
+    zoom
+  ])
+  const [actions] = useState(() => createXlsxGridActions(depsRef))
+  const {
+    clearSelection,
+    commitPendingKeySelection,
+    handleClickCapture,
+    handleKeyDown,
+    handlePointerCancel,
+    handlePointerDown,
+    handlePointerLeave,
+    handlePointerMove,
+    handlePointerUp,
+    handleScroll,
+    scrollElCallback,
+    selectCell
+  } = actions
 
-  /** Returns the merged range containing (row, col), if any. */
-  const findMerge = useCallback(
-    (row: number, col: number) => {
-      const visible = visibleMergeByCell.get(row * mergeKeyStride + col)
-      if (visible) return visible
-      // Non-render interactions may target a cell just outside the current virtual window. This path runs only on
-      // keyboard/selection events, not per rendered cell, and merge parsing is capped upstream.
-      return sheet.merges.find(
-        (merge) => row >= merge.top && row <= merge.bottom && col >= merge.left && col <= merge.right
-      )
-    },
-    [mergeKeyStride, sheet.merges, visibleMergeByCell]
-  )
-
-  const applySelection = useCallback((next: GridSelection | null) => {
-    selectionRef.current = next
-    setSelected(next)
-  }, [])
-
-  const commitSelection = useCallback(
-    (selection: GridSelection | null) => {
-      if (!selection) {
-        onSelectCell?.(null)
-        return
-      }
-      const rect = expandRangeToMerges(cornersToRect(selection.anchor, selection.active), sheet.merges)
-      const anchorMerge = findMerge(selection.anchor.row, selection.anchor.col)
-      // rect.top/left is the master of a merged selection, so a single logical cell always reads from that corner.
-      const single = isSingleLogicalCell(rect, anchorMerge)
-      onSelectCell?.({
-        // A selection covering exactly one merged range addresses its master, the way Excel's name box does.
-        range: single ? cellAddress(rect.top, rect.left) : rangeAddress(rect),
-        rect,
-        cell: single ? (getCell(rect.top, rect.left) ?? null) : null
-      })
-    },
-    [findMerge, getCell, onSelectCell, sheet.merges]
-  )
-
-  const selectCell = useCallback(
-    (row: number, col: number) => {
-      const merge = findMerge(row, col)
-      const cell: CellRef = { row: merge?.top ?? row, col: merge?.left ?? col }
-      const next: GridSelection = { anchor: cell, active: cell }
-      applySelection(next)
-      commitSelection(next)
-    },
-    [applySelection, commitSelection, findMerge]
-  )
-
-  const clearSelection = useCallback(() => {
-    // Abandon any in-flight drag too: pointerup commits `drag.selection` unconditionally, so the release
-    // would re-commit the range the user just cancelled.
-    dragRef.current = null
-    pendingKeyCommitRef.current = false
-    applySelection(null)
-    commitSelection(null)
-  }, [applySelection, commitSelection])
-
-  // Only the off -> on edge clears: clearSelection's identity changes on every scroll (through findMerge ->
-  // visibleMergeByCell), so depending on it directly would wipe the user's pick each time the grid scrolls.
+  // Only the off -> on edge clears when pickerActive turns on or the sheet changes.
   const pickerWasActiveRef = useRef(false)
   const previousSheetRef = useRef(sheet)
   useEffect(() => {
@@ -560,291 +954,14 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
     }
   }, [pickerActive, clearSelection])
 
-  // Keyboard navigation may target an unmounted virtualized cell, so scroll to it after moving.
-  const moveSelection = useCallback(
-    (dRow: number, dCol: number) => {
-      // With no current selection, the first arrow key lands on A1 instead of advancing from A1.
-      if (!selected) {
-        selectCell(1, 1)
-        rowVirtualizer.scrollToIndex(0)
-        colVirtualizer.scrollToIndex(0)
-        return
-      }
-      // When starting from a merged range, jump past the whole range in the travel direction to avoid looping on master.
-      const from = selected.active
-      const merge = findMerge(from.row, from.col)
-      let nextRow = from.row
-      let nextCol = from.col
-      if (dRow > 0) nextRow = (merge?.bottom ?? from.row) + 1
-      else if (dRow < 0) nextRow = from.row - 1
-      if (dCol > 0) nextCol = (merge?.right ?? from.col) + 1
-      else if (dCol < 0) nextCol = from.col - 1
-      nextRow = Math.min(Math.max(nextRow, 1), sheet.rowCount)
-      nextCol = Math.min(Math.max(nextCol, 1), sheet.colCount)
-      selectCell(nextRow, nextCol)
-      rowVirtualizer.scrollToIndex(nextRow - 1)
-      colVirtualizer.scrollToIndex(nextCol - 1)
-    },
-    [selected, findMerge, sheet.rowCount, sheet.colCount, selectCell, rowVirtualizer, colVirtualizer]
-  )
-
-  // Shift+Arrow walks the active corner one cell at a time. Unlike moveSelection it must not jump over a merged
-  // range: merge jumping is navigation semantics, and reusing it here would overshoot the range by a whole merge.
-  const extendSelection = useCallback(
-    (dRow: number, dCol: number) => {
-      const current = selectionRef.current
-      if (!current) {
-        selectCell(1, 1)
-        rowVirtualizer.scrollToIndex(0)
-        colVirtualizer.scrollToIndex(0)
-        return
-      }
-      const active: CellRef = {
-        row: Math.min(Math.max(current.active.row + dRow, 1), sheet.rowCount),
-        col: Math.min(Math.max(current.active.col + dCol, 1), sheet.colCount)
-      }
-      applySelection({ anchor: current.anchor, active })
-      pendingKeyCommitRef.current = true
-      rowVirtualizer.scrollToIndex(active.row - 1)
-      colVirtualizer.scrollToIndex(active.col - 1)
-    },
-    [applySelection, colVirtualizer, rowVirtualizer, selectCell, sheet.colCount, sheet.rowCount]
-  )
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      const step = e.shiftKey ? extendSelection : moveSelection
-      switch (e.key) {
-        case 'Escape':
-          clearSelection()
-          return
-        case 'ArrowUp':
-          e.preventDefault()
-          step(-1, 0)
-          return
-        case 'ArrowDown':
-          e.preventDefault()
-          step(1, 0)
-          return
-        case 'ArrowLeft':
-          e.preventDefault()
-          step(0, -1)
-          return
-        case 'ArrowRight':
-          e.preventDefault()
-          step(0, 1)
-          return
-        case 'Enter':
-        case ' ': {
-          e.preventDefault()
-          const target = selected?.active ?? { row: 1, col: 1 }
-          selectCell(target.row, target.col)
-          rowVirtualizer.scrollToIndex(target.row - 1)
-          colVirtualizer.scrollToIndex(target.col - 1)
-          return
-        }
-      }
-    },
-    [clearSelection, extendSelection, moveSelection, selected, selectCell, rowVirtualizer, colVirtualizer]
-  )
-
-  // Held Shift+Arrow repeats keydown; committing on release keeps the parent off the per-repeat render path.
-  // Also runs on blur, where the keyup never arrives and would strand the parent on the pre-extend selection.
-  const commitPendingKeySelection = useCallback(() => {
-    if (!pendingKeyCommitRef.current) return
-    pendingKeyCommitRef.current = false
-    commitSelection(selectionRef.current)
-  }, [commitSelection])
-
-  /** Pointer position -> 1-based cell, plus whether the pointer is over the sticky row/column headers. */
-  const cellAtPointer = useCallback(
-    (clientX: number, clientY: number): { row: number; col: number; inHeader: boolean } | null => {
-      const el = scrollElRef.current
-      if (!el) return null
-      const bounds = el.getBoundingClientRect()
-      const offsetX = clientX - bounds.left
-      const offsetY = clientY - bounds.top
-      // Scroll coordinates -> zoom=1 content coordinates, the space both axis layouts are built in.
-      const x = (offsetX + el.scrollLeft - scaledHeaderWidth) / zoom
-      const y = (offsetY + el.scrollTop - scaledHeaderHeight) / zoom
-      return {
-        row: axisIndexAt(rowLayout, y) + 1,
-        col: axisIndexAt(colLayout, x) + 1,
-        inHeader: offsetX < scaledHeaderWidth || offsetY < scaledHeaderHeight
-      }
-    },
-    [colLayout, rowLayout, scaledHeaderHeight, scaledHeaderWidth, zoom]
-  )
-
-  const selectionAtPointer = useCallback(
-    (clientX: number, clientY: number, extend: boolean): GridSelection | null => {
-      const target = cellAtPointer(clientX, clientY)
-      if (!target || target.inHeader || target.row > sheet.rowCount || target.col > sheet.colCount) return null
-      // Address a merged range by its master, the way selectCell does: the stored corner is where later
-      // Shift+Arrow steps start from, and stepping off a follower walks back into the same merge.
-      const merge = findMerge(target.row, target.col)
-      const cell: CellRef = { row: merge?.top ?? target.row, col: merge?.left ?? target.col }
-      const current = selectionRef.current
-      // Shift+Click is the v1 way to select a range whose corners sit in different viewports.
-      return extend && current !== null ? { anchor: current.anchor, active: cell } : { anchor: cell, active: cell }
-    },
-    [cellAtPointer, findMerge, sheet.colCount, sheet.rowCount]
-  )
-
-  const handlePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      // A drag released outside the window never gets its trailing click, so clear the flag when the next one starts.
-      suppressClickRef.current = false
-      // Charts and images sit above the grid and handle their own presses; capturing the pointer here would
-      // swallow the click ECharts needs for its legend and tooltip.
-      if (isFloatingObject(e.target)) return
-      if (e.button !== 0) return
-      // A touch press may turn into a scroll, so it selects on release as a tap instead of starting a drag.
-      if (e.pointerType === 'touch') {
-        touchTapRef.current = e.pointerId
-        return
-      }
-      // The selection visuals own the screen from here, so the hover highlight steps aside.
-      if (pickerActive) setHoverRect(null)
-      const next = selectionAtPointer(e.clientX, e.clientY, e.shiftKey)
-      if (!next) return
-      applySelection(next)
-      dragRef.current = { pointerId: e.pointerId, selection: next }
-      e.currentTarget.setPointerCapture?.(e.pointerId)
-    },
-    [applySelection, pickerActive, selectionAtPointer]
-  )
-
-  // pointermove fires at display refresh rate, so an unchanged hover keeps the current rect and never reaches render.
-  const updateHoverRect = useCallback((next: CellRangeRect | null) => {
-    setHoverRect((current) => (sameRect(current, next) ? current : next))
-  }, [])
-
-  // cellAtPointer reads scrollTop/scrollLeft live, so the same client point resolves exactly after a scroll too.
-  const resolveHover = useCallback(
-    (clientX: number, clientY: number) => {
-      const hovered = cellAtPointer(clientX, clientY)
-      if (!hovered || hovered.inHeader || hovered.row > sheet.rowCount || hovered.col > sheet.colCount) {
-        updateHoverRect(null)
-        return
-      }
-      // A merged range highlights as the one unit a click on it would pick.
-      const hoveredMerge = findMerge(hovered.row, hovered.col)
-      updateHoverRect(hoveredMerge ?? { top: hovered.row, left: hovered.col, bottom: hovered.row, right: hovered.col })
-    },
-    [cellAtPointer, findMerge, sheet.colCount, sheet.rowCount, updateHoverRect]
-  )
-
-  // A scroll slides a different cell under a stationary pointer, which emits no pointermove of its own, so the
-  // highlight is recomputed here from the last position instead of being left on the cell that used to be there.
-  const handleScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      setViewport(readViewport(e.currentTarget))
-      const last = lastPointerRef.current
-      if (!pickerActive || dragRef.current || !last) return
-      resolveHover(last.x, last.y)
-    },
-    [pickerActive, readViewport, resolveHover]
-  )
-
-  const handlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const drag = dragRef.current
-      if (!drag) {
-        // No drag in flight: while picking, the highlight follows the pointer. With the picker off the grid has
-        // no hover visual at all, so a plain move stays the no-op it has always been.
-        if (!pickerActive) return
-        if (isFloatingObject(e.target)) {
-          // A chart or image is not a pickable cell, so entering one ends the hover and forgets the position.
-          lastPointerRef.current = null
-          updateHoverRect(null)
-          return
-        }
-        lastPointerRef.current = { x: e.clientX, y: e.clientY }
-        resolveHover(e.clientX, e.clientY)
-        return
-      }
-      if (drag.pointerId !== e.pointerId) return
-      const target = cellAtPointer(e.clientX, e.clientY)
-      if (!target) return
-      // Dragging back over the sticky headers gives a negative content offset. Clamp to at least 1 so the
-      // drag stops at the edge instead of pulling the selection onto a hidden leading row or column.
-      const clamped: CellRef = {
-        row: Math.min(Math.max(target.row, 1), sheet.rowCount),
-        col: Math.min(Math.max(target.col, 1), sheet.colCount)
-      }
-      // Address the merge by its master here too, for the reason pointerdown gives: pointerdown normalizes,
-      // then the first pointermove — a millimetre of hand tremor — writes the raw coordinate straight back.
-      const merge = findMerge(clamped.row, clamped.col)
-      const active: CellRef = { row: merge?.top ?? clamped.row, col: merge?.left ?? clamped.col }
-      if (active.row === drag.selection.active.row && active.col === drag.selection.active.col) return
-      const next: GridSelection = { anchor: drag.selection.anchor, active }
-      dragRef.current = { pointerId: drag.pointerId, selection: next }
-      applySelection(next)
-    },
-    [
-      applySelection,
-      cellAtPointer,
-      findMerge,
-      pickerActive,
-      resolveHover,
-      sheet.colCount,
-      sheet.rowCount,
-      updateHoverRect
-    ]
-  )
-
-  // Every pointer termination commits what the grid already shows: pointerdown moves the visual selection
-  // without committing, and the trailing click cannot be relied on — the grid captured the pointer.
-  const handlePointerUp = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (touchTapRef.current === e.pointerId) {
-        touchTapRef.current = null
-        const tapped = selectionAtPointer(e.clientX, e.clientY, false)
-        if (!tapped) return
-        applySelection(tapped)
-        suppressClickRef.current = true
-        commitSelection(tapped)
-        return
-      }
-      const drag = dragRef.current
-      if (!drag || drag.pointerId !== e.pointerId) return
-      dragRef.current = null
-      e.currentTarget.releasePointerCapture?.(e.pointerId)
-      suppressClickRef.current = true
-      commitSelection(drag.selection)
-    },
-    [applySelection, commitSelection, selectionAtPointer]
-  )
-
-  // A cancelled pointer (lost capture, gesture taken over by the OS) still leaves the extended selection on
-  // screen, so it commits like a release rather than abandoning the parent on the pre-drag selection.
-  const handlePointerCancel = useCallback(() => {
-    touchTapRef.current = null
-    const drag = dragRef.current
-    if (!drag) return
-    dragRef.current = null
-    commitSelection(drag.selection)
-  }, [commitSelection])
-
-  // The pointer left the grid, so there is no cell under it to highlight any more.
-  const handlePointerLeave = useCallback(() => {
-    lastPointerRef.current = null
-    if (pickerActive) setHoverRect(null)
-  }, [pickerActive])
-
-  const handleClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!suppressClickRef.current) return
-    suppressClickRef.current = false
-    e.stopPropagation()
-  }, [])
-
   // Selection extent, grown so it never cuts a merged range in half.
   const selectionRect = useMemo(
     () => (selected ? expandRangeToMerges(cornersToRect(selected.anchor, selected.active), sheet.merges) : null),
     [selected, sheet.merges]
   )
-  const anchorMerge = selected ? findMerge(selected.anchor.row, selected.anchor.col) : undefined
+  const anchorMerge = selected
+    ? findMergeAt(sheet.merges, visibleMergeByCell, mergeKeyStride, selected.anchor.row, selected.anchor.col)
+    : undefined
   const isSingleCellSelection = selectionRect !== null && isSingleLogicalCell(selectionRect, anchorMerge)
   const selectionRectPx = useMemo(
     () => (selectionRect ? mergeRectPx(selectionRect, rowLayout, colLayout) : null),
@@ -988,8 +1105,8 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
                     const isMaster = merge !== undefined && merge.top === row && merge.left === col
                     const isCovered = merge !== undefined && !isMaster
                     const exposesGridCell = isSemanticCell && !isCovered
-                    const cell = merge ? undefined : getCell(row, col)
-                    const style = merge ? undefined : getStyle(cell)
+                    const cell = merge ? undefined : getCellAt(sheet, row, col)
+                    const style = merge ? undefined : getCellStyle(styles, cell)
                     const isSelected =
                       !isCovered &&
                       selectionRect !== null &&
@@ -1007,7 +1124,9 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
                         aria-selected={exposesGridCell ? isSelected : undefined}
                         aria-colspan={isMaster && exposesGridCell ? merge.right - merge.left + 1 : undefined}
                         aria-rowspan={isMaster && exposesGridCell ? merge.bottom - merge.top + 1 : undefined}
-                        aria-label={isMaster && exposesGridCell ? getCell(row, col)?.text || undefined : undefined}>
+                        aria-label={
+                          isMaster && exposesGridCell ? getCellAt(sheet, row, col)?.text || undefined : undefined
+                        }>
                         <CellView
                           cell={cell}
                           style={style}
@@ -1031,8 +1150,8 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
               Presentation-only (aria-hidden): the semantic gridcell for a merge is the master cell in the row layer. */}
           <div className="absolute">
             {mergesVisible.map(({ merge, masterRow, masterCol, rect }) => {
-              const cell = getCell(masterRow, masterCol)
-              const style = getStyle(cell)
+              const cell = getCellAt(sheet, masterRow, masterCol)
+              const style = getCellStyle(styles, cell)
               return (
                 <div
                   key={`merge:${merge.top}:${merge.left}:${merge.bottom}:${merge.right}`}
@@ -1119,8 +1238,8 @@ const XlsxGrid = ({ sheet, styles, imageUrls, zoom, onSelectCell, pickerActive, 
             selectionRectPx &&
             (isSingleCellSelection ? (
               <SelectedCellOverlay
-                cell={getCell(selectionRect.top, selectionRect.left)}
-                style={getStyle(getCell(selectionRect.top, selectionRect.left))}
+                cell={getCellAt(sheet, selectionRect.top, selectionRect.left)}
+                style={getCellStyle(styles, getCellAt(sheet, selectionRect.top, selectionRect.left))}
                 rect={selectionRectPx}
               />
             ) : (
