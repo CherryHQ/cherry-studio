@@ -159,3 +159,203 @@ describe('patched @ai-sdk/openai accepts output_item.added without arguments', (
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', id: 'msg_1', delta: 'partial' }))
   })
 })
+
+describe('patched @ai-sdk/openai accepts function_call_arguments.done without arguments', () => {
+  const fcId = 'fc_0123456789012345678901234567890123'
+
+  it('streams tool call and preserves preceding text when function_call_arguments.done omits arguments', async () => {
+    const { stream } = await sseModel([
+      { type: 'response.created', response: { id: 'resp_1', created_at: 1787598519, model: 'm' } },
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg_1' } },
+      {
+        type: 'response.output_text.delta',
+        item_id: 'msg_1',
+        output_index: 0,
+        content_index: 0,
+        delta: 'Let me check.'
+      },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          type: 'message',
+          id: 'msg_1',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'Let me check.', annotations: [] }]
+        }
+      },
+      {
+        type: 'response.output_item.added',
+        output_index: 1,
+        item: {
+          type: 'function_call',
+          id: fcId,
+          call_id: 'call_1',
+          name: 'Bash',
+          arguments: '',
+          status: 'in_progress'
+        }
+      },
+      { type: 'response.function_call_arguments.delta', item_id: fcId, output_index: 1, delta: '{"cmd":"ls"}' },
+      { type: 'response.function_call_arguments.done', output_index: 1, item_id: fcId },
+      {
+        type: 'response.output_item.done',
+        output_index: 1,
+        item: {
+          type: 'function_call',
+          id: fcId,
+          call_id: 'call_1',
+          name: 'Bash',
+          arguments: '{"cmd":"ls"}',
+          status: 'completed'
+        }
+      },
+      { type: 'response.completed', response: { id: 'resp_1', created_at: 1787598519, model: 'm' } }
+    ]).doStream({ prompt })
+
+    const chunks = await collect(stream)
+
+    expect(chunks.map((chunk) => chunk.type)).not.toContain('error')
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'Let me check.' }))
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-input-start', id: 'call_1', toolName: 'Bash' }))
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-input-delta', id: 'call_1', delta: '{"cmd":"ls"}' })
+    )
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-input-end', id: 'call_1' }))
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-call', toolCallId: 'call_1', toolName: 'Bash', input: '{"cmd":"ls"}' })
+    )
+    expect(chunks.find((chunk) => chunk.type === 'finish')).toMatchObject({
+      finishReason: { unified: 'tool-calls' }
+    })
+  })
+
+  it('streams tool call through the internal bundle when function_call_arguments.done omits arguments', async () => {
+    const { stream } = await internalSseModel([
+      { type: 'response.created', response: { id: 'resp_1', created_at: 1787598519, model: 'm' } },
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'Bash',
+          arguments: '',
+          status: 'in_progress'
+        }
+      },
+      { type: 'response.function_call_arguments.delta', item_id: 'fc_1', output_index: 0, delta: '{"cmd":"ls"}' },
+      { type: 'response.function_call_arguments.done', output_index: 0, item_id: 'fc_1' },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'Bash',
+          arguments: '{"cmd":"ls"}',
+          status: 'completed'
+        }
+      },
+      { type: 'response.completed', response: { id: 'resp_1', created_at: 1787598519, model: 'm' } }
+    ]).doStream({ prompt })
+
+    const chunks = await collect(stream)
+
+    expect(chunks.map((chunk) => chunk.type)).not.toContain('error')
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-input-start', id: 'call_1', toolName: 'Bash' }))
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-input-delta', id: 'call_1', delta: '{"cmd":"ls"}' })
+    )
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-input-end', id: 'call_1' }))
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-call', toolCallId: 'call_1', toolName: 'Bash', input: '{"cmd":"ls"}' })
+    )
+    expect(chunks.find((chunk) => chunk.type === 'finish')).toMatchObject({
+      finishReason: { unified: 'tool-calls' }
+    })
+  })
+
+  it.each([
+    ['sseModel', sseModel],
+    ['internalSseModel', internalSseModel]
+  ])('keeps working when function_call_arguments.done includes arguments (%s)', async (_name, makeModel) => {
+    const { stream } = await makeModel([
+      { type: 'response.created', response: { id: 'resp_1', created_at: 1787598519, model: 'm' } },
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'Bash',
+          arguments: '',
+          status: 'in_progress'
+        }
+      },
+      { type: 'response.function_call_arguments.delta', item_id: 'fc_1', output_index: 0, delta: '{"cmd":"ls"}' },
+      {
+        type: 'response.function_call_arguments.done',
+        output_index: 0,
+        item_id: 'fc_1',
+        arguments: '{"cmd":"ls"}'
+      },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'Bash',
+          arguments: '{"cmd":"ls"}',
+          status: 'completed'
+        }
+      },
+      { type: 'response.completed', response: { id: 'resp_1', created_at: 1787598519, model: 'm' } }
+    ]).doStream({ prompt })
+
+    const chunks = await collect(stream)
+
+    expect(chunks.map((chunk) => chunk.type)).not.toContain('error')
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'tool-call', toolCallId: 'call_1', toolName: 'Bash', input: '{"cmd":"ls"}' })
+    )
+    expect(chunks.find((chunk) => chunk.type === 'finish')).toMatchObject({
+      finishReason: { unified: 'tool-calls' }
+    })
+  })
+
+  it.each([
+    ['sseModel', sseModel, null],
+    ['sseModel', sseModel, 123],
+    ['internalSseModel', internalSseModel, null],
+    ['internalSseModel', internalSseModel, 123]
+  ])(
+    'rejects malformed non-string arguments (%s, %j) on function_call_arguments.done',
+    async (_name, makeModel, badArgs) => {
+      const { stream } = await makeModel([
+        {
+          type: 'response.function_call_arguments.done',
+          output_index: 0,
+          item_id: 'fc_1',
+          arguments: badArgs
+        }
+      ]).doStream({ prompt })
+
+      const chunks = await collect(stream)
+      const errorChunk = chunks.find((chunk) => chunk.type === 'error')
+
+      expect(errorChunk).toMatchObject({
+        type: 'error',
+        error: expect.objectContaining({ name: 'AI_TypeValidationError' })
+      })
+      expect(chunks.find((chunk) => chunk.type === 'finish')).toMatchObject({
+        finishReason: { unified: 'error' }
+      })
+    }
+  )
+})
