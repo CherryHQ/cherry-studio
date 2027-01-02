@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart, Message } from '@shared/data/types/message'
 
-import { omitEmptyPausedTurns } from '../emptyPausedTurns'
+import { omitEmptyPausedTurns, trimStoppedTail } from '../emptyPausedTurns'
 
 function message(
   id: string,
@@ -15,6 +15,23 @@ function message(
 
 const question = message('stopped-question', 'user', 'success', [{ type: 'text', text: 'Describe twenty stops.' }])
 const greeting = message('greeting', 'user', 'success', [{ type: 'text', text: 'Say hello.' }])
+
+describe('trimStoppedTail', () => {
+  it('drops a stopped turn that ends the slice, because no later user row follows it', () => {
+    const slice = [
+      message('kept-question', 'user'),
+      message('kept-answer', 'assistant'),
+      message('q', 'user'),
+      message('a', 'assistant', 'paused')
+    ]
+    expect(trimStoppedTail(slice).map((entry) => entry.id)).toEqual(['kept-question', 'kept-answer'])
+  })
+
+  it('keeps a completed tail untouched', () => {
+    const slice = [message('q', 'user'), message('a', 'assistant')]
+    expect(trimStoppedTail(slice).map((entry) => entry.id)).toEqual(['q', 'a'])
+  })
+})
 
 describe('omitEmptyPausedTurns', () => {
   it('omits repeated unanswered stopped turns while preserving completed history and the current request', () => {

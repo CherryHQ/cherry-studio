@@ -18,6 +18,7 @@ sources:
   - src/main/ai/constants.ts
   - src/main/ai/contextBuild
   - src/main/ai/streamManager/context/PersistentChatContextProvider.ts
+  - src/main/ai/streamManager/context/compressionWindow.ts
   - src/main/ai/runtime/aiSdk/params/features/contextBuild.ts
   - src/main/ai/runtime/aiSdk/params/features/inLoopCompaction.ts
   - src/main/ai/runtime/aiSdk/params/features/contextOverflowRecovery.ts

@@ -39,7 +39,7 @@ import type { AssistantTurnOptions, CherryUIMessage, Message as SharedMessage } 
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
-import { normalizeMaxMessages, resolveMaxMessages } from '@shared/utils/contextSettings'
+import { normalizeMaxMessages, resolveCompressWindow, resolveMaxMessages } from '@shared/utils/contextSettings'
 
 import ChatComposerSlot from './ChatComposerSlot'
 import ChatMain from './ChatMain'
@@ -278,9 +278,11 @@ const ChatContentInner: FC<InnerProps> = ({
     [topic.id]
   )
   const [globalMaxMessages] = usePreference('chat.context_settings.max_messages')
-  const maxMessages = normalizeMaxMessages(
-    resolveMaxMessages(topic.assistantId ? assistant?.settings?.contextSettings : undefined, globalMaxMessages)
-  )
+  const [globalCompressWindow] = usePreference('chat.context_settings.compress_window')
+  const assistantContextSettings = topic.assistantId ? assistant?.settings?.contextSettings : undefined
+  const resolvedMaxMessages = resolveMaxMessages(assistantContextSettings, globalMaxMessages)
+  const maxMessages = normalizeMaxMessages(resolvedMaxMessages)
+  const compressWindow = resolveCompressWindow(assistantContextSettings, globalCompressWindow)
   const nextTurnFillsActiveNode = runtime.composerChatTarget.mode === 'reserved-branch'
   const canPreviewContextWindow =
     !isHistoryLoading &&
@@ -291,9 +293,22 @@ const ChatContentInner: FC<InnerProps> = ({
   const boundary = useMemo(
     () =>
       canPreviewContextWindow
-        ? findContextWindowBoundary(pathMessages, maxMessages, { nextTurnFillsActiveNode, precedingMessageId })
+        ? findContextWindowBoundary(pathMessages, maxMessages, {
+            nextTurnFillsActiveNode,
+            precedingMessageId,
+            compressWindow,
+            rawMaxMessages: resolvedMaxMessages
+          })
         : null,
-    [canPreviewContextWindow, maxMessages, nextTurnFillsActiveNode, pathMessages, precedingMessageId]
+    [
+      canPreviewContextWindow,
+      compressWindow,
+      maxMessages,
+      nextTurnFillsActiveNode,
+      pathMessages,
+      precedingMessageId,
+      resolvedMaxMessages
+    ]
   )
   const pageEdgeMessageId = boundary?.precedingMessageId
   const { data: pageEdgeMessage } = useQuery('/messages/:id', {

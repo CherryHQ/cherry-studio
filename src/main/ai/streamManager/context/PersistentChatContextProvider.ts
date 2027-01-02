@@ -38,7 +38,7 @@ import {
 import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/types/uiParts'
-import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
+import { applyMaxMessagesWindow, isValidCompressionWindow } from '@shared/utils/contextSettings'
 
 import { resolveMinContextWindow } from '../../contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'
@@ -63,8 +63,9 @@ import {
   planKeepBoundary,
   summaryRow
 } from './compaction'
+import { splitCompressionWindow } from './compressionWindow'
 import type { MainContinueConversationRequest, MainDispatchRequest, MainSteerContinuationRequest } from './dispatch'
-import { omitEmptyPausedTurns } from './emptyPausedTurns'
+import { omitEmptyPausedTurns, trimStoppedTail } from './emptyPausedTurns'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from './modelResolution'
 
 const logger = loggerService.withContext('PersistentChatContextProvider')
@@ -966,9 +967,16 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       { id: topicId, topicId },
       assistantContextOverride
     )
-    const rawMsgs = omitEmptyPausedTurns(
-      applyMaxMessagesWindow(messagePath.slice(lastClearIndex + 1), contextSettings.maxMessages)
-    )
+    // A valid compression window counts rounds over the whole path, so the
+    // message-count window must not pre-trim it to A rows first.
+    const pathAfterClear = messagePath.slice(lastClearIndex + 1)
+    const compressionWindowActive =
+      contextSettings.compressWindow != null &&
+      isValidCompressionWindow(contextSettings.maxMessages, contextSettings.compressWindow)
+    const boundedPath = compressionWindowActive
+      ? pathAfterClear
+      : applyMaxMessagesWindow(pathAfterClear, contextSettings.maxMessages)
+    const rawMsgs = omitEmptyPausedTurns(boundedPath)
     // Capability state from the RAW path: compaction folds file parts and tool
     // outputs out of the served view, so scanning served messages downstream
     // would silently drop read_file for folded attachments (finding #2) and
@@ -994,7 +1002,68 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       d >= 0 ? manifestPaths(d) : undefined
     )
 
+    // Retained capability state for only the rows a window actually serves: a
+    // folded middle round's attachments must not stay readable when the window
+    // excludes it.
+    const retainedForWindow = (window: CompactionRow[]) =>
+      collectRetainedContext(window.map((row) => ({ parts: row.parts }) as UIMessage))
+
     const on = contextSettings.enabled && contextSettings.compress.enabled && Boolean(compressionModel)
+    // Round boundaries come from the raw path. Dropping an unanswered stopped
+    // turn first would shift earlier rounds into the window and bring their
+    // content and file capabilities back into the request (finding #1).
+    const compressionSplit = compressionWindowActive
+      ? splitCompressionWindow(boundedPath, contextSettings.maxMessages, contextSettings.compressWindow)
+      : null
+    const compressionWindow = compressionSplit && {
+      window: trimStoppedTail(compressionSplit.window).map((m) => this.toRow(m)),
+      middle: trimStoppedTail(compressionSplit.middle).map((m) => this.toRow(m)),
+      recent: trimStoppedTail(compressionSplit.recent).map((m) => this.toRow(m))
+    }
+    if (compressionWindow) {
+      const fallback = () => ({
+        clearContextMarkerId,
+        messages: compressionWindow.recent.map((row) => this.toServed(row)),
+        retainedContext: retainedForWindow(compressionWindow.recent)
+      })
+      if (!compressionWindow.middle.length) return fallback()
+      const modelWindow = compressionModel?.contextWindow ?? resolveMinContextWindow(models.map((m) => m.contextWindow))
+      const maxOutputTokens = resolveCompressionOutputTokens(modelWindow ?? undefined)
+      const maxInputTokens = Math.floor(((modelWindow ?? 0) - maxOutputTokens) * COMPACTION_INPUT_SAFETY_RATIO)
+      if (!on || !compressionModel || maxInputTokens < COMPACTION_MIN_INPUT_BUDGET) {
+        logger.warn('compression window unavailable; serving recent rounds only', { topicId })
+        return fallback()
+      }
+      try {
+        const middle = compressionWindow.middle
+        const summary = (
+          await summarizeModelMessages(
+            await toModelMessages(middle.map((row) => this.toServed(row))),
+            compressionModel.languageModel,
+            { maxOutputTokens, maxInputTokens }
+          )
+        ).trim()
+        if (!summary) {
+          logger.warn('compression window yielded empty summary; serving recent rounds only', { topicId })
+          return fallback()
+        }
+        const middleUI = middle.map((row) => this.toServed(row))
+        const summaryMessage = summaryRow(
+          middle.at(-1)!.id,
+          summary,
+          collectFileAttachments(middleUI).map((file) => file.handle),
+          [...collectPersistedOutputPaths(middleUI)]
+        )
+        return {
+          clearContextMarkerId,
+          messages: [summaryMessage, ...compressionWindow.recent].map((row) => this.toServed(row)),
+          retainedContext: retainedForWindow(compressionWindow.window)
+        }
+      } catch (error) {
+        logger.warn('compression window failed; serving recent rounds only', { topicId, error })
+        return fallback()
+      }
+    }
     const serve = (rows_: typeof effective) => ({
       messages: rows_.map((r) => this.toServed(r)),
       retainedContext,

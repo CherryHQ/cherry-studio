@@ -37,10 +37,19 @@ vi.mock('@data/hooks/usePreference', () => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof CherryStudioUi>()),
   Divider: () => <hr />,
-  Switch: ({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) => (
+  Switch: ({
+    checked,
+    onCheckedChange,
+    'aria-label': ariaLabel
+  }: {
+    checked: boolean
+    onCheckedChange: (checked: boolean) => void
+    'aria-label'?: string
+  }) => (
     <input
       type="checkbox"
       role="switch"
+      aria-label={ariaLabel}
       checked={!!checked}
       onChange={(event) => onCheckedChange(event.currentTarget.checked)}
     />
@@ -72,6 +81,14 @@ vi.mock('@renderer/components/DefaultModelSelector', () => ({
 
 import { ContextManagementSettings } from '../ContextManagementSettings'
 
+const label = (suffix: string) => `settings.models.context_management.${suffix}`
+const edit = async (user: ReturnType<typeof userEvent.setup>, name: string, value: string) => {
+  const input = screen.getByRole('spinbutton', { name })
+  await user.clear(input)
+  if (value) await user.type(input, value)
+  await user.tab()
+}
+
 describe('ContextManagementSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -80,6 +97,7 @@ describe('ContextManagementSettings', () => {
     prefs.state = {
       'chat.context_settings.enabled': true,
       'chat.context_settings.max_messages': null,
+      'chat.context_settings.compress_window': null,
       'chat.context_settings.truncate_threshold': 50_000,
       'chat.context_settings.compress.enabled': true,
       'chat.context_settings.compress.model_id': null,
@@ -192,7 +210,7 @@ describe('ContextManagementSettings', () => {
   it('writes the master switch preference', () => {
     prefs.state['chat.context_settings.enabled'] = false
     render(<ContextManagementSettings />)
-    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByRole('switch', { name: label('enabled') }))
     expect(prefs.setters['chat.context_settings.enabled']).toHaveBeenCalledWith(true)
   })
 
@@ -242,5 +260,58 @@ describe('ContextManagementSettings', () => {
     prefs.state['chat.context_settings.compress.enabled'] = false
     render(<ContextManagementSettings />)
     expect(screen.queryByLabelText('settings.models.context_management.compress_threshold')).not.toBeInTheDocument()
+  })
+
+  it('enables a round window one above the message limit', async () => {
+    const user = userEvent.setup()
+    prefs.state['chat.context_settings.max_messages'] = 3
+    render(<ContextManagementSettings />)
+
+    await user.click(screen.getByRole('switch', { name: label('window_enabled') }))
+    expect(prefs.setters['chat.context_settings.compress_window']).toHaveBeenLastCalledWith(4)
+  })
+
+  // Catches an invalid B being persisted; the round limit must exceed the message limit.
+  it('rejects a round limit at or below the message limit and saves a valid one', async () => {
+    const user = userEvent.setup()
+    prefs.state['chat.context_settings.max_messages'] = 3
+    prefs.state['chat.context_settings.compress_window'] = 4
+    render(<ContextManagementSettings />)
+    const setter = prefs.setters['chat.context_settings.compress_window']
+
+    await edit(user, label('window_rounds'), '3')
+    expect(setter).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(label('window_invalid'))
+    await edit(user, label('window_rounds'), '7')
+    expect(setter).toHaveBeenLastCalledWith(7)
+  })
+
+  it('turns the round window off', async () => {
+    const user = userEvent.setup()
+    prefs.state['chat.context_settings.max_messages'] = 3
+    prefs.state['chat.context_settings.compress_window'] = 4
+    render(<ContextManagementSettings />)
+
+    await user.click(screen.getByRole('switch', { name: label('window_enabled') }))
+    expect(prefs.setters['chat.context_settings.compress_window']).toHaveBeenLastCalledWith(null)
+  })
+
+  // Catches fractional drafts being coerced and persisted over saved bounds.
+  it('rejects a fractional round limit without coercing saved bounds', async () => {
+    prefs.state['chat.context_settings.max_messages'] = 3
+    prefs.state['chat.context_settings.compress_window'] = 6
+    const user = userEvent.setup()
+    render(<ContextManagementSettings />)
+    await edit(user, label('window_rounds'), '7.5')
+    expect(prefs.setters['chat.context_settings.compress_window']).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('requires a finite message limit before the round window can be enabled', async () => {
+    const user = userEvent.setup()
+    render(<ContextManagementSettings />)
+    await user.click(screen.getByRole('switch', { name: label('window_enabled') }))
+    expect(prefs.setters['chat.context_settings.compress_window']).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(label('window_invalid'))
   })
 })
