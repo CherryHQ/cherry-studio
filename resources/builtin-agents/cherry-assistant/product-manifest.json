@@ -998,8 +998,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "2895c1d8008087e6",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1284,6 +1284,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "fluence",
+        "name": "Fluence"
       }
     ]
   },

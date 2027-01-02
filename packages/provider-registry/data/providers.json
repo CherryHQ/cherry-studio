@@ -3146,7 +3146,30 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Fluence - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.fluence.cloud/v1",
+          "modelsApiUrls": {
+            "default": "https://api.fluence.cloud/v1/models"
+          }
+        }
+      },
+      "id": "fluence",
+      "metadata": {
+        "website": {
+          "apiKey": "https://inference.fluence.cloud/app/keys",
+          "docs": "https://inference.fluence.cloud/docs",
+          "official": "https://inference.fluence.cloud"
+        }
+      },
+      "name": "Fluence"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "2895c1d8008087e6"
 }
