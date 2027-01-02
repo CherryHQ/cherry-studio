@@ -3,7 +3,7 @@ import type { QwenEvent } from './qwenEvents'
 
 /** An answer takes a few seconds at most. One that never comes must not keep its utterance open for ever. */
 const ANSWER_LIMIT_MS = 20_000
-/** Enough to recognise an event that comes after its utterance was given up. */
+/** Enough to recognise an event that comes after its utterance or its translation was given up. */
 const MAX_REMEMBERED = 200
 
 interface Translation {
@@ -61,14 +61,17 @@ export class QwenTranscript {
         return
       case 'conversation.item.created':
         if (event.item.role === 'assistant' && event.previous_item_id) {
+          if (this.over.has(event.previous_item_id)) return this.forget(event.item.id)
           this.translate(event.item.id, { originalId: event.previous_item_id })
         }
         return
       case 'response.text.delta':
+        if (this.over.has(event.item_id)) return
         this.responses.set(event.response_id, event.item_id)
         this.translate(event.item_id, { text: (this.translations.get(event.item_id)?.text ?? '') + event.delta })
         return
       case 'response.text.done':
+        if (this.over.has(event.item_id)) return
         // Also sent when a translation was interrupted. Only the end of the response says whether it is complete.
         this.responses.set(event.response_id, event.item_id)
         this.translate(event.item_id, { text: event.text })
@@ -77,7 +80,7 @@ export class QwenTranscript {
         const { id, status, output } = event.response
         const itemId = output?.[0]?.id ?? this.responses.get(id)
         this.responses.delete(id)
-        if (!itemId) return
+        if (!itemId || this.over.has(itemId)) return
         const isComplete = status === 'completed' && !!this.translations.get(itemId)?.text
         this.translate(itemId, { state: isComplete ? 'complete' : 'failed' })
       }
@@ -101,6 +104,21 @@ export class QwenTranscript {
       originalState: originalState === 'open' ? 'failed' : originalState,
       translationState: translationState === 'open' ? 'failed' : translationState
     })
+    for (const [itemId, { originalId }] of this.translations) {
+      if (originalId === id) this.forget(itemId)
+    }
+  }
+
+  /** Drops a translation that nobody waits for any more, with all that has arrived of it. */
+  private forget(itemId: string): void {
+    this.translations.delete(itemId)
+    for (const [responseId, answer] of this.responses) if (answer === itemId) this.responses.delete(responseId)
+    this.ignore(itemId)
+  }
+
+  private ignore(id: string): void {
+    this.over.add(id)
+    if (this.over.size > MAX_REMEMBERED) this.over.delete(this.over.values().next().value!)
   }
 
   private translate(itemId: string, change: Partial<Translation>): void {
@@ -130,8 +148,7 @@ export class QwenTranscript {
     if (isDone(utterance)) {
       this.utterances.delete(id)
       this.endedAt.delete(id)
-      this.over.add(id)
-      if (this.over.size > MAX_REMEMBERED) this.over.delete(this.over.values().next().value!)
+      this.ignore(id)
     } else {
       this.utterances.set(id, utterance)
     }

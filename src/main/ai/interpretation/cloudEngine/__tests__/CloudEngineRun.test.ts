@@ -242,6 +242,45 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
       expect(live.captions).toMatchObject([{ source: 'See you tomorrow.', final: true }])
     })
 
+    it.each([
+      ['before', ['en', 'zh']],
+      ['after', ['zh', 'en']]
+    ])('shows what one lane understood when the other one failed %s it', async (_when, order) => {
+      await begin([ZH_EN, EN_ZH])
+      await live.listen(2_000)
+      for (const target of order) {
+        const link = service.into(target)
+        if (target === 'zh') {
+          link.says('x', [100, 1_000], ['好的', 'zh'], '好的')
+        } else {
+          link.starts('a', 0)
+          link.stops('a', 1_000)
+          link.hearsNothing('a')
+          link.answers('a')
+          link.translated('a', '', 'failed')
+        }
+        await settleNetwork()
+      }
+      expect(live.captions).toMatchObject([{ source: '好的', translation: '好的', final: true }])
+      expect(live.gaps).toEqual([{ fromMs: 100, toMs: 1_000, reason: 'not-translated' }])
+    })
+
+    it('reports speech that neither lane understood once', async () => {
+      await begin([ZH_EN, EN_ZH])
+      await live.listen(2_000)
+      for (const { target } of service.connections) {
+        const link = service.into(target!)
+        link.starts('a', 0)
+        link.stops('a', 1_000)
+        link.hearsNothing('a')
+        link.answers('a')
+        link.translated('a', '', 'failed')
+      }
+      await settleNetwork()
+      expect(live.captions).toEqual([])
+      expect(live.gaps).toEqual([{ fromMs: 0, toMs: 1_000, reason: 'not-recognized' }])
+    })
+
     it('does not show an utterance again that the other lane has shown', async () => {
       await begin([ZH_EN, EN_ZH])
       await live.listen(2_000)
@@ -351,6 +390,50 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
       const connectedAfterMs = live.nowMs - fromMs
       expect(connectedAfterMs).toBeLessThanOrEqual(25_000)
       expect(fromMs).toBeGreaterThan(5_000)
+    })
+
+    it('shows no words twice when it breaks before the service has answered a ping', async () => {
+      await begin()
+      await live.listen(700)
+      const first = service.into('en')
+      first.starts('a', 0)
+      first.hears('a', '你好')
+      first.answers('a')
+      first.translates('a', 'Hello')
+      await settleNetwork()
+      first.drop()
+      await live.listen(1_000)
+      expect(service.connections).toHaveLength(2)
+      expect(soundRange(service.into('en').sound)!.fromMs).toBe(700)
+      expect(live.captions).toEqual([{ source: '你好', translation: 'Hello', final: true, startMs: 0, endMs: 700 }])
+      // Nobody knows how much of it the words cover.
+      expect(live.gaps).toEqual([{ fromMs: 0, toMs: 700, reason: 'connection-lost' }])
+    })
+
+    it('leaves no sound out when it breaks again before the service has answered', async () => {
+      await begin()
+      await live.listen(1_000)
+      service.refusal = { status: 503 }
+      service.into('en').drop()
+      await live.listen(13_000)
+      service.refusal = undefined
+      await live.listen(2_000)
+      await until(() => service.connections.length === 2)
+      const second = service.into('en')
+      second.frozen = true
+      await live.listen(2_500)
+      const [firstGap] = live.gaps
+      expect(soundRange(second.sound)!.fromMs).toBe(firstGap.toMs)
+
+      service.refusal = { status: 503 }
+      second.drop()
+      await live.listen(12_000)
+      service.refusal = undefined
+      await live.listen(20_000)
+      await until(() => live.log.at(-1) === 'connected')
+      expect(live.gaps).toHaveLength(2)
+      expect(live.gaps[1].fromMs).toBe(firstGap.toMs)
+      expect(soundRange(service.into('en').sound)!.fromMs).toBe(live.gaps[1].toMs)
     })
 
     it('notices a service that no longer answers, and ignores what it says later', async () => {
@@ -665,7 +748,10 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
       vi.advanceTimersByTime(4_999)
       await stopping
       expect(live.captions).toMatchObject([{ source: '再', final: true }])
-      expect(live.gaps).toMatchObject([{ toMs: 2_000 }])
+      expect(live.gaps).toEqual([
+        { fromMs: 500, toMs: 1_000, reason: 'not-translated' },
+        { fromMs: 1_000, toMs: 2_000, reason: 'not-recognized' }
+      ])
       await until(() => !link.isOpen)
     })
 
@@ -682,6 +768,98 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
       await stopping
       expect(live.captions).toHaveLength(spoken ? 1 : 0)
       expect(live.gaps).toEqual([{ fromMs, toMs: 2_000, reason: 'not-recognized' }])
+    })
+
+    it('says what is missing when the connection breaks before the service has finished', async () => {
+      await begin()
+      await live.listen(2_200)
+      const stopping = live.run.stop()
+      await until(() => service.into('en').finishing)
+      await settleNetwork()
+      service.into('en').drop()
+      await stopping
+      expect(live.captions).toEqual([])
+      expect(live.gaps).toEqual([{ fromMs: 0, toMs: 2_200, reason: 'connection-lost' }])
+    })
+
+    it.each([
+      ['breaks', () => service.into('en').drop(), [{ fromMs: 0, toMs: 2_200, reason: 'connection-lost' }]],
+      [
+        'says no more',
+        () => live.wait(4_999),
+        [
+          { fromMs: 0, toMs: 800, reason: 'not-translated' },
+          { fromMs: 800, toMs: 2_200, reason: 'not-recognized' }
+        ]
+      ]
+    ] as const)(
+      'says what is missing when the original comes late and then the service %s',
+      async (_what, end, gaps) => {
+        await begin()
+        await live.listen(2_200)
+        const link = service.into('en')
+        link.starts('a', 0)
+        link.stops('a', 800)
+        const stopping = live.run.stop()
+        await until(() => link.finishing)
+        await settleNetwork()
+        link.heard('a', '你好。', 'zh')
+        await settleNetwork()
+        await end()
+        await stopping
+        expect(live.captions).toMatchObject([
+          { source: '你好。', translation: '', final: true, startMs: 0, endMs: 800 }
+        ])
+        expect([...live.gaps].sort((one, other) => one.fromMs - other.fromMs)).toEqual(gaps)
+      }
+    )
+
+    it.each([
+      ['breaks', () => service.into('en').drop(), [{ fromMs: 1_200, toMs: 2_200, reason: 'connection-lost' }]],
+      [
+        'says no more',
+        () => live.wait(4_999),
+        [
+          { fromMs: 200, toMs: 1_200, reason: 'not-translated' },
+          { fromMs: 1_200, toMs: 2_200, reason: 'not-recognized' }
+        ]
+      ]
+    ] as const)(
+      'says that a sentence is cut off when its first words come late and then the service %s',
+      async (_what, end, gaps) => {
+        await begin()
+        await live.listen(2_200)
+        const link = service.into('en')
+        const stopping = live.run.stop()
+        await until(() => link.finishing)
+        await settleNetwork()
+        link.starts('a', 200)
+        link.hears('a', '你好')
+        link.answers('a')
+        link.translates('a', 'Hello')
+        await settleNetwork()
+        await end()
+        await stopping
+        expect(live.captions).toMatchObject([{ source: '你好', translation: 'Hello', final: true }])
+        expect(live.gaps).toEqual(gaps)
+      }
+    )
+
+    it('says that a sentence is cut off when its end is known but the rest of its words never come', async () => {
+      await begin()
+      await live.listen(2_200)
+      const link = service.into('en')
+      link.starts('a', 0)
+      link.stops('a', 1_800)
+      link.hears('a', '你好')
+      link.answers('a')
+      link.translates('a', 'Hello')
+      await settleNetwork()
+      const stopping = live.run.stop()
+      await until(() => link.finishing)
+      link.drop()
+      await stopping
+      expect(live.gaps).toEqual([{ fromMs: 800, toMs: 2_200, reason: 'connection-lost' }])
     })
 
     it('counts only the sound since the last pause as missing', async () => {
