@@ -789,27 +789,94 @@ describe('skillRemoteSource', () => {
     await checkout.clear()
   })
 
-  it('advertises a mixed-case skills.sh skill once by slug and omits colliding display-name slugs', async () => {
+  it('advertises a mixed-case skills.sh skill once with its alias and omits colliding slugs and duplicate non-ASCII names', async () => {
     const { workDir } = await setupGithubInstall({
-      tree: ['de-AI-writing/SKILL.md', 'one/cinedance-seedance/SKILL.md', 'two/director/SKILL.md']
+      tree: [
+        'de-AI-writing/SKILL.md',
+        'one/cinedance-seedance/SKILL.md',
+        'two/director/SKILL.md',
+        'three/SKILL.md',
+        'four/SKILL.md'
+      ]
     })
     await findDescriptorsIn(workDir, {
       'de-AI-writing': 'de-AI-writing',
       'one/cinedance-seedance': 'CINEDANCE Seedance 镜头导演',
-      'two/director': 'CINEDANCE Seedance 导演'
+      'two/director': 'CINEDANCE Seedance 导演',
+      three: '镜头导演',
+      four: '镜头导演'
     })
 
     const checkout = new SkillRepositoryCheckout()
     await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([
-      { name: 'de-AI-writing', installSource: 'skills.sh:owner/repo/de-ai-writing' }
+      {
+        name: 'de-AI-writing',
+        installSource: 'skills.sh:owner/repo/de-ai-writing',
+        aliasInstallSources: ['skills.sh:owner/repo/de-AI-writing']
+      }
     ])
-    await expect(checkout.install(['skills.sh:owner/repo/cinedance-seedance'], vi.fn())).resolves.toEqual([
+    const materialized: Array<{ sourceUrl: string; aliasSourceUrls?: readonly string[] }> = []
+    await expect(
+      checkout.install(
+        [
+          'skills.sh:owner/repo/de-ai-writing',
+          'skills.sh:owner/repo/cinedance-seedance',
+          'skills.sh:owner/repo/three',
+          'skills.sh:owner/repo/four'
+        ],
+        async ({ sourceUrl, aliasSourceUrls }) => {
+          materialized.push({ sourceUrl, aliasSourceUrls })
+        }
+      )
+    ).resolves.toEqual([
       {
         installSource: 'skills.sh:owner/repo/cinedance-seedance',
         error: 'Missing or ambiguous SKILL.md: cinedance-seedance'
+      },
+      {
+        installSource: 'skills.sh:owner/repo/three',
+        error: 'Missing or ambiguous SKILL.md: three'
+      },
+      {
+        installSource: 'skills.sh:owner/repo/four',
+        error: 'Missing or ambiguous SKILL.md: four'
+      }
+    ])
+    expect(materialized).toEqual([
+      {
+        sourceUrl: 'https://skills.sh/owner/repo/de-ai-writing',
+        aliasSourceUrls: ['https://skills.sh/owner/repo/de-AI-writing']
       }
     ])
     await checkout.clear()
+  })
+
+  it('keeps separate mixed-case and lowercase descriptors distinct without aliases across scan and direct fetch', async () => {
+    const { workDir } = await setupGithubInstall({
+      tree: ['upper/SKILL.md', 'lower/SKILL.md']
+    })
+    await findDescriptorsIn(workDir, {
+      upper: 'de-AI-writing',
+      lower: 'de-ai-writing'
+    })
+
+    const checkout = new SkillRepositoryCheckout()
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([
+      { name: 'de-AI-writing', installSource: 'skills.sh:owner/repo/de-AI-writing' },
+      { name: 'de-ai-writing', installSource: 'skills.sh:owner/repo/de-ai-writing' }
+    ])
+    await checkout.clear()
+
+    const { workDir: directWorkDir } = await setupGithubInstall({
+      tree: ['upper/SKILL.md', 'lower/SKILL.md']
+    })
+    await findDescriptorsIn(directWorkDir, {
+      upper: 'de-AI-writing',
+      lower: 'de-ai-writing'
+    })
+    const direct = await runFetch('skills.sh:owner/repo/de-ai-writing')
+    expect(direct.sourceUrl).toBe('https://skills.sh/owner/repo/de-ai-writing')
+    expect(direct.aliasSourceUrls).toBeUndefined()
   })
 
   it('fetches a skills.sh skill found by name in a nested directory', async () => {

@@ -115,13 +115,8 @@ export async function resolveSkillDirectory(
   }
 
   if (skillName) {
-    const descriptors = await listNamedSkillDirectories(repoDir, additionalRootDirs)
-    const match = indexSkillsByName(repoDir, descriptors).get(skillName)
-    if (match) return validateRepositorySkillDirectory(repoDir, match.folderPath)
-    if (match === null) {
-      throw new Error(`Multiple SKILL.md files declare the specified skill: ${skillName}`)
-    }
-    throw new Error(`No SKILL.md found for the specified skill: ${skillName}`)
+    const { matchedDir } = await resolveSkillsShDescriptor(repoDir, skillName, additionalRootDirs)
+    return matchedDir
   }
 
   const candidates = await findAllSkillDirectories(repoDir, repoDir, { maxDepth: 8 })
@@ -169,7 +164,7 @@ export async function validateRepositorySkillDirectory(
   return skillRealPath
 }
 
-type SkillDescriptor = { name: string; folderPath: string; description?: string }
+export type SkillDescriptor = { name: string; folderPath: string; description?: string }
 
 function trimDotsAndHyphens(value: string): string {
   let start = 0
@@ -226,13 +221,20 @@ export function indexSkillsByName(repoDir: string, descriptors: SkillDescriptor[
   const folderVisible = new Map<string, SkillDescriptor | null>()
   const folderHidden = new Map<string, SkillDescriptor | null>()
 
-  for (const descriptor of descriptors) {
+  const entries = descriptors.map((descriptor) => {
     const isHidden = path.relative(repoDir, descriptor.folderPath).startsWith('.')
     recordIndexedSkill(exactVisible, exactHidden, isHidden, descriptor.name, descriptor)
+    return { descriptor, isHidden }
+  })
+  const exact = new Map([...exactHidden, ...exactVisible])
 
+  for (const { descriptor, isHidden } of entries) {
     const slug = toSkillsShSlug(descriptor.name)
-    if (slug) recordIndexedSkill(slugVisible, slugHidden, isHidden, slug, descriptor)
-
+    if (slug) {
+      recordIndexedSkill(slugVisible, slugHidden, isHidden, slug, descriptor)
+      continue
+    }
+    if (exact.get(descriptor.name) !== descriptor) continue
     const folderName = getFallbackFolderName(repoDir, descriptor)
     if (folderName) {
       recordIndexedSkill(folderVisible, folderHidden, isHidden, folderName, descriptor)
@@ -243,7 +245,52 @@ export function indexSkillsByName(repoDir: string, descriptors: SkillDescriptor[
     }
   }
 
-  return new Map([...folderHidden, ...folderVisible, ...slugHidden, ...slugVisible, ...exactHidden, ...exactVisible])
+  return new Map([...folderHidden, ...folderVisible, ...slugHidden, ...slugVisible, ...exact])
+}
+
+/** Return other valid skills.sh member IDs that unambiguously resolve to the same descriptor. */
+export function skillsShAliasMembers(
+  repoDir: string,
+  descriptor: SkillDescriptor,
+  byName: ReadonlyMap<string, SkillDescriptor | null>,
+  member: string
+): string[] {
+  const slug = toSkillsShSlug(descriptor.name)
+  let candidates: Array<string | null>
+  if (slug) {
+    candidates = [descriptor.name, slug]
+  } else if (byName.get(descriptor.name) === descriptor) {
+    const folderName = getFallbackFolderName(repoDir, descriptor)
+    candidates = folderName ? [folderName, toSkillsShSlug(folderName)] : []
+  } else {
+    candidates = []
+  }
+  const aliases: string[] = []
+  for (const candidate of candidates) {
+    if (!candidate || candidate === member || aliases.includes(candidate)) continue
+    if (isGithubRepositoryPart(candidate) && byName.get(candidate) === descriptor) {
+      aliases.push(candidate)
+    }
+  }
+  return aliases
+}
+
+export async function resolveSkillsShDescriptor(
+  repoDir: string,
+  skillName: string,
+  additionalRootDirs?: ReadonlySet<string>
+): Promise<{ matchedDir: string; aliasMembers: string[] }> {
+  const descriptors = await listNamedSkillDirectories(repoDir, additionalRootDirs)
+  const byName = indexSkillsByName(repoDir, descriptors)
+  const match = byName.get(skillName)
+  if (match) {
+    const matchedDir = await validateRepositorySkillDirectory(repoDir, match.folderPath)
+    return { matchedDir, aliasMembers: skillsShAliasMembers(repoDir, match, byName, skillName) }
+  }
+  if (match === null) {
+    throw new Error(`Multiple SKILL.md files declare the specified skill: ${skillName}`)
+  }
+  throw new Error(`No SKILL.md found for the specified skill: ${skillName}`)
 }
 
 function canonicalSkillsShMember(
@@ -260,6 +307,7 @@ function canonicalSkillsShMember(
     }
     return null
   }
+  if (byName.get(descriptor.name) !== descriptor) return null
   const folderName = getFallbackFolderName(repoDir, descriptor)
   if (!folderName) return null
   const folderSlug = toSkillsShSlug(folderName)
