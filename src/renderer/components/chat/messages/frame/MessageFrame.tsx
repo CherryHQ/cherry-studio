@@ -36,7 +36,7 @@ import {
 import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { highlightLocatedMessage, LOCATE_HIGHLIGHT_DELAY_MS } from '../utils/dispatchLocateMessage'
-import { getMessageListItemModel } from '../utils/messageListItem'
+import { getMessageListItemModel, isInPlaceRetryableAssistantMessage } from '../utils/messageListItem'
 import { getScheduledRunReport } from '../utils/scheduledRunReport'
 import { ContextHandoffDivider } from './ContextHandoffDivider'
 import MessageAttachments from './MessageAttachments'
@@ -160,7 +160,12 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false && !simplified
   const showUserFooterActions =
     showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage && !simplified
-  const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
+  // The footer wrapper owns opacity, so a retryable older reply must keep it visible here —
+  // a `show` class on the inner menu bar alone cannot override this ancestor.
+  const keepAssistantFooterVisible =
+    isLatestAssistantMessage ||
+    isMessageMenuOpen ||
+    (isInPlaceRetryableAssistantMessage(message, messageParts) && !!actions.retryFailedMessage)
   const assistantFooterVisibilityClass = keepAssistantFooterVisible
     ? 'opacity-100'
     : 'opacity-0 transition-opacity duration-150 focus-within:opacity-100 has-[[data-slot=dropdown-menu-trigger][data-state=open]]:opacity-100 group-hover/message:opacity-100 no-hover:opacity-100'

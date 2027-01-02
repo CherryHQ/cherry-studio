@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { AlertTriangle, ChevronRight, X } from 'lucide-react'
+import { AlertTriangle, ChevronRight, RefreshCw, RotateCcw, X } from 'lucide-react'
 import React, { useCallback, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
@@ -30,7 +30,8 @@ import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } fr
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { getMessageListItemModel } from '../utils/messageListItem'
+import { getMessageListItemModel, isInPlaceRetryableAssistantMessage } from '../utils/messageListItem'
+import { useMessageParts } from './MessagePartsContext'
 
 const logger = loggerService.withContext('ErrorBlock')
 const HTTP_ERROR_CODES = [400, 401, 402, 403, 404, 413, 429, 500, 502, 503, 504]
@@ -200,14 +201,18 @@ const MessageErrorInfo: React.FC<{
     navigateErrorTarget,
     notifyError,
     renderLocalAgentUpgrade,
-    renderCompactionRecoveryActions
+    renderCompactionRecoveryActions,
+    regenerateMessage,
+    retryFailedMessage
   } = useMessageListActions()
+  const messageParts = useMessageParts(message.id)
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
   const [dataCollectionEnabled] = usePreference('app.privacy.data_collection.enabled')
   const [aiSummary, setAiSummary] = useState('')
   const [diagnosisError, setDiagnosisError] = useState('')
   const [isDiagnosing, setIsDiagnosing] = useState(false)
+  const [isDispatching, setIsDispatching] = useState(false)
 
   const errorMessage = error?.message ?? undefined
   const rawErrorProviderId = error?.providerId
@@ -346,6 +351,45 @@ const MessageErrorInfo: React.FC<{
     }
   }
 
+  const canRetry = isInPlaceRetryableAssistantMessage(message, messageParts) && !!retryFailedMessage
+  // A failed reply that cannot retry in place safely (partial output, no persisted model) keeps a
+  // visible action on retry-capable surfaces: ordinary regenerate with the composer model, which
+  // preserves the failed reply as a sibling instead of resetting it. Other surfaces are unchanged.
+  const canRegenerate =
+    !canRetry &&
+    !!retryFailedMessage &&
+    !!regenerateMessage &&
+    message.role === 'assistant' &&
+    message.status === 'error'
+
+  const onRetry = async (event: React.MouseEvent) => {
+    event.stopPropagation()
+    if (!canRetry || isDispatching) return
+    setIsDispatching(true)
+    try {
+      await retryFailedMessage(message.id)
+    } catch (error) {
+      logger.error('Failed to retry message:', error as Error, { messageId: message.id })
+      notifyError?.(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
+    } finally {
+      setIsDispatching(false)
+    }
+  }
+
+  const onRegenerate = async (event: React.MouseEvent) => {
+    event.stopPropagation()
+    if (!canRegenerate || isDispatching) return
+    setIsDispatching(true)
+    try {
+      await regenerateMessage(message.id)
+    } catch (error) {
+      logger.error('Failed to regenerate message:', error as Error, { messageId: message.id })
+      notifyError?.(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
+    } finally {
+      setIsDispatching(false)
+    }
+  }
+
   const onRemoveErrorPart = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation()
@@ -440,6 +484,18 @@ const MessageErrorInfo: React.FC<{
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
+        {canRetry && (
+          <Button size="sm" type="button" variant="outline" disabled={isDispatching} onClick={onRetry}>
+            <RotateCcw className="size-3.5" />
+            {t('common.retry')}
+          </Button>
+        )}
+        {canRegenerate && (
+          <Button size="sm" type="button" variant="outline" disabled={isDispatching} onClick={onRegenerate}>
+            <RefreshCw className="size-3.5" />
+            {t('common.regenerate')}
+          </Button>
+        )}
         {classification.i18nKey === 'error.diagnosis.compaction_content_filtered' &&
           renderCompactionRecoveryActions?.(message)}
         {canDiagnose && (

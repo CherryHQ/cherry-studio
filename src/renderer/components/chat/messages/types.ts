@@ -252,6 +252,11 @@ export interface MessageListItem {
   updatedAt?: string
   status: MessageStatus
   modelId?: string
+  /**
+   * Persisted row model (`metadata.modelId`) verbatim. Unlike display `modelId`, it is never
+   * reconstructed from a snapshot, so in-place retry can require it to match Main's exact check.
+   */
+  recordedModelId?: string
   /** Resolved display model identity (the answered model when routed, else the selected snapshot). */
   model?: ModelSnapshot
   /** Producing-author snapshot (assistant|agent, model nested) frozen at creation. */
@@ -565,6 +570,8 @@ export interface MessageListActions {
   regenerateMessage?: (messageId: string) => void | Promise<void>
   /** Regenerate a specific reply with an explicit model (per-reply retry identity). */
   regenerateMessageUsingModel?: (messageId: string, modelId: UniqueModelId) => void | Promise<void>
+  /** Retry a failed assistant reply in place with its recorded model; distinct from regenerate. */
+  retryFailedMessage?: (messageId: string) => void | Promise<void>
 }
 
 export interface MessageListMeta {

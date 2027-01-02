@@ -28,6 +28,7 @@ import { serializeError } from '../../../../../../main/ai/utils/serializeError'
 import { OAuthAuthenticationRequiredError } from '../../../../../../main/services/oauth/errors'
 import { useMessageErrorActions } from '../../hooks/useMessageErrorActions'
 import type { MessageListActions, MessageListItem } from '../../types'
+import { MessagePartsScopeProvider } from '../MessagePartsContext'
 
 const mocks = vi.hoisted(() => ({
   actions: {} as MessageListActions,
@@ -129,6 +130,7 @@ const message: MessageListItem = {
   topicId: 'topic-1',
   createdAt: '2026-01-01T00:00:00.000Z',
   status: 'success',
+  recordedModelId: 'openai::gpt-test',
   model: {
     id: 'gpt-test',
     name: 'GPT Test',
@@ -194,6 +196,114 @@ describe('ErrorBlock', () => {
       expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
     }
   )
+
+  it('offers an always-visible Retry for a failed assistant reply and does not open the detail on click', async () => {
+    const retryFailedMessage = vi.fn(async () => undefined)
+    const openErrorDetail = vi.fn()
+    mocks.actions = { retryFailedMessage, openErrorDetail }
+    render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
+
+    const retryButton = screen.getByRole('button', { name: 'common.retry' })
+    fireEvent.click(retryButton)
+
+    expect(retryFailedMessage).toHaveBeenCalledWith('message-1')
+    expect(openErrorDetail).not.toHaveBeenCalled()
+    await waitFor(() => expect(retryButton).not.toBeDisabled())
+  })
+
+  it('disables Retry while a retry is in flight', () => {
+    let finishRetry: (() => void) | undefined
+    const retryFailedMessage = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRetry = resolve
+        })
+    )
+    mocks.actions = { retryFailedMessage }
+    render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeDisabled()
+    finishRetry?.()
+  })
+
+  it.each([
+    ['successful reply carrying an old error part', { ...message, status: 'success' as const }],
+    ['pending reply', { ...message, status: 'pending' as const }],
+    ['user message', { ...message, role: 'user' as const, status: 'error' as const }]
+  ])('hides Retry for a %s even when the action exists', (_label, failedMessage) => {
+    mocks.actions = { retryFailedMessage: vi.fn(async () => undefined) }
+    render(<ErrorBlock partId="part-1" error={unknownError} message={failedMessage} />)
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+  })
+
+  it('hides Retry when the surface does not provide the retry action', () => {
+    mocks.actions = {}
+    render(<ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+  })
+
+  it('hides Retry for a paused reply and for an error reply without a persisted model id', () => {
+    mocks.actions = { retryFailedMessage: vi.fn(async () => undefined) }
+    const { rerender } = render(
+      <ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'paused' }} />
+    )
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+
+    rerender(
+      <ErrorBlock
+        partId="part-1"
+        error={unknownError}
+        message={{ ...message, status: 'error', recordedModelId: undefined }}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+  })
+
+  it('hides Retry and offers Regenerate for a failed reply with partial output', async () => {
+    const retryFailedMessage = vi.fn(async () => undefined)
+    const regenerateMessage = vi.fn(async () => undefined)
+    const openErrorDetail = vi.fn()
+    mocks.actions = { retryFailedMessage, regenerateMessage, openErrorDetail }
+    const partialParts = [
+      { type: 'text', text: 'Partial answer' },
+      { type: 'data-error', data: { message: 'failed' } }
+    ] as any
+    render(
+      <MessagePartsScopeProvider messageId="message-1" parts={partialParts}>
+        <ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />
+      </MessagePartsScopeProvider>
+    )
+
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+    const regenerateButton = screen.getByRole('button', { name: 'common.regenerate' })
+    fireEvent.click(regenerateButton)
+
+    expect(regenerateMessage).toHaveBeenCalledWith('message-1')
+    expect(retryFailedMessage).not.toHaveBeenCalled()
+    expect(openErrorDetail).not.toHaveBeenCalled()
+    await waitFor(() => expect(regenerateButton).not.toBeDisabled())
+  })
+
+  it('shows Retry (not Regenerate) for a failed reply whose only part is the error', () => {
+    const retryFailedMessage = vi.fn(async () => undefined)
+    const regenerateMessage = vi.fn(async () => undefined)
+    mocks.actions = { retryFailedMessage, regenerateMessage }
+    const errorOnlyParts = [{ type: 'data-error', data: { message: 'failed' } }] as any
+    render(
+      <MessagePartsScopeProvider messageId="message-1" parts={errorOnlyParts}>
+        <ErrorBlock partId="part-1" error={unknownError} message={{ ...message, status: 'error' }} />
+      </MessagePartsScopeProvider>
+    )
+
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.regenerate' })).not.toBeInTheDocument()
+  })
 
   it.each([undefined, 524, 404])('shows the upstream error diagnosis with status %s', (statusCode) => {
     const reason = 'Upstream model provider is temporarily unavailable. Please try again in a moment.'

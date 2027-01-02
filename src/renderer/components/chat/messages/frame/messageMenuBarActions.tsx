@@ -10,6 +10,7 @@ import {
   ListChecks,
   Menu,
   NotebookPen,
+  RotateCcw,
   Save,
   Split,
   ThumbsUp,
@@ -60,7 +61,7 @@ import { messageExportTargets } from '../messageExportTargets'
 import { isGenUiResultPart, projectGenUiPartForCopy } from '../tools/genUi/genUiToolParts'
 import type { MessageListActions, MessageListItem, MessageListSelectionState } from '../types'
 import type { MessageMenuConfig } from '../types'
-import { getMessageListItemModelName } from '../utils/messageListItem'
+import { getMessageListItemModelName, isInPlaceRetryableAssistantMessage } from '../utils/messageListItem'
 import {
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
@@ -157,6 +158,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isTranslating,
     copied: context.copied,
     isAssistantMessage: context.isAssistantMessage,
+    isRetryableAssistant: isInPlaceRetryableAssistantMessage(message, readLiveParts(context.messageParts)),
     isGrouped: context.isGrouped,
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
@@ -324,7 +326,14 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
   'message.edit': ({ message, startEditingMessage }) => {
     startEditingMessage?.(message.id)
   },
-  'message.regenerate': async ({ actions, message }) => {
+  'message.regenerate': async ({ actions, message, messageParts }) => {
+    // An error reply without partial output retries in place with its recorded model; regenerate
+    // branches with the composer model. Paused replies, partial-output errors, and replies
+    // without a persisted model stay on ordinary regenerate so a model switch preserves them.
+    if (isInPlaceRetryableAssistantMessage(message, messageParts) && actions.retryFailedMessage) {
+      await actions.retryFailedMessage(message.id)
+      return
+    }
     await actions.regenerateMessage?.(message.id)
   },
   'message.delete': async ({ actions, message }) => {
@@ -473,11 +482,16 @@ const items: ActionDescriptor<MessageMenuState>[] = [
   toolbarItem({
     id: 'assistant-regenerate',
     commandId: 'message.regenerate',
-    label: ({ t }) => t('common.regenerate'),
-    icon: <RefreshIcon size={15} />,
+    label: ({ t, has, isRetryableAssistant }) =>
+      t(isRetryableAssistant && has('retryFailedMessage') ? 'common.retry' : 'common.regenerate'),
+    // Retry keeps the group-retry glyph so it stays visually distinct from regenerate.
+    icon: ({ has, isRetryableAssistant }) =>
+      isRetryableAssistant && has('retryFailedMessage') ? <RotateCcw size={15} /> : <RefreshIcon size={15} />,
     availability: toolbarAvailability(
       'assistant-regenerate',
-      ({ has, isAssistantMessage, isUserMessage }) => (isAssistantMessage || isUserMessage) && has('regenerateMessage')
+      ({ has, isAssistantMessage, isUserMessage, isRetryableAssistant }) =>
+        (isAssistantMessage || isUserMessage) &&
+        (has('regenerateMessage') || (isRetryableAssistant && has('retryFailedMessage')))
     )
   }),
   toolbarItem({
