@@ -33,6 +33,7 @@ import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
 import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { openTaskRunSession } from '@main/ai/agents/taskRunSession'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
+import { scheduleExecutionTimeout } from '@main/core/job/runtime/executionTimeout'
 import type { JobContext } from '@main/core/job/types'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -86,12 +87,11 @@ function makeRunSignal(
   // Own the timeout so `dispose()` can actually release the timer on normal
   // completion (an `AbortSignal.timeout` keeps a live timer until it fires).
   const timeoutController = new AbortController()
-  const timer = setTimeout(
-    () => timeoutController.abort(new Error(`Task timed out after ${timeoutMinutes} minute(s)`)),
-    timeoutMinutes * 60_000
+  const dispose = scheduleExecutionTimeout(timeoutMinutes * 60_000, () =>
+    timeoutController.abort(new Error(`Task timed out after ${timeoutMinutes} minute(s)`))
   )
   const signal = AbortSignal.any([outerSignal, timeoutController.signal])
-  return { signal, dispose: () => clearTimeout(timer), timedOut: () => timeoutController.signal.aborted }
+  return { signal, dispose, timedOut: () => timeoutController.signal.aborted }
 }
 
 export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<AgentTaskOutput> {
