@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Giọng hệ thống ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Không đọc",
   "interpretation.settings.spoken.voices": "Giọng đọc",
-  "interpretation.settings.spoken.voices_hint": "Mọi giọng đọc đều chạy trên máy tính này. Bạn có thể tải thêm giọng tốt hơn trong cài đặt hệ thống.",
+  "interpretation.settings.spoken.voices_hint": "Mọi giọng đọc đều chạy trên máy tính này.",
   "interpretation.settings.spoken.volume": "Âm lượng",
   "interpretation.settings.spot.bottom_center": "Giữa phía dưới",
   "interpretation.settings.spot.bottom_left": "Góc dưới bên trái",

@@ -1,6 +1,7 @@
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
+import type { LocalSpeechModelId } from './localVoice'
 import type { UnsuitableReason } from './modelSuitability'
 
 /** The built-in plugin whose switch decides whether live interpretation exists. */
@@ -210,6 +211,8 @@ export interface SpokenVoiceOption {
 
 /** What a computer can read one language with. */
 export interface SpokenVoiceList {
+  /** The platform's default speech model, even when a download is still required. */
+  readonly defaultSpeechModelId?: LocalSpeechModelId
   /** The voice that reads it without a choice. Absent if there is none. */
   readonly standard?: SpokenVoiceOption
   readonly voices: readonly SpokenVoiceOption[]

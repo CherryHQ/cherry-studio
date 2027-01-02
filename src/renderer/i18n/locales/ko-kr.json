@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "시스템 음성({{name}})",
   "interpretation.settings.spoken.voice_unread": "읽지 않기",
   "interpretation.settings.spoken.voices": "음성",
-  "interpretation.settings.spoken.voices_hint": "모든 음성은 이 컴퓨터에서 실행됩니다. 시스템 설정에서 더 많고 더 좋은 음성을 다운로드할 수 있습니다.",
+  "interpretation.settings.spoken.voices_hint": "모든 음성은 이 컴퓨터에서 실행됩니다.",
   "interpretation.settings.spoken.volume": "음량",
   "interpretation.settings.spot.bottom_center": "아래 가운데",
   "interpretation.settings.spot.bottom_left": "왼쪽 아래",

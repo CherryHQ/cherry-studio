@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Voz do sistema ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Não ler",
   "interpretation.settings.spoken.voices": "Vozes",
-  "interpretation.settings.spoken.voices_hint": "Todas as vozes funcionam neste computador. Pode descarregar mais e melhores nas definições do sistema.",
+  "interpretation.settings.spoken.voices_hint": "Todas as vozes funcionam neste computador.",
   "interpretation.settings.spoken.volume": "Volume",
   "interpretation.settings.spot.bottom_center": "Em baixo ao centro",
   "interpretation.settings.spot.bottom_left": "Em baixo à esquerda",

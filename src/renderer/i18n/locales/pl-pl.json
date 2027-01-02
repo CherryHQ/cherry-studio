@@ -2878,7 +2878,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Głos systemowy ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Nie czytaj",
   "interpretation.settings.spoken.voices": "Głosy",
-  "interpretation.settings.spoken.voices_hint": "Wszystkie głosy działają na tym komputerze. Więcej głosów, także lepszych, możesz pobrać w ustawieniach systemu.",
+  "interpretation.settings.spoken.voices_hint": "Wszystkie głosy działają na tym komputerze.",
   "interpretation.settings.spoken.volume": "Głośność",
   "interpretation.settings.spot.bottom_center": "Na dole pośrodku",
   "interpretation.settings.spot.bottom_left": "Na dole po lewej",

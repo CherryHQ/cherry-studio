@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Systemstimme ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Nicht vorlesen",
   "interpretation.settings.spoken.voices": "Stimmen",
-  "interpretation.settings.spoken.voices_hint": "Alle Stimmen laufen auf diesem Computer. Weitere und bessere können Sie in den Systemeinstellungen herunterladen.",
+  "interpretation.settings.spoken.voices_hint": "Alle Stimmen laufen auf diesem Computer.",
   "interpretation.settings.spoken.volume": "Lautstärke",
   "interpretation.settings.spot.bottom_center": "Unten Mitte",
   "interpretation.settings.spot.bottom_left": "Unten links",

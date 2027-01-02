@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "เสียงของระบบ ({{name}})",
   "interpretation.settings.spoken.voice_unread": "ไม่อ่านออกเสียง",
   "interpretation.settings.spoken.voices": "เสียงอ่าน",
-  "interpretation.settings.spoken.voices_hint": "เสียงทั้งหมดทำงานบนคอมพิวเตอร์เครื่องนี้ คุณดาวน์โหลดเสียงเพิ่มเติมที่ดีขึ้นได้ในการตั้งค่าระบบ",
+  "interpretation.settings.spoken.voices_hint": "เสียงทั้งหมดทำงานบนคอมพิวเตอร์เครื่องนี้",
   "interpretation.settings.spoken.volume": "ระดับเสียง",
   "interpretation.settings.spot.bottom_center": "ล่างกลาง",
   "interpretation.settings.spot.bottom_left": "ล่างซ้าย",

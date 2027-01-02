@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "系统音色（{{name}}）",
   "interpretation.settings.spoken.voice_unread": "不读出来",
   "interpretation.settings.spoken.voices": "音色",
-  "interpretation.settings.spoken.voices_hint": "所有音色都在这台电脑上运行。可以在系统设置里下载更多、更好的音色。",
+  "interpretation.settings.spoken.voices_hint": "所有音色都在这台电脑上运行。",
   "interpretation.settings.spoken.volume": "音量",
   "interpretation.settings.spot.bottom_center": "底部居中",
   "interpretation.settings.spot.bottom_left": "左下",

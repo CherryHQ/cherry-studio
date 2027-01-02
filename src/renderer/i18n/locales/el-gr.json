@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Φωνή συστήματος ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Να μη διαβάζεται",
   "interpretation.settings.spoken.voices": "Φωνές",
-  "interpretation.settings.spoken.voices_hint": "Όλες οι φωνές λειτουργούν σε αυτόν τον υπολογιστή. Μπορείτε να κατεβάσετε περισσότερες και καλύτερες στις ρυθμίσεις συστήματος.",
+  "interpretation.settings.spoken.voices_hint": "Όλες οι φωνές λειτουργούν σε αυτόν τον υπολογιστή.",
   "interpretation.settings.spoken.volume": "Ένταση",
   "interpretation.settings.spot.bottom_center": "Κάτω στο κέντρο",
   "interpretation.settings.spot.bottom_left": "Κάτω αριστερά",

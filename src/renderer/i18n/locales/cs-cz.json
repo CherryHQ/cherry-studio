@@ -2839,7 +2839,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Systémový hlas ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Nečíst",
   "interpretation.settings.spoken.voices": "Hlasy",
-  "interpretation.settings.spoken.voices_hint": "Všechny hlasy běží v tomto počítači. Další a lepší si můžete stáhnout v nastavení systému.",
+  "interpretation.settings.spoken.voices_hint": "Všechny hlasy běží v tomto počítači.",
   "interpretation.settings.spoken.volume": "Hlasitost",
   "interpretation.settings.spot.bottom_center": "Dole uprostřed",
   "interpretation.settings.spot.bottom_left": "Vlevo dole",

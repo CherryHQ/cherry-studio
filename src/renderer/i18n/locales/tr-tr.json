@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Sistem sesi ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Okuma",
   "interpretation.settings.spoken.voices": "Sesler",
-  "interpretation.settings.spoken.voices_hint": "Tüm sesler bu bilgisayarda çalışır. Sistem ayarlarından daha fazla ve daha iyi ses indirebilirsiniz.",
+  "interpretation.settings.spoken.voices_hint": "Tüm sesler bu bilgisayarda çalışır.",
   "interpretation.settings.spoken.volume": "Ses düzeyi",
   "interpretation.settings.spot.bottom_center": "Alt orta",
   "interpretation.settings.spot.bottom_left": "Sol alt",

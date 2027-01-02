@@ -15,7 +15,7 @@ import { fakeAudio } from '@renderer/components/interpretation/spoken/__tests__/
 import i18n from '@renderer/i18n/resolver'
 import { voiceService } from '@renderer/services/voice'
 import type { SpokenTranslationState, SpokenVoiceList, SpokenVoiceOption } from '@shared/ai/interpretation'
-import { APPLE_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID } from '@shared/ai/localVoice'
+import { APPLE_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID, WINDOWS_TTS_MODEL_ID } from '@shared/ai/localVoice'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -23,7 +23,19 @@ vi.mock(
   '@renderer/ipc',
   async () => (await import('@renderer/components/interpretation/__tests__/captionFixtures')).captionIpc.module
 )
-vi.mock('@renderer/utils/platform', () => ({ isMac: true, isWin: false, isLinux: false, platform: 'darwin' }))
+const platformFixture = vi.hoisted(() => ({ platform: 'darwin' }))
+vi.mock('@renderer/utils/platform', () => ({
+  get platform() {
+    return platformFixture.platform
+  },
+  get isMac() {
+    return platformFixture.platform === 'darwin'
+  },
+  get isWin() {
+    return platformFixture.platform === 'win32'
+  },
+  isLinux: false
+}))
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/PreferenceService')
 vi.unmock('@data/hooks/usePreference')
@@ -83,14 +95,15 @@ function open(preferences: typeof storedPreferences.values = {}) {
 
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
+  platformFixture.platform = 'darwin'
   fakeAudio.install()
   preferenceService.clearCache()
   captionIpc.reset()
   Element.prototype.hasPointerCapture = () => false
   Element.prototype.scrollIntoView = vi.fn()
   voices = {
-    zh: { standard: TINGTING, voices: [TINGTING, MEIJIA, KOKORO] },
-    en: { standard: SAMANTHA, voices: [SAMANTHA] }
+    zh: { defaultSpeechModelId: APPLE_TTS_MODEL_ID, standard: TINGTING, voices: [TINGTING, MEIJIA, KOKORO] },
+    en: { defaultSpeechModelId: APPLE_TTS_MODEL_ID, standard: SAMANTHA, voices: [SAMANTHA] }
   }
   captionIpc.answer('ai.interpretation.engine.list', () => [])
   captionIpc.answer('ai.interpretation.engine.list_models', () => [])
@@ -190,7 +203,7 @@ describe('voices', () => {
 
   it('explains how to add a voice where the system has none, and opens its page', async () => {
     const openSettings = vi.spyOn(voiceService, 'openSystemVoiceSettings').mockResolvedValue()
-    voices.zh = { voices: [] }
+    voices.zh = { defaultSpeechModelId: APPLE_TTS_MODEL_ID, voices: [] }
     open()
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The system has no voice for Chinese')
@@ -200,17 +213,66 @@ describe('voices', () => {
     expect(openSettings).toHaveBeenCalledOnce()
   })
 
+  it('opens Windows speech settings when native voices are supported', async () => {
+    platformFixture.platform = 'win32'
+    const openSettings = vi.spyOn(voiceService, 'openSystemVoiceSettings').mockResolvedValue()
+    voices.zh = { defaultSpeechModelId: WINDOWS_TTS_MODEL_ID, voices: [] }
+    open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('choose “Add voices”')
+    await userEvent.click(screen.getByRole('button', { name: 'Open system voice settings' }))
+    expect(openSettings).toHaveBeenCalledOnce()
+    expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([])
+  })
+
+  it.each([
+    { scenario: 'the Windows ARM64 default is missing', defaultSpeechModelId: KOKORO_TTS_MODEL_ID, choice: undefined },
+    {
+      scenario: 'downloadable Kokoro was removed on Windows x64',
+      defaultSpeechModelId: WINDOWS_TTS_MODEL_ID,
+      choice: { modelId: KOKORO_TTS_MODEL_ID, voice: KOKORO.voice }
+    }
+  ])('opens Cherry Local Models when $scenario', async ({ defaultSpeechModelId, choice }) => {
+    platformFixture.platform = 'win32'
+    const openSettings = vi.spyOn(voiceService, 'openSystemVoiceSettings').mockResolvedValue()
+    const windowsVoice = voice('Windows voice', 'zh-CN', WINDOWS_TTS_MODEL_ID)
+    voices.zh = choice
+      ? { defaultSpeechModelId, standard: windowsVoice, voices: [windowsVoice] }
+      : { defaultSpeechModelId, voices: [] }
+    open(choice ? { [VOICES]: { zh: choice } } : {})
+    expect(await screen.findByRole('alert')).toHaveTextContent('settings for local models')
+    expect(await listen('Chinese')).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Local Models' }))
+    expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([{ path: '/settings/local-models' }])
+    expect(openSettings).not.toHaveBeenCalled()
+  })
+
   it('says that a chosen voice is missing instead of showing another one', async () => {
     open({ [VOICES]: { zh: { modelId: APPLE_TTS_MODEL_ID, voice: 'deleted' } } })
     expect(await screen.findByRole('alert')).toHaveTextContent('no longer on this computer')
     expect(await voiceOf('Chinese')).toHaveTextContent('The chosen voice is missing')
   })
 
-  it('claims nothing about voices that could not be listed', async () => {
-    captionIpc.answer('ai.interpretation.spoken.list_voices', () => Promise.reject(new Error('helper failed')))
+  it('offers retry when voice lookup fails and restores the preview when the lookup succeeds', async () => {
+    let failed = true
+    captionIpc.answer('ai.interpretation.spoken.list_voices', (input) => {
+      const { language } = input as { language: string }
+      if (language === 'zh' && failed) throw new IpcError(interpretationErrorCodes.engine_failed, 'engine_failed')
+      return voices[language]
+    })
     open()
     expect(await voiceOf('Chinese')).toHaveTextContent('System voice')
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(await screen.findByRole('alert')).toHaveTextContent('The voice operation failed.')
+    expect(screen.queryByRole('button', { name: 'Open system voice settings' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Local Models' })).toBeNull()
+    expect(await listen('Chinese')).toBeDisabled()
+
+    failed = false
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(await voiceOf('Chinese')).toHaveTextContent('System voice (Tingting)')
+    await userEvent.click(await listen('Chinese'))
+    await waitFor(() => expect(fakeAudio.heard()).toHaveLength(1))
+    expect(samples()).toEqual([{ language: 'zh', text: '译文会用这个声音读出来。' }])
   })
 })
 

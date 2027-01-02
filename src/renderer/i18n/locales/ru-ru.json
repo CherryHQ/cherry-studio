@@ -2878,7 +2878,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Системный голос ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Не читать",
   "interpretation.settings.spoken.voices": "Голоса",
-  "interpretation.settings.spoken.voices_hint": "Все голоса работают на этом компьютере. Другие голоса, в том числе более качественные, можно загрузить в настройках системы.",
+  "interpretation.settings.spoken.voices_hint": "Все голоса работают на этом компьютере.",
   "interpretation.settings.spoken.volume": "Громкость",
   "interpretation.settings.spot.bottom_center": "Внизу по центру",
   "interpretation.settings.spot.bottom_left": "Внизу слева",

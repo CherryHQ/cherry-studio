@@ -50,8 +50,9 @@ async function systemVoice(language: string, signal?: AbortSignal): Promise<Spok
 
 /** Every voice of this computer that can read a language. One that has to be downloaded first is left out. */
 export async function listSpokenVoices(language: string, signal?: AbortSignal): Promise<SpokenVoiceList> {
+  const { models, defaultSpeechModelId } = listVoiceModels()
   const voices: SpokenVoiceOption[] = []
-  for (const { id: modelId, resourceOperations } of listVoiceModels().models) {
+  for (const { id: modelId, resourceOperations } of models) {
     if (!isSpeechModelId(modelId)) continue
     if (resourceOperations.includes(VoiceResourceOperation.Download)) {
       const { status } = await getLocalVoiceStatus(modelId, {}, signal)
@@ -62,7 +63,10 @@ export async function listSpokenVoices(language: string, signal?: AbortSignal): 
       if (locale) voices.push({ modelId, voice, name, locale })
     }
   }
-  const usual = await systemVoice(language, signal).catch(() => undefined)
+  const usual = await systemVoice(language, signal).catch((error: unknown) => {
+    if (error instanceof VoiceRuntimeError && error.reason === 'voice_unavailable') return undefined
+    throw error
+  })
   const standard = voices.find(({ modelId, voice }) => modelId === usual?.modelId && voice === usual.voice)
-  return { voices, ...(standard && { standard }) }
+  return { defaultSpeechModelId, voices, ...(standard && { standard }) }
 }

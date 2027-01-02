@@ -2836,7 +2836,7 @@
   "interpretation.settings.spoken.voice_standard_named": "システムの声（{{name}}）",
   "interpretation.settings.spoken.voice_unread": "読み上げない",
   "interpretation.settings.spoken.voices": "声",
-  "interpretation.settings.spoken.voices_hint": "声はすべてこのコンピューター上で動作します。システム設定から、より多くの高品質な声をダウンロードできます。",
+  "interpretation.settings.spoken.voices_hint": "声はすべてこのコンピューター上で動作します。",
   "interpretation.settings.spoken.volume": "音量",
   "interpretation.settings.spot.bottom_center": "下中央",
   "interpretation.settings.spot.bottom_left": "左下",

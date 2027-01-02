@@ -2839,7 +2839,7 @@
   "interpretation.settings.spoken.voice_standard_named": "Vocea sistemului ({{name}})",
   "interpretation.settings.spoken.voice_unread": "Nu citi",
   "interpretation.settings.spoken.voices": "Voci",
-  "interpretation.settings.spoken.voices_hint": "Toate vocile rulează pe acest computer. Poți descărca mai multe, și mai bune, din setările sistemului.",
+  "interpretation.settings.spoken.voices_hint": "Toate vocile rulează pe acest computer.",
   "interpretation.settings.spoken.volume": "Volum",
   "interpretation.settings.spot.bottom_center": "Jos la mijloc",
   "interpretation.settings.spot.bottom_left": "Jos în stânga",

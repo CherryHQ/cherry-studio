@@ -17,7 +17,6 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { voiceService } from '@renderer/services/voice'
-import { isMac, isWin } from '@renderer/utils/platform'
 import type { SpokenVoiceOption } from '@shared/ai/interpretation'
 import {
   APPLE_TTS_MODEL_ID,
@@ -76,15 +75,22 @@ export function SpokenVoice({ language, choice, sample, onChoose }: Props) {
   const { t } = useTranslation()
   const name = useLanguageName()(language)
   // A voice may have been installed when people come back from the system settings.
-  const { data: list } = useSWR([LIST_VOICES, language], () => ipcApi.request(LIST_VOICES, { language }), {
+  const {
+    data: list,
+    error,
+    isValidating,
+    mutate
+  } = useSWR([LIST_VOICES, language], () => ipcApi.request(LIST_VOICES, { language }), {
     onError: (error: Error) => logger.error('Failed to list the voices of a language', error)
   })
   const voices = list?.voices ?? []
   const nameOf = useVoiceName(voices)
   const models = [...new Set(voices.map(({ modelId }) => modelId))]
   const value = choice === null ? UNREAD : choice ? valueOf(choice) : STANDARD
-  const gone = Boolean(list && choice && !voices.some((voice) => valueOf(voice) === value))
-  const missing = gone || Boolean(list && choice === undefined && !list.standard)
+  const gone = !error && Boolean(list && choice && !voices.some((voice) => valueOf(voice) === value))
+  const missing = gone || (!error && Boolean(list && choice === undefined && !list.standard))
+  const defaultModel = list?.defaultSpeechModelId
+  const systemModel = !choice || choice.modelId === defaultModel ? defaultModel : undefined
   const playing = sample?.language === language
 
   return (
@@ -137,7 +143,7 @@ export function SpokenVoice({ language, choice, sample, onChoose }: Props) {
           <Button
             variant="ghost"
             size="icon-sm"
-            disabled={!sample || choice === null || missing}
+            disabled={!sample || (!playing && (choice === null || missing || Boolean(error)))}
             aria-label={t(playing ? 'common.stop' : 'interpretation.settings.spoken.sample', { language: name })}
             title={t(playing ? 'common.stop' : 'interpretation.settings.spoken.sample', { language: name })}
             onClick={() => (playing ? sample?.stop() : void sample?.play(language))}>
@@ -145,26 +151,46 @@ export function SpokenVoice({ language, choice, sample, onChoose }: Props) {
           </Button>
         </div>
       </Setting>
-      {missing && <MissingVoice language={name} gone={gone} />}
+      {error ? (
+        <div className="mt-1 mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-muted px-3 py-2">
+          <p role="alert" className="flex min-w-0 flex-1 basis-72 items-start gap-2 text-sm">
+            <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+            {t('settings.voice.status.operation_failed')}
+          </p>
+          <Button variant="outline" size="sm" disabled={isValidating} onClick={() => void mutate()}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : missing ? (
+        <MissingVoice language={name} gone={gone} systemModel={systemModel} />
+      ) : null}
     </div>
   )
 }
 
 /** Why a language stays unread, and how to change that on this system. */
-function MissingVoice({ language, gone }: { readonly language: string; readonly gone: boolean }) {
+function MissingVoice({
+  language,
+  gone,
+  systemModel
+}: {
+  readonly language: string
+  readonly gone: boolean
+  readonly systemModel: LocalSpeechModelId | undefined
+}) {
   const { t } = useTranslation()
-  const system = isMac ? 'mac' : isWin ? 'windows' : 'other'
+  const system = systemModel === APPLE_TTS_MODEL_ID ? 'mac' : systemModel === WINDOWS_TTS_MODEL_ID ? 'windows' : 'other'
+  const reason = gone
+    ? t('interpretation.settings.spoken.voice_gone_notice', { language })
+    : system !== 'other'
+      ? t('interpretation.settings.spoken.voice_missing_notice', { language })
+      : undefined
   return (
     <div className="mt-1 mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-muted px-3 py-2">
       <p role="alert" className="flex min-w-0 flex-1 basis-72 items-start gap-2 text-sm">
         <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
         <span>
-          {t(
-            gone
-              ? 'interpretation.settings.spoken.voice_gone_notice'
-              : 'interpretation.settings.spoken.voice_missing_notice',
-            { language }
-          )}{' '}
+          {reason && `${reason} `}
           {t(INSTALL_TEXTS[system], { language })}
         </span>
       </p>
