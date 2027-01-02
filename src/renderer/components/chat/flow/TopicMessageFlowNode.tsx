@@ -1,6 +1,4 @@
-import { Handle, type NodeProps, Position } from '@xyflow/react'
-import dayjs from 'dayjs'
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Popover, PopoverAnchor, PopoverContent } from '@cherrystudio/ui'
@@ -14,7 +12,8 @@ import { sharedMessageToUIMessage, uiMessagesToPartsMap } from '@renderer/utils/
 import { cn } from '@renderer/utils/style'
 import type { MessageRole, MessageStatus } from '@shared/data/types/message'
 
-import type { TopicMessageFlowNodeModel } from './types'
+import { formatNodeTime, getModelShortLabel, getRoleLabel, getStatusLabel } from './topicMessageFlowPresentation'
+import type { TopicMessageFlowNodeData } from './types'
 
 const PREVIEW_OPEN_DELAY_MS = 300
 const PREVIEW_CLOSE_DELAY_MS = 120
@@ -39,40 +38,7 @@ const statusDotClassNames: Record<MessageStatus, string> = {
   paused: 'border border-border-strong bg-muted'
 }
 
-function getModelShortLabel(modelId?: string | null) {
-  if (!modelId) return ''
-
-  const value = modelId.trim()
-  if (!value) return ''
-
-  return value.split('/').at(-1)?.split(':').at(-1) ?? value
-}
-
-function formatNodeTime(createdAt: string) {
-  const value = dayjs(createdAt)
-  return value.isValid() ? value.format('MM/DD HH:mm') : createdAt || '-'
-}
-
-function useRoleLabel(role: MessageRole, isContextBoundary?: boolean) {
-  const { t } = useTranslation()
-
-  if (isContextBoundary) return t('chat.message.new.context')
-  if (role === 'user') return t('export.user')
-  if (role === 'assistant') return t('export.assistant')
-  return t('globalSearch.messageSearch.roles.system')
-}
-
-function useStatusLabel(status: MessageStatus, isAwaitingInput?: boolean) {
-  const { t } = useTranslation()
-
-  if (isAwaitingInput) return t('chat.message.flow.status.awaiting_input')
-  if (status === 'pending') return t('common.loading')
-  if (status === 'success') return t('common.completed')
-  if (status === 'error') return t('common.error')
-  return t('agent.tasks.status.paused')
-}
-
-interface TopicMessageFlowNodePreviewCardProps {
+export interface TopicMessageFlowNodePreviewCardProps {
   messageId: string
   open: boolean
   roleLabel: string
@@ -81,7 +47,7 @@ interface TopicMessageFlowNodePreviewCardProps {
   timeLabel: string
 }
 
-function TopicMessageFlowNodePreviewCard({
+export function TopicMessageFlowNodePreviewCard({
   messageId,
   open,
   roleLabel,
@@ -170,10 +136,132 @@ function TopicMessageFlowNodePreviewCard({
   )
 }
 
-const TopicMessageFlowNode = ({ data, selected }: NodeProps<TopicMessageFlowNodeModel>) => {
+export interface TopicMessageFlowHoverPopoverProps {
+  readonly hoveredNode: TopicMessageFlowNodeData | null
+  readonly anchorRect: DOMRect | null
+}
+
+export function TopicMessageFlowHoverPopover({ hoveredNode, anchorRect }: TopicMessageFlowHoverPopoverProps) {
   const { t } = useTranslation()
-  const roleLabel = useRoleLabel(data.role, data.isContextBoundary)
-  const statusLabel = useStatusLabel(data.status, data.isAwaitingInput)
+  const { clearTimeoutTimer, setTimeoutTimer } = useTimer()
+  const [openNode, setOpenNode] = useState<TopicMessageFlowNodeData | null>(null)
+  const [openRect, setOpenRect] = useState<DOMRect | null>(null)
+  const popoverHoveredRef = useRef(false)
+
+  const previewableNode =
+    hoveredNode && !hoveredNode.isAwaitingInput && !hoveredNode.isContextBoundary ? hoveredNode : null
+
+  useEffect(() => {
+    clearTimeoutTimer(PREVIEW_OPEN_TIMER_KEY)
+    clearTimeoutTimer(PREVIEW_CLOSE_TIMER_KEY)
+
+    if (previewableNode && anchorRect) {
+      if (openNode?.messageId === previewableNode.messageId) {
+        setOpenNode(previewableNode)
+        setOpenRect(anchorRect)
+        return
+      }
+      setTimeoutTimer(
+        PREVIEW_OPEN_TIMER_KEY,
+        () => {
+          setOpenNode(previewableNode)
+          setOpenRect(anchorRect)
+        },
+        PREVIEW_OPEN_DELAY_MS
+      )
+      return
+    }
+
+    if (openNode && !popoverHoveredRef.current) {
+      setTimeoutTimer(
+        PREVIEW_CLOSE_TIMER_KEY,
+        () => {
+          setOpenNode(null)
+          setOpenRect(null)
+        },
+        PREVIEW_CLOSE_DELAY_MS
+      )
+    }
+  }, [anchorRect, clearTimeoutTimer, openNode, previewableNode, setTimeoutTimer])
+
+  const handlePopoverEnter = useCallback(() => {
+    popoverHoveredRef.current = true
+    clearTimeoutTimer(PREVIEW_CLOSE_TIMER_KEY)
+  }, [clearTimeoutTimer])
+
+  const handlePopoverLeave = useCallback(() => {
+    popoverHoveredRef.current = false
+    clearTimeoutTimer(PREVIEW_OPEN_TIMER_KEY)
+    setTimeoutTimer(
+      PREVIEW_CLOSE_TIMER_KEY,
+      () => {
+        setOpenNode(null)
+        setOpenRect(null)
+      },
+      PREVIEW_CLOSE_DELAY_MS
+    )
+  }, [clearTimeoutTimer, setTimeoutTimer])
+
+  const open = Boolean(openNode && openRect)
+  if (!open || !openNode || !openRect) return null
+
+  const roleLabel = getRoleLabel(t, openNode.role, openNode.isContextBoundary)
+  const statusLabel = getStatusLabel(t, openNode.status, openNode.isAwaitingInput)
+  const modelLabel = getModelShortLabel(openNode.modelId)
+  const timeLabel = formatNodeTime(openNode.createdAt)
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          setOpenNode(null)
+          setOpenRect(null)
+        }
+      }}>
+      <PopoverAnchor asChild>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed"
+          style={{
+            left: openRect.left,
+            top: openRect.top,
+            width: openRect.width,
+            height: openRect.height
+          }}
+        />
+      </PopoverAnchor>
+      <PopoverContent
+        align="center"
+        className="z-80 max-h-[60vh] w-96 overflow-y-auto p-4"
+        onMouseEnter={handlePopoverEnter}
+        onMouseLeave={handlePopoverLeave}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        side="right"
+        sideOffset={10}>
+        <TopicMessageFlowNodePreviewCard
+          messageId={openNode.messageId}
+          modelLabel={modelLabel}
+          open={open}
+          roleLabel={roleLabel}
+          statusLabel={statusLabel}
+          timeLabel={timeLabel}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export interface TopicMessageFlowNodeProps {
+  id: string
+  data: TopicMessageFlowNodeData
+  selected?: boolean
+}
+
+const TopicMessageFlowNode = ({ data, selected }: TopicMessageFlowNodeProps) => {
+  const { t } = useTranslation()
+  const roleLabel = getRoleLabel(t, data.role, data.isContextBoundary)
+  const statusLabel = getStatusLabel(t, data.status, data.isAwaitingInput)
   const modelLabel = getModelShortLabel(data.modelId)
   const timeLabel = formatNodeTime(data.createdAt)
   const [open, setOpen] = useState(false)
@@ -245,8 +333,6 @@ const TopicMessageFlowNode = ({ data, selected }: NodeProps<TopicMessageFlowNode
           onMouseEnter={data.isAwaitingInput || data.isContextBoundary ? undefined : scheduleOpen}
           onMouseLeave={data.isAwaitingInput || data.isContextBoundary ? undefined : scheduleClose}
           onMouseMove={data.isAwaitingInput || data.isContextBoundary ? undefined : scheduleOpen}>
-          <Handle className="opacity-0" isConnectable={false} position={Position.Top} type="target" />
-
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <span
@@ -286,8 +372,6 @@ const TopicMessageFlowNode = ({ data, selected }: NodeProps<TopicMessageFlowNode
               {timeLabel}
             </time>
           </div>
-
-          <Handle className="opacity-0" isConnectable={false} position={Position.Bottom} type="source" />
         </div>
       </PopoverAnchor>
       <PopoverContent

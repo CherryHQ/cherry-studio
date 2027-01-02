@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { type TreeNode, TREE_OFF_PATH_DEPTH_LIMIT } from '@shared/data/types/message'
 
 import { buildTopicMessageFlowGraph } from '../topicMessageFlowGraph'
-import { layoutTopicMessageFlowGraph } from '../topicMessageFlowLayout'
+import { clearTopicMessageFlowLayoutCache, layoutTopicMessageFlowGraph } from '../topicMessageFlowLayout'
 import type {
   TopicMessageFlowEdgeModel,
   TopicMessageFlowGraph,
@@ -81,6 +81,68 @@ function getEdge(edges: TopicMessageFlowEdgeModel[], source: string, target: str
 }
 
 describe('topicMessageFlowLayout', () => {
+  beforeEach(() => {
+    clearTopicMessageFlowLayoutCache()
+  })
+
+  it('keeps idle active-path edges static and animates only actively streaming edges', () => {
+    const idleLayout = layoutTopicMessageFlowGraph(
+      createGraph({
+        nodes: [
+          createNode('u1', null, { role: 'user', status: 'success', isOnActivePath: true, isInactiveBranch: false }),
+          createNode('a1', 'u1', {
+            role: 'assistant',
+            status: 'success',
+            isActive: true,
+            isOnActivePath: true,
+            isInactiveBranch: false
+          })
+        ],
+        edges: [createEdge('u1', 'a1', { isActivePath: true })],
+        activeNodeId: 'a1'
+      })
+    )
+    expect(getEdge(idleLayout.edges, 'u1', 'a1').animated).toBe(false)
+
+    const streamingLayout = layoutTopicMessageFlowGraph(
+      createGraph({
+        nodes: [
+          createNode('u1', null, { role: 'user', status: 'success', isOnActivePath: true, isInactiveBranch: false }),
+          createNode('a1', 'u1', {
+            role: 'assistant',
+            status: 'pending',
+            isActive: true,
+            isOnActivePath: true,
+            isInactiveBranch: false
+          })
+        ],
+        edges: [createEdge('u1', 'a1', { isActivePath: true })],
+        activeNodeId: 'a1'
+      })
+    )
+    expect(getEdge(streamingLayout.edges, 'u1', 'a1').animated).toBe(true)
+
+    const updatedPreviewLayout = layoutTopicMessageFlowGraph(
+      createGraph({
+        nodes: [
+          createNode('u1', null, { role: 'user', status: 'success', isOnActivePath: true, isInactiveBranch: false }),
+          createNode('a1', 'u1', {
+            role: 'assistant',
+            status: 'pending',
+            preview: 'Streaming token update',
+            isActive: true,
+            isOnActivePath: true,
+            isInactiveBranch: false
+          })
+        ],
+        edges: [createEdge('u1', 'a1', { isActivePath: true })],
+        activeNodeId: 'a1'
+      })
+    )
+    expect(getNode(updatedPreviewLayout.nodes, 'a1').position).toEqual(getNode(streamingLayout.nodes, 'a1').position)
+    expect(getNode(updatedPreviewLayout.nodes, 'a1').data.preview).toBe('Streaming token update')
+  })
+
   it('lays out the deepest off-path branch the tree endpoint returns', () => {
     const treeNode = (id: string, parentId: string, role: TreeNode['role']): TreeNode => ({
       id,

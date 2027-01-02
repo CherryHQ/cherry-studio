@@ -5,21 +5,13 @@ import type { ReactElement, ReactNode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import TopicMessageFlowNode from '../TopicMessageFlowNode'
-import { TOPIC_MESSAGE_FLOW_NODE_TYPE, type TopicMessageFlowNodeData } from '../types'
+import type { TopicMessageFlowNodeData } from '../types'
 
 const mocks = vi.hoisted(() => ({ useQuery: vi.fn() }))
 
 vi.mock('@data/hooks/useDataApi', () => ({
   useQuery: mocks.useQuery,
   useDataChange: vi.fn()
-}))
-
-vi.mock('@xyflow/react', () => ({
-  Handle: () => <span data-testid="flow-handle" />,
-  Position: {
-    Bottom: 'bottom',
-    Top: 'top'
-  }
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
@@ -68,22 +60,7 @@ const nodeData: TopicMessageFlowNodeData = {
 }
 
 function renderNode(overrides: Partial<TopicMessageFlowNodeData> = {}) {
-  return render(
-    <TopicMessageFlowNode
-      data={{ ...nodeData, ...overrides }}
-      deletable={true}
-      draggable={true}
-      dragging={false}
-      id="message-1"
-      isConnectable={false}
-      positionAbsoluteX={0}
-      positionAbsoluteY={0}
-      selectable={true}
-      selected={false}
-      type={TOPIC_MESSAGE_FLOW_NODE_TYPE}
-      zIndex={0}
-    />
-  )
+  return render(<TopicMessageFlowNode data={{ ...nodeData, ...overrides }} id="message-1" selected={false} />)
 }
 
 let originalLanguage: string

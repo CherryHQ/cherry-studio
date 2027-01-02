@@ -1,6 +1,5 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, render, renderHook, screen } from '@testing-library/react'
-import type * as XyFlowModule from '@xyflow/react'
 import { Activity, type ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +12,7 @@ import {
   layoutTopicMessageFlowGraph,
   TOPIC_MESSAGE_FLOW_NODE_SIZE
 } from '@renderer/components/chat/flow'
+import type * as GraphCanvasModule from '@renderer/components/graphCanvas'
 import type { TreeResponse } from '@shared/data/types/message'
 
 import TopicBranchPanel from '../TopicBranchPanel'
@@ -25,30 +25,39 @@ const { setViewport, defaultViewports, flowInstances } = vi.hoisted(() => ({
   flowInstances: [] as object[]
 }))
 
-vi.mock('@xyflow/react', async (importOriginal) => {
-  const actual = await importOriginal<typeof XyFlowModule>()
+vi.mock('@renderer/components/graphCanvas', async (importOriginal) => {
+  const actual = await importOriginal<typeof GraphCanvasModule>()
   const React = await import('react')
   return {
     ...actual,
-    Controls: () => null,
-    MiniMap: () => null,
-    ReactFlow: ({
+    GraphCanvas: ({
       children,
-      defaultViewport,
-      onInit
+      initialViewport,
+      onInit,
+      testId
     }: {
-      children: ReactNode
-      defaultViewport: Viewport
-      onInit: (instance: { setViewport: typeof setViewport }) => void
+      children?: ReactNode
+      initialViewport?: Viewport
+      onInit?: (instance: { setViewport: typeof setViewport; getNodeScreenRect: () => null }) => void
+      testId?: string
     }) => {
-      defaultViewports.push(defaultViewport)
-      const [instance] = React.useState(() => ({ setViewport }))
+      if (initialViewport) defaultViewports.push(initialViewport)
+      const [instance] = React.useState(() => ({
+        setViewport,
+        fitView: vi.fn(),
+        zoomIn: vi.fn(),
+        zoomOut: vi.fn(),
+        getViewport: () => initialViewport ?? { x: 0, y: 0, zoom: 1 },
+        getNodeScreenRect: () => null
+      }))
       React.useEffect(() => {
         flowInstances.push(instance)
-        onInit(instance)
+        onInit?.(instance)
       }, [instance, onInit])
       return (
-        <div data-testid="react-flow" data-default-viewport={JSON.stringify(defaultViewport)}>
+        <div
+          data-testid={testId ?? 'topic-message-flow-canvas'}
+          data-default-viewport={JSON.stringify(initialViewport)}>
           {children}
         </div>
       )
@@ -167,7 +176,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     const { rerender } = render(pane(true, 'cycle:0'), { wrapper })
     await flushFrame()
     expect(setViewport).toHaveBeenLastCalledWith(getCenteredViewport(cached, 'long-11').viewport, { duration: 0 })
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const instance = flowInstances.at(-1)
     rerender(pane(false, 'cycle:0'))
     let pendingMutation!: Promise<unknown>
@@ -187,7 +196,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     await act(async () => opening.reject(new Error('Superseded opening read failed')))
     await flushFrame()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect(flow).toBeVisible()
     expect(flowInstances.at(-1)).toBe(instance)
     const appliedBeforeReplacement = setViewport.mock.calls.length
@@ -211,7 +220,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     await flushFrame()
     await flushFrame()
     expect(setViewport).toHaveBeenCalledTimes(appliedBeforeReplacement + 1)
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect(flowInstances.every((value) => value === instance)).toBe(true)
     expect(get).toHaveBeenCalledTimes(2)
   })
@@ -241,7 +250,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect(setViewport).toHaveBeenCalledExactlyOnceWith(getCenteredViewport(cached, 'long-11').viewport, {
       duration: 0
     })
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const instance = flowInstances.at(-1)
     setViewport.mockClear()
     get.mockReset()
@@ -262,7 +271,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect(top).toBeGreaterThanOrEqual(0)
     expect(left + TOPIC_MESSAGE_FLOW_NODE_SIZE.width * applied.zoom).toBeLessThanOrEqual(canvasSize.width)
     expect(top + TOPIC_MESSAGE_FLOW_NODE_SIZE.height * applied.zoom).toBeLessThanOrEqual(canvasSize.height)
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect(flowInstances.at(-1)).toBe(instance)
     const previousViewport = flow.getAttribute('data-default-viewport')
     setViewport.mockClear()
@@ -277,7 +286,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
       await flushFrame()
       await flushFrame()
       expect(setViewport).not.toHaveBeenCalled()
-      expect(screen.getByTestId('react-flow')).toBe(flow)
+      expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
       expect(flow).toHaveAttribute('data-default-viewport', previousViewport)
       expect(flowInstances.every((value) => value === instance)).toBe(true)
     }
@@ -317,7 +326,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     const { rerender } = render(pane(true, 'cycle:0'), { wrapper })
     await flushFrame()
     expect(setViewport).toHaveBeenLastCalledWith(getCenteredViewport(cached, 'long-11').viewport, { duration: 0 })
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const instance = flowInstances.at(-1)
     const previousViewport = flow.getAttribute('data-default-viewport')
     rerender(pane(false, 'cycle:0'))
@@ -346,7 +355,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     await act(async () => opening.resolve(cached))
     await flushFrame()
     expect.soft(setViewport).not.toHaveBeenCalled()
-    expect.soft(screen.getByTestId('react-flow')).toBe(flow)
+    expect.soft(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect.soft(flowInstances.at(-1)).toBe(instance)
     expect.soft(flow).toHaveAttribute('data-default-viewport', previousViewport)
 
@@ -357,7 +366,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     await flushFrame()
     const { node, viewport } = getCenteredViewport(refreshed, 'short-sibling')
     expect(setViewport).toHaveBeenCalledExactlyOnceWith(viewport, { duration: 0 })
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect(flowInstances.at(-1)).toBe(instance)
     const applied = setViewport.mock.calls.at(-1)![0] as Viewport
     const left = node.position.x * applied.zoom + applied.x
@@ -400,7 +409,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     const { rerender } = render(<TopicBranchPanel open topicId="topic-1" focusKey="cycle:0" />, { wrapper })
     await flushFrame()
     expect(setViewport).toHaveBeenLastCalledWith(getCenteredViewport(cached, 'long-11').viewport, { duration: 0 })
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const previousViewport = flow.getAttribute('data-default-viewport')
     rerender(<TopicBranchPanel open={false} topicId="topic-1" focusKey="cycle:0" />)
     await flushFrame()
@@ -418,7 +427,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     await act(async () => opening.resolve(cached))
     await flushFrame()
     expect.soft(setViewport).not.toHaveBeenCalled()
-    expect.soft(screen.getByTestId('react-flow')).toBe(flow)
+    expect.soft(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect.soft(flow).toHaveAttribute('data-default-viewport', previousViewport)
 
     await act(async () => replacement.resolve(refreshed))
@@ -428,7 +437,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect(setViewport.mock.calls.map(([value]) => value)).not.toContainEqual(
       getCenteredViewport(cached, 'long-11').viewport
     )
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     const applied = setViewport.mock.calls.at(-1)![0] as Viewport
     const left = node.position.x * applied.zoom + applied.x
     const top = node.position.y * applied.zoom + applied.y
@@ -474,7 +483,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     MockUseDataApiUtils.mockQueryResult('/topics/:topicId/tree', { data: initial, isRefreshing: false, refetch })
     const { rerender } = render(<TopicBranchPanel open topicId="topic-1" focusKey="cycle:0" />)
     await flushFrame()
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const appliedCount = setViewport.mock.calls.length
 
     MockUseDataApiUtils.mockQueryResult('/topics/:topicId/tree', { data: cached, isRefreshing: true, refetch })
@@ -486,7 +495,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect.soft(defaultViewports).not.toContainEqual(staleViewport)
     expect.soft(setViewport.mock.calls.map(([value]) => value)).not.toContainEqual(staleViewport)
     expect.soft(refetch).toHaveBeenCalledTimes(2)
-    expect.soft(screen.getByTestId('react-flow')).toBe(flow)
+    expect.soft(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
 
     await act(async () => refresh.resolve(refreshed))
     await flushFrame()
@@ -506,7 +515,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect(top).toBeGreaterThanOrEqual(0)
     expect(left + TOPIC_MESSAGE_FLOW_NODE_SIZE.width * applied.zoom).toBeLessThanOrEqual(canvasSize.width)
     expect(top + TOPIC_MESSAGE_FLOW_NODE_SIZE.height * applied.zoom).toBeLessThanOrEqual(canvasSize.height)
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect(refetch).toHaveBeenCalledTimes(2)
   })
 
@@ -572,7 +581,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     await flushFrame()
     expect(defaultViewports).not.toContainEqual(staleViewport)
     expect(setViewport.mock.calls.map(([value]) => value)).not.toContainEqual(staleViewport)
-    expect(screen.queryByTestId('react-flow')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('topic-message-flow-canvas')).not.toBeInTheDocument()
 
     await act(async () => refresh.resolve(refreshed))
     MockUseDataApiUtils.mockQueryResult('/topics/:topicId/tree', { data: refreshed, isRefreshing: false, refetch })
@@ -590,7 +599,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect(left + TOPIC_MESSAGE_FLOW_NODE_SIZE.width * applied.zoom).toBeLessThanOrEqual(canvasSize.width)
     expect(top + TOPIC_MESSAGE_FLOW_NODE_SIZE.height * applied.zoom).toBeLessThanOrEqual(canvasSize.height)
 
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const viewSignature = flow.getAttribute('data-default-viewport')
     const appliedCount = setViewport.mock.calls.length
     // Active-change refocusing is covered by T2: "refocuses once when rendered active changes within a consumed open cycle".
@@ -601,7 +610,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
       rerender(<TopicBranchPanel open topicId="topic-1" focusKey="cycle:1" />)
       await flushFrame()
       expect(setViewport).toHaveBeenCalledTimes(appliedCount)
-      expect(screen.getByTestId('react-flow')).toBe(flow)
+      expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
       expect(flow).toHaveAttribute('data-default-viewport', viewSignature)
       expect(refetch).toHaveBeenCalledTimes(1)
     }
@@ -615,7 +624,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     MockUseDataApiUtils.mockQueryResult('/topics/:topicId/tree', { data: cached, refetch })
     const { rerender } = render(<TopicBranchPanel open topicId="topic-1" focusKey="cycle:0" />)
     await flushFrame()
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const previousSignature = flow.getAttribute('data-default-viewport')
     const appliedCount = setViewport.mock.calls.length
 
@@ -623,7 +632,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     rerender(<TopicBranchPanel open={false} topicId="topic-1" focusKey="cycle:0" />)
     rerender(<TopicBranchPanel open topicId="topic-1" focusKey="cycle:1" />)
     await flushFrame()
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
     expect(flow).toHaveAttribute('data-default-viewport', previousSignature)
     expect(setViewport).toHaveBeenCalledTimes(appliedCount)
 
@@ -636,7 +645,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect(setViewport).toHaveBeenLastCalledWith(getCenteredViewport(refreshed, 'short-sibling').viewport, {
       duration: 0
     })
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
   })
 
   // Refresh failures must keep the cached tree usable, including SWR's resolved-cache error path.
@@ -665,7 +674,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
       rerender(<TopicBranchPanel open topicId="topic-1" focusKey="cycle:0" />)
       await flushFrame()
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-      expect(screen.getByTestId('react-flow')).toBeInTheDocument()
+      expect(screen.getByTestId('topic-message-flow-canvas')).toBeInTheDocument()
       expect(setViewport).toHaveBeenCalledExactlyOnceWith(getCenteredViewport(cached, 'short-sibling').viewport, {
         duration: 0
       })
@@ -713,7 +722,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     MockUseDataApiUtils.mockQueryResult('/topics/:topicId/tree', { data: initial, refetch })
     const { rerender } = render(<TopicBranchPanel open topicId="topic-1" focusKey="docked" />)
     await flushFrame()
-    const flow = screen.getByTestId('react-flow')
+    const flow = screen.getByTestId('topic-message-flow-canvas')
     const appliedCount = setViewport.mock.calls.length
     MockUseDataApiUtils.mockQueryResult('/topics/:topicId/tree', { data: cached, refetch })
     rerender(<TopicBranchPanel open topicId="topic-1" focusKey="maximized" />)
@@ -731,7 +740,7 @@ describe('TopicBranchPanel focus with the production graph and canvas', () => {
     expect(setViewport).toHaveBeenLastCalledWith(getCenteredViewport(refreshed, 'short-sibling').viewport, {
       duration: 0
     })
-    expect(screen.getByTestId('react-flow')).toBe(flow)
+    expect(screen.getByTestId('topic-message-flow-canvas')).toBe(flow)
   })
 
   // An uncached first open still has to locate the active node after loading finishes.

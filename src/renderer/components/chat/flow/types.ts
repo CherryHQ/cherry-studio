@@ -1,5 +1,3 @@
-import type { Edge, Node } from '@xyflow/react'
-
 import type { MessageRole, MessageStatus } from '@shared/data/types/message'
 
 export const TOPIC_MESSAGE_FLOW_NODE_TYPE = 'topicMessage'
@@ -54,9 +52,40 @@ export interface TopicMessageFlowGraph {
   stats: TopicMessageFlowStats
 }
 
-export type TopicMessageFlowNodeModel = Node<TopicMessageFlowNodeData, typeof TOPIC_MESSAGE_FLOW_NODE_TYPE>
+export interface TopicMessageFlowNodeModel {
+  id: string
+  type: typeof TOPIC_MESSAGE_FLOW_NODE_TYPE
+  position: { x: number; y: number }
+  width?: number
+  height?: number
+  measured?: { width?: number; height?: number }
+  selected?: boolean
+  data: TopicMessageFlowNodeData
+}
 
-export type TopicMessageFlowEdgeModel = Edge<TopicMessageFlowEdgeData, 'smoothstep'>
+export interface TopicMessageFlowEdgeStyle {
+  stroke?: string
+  strokeWidth?: number
+  strokeDasharray?: string
+  opacity?: number
+}
+
+export interface TopicMessageFlowEdgeModel {
+  id: string
+  source: string
+  target: string
+  type?: 'smoothstep'
+  animated?: boolean
+  selectable?: boolean
+  interactionWidth?: number
+  markerEnd?: {
+    color: string
+    width: number
+    height: number
+  }
+  style?: TopicMessageFlowEdgeStyle
+  data?: TopicMessageFlowEdgeData
+}
 
 export interface TopicMessageFlowLayout {
   nodes: TopicMessageFlowNodeModel[]

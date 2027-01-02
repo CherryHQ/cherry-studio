@@ -1,5 +1,6 @@
 import { graphlib, layout, type OrderConstraint } from '@dagrejs/dagre'
-import { MarkerType, Position } from '@xyflow/react'
+
+import type { MessageStatus } from '@shared/data/types/message'
 
 import type {
   TopicMessageFlowEdgeModel,
@@ -35,23 +36,36 @@ const EDGE_COLORS: Record<TopicMessageFlowEdgeState, string> = {
   sibling: 'var(--border)'
 }
 
-export function layoutTopicMessageFlowGraph(graph: TopicMessageFlowGraph): TopicMessageFlowLayout {
-  const depthById = getDepthById(graph)
-  const orderedNodes = [...graph.nodes].sort((a, b) => compareGraphNodes(a, b, depthById))
-  const orderConstraints = buildSiblingOrderConstraints(orderedNodes)
-  const nodeOrder = new Map(orderedNodes.map((node, index) => [node.id, index]))
-  const visibleEdges = getVisibleEdges({ ...graph, nodes: orderedNodes }).sort((a, b) =>
-    compareGraphEdges(a, b, nodeOrder)
-  )
-  if (orderedNodes.length === 0) {
-    return {
-      nodes: [],
-      edges: [],
-      activeNodeId: graph.activeNodeId,
-      stats: graph.stats
-    }
+const MAX_TOPOLOGY_CACHE_ENTRIES = 12
+const topologyPositionCache = new Map<string, ReadonlyMap<string, { readonly x: number; readonly y: number }>>()
+
+export function clearTopicMessageFlowLayoutCache(): void {
+  topologyPositionCache.clear()
+}
+
+function buildTopologyKey(
+  orderedNodes: readonly TopicMessageFlowGraph['nodes'][number][],
+  visibleEdges: readonly TopicMessageFlowGraphEdge[]
+): string {
+  const nodePart = orderedNodes.map((node) => `${node.id}:${node.parentId ?? ''}`).join('\x1f')
+  const edgePart = visibleEdges.map((edge) => `${edge.source}>${edge.target}`).join('\x1f')
+  return `${nodePart}\x1e${edgePart}`
+}
+
+function computePositions(
+  orderedNodes: TopicMessageFlowGraph['nodes'],
+  visibleEdges: TopicMessageFlowGraphEdge[]
+): ReadonlyMap<string, { readonly x: number; readonly y: number }> {
+  const topologyKey = buildTopologyKey(orderedNodes, visibleEdges)
+  const cached = topologyPositionCache.get(topologyKey)
+  if (cached) {
+    // Refresh insertion order for LRU retention.
+    topologyPositionCache.delete(topologyKey)
+    topologyPositionCache.set(topologyKey, cached)
+    return cached
   }
 
+  const orderConstraints = buildSiblingOrderConstraints(orderedNodes)
   const dagreGraph = new graphlib.Graph()
     .setGraph({
       rankdir: 'TB',
@@ -69,24 +83,56 @@ export function layoutTopicMessageFlowGraph(graph: TopicMessageFlowGraph): Topic
 
   layout(dagreGraph, { constraints: orderConstraints })
 
-  const nodes = orderedNodes.map((node): TopicMessageFlowNodeModel => {
+  const positions = new Map<string, { readonly x: number; readonly y: number }>()
+  for (const node of orderedNodes) {
     const positioned = dagreGraph.node(node.id)
-
-    return toReactFlowNode(node, {
+    positions.set(node.id, {
       x: positioned.x - TOPIC_MESSAGE_FLOW_NODE_SIZE.width / 2,
       y: positioned.y - TOPIC_MESSAGE_FLOW_NODE_SIZE.height / 2
     })
+  }
+
+  if (topologyPositionCache.size >= MAX_TOPOLOGY_CACHE_ENTRIES) {
+    const oldestKey = topologyPositionCache.keys().next().value
+    if (oldestKey !== undefined) topologyPositionCache.delete(oldestKey)
+  }
+  topologyPositionCache.set(topologyKey, positions)
+  return positions
+}
+
+export function layoutTopicMessageFlowGraph(graph: TopicMessageFlowGraph): TopicMessageFlowLayout {
+  const depthById = getDepthById(graph)
+  const orderedNodes = [...graph.nodes].sort((a, b) => compareGraphNodes(a, b, depthById))
+  const nodeOrder = new Map(orderedNodes.map((node, index) => [node.id, index]))
+  const visibleEdges = getVisibleEdges({ ...graph, nodes: orderedNodes }).sort((a, b) =>
+    compareGraphEdges(a, b, nodeOrder)
+  )
+  if (orderedNodes.length === 0) {
+    return {
+      nodes: [],
+      edges: [],
+      activeNodeId: graph.activeNodeId,
+      stats: graph.stats
+    }
+  }
+
+  const positions = computePositions(orderedNodes, visibleEdges)
+  const statusByNodeId = new Map<string, MessageStatus>(orderedNodes.map((node) => [node.id, node.data.status]))
+
+  const nodes = orderedNodes.map((node): TopicMessageFlowNodeModel => {
+    const pos = positions.get(node.id) ?? { x: 0, y: 0 }
+    return toFlowNode(node, { x: pos.x, y: pos.y })
   })
 
   return {
     nodes,
-    edges: visibleEdges.map(toReactFlowEdge),
+    edges: visibleEdges.map((edge) => toFlowEdge(edge, statusByNodeId)),
     activeNodeId: graph.activeNodeId,
     stats: graph.stats
   }
 }
 
-function toReactFlowNode(
+function toFlowNode(
   node: TopicMessageFlowGraph['nodes'][number],
   position: TopicMessageFlowNodeModel['position']
 ): TopicMessageFlowNodeModel {
@@ -95,25 +141,20 @@ function toReactFlowNode(
     type: TOPIC_MESSAGE_FLOW_NODE_TYPE,
     position,
     data: { ...node.data },
-    sourcePosition: Position.Bottom,
-    targetPosition: Position.Top,
-    draggable: false,
-    connectable: false,
-    selectable: true,
     width: TOPIC_MESSAGE_FLOW_NODE_SIZE.width,
-    height: TOPIC_MESSAGE_FLOW_NODE_SIZE.height,
-    initialWidth: TOPIC_MESSAGE_FLOW_NODE_SIZE.width,
-    initialHeight: TOPIC_MESSAGE_FLOW_NODE_SIZE.height,
-    style: {
-      width: TOPIC_MESSAGE_FLOW_NODE_SIZE.width,
-      height: TOPIC_MESSAGE_FLOW_NODE_SIZE.height
-    }
+    height: TOPIC_MESSAGE_FLOW_NODE_SIZE.height
   }
 }
 
-function toReactFlowEdge(edge: TopicMessageFlowGraphEdge): TopicMessageFlowEdgeModel {
+function toFlowEdge(
+  edge: TopicMessageFlowGraphEdge,
+  statusByNodeId: ReadonlyMap<string, MessageStatus>
+): TopicMessageFlowEdgeModel {
   const state = getEdgeState(edge)
   const color = EDGE_COLORS[state]
+  const isActivelyStreaming =
+    state === 'active' &&
+    (statusByNodeId.get(edge.source) === 'pending' || statusByNodeId.get(edge.target) === 'pending')
 
   return {
     id: edge.id,
@@ -124,11 +165,10 @@ function toReactFlowEdge(edge: TopicMessageFlowGraphEdge): TopicMessageFlowEdgeM
       ...edge.data,
       state
     },
-    animated: state === 'active',
+    animated: isActivelyStreaming,
     selectable: false,
     interactionWidth: state === 'active' ? 20 : 12,
     markerEnd: {
-      type: MarkerType.ArrowClosed,
       color,
       width: 16,
       height: 16
