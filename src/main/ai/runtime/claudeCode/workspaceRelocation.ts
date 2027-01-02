@@ -59,7 +59,10 @@ export const claudeWorkspaceRelocation: RuntimeWorkspaceRelocation = {
       const id = checkpoint?.runtimeSessionId ?? row.resumeToken
       if (typeof id !== 'string') continue
       if (!z.uuid().safeParse(id).success) throw new Error('Invalid native session identity')
-      const configDir = checkpoint?.configDir ?? configDirs.get(`${row.sessionId}:${id}`)
+      const configDir =
+        checkpoint?.configDir ??
+        (oldPath === newPath ? row.configDir : undefined) ??
+        configDirs.get(`${row.sessionId}:${id}`)
       if (!configDir || configDir === oldConfig) claudeHistory.push({ id, checkpoint })
     }
     const claudeProjects = new Set<string>()
@@ -107,6 +110,7 @@ export const claudeWorkspaceRelocation: RuntimeWorkspaceRelocation = {
       if (checkpoint?.messageUuid && !entries.some((entry) => entry.uuid === checkpoint.messageUuid))
         throw new Error('Claude checkpoint history missing')
     }
+    if (oldPath === newPath) return checkpoints
     const configFile = path.join(newConfig, '.claude.json')
     await assertAvailable(configFile)
     if (await exists(configFile)) {

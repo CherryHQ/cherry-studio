@@ -13,8 +13,11 @@ import {
   seedSessionRoot
 } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -22,6 +25,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -62,7 +66,7 @@ vi.mock('../../runtime/claudeCode/relocationWorker?nodeWorker', async () => {
         worker.emit('message', {
           result: workerMocks.keys ?? {
             oldKey: `old-${basename(workerData.oldCwd)}`,
-            newKey: `new-${basename(workerData.newCwd)}`
+            newKey: `${workerData.oldCwd === workerData.newCwd ? 'old' : 'new'}-${basename(workerData.newCwd)}`
           }
         })
       )
@@ -168,6 +172,255 @@ describe('system workspace relocation', () => {
       })
     }).persistAssistant({ status, finalMessage: { id, role: 'assistant', parts: [{ type: 'text', text: status }] } })
   }
+
+  it.each([false, true])(
+    'resumes copied folder sessions after SQLite reopen (checkpoint: %s)',
+    async (withCheckpoint) => {
+      const system = await createWorkspace('claude-code')
+      const folder = await createWorkspace('claude-code')
+      const folderPath = path.join(temporaryRoot, 'project')
+      await mkdir(folderPath)
+      dbh.db
+        .update(agentWorkspaceTable)
+        .set({ type: 'user', path: folderPath })
+        .where(eq(agentWorkspaceTable.id, folder.id))
+        .run()
+      const oldRoot = path.join(temporaryRoot, 'old', 'Data', 'Agents')
+      const oldConfig = path.join(oldRoot, '.claude')
+      const newConfig = path.join(root, '.claude')
+      const source = await readFile(path.resolve('src/main/ai/runtime/claudeCode/relocationWorker.ts'), 'utf8')
+      workerMocks.source = stripTypeScriptTypes(source).replaceAll(
+        '@anthropic-ai/claude-agent-sdk',
+        pathToFileURL(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk')).href
+      )
+      const { default: createWorker } = await import('../../runtime/claudeCode/relocationWorker?nodeWorker')
+      const states: Array<{
+        workspace: Awaited<ReturnType<typeof createWorkspace>>
+        nativeId: string
+        context: ReturnType<typeof agentSessionContextService.reserveBranchTx>
+        messageId: string
+        file: string
+        contents: string
+      }> = []
+      for (const workspace of [system, { ...folder, oldPath: folderPath }]) {
+        const nativeId = randomUUID()
+        const boundary = randomUUID()
+        const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId: workspace.sessionId,
+          runtimeKind: 'claude-code',
+          runtimeMeta: { configDir: oldConfig, injectedPromptHash: 'preserved' },
+          nativeThreadId: nativeId,
+          status: 'active'
+        })
+        const messageId = randomUUID()
+        agentSessionMessageService.saveMessage({
+          sessionId: workspace.sessionId,
+          contextId: context.id,
+          ...(withCheckpoint
+            ? {
+                runtimeAnchor: {
+                  checkpoint: {
+                    runtime: 'claude-code',
+                    runtimeSessionId: nativeId,
+                    messageUuid: boundary,
+                    configDir: oldConfig
+                  },
+                  excludedMessageIds: ['preserved']
+                }
+              }
+            : {}),
+          message: {
+            id: messageId,
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'Preserved reply' }] }
+          }
+        })
+        const keys = (await runForkWorker(
+          createWorker({ workerData: { oldCwd: workspace.oldPath, newCwd: workspace.oldPath } }),
+          new AbortController().signal
+        )) as { oldKey: string }
+        const file = path.join(oldConfig, 'projects', keys.oldKey, `${nativeId}.jsonl`)
+        const contents =
+          JSON.stringify({
+            type: 'assistant',
+            sessionId: nativeId,
+            uuid: boundary,
+            message: { content: 'Preserved reply' }
+          }) + '\n'
+        await mkdir(path.dirname(file), { recursive: true })
+        await writeFile(file, contents)
+        states.push({ workspace, nativeId, context, messageId, file, contents })
+        expect(resolveClaudeResumeToken(workspace.sessionId, oldConfig)).toBe(nativeId)
+      }
+      const customConfig = path.join(temporaryRoot, 'custom', 'Data', 'Agents', '.claude')
+      const customContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: folder.sessionId,
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: customConfig },
+        nativeThreadId: randomUUID(),
+        status: 'pending'
+      })
+      const orphanContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: folder.sessionId,
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: oldConfig },
+        nativeThreadId: randomUUID(),
+        status: 'active'
+      })
+      const projectConfig = JSON.stringify({ projects: { [folderPath + path.sep]: { marker: 'preserved' } } })
+      await writeFile(path.join(oldConfig, '.claude.json'), projectConfig)
+      const oldProfile = path.join(temporaryRoot, 'old')
+      const database = path.join(oldProfile, 'cherry.db')
+      await dbh.sqlite.backup(database)
+      await cp(oldProfile, path.join(temporaryRoot, 'new'), { recursive: true })
+      await rename(oldProfile, `${oldProfile}-disconnected`)
+      let sqlite: Database.Database | undefined
+      function openCopiedDatabase() {
+        sqlite = new Database(path.join(temporaryRoot, 'new', 'cherry.db'))
+        registerSqliteFunctions(sqlite)
+        sqlite.pragma('foreign_keys = ON')
+        MockMainDbServiceUtils.setDb(drizzle({ client: sqlite, casing: 'snake_case' }))
+      }
+      try {
+        openCopiedDatabase()
+        expect(await relocateSystemWorkspaces()).toEqual(new Set())
+        for (const reopened of [false, true]) {
+          if (reopened) {
+            sqlite!.close()
+            openCopiedDatabase()
+            expect(await relocateSystemWorkspaces()).toEqual(new Set())
+          }
+          expect(agentWorkspaceService.getById(folder.id).path).toBe(folderPath)
+          expect(agentWorkspaceService.getById(system.id, { includeSystem: true }).path).toBe(system.newPath)
+          expect(agentSessionContextService.context(customContext.id)).toEqual(customContext)
+          expect(agentSessionContextService.context(orphanContext.id)).toEqual(orphanContext)
+          expect(await readFile(path.join(newConfig, '.claude.json'), 'utf8')).toBe(projectConfig)
+          await expect(readFile(path.join(root, 'config.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+          for (const state of states) {
+            expect(resolveClaudeResumeToken(state.workspace.sessionId, newConfig)).toBe(state.nativeId)
+            expect(resolveClaudeResumeToken(state.workspace.sessionId, oldConfig)).toBeUndefined()
+            expect(agentSessionContextService.context(state.context.id)).toMatchObject({
+              ...state.context,
+              runtimeMeta: { configDir: newConfig, injectedPromptHash: 'preserved' }
+            })
+            if (withCheckpoint) {
+              expect(
+                agentSessionContextService.readCheckpointTx(
+                  application.get('DbService').getDb(),
+                  state.context.id,
+                  state.messageId
+                )
+              ).toMatchObject({
+                checkpoint: { configDir: newConfig, runtimeSessionId: state.nativeId },
+                excludedMessageIds: ['preserved']
+              })
+            }
+          }
+          expect(await readFile(path.join(newConfig, path.relative(oldConfig, states[1].file)), 'utf8')).toBe(
+            states[1].contents
+          )
+        }
+      } finally {
+        sqlite?.close()
+        MockMainDbServiceUtils.setDb(dbh.db)
+      }
+    }
+  )
+
+  it.each(['missing', 'corrupt', 'ambiguous', 'config-mismatch', 'transaction', 'history-read'] as const)(
+    'retains folder continuation metadata on %s failure without blocking the system control',
+    async (fault) => {
+      const system = await createWorkspace('claude-code')
+      const folder = await createWorkspace('claude-code')
+      const folderPath = path.join(temporaryRoot, 'project', folder.id)
+      await mkdir(folderPath, { recursive: true })
+      dbh.db
+        .update(agentWorkspaceTable)
+        .set({ type: 'user', path: folderPath })
+        .where(eq(agentWorkspaceTable.id, folder.id))
+        .run()
+      const configDir = path.join(temporaryRoot, 'old', 'Data', 'Agents', '.claude')
+      const nativeId = randomUUID()
+      const boundary = randomUUID()
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: folder.sessionId,
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir },
+        nativeThreadId: nativeId,
+        status: 'active'
+      })
+      const messageId = randomUUID()
+      const anchor = {
+        checkpoint: {
+          runtime: 'claude-code',
+          runtimeSessionId: nativeId,
+          messageUuid: boundary,
+          configDir: fault === 'config-mismatch' ? path.join(temporaryRoot, 'external-claude') : configDir
+        }
+      }
+      agentSessionMessageService.saveMessage({
+        sessionId: folder.sessionId,
+        contextId: context.id,
+        runtimeAnchor: anchor,
+        message: {
+          id: messageId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Preserved' }] }
+        }
+      })
+      const nativeProjects = path.join(root, '.claude', 'projects')
+      await mkdir(nativeProjects, { recursive: true })
+      for (const key of fault === 'ambiguous' ? ['other-one', 'other-two'] : [`old-${folder.id}`]) {
+        const file = await writeHistory('claude-code', folder.id, nativeId, key)
+        await writeFile(
+          file,
+          JSON.stringify({
+            type: 'assistant',
+            sessionId: nativeId,
+            uuid: fault === 'corrupt' ? randomUUID() : boundary
+          }) + '\n'
+        )
+        if (fault === 'missing') await rm(file)
+      }
+      const before = await Promise.all(
+        (await readdir(nativeProjects)).map(async (key) => ({
+          key,
+          files: await readdir(path.join(nativeProjects, key))
+        }))
+      )
+      if (fault === 'transaction') {
+        const original = agentSessionMessageService.relocateCheckpointsTx.bind(agentSessionMessageService)
+        vi.spyOn(agentSessionMessageService, 'relocateCheckpointsTx').mockImplementation((tx, id, checkpoints) => {
+          if (id === folder.id) throw new Error('Injected checkpoint failure')
+          original(tx, id, checkpoints)
+        })
+      }
+      if (fault === 'history-read') {
+        const original = agentSessionMessageService.readWorkspaceRelocationHistory.bind(agentSessionMessageService)
+        vi.spyOn(agentSessionMessageService, 'readWorkspaceRelocationHistory').mockImplementation((id) => {
+          if (id === folder.id) throw new Error('Injected history read failure')
+          return original(id)
+        })
+      }
+      const protectedSessions = await relocateSystemWorkspaces()
+      if (fault !== 'history-read') expect(protectedSessions).toEqual(new Set([folder.sessionId]))
+      expect(agentWorkspaceService.getById(system.id, { includeSystem: true }).path).toBe(system.newPath)
+      expect(agentWorkspaceService.getById(folder.id).path).toBe(folderPath)
+      expect(agentSessionContextService.context(context.id)).toEqual(context)
+      expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, messageId)).toEqual(anchor)
+      expect(resolveClaudeResumeToken(folder.sessionId, path.join(root, '.claude'))).toBeUndefined()
+      expect(
+        await Promise.all(
+          (await readdir(nativeProjects)).map(async (key) => ({
+            key,
+            files: await readdir(path.join(nativeProjects, key))
+          }))
+        )
+      ).toEqual(before)
+    }
+  )
 
   it.each([false, true])(
     'keeps adapter checkpoint payloads opaque and workspace-scoped (foreign target: %s)',

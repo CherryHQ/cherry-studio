@@ -1554,6 +1554,14 @@ persists those replacements under the same transaction as the workspace path upd
 without interpreting native fields. Claude's filesystem capability is available
 through its lazy driver without starting a runtime connection.
 
+Before system paths move, the same startup entry validates copied Claude history for
+user workspaces whose captured configuration matches an exact previous Agent data
+root established by a stale system workspace. It updates only validated contexts and
+fork checkpoints in one transaction, leaving project directories and native files
+untouched. Missing or conflicting history leaves metadata unchanged. Profiles without
+that source-root evidence, and later retries after the system paths have already moved,
+remain outside this repair; see the [relocation decision](../../../../.agents/notes/implemented/bug-fix/2027-01-01-folder-claude-relocation.md).
+
 The versioned journal preserves backups until the database path identifies a committed
 relocation. Interrupted operations roll back or finish cleanup after ownership and
 digest checks. Active and archived workspaces retain their contents and timestamps;
