@@ -1,4 +1,5 @@
-import { SpellCheck, Volume2 } from 'lucide-react'
+import dayjs from 'dayjs'
+import { CalendarClock, SpellCheck, Volume2 } from 'lucide-react'
 import type { FC, RefObject } from 'react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -109,7 +110,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
       [voiceNoteId, currentContent, tmpViewMode, contentLoadError]
     )
     const voiceTargetId = voiceNoteId ? `notes:${voiceNoteId}:${tmpViewMode}` : ''
-    const voiceEditorReady = tmpViewMode === 'source' ? sourceEditorReady : richEditorReady
+    const editorReady = tmpViewMode === 'source' ? sourceEditorReady : richEditorReady
     const setRichEditorRef = useCallback(
       (instance: RichEditorRef | null) => {
         editorRef.current = instance
@@ -136,7 +137,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
     }
 
     useEffect(() => {
-      if (!activeNodeId || !voiceNoteId || contentLoadError || tmpViewMode === 'read' || !voiceEditorReady) return
+      if (!activeNodeId || !voiceNoteId || contentLoadError || tmpViewMode === 'read' || !editorReady) return
       const isCurrent = () => voiceIdentityRef.current === voiceNoteId && activeViewModeRef.current === tmpViewMode
       return voiceTargetManager.bind({
         targetId: voiceTargetId,
@@ -155,16 +156,16 @@ const NotesEditor: FC<NotesEditorProps> = memo(
             : (editorRef.current?.replaceRange(range, text) ?? false)
         }
       })
-    }, [
-      activeNodeId,
-      voiceNoteId,
-      contentLoadError,
-      tmpViewMode,
-      voiceEditorReady,
-      voiceTargetId,
-      codeEditorRef,
-      editorRef
-    ])
+    }, [activeNodeId, voiceNoteId, contentLoadError, tmpViewMode, editorReady, voiceTargetId, codeEditorRef, editorRef])
+
+    const insertDateTime = () => {
+      if (readOnly || tmpViewMode === 'read' || composingRef.current) return
+      const editor = tmpViewMode === 'source' ? codeEditorRef.current : editorRef.current
+      const selection = editor?.getSelection?.()
+      if (selection) {
+        editor?.replaceRange?.(selection, dayjs().format('YYYY-MM-DD HH:mm'))
+      }
+    }
 
     const readCurrentNote = () => {
       if (!voiceNoteId) return
@@ -292,7 +293,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
               {voiceNoteId && (
                 <DictationControls
                   targetId={voiceTargetId}
-                  disabled={readOnly || tmpViewMode === 'read' || !voiceEditorReady}
+                  disabled={readOnly || tmpViewMode === 'read' || !editorReady}
                   focusInput={focusCurrentEditor}
                 />
               )}
@@ -308,6 +309,20 @@ const NotesEditor: FC<NotesEditorProps> = memo(
                   className="text-muted-foreground">
                   <Volume2 className="size-4" />
                 </Button>
+              )}
+              {!readOnly && tmpViewMode !== 'read' && (
+                <Tooltip placement="top" content={t('notes.insert_date_time')}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t('notes.insert_date_time')}
+                    disabled={!editorReady}
+                    onClick={insertDateTime}
+                    className="text-muted-foreground">
+                    <CalendarClock className="size-4" />
+                  </Button>
+                </Tooltip>
               )}
               {tmpViewMode === 'preview' && (
                 <Tooltip placement="top" content={t('notes.spell_check_tooltip')}>
