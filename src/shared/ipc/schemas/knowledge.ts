@@ -8,6 +8,8 @@ import {
   KnowledgeAddItemInputSchema,
   KnowledgeAddItemsResultSchema,
   KnowledgeBaseSchema,
+  KnowledgeHealthFindingSchema,
+  KnowledgeHealthReportSchema,
   KnowledgeItemChunkSchema,
   KnowledgeSearchResultSchema,
   RestoreKnowledgeBaseResultSchema,
@@ -95,5 +97,23 @@ export const knowledgeRequestSchemas = {
   'knowledge.list_item_chunks': defineRoute({
     input: z.strictObject({ baseId: baseIdSchema, itemId: z.string().trim().min(1) }),
     output: z.array(KnowledgeItemChunkSchema)
+  }),
+  // Read-only base health (issue #31384 steps 1-2): `get` reads the last stored report,
+  // `scan` runs a deterministic read-only scan, stores it as the new baseline, and
+  // returns only the findings that are new against the previous report.
+  'knowledge.get_health_report': defineRoute({
+    input: z.strictObject({ baseId: baseIdSchema }),
+    output: KnowledgeHealthReportSchema.nullable()
+  }),
+  'knowledge.scan_health': defineRoute({
+    input: z.strictObject({
+      baseId: baseIdSchema,
+      // Omitted by the UI (service default); a caller may widen/narrow the staleness window per scan.
+      staleDays: z.number().int().min(1).max(3650).optional()
+    }),
+    output: z.strictObject({
+      report: KnowledgeHealthReportSchema,
+      newFindings: z.array(KnowledgeHealthFindingSchema)
+    })
   })
 }

@@ -11,8 +11,13 @@ import type { CompletedKnowledgeBase, KnowledgeBase } from '@shared/data/types/k
 import { isCompletedKnowledgeBase } from '@shared/data/types/knowledge'
 
 import { deleteKnowledgeBaseDir, getKnowledgeVectorStoreFilePathSync } from '../../pathStorage'
+import { openReadonlyBetterSqlite3IndexDriver } from './indexStore/BetterSqlite3Driver'
 import { createKnowledgeIndexStoreAtPath } from './indexStore/createIndexStore'
+import { assertIndexOwnership, readIndexSchemaVersion } from './indexStore/indexMeta'
+import { queryDuplicateContentGroups } from './indexStore/KnowledgeIndexStore'
 import type { KnowledgeIndexStore } from './indexStore/KnowledgeIndexStore'
+import type { KnowledgeDuplicateGroup } from './indexStore/KnowledgeIndexStore'
+import { KNOWLEDGE_INDEX_SCHEMA_VERSION } from './indexStore/schema'
 
 const logger = loggerService.withContext('KnowledgeVectorStoreService')
 
@@ -79,6 +84,55 @@ export class KnowledgeVectorStoreService extends BaseService {
     }
 
     return this.getIndexStore(base)
+  }
+
+  /**
+   * Non-mutating duplicate-content inspection for the health scan (PR #31422 review F1).
+   * Unlike getIndexStore/getIndexStoreIfExists (which route a file-present open through the
+   * writable initialization path that RESETS a version-mismatched index), this never
+   * creates files, directories or schema, and never resets anything: it reuses a cached
+   * store when one is already open, otherwise queries the existing file through a strictly
+   * read-only connection. Returns undefined when the base has no index file, and an empty
+   * list when a legacy version-mismatched index cannot answer the query — silence over
+   * guessing, and the runtime open path still rebuilds it later. An index whose `meta`
+   * identity row names another base is refused (PR #31422 review round 2), so the health
+   * scan fails loudly instead of answering from foreign content and overwriting the
+   * baseline. Unexpected failures
+   * (lock contention, corruption) propagate on purpose so the caller can fail the scan
+   * loudly instead of persisting a partial baseline (review F5).
+   */
+  listDuplicateContentGroupsReadOnly(base: KnowledgeBase): KnowledgeDuplicateGroup[] | undefined {
+    const cached = this.instanceCache.get(base.id)
+    if (cached) {
+      return cached.listDuplicateContentGroups()
+    }
+
+    if (!this.storeFileExists(base.id)) {
+      logger.debug('Knowledge index store does not exist on disk', { baseId: base.id })
+      return undefined
+    }
+
+    const driver = openReadonlyBetterSqlite3IndexDriver(getKnowledgeVectorStoreFilePathSync(base.id))
+    try {
+      const storedVersion = readIndexSchemaVersion(driver)
+      if (storedVersion !== null && storedVersion !== KNOWLEDGE_INDEX_SCHEMA_VERSION) {
+        logger.warn(
+          'Knowledge index schema version mismatch — skipping duplicate inspection without touching the file',
+          {
+            baseId: base.id,
+            storedVersion,
+            expectedVersion: KNOWLEDGE_INDEX_SCHEMA_VERSION
+          }
+        )
+        return []
+      }
+      // Read-only twin of the writable open's identity check: refuse a foreign owner
+      // before touching its material rows.
+      assertIndexOwnership(driver, base.id)
+      return queryDuplicateContentGroups(driver)
+    } finally {
+      driver.close()
+    }
   }
 
   /**

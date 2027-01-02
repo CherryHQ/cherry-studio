@@ -19,6 +19,8 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import { KnowledgeBaseAdminService } from './base/KnowledgeBaseAdminService'
 import type { OrphanBaseArtifactsInspection } from './base/orphanBaseArtifacts'
+import type { HealthReport } from './health/healthTypes'
+import { KnowledgeHealthService } from './health/KnowledgeHealthService'
 import { FileProcessingWaitManager } from './ingestion/FileProcessingWaitManager'
 import { KnowledgeIngestionService, type KnowledgeReindexOptions } from './ingestion/KnowledgeIngestionService'
 import type {
@@ -63,6 +65,10 @@ export class KnowledgeService extends BaseService {
   )
   private readonly queryService = new KnowledgeQueryService()
   private readonly conceptService = new KnowledgeConceptService(this.ingestionService)
+  // Read-only by contract (issue #31384 steps 1-2): scans existing rows/files/index
+  // and stores its report as a control-dir artifact; never a mutation dependency. It
+  // shares the per-base mutex so its baseline write serializes with ingestion jobs.
+  private readonly healthService = new KnowledgeHealthService(this.knowledgeLockManager)
 
   protected onInit(): void {
     const jobManager = application.get('JobManager')
@@ -173,6 +179,14 @@ export class KnowledgeService extends BaseService {
 
   async listItemChunks(baseId: string, itemId: string): Promise<KnowledgeItemChunk[]> {
     return await this.queryService.listItemChunks(baseId, itemId)
+  }
+
+  getHealthReport(baseId: string): HealthReport | null {
+    return this.healthService.getReport(baseId)
+  }
+
+  scanHealth(baseId: string, options: { staleDays?: number } = {}) {
+    return this.healthService.scan(baseId, options)
   }
 
   async readConcept(

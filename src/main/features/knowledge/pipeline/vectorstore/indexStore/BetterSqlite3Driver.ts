@@ -210,3 +210,25 @@ export function openBetterSqlite3IndexDriver(filePath: string): BetterSqlite3Dri
   }
   return new BetterSqlite3Driver(db)
 }
+
+/** Lock-wait budget for a diagnostic read-only open. A health-scan failure is visible and
+ * retryable, so failing fast beats stalling the main process waiting out a writer. */
+const READONLY_BUSY_TIMEOUT_MS = 500
+
+/**
+ * Open an EXISTING index file strictly read-only for diagnostic inspection. Unlike
+ * {@link openBetterSqlite3IndexDriver} this never creates the file or its directory, never
+ * runs write pragmas and never loads the vector extension (plain SELECTs do not need it),
+ * so no schema initialization/reset path is reachable through the returned handle. A WAL
+ * database still requires directory create access for the -shm index.
+ */
+export function openReadonlyBetterSqlite3IndexDriver(filePath: string): BetterSqlite3Driver {
+  const db = new Database(filePath, { readonly: true, fileMustExist: true })
+  try {
+    db.pragma(`busy_timeout = ${READONLY_BUSY_TIMEOUT_MS}`)
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  return new BetterSqlite3Driver(db)
+}

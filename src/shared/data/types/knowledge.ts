@@ -118,6 +118,39 @@ export const KNOWLEDGE_SEARCH_SCORE_KINDS = ['relevance', 'ranking'] as const
 export const KnowledgeSearchScoreKindSchema = z.enum(KNOWLEDGE_SEARCH_SCORE_KINDS)
 export type KnowledgeSearchScoreKind = z.infer<typeof KnowledgeSearchScoreKindSchema>
 
+// ── Health report (read-only per-base scan, cross-process contract) ──
+export const KNOWLEDGE_HEALTH_FINDING_KINDS = [
+  'failed',
+  'unindexed',
+  'duplicate_content',
+  'stale_snapshot',
+  'empty_folder'
+] as const
+export const KnowledgeHealthFindingKindSchema = z.enum(KNOWLEDGE_HEALTH_FINDING_KINDS)
+export type KnowledgeHealthFindingKind = z.infer<typeof KnowledgeHealthFindingKindSchema>
+
+/**
+ * One deterministic scan finding. `fingerprint` is the stable identity used for
+ * baseline diffs: same kind over the same subject ids is the same problem, so an
+ * unchanged base re-scans to an empty new-findings list.
+ */
+export const KnowledgeHealthFindingSchema = z.strictObject({
+  kind: KnowledgeHealthFindingKindSchema,
+  itemIds: z.array(z.string().min(1)).min(1),
+  label: z.string().min(1),
+  ageDays: z.number().int().nonnegative().optional(),
+  fingerprint: z.string().min(1)
+})
+export type KnowledgeHealthFinding = z.infer<typeof KnowledgeHealthFindingSchema>
+
+export const KnowledgeHealthReportSchema = z.strictObject({
+  baseId: z.string().min(1),
+  scannedAt: z.string().min(1),
+  staleDays: z.number().int().positive(),
+  findings: z.array(KnowledgeHealthFindingSchema)
+})
+export type KnowledgeHealthReport = z.infer<typeof KnowledgeHealthReportSchema>
+
 export const KNOWLEDGE_BASE_STATUSES = ['completed', 'failed'] as const
 export const KnowledgeBaseStatusSchema = z.enum(KNOWLEDGE_BASE_STATUSES)
 export type KnowledgeBaseStatus = z.infer<typeof KnowledgeBaseStatusSchema>

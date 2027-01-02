@@ -21,6 +21,7 @@ import {
   type KnowledgeItemOf
 } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
+import { KeyedMutex } from '@shared/utils/async'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import type * as PathStorage from '../pathStorage'
@@ -235,6 +236,23 @@ vi.mock('../pathStorage', async () => {
 vi.mock('@main/utils/binaryResolver', () => ({
   getBinaryPath: async () =>
     `${process.cwd()}/resources/binaries/${process.platform}-${process.arch}/rg${process.platform === 'win32' ? '.exe' : ''}`
+}))
+
+// The facade must hand its per-base KeyedMutex to the health service (PR #31422 review
+// round 2, finding 1): the scan's baseline write has to serialize with same-base mutations.
+const { healthScanMock, healthServiceCtorMock } = vi.hoisted(() => ({
+  healthScanMock: vi.fn(),
+  healthServiceCtorMock: vi.fn()
+}))
+vi.mock('../health/KnowledgeHealthService', () => ({
+  KnowledgeHealthService: class {
+    scan: typeof healthScanMock
+    getReport = vi.fn()
+    constructor(locks: unknown) {
+      healthServiceCtorMock(locks)
+      this.scan = healthScanMock
+    }
+  }
 }))
 
 const { KnowledgeService } = await import('../KnowledgeService')
@@ -497,6 +515,18 @@ describe('KnowledgeService', () => {
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([])
     aiEmbedManyMock.mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] })
     rerankKnowledgeSearchResultsMock.mockImplementation(async (_base, _query, results) => results)
+  })
+
+  it('hands the health scan the per-base mutation lock and delegates the scan there', async () => {
+    healthScanMock.mockResolvedValue({ report: { baseId: 'kb-1' }, newFindings: [] })
+    const service = new KnowledgeService()
+
+    await expect(service.scanHealth('kb-1', { staleDays: 30 })).resolves.toEqual({
+      report: { baseId: 'kb-1' },
+      newFindings: []
+    })
+    expect(healthScanMock).toHaveBeenCalledWith('kb-1', { staleDays: 30 })
+    expect(healthServiceCtorMock.mock.calls.at(-1)?.[0]).toBeInstanceOf(KeyedMutex)
   })
 
   it('does not cancel knowledge jobs during service shutdown', async () => {
