@@ -61661,6 +61661,785 @@
       "providerId": "vertexai"
     },
     {
+      "apiModelId": "google/gemini-3.1-flash-lite",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-3-1-flash-lite",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-3.1-pro-preview",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-3-1-pro-preview",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 2
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 2
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 12
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-3.5-flash-lite",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-3-5-flash-lite",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.5
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-3.6-flash",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-3-6-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.75
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-3.8-flash",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-3-8-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.75
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-3-flash-preview",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-3-flash-preview",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-4-carbon",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-4-carbon",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 2.8
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 2.8
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 14
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-4-hydrogen",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-4-hydrogen",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 1.2
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.2
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.2
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 6
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-4-neon",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-4-neon",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 2.1
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 2.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 10.5
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-helium",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-helium",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 5.25
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "z-ai/glm-4.7",
+      "capabilities": {
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "glm-4-7",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.6
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.6
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.6
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.2
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          },
+          "wire": {
+            "auto": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "disabled"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "z-ai/glm-5.3-flash",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "glm-5-3-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "defaultEffort": "max"
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "z-ai/glm-5.4",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "defaultEffort": "max"
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "openai/gpt-oss-20b",
+      "capabilities": {
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 8192
+      },
+      "modelId": "gpt-oss-20b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.025
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.025
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.025
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        }
+      },
+      "providerId": "voight"
+    },
+    {
+      "apiModelId": "mistralai/mistral-5-nano",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "family": "mistral-nano",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 16384
+      },
+      "modelId": "mistral-5-nano",
+      "name": "Mistral 5 Nano",
+      "outputModalities": ["text"],
+      "ownedBy": "mistral",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.24
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "meta/muse-glimmer-1.5-30b",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "family": "muse-glimmer",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 16384
+      },
+      "modelId": "muse-glimmer-1-5-30b",
+      "name": "Muse Glimmer 1.5 30B",
+      "outputModalities": ["text"],
+      "ownedBy": "meta",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.2
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "meta/muse-glimmer-30b",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 8192
+      },
+      "modelId": "muse-glimmer-30b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.6
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "ornith/ornith-9b",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "family": "ornith",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 8192
+      },
+      "modelId": "ornith-9b",
+      "name": "Ornith 9B",
+      "outputModalities": ["text"],
+      "ownedBy": "deepreinforce",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen/qwen3.8-27b",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 16384
+      },
+      "modelId": "qwen3-8-27b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen/qwen4-35b-a3b",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 8192
+      },
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.056
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.056
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.056
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.21
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
       "modelId": "rerank-1",
       "providerId": "voyageai"
     },
@@ -62297,5 +63076,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "90534759e94ad666"
 }

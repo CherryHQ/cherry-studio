@@ -71,6 +71,108 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Voight as an OpenAI-compatible provider with its own prices and input modalities', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('voight')
+
+    expect(provider).toMatchObject({
+      name: 'Voight',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://gateway.voight.xyz/v1'
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://dashboard.voight.xyz/keys',
+          docs: 'https://docs.voight.xyz/gateway/introduction',
+          models: 'https://voight.xyz/models',
+          official: 'https://voight.xyz'
+        }
+      }
+    })
+    expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
+
+    const overrides = registry.getOverridesForProvider('voight')
+    expect(overrides).toHaveLength(20)
+    const textOnly = ['glm-4-7', 'gpt-oss-20b', 'mistral-5-nano', 'ornith-9b']
+    for (const override of overrides) {
+      const readsImages = !textOnly.includes(override.modelId)
+      expect(override.inputModalities).toEqual(readsImages ? ['text', 'image'] : ['text'])
+      // Every prompt token is billed at the input price, so no creator cache rate may leak through.
+      expect(override.pricing?.cacheRead).toEqual(override.pricing?.input)
+      expect(override.pricing?.cacheWrite).toEqual(override.pricing?.input)
+      // Every override that names a catalog model must point at one that exists and drop the inputs Voight does not take.
+      if (!override.name) {
+        expect(registry.findModel(override.modelId)).not.toBeNull()
+        expect(override.capabilities?.remove).toEqual([
+          ...(readsImages ? [] : ['image-recognition']),
+          'audio-recognition',
+          'video-recognition',
+          'file-input'
+        ])
+      }
+    }
+
+    // GLM-4.7 only toggles thinking; Off must reach Z.ai as thinking.type = disabled, not reasoning_effort.
+    expect(registry.findOverride('voight', 'glm-4-7')?.reasoningContracts?.['openai-chat-completions']).toEqual({
+      support: { controls: [{ kind: 'toggle' }] },
+      wire: {
+        off: { operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'disabled' } }] },
+        auto: { operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'enabled' } }] }
+      }
+    })
+    for (const glm5 of ['glm-5-4', 'glm-5-3-flash']) {
+      expect(registry.findOverride('voight', glm5)?.reasoningContracts?.['openai-chat-completions']).toMatchObject({
+        support: { defaultEffort: 'max' },
+        wire: {
+          effort: { operations: expect.arrayContaining([expect.objectContaining({ target: 'reasoningEffort' })]) }
+        }
+      })
+    }
+
+    expect(registry.findOverride('voight', 'gemini-4-carbon')).toMatchObject({
+      apiModelId: 'google/gemini-4-carbon',
+      capabilities: { remove: ['audio-recognition', 'video-recognition', 'file-input'] },
+      limits: { contextWindow: 1048576, maxOutputTokens: 32768 },
+      pricing: { input: { perMillionTokens: 2.8 }, output: { perMillionTokens: 14 } }
+    })
+    expect(registry.findOverride('voight', 'qwen3-8-27b')).toMatchObject({
+      apiModelId: 'qwen/qwen3.8-27b',
+      pricing: { input: { perMillionTokens: 0 }, output: { perMillionTokens: 0 } },
+      reasoningContracts: { 'openai-chat-completions': { support: { controls: [] }, wire: { disabled: true } } }
+    })
+    expect(registry.findOverride('voight', 'gemini-4-hydrogen')).toMatchObject({
+      pricing: { input: { perMillionTokens: 1.2 }, output: { perMillionTokens: 6 } }
+    })
+    expect(registry.findOverride('voight', 'gemini-helium')).toMatchObject({
+      apiModelId: 'google/gemini-helium',
+      pricing: { input: { perMillionTokens: 1.05 }, output: { perMillionTokens: 5.25 } }
+    })
+    expect(registry.findModel('ornith-9b')).toBeNull()
+    expect(registry.findOverride('voight', 'ornith-9b')).toMatchObject({
+      apiModelId: 'ornith/ornith-9b',
+      name: 'Ornith 9B',
+      ownedBy: 'deepreinforce',
+      capabilities: { force: ['function-call', 'reasoning'] }
+    })
+    expect(registry.findOverride('voight', 'mistral-5-nano')).toMatchObject({
+      apiModelId: 'mistralai/mistral-5-nano',
+      ownedBy: 'mistral',
+      limits: { contextWindow: 200000, maxOutputTokens: 16384 },
+      pricing: { input: { perMillionTokens: 0.08 }, output: { perMillionTokens: 0.24 } }
+    })
+    expect(registry.findOverride('voight', 'muse-glimmer-1-5-30b')).toMatchObject({
+      apiModelId: 'meta/muse-glimmer-1.5-30b',
+      ownedBy: 'meta',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      limits: { contextWindow: 131072, maxOutputTokens: 16384 }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 

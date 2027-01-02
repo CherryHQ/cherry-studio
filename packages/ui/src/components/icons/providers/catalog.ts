@@ -175,6 +175,7 @@ import { UpstageIcon } from './upstage'
 import { VercelIcon } from './vercel'
 import { VertexaiIcon } from './vertexai'
 import { ViduIcon } from './vidu'
+import { VoightIcon } from './voight'
 import { VolcengineIcon } from './volcengine'
 import { VoyageIcon } from './voyage'
 import { WenxinIcon } from './wenxin'
@@ -356,6 +357,7 @@ export const PROVIDER_ICON_CATALOG = {
   vercel: VercelIcon,
   vertexai: VertexaiIcon,
   vidu: ViduIcon,
+  voight: VoightIcon,
   volcengine: VolcengineIcon,
   voyage: VoyageIcon,
   wenxin: WenxinIcon,
