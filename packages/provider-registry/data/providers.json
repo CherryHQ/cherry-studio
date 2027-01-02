@@ -2369,6 +2369,30 @@
     {
       "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-chat-completions",
+      "description": "TrustedRouter - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.trustedrouter.com/v1",
+          "modelsApiUrls": {
+            "default": "https://api.trustedrouter.com/v1/models?output_modalities=text"
+          }
+        }
+      },
+      "id": "trustedrouter",
+      "metadata": {
+        "website": {
+          "apiKey": "https://trustedrouter.com/console/api-keys",
+          "docs": "https://trustedrouter.com/docs",
+          "models": "https://trustedrouter.com/models",
+          "official": "https://trustedrouter.com"
+        }
+      },
+      "name": "TrustedRouter"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
       "description": "Mistral - AI model provider",
       "endpointConfigs": {
         "openai-chat-completions": {
@@ -3148,5 +3172,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "1f470d6cb52976f4"
 }
