@@ -742,6 +742,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'shortcut.chat.context.toggle_new': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
+    'shortcut.chat.generation.stop': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
     'shortcut.chat.input.focus': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.chat.message.copy_last': PreferenceTypes.PreferenceShortcutType
@@ -1194,6 +1196,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'shortcut.assistant.next': { binding: ['CommandOrControl', 'Alt', 'Right'], enabled: true },
     'shortcut.assistant.prev': { binding: ['CommandOrControl', 'Alt', 'Left'], enabled: true },
     'shortcut.chat.context.toggle_new': { binding: ['CommandOrControl', 'K'], enabled: true },
+    'shortcut.chat.generation.stop': { binding: ['CommandOrControl', 'Shift', 'S'], enabled: true },
     'shortcut.chat.input.focus': { binding: ['CommandOrControl', 'I'], enabled: true },
     'shortcut.chat.message.copy_last': { binding: ['CommandOrControl', 'Shift', 'C'], enabled: false },
     'shortcut.chat.message.edit_last_user': { binding: ['CommandOrControl', 'Shift', 'E'], enabled: false },
@@ -1267,7 +1270,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 401
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

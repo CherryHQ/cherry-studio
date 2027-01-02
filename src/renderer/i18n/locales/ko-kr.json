@@ -7688,6 +7688,7 @@
   "settings.shortcuts.selection_assistant_toggle": "선택 영역 어시스턴트 전환",
   "settings.shortcuts.show_app": "앱 표시/숨기기",
   "settings.shortcuts.show_settings": "설정 열기",
+  "settings.shortcuts.stop_generation": "생성 중지",
   "settings.shortcuts.title": "키보드 단축키",
   "settings.shortcuts.toggle_left_sidebar": "왼쪽 사이드바 전환",
   "settings.shortcuts.toggle_new_context": "컨텍스트 지우기",

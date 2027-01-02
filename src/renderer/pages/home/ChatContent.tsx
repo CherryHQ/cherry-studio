@@ -29,8 +29,11 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { type ChatWriteActions, ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
+import { useCommandHandler } from '@renderer/hooks/command'
 import { SiblingsProvider } from '@renderer/hooks/SiblingsContext'
+import { useIsActiveTab } from '@renderer/hooks/tab'
 import { useTopicMessages } from '@renderer/hooks/useTopicMessages'
+import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
@@ -234,6 +237,12 @@ const ChatContentInner: FC<InnerProps> = ({
     composerModelId,
     composerTurnOptions,
     onBranchLiveStateChange
+  })
+  const isActiveTab = useIsActiveTab()
+  const { isPending } = useTopicStreamStatus(topic.id)
+  useCommandHandler('chat.generation.stop', runtime.chatWriteActions.pause, {
+    enabled: isActiveTab && isPending,
+    shouldHandleKeyEvent: (event) => !event.defaultPrevented
   })
   const locateRuntimeMessage = runtime.locateMessage
   const composerModelIdsRef = useRef<UniqueModelId[]>([])
