@@ -429,7 +429,7 @@ describe('merging', () => {
       'Shall we paint the door?',
       'We buy 20 litres of paint.',
       'Peter calls the painter by Monday.',
-      'Peter calls the painter, and he asks about the door.',
+      'Peter asks the painter about the door by Monday.',
       'Make it 30 litres.',
       'Yes, we paint the door.'
     ])
@@ -452,19 +452,26 @@ describe('merging', () => {
       { section: 'summary', text: 'They settle the paint', sources: [5] },
       { section: 'decisions', text: 'They buy 30 litres', sources: [5] },
       { section: 'decisions', text: 'They paint the door', sources: [6] },
-      { section: 'tasks', text: 'Ask the painter about the door', owner: 'Peter', sources: [4] }
+      {
+        section: 'tasks',
+        text: 'Ask the painter about the door',
+        owner: 'Peter',
+        due: 'by Monday',
+        dueQuote: 'by Monday',
+        sources: [4]
+      }
     ]
   ]
   /** IDs in the request for the merge: P1 to P4 from the first half, P5 to P8 from the second. */
   const mergeWith = async (
     merge: (request: ReadRequest) => object[] | string | ModelAnswer | Promise<ModelAnswer>,
-    signal?: AbortSignal
+    { signal, parts = halves }: { signal?: AbortSignal; parts?: typeof halves } = {}
   ) => {
     const model = standInModel(sample, (request) => {
       if (request.kind !== 'part') return merge(request)
       if (request.sentences.length === 6 && request.sentences[0].n === 1 && model.requests.length === 1)
         return fail('too_long')
-      return halves[request.sentences.at(-1)!.n === 6 ? 1 : 0]
+      return parts[request.sentences.at(-1)!.n === 6 ? 1 : 0]
     })
     const { minutes, failure } = await write(sample, model, signal ? { signal } : {})
     const texts = Object.fromEntries(
@@ -513,6 +520,25 @@ describe('merging', () => {
     expect(pointsOf(minutes, 'tasks')[0]).toMatchObject({ owner: ['Peter'], due: 'by Monday' })
   })
 
+  it.each(['owner', 'due'] as const)('keeps tasks separate when only one has a value for %s', async (field) => {
+    const [first, second] = halves
+    const parts = [first, second.map((point) => (point.section === 'tasks' ? { ...point, [field]: undefined } : point))]
+    const { minutes, texts } = await mergeWith(
+      () => [{ section: 'tasks', text: 'Call the painter and ask about the door', from: ['P3', 'P8'] }],
+      { parts }
+    )
+
+    expect(texts.tasks).toEqual(joined.tasks)
+    expect(pointsOf(minutes, 'tasks').map(({ owner, due, sources }) => ({ owner, due, sources }))).toEqual([
+      { owner: ['Peter'], due: 'by Monday', sources: [{ segmentId: 's3', revision: 1 }] },
+      {
+        owner: field === 'owner' ? undefined : ['Peter'],
+        due: field === 'due' ? undefined : 'by Monday',
+        sources: [{ segmentId: 's4', revision: 1 }]
+      }
+    ])
+  })
+
   it.each<[string, object[] | string | ModelAnswer]>([
     ['nothing', [{ section: 'end' }]],
     [
@@ -541,10 +567,13 @@ describe('merging', () => {
     const controller = new AbortController()
     const started = Promise.withResolvers<void>()
     const reply = Promise.withResolvers<ModelAnswer>()
-    const writing = mergeWith(() => {
-      started.resolve()
-      return reply.promise
-    }, controller.signal)
+    const writing = mergeWith(
+      () => {
+        started.resolve()
+        return reply.promise
+      },
+      { signal: controller.signal }
+    )
     await started.promise
     controller.abort()
     reply.reject(new Error('transport aborted'))
