@@ -142,6 +142,8 @@ export interface ClaudeCodeSessionOptions {
   builtinMcp?: BuiltinMcpContext
   /** Per-turn composer selection captured by the connection builder. */
   knowledgeBaseIds?: readonly string[]
+  /** Formatted source-chat identity for channel-originated sessions; surfaced via the system prompt. */
+  channelContext?: string
   thinkingOptions?: {
     effort?: Options['effort']
     thinking?: Options['thinking']
@@ -273,6 +275,7 @@ export async function buildClaudeCodeSessionSettings(
     knowledgeBaseScope,
     disallowedTools,
     options?.effectiveLanguage,
+    options?.channelContext,
     options?.promptModelName,
     linkedChannelSnapshot !== null,
     skillRoots,
@@ -654,6 +657,8 @@ export async function buildSystemPrompt(
   disallowedTools: readonly string[] = resolveDisallowedTools({ disabledTools: agent.disabledTools }, { cwd }),
   /** Materialized effective language; when omitted the preference is read live. */
   effectiveLanguage?: string | null,
+  /** Formatted source-chat identity for channel-originated sessions. */
+  channelContext?: string,
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   promptModelName?: string | null,
   channelLinked = false,
@@ -668,6 +673,7 @@ export async function buildSystemPrompt(
 }> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
+    channelContext,
     cwd,
     workspaceType,
     agentDataPath,
@@ -720,6 +726,7 @@ export function buildClaudeAgentPrompt({
   effectiveLanguage,
   promptModelName,
   channelLinked = false,
+  channelContext,
   genUiEnabled = false,
   builtin,
   nativeMcpInstructions,
@@ -737,6 +744,7 @@ export function buildClaudeAgentPrompt({
   effectiveLanguage?: string | null
   promptModelName?: string | null
   channelLinked?: boolean
+  channelContext?: string
   /** The `chat.gen_ui.enabled` switch. */
   genUiEnabled?: boolean
   builtin?: BuiltinMcpContext
@@ -751,6 +759,7 @@ export function buildClaudeAgentPrompt({
     'Use it as the default base for file operations and shell commands; resolve unspecified or relative paths against it.'
   ].join('\n')
   return buildAgentPrompt({
+    channelContext,
     workspacePath: cwd,
     workspaceType,
     agentDataPath,

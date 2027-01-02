@@ -39,6 +39,7 @@ import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } fro
 import { getKnowledgeBaseIdsFromParts, stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
+import { restoreStoredChannelContext } from '../../../utils/channelContextParts'
 import { validateEditedInput } from '../../agentSession/editInput'
 import {
   saveMessageWithDeferredToolMedia,
@@ -296,6 +297,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
       userMessageId: deliveryMessage?.id ?? req.userMessageId ?? uuidv7(),
+      // Hidden channel metadata is host-owned and this layer TRUSTS its main-process callers:
+      // channel facades (ChannelMessageHandler via startAgentSessionRun) and the durable delivery
+      // message legitimately carry data-channel-context. Renderer-submitted parts are stripped at
+      // the IPC ingress (ai.stream.open / ai.agent.session.edit_resend), never here.
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
@@ -479,11 +484,14 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
-        (tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit) => {
+        (tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit, storedUserParts) => {
           validated.parentMessageId = getAgentSessionHead(tx, validated.sessionId)!
           const result = this.persistDispatchTx(
             tx,
-            validated,
+            {
+              ...validated,
+              userMessageParts: restoreStoredChannelContext(validated.userMessageParts, storedUserParts ?? [])
+            },
             {
               id: validated.agentId,
               updatedAt: validated.agentUpdatedAt,
