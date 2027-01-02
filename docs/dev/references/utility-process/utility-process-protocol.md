@@ -125,6 +125,10 @@ The third failure's error already carries `failureCount: 3` and `circuitOpen: tr
 
 `stop()` sends `shutdown` (or kills outright if the generation never became ready), then waits: the child aborts its handlers, awaits them, runs `dispose`, closes the port, and exits `0`. A child that has not exited 1 s later is killed. If it has still not exited after 4 s total, `stop()` rejects with `PROCESS_STOP_FAILED`, pending requests are rejected too, and the generation stays quarantined — no successor spawns until its exit is finally observed.
 
+Callers that must prove the process exited before publishing a result can use
+`stop({ waitForExit: true })`. After the same shutdown and kill deadlines, that call waits for the
+quarantined generation's exit event. Lifecycle teardown keeps its own upper bound.
+
 Four seconds fits under the lifecycle's 5 s stop ceiling, and the manager stops every host in parallel, so the budget is 4 s in total rather than 4 s per process. The manager keeps each host until its confirmed exit and completion of all queued maintenance — across `onStop` and a service restart — so `stop()` and `withStopped()` issued during teardown still wait for the real exit, and a quarantined child blocks a successor until it is gone. Lifecycle shutdown does not await maintenance callbacks, which may outlive that bounded process-stop operation.
 
 ## Maintenance

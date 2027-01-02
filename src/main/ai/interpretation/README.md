@@ -102,21 +102,26 @@ new speakers and keeps the label when the engine corrects the text. Without a `s
 
 `InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
-is off at first; turning it off forgets the voices at once. `SpeakerPanel.tsx` in the sound topic of the plugin has the
-switch and leads to the model, which it never downloads by itself.
+is off at first. `SpeakerPanel.tsx` in the plugin's sound settings holds the switch and links to the model.
+Turning it off ends the speaker process and discards what it learned about the voices.
 
-The service listens to `onAudio` and `onSessionEvent` of the session service, as anybody else can who must not hold
-the session up. `SpeakerRun` gives the sound to the model and labels a caption when one voice is clear. It can do so
-early and checks that when the caption is complete; a label that it cannot confirm is taken back. Labels come late and
-can be missing; after a failure none follow in that session. It also tells the engine when someone else began to speak
-(`reportTurn`), so that a caption does not hold two people. What a voice sounds like never leaves the [model's
-process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization), which
-ends once the last captions are labelled, at most five seconds after the session. No sound reaches it in that time.
+`SpeakerRun` gives the sound to the model and
+labels a caption when one voice is clear. It can do so early and checks that when the caption is complete.
+It takes back any unconfirmed label when the run ends. While the engine is taking audio, the service
+also reports speaker changes so the engine can split a caption at the next voice.
+
+Once a session is `stopping`, the speaker model can finish labels from audio it already received within
+the same five-second window as the interpretation engine. When the window ends, or immediately on failure,
+the session cancels outstanding speaker work. It waits for the
+[model process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization)
+to exit before publishing `stopped` or `failed`. Only confirmed labels are kept. The next session can
+start after cleanup.
 
 ## Delete what was said
 
 `InterpretationSessionService` keeps the text of the last session in memory only, also after the caption window has
-been closed. The next session replaces it, and switching the plugin off deletes it. `onTextDropped` names a session
+been closed. The next session replaces it. Switching the plugin off cancels inference and deletes the text
+after confirming the speaker process has exited. `onTextDropped` names a session
 once its text has left the memory.
 
 To delete what was said, use `InterpretationTranscriptService.delete(sessionId)`, or `ai.interpretation.transcript.delete`

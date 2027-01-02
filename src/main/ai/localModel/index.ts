@@ -10,6 +10,7 @@ export type {
 export { speechSeparator, UNSPACED_SCRIPTS } from './capabilities/asr/recognizedText'
 export {
   DiarizationInferenceService,
+  type VoiceActivityOpening,
   type VoiceActivityStream
 } from './capabilities/diarization/DiarizationInferenceService'
 export { ACTIVITY_SAMPLES, MAX_VOICES } from './capabilities/diarization/protocol'

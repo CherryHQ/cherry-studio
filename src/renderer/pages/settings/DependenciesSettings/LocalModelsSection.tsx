@@ -37,7 +37,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
-import { useSharedCacheSelector } from '@data/hooks/useCache'
+import { useSharedCacheSelector, useSharedCacheValue } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import {
@@ -62,6 +62,7 @@ import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
+  DIARIZATION_CIRCUIT_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
   type LocalModelBundleId
@@ -321,11 +322,13 @@ function FitBadge({ fit }: { fit: LocalChatModelFit }) {
 const CatalogStatus = memo(function CatalogStatus({
   model,
   installed,
-  loaded
+  loaded,
+  speakerCircuitOpen
 }: {
   model: ModelEntry
   installed: boolean
   loaded: boolean
+  speakerCircuitOpen: boolean
 }) {
   const { t } = useTranslation()
   const snapshot = useLocalModelSnapshot(model.id)
@@ -337,6 +340,15 @@ const CatalogStatus = memo(function CatalogStatus({
       </span>
     )
   }
+  if (installed && speakerCircuitOpen)
+    return (
+      <span
+        className="inline-flex items-center gap-1 text-destructive"
+        title={t('settings.dependencies.localModels.notice.speakerCircuitOpen')}>
+        <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+        {t('settings.dependencies.localModels.notice.short.speakerCircuitOpen')}
+      </span>
+    )
   if (loaded || installed)
     return (
       <span className="inline-flex items-center gap-1 text-success-subtle-foreground">
@@ -358,6 +370,7 @@ const CatalogStatus = memo(function CatalogStatus({
 
 type Residency = OutputFor<'local_model.get_loaded_models'>
 interface ModelRowProps extends ModelEntry {
+  speakerCircuitOpen: boolean
   state?: NonNullable<Residency>['state']
   busy: boolean
   refresh: (target: 'catalog' | 'installation' | 'session') => void
@@ -384,7 +397,8 @@ const ModelRow = memo(function ModelRow({
   variants,
   select,
   onCreateAgent,
-  onFreeSpace
+  onFreeSpace,
+  speakerCircuitOpen
 }: ModelRowProps) {
   const { t } = useTranslation()
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -470,7 +484,14 @@ const ModelRow = memo(function ModelRow({
     t('settings.dependencies.localModels.memoryNeed', { size: formatFileSize(memory.bytes) })
 
   let statusLine: ReactNode = null
-  if (notice) {
+  if (ready && speakerCircuitOpen) {
+    statusLine = (
+      <span role="status" className="inline-flex items-start gap-1.5 text-destructive">
+        <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        {t('settings.dependencies.localModels.notice.speakerCircuitOpen')}
+      </span>
+    )
+  } else if (notice) {
     // Resumable states are not failures: the files on disk only need the rest fetched.
     const resumable = notice === 'missingRuntime' || notice === 'partial'
     const Icon = notice === 'partial' ? CirclePause : resumable ? CircleHelp : CircleAlert
@@ -749,6 +770,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
   const { data, error, isLoading, reload, refreshInstallation } = useLocalModelCatalog()
   const { data: residency, mutate: refreshSession } = useLocalModelResidency()
   const models = useModelRows(data?.models ?? EMPTY_CATALOG)
+  const speakerCircuitOpen = useSharedCacheValue(DIARIZATION_CIRCUIT_CACHE_KEY) ?? false
   const refresh = useCallback<ModelRowProps['refresh']>(
     (target) => {
       if (target === 'catalog') return void reload()
@@ -839,6 +861,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
       refresh={refresh}
       onCreateAgent={onCreateAgent}
       onFreeSpace={onFreeSpace}
+      speakerCircuitOpen={speakerCircuitOpen && model.task === 'diarization'}
     />
   )
 
@@ -947,7 +970,12 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
             selected={selected}
             select={select}
             renderStatus={(model, installed) => (
-              <CatalogStatus model={model} installed={installed} loaded={model.id === residency?.id} />
+              <CatalogStatus
+                model={model}
+                installed={installed}
+                loaded={model.id === residency?.id}
+                speakerCircuitOpen={speakerCircuitOpen && model.task === 'diarization'}
+              />
             )}
             renderDetail={renderRow}
           />

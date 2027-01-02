@@ -103,6 +103,7 @@ export function isValidLocalModelBundleId(id: string): boolean {
 
 export type LocalModelStatusSnapshots = Partial<Record<LocalModelBundleId, LocalModelStatusSnapshot>>
 export const LOCAL_MODEL_STATUS_CACHE_KEY = 'local_model.statuses' as const
+export const DIARIZATION_CIRCUIT_CACHE_KEY = 'local_model.diarization_circuit_open' as const
 export const LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY = 'local_model.registry_revision' as const
 
 /**
