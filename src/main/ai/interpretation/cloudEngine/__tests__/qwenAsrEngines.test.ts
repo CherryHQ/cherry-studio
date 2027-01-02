@@ -1,15 +1,20 @@
 import { resolve } from 'node:path'
 
+import { startAimockServer } from '@test-helpers/ai'
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError } from 'ai'
+import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { providerService } from '@data/services/ProviderService'
+import { AiService } from '@main/ai/AiService'
 import { BaseService } from '@main/core/lifecycle'
 import { createUniqueModelId } from '@shared/data/types/model'
 
@@ -209,5 +214,48 @@ describe('Qwen engines that only recognise', () => {
     const written = JSON.stringify([error, warn, logged, debug].map(({ mock }) => mock.calls))
     expect(warn).toHaveBeenCalled()
     for (const word of [KEY, '秘密', '我们开始吧', 'Let us start']) expect(written).not.toContain(word)
+  })
+
+  it('uses the same HTTP authorization for the first translation and its retry', async ({ onTestFinished }) => {
+    MockMainCacheServiceUtils.resetMocks()
+    const keys = ['first-fixture', 'second-fixture', 'third-fixture']
+    const http = await startAimockServer({ auth: { apiKeys: keys }, wireTap: true })
+    onTestFinished(() => http.close())
+    const authorization: (string | null)[] = []
+    vi.mocked(net.fetch).mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : input.toString()
+      expect(new URL(url).origin).toBe(http.url)
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+      authorization.push(headers.get('authorization'))
+      return globalThis.fetch(input, init)
+    })
+    onTestFinished(() => {
+      vi.mocked(net.fetch).mockReset()
+    })
+
+    storeProvider('dashscope', 'Bailian')
+    storeProvider('deepseek', 'DeepSeek', {
+      apiKeys: keys.map((key, index) => ({ id: `fixture-${index}`, key, isEnabled: true })),
+      endpointConfigs: { 'openai-chat-completions': { baseUrl: http.baseUrl } }
+    })
+    storeModel('deepseek', 'deepseek-chat', 'DeepSeek Chat')
+    choose('deepseek', 'deepseek-chat')
+    http.nextRequestError(503, { message: 'Try again' })
+    http.on({ model: 'deepseek-chat' }, { content: 'Let us start.' })
+    const ai = new AiService()
+    generateText.mockImplementation((request) => ai.generateText(request))
+
+    expect(providerService.resolveApiKey('deepseek').value).toBe(keys[0])
+    const sessionId = await begin()
+    providerService.resolveApiKey('deepseek')
+    service.writeAudio(sessionId, { startFrame: 0, samples: new Float32Array(16_000) })
+    await until(() => stand.latest.soundMs === 1_000)
+    stand.latest.hears(1, '我们开始吧。', [['我们开始吧。', 0, 900]], { language: 'zh' })
+    await until(() => service.getSnapshot().segments.some(({ final }) => final))
+
+    expect(http.wireRequests.map(({ status }) => status)).toEqual([503, 200])
+    expect(generateText).toHaveBeenCalledTimes(2)
+    expect(authorization).toEqual([`Bearer ${keys[1]}`, `Bearer ${keys[1]}`])
+    expect(service.getSnapshot().segments).toMatchObject([{ final: true, translation: { settled: 'Let us start.' } }])
   })
 })
