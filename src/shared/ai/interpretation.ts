@@ -68,6 +68,8 @@ export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly speakers: boolean
   /** Where a paid service publishes its prices. */
   readonly pricingUrl?: string
+  /** The realtime transport fixes this model. Recognition-only engines use Cherry's text translation model. */
+  readonly realtimeModel?: { readonly id: string; readonly role: 'combined' | 'recognition' }
   readonly status: InterpretationEngineStatus
 }
 

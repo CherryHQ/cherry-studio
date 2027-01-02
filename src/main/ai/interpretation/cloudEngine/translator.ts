@@ -8,7 +8,7 @@ import { translateService } from '@main/services/translate/translateService'
 import type { InterpretationTranslator } from '@shared/ai/interpretation'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isQwenMTModel } from '@shared/utils/model'
+import { canTranslateInterpretation } from '@shared/utils/interpretationSetup'
 
 const logger = loggerService.withContext('InterpretationTranslator')
 
@@ -41,8 +41,8 @@ export function findTranslator(): Translator | undefined {
   const translator = translateService.resolveTranslator()
   if (!translator) return undefined
   const { uniqueModelId, model, provider, reasoningEffort, callOverrides, promptFor } = translator
-  // A router would pass the text on to a model that nobody named. Qwen-MT is not told the language to translate into.
-  if (modelRouterRegistry.get(uniqueModelId) || isQwenMTModel(model)) return undefined
+  // A router would pass the text on to a model that nobody named.
+  if (modelRouterRegistry.get(uniqueModelId) || !canTranslateInterpretation(model, provider)) return undefined
   return {
     info: { model: model.name, provider: provider.name, providerId: provider.id, local: staysHere(provider, model) },
     async translate(text, target, signal) {

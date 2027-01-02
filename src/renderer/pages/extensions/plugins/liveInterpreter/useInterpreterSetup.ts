@@ -2,6 +2,7 @@ import { useState } from 'react'
 import useSWR from 'swr'
 
 import { useSharedCacheSelector } from '@data/hooks/useCache'
+import { useDataChange } from '@data/hooks/useDataChange'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { refusalReason } from '@renderer/components/interpretation/captionErrors'
@@ -34,11 +35,12 @@ function useEngines() {
   const { providers } = useProviders()
   // Some of them have the text translated by the model that translates everywhere in Cherry.
   const [translator] = usePreference('feature.translate.model_id')
-  const { data: engines } = useSWR(
+  const { data: engines, mutate: refreshEngines } = useSWR(
     [ENGINES, recognition, translation, installed, providers, translator],
     () => ipcApi.request(ENGINES),
     { keepPreviousData: true }
   )
+  useDataChange('/models', () => void refreshEngines())
   return { engines, models }
 }
 
@@ -51,10 +53,8 @@ export function useInterpreterSetup() {
 
   return {
     /** Absent until they are known. */
-    engines,
+    engines: engines?.filter(({ demo }) => !demo),
     engine,
-    /** The models that the engine can use on this computer, installed or not. */
-    models: models?.filter(({ engineId: owner, unusable }) => owner === engine?.id && !unusable) ?? [],
     /** Every model of an engine, also those that it cannot use on this computer. */
     modelsOf: (id: string | undefined) => models?.filter(({ engineId: owner }) => owner === id) ?? [],
     pair,

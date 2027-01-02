@@ -22,6 +22,7 @@ import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
 import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
+import type { Model } from '@shared/data/types/model'
 import { interpretationErrorCodes, transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { FILE_IPC_MAX_SAVE_CHUNK_BYTES } from '@shared/ipc/schemas/file'
@@ -44,6 +45,7 @@ const providers = vi.hoisted(() => {
   const listeners = new Set<() => void>()
   const store = {
     list: [] as object[],
+    models: [] as Model[],
     change: (list: object[]) => {
       store.list = list
       for (const listener of listeners) listener()
@@ -59,11 +61,34 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useMutation: () => ({ trigger: vi.fn() }),
   useQuery: (path: string) => {
     const list = useSyncExternalStore(providers.subscribe, () => providers.list)
-    return { data: path === '/providers' ? list : [], refetch: vi.fn() }
+    return { data: path === '/providers' ? list : path === '/models' ? providers.models : [], refetch: vi.fn() }
   },
   useDataChange: vi.fn(),
   useWriteCache: () => vi.fn(),
   useInvalidateCache: () => vi.fn()
+}))
+vi.mock('@renderer/components/DefaultModelSelector', () => ({
+  DefaultModelSelector: ({
+    model,
+    filter,
+    onSelect
+  }: {
+    model?: Model
+    filter: (model: Model) => boolean
+    onSelect: (model: Model | undefined) => void
+  }) => (
+    <select
+      aria-label="Translation model"
+      value={model?.id ?? ''}
+      onChange={(event) => onSelect(providers.models.find(({ id }) => id === event.currentTarget.value))}>
+      <option value="">Select a model</option>
+      {providers.models.filter(filter).map(({ id, name }) => (
+        <option key={id} value={id}>
+          {name}
+        </option>
+      ))}
+    </select>
+  )
 }))
 vi.mock('@renderer/hooks/agent/useAgent', () => ({ useAgents: () => ({ agents: [] }) }))
 vi.mock('@renderer/hooks/useMcpServer', () => ({ useMcpServers: () => ({ mcpServers: [], addMcpServer: vi.fn() }) }))
@@ -91,7 +116,6 @@ const LOCAL = {
   status: 'ready'
 }
 const CLOUD = { ...LOCAL, id: 'cloud', name: 'Example', kind: 'cloud', service: 'Example Cloud', offline: false }
-const MB = 1024 ** 2
 const HEARS = {
   engineId: 'local',
   role: 'recognition',
@@ -125,12 +149,21 @@ const USUAL_PLACE: CaptionPlace = {
 let enabled: boolean
 let engines: object[]
 let models: object[]
-let diskFreeBytes: number
 let microphone: { permission: string; capture: string }
 let devices: object[]
 let sequence = 1
 
 const button = (name: string | RegExp) => screen.findByRole('button', { name })
+const openSelector = async (name: string) => {
+  const trigger = await screen.findByRole('combobox', { name })
+  trigger.focus()
+  await userEvent.keyboard('{Enter}')
+  return trigger
+}
+const choose = async (selector: string, option: string) => {
+  await openSelector(selector)
+  await userEvent.click(await screen.findByRole('option', { name: option }))
+}
 const requestsTo = (name: string) => captionIpc.requestsTo(name)
 const read = (key: Parameters<typeof storedPreferences.read>[0]) => storedPreferences.read(key)
 /** The main process shares how far each model is. */
@@ -190,7 +223,6 @@ beforeEach(async () => {
   enabled = true
   engines = [LOCAL, CLOUD]
   models = []
-  diskFreeBytes = 9000 * MB
   microphone = { permission: 'granted', capture: 'off' }
   devices = [{ ...BUILT_IN, deviceId: 'default' }, BUILT_IN, HEADSET]
   const enumerateDevices = async () => devices
@@ -204,6 +236,7 @@ beforeEach(async () => {
     select(keys.map((key) => useSharedCacheValue(key)) as never)
   )
   providers.list = []
+  providers.models = []
   storedPreferences.values = {}
   preferenceService.clearCache()
   captionIpc.reset()
@@ -231,13 +264,6 @@ beforeEach(async () => {
   captionIpc.answer('ai.interpretation.engine.list', () => engines)
   captionIpc.answer('ai.interpretation.engine.list_models', () => models)
   captionIpc.answer('ai.interpretation.microphone.get_state', () => microphone)
-  captionIpc.answer('local_model.list', () => ({
-    host: { diskFreeBytes },
-    models: [
-      { id: 'hears-files', weightBytes: 200 * MB, display: { revision: '689ff18c584d29910da37b6fe904db0c1489c9d1' } },
-      { id: 'translates-files', weightBytes: 1000 * MB, display: { revision: 'main' } }
-    ]
-  }))
   captionIpc.answer('ai.interpretation.session.get_snapshot', () => ({
     ...snapshot('running'),
     state: { phase: 'idle' }
@@ -385,14 +411,15 @@ describe('the first page', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('takes the engine that still lacks its models before a demonstration', async () => {
-    engines = [
-      { ...LOCAL, id: 'demo', name: 'Demo', demo: true },
-      { ...LOCAL, status: 'needs-download' }
-    ]
+  it('starts a real local engine from an older scripted choice after reopening settings', async () => {
+    engines = [LOCAL, { ...LOCAL, id: 'scripted-local', name: 'Demo', demo: 'conversation' }]
+    storedPreferences.values = { 'feature.interpretation.engine': 'scripted-local' }
     openAt(PAGE)
-    expect(await button('Engine Example Local On this computer')).toBeVisible()
-    expect(await button('Start')).toBeDisabled()
+    await button('Engine Example Local On this computer')
+    captionIpc.answer('ai.interpretation.session.start', () => stateOf('running'))
+    await userEvent.click(await button('Start'))
+    expect(requestsTo('ai.interpretation.session.start')).toEqual([{ engineId: 'local', directions: [ZH_EN, EN_ZH] }])
+    expect(read('feature.interpretation.engine')).toBe('scripted-local')
   })
 
   it.each([
@@ -408,17 +435,15 @@ describe('the first page', () => {
 })
 
 describe('languages and engine', () => {
-  it('compares the engines and uses the chosen one', async () => {
+  it('offers real engines and saves the selected engine', async () => {
+    engines = [LOCAL, CLOUD, { ...LOCAL, id: 'scripted-local', name: 'Demo', demo: 'conversation' }]
     openAt(RECOGNITION)
-    const local = await screen.findByRole('radio', { name: 'Example Local' })
-    expect(local).toBeChecked()
-    expect(local.closest('label')).toHaveTextContent(/Audio stays on this computer.*Works without a connection/)
-    const cloud = screen.getByRole('radio', { name: 'Example' })
-    expect(cloud.closest('label')).toHaveTextContent(/Audio is sent to Example Cloud.*Needs a connection/)
-
-    await userEvent.click(cloud)
-    await waitFor(() => expect(read('feature.interpretation.engine')).toBe('cloud'))
-    expect(cloud).toBeChecked()
+    const trigger = await openSelector('Engine')
+    expect(screen.queryByRole('option', { name: /Demo/ })).toBeNull()
+    await userEvent.click(await screen.findByRole('option', { name: 'Example' }))
+    expect(trigger).toHaveTextContent('Example')
+    expect(read('feature.interpretation.engine')).toBe('cloud')
+    expect(screen.getByText('Audio is sent to Example Cloud')).toBeVisible()
   })
 
   it('exchanges the languages and falls back to one way when only that is possible', async () => {
@@ -465,29 +490,21 @@ describe('engines in the cloud', () => {
   const SINGAPORE = { ...BEIJING, id: 'singapore', service: 'Example Cloud (Singapore)', providerId: 'example-intl' }
   const opened = () => requestsTo('navigation.open_route_in_main')
 
-  it('leads to the setup until one has a key, and then shows that one', async () => {
+  it('lets someone choose a cloud engine before its provider is configured', async () => {
     engines = [LOCAL, BEIJING, SINGAPORE]
     openAt(RECOGNITION)
-    expect(await screen.findByText('Engine in the cloud')).toBeVisible()
-    expect(screen.queryByRole('radio', { name: 'Example' })).toBeNull()
-    await userEvent.click(await button('Open provider settings: Example Cloud (Singapore)'))
+    await choose('Engine', 'Example · example-intl')
+    await userEvent.click(await button('Open provider settings'))
     expect(opened()).toEqual([{ path: '/settings/provider?id=example-intl' }])
-
-    engines = [LOCAL, BEIJING, { ...SINGAPORE, status: 'ready' }]
-    await act(async () => providers.change([{ id: 'example-intl' }]))
-    const engine = await screen.findByRole('radio', { name: 'Example' })
-    expect(engine).toHaveAccessibleDescription('Audio is sent to Example Cloud (Singapore)')
-    expect(screen.queryByText('Engine in the cloud')).toBeNull()
+    expect(read('feature.interpretation.engine')).toBe('singapore')
   })
 
-  it('tells what both ways cost and leads to the prices', async () => {
-    engines = [LOCAL, { ...BEIJING, status: 'ready' }]
+  it('shows the fixed model of a combined cloud engine and no translation selector', async () => {
+    engines = [LOCAL, { ...BEIJING, status: 'ready', realtimeModel: { id: 'qwen-realtime', role: 'combined' } }]
+    storedPreferences.values = { 'feature.interpretation.engine': 'beijing' }
     openAt(RECOGNITION)
-    expect(await screen.findByText(/Both ways costs about twice as much/)).toBeVisible()
-    const prices = screen.getByRole('link', { name: 'Prices' })
-    expect(prices).toHaveAttribute('href', 'https://example.com/prices')
-    await userEvent.click(prices)
-    expect(screen.getByRole('radio', { name: 'Example Local' })).toBeChecked()
+    expect(await screen.findByText('qwen-realtime')).toBeVisible()
+    expect(screen.queryByRole('combobox', { name: 'Translation model' })).toBeNull()
   })
 
   it.each([
@@ -529,46 +546,19 @@ describe('engines in the cloud', () => {
       id: 'recogniser',
       name: 'Example Ears',
       status: 'ready',
+      realtimeModel: { id: 'qwen-asr', role: 'recognition' },
       ...rest
-    })
-    const card = () => screen.findByRole('radio', { name: 'Example Ears' })
-
-    it('offers the settings of each service once, however many engines it has', async () => {
-      const lacksKey = { status: 'needs-key' }
-      engines = [
-        LOCAL,
-        BEIJING,
-        SINGAPORE,
-        recogniser(lacksKey),
-        recogniser({ ...lacksKey, id: 'other', service: SINGAPORE.service, providerId: SINGAPORE.providerId })
-      ]
-      openAt(RECOGNITION)
-      await screen.findByText('Engine in the cloud')
-      const names = screen.getAllByRole('button', { name: /^Open provider settings/ }).map((item) => item.textContent)
-      expect(names).toEqual(['Example Cloud (Beijing)', 'Example Cloud (Singapore)'])
     })
 
     it.each([
-      ['another service', {}, 'Audio is sent to Example Cloud (Beijing), text to Example Text', /charged separately/],
-      [
-        'the same service',
-        { providerId: 'example-cn' },
-        'Audio and text are sent to Example Cloud (Beijing)',
-        /charged separately/
-      ],
-      [
-        'this computer',
-        { local: true },
-        'Audio is sent to Example Cloud (Beijing), text stays on this computer',
-        /Translation on this computer costs nothing/
-      ]
-    ])('tell who receives the audio and the text: %s', async (_case, translator, receivers, cost) => {
+      ['another service', {}, 'Audio is sent to Example Cloud (Beijing), text to Example Text'],
+      ['the same service', { providerId: 'example-cn' }, 'Audio and text are sent to Example Cloud (Beijing)'],
+      ['this computer', { local: true }, 'Audio is sent to Example Cloud (Beijing), text stays on this computer']
+    ])('tells who receives the audio and the text: %s', async (_case, translator, receivers) => {
       engines = [LOCAL, recogniser({ translator: { ...TRANSLATOR, ...translator } })]
       storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
       openAt(RECOGNITION)
-      expect(await card()).toHaveAccessibleDescription(receivers)
-      expect(screen.getByText(cost)).toBeVisible()
-      expect(screen.queryByText(/Both ways costs/)).toBeNull()
+      expect(await screen.findByText(receivers, { selector: 'p' })).toBeVisible()
       cleanup()
 
       openAt(PAGE)
@@ -585,22 +575,50 @@ describe('engines in the cloud', () => {
       expect(await screen.findByText(`${both} · Chinese ⇄ English`)).toBeVisible()
     })
 
-    it('lead from the card to the translation model, and follow the choice', async () => {
-      engines = [LOCAL, recogniser({ status: 'needs-translation-model' })]
+    it('uses saved and enabled text models and writes the global translation selection', async () => {
+      const writer = {
+        id: 'example-text::writer',
+        providerId: 'example-text',
+        name: 'Example Writer',
+        isEnabled: true,
+        capabilities: [],
+        supportsStreaming: true,
+        isHidden: false
+      } satisfies Model
+      providers.models = [
+        writer,
+        { ...writer, id: 'example-text::qwen-mt-plus', name: 'Qwen MT' },
+        { ...writer, id: 'example-text::disabled', name: 'Disabled', isEnabled: false }
+      ]
+      providers.list = [{ id: 'example-text', name: 'Example Text', isEnabled: true }]
+      engines = [LOCAL, recogniser({ status: 'needs-key' })]
+      storedPreferences.values = {
+        'feature.interpretation.engine': 'recogniser',
+        'chat.default_model_id': writer.id
+      }
       openAt(RECOGNITION)
-      expect(await card()).toHaveAccessibleDescription(
-        'Audio is sent to Example Cloud (Beijing), text to the translation model that you choose'
-      )
+      expect(await screen.findByText('qwen-asr')).toBeVisible()
+      const model = await screen.findByRole('combobox', { name: 'Translation model' })
+      expect(model).toHaveValue('')
+      expect(
+        within(model)
+          .getAllByRole('option')
+          .map((option) => option.textContent)
+      ).toEqual(['Select a model', 'Example Writer'])
+      await userEvent.selectOptions(model, writer.id)
+      expect(read('feature.translate.model_id')).toBe(writer.id)
       await userEvent.click(await button('Choose translation model'))
       expect(opened()).toEqual(MODEL_SETTINGS)
-      expect(screen.getByRole('radio', { name: 'Example Local' })).toBeChecked()
+    })
 
-      engines = [LOCAL, recogniser({ translator: TRANSLATOR })]
-      await act(async () => preferenceService.set('feature.translate.model_id', 'example-text::writer'))
-      expect(await screen.findByText(/Example Writer/)).toBeVisible()
-      expect(screen.queryByText(/^Choose a translation model/)).toBeNull()
-      await userEvent.click(await button('Change model'))
-      expect(opened()).toEqual([...MODEL_SETTINGS, ...MODEL_SETTINGS])
+    it('opens existing model settings when no compatible saved translation exists', async () => {
+      engines = [LOCAL, recogniser({ status: 'needs-translation-model' })]
+      storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
+      openAt(RECOGNITION)
+      expect(await screen.findByText('qwen-asr')).toBeVisible()
+      expect(screen.queryByRole('combobox', { name: 'Translation model' })).toBeNull()
+      await userEvent.click(await button('Choose translation model'))
+      expect(opened()).toEqual(MODEL_SETTINGS)
     })
 
     it('cannot start without a translation model, and lead to it', async () => {
@@ -647,153 +665,41 @@ describe('engines in the cloud', () => {
 })
 
 describe('the local models', () => {
-  const row = (name: string) => within(screen.getByRole('group', { name }))
-  const downloads = () => requestsTo('local_model.download')
-
   beforeEach(async () => {
     engines = [{ ...LOCAL, status: 'needs-download' }]
     models = [HEARS, TRANSLATES]
+    storedPreferences.values = {
+      'feature.interpretation.local.recognition_model': HEARS.modelId,
+      'feature.interpretation.local.translation_model': TRANSLATES.modelId
+    }
     await modelStatus(MISSING, MISSING)
   })
 
-  it('installs only what is missing', async () => {
-    await modelStatus(READY, { ...MISSING, remainingDownloadBytes: 700 * MB })
-    openAt(PAGE)
-    expect(await screen.findByRole('alert')).toHaveTextContent('The local model has not been downloaded yet.')
-    await userEvent.click(await button('Install (700 MB)'))
-    await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
-  })
-
-  it.each([
-    ['before', MISSING],
-    ['after', READY]
-  ])('tells the size of a model %s the installation, and its version on hover', async (_when, status) => {
-    await modelStatus(status, status)
+  it('opens the global local-model page and reflects an installation without rewriting IDs', async () => {
     openAt(RECOGNITION)
-    await userEvent.hover(await screen.findByText('200 MB'))
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Version 689ff18')
-  })
-
-  it('takes no branch name for a version', async () => {
-    openAt(RECOGNITION)
-    await userEvent.hover(await screen.findByText('1000 MB'))
-    expect(screen.queryByRole('tooltip')).toBeNull()
-  })
-
-  it('leaves out what an earlier download has kept', async () => {
-    await modelStatus({ ...MISSING, keptBytes: 150 * MB }, READY)
-    openAt(RECOGNITION)
-    expect(await button('Install (50 MB)')).toBeVisible()
-    expect(row('Recognition').getByText('Paused · 150 MB kept')).toBeVisible()
-  })
-
-  it('downloads nothing while the disk is too full, and looks again before it does', async () => {
-    diskFreeBytes = 300 * MB
-    openAt(RECOGNITION)
-    expect(await screen.findByText('This needs 1.2 GB, but only 300 MB is free on the disk.')).toBeVisible()
-    await userEvent.click(await button(/^Install/))
-    await waitFor(() => expect(requestsTo('local_model.list').length).toBeGreaterThan(1))
-    expect(downloads()).toHaveLength(0)
-
-    diskFreeBytes = 9000 * MB
-    await userEvent.click(await button(/^Install/))
-    await waitFor(() => expect(downloads()).toEqual([{ id: 'hears-files' }, { id: 'translates-files' }]))
-    expect(screen.queryByText(/^This needs/)).toBeNull()
-  })
-
-  it('follows each download, can cancel it, and is ready on its own afterwards', async () => {
-    openAt(RECOGNITION)
-    await button(/^Install/)
-    engines = [{ ...LOCAL, status: 'installing' }]
-    await modelStatus({ status: 'downloading', percent: 41.6 }, { status: 'downloading', percent: 5 })
-    expect(
-      await screen.findByText('The local model is still being installed.', { selector: '[role=status]' })
-    ).toBeVisible()
-    expect(row('Recognition').getByText('42%')).toBeVisible()
-    expect(row('Translation').getByText('5%')).toBeVisible()
-    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
-    expect(document.querySelector('.lucide-triangle-alert')).toBeNull()
-
-    await userEvent.click(await button('Cancel installation'))
-    expect(requestsTo('local_model.cancel')).toEqual([{ id: 'hears-files' }, { id: 'translates-files' }])
-
-    const asked = requestsTo('ai.interpretation.engine.list').length
-    await modelStatus({ status: 'downloading', percent: 80 }, { status: 'downloading', percent: 60 })
-    expect(requestsTo('ai.interpretation.engine.list')).toHaveLength(asked)
+    await userEvent.click(await button('Manage local models'))
+    expect(requestsTo('navigation.open_route_in_main')).toEqual([{ path: '/settings/local-models' }])
+    expect(screen.queryByRole('combobox', { name: 'Recognition' })).toBeNull()
 
     engines = [LOCAL]
     await modelStatus(READY, READY)
-    await waitFor(() => expect(screen.queryByText('The local model is still being installed.')).toBeNull())
-    expect(row('Recognition').getByText('Installed')).toBeVisible()
-    expect(screen.queryByRole('button', { name: /install/i })).toBeNull()
+    expect(await screen.findByRole('combobox', { name: 'Recognition' })).toHaveTextContent('Example Hears')
+    expect(screen.getByRole('combobox', { name: 'Translation' })).toHaveTextContent('Example Translates')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(read('feature.interpretation.local.recognition_model')).toBe(HEARS.modelId)
+    expect(requestsTo('local_model.download')).toHaveLength(0)
   })
 
-  it('names what went wrong with a model and offers to try again', async () => {
-    await modelStatus(
-      { status: 'downloading', percent: 5 },
-      { status: 'error', percent: 0, errorCode: 'insufficient_disk' }
-    )
-    openAt(RECOGNITION)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Example Translates could not be downloaded.')
-    expect(screen.queryByText('The local model has not been downloaded yet.')).toBeNull()
-    expect(screen.getByText('Not enough disk space')).toBeVisible()
-    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
-    await userEvent.click(await button('Retry'))
-    await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
-  })
-
-  it.each([
-    ['unsupported-platform', 'The local models do not run on this operating system.'],
-    ['unsupported-architecture', 'The local models do not run on the processor of this computer.'],
-    ['unsupported-version', 'The local models need a newer version of macOS. Update the system to use them.']
-  ])('says why this computer cannot use them: %s', async (reason, words) => {
+  it('offers only installed and compatible choices and saves the selected reference', async () => {
     engines = [{ ...LOCAL, status: 'unsupported' }]
-    models = [HEARS, { ...TRANSLATES, unusable: ['unsupported-language', reason] }]
-    openAt(PAGE)
-    expect(await screen.findByRole('alert')).toHaveTextContent(words)
-    expect(await button('Start')).toBeDisabled()
-    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
-
-    await userEvent.click(await button('Languages and engine'))
-    expect(await screen.findByRole('radio', { name: 'Example Local' })).toBeDisabled()
-    expect(screen.getAllByText(words)).toHaveLength(2)
-    // A choice would not help.
-    expect(screen.queryByText('Example Hears')).toBeNull()
-  })
-
-  it.each([
-    ['segment-only', 'Example Slow writes only after a pause in speech, too late for captions. Choose another model.'],
-    ['unsupported-language', 'Example Slow cannot be used for interpretation here. Choose another model.']
-  ])('names the chosen model that does not fit, and offers the others: %s', async (reason, words) => {
-    engines = [{ ...LOCAL, status: 'unsupported' }]
-    const slow = { ...HEARS, modelId: 'slow', name: 'Example Slow', bundleId: 'slow-files', unusable: [reason] }
-    const notChosen = { ...HEARS, modelId: 'old', selected: false, unusable: ['unsupported-platform'] }
-    models = [notChosen, slow, { ...HEARS, selected: false }, TRANSLATES]
+    models = [HEARS, { ...HEARS, modelId: 'slow', name: 'Example Slow', unusable: ['segment-only'] }, TRANSLATES]
+    storedPreferences.values['feature.interpretation.local.recognition_model'] = 'old-id'
+    await modelStatus(READY, READY)
     openAt(RECOGNITION)
-    expect(await screen.findByRole('alert')).toHaveTextContent(words)
-    await userEvent.click(await screen.findByRole('radio', { name: 'Example Hears' }))
-    expect(read('feature.interpretation.local.recognition_model')).toBe('hears')
-  })
-
-  it('offers a choice only between models that work here', async () => {
-    const other = { ...TRANSLATES, modelId: 'other', name: 'Example Other', bundleId: 'other', selected: false }
-    models = [
-      HEARS,
-      { ...HEARS, modelId: 'segments', name: 'Example Segments', selected: false, unusable: ['segment-only'] },
-      TRANSLATES,
-      other
-    ]
-    openAt(RECOGNITION)
-    expect(await screen.findByText('Example Hears')).toBeVisible()
-    await userEvent.click(await button('Manage local models'))
-    expect(requestsTo('navigation.open_route_in_main')).toEqual([{ path: '/settings/local-models' }])
-    expect(screen.queryByText('Example Segments')).toBeNull()
-    // One model leaves nothing to choose.
-    expect(row('Recognition').queryByRole('radio')).toBeNull()
-    expect(row('Translation').getByRole('radio', { name: 'Example Translates' })).toBeChecked()
-
-    await userEvent.click(row('Translation').getByRole('radio', { name: 'Example Other' }))
-    await waitFor(() => expect(read('feature.interpretation.local.translation_model')).toBe('other'))
+    await openSelector('Recognition')
+    expect(screen.queryByRole('option', { name: 'Example Slow' })).toBeNull()
+    await userEvent.click(await screen.findByRole('option', { name: 'Example Hears' }))
+    expect(read('feature.interpretation.local.recognition_model')).toBe(HEARS.modelId)
   })
 })
 
