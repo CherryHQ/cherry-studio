@@ -153,7 +153,8 @@ describe('the first page', () => {
   it("shows updates, the plugin's own content and its topics, and leaves permissions to their own page", async () => {
     await report()
     openAt(page)
-    await heading('Reader')
+    // The first route can take longer to load on a cold CI worker.
+    await screen.findByRole('heading', { level: 1, name: 'Reader' }, { timeout: 5_000 })
     expect(screen.getByText('v1.2.0')).toBeVisible()
     expect(await screen.findByText('Official')).toBeVisible()
     expect(screen.getByRole('switch', { name: 'Reader' })).toBeChecked()

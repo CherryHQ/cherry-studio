@@ -1,3 +1,4 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -57,6 +58,7 @@ describe('CaptionWindow', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en-US')
     captionIpc.reset()
+    MockUseCacheUtils.resetMocks()
     captionIpc.answer('ai.interpretation.caption_window.set_layout', (layout) => ({
       stripSide: 'above',
       stripHeight: (layout as { stripHeight: number }).stripHeight,
@@ -497,6 +499,15 @@ describe('CaptionWindow', () => {
       expect(entries().at(-1)).toBe('01:10 LinAnd now?现在呢？')
     })
 
+    it('has the gap that only becomes known after the end', async () => {
+      await open(snapshot('running'))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+      await send({ type: 'gap', gap: { fromMs: 7_000, toMs: 9_000, reason: 'audio-lost' } })
+      await userEvent.click(opener())
+      expect(entries()).toEqual([expect.stringMatching(/^00:07 .*2 s/)])
+    })
+
     it('says that nothing is finished yet, and has nothing to copy', async () => {
       await open(snapshot('running', { segments: [segment('a', 1, 'Wel')] }))
       await userEvent.click(opener())
@@ -613,6 +624,105 @@ describe('CaptionWindow', () => {
     it('is not offered after a session in which nothing was said', async () => {
       await open(snapshot('stopped'))
       expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('keeping the transcript', () => {
+    const KEEP = 'feature.interpretation.transcript.keep'
+    const said = { segments: [segment('a', 1, 'Hi.', { final: true })] }
+    const question = () => screen.queryByRole('group', { name: 'Keep transcripts on this computer?' })
+    /** The main process says whether it could store the session. */
+    const store = (problem?: 'disk-full' | 'no-access' | 'unknown', sessionId = SESSION) =>
+      MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', {
+        sessionId,
+        ...(problem && { problem })
+      })
+
+    it.each([
+      { answer: 'Keep', saved: 'on' },
+      { answer: "Don't keep", saved: 'off' }
+    ])('is asked once a session has ended, until someone answers: $answer', async ({ answer, saved }) => {
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+      await open(snapshot('running', said))
+      expect(question()).toBeNull()
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(question()).toHaveTextContent('Otherwise, starting again deletes this text.')
+      expect(storedPreferences.values).not.toHaveProperty(KEEP)
+
+      await userEvent.click(within(question()!).getByRole('button', { name: answer }))
+      expect(storedPreferences.values).toHaveProperty(KEEP, saved)
+      expect(question()).toBeNull()
+      // The button is gone, and the arrow keys still move the window.
+      expect(screen.getByRole('group', { name: 'Live captions' })).toHaveFocus()
+    })
+
+    it('is asked again after the next session while there is no answer', async () => {
+      await open(snapshot('stopped', said))
+      expect(question()).toBeVisible()
+      const sessionId = 'b2a1c6de-0000-4000-8000-000000000002'
+      await send({ type: 'state', state: stateOf('starting', { sessionId }), clock: CLOCK })
+      expect(question()).toBeNull()
+      await send({ type: 'segment', segment: said.segments[0] })
+      await send({ type: 'state', state: stateOf('failed', { sessionId, reason: 'connection_lost' }), clock: CLOCK })
+      expect(question()).toBeVisible()
+    })
+
+    it('is not asked when nothing was said', async () => {
+      await open(snapshot('stopped'))
+      expect(question()).toBeNull()
+      storedPreferences.values = { [KEEP]: 'off' }
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(screen.queryByText(/deletes this text/)).toBeNull()
+    })
+
+    it('is confirmed once this session is stored', async () => {
+      storedPreferences.values = { [KEEP]: 'on' }
+      await open(snapshot('running', said))
+      act(() => store(undefined, 'an earlier session'))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      expect(question()).toBeNull()
+      expect(screen.queryByText('Kept on this computer.')).toBeNull()
+      act(() => store())
+      expect(screen.getByText('Kept on this computer.')).toBeVisible()
+      expect(screen.queryByText(/deletes this text/)).toBeNull()
+    })
+
+    it('warns before the text is lost when transcripts are not kept', async () => {
+      storedPreferences.values = { [KEEP]: 'off' }
+      await open(snapshot('running', said))
+      await send({ type: 'state', state: stateOf('failed', { reason: 'connection_lost' }), clock: CLOCK })
+      expect(screen.getByText('Not kept. Starting again deletes this text.')).toBeVisible()
+      expect(screen.getByRole('alert')).toHaveTextContent('The connection could not be restored.')
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    })
+
+    it('warns on restart after the successful checkpoint result is withdrawn', async () => {
+      storedPreferences.values = { [KEEP]: 'off' }
+      await open(snapshot('running', said))
+      act(() => store())
+      act(() => MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', null))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+
+      expect(screen.getByRole('button', { name: 'Start again' })).toBeEnabled()
+      expect(screen.getByText(/Starting again deletes this text/)).toBeVisible()
+      expect(screen.queryByText('Kept on this computer.')).toBeNull()
+    })
+
+    it.each([
+      { problem: 'disk-full', text: /because the disk is full\. Starting again deletes this text\./ },
+      { problem: 'no-access', text: /may not write to its folder\. Starting again deletes this text\./ },
+      { problem: 'unknown', text: /could not be kept\. Starting again deletes this text\./ }
+    ] as const)('says why it failed and tries again: $problem', async ({ problem, text }) => {
+      storedPreferences.values = { [KEEP]: 'on' }
+      await open(snapshot('running', said))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+      act(() => store(problem))
+      expect(screen.getByText(text)).toBeVisible()
+
+      captionIpc.answer('ai.interpretation.transcript.retry', () => store())
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(screen.getByText('Kept on this computer.')).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     })
   })
 

@@ -86,12 +86,14 @@ session has ended.
 ## Delete what was said
 
 `InterpretationSessionService` keeps the text of the last session in memory only, also after the caption window has
-been closed. The next session replaces it, and switching the plugin off deletes it. `session.clear_transcript` with the
-`sessionId` of `state` deletes it earlier; main-process code calls `clearTranscript(sessionId)`. Both are refused with
-`invalid_request` until that session has ended, so offer them only in phase `stopped` or `failed`. Phase, failure
-reason and clock stay, because they hold no text. `onTextDropped` names a session once its text has left the memory.
+been closed. The next session replaces it, and switching the plugin off deletes it. `onTextDropped` names a session
+once its text has left the memory.
 
-To delete a session everywhere, also from the disk, use `transcript.delete` of the next section.
+To delete what was said, use `InterpretationTranscriptService.delete(sessionId)`, or `ai.interpretation.transcript.delete`
+in a window. It removes the text from the disk, from memory and from every window, and is refused with
+`invalid_request` until that session has ended, so offer it only in phase `stopped` or `failed`. Phase, failure
+reason and clock stay, because they hold no text. `InterpretationSessionService.clearTranscript`
+alone would leave the file on the disk.
 
 ## Kept transcripts
 
@@ -113,7 +115,12 @@ owns the rules. Each session has a folder named by its ID, outside everything th
 - The last gap of a session can become known a moment after its end. The service stores it at once (`onLateGap`) and
   sends `transcript.changed` again, so what was read right after the end may lack it.
 - `interpretation.transcript.result` in the shared cache says whether the last session could be stored. After a problem,
-  `transcript.retry` tries again; so does the service, once a minute.
+  `transcript.retry` tries again; so does the service, once a minute. `useTranscriptKeeping` turns it, together with
+  the preference, into what the closing card and the transcript page say.
+- The text of a kept transcript never goes into a cache of a window, because it has to be gone once it is deleted.
+  `transcriptExport.ts` writes subtitles and Markdown from the same entries that the windows show.
+- A gap is read whatever its reason is, and windows show a reason that they do not know as an ordinary gap. So a new
+  reason needs no change of the format, but other new values do.
 - Everything that touches the files goes through one queue. Keep it that way: a late write would bring back what was
   deleted. An error of the parser quotes the text, so log its name only.
 

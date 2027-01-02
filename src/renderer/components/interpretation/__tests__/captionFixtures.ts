@@ -5,6 +5,8 @@ import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type { UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
 
 export const SESSION = 'b2a1c6de-0000-4000-8000-000000000001'
+/** In the time zone of the computer, like the names of transcripts. */
+export const STARTED_AT = new Date(2026, 11, 31, 9, 5).getTime()
 export const CLOCK = { elapsedMs: 0, running: true }
 
 type Phase = InterpretationSessionState['phase']
@@ -13,6 +15,7 @@ export function stateOf(phase: Phase, rest: object = {}): InterpretationSessionS
   return {
     phase,
     sessionId: SESSION,
+    startedAt: STARTED_AT,
     engine: { id: 'engine', name: 'Engine', kind: 'local' },
     directions: [{ source: 'en', target: 'zh' }],
     ...rest
