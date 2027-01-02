@@ -22,7 +22,7 @@ class ObsidianVaultService {
   private obsidianConfigPath?: string
 
   private getObsidianConfigPath(): string {
-    if (this.obsidianConfigPath === undefined) {
+    if (this.obsidianConfigPath === undefined || (!isWin && !isMac && !fs.existsSync(this.obsidianConfigPath))) {
       if (isWin) {
         this.obsidianConfigPath = path.join(application.getPath('sys.appdata'), 'obsidian', 'obsidian.json')
       } else if (isMac) {
