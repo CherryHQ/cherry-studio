@@ -118,7 +118,18 @@ describe('normalizeAnthropicToolHistory', () => {
     })
   })
 
-  it('rejects an id reused across assistant turns even when blocks are identical', () => {
+  it.each(['A', 'B'])('keeps a completed reuse of an ID with result %s', (result) => {
+    const messages: MessageParam[] = [
+      { role: 'assistant', content: [toolUse('c1')] },
+      { role: 'user', content: [toolResult('c1', 'A')] },
+      { role: 'assistant', content: [toolUse('c1', { path: '/tmp/b' })] },
+      { role: 'user', content: [toolResult('c1', result)] }
+    ]
+
+    expect(normalizeAnthropicToolHistory(messages)).toEqual({ status: 'unchanged', messages })
+  })
+
+  it('rejects an unfinished reuse across assistant turns even when blocks are identical', () => {
     const call = toolUse('c1')
     const messages: MessageParam[] = [
       { role: 'assistant', content: [call] },
