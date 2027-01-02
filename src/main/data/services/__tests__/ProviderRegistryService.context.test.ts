@@ -191,6 +191,73 @@ describe('ProviderRegistryService explicit provider context', () => {
     }
   })
 
+  it('resolves Teapot Router models on the endpoints Teapot Router serves with the published prices', () => {
+    const context = {
+      id: 'teapot-router',
+      presetProviderId: 'teapot-router',
+      defaultChatEndpoint: 'openai-chat-completions'
+    } as const
+    const resolveServed = (apiModelId: string) => {
+      const { presetModel, registryOverride, reasoningProfile } = providerRegistryService.resolveModel(
+        context,
+        apiModelId
+      )
+      if (!presetModel) throw new Error(`${apiModelId} did not match the registry`)
+      return mergePresetModel(
+        presetModel,
+        registryOverride,
+        context.id,
+        reasoningProfile.wire,
+        reasoningProfile.support
+      )
+    }
+
+    // Every model is served over Chat Completions; only the Claude models also over Anthropic Messages.
+    for (const apiModelId of [
+      'claude-haiku-4-5',
+      'claude-sonnet-5',
+      'claude-sonnet-5-5',
+      'claude-opus-5',
+      'claude-opus-5-5',
+      'claude-fable-5',
+      'claude-fable-5-2'
+    ]) {
+      expect(resolveServed(apiModelId)).toMatchObject({
+        endpointTypes: ['openai-chat-completions', 'anthropic-messages']
+      })
+    }
+    for (const apiModelId of [
+      'gpt-6-astra',
+      'gpt-6.1-sol',
+      'gpt-6.1-terra',
+      'gpt-6.2-sol',
+      'gpt-6.2-astra',
+      'gpt-6.3-astra'
+    ]) {
+      expect(resolveServed(apiModelId).endpointTypes).toEqual(['openai-chat-completions'])
+    }
+
+    // https://teapotrouter.com/api/pricing — Claude models bill cache writes as regular input.
+    expect(resolveServed('claude-opus-5').pricing).toEqual({
+      input: { currency: 'USD', perMillionTokens: 1.7 },
+      output: { currency: 'USD', perMillionTokens: 8.5 },
+      cacheRead: { currency: 'USD', perMillionTokens: 0.17 },
+      cacheWrite: { currency: 'USD', perMillionTokens: 1.7 }
+    })
+    // GPT models bill a long-context tier above 272,000 input tokens.
+    expect(resolveServed('gpt-6.1-sol').pricing).toMatchObject({
+      input: { currency: 'USD', perMillionTokens: 0.13 },
+      output: { currency: 'USD', perMillionTokens: 0.65 },
+      inputTokenTiers: [{ minInputTokens: 272001, input: { currency: 'USD', perMillionTokens: 0.26 } }]
+    })
+
+    expect(isVisionModel(resolveServed('claude-opus-5'))).toBe(true)
+    const gpt63 = resolveServed('gpt-6.3-astra')
+    expect(gpt63.inputModalities).toEqual(['text', 'image'])
+    expect(isAudioModel(gpt63)).toBe(false)
+    expect(isVideoModel(gpt63)).toBe(false)
+  })
+
   it('uses model-level endpointTypes when projecting summaryOptions for multi-endpoint providers', () => {
     const context = {
       id: 'custom-multi',

@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 179
+ * Total icons: 180
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -160,6 +160,7 @@ export { StepIcon as Step } from './step'
 export { StreamlakeIcon as Streamlake } from './streamlake'
 export { SunoIcon as Suno } from './suno'
 export { TavilyIcon as Tavily } from './tavily'
+export { TeapotRouterIcon as TeapotRouter } from './teapot-router/teapot-router'
 export { TencentCloudTiIcon as TencentCloudTi } from './tencent-cloud-ti'
 export { TesseractJsIcon as TesseractJs } from './tesseract-js'
 export { ThinkAnyIcon as ThinkAny } from './think-any'

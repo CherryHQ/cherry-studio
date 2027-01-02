@@ -71,6 +71,97 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Teapot Router as a keyed relay over Chat Completions and Anthropic Messages', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('teapot-router')
+
+    expect(provider).toMatchObject({
+      name: 'Teapot Router',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.teapotrouter.com' },
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.teapotrouter.com/v1',
+          modelsApiUrls: { default: 'https://api.teapotrouter.com/v1/models' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://teapotrouter.com/en/dashboard/keys',
+          docs: 'https://teapotrouter.com/en/docs',
+          models: 'https://teapotrouter.com/en/pricing',
+          official: 'https://teapotrouter.com'
+        }
+      }
+    })
+    expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
+
+    const ids = registry.listProviders().map((p) => p.id)
+    expect(ids.indexOf('teapot-router')).toBeGreaterThan(ids.indexOf('commandcode'))
+
+    expect(
+      registry
+        .getOverridesForProvider('teapot-router')
+        .map((o) => o.apiModelId)
+        .sort()
+    ).toEqual([
+      'claude-fable-5',
+      'claude-fable-5-2',
+      'claude-haiku-4-5',
+      'claude-opus-5',
+      'claude-opus-5-5',
+      'claude-sonnet-5',
+      'claude-sonnet-5-5',
+      'gpt-6-astra',
+      'gpt-6.1-sol',
+      'gpt-6.1-terra',
+      'gpt-6.2-astra',
+      'gpt-6.2-sol',
+      'gpt-6.3-astra'
+    ])
+
+    // Request ids and prices are the ones published at https://teapotrouter.com/api/pricing.
+    for (const modelId of [
+      'claude-haiku-4-5',
+      'claude-sonnet-5',
+      'claude-sonnet-5-5',
+      'claude-opus-5',
+      'claude-opus-5-5',
+      'claude-fable-5',
+      'claude-fable-5-2'
+    ]) {
+      expect(registry.findOverride('teapot-router', modelId)).toMatchObject({
+        apiModelId: modelId,
+        endpointTypes: ['openai-chat-completions', 'anthropic-messages']
+      })
+    }
+    for (const modelId of ['gpt-6-astra', 'gpt-6-1-sol', 'gpt-6-1-terra', 'gpt-6-2-sol', 'gpt-6-2-astra']) {
+      expect(registry.findOverride('teapot-router', modelId)?.endpointTypes).toEqual(['openai-chat-completions'])
+    }
+
+    expect(registry.findOverride('teapot-router', 'claude-opus-5')?.pricing).toEqual({
+      input: { currency: 'USD', perMillionTokens: 1.7 },
+      output: { currency: 'USD', perMillionTokens: 8.5 },
+      cacheRead: { currency: 'USD', perMillionTokens: 0.17 },
+      cacheWrite: { currency: 'USD', perMillionTokens: 1.7 }
+    })
+    expect(registry.findOverride('teapot-router', 'gpt-6-1-sol')).toMatchObject({
+      apiModelId: 'gpt-6.1-sol',
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 0.13 },
+        output: { currency: 'USD', perMillionTokens: 0.65 },
+        inputTokenTiers: [{ minInputTokens: 272001, input: { currency: 'USD', perMillionTokens: 0.26 } }]
+      }
+    })
+    expect(registry.findOverride('teapot-router', 'gpt-6-3-astra')).toMatchObject({
+      apiModelId: 'gpt-6.3-astra',
+      endpointTypes: ['openai-chat-completions'],
+      inputModalities: ['text', 'image']
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
