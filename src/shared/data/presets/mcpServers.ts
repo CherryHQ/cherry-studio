@@ -256,6 +256,9 @@ const automatioManualApprovalTools = [
 // Require confirmation before Brewser runs a script, sends a request with the page's sign-in, or takes in a file.
 const brewserManualApprovalTools = ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link'] as const
 
+// Require confirmation before lxmone.xyz spends credits on media generation. Free discovery, pricing and polling tools stay automatic.
+const lxmoneManualApprovalTools = ['generate_video', 'generate_image', 'generate_audio', 'generate_music'] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -487,6 +490,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(brewserManualApprovalTools),
     isActive: false,
     provider: 'Brewser',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.lxmone,
+    reference: 'https://lxmone.xyz/docs/',
+    type: 'streamableHttp',
+    baseUrl: 'https://lxmone.xyz/mcp',
+    toolSettings: requireApproval(lxmoneManualApprovalTools),
+    isActive: false,
+    provider: 'lxmone.xyz',
     installSource: 'builtin',
     isTrusted: true
   }

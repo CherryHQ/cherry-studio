@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 16 480 480" width="512" height="512" role="img" aria-label="lxmone.xyz">
+  <defs>
+    <linearGradient id="lxmone-bg" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="62%" stop-color="#E6ECF5"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="lxmone-ring" x1="120" y1="120" x2="392" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070A12"/>
+      <stop offset="62%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="lxmone-blade" x1="58" y1="256" x2="454" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="50%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <mask id="lxmone-ring-mask">
+      <rect width="512" height="512" fill="#FFFFFF"/>
+      <circle cx="264" cy="264" r="94" fill="#000000"/>
+      <g transform="rotate(-36 256 256)">
+        <path d="M 42 256 C 148 210, 364 210, 470 256 C 364 268, 148 268, 42 256 Z" fill="#000000" stroke="#000000" stroke-width="34" stroke-linejoin="round"/>
+      </g>
+    </mask>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" fill="url(#lxmone-bg)"/>
+  <circle cx="264" cy="264" r="94" fill="#F8FAFC"/>
+  <circle cx="254" cy="254" r="138" fill="url(#lxmone-ring)" mask="url(#lxmone-ring-mask)"/>
+  <g transform="rotate(-36 256 256)">
+    <path d="M 58 256 C 148 210, 364 210, 454 256 C 364 268, 148 268, 58 256 Z" fill="url(#lxmone-blade)"/>
+    <path d="M 58 256 C 148 210, 364 210, 454 256 C 356 245, 156 245, 58 256 Z" fill="#05070D"/>
+  </g>
+</svg>

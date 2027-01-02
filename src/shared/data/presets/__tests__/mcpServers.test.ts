@@ -195,6 +195,30 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps lxmone.xyz opt-in, sends no preset credentials and prompts before credits are spent on generation', () => {
+    const server = preset(BuiltinMcpServerNames.lxmone)!
+    // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://lxmone.xyz/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'lxmone', isActive: true }
+    for (const tool of ['generate_video', 'generate_image', 'generate_audio', 'generate_music']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'list_multimodal_models',
+      'get_model_pricing',
+      'recommend_video_workflow',
+      'get_video_task',
+      'get_audio_task'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({
