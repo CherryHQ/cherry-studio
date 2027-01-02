@@ -50,17 +50,10 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setApiKeys('mistral', ['mistral-key'])
 
-    expect(setOverridesMock).toHaveBeenCalledWith({
-      paddleocr: {
-        capabilities: {
-          document_to_markdown: {
-            modelId: 'PP-StructureV3'
-          }
-        }
-      },
-      mistral: {
-        apiKeys: ['mistral-key']
-      }
+    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.set_processor_override', {
+      processorId: 'mistral',
+      previous: null,
+      next: { apiKeys: ['mistral-key'] }
     })
   })
 
@@ -80,8 +73,17 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setCapabilityField('paddleocr', 'document_to_markdown', 'modelId', 'PP-StructureV3')
 
-    expect(setOverridesMock).toHaveBeenCalledWith({
-      paddleocr: {
+    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.set_processor_override', {
+      processorId: 'paddleocr',
+      previous: {
+        apiKeys: ['paddle-key'],
+        capabilities: {
+          image_to_text: {
+            modelId: 'PP-OCRv5'
+          }
+        }
+      },
+      next: {
         apiKeys: ['paddle-key'],
         capabilities: {
           image_to_text: {
@@ -96,12 +98,12 @@ describe('useFileProcessingPreferences', () => {
   })
 
   it('runs a reset behind an option write that is still in flight', async () => {
-    const reset = ipcRequestMock.mockResolvedValue(undefined)
     let releaseWrite: () => void = () => {}
-    setOverridesMock.mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        releaseWrite = () => resolve()
-      })
+    ipcRequestMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseWrite = () => resolve()
+        })
     )
     const { result } = renderHook(() => useFileProcessingPreferences())
 
@@ -109,11 +111,13 @@ describe('useFileProcessingPreferences', () => {
     const resetPromise = result.current.resetProcessorOptions('minicpm')
     await Promise.resolve()
     // The reset waits for the queued write instead of racing it.
-    expect(reset).not.toHaveBeenCalled()
+    expect(ipcRequestMock).not.toHaveBeenCalledWith('file_processing.reset_processor_options', expect.anything())
 
     releaseWrite()
     await Promise.all([write, resetPromise])
-    expect(reset).toHaveBeenCalledWith('file_processing.reset_processor_options', { processorId: 'minicpm' })
+    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.reset_processor_options', {
+      processorId: 'minicpm'
+    })
     ipcRequestMock.mockReset()
   })
 
@@ -128,8 +132,10 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setLanguageOptions('tesseract', ['eng', 'chi_sim'])
 
-    expect(setOverridesMock).toHaveBeenCalledWith({
-      tesseract: {
+    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.set_processor_override', {
+      processorId: 'tesseract',
+      previous: { apiKeys: ['unused-key'] },
+      next: {
         apiKeys: ['unused-key'],
         options: {
           langs: ['eng', 'chi_sim']

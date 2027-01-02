@@ -32,7 +32,7 @@ const DEFAULT_KEY_BY_FEATURE = {
 
 export function useFileProcessingPreferences() {
   const [preferences, setPreferences] = useMultiplePreferences(FILE_PROCESSING_KEYS)
-  const [overrides, setOverrides] = usePreference(OVERRIDES_KEY)
+  const [overrides] = usePreference(OVERRIDES_KEY)
 
   const processors = useMemo<FileProcessorMerged[]>(() => {
     return PRESETS_FILE_PROCESSORS.map((preset) => {
@@ -65,9 +65,16 @@ export function useFileProcessingPreferences() {
         const current = latest[processorId] ?? {}
         const next = update(current)
         if (next === current) return
-        await setOverrides({ ...latest, [processorId]: next })
+        // Every settings window shares this one map, so writing the whole map would restore fields
+        // a reset in another window just cleared. Send this processor's slice with the snapshot it
+        // was built from and let main drop it when that snapshot is already out of date.
+        await ipcApi.request('file_processing.set_processor_override', {
+          processorId,
+          previous: latest[processorId] ?? null,
+          next
+        })
       }),
-    [overrides, setOverrides]
+    [overrides]
   )
 
   const setApiKeys = useCallback(

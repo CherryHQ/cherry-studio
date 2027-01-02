@@ -1,3 +1,5 @@
+import { isEqual } from 'es-toolkit/compat'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -202,6 +204,27 @@ export class FileProcessingService extends BaseService {
     if (Object.keys(kept).length) next[processorId] = kept
     else delete next[processorId]
     await preferences.set(key, next)
+  }
+
+  /**
+   * Write one processor's override only if it still matches the snapshot the caller read.
+   * Returns false when another window changed that processor first (for example a reset that
+   * cleared options), so a stale snapshot can never restore what that window cleared.
+   */
+  async setProcessorOverride(
+    processorId: FileProcessorId,
+    previous: FileProcessorOverride | null,
+    next: FileProcessorOverride | null
+  ): Promise<boolean> {
+    const preferences = application.get('PreferenceService')
+    const key = 'feature.file_processing.overrides' as const
+    const current = preferences.get(key)
+    if (!isEqual(current[processorId] ?? null, previous)) return false
+    const updated = { ...current }
+    if (next && Object.keys(next).length) updated[processorId] = next
+    else delete updated[processorId]
+    await preferences.set(key, updated)
+    return true
   }
 
   /** Reachability is distinct from a successful protocol or authentication check. */

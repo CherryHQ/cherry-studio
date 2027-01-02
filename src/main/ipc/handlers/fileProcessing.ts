@@ -17,5 +17,10 @@ export const fileProcessingHandlers: IpcHandlersFor<typeof fileProcessingRequest
   'file_processing.open_mineru.check_connectivity': async () =>
     application.get('FileProcessingService').checkOpenMineruConnectivity(),
   'file_processing.reset_processor_options': async ({ processorId }) =>
-    application.get('FileProcessingService').resetProcessorOptions(processorId)
+    application.get('FileProcessingService').resetProcessorOptions(processorId),
+  'file_processing.set_processor_override': async ({ processorId, previous, next }) => ({
+    applied: await application
+      .get('FileProcessingService')
+      .setProcessorOverride(processorId, previous as never, next as never)
+  })
 }
