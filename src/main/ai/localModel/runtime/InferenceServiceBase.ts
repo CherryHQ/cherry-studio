@@ -8,6 +8,8 @@ import type {
   UtilityProcessContract,
   UtilityProcessDefinition,
   UtilityProcessRequestOptions,
+  UtilityProcessResetOptions,
+  UtilityProcessStopOptions,
   UtilityProcessStreamOptions,
   UtilityProcessStreams,
   UtilityProcessStream
@@ -119,7 +121,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   protected async dispatch<T>(
     modelId: LocalModelBundleId,
     signal: AbortSignal | undefined,
-    operation: () => Promise<T>,
+    operation: (signal: AbortSignal) => Promise<T>,
     parallel: boolean,
     priority: number
   ): Promise<T> {
@@ -127,8 +129,8 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
       const { result } = await this.enqueue(
         modelId,
         signal,
-        async () => {
-          const result = operation()
+        async (dispatchSignal) => {
+          const result = operation(dispatchSignal)
           if (parallel) {
             this.parallelRequests.add(result)
             const done = () => this.parallelRequests.delete(result)
@@ -183,7 +185,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   protected async enqueue<T>(
     modelId: LocalModelBundleId,
     signal: AbortSignal | undefined,
-    operation: () => Promise<T>,
+    operation: (signal: AbortSignal) => Promise<T>,
     priority = 0,
     parallel = false
   ): Promise<T> {
@@ -222,7 +224,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
         this.launchedProfileId = profile
         this.launchedConfig = config
         this.residentModelId = modelId
-        return operation()
+        return operation(dispatchSignal)
       },
       { priority }
     )) as T
@@ -264,8 +266,8 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     })
   }
 
-  async terminate(): Promise<void> {
-    await this.client.stop()
+  async terminate(options?: UtilityProcessStopOptions): Promise<void> {
+    await this.client.stop(options)
     this.residentModelId = null
     this.onWorkerStopped()
   }
@@ -331,17 +333,21 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     })
   }
 
-  async removeModelThen<T>(modelId: LocalModelBundleId, after: () => Promise<T>): Promise<T> {
+  async removeModelThen<T>(
+    modelId: LocalModelBundleId,
+    after: () => Promise<T>,
+    options: UtilityProcessResetOptions = {}
+  ): Promise<T> {
     if (this.removingModels.has(modelId)) throw this.removalError()
     this.removingModels.add(modelId)
     this.modelGenerations.set(modelId, (this.modelGenerations.get(modelId) ?? 0) + 1)
     try {
-      if (this.residentModelId === modelId) {
+      if (this.residentModelId === modelId || options.resetFailures) {
         return await this.client.withStopped(async () => {
           this.residentModelId = null
           this.onWorkerStopped()
           return after()
-        })
+        }, options)
       }
       return await after()
     } finally {

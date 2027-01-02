@@ -27,8 +27,8 @@ session is active.
 2. Drop every event whose `sequence` is not above the snapshot's.
 3. Replace a segment by `id` with each `segment` event. A `starting` state begins a new transcript, and `cleared`
    empties the one of a session that has ended.
-4. Set the speaker of every segment that a `speaker` event names. It can come after a segment is final and after the
-   session has ended, and it changes neither text nor revision.
+4. Set the speaker of every segment that a `speaker` event names, or remove it if the event has no `speaker`. It can
+   come after a segment is final and after the session has ended, and it changes neither text nor revision.
 
 `start` resolves in phase `starting`. Later outcomes, including a failure, arrive only as `state` events.
 Draw from the events, not from a command's response: the `running` event can arrive before the response.
@@ -100,17 +100,23 @@ its limits and why no voice is stored.
 instead of counting. A caption without a `speaker` is one where nobody knows who spoke: say nothing rather than guess.
 
 `session.rename_speaker` names a speaker in all captions, also in later ones, until the text is deleted. An empty name
-takes it away. Main-process code that finds out who speaks calls `labelSpeaker(sessionId, segmentId, speakerId)`; the
-service numbers new speakers and keeps the label when the engine corrects the text.
+brings back what was known before: the engine's name for them, or else the number. Main-process code that finds out who
+speaks calls `labelSpeaker(sessionId, segmentId, speakerId)`; the service numbers new speakers and keeps the label when
+the engine corrects the text. Without a `speakerId` the call takes the label back.
 
 `InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
-is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onCaption` of the session service, as anybody else can who must not hold the
-session up. `SpeakerRun` gives the sound to the model and labels a caption when one voice is clear. Labels come late and
-can be missing; after a failure none follow in that session. It also tells the engine when someone else began to speak
-(`reportTurn`), so that a caption does not hold two people. What a voice sounds like never leaves the
-[model's process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization),
-which ends with the session.
+is off at first; turning it off forgets the voices at once. `SpeakerRun` gives the sound to the model and
+labels a caption when one voice is clear. It can do so early and checks that when the caption is complete.
+It takes back any unconfirmed label when the run ends. While the engine is taking audio, the service
+also reports speaker changes so the engine can split a caption at the next voice.
+
+Once a session is `stopping`, the speaker model can finish labels from audio it already received within
+the same five-second window as the interpretation engine. When the window ends, or immediately on failure,
+the session cancels outstanding speaker work. It waits for the
+[model process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization)
+to exit before publishing `stopped` or `failed`. Only confirmed labels are kept. The next session can
+start after cleanup.
 
 ## Delete what was said
 

@@ -44,6 +44,7 @@ import type { InterpretationEngine, InterpretationEngineEvent, InterpretationEng
 import { interpretationErrorReason, InterpretationRuntimeError } from './InterpretationRuntimeError'
 import { localEngine } from './localEngine/localEngine'
 import { SessionClock } from './SessionClock'
+import type { SpeakerRun } from './speakers/SpeakerRun'
 
 const logger = loggerService.withContext('InterpretationSessionService')
 
@@ -84,7 +85,9 @@ type Session = {
   commands: Promise<void>
   /** Audio that arrived while no run could take it. */
   lost?: { readonly fromFrame: number; readonly toFrame: number }
+  speakers?: SpeakerRun
   stopping?: Promise<InterpretationSessionState>
+  ending?: Promise<InterpretationSessionState>
 }
 export type LateGap = { readonly sessionId: string; readonly gap: InterpretationGap }
 type EngineInfo = Awaited<ReturnType<InterpretationEngine['getInfo']>>
@@ -160,9 +163,6 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onAudio = new Emitter<SpeechPcmChunk>()
   /** The sound that the engine of the active session receives, for others who listen to it. They must not block. */
   readonly onAudio: Event<SpeechPcmChunk> = this._onAudio.event
-  private readonly _onCaption = new Emitter<CaptionSegment>()
-  /** Every caption of the active session that was published, and every newer revision of it. */
-  readonly onCaption: Event<CaptionSegment> = this._onCaption.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -183,9 +183,9 @@ export class InterpretationSessionService extends BaseService {
     this.accepting = true
   }
 
-  protected override onStop(): void {
+  protected override async onStop(): Promise<void> {
     this.accepting = false
-    if (this.session) this.end(this.session, { phase: 'stopped' })
+    if (this.session) await this.end(this.session, { phase: 'stopped' })
   }
 
   protected override onDestroy(): void {
@@ -194,7 +194,6 @@ export class InterpretationSessionService extends BaseService {
     this._onLateGap.dispose()
     this._onSessionEvent.dispose()
     this._onAudio.dispose()
-    this._onCaption.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -238,6 +237,14 @@ export class InterpretationSessionService extends BaseService {
   /** Whether the engine of the active session says who speaks. */
   get labelsSpeakers(): boolean {
     return this.session?.labelsSpeakers ?? false
+  }
+
+  /** The admitted session owns the speaker process until its exit, even if the observer stops earlier. */
+  attachSpeakers(sessionId: string, listen: () => SpeakerRun | undefined): SpeakerRun | undefined {
+    const session = this.session
+    if (session?.id !== sessionId || session.stopping || session.ending) return undefined
+    session.speakers = listen()
+    return session.speakers
   }
 
   getSnapshot(): InterpretationSnapshot {
@@ -336,9 +343,13 @@ export class InterpretationSessionService extends BaseService {
   async stop(sessionId: string): Promise<InterpretationSessionState> {
     const state = this.sessionState
     if (!this.session && state.phase !== 'idle' && state.sessionId === sessionId) return state
-    const session = this.requireSession(sessionId)
-    session.stopping ??= this.drain(session)
-    return session.stopping
+    const session = this.requireSession(sessionId, true)
+    if (session.stopping) return session.stopping
+    if (session.ending) return session.ending
+    const stopping = Promise.withResolvers<InterpretationSessionState>()
+    session.stopping = stopping.promise
+    void this.drain(session).then(stopping.resolve, stopping.reject)
+    return stopping.promise
   }
 
   /** For shortcuts: ends the session, or starts one. */
@@ -373,9 +384,10 @@ export class InterpretationSessionService extends BaseService {
 
   /**
    * Says who speaks in a caption, for whoever listens besides the engine. It may come after the caption was shown
-   * and after the session ended, and later revisions keep it. Ignored once that caption is gone.
+   * and after the session ended, and later revisions keep it. Without a speaker it takes back what was said before.
+   * Ignored once that caption is gone.
    */
-  labelSpeaker(sessionId: string, segmentId: string, speakerId: string): void {
+  labelSpeaker(sessionId: string, segmentId: string, speakerId: string | undefined): void {
     if (!this.isLatest(sessionId)) return
     const change = this.transcript.label(segmentId, speakerId)
     if (change) this.publish(sessionId, { type: 'speaker', ...change })
@@ -383,7 +395,8 @@ export class InterpretationSessionService extends BaseService {
 
   /** Tells the engine where someone else began to speak, so that a caption does not hold two people. */
   reportTurn(sessionId: string, atMs: number): void {
-    if (this.session?.id === sessionId) this.session.run.controls?.beginTurn?.(atMs)
+    const session = this.session
+    if (session?.id === sessionId && !session.stopping && !session.ending) session.run.controls?.beginTurn?.(atMs)
   }
 
   /** Names a speaker in all captions, earlier and later ones. An empty name takes it away again. */
@@ -415,7 +428,7 @@ export class InterpretationSessionService extends BaseService {
    */
   writeAudio(sessionId: string, chunk: SpeechPcmChunk): boolean {
     const session = this.session
-    if (session?.id !== sessionId) return false
+    if (session?.id !== sessionId || session.ending) return false
     if (!this.isListening()) {
       if (this.sessionState.phase !== 'switching' || this.pauseWhenReady) return false
       if (!session.run.controls?.setDirections) {
@@ -430,13 +443,16 @@ export class InterpretationSessionService extends BaseService {
       this.fail(session, error)
       return false
     }
+    if (session.ending) return false
     this._onAudio.fire(chunk)
     return true
   }
 
   /** Boundary for voice detection. Repeated and late reports are ignored. */
   reportListening(sessionId: string, listening: InterpretationListeningState): void {
-    if (this.session?.id !== sessionId || !this.isListening() || this.listening === listening) return
+    if (this.session?.id !== sessionId || this.session.ending || !this.isListening() || this.listening === listening) {
+      return
+    }
     this.listening = listening
     this.publish(sessionId, { type: 'listening', listening })
   }
@@ -492,7 +508,7 @@ export class InterpretationSessionService extends BaseService {
       }
       if (this.session !== session || session.run.controller.signal.aborted) return
       await this.startRun(session)
-      if (this.session === session) this.listen(session)
+      if (this.session === session && !session.stopping && !session.ending) this.listen(session)
     } catch (error) {
       this.fail(session, error)
     }
@@ -506,14 +522,14 @@ export class InterpretationSessionService extends BaseService {
       signal: run.controller.signal,
       emit: (event) => {
         // An ended run may still flush callbacks, and the transcript may already belong to a new session.
-        if (this.session === session && session.run === run) this.receive(session, event)
+        if (this.session === session && session.run === run && !session.ending) this.receive(session, event)
       }
     })
   }
 
   private async switchDirections(session: Session): Promise<void> {
     // A stop, a failure or the end of the service takes over from here on.
-    const superseded = () => this.session !== session || this.sessionState.phase !== 'switching'
+    const superseded = () => this.session !== session || session.ending || this.sessionState.phase !== 'switching'
     const { run } = session
     try {
       let switched = false
@@ -565,7 +581,6 @@ export class InterpretationSessionService extends BaseService {
         const published = this.transcript.apply(segment)
         if (published) {
           this.publish(session.id, { type: 'segment', segment: published })
-          this._onCaption.fire(published)
         } else {
           logger.debug('Ignored a caption revision', { sessionId: session.id, revision: segment.revision })
         }
@@ -622,43 +637,55 @@ export class InterpretationSessionService extends BaseService {
   private async drain(session: Session): Promise<InterpretationSessionState> {
     this.listening = undefined
     this.transition(session, { phase: 'stopping' })
-    if (session.run.controls) await this.finish(session)
+    if (session.run.controls && !session.ending) await this.finish(session, true)
     return this.end(session, { phase: 'stopped' })
   }
 
-  /** Lets the current run settle its last segment, but does not wait for ever. */
-  private finish(session: Session): Promise<void> {
+  /** The engine and, on stop, the speaker model share the same window for settling. */
+  private async finish(session: Session, settleSpeakers = false): Promise<void> {
     const { run } = session
-    const settle = async () => {
-      const finished = await inTime(this.afterCommands(session, (controls) => controls.stop())).catch(() => false)
-      if (!finished) {
-        logger.warn('Interpretation engine did not finish its last segment', {
-          sessionId: session.id,
-          engineId: session.engine.id
-        })
-      }
+    run.finished ??= this.afterCommands(session, (controls) => controls.stop())
+    const work = settleSpeakers
+      ? run.finished.then(() => (session.ending ? undefined : session.speakers?.settle()))
+      : run.finished
+    const finished = await inTime(work).catch(() => false)
+    if (!finished) {
+      logger.warn('Interpretation did not finish its last segment', {
+        sessionId: session.id,
+        engineId: session.engine.id
+      })
     }
-    run.finished ??= settle()
-    return run.finished
   }
 
   private fail(session: Session, error: unknown): void {
-    if (this.session !== session) return
+    if (this.session !== session || session.ending) return
     const reason = interpretationErrorReason(error)
     logger.warn('Interpretation engine failed', { sessionId: session.id, engineId: session.engine.id, reason })
-    // The user already asked to stop: `drain` ends the session, and a failure would only hide that.
-    if (this.sessionState.phase === 'stopping') return
-    this.end(session, { phase: 'failed', reason })
+    const outcome: SessionOutcome = session.stopping ? { phase: 'stopped' } : { phase: 'failed', reason }
+    void this.end(session, outcome).catch((error: unknown) => {
+      logger.error('Interpretation session cleanup failed', { sessionId: session.id, error })
+    })
   }
 
-  private end(session: Session, outcome: SessionOutcome): InterpretationSessionState {
+  private async end(session: Session, outcome: SessionOutcome): Promise<InterpretationSessionState> {
+    if (session.ending) return session.ending
     if (this.session !== session) return this.sessionState
-    this.reportLostAudio(session)
-    this.session = undefined
-    this.lastEnd = { sessionId: session.id, at: performance.now() }
+    const ending = Promise.withResolvers<InterpretationSessionState>()
+    session.ending = ending.promise
+    void this.release(session, outcome).then(ending.resolve, ending.reject)
+    return session.ending
+  }
+
+  private async release(session: Session, outcome: SessionOutcome): Promise<InterpretationSessionState> {
     this.listening = undefined
+    this.clock.stop()
     session.run.controller.abort()
     session.audio.dispose()
+    const speakerExit = session.speakers?.end()
+    this.reportLostAudio(session)
+    if (speakerExit) await speakerExit
+    this.session = undefined
+    this.lastEnd = { sessionId: session.id, at: performance.now() }
     return this.transition(session, outcome)
   }
 
@@ -705,8 +732,10 @@ export class InterpretationSessionService extends BaseService {
     return this.sessionState.phase !== 'idle' && this.sessionState.sessionId === sessionId
   }
 
-  private requireSession(sessionId: string): Session {
-    if (this.session?.id !== sessionId) throw new InterpretationRuntimeError('invalid_request')
+  private requireSession(sessionId: string, duringCleanup = false): Session {
+    if (this.session?.id !== sessionId || (!duringCleanup && this.session.ending)) {
+      throw new InterpretationRuntimeError('invalid_request')
+    }
     return this.session
   }
 
@@ -724,6 +753,7 @@ export class InterpretationSessionService extends BaseService {
 
   private handlePowerInterruption(reason: InterpretationPauseReason): void {
     const { phase } = this.sessionState
+    if (this.session?.ending) return
     if (this.admitting || phase === 'starting' || phase === 'switching') {
       this.pauseWhenReady ??= reason
       // Stops the clock and says so, because windows count on by themselves.
