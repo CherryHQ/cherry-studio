@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
-import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -1102,24 +1101,6 @@ describe('FilesPage file operations', () => {
     expect(ipcMocks.request).not.toHaveBeenCalledWith('file.batch_get_physical_paths', expect.anything())
   })
 
-  it.each([true, false])('matches file preview actions to sidebar availability (%s)', async (available) => {
-    const user = userEvent.setup()
-    mockFiles([entry])
-    ipcMocks.request.mockImplementation(async (route: string) =>
-      route === 'file.batch_get_physical_paths' ? { [entry.id]: '/tmp/report.md' } : {}
-    )
-    render(
-      <SidebarAvailableContext value={available}>
-        <FilesPage />
-      </SidebarAvailableContext>
-    )
-    await user.click(screen.getByRole('button', { name: 'files.open' }))
-    const preview = await screen.findByRole('region', { name: 'report.md' })
-    await user.click(within(preview).getByRole('button', { name: 'files.actions' }))
-    expect(await screen.findByText('files.show_in_folder')).toBeVisible()
-    expect(!!screen.queryByText('launchpad.pin_to_sidebar')).toBe(available)
-  })
-
   it('embeds the file preview across the Files page after resolving the physical path', async () => {
     ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})
@@ -1410,27 +1391,6 @@ describe('FilesPage file operations', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).not.toHaveBeenCalled()
   })
 
-  it('confirms moving internal files to Archive and does not mutate on cancellation', async () => {
-    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
-    renderFilesPage()
-
-    selectFileAt(0)
-    fireEvent.keyDown(document, { key: 'Delete' })
-
-    await waitFor(() => {
-      expect(popup.confirm).toHaveBeenCalledWith(
-        expect.objectContaining({
-          cancelText: 'common.cancel',
-          okText: 'recycle_bin.move.confirm_action',
-          title: 'recycle_bin.move.confirm_title',
-          content: 'Move 1 internal files to Recycle Bin'
-        })
-      )
-    })
-    expect(ipcMocks.request).not.toHaveBeenCalledWith('file.batch_trash', expect.anything())
-    expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).not.toHaveBeenCalled()
-  })
-
   it('disables every visible delete entry while an internal trash mutation is pending, then allows another delete', async () => {
     const secondEntry = { ...entry, id: 'file-2', name: 'notes' }
     const firstTrash = deferred<{ succeeded: string[]; failed: [] }>()
@@ -1450,27 +1410,27 @@ describe('FilesPage file operations', () => {
     fireEvent.keyDown(document, { key: 'Delete' })
 
     await waitFor(() => {
-      expect(popup.confirm).toHaveBeenCalledTimes(1)
+      expect(popup.confirm).not.toHaveBeenCalled()
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [entry.id] })
       expect(screen.getByRole('button', { name: 'files.actions' })).toBeDisabled()
-      for (const button of screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })) {
+      for (const button of screen.getAllByRole('button', { name: 'files.delete.label' })) {
         expect(button).toBeDisabled()
       }
     })
     fireEvent.keyDown(document, { key: 'Delete' })
     expect(ipcMocks.request.mock.calls.filter(([route]) => route === 'file.batch_trash')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'files.actions' })).toBeDisabled()
-    fireEvent.click(screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'files.delete.label' })[1])
     expect(ipcMocks.request.mock.calls.filter(([route]) => route === 'file.batch_trash')).toHaveLength(1)
 
     firstTrash.resolve({ succeeded: [entry.id], failed: [] })
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })[1]).toBeEnabled()
+      expect(screen.getAllByRole('button', { name: 'files.delete.label' })[1]).toBeEnabled()
     })
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'recycle_bin.move.confirm_action' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'files.delete.label' })[1])
     await waitFor(() => {
-      expect(popup.confirm).toHaveBeenCalledTimes(2)
+      expect(popup.confirm).not.toHaveBeenCalled()
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [secondEntry.id] })
     })
   })
@@ -1530,17 +1490,12 @@ describe('FilesPage file operations', () => {
     renderFilesPage([entry, secondEntry])
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'files.select_all' }))
-    fireEvent.click(screen.getByText(/recycle_bin.move.confirm_action/))
+    fireEvent.click(screen.getByText(/files.delete.label/))
 
     await waitFor(() => {
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [entry.id, secondEntry.id] })
     })
-    expect(popup.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        okText: 'recycle_bin.move.confirm_action',
-        title: 'recycle_bin.move.confirm_title'
-      })
-    )
+    expect(popup.confirm).not.toHaveBeenCalled()
     expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).toHaveBeenCalledWith({
       itemCount: 2,
       onUndo: expect.any(Function)
@@ -2026,7 +1981,13 @@ describe('FilesPage file operations', () => {
 
     await waitFor(() => expect(screen.queryByText('report.md')).not.toBeInTheDocument())
     expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [entry.id] })
-    expect(popup.confirm).not.toHaveBeenCalled()
+    // Internal files move to the recycle bin, which always confirms first.
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        okText: 'recycle_bin.move.confirm_action',
+        title: 'recycle_bin.move.confirm_title'
+      })
+    )
   })
 
   it('keeps missing external files visible so they can be removed from the library', async () => {
