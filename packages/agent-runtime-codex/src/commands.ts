@@ -20,8 +20,9 @@ export interface CommandDefinition<Session, Turn> extends Pick<
 }
 
 export function findCodexCommand<S, T>(definitions: readonly CommandDefinition<S, T>[], name: string) {
-  return definitions.find((command) => {
-    const spelling = command.argumentHint !== undefined ? name.toLowerCase() : name
-    return command.name === spelling || command.aliases?.includes(spelling)
-  })
+  // The catalog is lowercase, and the app's handoff guard already reads `/CLEAR` as `/clear`, so a typed
+  // uppercase command must resolve to the same definition. Otherwise it is sent as a plain message with the
+  // handoff history already suppressed, which loses the task materials and never clears the context.
+  const spelling = name.toLowerCase()
+  return definitions.find((command) => command.name === spelling || command.aliases?.includes(spelling))
 }
