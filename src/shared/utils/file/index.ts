@@ -12,7 +12,7 @@ export {
   videoExts
 } from './fileExtensions'
 export { FILE_NAME_MAX_LENGTH, sanitizeFilename, validateFileName, type ValidateFileNameResult } from './filename'
-export { fileTypeMap, getFileTypeByExt } from './fileType'
+export { fileTypeMap, getFileTypeByExt, requiresNonEmptyBinaryAttachment } from './fileType'
 export { createFileEntryHandle, createFilePathHandle, isFileEntryHandle, isFilePathHandle } from './handle'
 export { parsePosixPath, parseWindowsPath } from './pathSpec'
 export {

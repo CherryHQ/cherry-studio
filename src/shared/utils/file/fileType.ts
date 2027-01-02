@@ -24,3 +24,14 @@ export function getFileTypeByExt(ext: string): FileType {
   if (!normalized) return FILE_TYPE.OTHER
   return Object.hasOwn(fileTypeMap, normalized) ? fileTypeMap[normalized] : FILE_TYPE.OTHER
 }
+
+const NON_EMPTY_BINARY_ATTACHMENT_TYPES = new Set<FileType>([
+  FILE_TYPE.DOCUMENT,
+  FILE_TYPE.IMAGE,
+  FILE_TYPE.AUDIO,
+  FILE_TYPE.VIDEO
+])
+
+export function requiresNonEmptyBinaryAttachment(file: { ext?: string; type?: FileType }): boolean {
+  return NON_EMPTY_BINARY_ATTACHMENT_TYPES.has(file.type ?? getFileTypeByExt(file.ext ?? ''))
+}

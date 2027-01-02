@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
+import { getMetadataByPath } from '@main/services/file'
 import type * as MainFileUtils from '@main/utils/file'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, COMPOSER_FOLLOWUPS_CACHE_KEY } from '@shared/ai/composerFollowups'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
@@ -1128,5 +1129,162 @@ describe('ComposerFollowupQueueService', () => {
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2))
     expect(dispatch.mock.calls[1][1]).not.toHaveProperty('requireBusy')
     expect(service.getSnapshot(topicId).items).toEqual([])
+  })
+
+  describe('empty and unavailable queued attachments (#31425)', () => {
+    it('blocks dispatch and pauses queue when a Chat PDF is truncated to 0 bytes, then dispatches once restored', async () => {
+      const pdfAttachment = {
+        fileTokenSourceId: 'queued-pdf',
+        path: '/tmp/queued-31425.pdf' as AbsoluteFilePath,
+        name: 'queued-31425.pdf',
+        origin_name: 'queued-31425.pdf',
+        ext: '.pdf',
+        size: 24,
+        type: 'document' as const
+      }
+      const item = service.enqueue({
+        topicId,
+        draft: { text: 'read pdf', tokens: [] },
+        payload: payload({ text: 'read pdf', attachments: [pdfAttachment] })
+      })
+
+      vi.mocked(getMetadataByPath).mockResolvedValueOnce({
+        kind: 'file',
+        mime: 'application/pdf',
+        size: 0,
+        mtimeMs: 2
+      })
+      await expect(service.send(topicId, item.id)).resolves.toBe(false)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(service.getSnapshot(topicId).items.map((entry) => entry.id)).toContain(item.id)
+      expect(service.getSnapshot(topicId).paused).toBe(true)
+
+      vi.mocked(getMetadataByPath).mockResolvedValueOnce({
+        kind: 'file',
+        mime: 'application/pdf',
+        size: 24,
+        mtimeMs: 3
+      })
+      vi.mocked(application.get('FileManager').getMetadata).mockResolvedValueOnce({
+        kind: 'file',
+        mime: 'application/pdf',
+        size: 24,
+        mtimeMs: 3
+      })
+      await expect(service.send(topicId, item.id)).resolves.toBe(true)
+      expect(createInternalEntry).toHaveBeenCalledTimes(1)
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(service.getSnapshot(topicId).items).toEqual([])
+    })
+
+    it('blocks dispatch and pauses queue when a Chat PDF is deleted before dispatch', async () => {
+      const pdfAttachment = {
+        fileTokenSourceId: 'deleted-pdf',
+        path: '/tmp/deleted-31425.pdf' as AbsoluteFilePath,
+        name: 'deleted-31425.pdf',
+        origin_name: 'deleted-31425.pdf',
+        ext: '.pdf',
+        size: 24,
+        type: 'document' as const
+      }
+      const item = service.enqueue({
+        topicId,
+        draft: { text: 'read deleted pdf', tokens: [] },
+        payload: payload({ text: 'read deleted pdf', attachments: [pdfAttachment] })
+      })
+
+      vi.mocked(getMetadataByPath).mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+      await expect(service.send(topicId, item.id)).resolves.toBe(false)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(service.getSnapshot(topicId).items.map((entry) => entry.id)).toContain(item.id)
+      expect(service.getSnapshot(topicId).paused).toBe(true)
+    })
+
+    it('blocks dispatch and pauses queue for empty in-memory binary attachment bytes in a Chat topic', async () => {
+      const emptyImage = {
+        fileTokenSourceId: 'empty-image',
+        name: 'empty.png',
+        origin_name: 'empty.png',
+        ext: '.png',
+        size: 0,
+        type: 'image' as const,
+        data: new Uint8Array(0)
+      }
+      const item = service.enqueue({
+        topicId,
+        draft: { text: 'see image', tokens: [] },
+        payload: payload({ text: 'see image', attachments: [emptyImage] })
+      })
+
+      await expect(service.send(topicId, item.id)).resolves.toBe(false)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(service.getSnapshot(topicId).items.map((entry) => entry.id)).toContain(item.id)
+      expect(service.getSnapshot(topicId).paused).toBe(true)
+    })
+
+    it('still dispatches a 0-byte .txt file in a Chat topic', async () => {
+      const emptyTxt = {
+        fileTokenSourceId: 'empty-txt',
+        path: '/tmp/empty.txt' as AbsoluteFilePath,
+        name: 'empty.txt',
+        origin_name: 'empty.txt',
+        ext: '.txt',
+        size: 0,
+        type: 'text' as const
+      }
+      const item = service.enqueue({
+        topicId,
+        draft: { text: 'read txt', tokens: [] },
+        payload: payload({ text: 'read txt', attachments: [emptyTxt] })
+      })
+
+      vi.mocked(getMetadataByPath).mockResolvedValueOnce({
+        kind: 'file',
+        mime: 'text/plain',
+        size: 0,
+        mtimeMs: 1
+      })
+      vi.mocked(application.get('FileManager').getMetadata).mockResolvedValueOnce({
+        kind: 'file',
+        mime: 'text/plain',
+        size: 0,
+        mtimeMs: 1
+      })
+      await expect(service.send(topicId, item.id)).resolves.toBe(true)
+      expect(createInternalEntry).toHaveBeenCalledTimes(1)
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(service.getSnapshot(topicId).items).toEqual([])
+    })
+
+    it('leaves 0-byte workspace files unaffected on agent session topics', async () => {
+      const agentTopicId = 'agent-session:agent-session-1'
+      const workspacePdf = {
+        fileTokenSourceId: 'agent-empty-pdf',
+        path: '/workspace/empty.pdf' as AbsoluteFilePath,
+        name: 'empty.pdf',
+        origin_name: 'empty.pdf',
+        ext: '.pdf',
+        size: 0,
+        type: 'document' as const
+      }
+      const item = service.enqueue({
+        topicId: agentTopicId,
+        draft: { text: 'agent workspace file', tokens: [] },
+        payload: payload({ text: 'agent workspace file', attachments: [workspacePdf] })
+      })
+
+      vi.mocked(getMetadataByPath).mockResolvedValueOnce({
+        kind: 'file',
+        mime: 'application/pdf',
+        size: 0,
+        mtimeMs: 1
+      })
+      await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(service.getSnapshot(agentTopicId).items).toEqual([])
+    })
   })
 })
