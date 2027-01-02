@@ -97,11 +97,19 @@ export interface PluginSettingsComponentProps {
   readonly settingsRevision?: number
 }
 
+export interface PluginSettingsTopic {
+  readonly id: string
+  readonly titleKey: string
+  readonly icon: PluginIconComponent
+}
+
 export interface PluginSettingsContribution extends SettingsLabels {
   readonly icon?: PluginIconComponent
   readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]
   readonly schema?: readonly SettingsFieldSchema[]
+  /** Only an official package can declare topics. Each one is a page of its own. */
+  readonly topics?: readonly PluginSettingsTopic[]
   readonly component?: ComponentType<PluginSettingsComponentProps>
   readonly componentPlacement?: 'top' | 'bottom'
   /** Section title the host renders above `component`, so it aligns with schema section titles. */

@@ -166,8 +166,12 @@ export function OfficialPluginPermissionsSection({
   version,
   official,
   reload,
+  defaultOpen,
   className
-}: Pick<OfficialPluginProps, 'pluginId' | 'version' | 'official' | 'reload'> & { className?: string }) {
+}: Pick<OfficialPluginProps, 'pluginId' | 'version' | 'official' | 'reload'> & {
+  defaultOpen?: boolean
+  className?: string
+}) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const { hostAccess, denied, digest } = official
@@ -191,7 +195,7 @@ export function OfficialPluginPermissionsSection({
 
   return (
     <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, className)}>
-      <Accordion type="single" collapsible>
+      <Accordion type="single" collapsible defaultValue={defaultOpen ? 'access' : undefined}>
         <AccordionItem value="access" className="border-0 first:border-t-0">
           <AccordionTrigger className="py-2 text-sm leading-5 font-semibold text-foreground select-none">
             <span className="flex items-center gap-2">

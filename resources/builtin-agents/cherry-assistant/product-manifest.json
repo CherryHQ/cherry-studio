@@ -147,7 +147,8 @@
       "/settings/mcp/settings/$serverId",
       "/app/marketplace/mcp",
       "/app/marketplace/plugins",
-      "/app/marketplace/skills"
+      "/app/marketplace/skills",
+      "/app/marketplace/plugins/$pluginId/$topicId"
     ]
   },
   "commands": [

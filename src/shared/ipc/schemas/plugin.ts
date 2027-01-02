@@ -14,6 +14,7 @@ import {
   surfaceReading,
   surfaceScope,
   surfaceStatus,
+  settingsTopicValues,
   workspaceChoice,
   type workspaceProgress
 } from '@shared/utils/pluginSurfaces'
@@ -327,6 +328,10 @@ export const pluginRequestSchemas = {
   'plugin.surface.status': defineRoute({
     input: publicationOwner.extend({ locale: surfaceScope.shape.locale }),
     output: surfaceStatus
+  }),
+  'plugin.surface.topics': defineRoute({
+    input: publicationOwner.extend({ locale: surfaceScope.shape.locale }),
+    output: settingsTopicValues
   }),
   'plugin.surface.read': defineRoute({
     input: surfaceOwner.extend({

@@ -100,7 +100,7 @@ The replay covers long Git diagnostics, concurrent cancellation, login changes, 
 
 ## Release order
 
-Before shipping the desktop without built-in Git, verify that the desktop release candidate with host SDK `1.0.0` can install both reviewed versions independently from the public catalog.
+Before shipping the desktop without built-in Git, verify that the desktop release candidate with host SDK `1.2.0` can install both reviewed versions independently from the public catalog.
 
 1. When a schema changes, update `schemaTag` in the distribution settings in the same PR. On protected `main`, changes to those settings, the release workflow or a plugin manifest trigger a check. If the tag is missing, CI compares two builds, validates the examples, creates the tag and reads back all five public files before npm. Existing tags must match the three schemas byte for byte. Changed examples alone do not move a tag. Use [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml) for a read-only `verify` or, only for an empty repository, an approved `bootstrap` to create both branches and the first tag.
 2. For a plugin runtime or build entry change, include a [bilingual plugin changeset](../../../../.changeset/README.md#official-plugins) in the source PR. After merge, [Release Packages](../../../../.github/workflows/release-packages.yml) updates the `changeset-release/main` PR. Check the workspace version, `plugin.json` and both histories for each selected plugin. If a newer push made the run obsolete, start Release Packages on the latest `main`.

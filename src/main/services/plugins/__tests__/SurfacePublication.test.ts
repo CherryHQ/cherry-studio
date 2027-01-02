@@ -730,3 +730,59 @@ it('keeps compact badges single-line and binds a composed row only to its curren
   await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
   publication.dispose()
 })
+
+function topicsFixture(
+  readTopics: SurfaceProvider['readTopics'],
+  topics = [{ id: 'text', titleKey: 'Text', icon: 'type' }]
+) {
+  let identity = 'alice'
+  const publication = new SurfacePublication({
+    declaration: { settings: { titleKey: 'Reader', topics, schema: [] } },
+    identity: async () => identity,
+    read: async () => ({ actions: [] }),
+    readTopics
+  })
+  return { publication, account: (name: string) => (identity = name) }
+}
+
+it('publishes the values of declared topics only', async () => {
+  const { publication } = topicsFixture(async (locale) => ({
+    text: { label: `Dark (${locale})`, attention: 'Choose a font' },
+    voice: { label: 'Not declared' }
+  }))
+  await expect(publication.readTopics('en-us', signal)).resolves.toEqual({
+    text: { label: 'Dark (en-us)', attention: 'Choose a font' }
+  })
+  await expect(topicsFixture(undefined).publication.readTopics('en-us', signal)).resolves.toEqual({})
+})
+
+it('refuses topic values that are not plain text', async () => {
+  const { publication } = topicsFixture(async () => ({ text: { label: 'Dark', action: 'open' } }) as never)
+  await expect(publication.readTopics('en-us', signal)).rejects.toThrow()
+})
+
+it('retires topic values with the account and the activation they were read for', async () => {
+  const switched = topicsFixture(async () => {
+    switched.account('bob')
+    return { text: { label: "Alice's choice" } }
+  })
+  await expect(switched.publication.readTopics('en-us', signal)).rejects.toThrow()
+
+  const stopped = topicsFixture(async () => {
+    stopped.publication.dispose()
+    return { text: { label: 'Dark' } }
+  })
+  await expect(stopped.publication.readTopics('en-us', signal)).rejects.toThrow()
+})
+
+it('refuses a provider of topic values without declared topics', () => {
+  expect(
+    () =>
+      new SurfacePublication({
+        declaration: { settings: { titleKey: 'Reader', schema: [] } },
+        identity: async () => 'alice',
+        read: async () => ({ actions: [] }),
+        readTopics: async () => ({})
+      })
+  ).toThrow(/topics/)
+})
