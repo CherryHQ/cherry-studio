@@ -11,12 +11,12 @@ import {
   usePluginNamespaceTranslation,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
-import type { PluginIconComponent } from '@renderer/utils/pluginUi'
+import type { PluginSettingsContribution, PluginSettingsTopic } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import { permissionsTopic } from '@shared/utils/pluginSurfaces'
 
 import { ClickableIconTooltip } from './ClickableIconTooltip'
-import { usePluginTopicValues } from './usePluginTopicValues'
+import { PluginTopicValues } from './PluginTopicValues'
 
 // Hover and selected share one fill elsewhere. Neighbouring topics need to stay apart while one is hovered.
 const hoverClassName =
@@ -24,7 +24,9 @@ const hoverClassName =
 
 interface TopicMenu {
   readonly title: string
-  readonly topics: readonly { readonly id: string; readonly name: string; readonly icon: PluginIconComponent }[]
+  readonly topics: readonly (Pick<PluginSettingsTopic, 'id' | 'icon'> & { readonly name: string })[]
+  readonly values: PluginSettingsContribution['topicValues']
+  readonly permissions: boolean
 }
 
 interface Props {
@@ -41,14 +43,15 @@ export function PluginTopicNavigation({ pluginId, topicId, fallback }: Props) {
   const navigate = useNavigate()
   useUiPluginRegistrySnapshot(uiPluginRegistry)
   const { generation } = uiPluginRegistry.getBarrier(pluginId)
-  const values = usePluginTopicValues(pluginId, generation)
   const contribution = uiPluginRegistry.getSettingsPage(pluginId)?.contribution
   const topics = contribution?.topics
   const current = useMemo<TopicMenu | undefined>(
     () =>
       topics && {
         title: tPlugin(contribution.titleKey),
-        topics: topics.map(({ id, titleKey, icon }) => ({ id, name: tPlugin(titleKey), icon }))
+        topics: topics.map(({ id, titleKey, icon }) => ({ id, name: tPlugin(titleKey), icon })),
+        values: contribution.topicValues,
+        permissions: contribution.permissionsPage !== false
       },
     [contribution, topics, tPlugin]
   )
@@ -69,34 +72,42 @@ export function PluginTopicNavigation({ pluginId, topicId, fallback }: Props) {
         aria-label={t('settings.plugins.backTo', { name: menu.title })}
         onClick={() => void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId } })}
       />
-      {menu.topics.map(({ id, name, icon: Icon }) => {
-        const attention = values[id]?.attention
-        return (
-          <div key={id} className="relative">
-            <SettingsSubmenuItem
-              icon={<Icon />}
-              label={name}
-              active={id === topicId}
-              aria-current={id === topicId ? 'page' : undefined}
-              suffix={attention && <span className="size-3.5" />}
-              onClick={() => open(id)}
-            />
-            {attention && (
-              <span className="absolute inset-y-0 right-2.5 flex items-center">
-                <ClickableIconTooltip icon={WarnTooltip} content={attention} />
-              </span>
-            )}
-          </div>
-        )
-      })}
-      <MenuDivider />
-      <SettingsSubmenuItem
-        icon={<ShieldCheck />}
-        label={t('settings.plugins.permissions')}
-        active={topicId === permissionsTopic}
-        aria-current={topicId === permissionsTopic ? 'page' : undefined}
-        onClick={() => open(permissionsTopic)}
-      />
+      <PluginTopicValues pluginId={pluginId} generation={generation} source={menu.values}>
+        {(values) =>
+          menu.topics.map(({ id, name, icon: Icon }) => {
+            const attention = values[id]?.attention
+            return (
+              <div key={id} className="relative">
+                <SettingsSubmenuItem
+                  icon={<Icon />}
+                  label={name}
+                  active={id === topicId}
+                  aria-current={id === topicId ? 'page' : undefined}
+                  suffix={attention && <span className="size-3.5" />}
+                  onClick={() => open(id)}
+                />
+                {attention && (
+                  <span className="absolute inset-y-0 right-2.5 flex items-center">
+                    <ClickableIconTooltip icon={WarnTooltip} content={attention} />
+                  </span>
+                )}
+              </div>
+            )
+          })
+        }
+      </PluginTopicValues>
+      {menu.permissions && (
+        <>
+          <MenuDivider />
+          <SettingsSubmenuItem
+            icon={<ShieldCheck />}
+            label={t('settings.plugins.permissions')}
+            active={topicId === permissionsTopic}
+            aria-current={topicId === permissionsTopic ? 'page' : undefined}
+            onClick={() => open(permissionsTopic)}
+          />
+        </>
+      )}
     </MenuList>
   )
 }

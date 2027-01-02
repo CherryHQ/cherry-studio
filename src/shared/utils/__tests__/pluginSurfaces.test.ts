@@ -33,6 +33,9 @@ describe('settings topics', () => {
     ["the host's own Permissions page", { topics: [{ ...topic, id: 'permissions' }], schema: [] }],
     ['a topic without an icon', { topics: [{ id: 'text', titleKey: 'Text' }], schema: [] }],
     ['an empty list', { topics: [], schema: [] }],
+    ['a topic with a component of its own', { topics: [{ ...topic, component: 'Panel' }], schema: [] }],
+    ['its own source of topic values', { topics: [topic], topicValues: 'Values', schema: [] }],
+    ['leaving out its Permissions page', { topics: [topic], permissionsPage: false, schema: [] }],
     ['a field on an undeclared topic', { topics: [topic], schema: [{ ...field, topic: 'voice' }] }],
     ['a field on a topic without any topics', { schema: [{ ...field, topic: 'text' }] }]
   ])('rejects %s', (_, settings) => {

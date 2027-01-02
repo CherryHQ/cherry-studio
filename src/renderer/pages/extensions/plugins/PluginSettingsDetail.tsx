@@ -437,7 +437,9 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
         catalogItem?.runtimeState !== 'faulted' &&
         catalogItem?.runtimeState !== 'disposed'))
   // An update or a changed permission restarts the plugin. Its dialog and focus must outlive that.
-  const onPermissions = topicId === permissionsTopic && Boolean(topics || (isStarting && catalogItem))
+  const onPermissions =
+    topicId === permissionsTopic &&
+    (topics ? entry?.contribution.permissionsPage !== false : Boolean(isStarting && catalogItem))
   const onTopicPage = topic !== undefined || onPermissions
   const onPluginPage = topicId === undefined
   // Without topics, the plugin's page also shows its package.
@@ -698,6 +700,7 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
   }, [leaveTopic, navigate, pluginId])
   const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? (description || display?.shortDescription)
+  const TopicPanel = topic?.component
   const customCard = CustomComponent ? (
     <section className={detailGroupClassName}>
       {entry?.contribution.componentTitleKey && (
@@ -916,6 +919,16 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
           {onPermissions && hostAccess}
 
           {onPluginPage && componentPlacement === 'top' && customCard}
+
+          {TopicPanel && (
+            <div className="px-4 pt-6">
+              <ErrorBoundary>
+                <PluginScopeProvider pluginId={pluginId}>
+                  <TopicPanel pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
+                </PluginScopeProvider>
+              </ErrorBoundary>
+            </div>
+          )}
 
           {settings &&
             schemaSections.map((section) => (
@@ -1172,11 +1185,11 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
             </SettingGroup>
           )}
 
-          {topics && onPluginPage && (
+          {entry && topics && onPluginPage && (
             <PluginTopicRows
               pluginId={pluginId}
               generation={registry.getBarrier(pluginId).generation}
-              topics={topics}
+              settings={entry.contribution}
               official={catalogItem?.official}
             />
           )}
