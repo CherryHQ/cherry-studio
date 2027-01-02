@@ -35,18 +35,21 @@ function useEngines() {
   const { providers } = useProviders()
   // Some of them have the text translated by the model that translates everywhere in Cherry.
   const [translator] = usePreference('feature.translate.model_id')
-  const { data: engines, mutate: refreshEngines } = useSWR(
-    [ENGINES, recognition, translation, installed, providers, translator],
-    () => ipcApi.request(ENGINES),
-    { keepPreviousData: true }
-  )
+  const {
+    data: engines,
+    isLoading,
+    error,
+    mutate: refreshEngines
+  } = useSWR([ENGINES, recognition, translation, installed, providers, translator], () => ipcApi.request(ENGINES), {
+    keepPreviousData: true
+  })
   useDataChange('/models', () => void refreshEngines())
-  return { engines, models }
+  return { engines, enginesReady: engines !== undefined && !isLoading && !error, models }
 }
 
 /** The engine and the languages for the next session, and what is wrong with them. */
 export function useInterpreterSetup() {
-  const { engines, models } = useEngines()
+  const { engines, enginesReady, models } = useEngines()
   const [engineId, saveEngineId] = usePreference('feature.interpretation.engine')
   const [pair, savePair] = usePreference('feature.interpretation.languages')
   const engine = engines && chosenEngine(engines, engineId)
@@ -54,6 +57,7 @@ export function useInterpreterSetup() {
   return {
     /** Absent until they are known. */
     engines: engines?.filter(({ demo }) => !demo),
+    enginesReady,
     engine,
     /** Every model of an engine, also those that it cannot use on this computer. */
     modelsOf: (id: string | undefined) => models?.filter(({ engineId: owner }) => owner === id) ?? [],
@@ -87,6 +91,7 @@ export function useInterpreterSession({ engine, pair, savePair }: InterpreterSet
 
   return {
     active,
+    hasSnapshot: state !== undefined,
     refusal,
     /** Why the last session broke off. It stays until the next one starts. */
     failure: state?.phase === 'failed' ? state.reason : undefined,

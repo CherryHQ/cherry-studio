@@ -39,7 +39,12 @@ import { chosenEngine, directionsOf } from '@shared/utils/interpretationSetup'
 
 import { CaptionTranscript } from './CaptionTranscript'
 import { qwenEngines } from './cloudEngine/qwen/qwenEngines'
-import type { InterpretationEngine, InterpretationEngineEvent, InterpretationEngineRun } from './engineTypes'
+import type {
+  InterpretationEngine,
+  InterpretationEngineEvent,
+  InterpretationEngineRun,
+  InterpretationSessionEngine
+} from './engineTypes'
 import { interpretationErrorReason, InterpretationRuntimeError } from './InterpretationRuntimeError'
 import { localEngine } from './localEngine/localEngine'
 import { SessionClock } from './SessionClock'
@@ -73,7 +78,7 @@ type Run = {
 type Session = {
   readonly id: string
   readonly startedAt: number
-  readonly engine: InterpretationEngine
+  readonly engine: InterpretationSessionEngine
   readonly identity: InterpretationEngineIdentity
   readonly audio: Disposable
   directions: readonly InterpretationDirection[]
@@ -228,11 +233,12 @@ export class InterpretationSessionService extends BaseService {
   async start(input: InputFor<'ai.interpretation.session.start'>): Promise<InterpretationSessionState> {
     this.assertAccepting()
     if (this.admitting || this.session) throw new InterpretationRuntimeError('busy')
-    const engine = this.engines.get(input.engineId)
-    if (!engine) throw new InterpretationRuntimeError('engine_not_found')
+    const registered = this.engines.get(input.engineId)
+    if (!registered) throw new InterpretationRuntimeError('engine_not_found')
     this.admitting = true
     this.pauseWhenReady = undefined
     try {
+      const engine = registered.forSession?.() ?? registered
       const identity = await this.admit(engine, input.directions)
       const audio = await this.reserveAudio()
       try {
@@ -422,7 +428,7 @@ export class InterpretationSessionService extends BaseService {
 
   /** Rejects with the reason why the engine cannot interpret these directions now. */
   private async admit(
-    engine: InterpretationEngine,
+    engine: InterpretationSessionEngine,
     directions: readonly InterpretationDirection[]
   ): Promise<InterpretationEngineIdentity> {
     const info = await engine.getInfo()

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { modelRouterRegistry } from '@main/ai/routing'
 import { classifyStreamFailure } from '@main/ai/runtime/classifyStreamFailure'
 import { translateService } from '@main/services/translate/translateService'
 import type { InterpretationTranslator } from '@shared/ai/interpretation'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { canTranslateInterpretation } from '@shared/utils/interpretationSetup'
@@ -37,12 +39,16 @@ export interface Translator {
 }
 
 /** The model that translates in Cherry right now. It stays the same for as long as somebody keeps it. */
-export function findTranslator(): Translator | undefined {
+export function findTranslator({ preview = false }: { preview?: boolean } = {}): Translator | undefined {
   const translator = translateService.resolveTranslator()
   if (!translator) return undefined
   const { uniqueModelId, model, provider, reasoningEffort, callOverrides, promptFor } = translator
   // A router would pass the text on to a model that nobody named.
   if (modelRouterRegistry.get(uniqueModelId) || !canTranslateInterpretation(model, provider)) return undefined
+  const usesApiKeys =
+    provider.id !== LOCAL_LLM_PROVIDER_ID && (provider.authType === 'api-key' || provider.authType === 'api-key-aws')
+  // An empty override keeps an anonymous request anonymous after keys are added.
+  const apiKeyOverride = !preview && usesApiKeys ? providerService.resolveApiKey(provider.id).value : undefined
   return {
     info: { model: model.name, provider: provider.name, providerId: provider.id, local: staysHere(provider, model) },
     async translate(text, target, signal) {
@@ -50,13 +56,14 @@ export function findTranslator(): Translator | undefined {
         const answer = await application.get('AiService').generateText({
           uniqueModelId,
           resolvedModel: { provider, model },
+          ...(apiKeyOverride !== undefined && { apiKeyOverride }),
           utilityTask: true,
           conversation: { id: `interpretation:${randomUUID()}`, singleShot: true },
           prompt: promptFor(text, languageName(target)),
           reasoningEffort,
           callOverrides,
           disableTools: true,
-          // Otherwise a failure could lead to another key or to a fallback model that is meant for chats.
+          // Chat retry and fallback policies do not apply to interpretation.
           requestOptions: { maxRetries: 0, signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) }
         })
         const translation = answer.text.trim()

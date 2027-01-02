@@ -54,13 +54,18 @@ export interface InterpretationEngineRun {
 /** `Omit` alone would merge the local and cloud variants. */
 type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
 
-export interface InterpretationEngine {
+export interface InterpretationSessionEngine {
   readonly id: string
   /** Only `false` keeps the microphone closed, for an engine that makes up its captions. Leave it out otherwise. */
   readonly usesMicrophone?: boolean
   getInfo(): Promise<WithoutId<InterpretationEngineInfo>>
-  /** Only for an engine whose models people can choose. */
-  listModels?(): Omit<InterpretationModelChoice, 'engineId'>[]
   /** Resolves when the engine can take audio. */
   start(request: InterpretationEngineRequest): Promise<InterpretationEngineRun>
+}
+
+export interface InterpretationEngine extends InterpretationSessionEngine {
+  /** Only for an engine whose models people can choose. */
+  listModels?(): Omit<InterpretationModelChoice, 'engineId'>[]
+  /** Pins the engine's configuration before admission, including for any later runs of the same session. */
+  forSession?(): InterpretationSessionEngine
 }
