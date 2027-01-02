@@ -769,6 +769,18 @@ describe('CaptionWindow', () => {
       expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     })
 
+    it('warns on restart after the successful checkpoint result is withdrawn', async () => {
+      storedPreferences.values = { [KEEP]: 'off' }
+      await open(snapshot('running', said))
+      act(() => store())
+      act(() => MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', null))
+      await send({ type: 'state', state: stateOf('stopped'), clock: CLOCK })
+
+      expect(screen.getByRole('button', { name: 'Start again' })).toBeEnabled()
+      expect(screen.getByText(/Starting again deletes this text/)).toBeVisible()
+      expect(screen.queryByText('Kept on this computer.')).toBeNull()
+    })
+
     it.each([
       { problem: 'disk-full', text: /because the disk is full\. Starting again deletes this text\./ },
       { problem: 'no-access', text: /may not write to its folder\. Starting again deletes this text\./ },

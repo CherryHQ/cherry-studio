@@ -32,6 +32,8 @@ const MISSING_LABELS = {
 
 export function gapText(t: TFunction, { fromMs, toMs, reason, missing }: InterpretationGap): string {
   // A kept transcript can have a source or a reason that only later versions know.
-  const label = (missing ? MISSING_LABELS[missing] : GAP_LABELS[reason]) ?? 'interpretation.caption.notice.gap_other'
-  return t(label, { seconds: Math.round((toMs - fromMs) / 1000) })
+  const labels: Readonly<Record<string, string>> = missing ? MISSING_LABELS : GAP_LABELS
+  const key = missing ?? reason
+  const label = Object.hasOwn(labels, key) ? labels[key] : undefined
+  return t(label ?? 'interpretation.caption.notice.gap_other', { seconds: Math.round((toMs - fromMs) / 1000) })
 }

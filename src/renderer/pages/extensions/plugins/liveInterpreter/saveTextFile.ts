@@ -13,7 +13,8 @@ export async function saveTextFile(name: string, text: string): Promise<boolean>
   try {
     const bytes = new TextEncoder().encode(text)
     for (let start = 0; start < bytes.length; start += CHUNK_BYTES) {
-      await ipcApi.request('file.save_stream.write', { ...stream, chunk: bytes.subarray(start, start + CHUNK_BYTES) })
+      // A copy, because a view would send the whole text each time.
+      await ipcApi.request('file.save_stream.write', { ...stream, chunk: bytes.slice(start, start + CHUNK_BYTES) })
     }
     await ipcApi.request('file.save_stream.finish', stream)
     return true
