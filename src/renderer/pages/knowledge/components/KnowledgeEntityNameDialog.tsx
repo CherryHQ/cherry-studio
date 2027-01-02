@@ -24,6 +24,8 @@ export interface KnowledgeEntityNameDialogProps {
   onOpenChange: (open: boolean) => void
   validateName?: (trimmedName: string) => string | null
   includeErrorDetails?: boolean
+  /** Shown above the field when the name has a consequence the user should know before saving. */
+  warning?: string
 }
 
 const KnowledgeEntityNameDialog = ({
@@ -38,7 +40,8 @@ const KnowledgeEntityNameDialog = ({
   namePlaceholder,
   nameRequiredMessage,
   validateName,
-  includeErrorDetails = true
+  includeErrorDetails = true,
+  warning
 }: KnowledgeEntityNameDialogProps) => {
   const { t } = useTranslation()
   const [name, setName] = useState('')
@@ -81,6 +84,7 @@ const KnowledgeEntityNameDialog = ({
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <KnowledgeDialogBody>
+            {warning ? <p className="text-muted-foreground text-xs">{warning}</p> : null}
             <KnowledgeDialogField>
               <Label htmlFor="knowledge-entity-name">{t('common.name')}</Label>
               <Input

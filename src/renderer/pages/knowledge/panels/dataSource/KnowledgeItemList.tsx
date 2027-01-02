@@ -33,6 +33,7 @@ export interface KnowledgeItemListProps {
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onPreviewSource: (item: KnowledgeItem) => void | Promise<unknown>
   onReindex: (item: KnowledgeItem, options?: { force?: boolean }) => void | Promise<unknown>
+  onRename?: (item: KnowledgeItem) => void
   onViewChunks: (itemId: string) => void
 }
 
@@ -54,6 +55,7 @@ const KnowledgeItemList = ({
   onDelete,
   onPreviewSource,
   onReindex,
+  onRename,
   onViewChunks
 }: KnowledgeItemListProps) => {
   const { t } = useTranslation()
@@ -176,10 +178,21 @@ const KnowledgeItemList = ({
         onDelete={() => onDelete(item)}
         onPreviewSource={() => onPreviewSource(item)}
         onReindex={(options) => onReindex(item, options)}
+        onRename={onRename ? () => onRename(item) : undefined}
         onViewChunks={() => onViewChunks(item.id)}
       />
     ),
-    [canForceReindex, onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
+    [
+      canForceReindex,
+      onActivate,
+      onDelete,
+      onPreviewSource,
+      onReindex,
+      onRename,
+      onToggleOne,
+      onViewChunks,
+      selectedIds
+    ]
   )
 
   if (items.length === 0 && !isLoading) {

@@ -29,13 +29,15 @@ const renderDialog = ({
   isSubmitting = false,
   submitErrorMessage = '提交失败',
   onSubmit = vi.fn().mockResolvedValue(undefined),
-  onOpenChange = vi.fn()
+  onOpenChange = vi.fn(),
+  warning
 }: {
   initialName?: string
   isSubmitting?: boolean
   submitErrorMessage?: string
   onSubmit?: (name: string) => Promise<void>
   onOpenChange?: (open: boolean) => void
+  warning?: string
 } = {}) => {
   render(
     <KnowledgeEntityNameDialog
@@ -49,6 +51,7 @@ const renderDialog = ({
       nameRequiredMessage="名称不能为空"
       onSubmit={onSubmit}
       onOpenChange={onOpenChange}
+      warning={warning}
     />
   )
 
@@ -69,6 +72,18 @@ describe('KnowledgeEntityNameDialog', () => {
     expect(screen.getByRole('heading', { name: '重命名实体' })).toBeInTheDocument()
 
     expect(screen.getByLabelText('名称')).toHaveValue('Research')
+  })
+
+  it('shows the consequence of the name when the caller supplies one', () => {
+    renderDialog({ initialName: 'notes.md', warning: 'Reindexing the parent folder drops this name.' })
+
+    expect(screen.getByText('Reindexing the parent folder drops this name.')).toBeInTheDocument()
+  })
+
+  it('shows no warning when the caller supplies none', () => {
+    renderDialog({ initialName: 'notes.md' })
+
+    expect(screen.queryByText(/Reindexing the parent folder/)).toBeNull()
   })
 
   it('shows validation when the name is empty', async () => {
