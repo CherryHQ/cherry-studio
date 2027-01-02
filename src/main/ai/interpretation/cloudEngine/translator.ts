@@ -7,6 +7,7 @@ import { modelRouterRegistry } from '@main/ai/routing'
 import { classifyStreamFailure } from '@main/ai/runtime/classifyStreamFailure'
 import { translateService } from '@main/services/translate/translateService'
 import type { InterpretationTranslator } from '@shared/ai/interpretation'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isQwenMTModel } from '@shared/utils/model'
@@ -44,11 +45,10 @@ export function findTranslator({ preview = false }: { preview?: boolean } = {}):
   const { uniqueModelId, model, provider, reasoningEffort, callOverrides, promptFor } = translator
   // A router would pass the text on to a model that nobody named. Qwen-MT is not told the language to translate into.
   if (modelRouterRegistry.get(uniqueModelId) || isQwenMTModel(model)) return undefined
-  const usesApiKeys = provider.authType === 'api-key' || provider.authType === 'api-key-aws'
-  const apiKeyOverride =
-    !preview && usesApiKeys && provider.apiKeys.some(({ isEnabled }) => isEnabled)
-      ? providerService.resolveApiKey(provider.id).value
-      : undefined
+  const usesApiKeys =
+    provider.id !== LOCAL_LLM_PROVIDER_ID && (provider.authType === 'api-key' || provider.authType === 'api-key-aws')
+  // An empty override keeps an anonymous request anonymous after keys are added.
+  const apiKeyOverride = !preview && usesApiKeys ? providerService.resolveApiKey(provider.id).value : undefined
   return {
     info: { model: model.name, provider: provider.name, providerId: provider.id, local: staysHere(provider, model) },
     async translate(text, target, signal) {
