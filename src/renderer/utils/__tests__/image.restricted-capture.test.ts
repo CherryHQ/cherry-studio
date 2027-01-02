@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
 vi.mock('@renderer/i18n/resolver', () => ({ default: { t: (key: string) => key } }))
 
-import { captureScrollableIframe, neutralizeCssText, parseCssUrlTokens } from '../image'
+import {
+  captureScrollableIframe,
+  type CaptureScrollableIframeOptions,
+  neutralizeCssText,
+  parseCssUrlTokens
+} from '../image'
 
 // Runs the real html-to-image library (not mocked) and records every network fetch it attempts.
 // html-to-image caches fetched resources by URL for the whole module lifetime, so every case needs its own URL.
@@ -329,7 +334,7 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
   async function captureSerializedSvg(
     bodyHtml: string,
     setup: (doc: Document, win: Window) => void,
-    options: { restrictToLocalResources?: boolean } = {}
+    options: CaptureScrollableIframeOptions = {}
   ) {
     const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
     vi.stubGlobal('fetch', fetchMock)
@@ -395,6 +400,34 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
       get: () => ({ left, top })
     }
   }
+
+  it.each([false, true])(
+    'keeps viewport-fixed content at its live position in a scrolled message snapshot (%s)',
+    async (preserveViewportFixedElements) => {
+      const html =
+        '<div id="notice" style="position:fixed;left:4px;top:6px;width:120px;height:20px;transform:rotate(2deg)">Delayed</div><section id="panel" style="transform:translateX(10px)"><div id="local" style="position:fixed;top:8px">Local</div></section>'
+      const { svgDoc, doc } = await captureSerializedSvg(
+        html,
+        (frameDoc, win) => {
+          Object.defineProperty(win, 'scrollX', { configurable: true, value: 12 })
+          Object.defineProperty(win, 'scrollY', { configurable: true, value: 140 })
+          Object.defineProperty(frameDoc.querySelector('#local'), 'offsetParent', {
+            value: frameDoc.querySelector('#panel')
+          })
+        },
+        { preserveViewportFixedElements }
+      )
+
+      const notice = svgDoc.querySelector<HTMLElement>('#notice')!
+      expect(notice.style.left).toBe(preserveViewportFixedElements ? '16px' : '4px')
+      expect(notice.style.top).toBe(preserveViewportFixedElements ? '146px' : '6px')
+      expect(notice.style.width).toBe('120px')
+      expect(notice.style.height).toBe('20px')
+      expect(notice.style.transform).toBe('rotate(2deg)')
+      expect(svgDoc.querySelector<HTMLElement>('#local')!.style.top).toBe('8px')
+      expect(doc.body.innerHTML).toBe(html)
+    }
+  )
 
   it('translates direct children of a scrolled table container and restores scroll after clamping', async () => {
     const { svgDoc, doc } = await captureSerializedSvg(

@@ -683,6 +683,8 @@ export interface CaptureScrollableIframeOptions {
    * stylesheets, fonts or images from the parent renderer that the sandboxed document itself could not load.
    */
   restrictToLocalResources?: boolean
+  /** Preserve viewport-fixed content when the full raster will be cropped to the current scroll position. */
+  preserveViewportFixedElements?: boolean
 }
 
 const LOCAL_RESOURCE_PROTOCOLS = new Set(['data:', 'blob:', 'file:'])
@@ -1192,6 +1194,40 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
   }
 }
 
+function preserveViewportFixedElements(doc: Document, win: Window): () => void {
+  const iframeWin = win as Window & typeof globalThis
+  const fixed = Array.from(doc.querySelectorAll<HTMLElement>('*')).flatMap((el) => {
+    if (!(el instanceof iframeWin.HTMLElement) || el.offsetParent !== null) return []
+    const style = win.getComputedStyle(el)
+    if (style.position !== 'fixed') return []
+    return [
+      {
+        el,
+        original: el.getAttribute('style'),
+        left:
+          (Number.parseFloat(style.left) || el.offsetLeft - (Number.parseFloat(style.marginLeft) || 0)) + win.scrollX,
+        top: (Number.parseFloat(style.top) || el.offsetTop - (Number.parseFloat(style.marginTop) || 0)) + win.scrollY,
+        width: style.width,
+        height: style.height
+      }
+    ]
+  })
+  for (const { el, left, top, width, height } of fixed) {
+    el.style.setProperty('left', `${left}px`, 'important')
+    el.style.setProperty('top', `${top}px`, 'important')
+    el.style.setProperty('right', 'auto', 'important')
+    el.style.setProperty('bottom', 'auto', 'important')
+    el.style.setProperty('width', width, 'important')
+    el.style.setProperty('height', height, 'important')
+  }
+  return () => {
+    for (const { el, original } of fixed) {
+      if (original === null) el.removeAttribute('style')
+      else el.setAttribute('style', original)
+    }
+  }
+}
+
 export async function captureScrollableIframe(
   iframeRef: React.RefObject<HTMLIFrameElement | null>,
   options: CaptureScrollableIframeOptions = {}
@@ -1315,6 +1351,7 @@ export async function captureScrollableIframe(
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
   let restoreInnerScrollOffsets: (() => void) | undefined
+  let restoreFixedElements: (() => void) | undefined
 
   const createFontStyle = (css: string): HTMLStyleElement => {
     const style = doc.createElement('style')
@@ -1373,6 +1410,7 @@ export async function captureScrollableIframe(
     const color = styles.color || '#000000'
 
     const htmlToImage = await loadHtmlToImage()
+    if (options.preserveViewportFixedElements) restoreFixedElements = preserveViewportFixedElements(doc, win)
     restoreInnerScrollOffsets = applyInnerScrollOffsets(doc, win)
 
     return await htmlToImage.toCanvas(de, {
@@ -1401,6 +1439,7 @@ export async function captureScrollableIframe(
     return undefined
   } finally {
     restoreInnerScrollOffsets?.()
+    restoreFixedElements?.()
     restoreSvgResources?.()
     restoreCssUrls?.()
     restoreSrcsetImages?.()
