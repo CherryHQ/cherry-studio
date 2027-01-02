@@ -56,6 +56,8 @@ export type PluginInstallSourceInput =
 export interface FetchedPluginSource {
   readonly sourceKind: 'remote' | 'local' | 'archive'
   readonly sourceUrl: string | null
+  /** Verified equivalent remote source URLs resolving to the same descriptor during alias upgrades. */
+  readonly equivalentSourceUrls?: readonly string[]
   readonly commitSha: string | null
   readonly packageRoot: string
   readonly fallbackName?: string

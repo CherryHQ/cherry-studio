@@ -141,6 +141,7 @@ export async function installFetchedSkill(
       fetched: {
         sourceKind: 'remote',
         sourceUrl: fetched.sourceUrl,
+        ...(fetched.aliasSourceUrls?.length ? { equivalentSourceUrls: fetched.aliasSourceUrls } : {}),
         commitSha: null,
         packageRoot,
         fallbackName: meta.name
