@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -548,6 +548,87 @@ describe('ShadowCheckpointStore and incremental turnSnapshots (AC6–AC8)', () =
       const dirty256 = await store.captureWorktreeTree(resolved256, { maxFiles: 1000, timeoutMs: 5000 })
       expect(dirty256.treeOid).toHaveLength(64)
       expect(dirty256.treeOid).not.toBe(clean256.treeOid)
+    } finally {
+      engines.dispose()
+    }
+  })
+
+  it('protects file-vs-directory shape collisions in safety checkpoint and runs throttled idle shadow GC after turn eviction', async () => {
+    const engines = new RepoEngineRegistry(baseGit)
+    const store = new ShadowCheckpointStore(baseGit, { checkpointsRoot, shadowIndexRoot }, engines)
+
+    try {
+      const resolved = (await engines.resolve(repo))!.repo
+
+      // Case A: Target checkpoint has nested `shapeDir/nested.txt`; disk later replaces `shapeDir` with an oversized regular file.
+      await mkdir(path.join(repo, 'shapeDir'), { recursive: true })
+      await writeFile(path.join(repo, 'shapeDir', 'nested.txt'), 'nested-v1\n')
+      // Case B: Target checkpoint has regular file `shapeBox`; disk later replaces `shapeBox` with a directory holding ignored + oversized files.
+      await writeFile(path.join(repo, 'shapeBox'), 'box-file-v1\n')
+      const snapShape = await store.captureWorktreeTree(resolved, {
+        maxFiles: 1000,
+        timeoutMs: 5000,
+        maxUntrackedFileBytes: 1024
+      })
+      const cpShape = await store.createCheckpoint(resolved, {
+        sessionId: 'sess-shape',
+        checkpointId: 'cp-shape',
+        treeOid: snapShape.treeOid
+      })
+
+      // Replace `shapeDir/` with an oversized regular file `shapeDir`.
+      await rm(path.join(repo, 'shapeDir'), { recursive: true, force: true })
+      const oversizedDirFile = 'D'.repeat(2048)
+      await writeFile(path.join(repo, 'shapeDir'), oversizedDirFile)
+
+      // Replace regular file `shapeBox` with a directory containing ignored + oversized files.
+      await rm(path.join(repo, 'shapeBox'), { force: true })
+      await mkdir(path.join(repo, 'shapeBox'), { recursive: true })
+      await writeFile(path.join(repo, '.gitignore'), 'ignored.log\nshapeBox/secret.log\n')
+      await writeFile(path.join(repo, 'shapeBox', 'secret.log'), 'precious-ignored-in-dir\n')
+      const oversizedInDir = 'B'.repeat(2048)
+      await writeFile(path.join(repo, 'shapeBox', 'huge.bin'), oversizedInDir)
+
+      const restored = await store.restoreCheckpoint(resolved, {
+        sessionId: 'sess-shape',
+        checkpointId: cpShape.checkpointId,
+        maxUntrackedFileBytes: 1024
+      })
+      expect(await readFile(path.join(repo, 'shapeDir', 'nested.txt'), 'utf8')).toBe('nested-v1\n')
+      expect(await readFile(path.join(repo, 'shapeBox'), 'utf8')).toBe('box-file-v1\n')
+
+      // Restoring the pre-restore safety checkpoint must recover BOTH colliding shapes byte-for-byte!
+      await store.restoreCheckpoint(resolved, {
+        sessionId: 'sess-shape',
+        checkpointId: restored.safetyCheckpoint.checkpointId,
+        maxUntrackedFileBytes: 1024
+      })
+      expect(await readFile(path.join(repo, 'shapeDir'), 'utf8')).toBe(oversizedDirFile)
+      expect(await readFile(path.join(repo, 'shapeBox', 'secret.log'), 'utf8')).toBe('precious-ignored-in-dir\n')
+      expect(await readFile(path.join(repo, 'shapeBox', 'huge.bin'), 'utf8')).toBe(oversizedInDir)
+
+      // Throttled shadow GC reclaims released turn trees while keeping anchored turns & user objects intact.
+      await rm(path.join(repo, 'shapeDir'), { force: true })
+      await rm(path.join(repo, 'shapeBox'), { recursive: true, force: true })
+      await writeFile(path.join(repo, 'a.txt'), 'anchored-turn\n')
+      const snapAnchored = await store.captureWorktreeTree(resolved, { maxFiles: 1000, timeoutMs: 5000 })
+      await store.anchorTurnTrees(resolved, 'turn-keep', [snapAnchored.treeOid])
+
+      await writeFile(path.join(repo, 'a.txt'), 'evicted-turn\n')
+      const snapEvicted = await store.captureWorktreeTree(resolved, { maxFiles: 1000, timeoutMs: 5000 })
+      await store.anchorTurnTrees(resolved, 'turn-evict', [snapEvicted.treeOid])
+      await store.releaseTurnTrees(resolved, ['turn-evict'])
+
+      const userObjectsBefore = await listFilesRecursive(path.join(repo, '.git', 'objects'))
+      const ran1 = await store.gcShadowRepo(resolved, { now: 1_000_000, minIntervalMs: 60_000 })
+      expect(ran1).toBe(true)
+      // Throttled inside minIntervalMs.
+      const ran2 = await store.gcShadowRepo(resolved, { now: 1_005_000, minIntervalMs: 60_000 })
+      expect(ran2).toBe(false)
+      // Anchored turn tree still exists; evicted unreferenced tree was reclaimed; user objects untouched.
+      expect(sh(snapAnchored.shadowRepoDir, 'cat-file', '-t', snapAnchored.treeOid)).toBe('tree')
+      expect(() => sh(snapEvicted.shadowRepoDir, 'cat-file', '-t', snapEvicted.treeOid)).toThrow()
+      expect(await listFilesRecursive(path.join(repo, '.git', 'objects'))).toEqual(userObjectsBefore)
     } finally {
       engines.dispose()
     }

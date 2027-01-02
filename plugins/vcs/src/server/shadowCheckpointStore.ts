@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -142,6 +142,65 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
   return chunks
 }
 
+const DEFAULT_SHADOW_GC_INTERVAL_MS = 60 * 60 * 1000
+
+async function collectCollidingPathsOnDisk(
+  root: string,
+  targetPaths: readonly string[]
+): Promise<{ readonly paths: readonly string[]; readonly blockedReason?: string }> {
+  const colliding = new Set<string>()
+  const visitedDirs = new Set<string>()
+
+  const walkDirectory = async (relDir: string): Promise<string | null> => {
+    if (visitedDirs.has(relDir)) return null
+    visitedDirs.add(relDir)
+    const entries = await readdir(path.join(root, relDir), { withFileTypes: true }).catch(() => null)
+    if (!entries) return `Directory "${relDir}" is unreadable`
+    for (const entry of entries) {
+      const childRel = `${relDir}/${entry.name}`
+      if (entry.name === '.git') {
+        return `Directory "${relDir}" contains a nested Git repository (${childRel})`
+      }
+      if (entry.isSymbolicLink() || entry.isFile()) {
+        colliding.add(childRel)
+      } else if (entry.isDirectory()) {
+        const blocked = await walkDirectory(childRel)
+        if (blocked) return blocked
+      } else {
+        return `Unsupported file type at colliding path "${childRel}"`
+      }
+    }
+    return null
+  }
+
+  const checkedAncestors = new Set<string>()
+  for (const relPath of targetPaths) {
+    // Check every parent directory component in case a regular file or symlink replaced a directory.
+    const segments = relPath.split('/')
+    for (let i = 1; i < segments.length; i++) {
+      const ancestor = segments.slice(0, i).join('/')
+      if (checkedAncestors.has(ancestor)) continue
+      checkedAncestors.add(ancestor)
+      const ancestorInfo = await lstat(path.join(root, ancestor)).catch(() => null)
+      if (ancestorInfo && !ancestorInfo.isDirectory()) {
+        colliding.add(ancestor)
+      }
+    }
+
+    const info = await lstat(path.join(root, relPath)).catch(() => null)
+    if (!info) continue
+    if (info.isDirectory()) {
+      // Target file/symlink collides with an existing directory: back up every file/symlink inside it.
+      const blocked = await walkDirectory(relPath)
+      if (blocked) return { paths: [...colliding], blockedReason: blocked }
+    } else {
+      colliding.add(relPath)
+    }
+  }
+
+  return { paths: [...colliding] }
+}
+
 interface CachedCapture {
   readonly commonDir: string
   readonly headOid: string | null
@@ -164,6 +223,7 @@ export class ShadowCheckpointStore {
   private readonly seededHeadByIndex = new Map<string, string | null>()
   private readonly lastDirtyPathsByIndex = new Map<string, Set<string>>()
   private readonly lastCaptureByWorktree = new Map<string, CachedCapture>()
+  private readonly lastShadowGcAt = new Map<string, number>()
 
   constructor(
     private readonly git: Git,
@@ -453,16 +513,17 @@ export class ShadowCheckpointStore {
             presentToStage.add(entry.path)
           }
         } else {
-          if (info) {
+          if (info && !info.isDirectory()) {
             presentToStage.add(entry.path)
           } else {
-            // Handles deleted tracked files and staged additions subsequently removed from disk (`AD`).
+            // Handles deleted tracked files, staged additions removed from disk (`AD`),
+            // and tracked files replaced by a directory on disk.
             absentToRemove.add(entry.path)
           }
           if (entry.previousPath) {
             currentSeenPaths.add(entry.previousPath)
             const prevInfo = await lstat(path.join(repo.root, entry.previousPath)).catch(() => null)
-            if (prevInfo) presentToStage.add(entry.previousPath)
+            if (prevInfo && !prevInfo.isDirectory()) presentToStage.add(entry.previousPath)
             else absentToRemove.add(entry.previousPath)
           }
         }
@@ -471,9 +532,15 @@ export class ShadowCheckpointStore {
       for (const forced of forceIncludePaths) {
         currentSeenPaths.add(forced)
         const info = await lstat(path.join(repo.root, forced)).catch(() => null)
-        if (info) {
+        if (info && !info.isDirectory()) {
           absentToRemove.delete(forced)
           presentToStage.add(forced)
+          // Clear any file-vs-directory ancestor conflict in the warm shadow index before staging.
+          const segments = forced.split('/')
+          for (let i = 1; i < segments.length; i++) {
+            const ancestor = segments.slice(0, i).join('/')
+            if (!presentToStage.has(ancestor)) absentToRemove.add(ancestor)
+          }
         }
       }
 
@@ -798,15 +865,17 @@ export class ShadowCheckpointStore {
       })
     }
 
-    // Detect every target path currently on disk so ignored or oversized colliding files are
-    // captured unconditionally in the pre-restore safety checkpoint before `read-tree` runs.
-    const collidingPathsOnDisk: string[] = []
-    for (const relPath of targetPaths) {
-      const info = await lstat(path.join(repo.root, relPath)).catch(() => null)
-      if (info && !info.isDirectory()) {
-        collidingPathsOnDisk.push(relPath)
-      }
+    // Detect every target path and ancestor component colliding on disk (including file-vs-directory
+    // shape conflicts) so excluded or oversized content is backed up unconditionally before `read-tree`.
+    const collisionScan = await collectCollidingPathsOnDisk(repo.root, targetPaths)
+    if (collisionScan.blockedReason) {
+      throw new PluginError(
+        PluginErrorCode.CONFLICT,
+        `Cannot safely back up colliding paths before restore: ${collisionScan.blockedReason}`,
+        { outcome: 'response-received' }
+      )
     }
+    const collidingPathsOnDisk = collisionScan.paths
 
     // Capture an uncapped pre-restore safety checkpoint before touching any working-tree file.
     const safetySnap = await this.captureWorktreeTree(
@@ -819,6 +888,23 @@ export class ShadowCheckpointStore {
       },
       signal
     )
+
+    // Verify every colliding path on disk is present in the safety tree before mutating the worktree.
+    if (collidingPathsOnDisk.length > 0) {
+      const safetyTreeLs = await this.git.run(
+        ['--git-dir', shadowRepoDir, 'ls-tree', '-r', '-z', '--name-only', safetySnap.treeOid],
+        { cwd: shadowRepoDir, signal, timeoutMs: 20_000 }
+      )
+      const safetyTreePaths = new Set(safetyTreeLs.split('\0').filter(Boolean))
+      const missingBackup = collidingPathsOnDisk.find((p) => !safetyTreePaths.has(p))
+      if (missingBackup) {
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Pre-restore safety checkpoint could not capture colliding path "${missingBackup}"`,
+          { outcome: 'response-received' }
+        )
+      }
+    }
     const safetyCheckpoint = await this.createCheckpoint(
       repo,
       {
@@ -929,33 +1015,7 @@ export class ShadowCheckpointStore {
       }
 
       if (opts?.runGc !== false && deletedRefs.length > 0) {
-        try {
-          await this.git.run(['--git-dir', shadowRepoDir, 'repack', '-ad', '--quiet'], {
-            cwd: shadowRepoDir,
-            signal: runSignal,
-            timeoutMs: 60_000
-          })
-          await this.git.run(['--git-dir', shadowRepoDir, 'prune', '--expire=now'], {
-            cwd: shadowRepoDir,
-            signal: runSignal,
-            timeoutMs: 60_000
-          })
-        } catch (error) {
-          if (!(error instanceof GitCommandError)) throw error
-        } finally {
-          // Clear cached tree OIDs for this repository so subsequent captures never reuse a pruned object.
-          for (const [wtKey, cached] of this.lastCaptureByWorktree) {
-            if (cached.commonDir === canonicalCommonDir) {
-              this.lastCaptureByWorktree.delete(wtKey)
-            }
-          }
-          const repoPrefix = `${repoKeyForCommonDir(canonicalCommonDir)}:`
-          for (const cacheKey of this.headTreeCache.keys()) {
-            if (cacheKey.startsWith(repoPrefix)) {
-              this.headTreeCache.delete(cacheKey)
-            }
-          }
-        }
+        await this.runShadowGcUnlocked(canonicalCommonDir, shadowRepoDir, runSignal)
       }
 
       return { deletedRefs }
@@ -966,5 +1026,75 @@ export class ShadowCheckpointStore {
       return engine.scheduler.runWrite((runSignal) => runPrune(runSignal), signal)
     }
     return runPrune(signal)
+  }
+
+  /**
+   * Runs throttled, idle-only `repack -ad` + `prune --expire=now` strictly inside the shadow
+   * bare repo to reclaim objects released by evicted turn snapshots while preserving all live
+   * `refs/cherry/turns/*` and `refs/cherry/checkpoints/*` anchors.
+   */
+  async gcShadowRepo(
+    repo: GitRepo,
+    opts?: { readonly force?: boolean; readonly minIntervalMs?: number; readonly now?: number },
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    const canonicalCommonDir = await realpath(repo.commonDir).catch(() => path.resolve(repo.commonDir))
+    const currentTime = opts?.now ?? Date.now()
+    const minIntervalMs = opts?.minIntervalMs ?? DEFAULT_SHADOW_GC_INTERVAL_MS
+    const lastRun = this.lastShadowGcAt.get(canonicalCommonDir) ?? 0
+    if (!opts?.force && lastRun > 0 && currentTime - lastRun < minIntervalMs) {
+      return false
+    }
+
+    const execute = async (runSignal?: AbortSignal): Promise<boolean> => {
+      const shadowRepoDir = await this.ensureShadowRepo(canonicalCommonDir, runSignal)
+      this.lastShadowGcAt.set(canonicalCommonDir, currentTime)
+      await this.runShadowGcUnlocked(canonicalCommonDir, shadowRepoDir, runSignal)
+      return true
+    }
+
+    if (this.engines) {
+      const engine = await this.engines.getEngineForRepo(repo)
+      if (!opts?.force && !engine.scheduler.isIdle) return false
+      return engine.scheduler.runWrite((runSignal) => {
+        if (!opts?.force && engine.scheduler.activeTurnCount > 0) return Promise.resolve(false)
+        return execute(runSignal)
+      }, signal)
+    }
+    return execute(signal)
+  }
+
+  private async runShadowGcUnlocked(
+    canonicalCommonDir: string,
+    shadowRepoDir: string,
+    signal?: AbortSignal
+  ): Promise<void> {
+    try {
+      await this.git.run(['--git-dir', shadowRepoDir, 'repack', '-ad', '--quiet'], {
+        cwd: shadowRepoDir,
+        signal,
+        timeoutMs: 60_000
+      })
+      await this.git.run(['--git-dir', shadowRepoDir, 'prune', '--expire=now'], {
+        cwd: shadowRepoDir,
+        signal,
+        timeoutMs: 60_000
+      })
+    } catch (error) {
+      if (!(error instanceof GitCommandError)) throw error
+    } finally {
+      // Clear cached tree OIDs for this repository so subsequent captures never reuse a pruned object.
+      for (const [wtKey, cached] of this.lastCaptureByWorktree) {
+        if (cached.commonDir === canonicalCommonDir) {
+          this.lastCaptureByWorktree.delete(wtKey)
+        }
+      }
+      const repoPrefix = `${repoKeyForCommonDir(canonicalCommonDir)}:`
+      for (const cacheKey of this.headTreeCache.keys()) {
+        if (cacheKey.startsWith(repoPrefix)) {
+          this.headTreeCache.delete(cacheKey)
+        }
+      }
+    }
   }
 }

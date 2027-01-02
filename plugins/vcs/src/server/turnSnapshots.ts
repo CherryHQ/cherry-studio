@@ -335,6 +335,7 @@ export function createTurnSnapshotManager(deps: {
     const captured = pending.get(key)
     if (!captured) return
 
+    let shouldScheduleShadowGc = false
     try {
       const changes = await captureChanges(captured, opts).catch((error: unknown) => {
         captured.incompleteReason ??= classifyCaptureFailure(error, false)
@@ -390,6 +391,7 @@ export function createTurnSnapshotManager(deps: {
             evicted.map((item) => `${item.sessionId}_${item.assistantMessageId}`),
             opts?.signal as AbortSignal | undefined
           )
+          shouldScheduleShadowGc = true
         }
       }
       deps.onSnapshotSaved?.({
@@ -407,6 +409,9 @@ export function createTurnSnapshotManager(deps: {
       captured.releaseTurnActive?.()
       pending.delete(key)
       removeActiveTurn(captured.checkoutKey, key)
+      if (shouldScheduleShadowGc && shadowStore && captured.repo) {
+        void shadowStore.gcShadowRepo(captured.repo).catch(() => {})
+      }
     }
   }
 
