@@ -648,6 +648,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.translate.reasoning_effort': PreferenceTypes.ReasoningEffortOption
     // target-key-definitions/complex/complex
+    'feature.translate.selection_toolbar.enabled': boolean
+    // target-key-definitions/complex/complex
     'feature.translate.temperature': number
     // target-key-definitions/complex/complex
     'feature.translate.top_p': number
@@ -1147,6 +1149,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.translate.page.source_language': 'auto',
     'feature.translate.page.target_language': 'zh-cn',
     'feature.translate.reasoning_effort': 'none',
+    'feature.translate.selection_toolbar.enabled': true,
     'feature.translate.temperature': 1,
     'feature.translate.top_p': 1,
     'feature.voice.auto_read.disclosure_confirmed': false,
@@ -1267,7 +1270,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 401
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0
