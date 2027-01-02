@@ -59,7 +59,7 @@ import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isExternalCliProvider } from '@shared/utils/provider'
 
@@ -69,6 +69,7 @@ import {
   buildEnvironment,
   resolveAutoCompactWindow,
   resolveClaudeExecutablePath,
+  resolveEndpointOutputCeiling,
   resolveRequestedOutputTokens
 } from './environment'
 import {
@@ -336,10 +337,16 @@ export async function buildClaudeCodeSessionSettings(
 
   // 9. Build settings
   const declaredContextWindow = options?.contextWindow
+  // A model on an endpoint that caps max_tokens below the CLI's ceiling is pinned to that cap, so
+  // an explicit override cannot send a value the endpoint rejects (#22332).
+  const endpointOutputCeiling = isUniqueModelId(effectiveModelId)
+    ? resolveEndpointOutputCeiling(parseUniqueModelId(effectiveModelId).providerId)
+    : undefined
   const requestedOutputTokens = resolveRequestedOutputTokens(
     declaredContextWindow,
     options?.maxOutputTokens,
-    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS
+    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS,
+    endpointOutputCeiling
   )
   const autoCompactWindow = resolveAutoCompactWindow(declaredContextWindow, requestedOutputTokens)
   // Only pin the request when we also budget for it; otherwise the CLI's own default applies.

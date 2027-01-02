@@ -69,17 +69,30 @@ export function resolveAutoCompactWindow(
   return Math.min(Math.max(budget, MIN_AUTO_COMPACT_WINDOW), MAX_AUTO_COMPACT_WINDOW)
 }
 
+/**
+ * Endpoints whose Anthropic-compatible API caps `max_tokens` below the CLI's own 128,000 ceiling.
+ * The catalog states what a model can emit, not what its endpoint accepts: xAI rejects anything
+ * above 65,536, so a pin above that fails every turn on those models (#22332).
+ */
+const ENDPOINT_OUTPUT_CEILINGS: Readonly<Record<string, number>> = { xai: 65_536 }
+
+/** The endpoint's own `max_tokens` ceiling for a provider, when it is lower than the CLI's. */
+export function resolveEndpointOutputCeiling(providerId: string | undefined): number | undefined {
+  return providerId === undefined ? undefined : ENDPOINT_OUTPUT_CEILINGS[providerId]
+}
+
 // The CLI has no table for third-party models — it would request a generic 32,000 and cap them at
 // 128,000 — so their real limit has to come from the catalog. Derived from the primary only: the
 // pin is process-wide, but plan and small fall back to the primary unless explicitly changed.
 export function resolveRequestedOutputTokens(
   contextWindow: number | undefined,
   maxOutputTokens: number | undefined,
-  override: string | undefined
+  override: string | undefined,
+  endpointCeiling?: number
 ): number {
   const parsedOverride = Number(override)
   if (Number.isInteger(parsedOverride) && parsedOverride > 0) {
-    return Math.min(parsedOverride, MAX_REQUESTED_OUTPUT_TOKENS)
+    return Math.min(parsedOverride, endpointCeiling ?? MAX_REQUESTED_OUTPUT_TOKENS)
   }
   const declared =
     typeof maxOutputTokens === 'number' && Number.isInteger(maxOutputTokens) && maxOutputTokens > 0

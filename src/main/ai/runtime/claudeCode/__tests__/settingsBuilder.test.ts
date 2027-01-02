@@ -787,6 +787,34 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.settings).toMatchObject({ autoCompactWindow: 131461 })
   })
 
+  // #22332: an endpoint that caps max_tokens below the CLI ceiling must not receive a higher pin,
+  // while every other provider keeps the CLI's own 128,000 ceiling.
+  it('caps an explicit output override at the endpoint maximum for that endpoint only', async () => {
+    mocks.getAgent.mockReturnValue({
+      ...mocks.getAgent(),
+      model: 'xai::grok-4.6',
+      configuration: { env_vars: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '500000' } }
+    })
+    const capped = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never,
+      { contextWindow: 262144, maxOutputTokens: 8192 }
+    )
+    expect(capped.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '65536' })
+
+    mocks.getAgent.mockReturnValue({
+      ...mocks.getAgent(),
+      model: 'anthropic::claude-sonnet',
+      configuration: { env_vars: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '500000' } }
+    })
+    const kept = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never,
+      { contextWindow: 262144, maxOutputTokens: 8192 }
+    )
+    expect(kept.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '128000' })
+  })
+
   it('limits the default output reservation on a 1M window', async () => {
     const settings = await buildClaudeCodeSessionSettings(
       {
