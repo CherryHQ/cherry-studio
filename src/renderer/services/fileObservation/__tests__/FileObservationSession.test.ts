@@ -11,11 +11,17 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: transport }))
 let opened: number
 let closed: string[]
 let listener: ((event: FileObservationResource) => void) | undefined
+let metadata: { size: number; modifiedAt: number } | undefined
+
+async function settle() {
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   opened = 0
   closed = []
+  metadata = { size: 5, modifiedAt: 1 }
   transport.request.mockReset().mockImplementation(async (route: string, input: { subscriptionId: string }) => {
     if (route === 'file.observe.open')
       return { subscriptionId: `subscription-${++opened}`, revision: 0, coverage: 'live' }
@@ -23,6 +29,10 @@ beforeEach(() => {
     if (route === 'file.observe.close') {
       closed.push(input.subscriptionId)
       return
+    }
+    if (route === 'file.get_metadata') {
+      if (!metadata) return null
+      return { kind: 'file', type: 'text', mime: 'text/plain', createdAt: 1, ...metadata }
     }
     throw new Error(route)
   })
@@ -88,6 +98,92 @@ it('exposes acquisition failure and retries on focus without restarting the rend
   expect(reference.getSnapshot().coverage).toBe('unavailable')
   window.dispatchEvent(new Event('focus'))
   await reference.whenReady()
+  expect(reference.getSnapshot().coverage).toBe('live')
+  release()
+})
+
+it('keeps a live observation unchanged when the window regains focus and the target did not move', async () => {
+  const reference = fileObservationService.get(
+    createFilePathHandle(AbsoluteFilePathSchema.parse('/registry/focus-live.txt'))
+  )
+  let notifications = 0
+  const release = reference.subscribe(() => {
+    notifications++
+  })
+  await reference.whenReady()
+  await settle()
+  const live = reference.getSnapshot()
+  notifications = 0
+  window.dispatchEvent(new Event('focus'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await settle()
+  expect(reference.getSnapshot()).toBe(live)
+  expect(notifications).toBe(0)
+  release()
+})
+
+it('reports an invalidation when focus revalidation finds a changed target', async () => {
+  const reference = fileObservationService.get(
+    createFilePathHandle(AbsoluteFilePathSchema.parse('/registry/focus-changed.txt'))
+  )
+  let notifications = 0
+  const release = reference.subscribe(() => {
+    notifications++
+  })
+  await reference.whenReady()
+  await settle()
+  const live = reference.getSnapshot()
+  notifications = 0
+  metadata = { size: 6, modifiedAt: 2 }
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(notifications).toBe(1)
+  expect(reference.getSnapshot().version).toBe(live.version + 1)
+  expect(reference.getSnapshot().coverage).toBe('live')
+  release()
+})
+
+it('stays quiet on focus after a watcher-reported change when the target did not move again', async () => {
+  const reference = fileObservationService.get(
+    createFilePathHandle(AbsoluteFilePathSchema.parse('/registry/focus-after-event.txt'))
+  )
+  let notifications = 0
+  const release = reference.subscribe(() => {
+    notifications++
+  })
+  await reference.whenReady()
+  await settle()
+  metadata = { size: 6, modifiedAt: 2 }
+  listener?.({ subscriptionId: 'subscription-1', revision: 1, coverage: 'live' })
+  await settle()
+  const afterEvent = reference.getSnapshot()
+  notifications = 0
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(reference.getSnapshot()).toBe(afterEvent)
+  expect(notifications).toBe(0)
+  release()
+})
+
+it('recovers a change that lands after a watcher notification, before the first focus', async () => {
+  const reference = fileObservationService.get(
+    createFilePathHandle(AbsoluteFilePathSchema.parse('/registry/focus-after-event-moved.txt'))
+  )
+  let notifications = 0
+  const release = reference.subscribe(() => {
+    notifications++
+  })
+  await reference.whenReady()
+  await settle()
+  metadata = { size: 6, modifiedAt: 2 }
+  listener?.({ subscriptionId: 'subscription-1', revision: 1, coverage: 'live' })
+  await settle()
+  // Another write lands while the window is gone and its notification is missed.
+  metadata = { size: 7, modifiedAt: 3 }
+  notifications = 0
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(notifications).toBe(1)
   expect(reference.getSnapshot().coverage).toBe('live')
   release()
 })
