@@ -38,6 +38,7 @@ const {
   fileProcessingStartTaskMock,
   getJobMock,
   aiEmbedManyMock,
+  getByProviderIdMock,
   knowledgeBaseCreateMock,
   knowledgeBaseDeleteMock,
   knowledgeBaseGetByIdMock,
@@ -85,6 +86,7 @@ const {
   fileProcessingStartTaskMock: vi.fn(),
   getJobMock: vi.fn(),
   aiEmbedManyMock: vi.fn(),
+  getByProviderIdMock: vi.fn(),
   knowledgeBaseCreateMock: vi.fn(),
   knowledgeBaseDeleteMock: vi.fn(),
   knowledgeBaseGetByIdMock: vi.fn(),
@@ -186,6 +188,12 @@ vi.mock('@main/core/lifecycle', async (importOriginal) => {
     BaseService: MockBaseService
   }
 })
+
+vi.mock('@data/services/ProviderService', () => ({
+  providerService: {
+    getByProviderId: getByProviderIdMock
+  }
+}))
 
 vi.mock('@data/services/KnowledgeBaseService', () => ({
   knowledgeBaseService: {
@@ -495,6 +503,11 @@ describe('KnowledgeService', () => {
     getMaterialByRelativePathMock.mockResolvedValue(null)
     readMaterialContentMock.mockResolvedValue(null)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([])
+    getByProviderIdMock.mockImplementation((providerId: string) => ({
+      id: providerId,
+      name: providerId,
+      isEnabled: true
+    }))
     aiEmbedManyMock.mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] })
     rerankKnowledgeSearchResultsMock.mockImplementation(async (_base, _query, results) => results)
   })
@@ -725,8 +738,7 @@ describe('KnowledgeService', () => {
     const restoredBase = createBase({ id: 'restored-kb', embeddingModelId: 'provider::new', dimensions: 6 })
     knowledgeBaseGetByIdMock
       .mockReturnValueOnce(createBase({ id: 'source-kb', status: 'failed' }))
-      .mockReturnValueOnce(restoredBase)
-      .mockReturnValueOnce(restoredBase)
+      .mockReturnValue(restoredBase)
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([createNoteItem('source-note', 'source-kb')])
 
@@ -749,10 +761,7 @@ describe('KnowledgeService', () => {
   it('restores a base without embeddings as BM25-only', async () => {
     const service = new KnowledgeService()
     const restoredBase = createBase({ id: 'restored-kb', embeddingModelId: null, dimensions: null })
-    knowledgeBaseGetByIdMock
-      .mockReturnValueOnce(createBase({ id: 'source-kb' }))
-      .mockReturnValueOnce(restoredBase)
-      .mockReturnValueOnce(restoredBase)
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(createBase({ id: 'source-kb' })).mockReturnValue(restoredBase)
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([createNoteItem('source-note', 'source-kb')])
 

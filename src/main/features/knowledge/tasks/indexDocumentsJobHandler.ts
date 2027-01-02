@@ -15,6 +15,7 @@ import {
 } from '@shared/data/types/knowledge'
 import type { KeyedMutex } from '@shared/utils/async'
 
+import { assertBaseEmbeddingProviderEnabled } from '../base/baseGuards'
 import type { IndexableKnowledgeItem } from '../items'
 import { isIndexableKnowledgeItem, toMaterialRelativePath } from '../items'
 import { collectKnowledgeReservedRelativePaths } from '../pathStorage'
@@ -372,6 +373,12 @@ async function buildRebuildMaterialInput(
     const missing = [...bodyByHash.entries()].filter(([hash]) => !existingHashes.has(hash))
 
     if (missing.length > 0) {
+      // Only guard once we know new embeddings are required: an ordinary reindex of
+      // an unchanged item reuses all stored hashes (missing.length === 0) and should
+      // still complete without touching the embedding provider. Check before writing
+      // 0% progress or issuing any embed request; embedKnowledgeTexts re-checks each
+      // batch as defense-in-depth.
+      assertBaseEmbeddingProviderEnabled(base, 'indexDocuments')
       const cacheService = application.get('CacheService')
       const progressKey = embeddingProgressCacheKey(item.id)
       // The first write here is what creates the key — earlier paths must not: a

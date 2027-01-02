@@ -26,7 +26,11 @@ import {
 import type { KeyedMutex } from '@shared/utils/async'
 import { knowledgeSupportedFileExts } from '@shared/utils/file'
 
-import { assertBaseCanRunRuntimeOperation } from '../base/baseGuards'
+import {
+  assertBaseCanRunRuntimeOperation,
+  assertBaseEmbeddingProviderEnabled,
+  assertEmbeddingProviderEnabledForModelId
+} from '../base/baseGuards'
 import { classifyKnowledgeAddInputSource, classifyKnowledgeItemReacquireSource } from '../items'
 import {
   assertKnowledgeFileTargetAvailable,
@@ -122,6 +126,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     if (inputs.length === 0) {
       return { status: 'added' }
     }
+    assertBaseEmbeddingProviderEnabled(base, 'addItems')
 
     // rename (the default, and every internal caller — restore/migrator): keep all,
     // auto-rename on collision. detect/replace first resolve same-name conflicts
@@ -154,26 +159,35 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     const copiedFileItems: Array<Pick<CreateKnowledgeItemDto, 'type' | 'data'>> = []
 
     await this.knowledgeLockManager.runExclusive(base.id, async () => {
+      if (conflictStrategy === 'replace') {
+        // Re-verify under the lock so a source lost during job cancellation never purges existing items.
+        await this.assertReplaceInputsReady(itemsToAdd)
+      }
+
+      // The base or provider may have changed during cancellation, lock acquisition or source validation.
+      // Re-check before purging existing items or accepting new ones.
+      const latestBase = assertBaseCanRunRuntimeOperation(base.id, 'addItems')
+      assertBaseEmbeddingProviderEnabled(latestBase, 'addItems')
+
       try {
         const conflictingSubtreeItems =
-          conflictStrategy === 'replace' ? this.resolveConflictingExistingSubtreeItems(base.id, itemsToAdd) : []
-
-        if (conflictStrategy === 'replace') {
-          // Re-verify under the lock so a source lost during job cancellation never purges existing items.
-          await this.assertReplaceInputsReady(itemsToAdd)
-        }
+          conflictStrategy === 'replace' ? this.resolveConflictingExistingSubtreeItems(latestBase.id, itemsToAdd) : []
 
         // Reserve names excluding items about to be purged, and plan every input before purging
         // so an invalid input or path error never leaves replaced items deleted.
         const excludedItemIds = new Set(conflictingSubtreeItems.map((item) => item.id))
-        const reservedPaths = this.loadReservedKnowledgeFilePaths(base.id, base.fileProcessorId, excludedItemIds)
+        const reservedPaths = this.loadReservedKnowledgeFilePaths(
+          latestBase.id,
+          latestBase.fileProcessorId,
+          excludedItemIds
+        )
         const plannedItems = itemsToAdd.map((input) =>
-          this.planRuntimeAddItemInput(base.fileProcessorId, input, reservedPaths)
+          this.planRuntimeAddItemInput(latestBase.fileProcessorId, input, reservedPaths)
         )
 
         if (conflictingSubtreeItems.length > 0) {
-          await purgeKnowledgeSubtreeWithinLock(base, conflictingSubtreeItems, {
-            baseId: base.id,
+          await purgeKnowledgeSubtreeWithinLock(latestBase, conflictingSubtreeItems, {
+            baseId: latestBase.id,
             reason: 'knowledge-add-replace'
           })
         }
@@ -181,7 +195,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         for (const { createInput, copies } of plannedItems) {
           if (options.copyInline) {
             for (const copy of copies) {
-              await copyFileIntoKnowledgeBaseAt(base.id, copy.from, copy.relativePath)
+              await copyFileIntoKnowledgeBaseAt(latestBase.id, copy.from, copy.relativePath)
             }
             // A url restore copies its snapshot to raw/{relativePath} under type 'url',
             // so track it for rollback too — otherwise a mid-batch failure orphans the
@@ -194,7 +208,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           const pendingCopies = options.copyInline ? [] : copies
           // Only files wait in `preparing`; a url only owes a copy when restored with a snapshot,
           // which restore copies inline.
-          const createdItem = knowledgeItemService.createActive(base.id, createInput, {
+          const createdItem = knowledgeItemService.createActive(latestBase.id, createInput, {
             awaitingCopy: createInput.type === 'file' && pendingCopies.length > 0
           })
           acceptedItems.push({ item: createdItem, pendingCopies })
@@ -335,7 +349,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
   }
 
   async reindexItems(baseId: string, itemIds: string[], options: KnowledgeReindexOptions = {}): Promise<void> {
-    assertBaseCanRunRuntimeOperation(baseId, 'reindexItems')
+    const base = assertBaseCanRunRuntimeOperation(baseId, 'reindexItems')
+    assertBaseEmbeddingProviderEnabled(base, 'reindexItems')
     const rootItemIds = knowledgeItemService.getOutermostSelectedItemIds(baseId, itemIds)
     if (rootItemIds.length === 0) {
       return
@@ -343,7 +358,6 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
 
     await this.assertSubtreesCanReindex(baseId, rootItemIds)
 
-    knowledgeBaseService.getById(baseId)
     const knowledgeBaseId = toKnowledgeBaseId(baseId)
     const jobManager = application.get('JobManager')
     // Re-check statuses under the base lock: a backfill may have activated these items during the
@@ -354,6 +368,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       if (options.force) {
         await this.assertNoConflictingReindexPending(baseId, rootItemIds, subtreeItems)
       }
+      // The provider can change while probing sources or checking pending reindexes.
+      assertBaseEmbeddingProviderEnabled(knowledgeBaseService.getById(baseId), 'reindexItems')
       this.assertSubtreesSettled(subtreeItems)
       const roots = new Set(rootItemIds)
       let firstBlocked: DirectoryRebuildBlockedError | undefined
@@ -399,6 +415,10 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
    * `failed` leaves are left alone: they are not searchable, and any later reindex embeds them.
    */
   async enableEmbeddingModel(baseId: string, patch: UpdateKnowledgeBaseDto): Promise<KnowledgeBase> {
+    const embeddingModelId = patch.embeddingModelId?.trim()
+    if (embeddingModelId) {
+      assertEmbeddingProviderEnabledForModelId(embeddingModelId, 'enableEmbeddingModel')
+    }
     const { updatedBase, leafItemIds } = await this.knowledgeLockManager.runExclusive(baseId, async () => {
       // Read statuses under the lock: an add that ran while this call waited for it may have
       // started an item against the BM25-only configuration.
@@ -409,6 +429,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         this.assertSubtreesSettled(knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true }))
       }
       await this.assertNoReindexPending(baseId)
+      // Re-check after lock acquisition and pending-reindex check so a provider disabled while
+      // waiting cannot be committed or activate completed leaves.
+      if (embeddingModelId) {
+        assertEmbeddingProviderEnabledForModelId(embeddingModelId, 'enableEmbeddingModel')
+      }
       return application.get('DbService').withWriteTx((tx) => ({
         updatedBase: knowledgeBaseService.updateTx(tx, baseId, patch, { allowEmbeddingModelBackfill: true }),
         leafItemIds: knowledgeItemService.activateCompletedLeavesTx(tx, baseId)
