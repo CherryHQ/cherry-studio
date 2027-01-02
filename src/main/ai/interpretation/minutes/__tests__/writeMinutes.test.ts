@@ -202,6 +202,41 @@ describe('points that fail the checks', () => {
     expect(minutes?.sections.flatMap(({ points }) => points)).toHaveLength(1)
     expect(minutes?.dropped).toHaveLength(1)
   })
+
+  it('takes only numeric sentence IDs or their decimal strings, including in the title', async () => {
+    const model = standInModel(sample, ({ kind }) =>
+      kind === 'part'
+        ? [
+            { section: 'title', text: 'An invalid title', sources: [true] },
+            { section: 'decisions', text: 'They buy chairs', sources: [true] },
+            { section: 'tasks', text: 'Buy chairs', sources: [[1]] },
+            { ...other, sources: ['1'] }
+          ]
+        : []
+    )
+    const { minutes } = await write(sample, model)
+    expect(minutes?.title).toBeUndefined()
+    expect(pointsOf(minutes, 'decisions')).toHaveLength(0)
+    expect(pointsOf(minutes, 'tasks')).toHaveLength(0)
+    expect(pointsOf(minutes, 'topics')[0].sources).toEqual([{ segmentId: 's1', revision: 1 }])
+    expect(minutes?.dropped).toEqual([{ sources: [] }, { sources: [] }])
+  })
+
+  it('keeps valid cited sentences when an uncorrected point has an invalid field', async () => {
+    const model = standInModel(sample, ({ kind }) =>
+      kind === 'part' ? [other, { ...wrong, text: '', sources: [2, true, 9000, '3'] }] : []
+    )
+    const { minutes } = await write(sample, model)
+    expect(pointsOf(minutes, 'decisions')).toHaveLength(0)
+    expect(minutes?.dropped).toEqual([
+      {
+        sources: [
+          { segmentId: 's2', revision: 1 },
+          { segmentId: 's3', revision: 1 }
+        ]
+      }
+    ])
+  })
 })
 
 describe('instructions in the transcript', () => {
@@ -317,6 +352,38 @@ describe('answers and failures', () => {
     expect(minutes?.dropped).toHaveLength(1)
   })
 
+  it('stops after quota is exhausted during correction and keeps earlier parts', async () => {
+    const model = standInModel(sample, (request, good) => {
+      if (request.kind === 'correction') return fail('no_credit')
+      if (isPart(request, 2)) {
+        return [...good, { section: 'decisions', text: 'They pay 77 million', sources: [request.sentences[0].n] }]
+      }
+      return good
+    })
+    const { minutes, failure } = await write(sample, model, { limit: SEVERAL_PARTS })
+    expect(kinds(model)).toEqual(['part', 'part', 'correction'])
+    expect(failure).toBe('no_credit')
+    expect(pointsOf(minutes, 'decisions').length).toBeGreaterThan(0)
+    expect(minutes?.missing).toEqual([expect.objectContaining({ reason: 'no_credit' })])
+  })
+
+  it('reports cancellation while waiting for the final correction', async () => {
+    const meeting = workshopMeeting('en')
+    const controller = new AbortController()
+    const correction = Promise.withResolvers<ModelAnswer>()
+    const model = standInModel(meeting, ({ kind }, good) =>
+      kind === 'part'
+        ? [...good, { section: 'decisions', text: 'They pay 77 million', sources: [1] }]
+        : correction.promise
+    )
+    const writing = write(meeting, model, { signal: controller.signal })
+    await vi.waitFor(() => expect(kinds(model)).toEqual(['part', 'correction']))
+    controller.abort()
+    correction.reject(new Error('transport aborted'))
+    expect(await writing).toMatchObject({ failure: 'cancelled' })
+    expect(kinds(model)).toEqual(['part', 'correction'])
+  })
+
   it.each([
     ['the request is too long', () => fail('too_long')],
     ['the answer was cut off', () => ({ text: '{"section":"summary","te', cutOff: true })]
@@ -334,6 +401,17 @@ describe('answers and failures', () => {
     const model = standInModel(two, (_, good) => (model.requests.length < 3 ? fail('too_long') : good))
     const { minutes } = await write(two, model)
     expect(minutes?.missing).toEqual([{ fromMs: 0, toMs: 1_800, reason: 'too_long' }])
+  })
+
+  it('tries a single sentence without overlap when the service says it is too long', async () => {
+    const two = short(['Long earlier context.', 'A short decision.'])
+    const model = standInModel(two, ({ sentences, kind }, good) =>
+      kind === 'part' && sentences[0].n === 1 ? fail('too_long') : good
+    )
+    const { failure, minutes } = await write(two, model, { parts: [{ context: 0, start: 1, end: 2 }] })
+    expect(model.requests.map(({ sentences }) => sentences.map(({ n }) => n))).toEqual([[1, 2], [2]])
+    expect(failure).toBeUndefined()
+    expect(pointsOf(minutes, 'summary')[0].sources).toEqual([{ segmentId: 's2', revision: 1 }])
   })
 
   it('does not hide a mistake of its own', async () => {
@@ -458,18 +536,21 @@ describe('merging', () => {
     ]
   ]
   /** IDs in the request for the merge: P1 to P4 from the first half, P5 to P8 from the second. */
-  const mergeWith = async (merge: (request: ReadRequest) => object[] | string | ModelAnswer) => {
+  const mergeWith = async (
+    merge: (request: ReadRequest) => object[] | string | ModelAnswer | Promise<ModelAnswer>,
+    signal?: AbortSignal
+  ) => {
     const model = standInModel(sample, (request) => {
       if (request.kind !== 'part') return merge(request)
       if (request.sentences.length === 6 && request.sentences[0].n === 1 && model.requests.length === 1)
         return fail('too_long')
       return halves[request.sentences.at(-1)!.n === 6 ? 1 : 0]
     })
-    const { minutes } = await write(sample, model)
+    const { minutes, failure } = await write(sample, model, signal ? { signal } : {})
     const texts = Object.fromEntries(
       MINUTES_SECTIONS.map((section) => [section, pointsOf(minutes, section).map(({ text }) => plainText(text))])
     )
-    return { minutes, texts, model }
+    return { minutes, texts, model, failure }
   }
   const joined = {
     summary: ['They talk about the door', 'They settle the paint'],
@@ -529,10 +610,28 @@ describe('merging', () => {
     expect((await mergeWith(() => answer)).texts).toEqual(joined)
   })
 
-  it('loses nothing when the request fails', async () => {
-    const { minutes, texts } = await mergeWith(() => fail('no_credit'))
+  it.each(['service_busy', 'no_credit'] as const)('keeps finished parts when merging fails with %s', async (reason) => {
+    const { minutes, texts, failure } = await mergeWith(() => fail(reason))
     expect(texts).toEqual(joined)
     expect(minutes?.missing).toEqual([])
+    expect(failure).toBe(reason === 'no_credit' ? reason : undefined)
+  })
+
+  it('reports cancellation during an outstanding merge and keeps the completed parts', async () => {
+    const controller = new AbortController()
+    const started = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<ModelAnswer>()
+    const writing = mergeWith(() => {
+      started.resolve()
+      return reply.promise
+    }, controller.signal)
+    await started.promise
+    controller.abort()
+    reply.reject(new Error('transport aborted'))
+    const { failure, texts, model } = await writing
+    expect(failure).toBe('cancelled')
+    expect(texts).toEqual(joined)
+    expect(kinds(model)).toEqual(['part', 'part', 'part', 'merge'])
   })
 
   it('lets a sentence of the summary be corrected, and counts it if that fails', async () => {
