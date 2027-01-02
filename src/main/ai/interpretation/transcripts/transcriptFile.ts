@@ -86,8 +86,8 @@ export function writeTranscript(
 }
 
 /** The same transcript with one more gap. Throws like `readTranscript`. */
-export function addGap(content: string, gap: InterpretationGap): string {
-  const transcript = readTranscript(content)
+export function addGap(content: string, sessionId: string, gap: InterpretationGap): string {
+  const transcript = readTranscript(content, sessionId)
   return linesOf({ ...transcript, gaps: [...transcript.gaps, gap] })
 }
 
