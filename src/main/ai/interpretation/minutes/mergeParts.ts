@@ -62,9 +62,9 @@ const lineOf = (point: CheckedPoint, id: string, part: number, meeting: Meeting)
     due: point.due
   })
 
-/** Undefined if the points say different things about it, so that they must stay apart. */
+/** A field must match on every point, including when it is absent. */
 function shared<T>(values: readonly (T | undefined)[]): { value?: T } | undefined {
-  const [value, ...others] = values.filter((candidate) => candidate !== undefined)
+  const [value, ...others] = values
   return others.every((other) => isEqual(other, value)) ? { value } : undefined
 }
 
