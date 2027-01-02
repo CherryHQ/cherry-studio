@@ -43,8 +43,12 @@ function sh(cwd: string, ...args: string[]): string {
 
 function instrumentGit(base: Git) {
   const calls: Array<readonly string[]> = []
+  let envStatusCalls = 0
   const git: Git = {
-    getEnvironmentStatus: (signal) => base.getEnvironmentStatus(signal),
+    getEnvironmentStatus: (signal) => {
+      envStatusCalls += 1
+      return base.getEnvironmentStatus(signal)
+    },
     run: (args, options) => {
       calls.push([...args])
       return base.run(args, options)
@@ -57,8 +61,12 @@ function instrumentGit(base: Git) {
   return {
     git,
     calls,
+    get envStatusCalls() {
+      return envStatusCalls
+    },
     clear: () => {
       calls.length = 0
+      envStatusCalls = 0
     }
   }
 }
@@ -155,11 +163,23 @@ describe('RepoHealthAndMaintenance and managed worktree index acceleration (AC5 
       ).toBe(true)
       expect(sh(repo, 'cat-file', '-t', looseOid)).toBe('blob')
 
-      // Healthy repo subsequent run spawns ZERO git commands.
-      inst.clear()
-      const healthy = await maint.runIfNeeded(resolved.repo, resolved.engine, { force: true })
-      expect(healthy).toMatchObject({ ran: false, reason: 'healthy' })
-      expect(inst.calls).toHaveLength(0)
+      // Healthy repo on a brand-new cold RepoEngineRegistry spawns ZERO git commands (including zero `git --version`).
+      const coldInst = instrumentGit(baseGit)
+      const coldEngines = new RepoEngineRegistry(coldInst.git)
+      const coldMaint = new RepoHealthAndMaintenance(coldInst.git, coldEngines, {
+        thresholds: { midxPackThreshold: 3, repackPackThreshold: 10, commitGraphStaleMs: 24 * 60 * 60 * 1000 },
+        minProbeIntervalMs: 0
+      })
+      try {
+        const coldResolved = (await coldEngines.resolve(repo))!
+        const healthy = await coldMaint.runIfNeeded(coldResolved.repo, coldResolved.engine)
+        expect(healthy).toMatchObject({ ran: false, reason: 'healthy' })
+        expect(coldInst.calls).toHaveLength(0)
+        expect(coldInst.envStatusCalls).toBe(0)
+      } finally {
+        coldMaint.dispose()
+        coldEngines.dispose()
+      }
     } finally {
       maint.dispose()
       engines.dispose()
@@ -303,25 +323,27 @@ describe('RepoHealthAndMaintenance and managed worktree index acceleration (AC5 
     }
   })
 
-  it('skips unsupported Level 2 repack on legacy Git while still executing Level 1 derived indexes', async () => {
+  it('gates maintenance tasks by actual Git introduction versions (2.29 skips repack, 2.30 avoids --task=pack-refs)', async () => {
     await createDistinctPacks(4)
-    const legacyGit: Git = {
+
+    // Git 2.29.3 lacks `--task=incremental-repack` and `--geometric --write-midx`: skips Level 2, keeps Level 1 MIDX.
+    const git229: Git = {
       ...baseGit,
       getEnvironmentStatus: async () => ({
         ...(await baseGit.getEnvironmentStatus()),
-        version: '2.28.0'
+        version: '2.29.3'
       })
     }
-    const inst = instrumentGit(legacyGit)
-    const engines = new RepoEngineRegistry(inst.git)
-    const maint = new RepoHealthAndMaintenance(inst.git, engines, {
+    const inst229 = instrumentGit(git229)
+    const engines229 = new RepoEngineRegistry(inst229.git)
+    const maint229 = new RepoHealthAndMaintenance(inst229.git, engines229, {
       thresholds: { midxPackThreshold: 2, repackPackThreshold: 3 },
       minProbeIntervalMs: 0
     })
 
     try {
-      const resolved = (await engines.resolve(repo))!
-      const result = await maint.runIfNeeded(resolved.repo, resolved.engine, {
+      const resolved = (await engines229.resolve(repo))!
+      const result = await maint229.runIfNeeded(resolved.repo, resolved.engine, {
         modeOverride: 'incremental-repack'
       })
       expect(result.ran).toBe(true)
@@ -329,10 +351,39 @@ describe('RepoHealthAndMaintenance and managed worktree index acceleration (AC5 
         expect(result.tasks).toEqual(['commit-graph', 'multi-pack-index'])
         expect(result.skippedTasks).toEqual(['incremental-repack:unsupported'])
       }
-      expect(inst.calls.some((args) => args.includes('repack'))).toBe(false)
+      expect(inst229.calls.some((args) => args.includes('maintenance') || args.includes('repack'))).toBe(false)
     } finally {
-      maint.dispose()
-      engines.dispose()
+      maint229.dispose()
+      engines229.dispose()
+    }
+
+    // Git 2.30.0 supports `--task=incremental-repack` but NOT `--task=pack-refs`: uses `pack-refs --all` fallback.
+    const git230: Git = {
+      ...baseGit,
+      getEnvironmentStatus: async () => ({
+        ...(await baseGit.getEnvironmentStatus()),
+        version: '2.30.0'
+      })
+    }
+    const inst230 = instrumentGit(git230)
+    const engines230 = new RepoEngineRegistry(inst230.git)
+    const maint230 = new RepoHealthAndMaintenance(inst230.git, engines230, {
+      thresholds: { midxPackThreshold: 2, repackPackThreshold: 3 },
+      minProbeIntervalMs: 0
+    })
+    try {
+      const resolved = (await engines230.resolve(repo))!
+      const result = await maint230.runIfNeeded(resolved.repo, resolved.engine, {
+        modeOverride: 'incremental-repack',
+        force: true
+      })
+      expect(result.ran).toBe(true)
+      expect(inst230.calls.some((args) => args.includes('--task=incremental-repack'))).toBe(true)
+      expect(inst230.calls.some((args) => args.includes('--task=pack-refs'))).toBe(false)
+      expect(inst230.calls.some((args) => args.includes('pack-refs') && args.includes('--all'))).toBe(true)
+    } finally {
+      maint230.dispose()
+      engines230.dispose()
     }
   })
 

@@ -220,17 +220,36 @@ export class RepoHealthAndMaintenance {
       state.lastProbeAt = currentTime
     }
 
+    const wantsRepack = mode === 'incremental-repack' && report.needsIncrementalRepack
+    const wantsMidx = report.needsMidx
+    const wantsCommitGraph = report.needsCommitGraph
+
+    // Fast path: healthy repositories return immediately with zero Git subprocesses (no `git --version`).
+    if (!wantsRepack && !wantsMidx && !wantsCommitGraph) {
+      state.pendingReport = null
+      return { ran: false, reason: 'healthy', report }
+    }
+
+    if (!engine.scheduler.isIdle) {
+      state.pendingReport = report
+      return { ran: false, reason: 'busy', report }
+    }
+
     const signal = opts?.signal ? AbortSignal.any([this.controller.signal, opts.signal]) : this.controller.signal
     const capabilities = await this.engines.getGitCapabilities(signal)
-    const canRunLevel2Repack = capabilities.supportsMaintenance || capabilities.supportsRepackGeometricMidx
-    const wantsRepack = mode === 'incremental-repack' && report.needsIncrementalRepack
+    const gte = (maj: number, min: number) =>
+      capabilities.major > maj || (capabilities.major === maj && capabilities.minor >= min)
+    // `maintenance --task=incremental-repack` arrived in Git 2.30; `--task=pack-refs` arrived in Git 2.31.
+    const supportsIncrementalRepackTask = gte(2, 30)
+    const supportsPackRefsTask = gte(2, 31)
+    const canRunLevel2Repack = supportsIncrementalRepackTask || capabilities.supportsRepackGeometricMidx
     const shouldRunRepack = wantsRepack && canRunLevel2Repack
     const skippedTasks: string[] = []
     if (wantsRepack && !canRunLevel2Repack) {
       skippedTasks.push('incremental-repack:unsupported')
     }
-    const shouldRunMidx = !shouldRunRepack && report.needsMidx && capabilities.supportsMidx
-    const shouldRunCommitGraph = report.needsCommitGraph
+    const shouldRunMidx = !shouldRunRepack && wantsMidx && capabilities.supportsMidx
+    const shouldRunCommitGraph = wantsCommitGraph
 
     if (!shouldRunRepack && !shouldRunMidx && !shouldRunCommitGraph) {
       state.pendingReport = null
@@ -240,11 +259,6 @@ export class RepoHealthAndMaintenance {
         report,
         ...(skippedTasks.length > 0 ? { skippedTasks } : {})
       }
-    }
-
-    if (!engine.scheduler.isIdle) {
-      state.pendingReport = report
-      return { ran: false, reason: 'busy', report }
     }
 
     state.inFlight = true
@@ -265,9 +279,13 @@ export class RepoHealthAndMaintenance {
         }
 
         if (shouldRunRepack) {
-          if (capabilities.supportsMaintenance) {
+          if (supportsIncrementalRepackTask) {
             await this.git.run(['-c', 'gc.auto=0', 'maintenance', 'run', '--task=incremental-repack'], runOpts)
-            await this.git.run(['-c', 'gc.auto=0', 'maintenance', 'run', '--task=pack-refs'], runOpts)
+            if (supportsPackRefsTask) {
+              await this.git.run(['-c', 'gc.auto=0', 'maintenance', 'run', '--task=pack-refs'], runOpts)
+            } else {
+              await this.git.run(['-c', 'gc.auto=0', 'pack-refs', '--all'], runOpts)
+            }
             executedTasks.push('incremental-repack', 'pack-refs')
           } else if (capabilities.supportsRepackGeometricMidx) {
             // Non-destructive geometric repack without pruning unreferenced objects (Git >= 2.34).
