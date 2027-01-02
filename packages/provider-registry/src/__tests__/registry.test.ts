@@ -71,6 +71,39 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Hopscotch as a keyed router on chat completions with live model discovery', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('hopscotch')
+
+    // Exact match: `modelListSource: 'registry'` would skip the live /models fetch and
+    // `authOptional: true` would drop the required API key, so either must fail this test.
+    expect(provider).toStrictEqual({
+      id: 'hopscotch',
+      name: 'Hopscotch',
+      description: 'Hopscotch - AI model provider',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.hopscotchlabs.ai/v1',
+          modelsApiUrls: { default: 'https://api.hopscotchlabs.ai/v1/models' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://docs.hopscotchlabs.ai/get-started/authentication',
+          docs: 'https://docs.hopscotchlabs.ai/integrations/overview',
+          models: 'https://hopscotchlabs.ai/models',
+          official: 'https://hopscotchlabs.ai'
+        }
+      },
+      modelListSource: 'api',
+      authOptional: false,
+      reportsActualCost: false,
+      serverTools: []
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
