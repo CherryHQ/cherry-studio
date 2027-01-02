@@ -228,7 +228,8 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
   'file.batch_permanent_delete_from_trash': async ({ ids }) =>
     application.get('FileManager').batchPermanentDeleteFromTrash(ids),
   'file.batch_remove_from_library': async ({ ids }) => application.get('FileManager').batchRemoveFromLibrary(ids),
-  'file.rename': async ({ id, newName }) => application.get('FileManager').rename(id, newName),
+  'file.rename': async ({ id, newName, includeExtension }) =>
+    application.get('FileManager').rename(id, newName, includeExtension),
   // Guard the destination only: sources legitimately live inside managed storage
   // (attachments, generated images) and copying reads them without mutating.
   'file.copy': async ({ sourcePath, destPath }, { senderId }) => {

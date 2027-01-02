@@ -777,24 +777,30 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
   const handleRename = useCallback(
     async (id: string, newName: string) => {
-      const file = files.find((item) => item.id === id)
-      if (!file) {
+      const entry = displayEntries.find((item) => item.id === id)
+      if (!entry) {
         setRenamingId(null)
         return
       }
 
-      const entryName = stripCurrentExtension(newName.trim(), file.format).trim()
-      if (!entryName) {
+      const trimmedName = newName.trim()
+      const entryName = stripCurrentExtension(trimmedName, entry.ext ?? '').trim()
+      if (!entryName || trimmedName === displayNameOf(entry).trim()) {
         setRenamingId(null)
         return
       }
-      if (entryName === stripCurrentExtension(file.name, file.format).trim()) {
+      if (entryName === entry.name.trim() && (entry.origin === 'external' || !trimmedName.includes('.'))) {
         setRenamingId(null)
         return
       }
 
       try {
-        await ipcApi.request('file.rename', { id, newName: entryName })
+        await ipcApi.request(
+          'file.rename',
+          entry.origin === 'internal'
+            ? { id, newName: trimmedName, includeExtension: true }
+            : { id, newName: entryName }
+        )
         setRenamingId(null)
         await refetchFiles()
       } catch (error) {
@@ -803,7 +809,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         setRenamingId(null)
       }
     },
-    [files, refetchFiles, t]
+    [displayEntries, refetchFiles, t]
   )
 
   const startInlineRename = useCallback((id: string) => {

@@ -595,9 +595,21 @@ describe('fileHandlers', () => {
     await fileHandlers['file.open']({ kind: 'entry', entryId: ids[0] }, ctx)
     await fileHandlers['file.show_in_folder']({ kind: 'entry', entryId: ids[0] }, ctx)
 
-    expect(fileManager.rename).toHaveBeenCalledWith(ids[0], 'renamed')
+    expect(fileManager.rename).toHaveBeenCalledWith(ids[0], 'renamed', undefined)
     expect(fileManager.open).toHaveBeenCalledExactlyOnceWith(ids[0], { channel: 'file.open' })
     expect(fileManager.showInFolder).toHaveBeenCalledWith(ids[0])
+  })
+
+  it('accepts and forwards the explicit filename mode while rejecting a nonboolean flag', async () => {
+    const { fileRequestSchemas } = await import('@shared/ipc/schemas/file')
+    const schema = fileRequestSchemas['file.rename'].input
+    const input = { id: ids[0], newName: 'blob.txt', includeExtension: true }
+    const renamed = { id: ids[0], origin: 'internal', name: 'blob', ext: 'txt', size: 1, createdAt: 1, updatedAt: 2 }
+    fileManager.rename.mockResolvedValue(renamed)
+
+    await expect(fileHandlers['file.rename'](schema.parse(input), ctx)).resolves.toBe(renamed)
+    expect(fileManager.rename).toHaveBeenCalledWith(ids[0], 'blob.txt', true)
+    expect(schema.safeParse({ ...input, includeExtension: 'true' }).success).toBe(false)
   })
 
   it('dispatches path system commands without FileManager entry lookup', async () => {
