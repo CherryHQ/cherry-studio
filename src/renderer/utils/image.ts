@@ -1120,32 +1120,46 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
   }
 
   for (const { el: container, left, top } of scrolledContainers) {
-    if (container.children.length > 0) {
-      for (const child of Array.from(container.children)) {
-        if (!isStyledElement(child, iframeWin)) continue
-        const childStyle = win.getComputedStyle(child)
-        if (childStyle.position === 'fixed') continue
-        if (
-          childStyle.position === 'absolute' &&
-          child instanceof iframeWin.HTMLElement &&
-          child.offsetParent &&
-          !container.contains(child.offsetParent)
-        ) {
-          continue
+    if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
+      let inlineNodes: Node[] = []
+      const wrapInlineText = () => {
+        if (inlineNodes.some((node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0)) {
+          const wrapper = doc.createElement('div')
+          container.insertBefore(wrapper, inlineNodes[0])
+          for (const node of inlineNodes) wrapper.appendChild(node)
+          textWrappers.push({ container, wrapper })
         }
-        addOffset(child, -left, -top)
+        inlineNodes = []
       }
-    } else if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
-      const hasDirectText = Array.from(container.childNodes).some(
-        (node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0
-      )
-      if (hasDirectText) {
-        const wrapper = doc.createElement('div')
-        while (container.firstChild) wrapper.appendChild(container.firstChild)
-        container.appendChild(wrapper)
-        textWrappers.push({ container, wrapper })
-        addOffset(wrapper, -left, -top)
+      for (const node of Array.from(container.childNodes)) {
+        if (isStyledElement(node, iframeWin)) {
+          const style = win.getComputedStyle(node)
+          if (
+            (style.display && !style.display.startsWith('inline') && style.display !== 'contents') ||
+            style.position === 'fixed' ||
+            style.position === 'absolute'
+          ) {
+            wrapInlineText()
+            continue
+          }
+        }
+        inlineNodes.push(node)
       }
+      wrapInlineText()
+    }
+    for (const child of Array.from(container.children)) {
+      if (!isStyledElement(child, iframeWin)) continue
+      const childStyle = win.getComputedStyle(child)
+      if (childStyle.position === 'fixed') continue
+      if (
+        childStyle.position === 'absolute' &&
+        child instanceof iframeWin.HTMLElement &&
+        child.offsetParent &&
+        !container.contains(child.offsetParent)
+      ) {
+        continue
+      }
+      addOffset(child, -left, -top)
     }
   }
 
