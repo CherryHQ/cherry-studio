@@ -239,6 +239,33 @@ function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefine
   return normalizeIdentityUrl(trimmed)
 }
 
+function resolveUpgradeSourceUrl(
+  existingRow: InstalledPlugin | null,
+  incomingFetched: FetchedPluginSource
+): string | null {
+  const incomingSourceUrl = incomingFetched.sourceUrl
+  if (
+    existingRow?.source !== 'remote' ||
+    incomingFetched.sourceKind !== 'remote' ||
+    !existingRow.sourceUrl ||
+    !incomingSourceUrl
+  ) {
+    return incomingSourceUrl
+  }
+  const existingParsed = parseSkillSourceUrl(existingRow.sourceUrl)
+  const incomingParsed = parseSkillSourceUrl(incomingSourceUrl)
+  const existingRepo = existingParsed ? parseRepositorySkillSource(existingParsed.installSource) : null
+  const incomingRepo = incomingParsed ? parseRepositorySkillSource(incomingParsed.installSource) : null
+  if (
+    existingRepo?.registry === 'skills.sh' &&
+    incomingRepo?.registry === 'skills.sh' &&
+    existingRepo.repository.toLowerCase() === incomingRepo.repository.toLowerCase()
+  ) {
+    return `https://skills.sh/${existingRepo.repository}/${incomingRepo.member}`
+  }
+  return incomingSourceUrl
+}
+
 function hasCompatibleSkillsShHistoricalIdentity(
   existingRow: InstalledPlugin,
   existingParsed: ParsedPluginPackage,
@@ -255,32 +282,38 @@ function hasCompatibleSkillsShHistoricalIdentity(
   const incomingSkill = incomingParsed.skills.length === 1 ? incomingParsed.skills[0] : null
   if (!existingSkill || !incomingSkill) return true
 
-  const labels = [...new Set([existingSkill.name, incomingSkill.name])]
+  const incomingParsedSource = parseSkillSourceUrl(incomingFetched.sourceUrl)
+  const incomingRepo = incomingParsedSource ? parseRepositorySkillSource(incomingParsedSource.installSource) : null
+  if (incomingRepo?.registry !== 'skills.sh') return false
+
+  // Require descriptor-name continuity so a reassigned alias cannot replace another installed skill.
+  if (existingSkill.declaredName !== incomingSkill.declaredName) return false
+
+  const isNameless = existingSkill.declaredName === undefined
+  const label = incomingSkill.name
   const acceptedUrls = [incomingFetched.sourceUrl, ...(incomingFetched.equivalentSourceUrls ?? [])]
   const repoVariants = new Set([existingRepo.repository, existingRepo.repository.toLowerCase()])
-  for (const url of acceptedUrls) {
-    for (const label of labels) {
-      if (deriveDeterministicPluginId('skill', url, label) === existingRow.id) return true
-    }
+  for (const [index, url] of acceptedUrls.entries()) {
     const parsedUrl = parseSkillSourceUrl(url)
     const repoSource = parsedUrl ? parseRepositorySkillSource(parsedUrl.installSource) : null
     if (repoSource?.registry !== 'skills.sh') continue
+    if (isNameless && index > 0 && repoSource.member !== label) continue
+    if (deriveDeterministicPluginId('skill', url, label) === existingRow.id) return true
     for (const repo of new Set([...repoVariants, repoSource.repository, repoSource.repository.toLowerCase()])) {
       const candidateUrl = `https://skills.sh/${repo}/${repoSource.member}`
-      for (const label of labels) {
-        if (deriveDeterministicPluginId('skill', candidateUrl, label) === existingRow.id) return true
-      }
+      if (deriveDeterministicPluginId('skill', candidateUrl, label) === existingRow.id) return true
     }
   }
 
   // Allow repeat upgrades after earlier owner/repo casing normalization when the descriptor still owns its handle.
-  if (existingSkill.name !== incomingSkill.name) return false
-  if (isGithubRepositoryPart(existingSkill.name)) {
+  const declaredName = existingSkill.declaredName
+  if (!declaredName) return false
+  if (isGithubRepositoryPart(declaredName)) {
     return acceptedIdentities.has(
-      repositorySkillSource('skills.sh', existingRepo.repository.toLowerCase(), existingSkill.name)
+      repositorySkillSource('skills.sh', existingRepo.repository.toLowerCase(), declaredName)
     )
   }
-  const slug = toSkillsShSlug(existingSkill.name)
+  const slug = toSkillsShSlug(declaredName)
   return Boolean(
     slug && acceptedIdentities.has(repositorySkillSource('skills.sh', existingRepo.repository.toLowerCase(), slug))
   )
@@ -1513,10 +1546,11 @@ export class PluginManagerService extends BaseService {
           await this.ensurePluginStdioWorkingDirs(pluginId, stdioCwds)
         }
 
+        const persistedSourceUrl = resolveUpgradeSourceUrl(previousRow, params.fetched)
         preparedSkills = await preparePluginSkillsProjection(
           pluginId,
           finalParsed.skills,
-          params.fetched.sourceUrl,
+          persistedSourceUrl,
           enabled,
           params.skillOverrides,
           { deferRollbackMirrorRelink: true }
@@ -1533,7 +1567,7 @@ export class PluginManagerService extends BaseService {
           const row = pluginInstallationService.upsertTx(tx, {
             id: pluginId,
             source: params.fetched.sourceKind,
-            sourceUrl: params.fetched.sourceUrl,
+            sourceUrl: persistedSourceUrl,
             commitSha: params.fetched.commitSha,
             version: finalParsed.version,
             digest: params.digest,
