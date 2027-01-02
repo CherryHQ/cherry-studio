@@ -530,6 +530,16 @@ function hasSyntheticTaskPlanPart(parts: readonly CherryMessagePart[]): boolean 
   )
 }
 
+export function needsLegacyHistoryTaskPlanReplay(item: Pick<LegacyTaskPlanHistoryItem, 'role' | 'parts'>): boolean {
+  return (
+    item.role === 'assistant' &&
+    Array.isArray(item.parts) &&
+    item.parts.length > 0 &&
+    !hasSyntheticTaskPlanPart(item.parts) &&
+    hasTaskPlanToolPart(item.parts).hasIncrementalLedger
+  )
+}
+
 /**
  * Pass items in oldest-to-newest session order. Synthetic data-agent-plan parts
  * are appended in place without reordering the items.
@@ -543,16 +553,7 @@ export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistory
     partIds?: readonly string[]
   ) => readonly CherryMessagePart[]
 ): void {
-  const needsProjection =
-    Boolean(readPrior || readProjectionParts) &&
-    items.some(
-      (item) =>
-        item.role === 'assistant' &&
-        Array.isArray(item.parts) &&
-        item.parts.length > 0 &&
-        !hasSyntheticTaskPlanPart(item.parts) &&
-        hasTaskPlanToolPart(item.parts).hasIncrementalLedger
-    )
+  const needsProjection = Boolean(readPrior || readProjectionParts) && items.some(needsLegacyHistoryTaskPlanReplay)
   const priorItems = needsProjection && readPrior ? readPrior() : []
   const priorCount = priorItems.length
   const ordered = priorCount > 0 ? [...priorItems, ...items] : items

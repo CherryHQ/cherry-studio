@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
+import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 
 import AgentChat from '../AgentChat'
 
@@ -249,6 +250,7 @@ const agentSessionPartsMocks = vi.hoisted(() => ({
     messages: [] as any[],
     isLoading: false,
     hasOlder: false,
+    error: undefined as Error | undefined,
     loadOlder: vi.fn(),
     refresh: vi.fn(),
     deleteMessage: vi.fn()
@@ -344,6 +346,7 @@ describe('AgentChat locate pending message', () => {
       messages: [],
       isLoading: false,
       hasOlder: false,
+      error: undefined,
       loadOlder: agentSessionPartsMocks.loadOlder,
       refresh: vi.fn(),
       deleteMessage: vi.fn()
@@ -489,6 +492,141 @@ describe('AgentChat locate pending message', () => {
       expect(agentSessionPartsMocks.locateAgentMessageInList).toHaveBeenCalledWith(
         'agent-session:session-1',
         'session-message-target',
+        true
+      )
+      expect(onLocateMessageHandled).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('retries a pending locate jump when a concurrent refresh rejected the first attempt', async () => {
+    const onLocateMessageHandled = vi.fn()
+    const loadOlderWhileRefreshing = vi.fn(() => false)
+    const loadOlderAfterRefresh = vi.fn(() => true)
+    const baseProps = {
+      ...activeSessionProps(),
+      pane: <aside data-testid="session-pane" />,
+      paneOpen: true,
+      panePosition: 'left' as const,
+      locateMessageId: 'session-message-target',
+      onLocateMessageHandled
+    }
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [{ id: 'session-message-old', role: 'user', parts: [] }],
+      isLoading: false,
+      hasOlder: true,
+      loadOlder: loadOlderWhileRefreshing
+    }
+
+    const { rerender } = renderAgentChat(<AgentChat {...baseProps} />)
+
+    await waitFor(() => expect(loadOlderWhileRefreshing).toHaveBeenCalledTimes(1))
+    expect(onLocateMessageHandled).not.toHaveBeenCalled()
+
+    // Background refresh completes with unchanged message count; new loadOlder accepts the call.
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [{ id: 'session-message-old', role: 'user', parts: [] }],
+      isLoading: false,
+      hasOlder: true,
+      loadOlder: loadOlderAfterRefresh
+    }
+    rerender(<AgentChat {...baseProps} />)
+
+    await waitFor(() => expect(loadOlderAfterRefresh).toHaveBeenCalledTimes(1))
+    expect(onLocateMessageHandled).not.toHaveBeenCalled()
+
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [
+        { id: 'session-message-old', role: 'user', parts: [] },
+        { id: 'session-message-target', role: 'assistant', parts: [] }
+      ],
+      isLoading: false,
+      hasOlder: false,
+      loadOlder: loadOlderAfterRefresh
+    }
+    rerender(<AgentChat {...baseProps} />)
+
+    await waitFor(() => {
+      expect(agentSessionPartsMocks.locateAgentMessageInList).toHaveBeenCalledWith(
+        'agent-session:session-1',
+        'session-message-target',
+        true
+      )
+      expect(onLocateMessageHandled).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('continues locating an older message after a retryable history error recovers with unchanged count', async () => {
+    const onLocateMessageHandled = vi.fn()
+    const loadOlder = vi.fn(() => true)
+    const baseProps = {
+      ...activeSessionProps(),
+      pane: <aside data-testid="session-pane" />,
+      paneOpen: true,
+      panePosition: 'left' as const,
+      locateMessageId: 'page-2-target',
+      onLocateMessageHandled
+    }
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [{ id: 'page-1-msg', role: 'user', parts: [] }],
+      isLoading: false,
+      hasOlder: true,
+      error: new DataApiError(ErrorCode.TIMEOUT, 'Timeout', 504),
+      loadOlder
+    }
+
+    const { rerender } = renderAgentChat(<AgentChat {...baseProps} />)
+
+    await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(1))
+    expect(onLocateMessageHandled).not.toHaveBeenCalled()
+
+    // A repeated retryable error must not trigger an infinite retry loop.
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [{ id: 'page-1-msg', role: 'user', parts: [] }],
+      isLoading: false,
+      hasOlder: true,
+      error: new DataApiError(ErrorCode.TIMEOUT, 'Timeout again', 504),
+      loadOlder
+    }
+    rerender(<AgentChat {...baseProps} />)
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+    expect(loadOlder).toHaveBeenCalledTimes(1)
+
+    // Once revalidation clears the error with the same message count, locate must request page 2.
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [{ id: 'page-1-msg', role: 'user', parts: [] }],
+      isLoading: false,
+      hasOlder: true,
+      error: undefined,
+      loadOlder
+    }
+    rerender(<AgentChat {...baseProps} />)
+
+    await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(2))
+    expect(onLocateMessageHandled).not.toHaveBeenCalled()
+
+    agentSessionPartsMocks.result = {
+      ...agentSessionPartsMocks.result,
+      messages: [
+        { id: 'page-1-msg', role: 'user', parts: [] },
+        { id: 'page-2-target', role: 'assistant', parts: [] }
+      ],
+      isLoading: false,
+      hasOlder: false,
+      error: undefined,
+      loadOlder
+    }
+    rerender(<AgentChat {...baseProps} />)
+
+    await waitFor(() => {
+      expect(agentSessionPartsMocks.locateAgentMessageInList).toHaveBeenCalledWith(
+        'agent-session:session-1',
+        'page-2-target',
         true
       )
       expect(onLocateMessageHandled).toHaveBeenCalledTimes(1)
