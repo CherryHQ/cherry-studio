@@ -352,6 +352,45 @@ describe('ProviderRegistryService', () => {
     return providerRegistryService.listProviderRegistryModels({ providerId })
   }
 
+  function findHipsModel(apiModelId: string) {
+    const model = listGeneratedOffers('hips').find((offer) => offer.apiModelId === apiModelId)
+    if (!model) throw new Error(`Missing HIPS model ${apiModelId}`)
+    return model
+  }
+
+  it('keeps HIPS per-image and embedding prices', () => {
+    expect(createAiUsagePricingSnapshot(findHipsModel('flux-2-pro').pricing)?.perImage).toMatchObject({
+      unit: 'image'
+    })
+    expect(findHipsModel('qwen3-embedding-8b').pricing?.input).toEqual({ currency: 'USD', perMillionTokens: 0.014 })
+  })
+
+  it('records no HIPS Nano Banana 3 cost rather than price its pictures at the text rate', () => {
+    const pricing = createAiUsagePricingSnapshot(findHipsModel('gemini-nano-banana-3').pricing)
+    if (!pricing) throw new Error('Missing HIPS Nano Banana 3 pricing')
+    expect(pricing.inputPerMillionTokens).toBe(2.1)
+    expect(computeLanguageCost({ inputTokens: 100, outputTokens: 1000 }, pricing)).toBeUndefined()
+  })
+
+  it.each(['gemma-4-e4b-it-8b', 'muse-glimmer-30b', 'nano-banana-pro'])(
+    'offers and sends no reasoning setting for HIPS %s',
+    (apiModelId) => {
+      const model = findHipsModel(apiModelId)
+      expect(model.reasoning?.selectableEfforts ?? []).toEqual([])
+      const { wire } = providerRegistryService.resolveReasoningProfile(
+        { id: 'hips', defaultChatEndpoint: 'openai-chat-completions' },
+        model
+      )
+      expect(
+        encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'high', profile: wire }))
+      ).toEqual({})
+    }
+  )
+
+  it('keeps the reasoning efforts of a HIPS model that advertises them', () => {
+    expect(findHipsModel('gemini-nano-banana-3').reasoning?.selectableEfforts).toEqual(['minimal', 'medium', 'high'])
+  })
+
   it('keeps cached input free on a free OpenRouter offer with a paid base model', () => {
     const model = listGeneratedOffers('openrouter').find(
       ({ apiModelId }) => apiModelId === 'particle-ai/particle-1:free'

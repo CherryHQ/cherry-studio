@@ -3146,7 +3146,29 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "HIPS - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://ai.hips.com/v1"
+        }
+      },
+      "id": "hips",
+      "metadata": {
+        "website": {
+          "apiKey": "https://console.hips.com/keys",
+          "docs": "https://hips.com/docs",
+          "models": "https://hips.com/inference/models",
+          "official": "https://hips.com"
+        }
+      },
+      "modelListSource": "registry",
+      "name": "HIPS"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "53c5e2a7d69c2830"
 }

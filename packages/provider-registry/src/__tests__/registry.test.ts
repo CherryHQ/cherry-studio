@@ -98,6 +98,106 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships HIPS as an OpenAI-compatible provider with chat, embedding and image models', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(registry.findProvider('hips')).toMatchObject({
+      name: 'HIPS',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      modelListSource: 'registry',
+      endpointConfigs: {
+        'openai-chat-completions': { adapterFamily: 'openai-compatible', baseUrl: 'https://ai.hips.com/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://console.hips.com/keys',
+          docs: 'https://hips.com/docs',
+          models: 'https://hips.com/inference/models',
+          official: 'https://hips.com'
+        }
+      }
+    })
+
+    const overrides = registry.getOverridesForProvider('hips')
+    expect(overrides).toHaveLength(65)
+    expect(new Set(overrides.map((o) => o.apiModelId)).size).toBe(65)
+
+    const images = overrides.filter((o) => o.capabilities?.force?.includes('image-generation'))
+    const embeddings = overrides.filter((o) => o.capabilities?.force?.includes('embedding'))
+    const chat = overrides.filter((o) => !images.includes(o) && !embeddings.includes(o))
+    expect([chat.length, embeddings.length, images.length]).toEqual([36, 2, 27])
+
+    for (const override of chat) {
+      expect(override.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
+      // Its picture and text tokens have two prices, so no output rate is claimed.
+      if (override.apiModelId === 'gemini-nano-banana-3') expect(override.pricing?.output?.perMillionTokens).toBeNull()
+      else expect(override.pricing?.output?.perMillionTokens).toBeGreaterThan(0)
+      expect(override.limits?.contextWindow).toBeGreaterThan(0)
+      // HIPS takes no tool calls on Qwen4, so Cherry offers it none.
+      if (override.apiModelId === 'qwen4-35b-a3b') expect(override.capabilities?.force).not.toContain('function-call')
+      else expect(override.capabilities?.force).toContain('function-call')
+    }
+    for (const embedding of embeddings) expect(embedding.endpointTypes).toEqual(['openai-embeddings'])
+    for (const override of images) {
+      const modes = override.imageGeneration?.modes ?? {}
+      expect(Object.keys(modes).length).toBeGreaterThan(0)
+      // Editing is offered only where the model takes an image, and then with a limit on how many.
+      expect(Boolean(modes.edit)).toBe(Boolean(override.inputModalities?.includes('image')))
+      if (modes.edit) expect(modes.edit.maxInputImages).toBeGreaterThan(0)
+    }
+
+    expect(registry.findOverride('hips', 'deepseek-v4-1-flash')).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash',
+      limits: { contextWindow: 1048576, maxOutputTokens: 393216 }
+    })
+    expect(registry.findOverride('hips', 'claude-opus-5-5')).toMatchObject({
+      apiModelId: 'claude-opus-5-5',
+      pricing: { input: { perMillionTokens: 5.6 }, cacheWrite: { perMillionTokens: 7 } }
+    })
+    // Priced by size, so no single per-image price is claimed.
+    expect(registry.findOverride('hips', 'seedream-5-5')?.pricing).toBeUndefined()
+  })
+
+  it('offers the thinking controls HIPS publishes where the model preset differs', () => {
+    const offers = createRegistry(bundledCatalog).getOverridesForProvider('hips')
+    const offer = (apiModelId: string) => offers.find((o) => o.apiModelId === apiModelId)
+    const effort = (...values: string[]) => [{ kind: 'effort', values }]
+    const onOff = [{ kind: 'toggle' }]
+
+    const expected = {
+      'claude-sonnet-5-5': effort('low', 'medium', 'high', 'xhigh', 'max'),
+      'deepseek-v4.1-flash-1214-uncensored': effort('none', 'low', 'high', 'max'),
+      'gemini-carbon-latest': effort('low', 'medium', 'high'),
+      'gemini-helium': effort('low', 'medium', 'high'),
+      'gemini-neon-latest': effort('low', 'medium', 'high', 'xhigh'),
+      'granite-4.2-8b': effort('none', 'low'),
+      'huihui-qwen3.8-27b-abliterated': effort('none', 'low', 'medium', 'xhigh'),
+      'north-mini-code-1.0-30b': onOff,
+      'nvidia-nemotron-3-nano-30b-a3b': onOff,
+      'qwen3.5-9b': onOff,
+      'qwen3.6-35b-a3b': onOff,
+      'qwen3.8-27b': effort('none', 'low', 'medium', 'xhigh')
+    }
+
+    for (const [apiModelId, controls] of Object.entries(expected)) {
+      expect(offer(apiModelId)?.capabilities?.force, apiModelId).toContain('reasoning')
+      expect(offer(apiModelId)?.reasoningContracts?.['openai-chat-completions']?.support?.controls, apiModelId).toEqual(
+        controls
+      )
+    }
+    expect(offer('deepseek-v4.1-flash-1214-uncensored')?.pricing?.cacheWrite?.perMillionTokens).toBe(0.315)
+  })
+
+  it('lets no HIPS offer take over a price from the model maker', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    for (const override of registry.getOverridesForProvider('hips')) {
+      const makerRates = Object.keys(registry.findModel(override.modelId)?.pricing ?? {})
+      expect(Object.keys(override.pricing ?? {})).toEqual(expect.arrayContaining(makerRates))
+    }
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

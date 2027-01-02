@@ -25556,6 +25556,2619 @@
       "providerId": "groq"
     },
     {
+      "apiModelId": "agent-venus-35ba3b-57b",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "agent-venus-35ba3b",
+      "name": "Agent Venus 35BA3B",
+      "outputModalities": ["text"],
+      "ownedBy": "inclusionai",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.002352
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02352
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.14112
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "bria-3.2",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "bria-3-2",
+      "name": "Bria 3.2",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.056,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "bria-remove-background-guided",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "bria-remove-background-guided",
+      "name": "Bria Remove Background Guided",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.042,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "clarity-creative",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "clarity-creative",
+      "name": "Clarity Creative",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.07,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "clarity-flux",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "clarity-flux",
+      "name": "Clarity Flux",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.28,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "claude-opus-5-5",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "claude-opus-5-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.28
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 7
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 5.6
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 28
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "claude-sonnet-5-5",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "claude-sonnet-5-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 2.8
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 14
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high", "xhigh", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.004445
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.148149
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.56
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1017",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "name": "DeepSeek V4.1 Flash (1017)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.004116
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.1372
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.423281
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1214",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "name": "DeepSeek V4.1 Flash (1214)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.004116
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.1372
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.423281
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1214-uncensored",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "family": "deepseek",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-v4-1-flash-1214-uncensored",
+      "name": "DeepSeek V4.1 Flash 1214 Uncensored",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0315
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.315
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.315
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.26
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "deepseek-v4-pro",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-v4-pro",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.140002
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.82
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.64
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "deepseek-v4-pro-0813",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro (0813)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.140002
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.82
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.64
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "devstral-small-2-24b-instruct-2512",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "devstral",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 393216,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "devstral-small-2-24b-instruct",
+      "name": "Devstral Small 2 24B Instruct",
+      "outputModalities": ["text"],
+      "ownedBy": "mistral",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0098
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.098
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.294
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "fibo-2.0",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "fibo-2-0",
+      "name": "FIBO 2.0",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.056,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "fibo-edit",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "fibo-edit",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.056,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "fibo-edit-1.5",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "fibo-edit-1-5",
+      "name": "FIBO Edit 1.5",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.056,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "flux-1.1-pro",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "flux-1-1-pro",
+      "name": "FLUX 1.1 Pro",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.056,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "flux.2-klein-4b",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 4,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "flux-2-klein-4b",
+      "name": "FLUX.2 [klein] 4B",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "flux.2-klein-9b",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 4,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "flux-2-klein-9b",
+      "name": "FLUX.2 [klein] 9B",
+      "outputModalities": ["image"],
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "flux-2-max",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "flux-2-max",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.14,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "flux-2-pro",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "flux-2-pro",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.042,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "gemini-carbon-latest",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-carbon-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.28
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 5.6
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 28
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "gemini-helium",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-helium",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.105
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 10.5
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "gemini-nano-banana-3",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-nano-banana-3",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 2.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "gemini-neon-latest",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-neon-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.21
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 4.2
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 21
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "medium", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "gemma-4-31b-it",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemma-4-31b-it",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.01372
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.1372
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.392
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "gemma-4-e4b-it-8b",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "gemma",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemma-4-e4b-it",
+      "name": "Gemma 4 E4B IT",
+      "outputModalities": ["text"],
+      "ownedBy": "google",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.003234
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.03234
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.09604
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "glm-5.3",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.132276
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.36
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "glm-5.4",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.309402
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.666
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 5.236
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "gpt-oss-120b",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gpt-oss-120b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00294
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0294
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.147
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "gpt-oss-20b",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gpt-oss-20b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.001764
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.01764
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.0882
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "granite-4.2-8b",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "family": "granite",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "granite-4-2-8b",
+      "name": "Granite 4.2 8B",
+      "outputModalities": ["text"],
+      "ownedBy": "ibm",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00588
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0588
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.147
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "huihui-qwen3.8-27b-abliterated",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "huihui-qwen3-8-27b-abliterated",
+      "name": "Huihui Qwen3.8 27B abliterated",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.009114
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.09114
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.64974
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "medium", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "kimi-k3-1-pro",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.211641
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.116403
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 10.582011
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "mimo-v2.6-pro",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "mimo-v2-6-pro",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.004536
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.5418
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.0962
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "ming-image-0.2-design",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "ming-image-0-2-design",
+      "name": "Ming Image 0.2 Design",
+      "outputModalities": ["image"],
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "ministral-3-14b-instruct-2512",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "ministral-3-14b-instruct",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0196
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.196
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.196
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "ministral-3-8b-instruct-2512",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "ministral-3-8b-instruct",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0147
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.147
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.147
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "muse-glimmer-30b",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "muse-glimmer-30b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0294
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.294
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.176
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "nano-banana-2",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "nano-banana-2",
+      "name": "Nano Banana 2",
+      "outputModalities": ["image"],
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "nano-banana-2-lite",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "nano-banana-2-lite",
+      "name": "Nano Banana 2 Lite",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.0476,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "nano-banana-pro",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "nano-banana-pro",
+      "name": "Nano Banana Pro",
+      "outputModalities": ["image"],
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "nvidia-nemotron-3.5-lightning-30b-a3b",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "nemotron-3-5-lightning-30b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00196
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0196
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.09408
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "nvidia-nemotron-3-nano-30b-a3b",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "nemotron-3-nano-30b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00588
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0588
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.2352
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "north-mini-code-1.0-30b",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 500000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "north-mini-code-1-0",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0147
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.147
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.588
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "p-image",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "p-image",
+      "name": "P-Image",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.007,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "p-image-2",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "p-image-2",
+      "name": "P-Image-2",
+      "outputModalities": ["image"],
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "p-image-edit",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "p-image-edit",
+      "name": "P-Image-Edit",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.014,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "qwen-image-3.0-pro",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 3,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "qwen-image-3-0-pro",
+      "outputModalities": ["image"],
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "qwen-image-edit-2511-20b",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 3,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "qwen-image-edit-2511",
+      "name": "Qwen Image Edit 2511",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.0196,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "qwen3-30b-a3b-instruct-2507",
+      "capabilities": {
+        "force": ["function-call"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-30b-a3b-instruct",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00882
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0882
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.294
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "qwen3.5-9b",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-5-9b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00784
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0784
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.1274
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen3.6-35b-a3b",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-6-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0049
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.049
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.686
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen3.6-40b-uncensor",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-6-40b-uncensored",
+      "name": "Qwen3.6 40B Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0196
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.196
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.94
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen3.8-27b",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-8-27b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.003822
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.03822
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.225
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "medium", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen3-embedding-0.6b",
+      "capabilities": {
+        "force": ["embedding"]
+      },
+      "endpointTypes": ["openai-embeddings"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 32767
+      },
+      "modelId": "qwen3-embedding-0-6b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "qwen3-embedding-8b",
+      "capabilities": {
+        "force": ["embedding"]
+      },
+      "endpointTypes": ["openai-embeddings"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 32768
+      },
+      "modelId": "qwen3-embedding-8b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.014
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "qwen4-35b-a3b",
+      "capabilities": {
+        "force": ["reasoning", "image-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.002352
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02352
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.14112
+        }
+      },
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "seedream-4",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "seedream-4",
+      "name": "Seedream 4",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.056,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "seedream-4.5",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 1,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "seedream-4-5",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.056,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "seedream-5.0-pro",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 4,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "seedream-5-0-pro",
+      "outputModalities": ["image"],
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "seedream-5.5",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 10,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "default": "1K",
+                "options": ["1K", "1.5K", "2K"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "seedream-5-5",
+      "outputModalities": ["image"],
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "wan2.7-image-edit",
+      "capabilities": {
+        "force": ["image-generation", "image-recognition"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 9,
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "wan2-7-image-edit",
+      "name": "Wan 2.7 Image Edit",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.042,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
+      "apiModelId": "z-image-turbo-6.2b",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "numImages": {
+                "default": 1,
+                "max": 4,
+                "min": 1,
+                "type": "range"
+              },
+              "seed": {
+                "type": "text"
+              },
+              "size": {
+                "default": "1024x1024",
+                "options": ["1024x1024", "1024x1536", "1536x1024"],
+                "render": "chips",
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "z-image-turbo",
+      "name": "Z-Image Turbo",
+      "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.0049,
+          "unit": "image"
+        }
+      },
+      "providerId": "hips"
+    },
+    {
       "apiModelId": "reflection/Beam-1.0-501B-A23B",
       "modelId": "beam-1-0-501b-a23b",
       "pricing": {
@@ -62297,5 +64910,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "0daae20f7027ef65"
 }
