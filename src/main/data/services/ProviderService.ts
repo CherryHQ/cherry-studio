@@ -108,7 +108,10 @@ function getAvailableProviderMetadata(row: ProviderIdentity): ProviderDisplayMet
 }
 
 function rowToReasoningProviderContext(
-  row: Pick<UserProviderRow, 'providerId' | 'presetProviderId' | 'endpointConfigs' | 'defaultChatEndpoint'>,
+  row: Pick<
+    UserProviderRow,
+    'providerId' | 'presetProviderId' | 'endpointConfigs' | 'endpointRevisions' | 'defaultChatEndpoint'
+  >,
   metadata: ProviderDisplayMetadata
 ): ReasoningProviderContext {
   const providerRegistryService = getDataService('ProviderRegistryService')
@@ -117,8 +120,12 @@ function rowToReasoningProviderContext(
     id: row.providerId,
     presetProviderId: row.presetProviderId,
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        row.endpointRevisions
+      ) ?? undefined,
     defaultChatEndpoint: row.defaultChatEndpoint ?? metadata.defaultChatEndpoint
   }
 }
@@ -529,15 +536,12 @@ function requestConfigurationChanged(
 /**
  * Rotate every endpoint revision in a row. A request-configuration change is provider-wide - the
  * same headers, stream options and timeouts ride every endpoint - so the honest response is to
- * stale all of a provider's evidence rather than pretend one endpoint is unaffected.
+ * stale all of a provider's evidence rather than pretend one endpoint is unaffected. Only the
+ * endpoints that own a revision rotate; an endpoint that inherits another's URL has none.
  */
-function rotateEndpointRevisions(
-  configs: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null | undefined
-): Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null {
-  if (!configs) return null
-  return Object.fromEntries(
-    Object.entries(configs).map(([endpointType, config]) => [endpointType, { ...config, revision: uuidv4() }])
-  ) as Partial<Record<EndpointType, StoredEndpointConfigOverride>>
+function rotateEndpointRevisions(revisions: EndpointRevisions | null | undefined): EndpointRevisions | null {
+  if (!revisions) return null
+  return Object.fromEntries(Object.keys(revisions).map((endpointType) => [endpointType, uuidv4()])) as EndpointRevisions
 }
 
 function projectEndpointConfigOverrides(
@@ -577,30 +581,56 @@ function projectEndpointConfigOverrides(
       override.adapterFamily = stored.adapterFamily
     }
     // An endpoint the registry does not declare and that has no override or stored row has
-    // nothing to keep; every other endpoint carries a revision below, so it stays in the row.
-    const effectiveUrl = override.baseUrl ?? presetConfig?.baseUrl
+    // nothing to keep; every other endpoint stays in the row as membership, with no revision
+    // inside it - revisions live in their own column so a reset cannot take one with it.
     if (Object.keys(override).length === 0 && !presetConfig && !stored) continue
-    // The revision names the endpoint configuration that supplies this endpoint's URL, whether the
-    // user set it or the registry declares it here - a pristine registry endpoint is still an
-    // authoritative configuration, so it gets one too, on its first write. An endpoint with
-    // neither inherits another endpoint's URL at read time, so it carries no revision: pinning one
-    // would claim an identity it does not own and would survive an edit to the endpoint the URL
-    // really comes from. Rotate when that URL changes - a redacted query credential or userinfo
-    // edit included, since those live in the URL string, and a reset back to the preset too,
-    // because returning to an earlier URL must start a new revision rather than revive the old one.
-    if (effectiveUrl !== undefined) {
-      const storedUrl = stored ? (stored.baseUrl ?? presetConfig?.baseUrl) : undefined
-      // Dialect is part of what the probe sends, so a dialect-only edit rotates the revision too.
-      const effectiveDialect = JSON.stringify(override.dialect ?? {})
-      const storedDialect = JSON.stringify(stored?.dialect ?? {})
-      override.revision =
-        stored && storedUrl === effectiveUrl && storedDialect === effectiveDialect
-          ? (stored.revision ?? uuidv4())
-          : uuidv4()
-    }
     result[ep] = override
   }
   return Object.keys(result).length > 0 ? result : null
+}
+
+/**
+ * Work out the durable revision of every endpoint that owns a configuration.
+ *
+ * The set is the union of the submitted overrides, the registry's endpoints and the stored row, so
+ * an endpoint that a PATCH omits - the reset-to-preset path - still gets an answer instead of
+ * silently losing the revision its evidence depends on. A revision is kept only while the endpoint
+ * supplies the same URL and dialect it did before; any change, including a reset back to the preset
+ * URL, mints a new one. An endpoint with no URL of its own inherits another endpoint's at read
+ * time, so it owns no identity and carries no revision.
+ */
+function projectEndpointRevisions(
+  providerId: string,
+  presetProviderId: string | null,
+  configs: Partial<Record<EndpointType, EndpointConfigOverride>> | null | undefined,
+  storedConfigs: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null | undefined,
+  storedRevisions: EndpointRevisions | null | undefined
+): EndpointRevisions | null {
+  const presetConfigs = getDataService('ProviderRegistryService').getProviderPreset(
+    providerId,
+    ['endpointConfigs'],
+    presetProviderId
+  ).endpointConfigs
+  const keys = new Set<string>([
+    ...Object.keys(configs ?? {}),
+    ...Object.keys(presetConfigs ?? {}),
+    ...Object.keys(storedConfigs ?? {})
+  ])
+  const revisions: EndpointRevisions = {}
+  for (const key of keys) {
+    const ep = key as EndpointType
+    const submitted = configs?.[ep]
+    const preset = presetConfigs?.[ep]
+    const stored = storedConfigs?.[ep]
+    const effectiveUrl = submitted?.baseUrl ?? preset?.baseUrl
+    if (effectiveUrl === undefined) continue
+    const previousUrl = stored?.baseUrl ?? preset?.baseUrl
+    const effectiveDialect = JSON.stringify({ ...preset?.dialect, ...submitted?.dialect })
+    const previousDialect = JSON.stringify({ ...preset?.dialect, ...stored?.dialect })
+    const kept = storedRevisions?.[ep]
+    revisions[ep] = kept && previousUrl === effectiveUrl && previousDialect === effectiveDialect ? kept : uuidv4()
+  }
+  return Object.keys(revisions).length > 0 ? revisions : null
 }
 
 /**
@@ -666,8 +696,12 @@ function rowToRuntimeProvider(
     // the row contributes user-owned baseUrl and dialect overrides. Legacy
     // registry-only fields such as `reasoningFormatType` are stripped first.
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        row.endpointRevisions
+      ) ?? undefined,
     defaultChatEndpoint: row.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint,
     modelListSource: presetMetadata.modelListSource,
     supplementModelsFromRegistry: presetMetadata.supplementModelsFromRegistry,
@@ -894,6 +928,13 @@ class ProviderService {
       dto.providerId,
       dto.presetProviderId ?? null
     )
+    const endpointRevisions = projectEndpointRevisions(
+      dto.providerId,
+      dto.presetProviderId ?? null,
+      dto.endpointConfigs,
+      null,
+      null
+    )
     const presetMetadata = getDataService('ProviderRegistryService').getProviderDisplayMetadata(
       dto.providerId,
       dto.presetProviderId ?? null
@@ -913,6 +954,7 @@ class ProviderService {
             name: dto.name,
             logoKey: logoCols.logoKey,
             endpointConfigs,
+            endpointRevisions,
             defaultChatEndpoint,
             apiKeys: storeProviderKeys(tx, dto.providerId, dto.apiKeys ?? []),
             authConfig: storeProviderAuth(tx, dto.providerId, dto.authConfig ?? null),
@@ -982,6 +1024,13 @@ class ProviderService {
           current.presetProviderId,
           current.endpointConfigs
         )
+        updates.endpointRevisions = projectEndpointRevisions(
+          providerId,
+          current.presetProviderId,
+          dto.endpointConfigs,
+          current.endpointConfigs,
+          current.endpointRevisions
+        )
       }
       if (dto.authConfig !== undefined)
         updates.authConfig = storeProviderAuth(
@@ -1028,8 +1077,8 @@ class ProviderService {
           requestConfigurationChangedBeforeStore ||
           requestConfigurationChanged(current.providerSettings, updates.providerSettings)
         ) {
-          const rotated = rotateEndpointRevisions(updates.endpointConfigs ?? current.endpointConfigs)
-          if (rotated) updates.endpointConfigs = rotated
+          const rotated = rotateEndpointRevisions(updates.endpointRevisions ?? current.endpointRevisions)
+          if (rotated) updates.endpointRevisions = rotated
         }
       }
 

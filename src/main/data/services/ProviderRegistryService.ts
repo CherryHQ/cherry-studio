@@ -52,7 +52,7 @@ import {
 } from '@cherrystudio/provider-registry'
 import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { type RegistryFileName, RegistryLoader, type RegistryPaths } from '@cherrystudio/provider-registry/node'
-import type { StoredEndpointConfigOverride } from '@data/db/schemas/userProvider'
+import type { EndpointRevisions, StoredEndpointConfigOverride } from '@data/db/schemas/userProvider'
 import { loggerService } from '@logger'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { ProviderPreset, ProviderPresetField } from '@shared/data/api/schemas/providers'
@@ -983,7 +983,8 @@ class ProviderRegistryService {
   mergeEndpointConfigs(
     rowConfigs: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null | undefined,
     providerId: string,
-    presetProviderId?: string | null
+    presetProviderId?: string | null,
+    rowRevisions?: EndpointRevisions | null
   ): Partial<Record<EndpointType, EndpointConfig>> | null {
     try {
       // Provider rows already supply their preset identity; reading them again
@@ -1012,9 +1013,11 @@ class ProviderRegistryService {
         // Dialect merges per key: the row states only the deviations the user found.
         const dialect = { ...presetConfig?.dialect, ...rowConfig?.dialect }
         if (Object.keys(dialect).length > 0) config.dialect = dialect
-        // The revision belongs to the stored configuration, so it rides along to the renderer,
-        // which needs it to tell whether a past model-check result still describes this endpoint.
-        if (rowConfig?.revision !== undefined) config.revision = rowConfig.revision
+        // The revision belongs to the endpoint configuration, not to the override entry, so it
+        // comes from its own column: an endpoint the registry declares can own one, and a reset
+        // that deletes the override keeps it until the URL or dialect actually changes.
+        const revision = rowRevisions?.[ep]
+        if (revision !== undefined) config.revision = revision
         merged[ep] = config
       }
       return Object.keys(merged).length > 0 ? merged : null
