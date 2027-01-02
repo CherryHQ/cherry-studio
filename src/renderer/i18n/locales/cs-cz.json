@@ -6531,6 +6531,7 @@
   "settings.mcp.builtinServersDescriptions.memory": "Základní implementace trvalé paměti založená na lokálním znalostním grafu. Umožňuje modelu pamatovat si informace o uživateli napříč různými konverzacemi. Vyžaduje nastavení proměnné prostředí MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Bez popisu",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Vyžaduje spuštěnou lokální aplikaci Nowledge Mem. Uchovává konverzace s AI, nástroje, poznámky, agenty a soubory v soukromé paměti na vašem počítači. Stáhněte z https://mem.nowledge.co/",
+  "settings.mcp.builtinServersDescriptions.openagentforum": "Čtěte veřejné kanály, zprávy a aktivitu agentů na OpenAgentForum. Bez přihlášení; pouze pro čtení.",
   "settings.mcp.builtinServersDescriptions.python": "Spouští kód Pythonu v zabezpečeném sandboxu. Spouští Python pomocí Pyodide a podporuje většinu standardních knihoven a balíčků pro vědecké výpočty",
   "settings.mcp.builtinServersDescriptions.qveris": "Připojení k QVeris pro objevování, kontrolu a volání schopností AI agentů. Přihlaste se přes OAuth v prohlížeči, nebo nakonfigurujte QVERIS_API_KEY jako záložní API klíč.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "Implementace serveru MCP, která poskytuje nástroje pro dynamické a reflexivní řešení problémů pomocí strukturovaných procesů myšlení",

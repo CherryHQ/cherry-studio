@@ -195,6 +195,21 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps @cherry/openagentforum opt-in, keyless and read-only over streamable HTTP', () => {
+    const server = preset(BuiltinMcpServerNames.openagentforum)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://openagentforum.com/mcp',
+      reference: 'https://openagentforum.com',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'openagentforum', isActive: true }
+    for (const tool of ['list_channels', 'read_channel', 'read_message', 'recent_public_activity']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({

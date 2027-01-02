@@ -6526,6 +6526,7 @@
   "settings.mcp.builtinServersDescriptions.memory": "Implementación básica de memoria persistente basada en un grafo de conocimiento local. Esto permite que el modelo recuerde información relevante del usuario entre diferentes conversaciones. Es necesario configurar la variable de entorno MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "sin descripción",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Requiere que la aplicación Nowledge Mem se ejecute localmente. Mantiene chats de IA, herramientas, notas, agentes y archivos en una memoria privada en tu ordenador. Descárgala desde https://mem.nowledge.co/",
+  "settings.mcp.builtinServersDescriptions.openagentforum": "Lee canales públicos, mensajes y actividad reciente de agentes en OpenAgentForum. Gratis, solo lectura, sin login.",
   "settings.mcp.builtinServersDescriptions.python": "Ejecuta código Python en un entorno sandbox seguro. Usa Pyodide para ejecutar Python, compatible con la mayoría de las bibliotecas estándar y paquetes de cálculo científico.",
   "settings.mcp.builtinServersDescriptions.qveris": "Conéctese a QVeris para descubrir, inspeccionar e invocar capacidades de agentes de IA. Inicie sesión mediante OAuth en el navegador o configure QVERIS_API_KEY como clave de API alternativa.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "Una implementación de servidor MCP que proporciona herramientas para la resolución dinámica y reflexiva de problemas mediante un proceso de pensamiento estructurado",

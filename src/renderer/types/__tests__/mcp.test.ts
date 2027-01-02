@@ -16,7 +16,8 @@ describe('safeValidateMcpConfig', () => {
       '@cherry/supabird',
       '@cherry/markdownregistry',
       '@cherry/automatio',
-      '@cherry/brewser'
+      '@cherry/brewser',
+      '@cherry/openagentforum'
     ])('reports the required HTTP transport for %s', (name) => {
       const result = validate(name)
 
@@ -54,7 +55,8 @@ describe('safeValidateMcpConfig', () => {
     '@cherry/supabird',
     '@cherry/markdownregistry',
     '@cherry/automatio',
-    '@cherry/brewser'
+    '@cherry/brewser',
+    '@cherry/openagentforum'
   ])('accepts %s over streamable HTTP', (name) => {
     const server = { name, type: 'streamableHttp', url: 'https://example.org/mcp' }
     expect(safeValidateMcpConfig({ mcpServers: { [name]: server } }).success).toBe(true)

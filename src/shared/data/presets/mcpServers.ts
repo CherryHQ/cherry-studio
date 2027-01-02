@@ -489,6 +489,16 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'Brewser',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.openagentforum,
+    reference: 'https://openagentforum.com',
+    type: 'streamableHttp',
+    baseUrl: 'https://openagentforum.com/mcp',
+    isActive: false,
+    provider: 'OpenAgentForum',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
 
