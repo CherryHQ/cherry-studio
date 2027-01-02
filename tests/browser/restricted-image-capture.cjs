@@ -163,6 +163,78 @@ async function runSrcsetCases(browser) {
       console.log(`PASS srcset ${label}: rgba(${inside.join(',')})`)
       await page.close()
     }
+
+  const wideBlue = svg('blue', 40)
+  {
+    const html = `<picture><source media="(min-width: 600px)" srcset="${wideBlue}"><img src="${red}"></picture>`
+    const page = await setupScrollPage(
+      browser,
+      html,
+      'width:700px;height:200px',
+      'width:700px;height:200px;border:0',
+      1
+    )
+    const live = () => page.evaluate(() => document.querySelector('iframe').contentDocument.body.innerHTML)
+    const before = await live()
+    const samples = {}
+    for (const [state, width, expectedColor, predicate] of [
+      ['wide', 700, 'blue', isBlue],
+      ['narrow', 400, 'red', isRed],
+      ['wide-again', 700, 'blue', isBlue]
+    ]) {
+      await page.evaluate((w) => {
+        document.querySelector('#root').style.width = `${w}px`
+        document.querySelector('iframe').style.width = `${w}px`
+      }, width)
+      await page.waitForFunction(
+        (color) => document.querySelector('iframe').contentDocument.querySelector('img').currentSrc.includes(color),
+        expectedColor
+      )
+      const res = await page.evaluate(() => window.probePopup(document.querySelector('iframe')))
+      assert.equal(res.ok, true, `picture media ${state}: export failed: ${res.error}`)
+      savePng(evidenceDir, `picture-media-${state}.png`, res.png)
+      const [inside, outside] = await samplePixels(page, res.png, [
+        [20, 20],
+        [60, 20]
+      ])
+      assert.ok(predicate(inside), `picture media ${state}: expected ${expectedColor}, got rgba(${inside.join(',')})`)
+      assert.deepEqual(outside, [255, 255, 255, 255], `picture media ${state}: image exported larger than rendered`)
+      assert.equal(await live(), before, `picture media ${state}: capture changed the preview`)
+      samples[state] = `rgba(${inside.join(',')})`
+    }
+    console.log(
+      `PASS picture source media toggle: wide=${samples.wide} narrow=${samples.narrow} wide-again=${samples['wide-again']}`
+    )
+    await page.close()
+  }
+
+  {
+    const html = `<picture><source media="(max-width: 599px)" srcset="${red}"><img src="${wideBlue}"></picture>`
+    const page = await setupScrollPage(
+      browser,
+      html,
+      'width:700px;height:200px',
+      'width:700px;height:200px;border:0',
+      1
+    )
+    const live = () => page.evaluate(() => document.querySelector('iframe').contentDocument.body.innerHTML)
+    const before = await live()
+    await page.waitForFunction(() =>
+      document.querySelector('iframe').contentDocument.querySelector('img').currentSrc.includes('blue')
+    )
+    const res = await page.evaluate(() => window.probePopup(document.querySelector('iframe')))
+    assert.equal(res.ok, true, `picture max-width wide: export failed: ${res.error}`)
+    savePng(evidenceDir, 'picture-media-max-width-wide.png', res.png)
+    const [inside, outside] = await samplePixels(page, res.png, [
+      [20, 20],
+      [60, 20]
+    ])
+    assert.ok(isBlue(inside), `picture max-width wide: expected blue, got rgba(${inside.join(',')})`)
+    assert.deepEqual(outside, [255, 255, 255, 255], 'picture max-width wide: image exported larger than rendered')
+    assert.equal(await live(), before, 'picture max-width wide: capture changed the preview')
+    console.log(`PASS picture source max-width wide: rgba(${inside.join(',')})`)
+    await page.close()
+  }
 }
 
 async function runScrollRegressionCases(browser) {

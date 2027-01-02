@@ -714,9 +714,20 @@ function parseSrcsetUrls(srcset: string): string[] {
   return urls
 }
 
+function getPictureSources(picture: Element): Element[] {
+  return Array.from(picture.children).filter((child) => child.localName === 'source')
+}
+
+function hasNonLocalPictureResource(picture: Element, baseUrl: string): boolean {
+  return Array.from(picture.children).some(
+    (child) => (child.localName === 'source' || child.localName === 'img') && hasNonLocalResource(child, baseUrl)
+  )
+}
+
 /** True when the element references a resource outside the local-only policy. */
 function hasNonLocalResource(el: Element, baseUrl: string): boolean {
   const tag = el.tagName.toLowerCase()
+  if (tag === 'picture' && hasNonLocalPictureResource(el, baseUrl)) return true
   const attrs: string[] = [...RESOURCE_ATTRIBUTES]
   if (tag === 'link' || tag === 'image' || tag === 'use') attrs.push('href')
   for (const attr of attrs) {
@@ -728,32 +739,67 @@ function hasNonLocalResource(el: Element, baseUrl: string): boolean {
 }
 
 /**
- * html-to-image only embeds an image's `src`, so an image with just a `srcset` fails the whole export. Pins the candidate
- * the browser rendered as `src`, at its laid-out size (a 2x pick loses its density); returns a restore function.
+ * html-to-image only embeds `img.src` and drops `<picture>` viewport media matching inside SVG-as-image.
+ * Pins each browser-selected local candidate to `img.src` and strips `<source srcset>` while capturing; returns LIFO restore.
  */
-async function pinLocalSrcsetImages(doc: Document, win: Window): Promise<() => void> {
+async function pinLocalResponsiveImages(doc: Document, win: Window): Promise<() => void> {
   const restores: Array<() => void> = []
-  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset]')).filter(
-    (image) => !hasNonLocalResource(image, doc.baseURI)
-  )
-  await Promise.all(
-    images.map(async (image) => {
-      for (const name of ['src', 'srcset', 'style', 'loading']) {
-        const value = image.getAttribute(name)
-        restores.push(() => (value === null ? image.removeAttribute(name) : image.setAttribute(name, value)))
+  const restore = () => {
+    for (let i = restores.length - 1; i >= 0; i--) restores[i]()
+  }
+  const recordAttributeRestore = (el: Element, name: string) => {
+    const value = el.getAttribute(name)
+    restores.push(() => (value === null ? el.removeAttribute(name) : el.setAttribute(name, value)))
+  }
+
+  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset], picture > img')).filter((image) => {
+    if (hasNonLocalResource(image, doc.baseURI)) return false
+    const parent = image.parentElement
+    return !(parent?.localName === 'picture' && hasNonLocalPictureResource(parent, doc.baseURI))
+  })
+
+  try {
+    // Snapshot every image before mutating any `<source>` or `<img>` attribute so `currentSrc` stays accurate.
+    const snapshots = await Promise.all(
+      images.map(async (image) => {
+        recordAttributeRestore(image, 'loading')
+        image.loading = 'eager'
+        if (!image.complete) await waitForSwapSettle(image)
+        const { width, height } = win.getComputedStyle(image)
+        const candidate = image.currentSrc || image.getAttribute('src') || ''
+        const source =
+          candidate && isLocalResourceUrl(candidate, doc.baseURI) ? candidate : TRANSPARENT_IMAGE_PLACEHOLDER
+        return { image, width, height, source }
+      })
+    )
+
+    const strippedSources = new Set<Element>()
+    for (const { image } of snapshots) {
+      if (image.parentElement?.localName !== 'picture') continue
+      for (const sourceEl of getPictureSources(image.parentElement)) {
+        if (!strippedSources.has(sourceEl) && sourceEl.hasAttribute('srcset')) {
+          strippedSources.add(sourceEl)
+          recordAttributeRestore(sourceEl, 'srcset')
+          sourceEl.removeAttribute('srcset')
+        }
       }
-      image.loading = 'eager'
-      if (!image.complete) await waitForSwapSettle(image)
-      const { width, height } = win.getComputedStyle(image)
-      const source = image.currentSrc || image.getAttribute('src') || TRANSPARENT_IMAGE_PLACEHOLDER
-      image.style.width = width
-      image.style.height = height
-      image.removeAttribute('srcset')
-      image.src = source
-      await waitForSwapSettle(image)
-    })
-  )
-  return () => restores.forEach((restore) => restore())
+    }
+
+    await Promise.all(
+      snapshots.map(({ image, width, height, source }) => {
+        for (const name of ['src', 'srcset', 'style']) recordAttributeRestore(image, name)
+        image.style.width = width
+        image.style.height = height
+        image.removeAttribute('srcset')
+        image.src = source
+        return waitForSwapSettle(image)
+      })
+    )
+    return restore
+  } catch (error) {
+    restore()
+    throw error
+  }
 }
 
 const CSS_URL_PROPERTIES = [
@@ -1311,7 +1357,7 @@ export async function captureScrollableIframe(
 
   const animationStyle = disableAnimations()
   let injectedFontStyle: HTMLStyleElement | null = null
-  let restoreSrcsetImages: (() => void) | undefined
+  let restoreResponsiveImages: (() => void) | undefined
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
   let restoreInnerScrollOffsets: (() => void) | undefined
@@ -1330,7 +1376,7 @@ export async function captureScrollableIframe(
 
     if (restrictToLocalResources) {
       assertRestrictedCaptureIsSafe(doc, win)
-      restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
+      restoreResponsiveImages = await pinLocalResponsiveImages(doc, win)
       restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
       restoreSvgResources = neutralizeNonLocalSvgResources(doc)
     }
@@ -1403,7 +1449,7 @@ export async function captureScrollableIframe(
     restoreInnerScrollOffsets?.()
     restoreSvgResources?.()
     restoreCssUrls?.()
-    restoreSrcsetImages?.()
+    restoreResponsiveImages?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()
