@@ -16,18 +16,6 @@ export function usePairName() {
     `${nameOf(first)} ${twoWay ? '⇄' : '→'} ${nameOf(second)}`
 }
 
-const SHOWN_LANGUAGES = 3
-
-/** Names a few languages and counts many. */
-export function useLanguageList() {
-  const { t, i18n } = useTranslation()
-  const nameOf = useLanguageName()
-  return (languages: readonly string[]) =>
-    languages.length > SHOWN_LANGUAGES
-      ? t('interpretation.settings.language_count', { count: languages.length })
-      : new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(languages.map(nameOf))
-}
-
 interface Props {
   readonly engine?: InterpretationEngineInfo
   readonly pair: InterpretationLanguagePair

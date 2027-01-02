@@ -16,11 +16,12 @@ import { CloudLinkError, type OpenLink } from '../cloudLink'
 import { cloudTranslator } from '../cloudTranslator'
 import { findTranslator, type Translator } from '../translator'
 import { QWEN_ASR_LANGUAGES } from './qwenAsrLanguages'
-import { openQwenAsrLink } from './qwenAsrLink'
+import { openQwenAsrLink, QWEN_ASR_MODEL } from './qwenAsrLink'
 import { openQwenLink } from './qwenLink'
 import type { QwenService } from './qwenSocket'
 
 const COMPANY = 'Alibaba Cloud'
+const LIVE_TRANSLATE_MODEL = 'qwen3.8-livetranslate-flash-realtime'
 
 /** Every address of the service and the region that receives the sound. The models exist in these two only. */
 const REGIONS: readonly (readonly [RegExp, string])[] = [
@@ -40,6 +41,7 @@ const eachIntoEach = (languages: readonly string[]): readonly InterpretationDire
 interface QwenProduct {
   readonly id: string
   readonly name: string
+  readonly model: string
   readonly path: string
   readonly directions: readonly InterpretationDirection[]
   readonly speakers: boolean
@@ -51,7 +53,8 @@ interface QwenProduct {
 const LIVE_TRANSLATE: QwenProduct = {
   id: 'qwen-live-translate',
   name: 'Qwen LiveTranslate',
-  path: '/api-ws/v1/realtime?model=qwen3.8-livetranslate-flash-realtime',
+  model: LIVE_TRANSLATE_MODEL,
+  path: `/api-ws/v1/realtime?model=${LIVE_TRANSLATE_MODEL}`,
   /** Spoken languages and targets are the same. https://help.aliyun.com/zh/model-studio/live-translate */
   directions: eachIntoEach(
     (
@@ -70,6 +73,7 @@ const LIVE_TRANSLATE: QwenProduct = {
 const AUDIO_ASR: QwenProduct = {
   id: 'qwen-audio-asr',
   name: 'Qwen Audio ASR',
+  model: QWEN_ASR_MODEL,
   path: '/api-ws/v1/inference',
   directions: eachIntoEach(QWEN_ASR_LANGUAGES),
   speakers: false,
@@ -112,6 +116,7 @@ function createEngine(product: QwenProduct, platform: QwenPlatform): Interpretat
     name: translator ? `${product.name} + ${translator.model}` : product.name,
     service: region ? `${COMPANY} (${region})` : COMPANY,
     providerId,
+    realtimeModel: { id: product.model, role: product.needsTranslator ? 'recognition' : 'combined' },
     ...(translator && { translator }),
     pricingUrl,
     languages: product.directions,

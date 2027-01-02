@@ -10,7 +10,7 @@ import type { InterpretationTranslator } from '@shared/ai/interpretation'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isQwenMTModel } from '@shared/utils/model'
+import { canTranslateInterpretation } from '@shared/utils/interpretationSetup'
 
 const logger = loggerService.withContext('InterpretationTranslator')
 
@@ -43,8 +43,8 @@ export function findTranslator({ preview = false }: { preview?: boolean } = {}):
   const translator = translateService.resolveTranslator()
   if (!translator) return undefined
   const { uniqueModelId, model, provider, reasoningEffort, callOverrides, promptFor } = translator
-  // A router would pass the text on to a model that nobody named. Qwen-MT is not told the language to translate into.
-  if (modelRouterRegistry.get(uniqueModelId) || isQwenMTModel(model)) return undefined
+  // A router would pass the text on to a model that nobody named.
+  if (modelRouterRegistry.get(uniqueModelId) || !canTranslateInterpretation(model, provider)) return undefined
   const usesApiKeys =
     provider.id !== LOCAL_LLM_PROVIDER_ID && (provider.authType === 'api-key' || provider.authType === 'api-key-aws')
   // An empty override keeps an anonymous request anonymous after keys are added.

@@ -117,6 +117,18 @@ describe('Qwen engines', () => {
     }
   )
 
+  it('reports the fixed realtime models and their roles before a provider is set up', async () => {
+    expect(await info()).toMatchObject({
+      status: 'needs-key',
+      realtimeModel: { id: 'qwen3.8-livetranslate-flash-realtime', role: 'combined' }
+    })
+    expect(await info('qwen-audio-asr')).toMatchObject({
+      status: 'needs-key',
+      realtimeModel: { id: 'qwen-audio-4-asr-streaming', role: 'recognition' }
+    })
+    expect(urls).toEqual([])
+  })
+
   it('translates each language into every other one', async () => {
     const { languages } = await info()
     const spoken = new Set(languages.map(({ source }) => source))

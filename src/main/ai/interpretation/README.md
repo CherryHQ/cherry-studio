@@ -183,7 +183,7 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
 - Release everything when the signal aborts, and never log caption text.
 - Never make a call wait for work that can take seconds: a `stop` runs after the calls before it, and the service
   gives up on all of them together after five seconds.
-- An engine whose models people can choose lists them with `listModels`.
+- A local engine lists compatible bundles with `listModels`. The plugin offers installed bundles and links to Local Models settings for installation and removal.
 
 ## Captions from recognised words
 
@@ -250,6 +250,8 @@ Cherry's translation model does the rest. The Specs for
   protocol. A link reports that it ended and leaves connecting again to its lane.
 - An engine reads address and key from `ProviderService` when a session starts, and accepts only addresses that it
   knows: the name of the receiver has to be right.
+- `getInfo` reports the protocol's fixed realtime model and the role it serves. When text translation is separate,
+  the plugin edits Cherry's translation model using the same compatibility rules as the session.
 - Log codes, never messages. A service may repeat the key or what was said.
 - Sound that no connection took is either sent to the next one or reported. Do not drop it silently.
 - Tests speak to `__tests__/qwenStandIn.ts` and `__tests__/qwenAsrStandIn.ts`, which follow the documented protocols.

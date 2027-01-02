@@ -2,6 +2,7 @@ import { useState } from 'react'
 import useSWR from 'swr'
 
 import { useSharedCacheSelector } from '@data/hooks/useCache'
+import { useDataChange } from '@data/hooks/useDataChange'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { refusalReason } from '@renderer/components/interpretation/captionErrors'
@@ -45,6 +46,7 @@ function useEngines() {
   const refreshEngines = () => {
     void mutate().catch((error: unknown) => logger.warn('Failed to refresh interpretation engines', error as Error))
   }
+  useDataChange('/models', refreshEngines)
   return {
     engines,
     enginesReady: engines !== undefined && !isValidating && !error,
@@ -63,13 +65,11 @@ export function useInterpreterSetup() {
 
   return {
     /** Absent until they are known. */
-    engines,
+    engines: engines?.filter(({ demo }) => !demo),
     enginesReady,
     enginesFailed,
     refreshEngines,
     engine,
-    /** The models that the engine can use on this computer, installed or not. */
-    models: models?.filter(({ engineId: owner, unusable }) => owner === engine?.id && !unusable) ?? [],
     /** Every model of an engine, also those that it cannot use on this computer. */
     modelsOf: (id: string | undefined) => models?.filter(({ engineId: owner }) => owner === id) ?? [],
     pair,

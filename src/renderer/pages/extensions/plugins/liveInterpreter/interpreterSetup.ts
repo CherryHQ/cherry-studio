@@ -5,7 +5,7 @@ import type {
 } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
-import { chosenEngine, directionsOf } from '@shared/utils/interpretationSetup'
+import { chosenEngine, directionsOf, isScriptedEngineChoice } from '@shared/utils/interpretationSetup'
 
 export type SetupProblem =
   | 'no_engine'
@@ -45,39 +45,17 @@ export function engineProblem({ status }: InterpretationEngineInfo): SetupProble
   return status === 'ready' ? undefined : NOT_READY[status]
 }
 
-type CloudEngine = Extract<InterpretationEngineInfo, { kind: 'cloud' }>
-
-/** A demonstration in the cloud has no provider. */
-const isService = (engine: InterpretationEngineInfo): engine is CloudEngine & { readonly providerId: string } =>
-  engine.kind === 'cloud' && engine.providerId !== undefined
-
-/**
- * The engines to choose from. A service that runs in two regions has engines that look alike, so each appears only
- * once it has a key. If none has one, `services` are the ones to set up, each once however many engines it has.
- */
-export function engineOffer(engines: readonly InterpretationEngineInfo[], chosenId: string | undefined) {
-  const lacksKey = (engine: InterpretationEngineInfo) => isService(engine) && engine.status === 'needs-key'
-  const offered = engines.filter((engine) => engine.id === chosenId || !lacksKey(engine))
-  const services = new Map(
-    offered.some(isService) ? [] : engines.filter(isService).map(({ providerId, service }) => [providerId, service])
-  )
-  return { offered, services: [...services].map(([providerId, service]) => ({ providerId, service })) }
-}
-
-/** Every language it hears or translates into. */
-export function engineLanguages({ languages }: InterpretationEngineInfo): string[] {
-  return [...new Set(languages.flatMap(({ source, target }) => [source, target]))]
-}
-
 /** Why a session cannot start with these settings. */
 export function setupProblem(
   engines: readonly InterpretationEngineInfo[],
   engineId: string | null,
   pair: InterpretationLanguagePair
 ): SetupProblem | undefined {
-  if (!engines.length) return 'no_engine'
+  if (!engines.some(({ demo }) => !demo)) return 'no_engine'
   const engine = chosenEngine(engines, engineId)
-  if (!engine) return engineId === null ? 'engine_not_chosen' : 'engine_not_found'
+  if (!engine) {
+    return engineId === null || isScriptedEngineChoice(engines, engineId) ? 'engine_not_chosen' : 'engine_not_found'
+  }
   return engineProblem(engine) ?? (canInterpret(engine, directionsOf(pair)) ? undefined : 'language_unsupported')
 }
 

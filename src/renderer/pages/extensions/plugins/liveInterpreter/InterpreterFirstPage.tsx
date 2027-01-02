@@ -105,7 +105,7 @@ function EnginePanel({ setup: { engines, engine } }: { readonly setup: Interpret
       <h2 id={titleId} className="mb-3 flex min-h-8 items-center text-sm font-medium">
         {t('interpretation.settings.engine')}
       </h2>
-      {engine ? (
+      {engines?.length ? (
         <Button
           variant="outline"
           className="h-16 w-full justify-start gap-3 rounded-lg px-3 text-left font-normal"
@@ -116,7 +116,11 @@ function EnginePanel({ setup: { engines, engine } }: { readonly setup: Interpret
               params: { pluginId: LIVE_INTERPRETER_PLUGIN_ID, topicId: 'recognition' }
             })
           }>
-          <EngineSummary id={nameId} engine={engine} />
+          {engine ? (
+            <EngineSummary id={nameId} engine={engine} />
+          ) : (
+            <span id={nameId}>{t('interpretation.settings.engine_not_chosen')}</span>
+          )}
           <ChevronRight aria-hidden className="ml-auto size-4 text-muted-foreground" />
         </Button>
       ) : (
@@ -170,11 +174,9 @@ function StartBar({
       ) : (
         receiverEngine && (
           <p className="min-w-0 text-sm text-muted-foreground">
-            {receiverEngine.demo
-              ? t('interpretation.settings.demo_notice')
-              : receiverEngine.kind === 'cloud'
-                ? receiversText(receiverEngine, t)
-                : t('interpretation.caption.audio.local')}
+            {receiverEngine.kind === 'cloud'
+              ? receiversText(receiverEngine, t)
+              : t('interpretation.caption.audio.local')}
           </p>
         )
       )}
