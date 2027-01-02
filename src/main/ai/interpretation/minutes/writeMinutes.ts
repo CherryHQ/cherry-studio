@@ -9,7 +9,7 @@ import {
   type MinutesTranscript
 } from '@shared/ai/interpretationMinutes'
 
-import { type CheckContext, type CheckedPoint, checkPoint, checkTitle } from './checkPoints'
+import { type CheckContext, type CheckedPoint, checkPoint, checkTitle, readSources } from './checkPoints'
 import { correctLines, type FailedLine } from './correctLines'
 import { type Meeting, prepareMeeting } from './meeting'
 import { joinGroups, mergeGroups, type PointGroup } from './mergeParts'
@@ -25,7 +25,7 @@ import {
   sentenceLine
 } from './minutesRequest'
 import { halve, planParts } from './planParts'
-import { DraftPointSchema, readObjects } from './readAnswer'
+import { DraftPointSchema, readObjects, SourceNumberSchema, SourcesSchema } from './readAnswer'
 
 /** Why a request gave no answer. Thrown by what asks the model. */
 export class MinutesError extends Error {
@@ -87,6 +87,7 @@ interface PartContext {
   readonly sections: readonly MinutesSection[]
   readonly instructions: string
   readonly earlier: readonly EarlierLine[]
+  readonly signal: AbortSignal
   readonly ask: (request: MinutesRequest) => Promise<ModelAnswer>
 }
 
@@ -98,7 +99,7 @@ const isUsable = (answer: string) => readObjects(answer).objects.some(({ section
 
 async function writePart(
   part: PartRange,
-  { meeting, language, sections, instructions, earlier, ask }: PartContext
+  { meeting, language, sections, instructions, earlier, signal, ask }: PartContext
 ): Promise<PointGroup> {
   const prompt = partPrompt(meeting, part, earlier)
   const askForPart = async () => {
@@ -113,12 +114,25 @@ async function writePart(
   const context: CheckContext = { meeting, language, range: part }
   const check = (object: object): CheckedPoint | FailedLine => {
     const draft = DraftPointSchema.safeParse(object)
-    if (!draft.success) return { answer: object, problem: 'It does not have the required form.', sources: [] }
+    if (!draft.success) {
+      const supplied = 'sources' in object && Array.isArray(object.sources) ? object.sources : []
+      const numbers = supplied.flatMap((value) => {
+        const parsed = SourceNumberSchema.safeParse(value)
+        return parsed.success ? [parsed.data] : []
+      })
+      const { sources } = readSources(numbers, context)
+      return {
+        answer: object,
+        problem: 'It does not have the required form.',
+        sources: sources.map(({ number }) => number)
+      }
+    }
     const result = checkPoint(draft.data, context)
     return 'point' in result ? result.point : { answer: object, ...result }
   }
   const { objects, unreadable } = readObjects(answer)
   const title = objects.find(({ section }) => section === 'title')
+  const titleSources = SourcesSchema.safeParse(title?.sources)
   const { points, dropped } = await correctLines(
     [
       // What nobody asked for is left out. What belongs to no section may be a point with the wrong name.
@@ -127,15 +141,20 @@ async function writePart(
     ],
     {
       checkAgain: check,
-      ask: (correction) =>
-        ask({ system: instructions, prompt: `${prompt}\n\n${correction}` }).then(({ text }) => text, ignoreFailure),
+      ask: async (correction) => {
+        if (signal.aborted) return undefined
+        return ask({ system: instructions, prompt: `${prompt}\n\n${correction}` }).then(
+          ({ text }) => text,
+          ignoreRecoverableFailure
+        )
+      },
       sourceField: 'sources'
     }
   )
   return {
     title:
-      typeof title?.text === 'string' && Array.isArray(title.sources)
-        ? checkTitle(title.text, title.sources.map(Number), context)
+      typeof title?.text === 'string' && titleSources.success
+        ? checkTitle(title.text, titleSources.data, context)
         : undefined,
     // The part before has already written what only its last sentences say.
     points: points.filter(({ sources }) => sources.at(-1)! > part.start),
@@ -144,8 +163,8 @@ async function writePart(
 }
 
 /** Corrections and the merge improve what is there. Without them it stays as it is. */
-function ignoreFailure(error: unknown): undefined {
-  if (!(error instanceof MinutesError)) throw error
+function ignoreRecoverableFailure(error: unknown): undefined {
+  if (!(error instanceof MinutesError) || ENDS_RUN.has(error.reason)) throw error
 }
 
 /** Joins points that say exactly the same, which happens where parts overlap. */
@@ -242,7 +261,7 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
   }
 
   const parts: MeetingPart[] = [...(request.parts ?? planParts(sentences, sizes, room))]
-  let stopped: MinutesErrorReason | undefined
+  let stopped: MinutesErrorReason | undefined = signal.aborted ? 'cancelled' : undefined
   for (let index = 0; index < parts.length; index++) {
     const part = parts[index]
     if (part.written) continue
@@ -253,15 +272,19 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
     onProgress?.({ step: 'writing', part: index + 1, parts: parts.length })
     try {
       const { context, start, end } = part
-      const written = await writePart(part, { meeting, language, sections, instructions, earlier, ask })
+      const written = await writePart(part, { meeting, language, sections, instructions, earlier, signal, ask })
       parts[index] = { context, start, end, written }
+      if (signal.aborted) stopped = 'cancelled'
     } catch (error) {
       if (!(error instanceof MinutesError)) throw error
-      const halves = error.reason === 'too_long' ? halve(sentences, sizes, part) : undefined
-      if (halves) {
-        parts.splice(index, 1, ...halves)
-        index--
-        continue
+      if (error.reason === 'too_long') {
+        const smaller =
+          part.context < part.start ? [{ ...part, context: part.start }] : halve(sentences, sizes, part, room)
+        if (smaller) {
+          parts.splice(index, 1, ...smaller)
+          index--
+          continue
+        }
       }
       parts[index] = { ...part, failure: error.reason }
       if (ENDS_RUN.has(error.reason)) stopped = error.reason
@@ -269,12 +292,13 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
   }
 
   const groups = parts.flatMap(({ written }) => written ?? [])
-  const failure = stopped ?? parts.find((part) => part.failure)?.failure
-  if (!groups.length) return { failure, parts }
-  const needsMerge = groups.length > 1 && !stopped
-  if (needsMerge) onProgress?.({ step: 'merging', part: parts.length, parts: parts.length })
-  const merged = needsMerge
-    ? await mergeGroups(groups, {
+  const failureReason = () => (signal.aborted ? 'cancelled' : (stopped ?? parts.find((part) => part.failure)?.failure))
+  if (!groups.length) return { failure: failureReason(), parts }
+  let merged = joinGroups(groups)
+  if (groups.length > 1 && !stopped && !signal.aborted) {
+    onProgress?.({ step: 'merging', part: parts.length, parts: parts.length })
+    try {
+      merged = await mergeGroups(groups, {
         meeting,
         language,
         range: { context: 0, end: sentences.length },
@@ -282,9 +306,14 @@ export async function writeMinutes(request: WriteMinutesRequest): Promise<Writte
         wishes: readersWishes(options),
         limit: room,
         sizeOf: countTokens,
-        // Half an answer could replace the summaries of all parts with half a summary.
-        ask: (asked) => ask(asked).then(({ text, cutOff }) => (cutOff ? undefined : text), ignoreFailure)
+        // An incomplete merge answer can replace complete summaries.
+        ask: (asked) => ask(asked).then(({ text, cutOff }) => (cutOff ? undefined : text), ignoreRecoverableFailure)
       })
-    : joinGroups(groups)
+    } catch (error) {
+      if (!(error instanceof MinutesError)) throw error
+      stopped = error.reason
+    }
+  }
+  const failure = failureReason()
   return { minutes: toMinutes(merged, { transcript, meeting, options, language, parts }), failure, parts }
 }

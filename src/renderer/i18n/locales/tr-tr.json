@@ -2677,6 +2677,7 @@
   "interpretation.caption.notice.gap_direction_change": "Dil değişti. {{seconds}} sn altyazı yok.",
   "interpretation.caption.notice.gap_not_recognized": "Konuşmanın bir kısmı tanınamadı. {{seconds}} sn altyazı yok.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} sn konuşma çevrilmedi.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} sn altyazı yok.",
   "interpretation.caption.notice.listening": "Dinleniyor. Biri konuştuğunda altyazılar görünür.",
   "interpretation.caption.notice.no_signal": "Ses gelmiyor. Mikrofonun sessizde olup olmadığını kontrol edin.",
   "interpretation.caption.notice.noise": "Ses var ama kimse konuşmuyor.",

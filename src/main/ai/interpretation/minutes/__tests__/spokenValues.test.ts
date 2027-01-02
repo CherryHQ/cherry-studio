@@ -89,6 +89,9 @@ describe('keepsDate', () => {
 
   it.each([
     ['Monday', 'en-US', '下周一'],
+    ['by next week', 'en-US', 'by next Tuesday'],
+    ['下周之前', 'zh-CN', 'by next Tuesday'],
+    ['来週まで', 'ja-JP', '下周二之前'],
     ['next week', 'en-US', '下下周'],
     ['the 10th', 'en-US', '下个月十号'],
     ['月底之前', 'zh-CN', 'by the end of June']

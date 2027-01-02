@@ -155,7 +155,7 @@ export function TranscriptView({
               </p>
             )}
           </div>
-          <div className="ml-auto flex shrink-0 gap-2 empty:hidden">
+          <div className="ml-auto flex flex-wrap justify-end gap-2 empty:hidden">
             {ended ? (
               <TabsList>
                 <TabsTrigger value="minutes">{t('interpretation.minutes.tab')}</TabsTrigger>
@@ -192,7 +192,7 @@ export function TranscriptView({
                     {t('interpretation.minutes.back')}
                   </Button>
                 )}
-                <div className="ml-auto flex flex-wrap gap-2">{actions}</div>
+                <div className="ml-auto flex flex-wrap justify-end gap-2">{actions}</div>
               </div>
               {transcript}
             </TabsContent>

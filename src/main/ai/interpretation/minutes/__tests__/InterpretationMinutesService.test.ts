@@ -515,6 +515,56 @@ describe('InterpretationMinutesService', () => {
       expect(requests).toHaveLength(2)
     })
 
+    async function savedLongMinutes() {
+      agreeToKeep('on')
+      const sessionId = await hold(long)
+      await transcripts.list()
+      await start(sessionId)
+      expect((await ended()).phase).toBe('done')
+      const savedMinutes = await service.readMinutes(sessionId)
+      expect(savedMinutes).toMatchObject({ stored: true })
+      requests.length = 0
+      return { sessionId, savedMinutes }
+    }
+
+    it('keeps the saved version and sends nothing further when a replacement is cancelled during merge', async () => {
+      const { sessionId, savedMinutes } = await savedLongMinutes()
+      const aborted = vi.fn()
+      serve(long, ({ kind }, signal) => {
+        if (kind === 'merge') return new Promise<Response>(() => signal?.addEventListener('abort', aborted))
+      })
+      await start(sessionId)
+      await vi.waitFor(() => expect(requests.at(-1)?.kind).toBe('merge'))
+      const sent = requests.length
+      service.cancel()
+      const state = await ended()
+      expect(state.phase).toBe('cancelled')
+      expect(pointsOf(state.minutes, 'tasks')).toHaveLength(15)
+      expect(aborted).toHaveBeenCalledOnce()
+      expect(requests).toHaveLength(sent)
+      expect(await service.readMinutes(sessionId)).toEqual(savedMinutes)
+    })
+
+    it('keeps the saved version and stops sending if quota runs out during correction', async () => {
+      const { sessionId, savedMinutes } = await savedLongMinutes()
+      serve(long, (request) => {
+        if (request.kind === 'correction') return refuse(402, 'Insufficient balance')()
+        if (requests.length === 1) {
+          return reply(
+            lines(
+              ...answerLikeAModel(long, request).slice(0, -1),
+              { section: 'decisions', text: 'They pay 77 million', sources: [1] },
+              { section: 'end' }
+            )
+          )
+        }
+      })
+      await start(sessionId)
+      expect(await ended()).toMatchObject({ phase: 'failed', reason: 'no_credit' })
+      expect(requests.map(({ kind }) => kind)).toEqual(['part', 'correction'])
+      expect(await service.readMinutes(sessionId)).toEqual(savedMinutes)
+    })
+
     it('can be cancelled during the pause before another try', async () => {
       failFrom(1, refuse(503, 'Service unavailable'))
       await start(await hold(long))

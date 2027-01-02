@@ -2677,6 +2677,7 @@
   "interpretation.caption.notice.gap_direction_change": "언어가 바뀌어 {{seconds}}초 동안 자막이 없습니다.",
   "interpretation.caption.notice.gap_not_recognized": "인식하지 못한 말이 있어 {{seconds}}초 동안 자막이 없습니다.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}}초 분량의 말이 번역되지 않았습니다.",
+  "interpretation.caption.notice.gap_other": "{{seconds}}초 동안 자막이 없습니다.",
   "interpretation.caption.notice.listening": "듣고 있습니다. 누군가 말하면 자막이 나타납니다.",
   "interpretation.caption.notice.no_signal": "소리가 들어오지 않습니다. 마이크가 음소거되어 있는지 확인하세요.",
   "interpretation.caption.notice.noise": "소리는 있지만 말하는 사람이 없습니다.",

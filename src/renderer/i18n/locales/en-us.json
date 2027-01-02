@@ -2677,6 +2677,7 @@
   "interpretation.caption.notice.gap_direction_change": "The language changed. {{seconds}} s have no captions.",
   "interpretation.caption.notice.gap_not_recognized": "Some speech was not recognized. {{seconds}} s have no captions.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s of speech were not translated.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s have no captions.",
   "interpretation.caption.notice.listening": "Listening. Captions appear when someone speaks.",
   "interpretation.caption.notice.no_signal": "No sound is coming in. Check whether the microphone is muted.",
   "interpretation.caption.notice.noise": "There is sound, but nobody is speaking.",

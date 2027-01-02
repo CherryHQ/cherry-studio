@@ -2677,6 +2677,7 @@
   "interpretation.caption.notice.gap_direction_change": "Đã đổi ngôn ngữ. {{seconds}} giây không có phụ đề.",
   "interpretation.caption.notice.gap_not_recognized": "Một phần lời nói không được nhận dạng. {{seconds}} giây không có phụ đề.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} giây lời nói chưa được dịch.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} giây không có phụ đề.",
   "interpretation.caption.notice.listening": "Đang nghe. Phụ đề xuất hiện khi có người nói.",
   "interpretation.caption.notice.no_signal": "Không có âm thanh. Hãy kiểm tra xem micrô có bị tắt tiếng không.",
   "interpretation.caption.notice.noise": "Có âm thanh nhưng không ai đang nói.",
