@@ -1208,17 +1208,19 @@ function preserveViewportFixedElements(doc: Document, win: Window): () => void {
           (Number.parseFloat(style.left) || el.offsetLeft - (Number.parseFloat(style.marginLeft) || 0)) + win.scrollX,
         top: (Number.parseFloat(style.top) || el.offsetTop - (Number.parseFloat(style.marginTop) || 0)) + win.scrollY,
         width: style.width,
-        height: style.height
+        height: style.height,
+        margin: style.margin
       }
     ]
   })
-  for (const { el, left, top, width, height } of fixed) {
+  for (const { el, left, top, width, height, margin } of fixed) {
     el.style.setProperty('left', `${left}px`, 'important')
     el.style.setProperty('top', `${top}px`, 'important')
     el.style.setProperty('right', 'auto', 'important')
     el.style.setProperty('bottom', 'auto', 'important')
     el.style.setProperty('width', width, 'important')
     el.style.setProperty('height', height, 'important')
+    el.style.setProperty('margin', margin, 'important')
   }
   return () => {
     for (const { el, original } of fixed) {

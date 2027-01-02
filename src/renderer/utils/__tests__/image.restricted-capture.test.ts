@@ -429,6 +429,29 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
     }
   )
 
+  it('keeps resolved auto margins when freezing centered fixed content', async () => {
+    const html =
+      '<div id="notice" style="position:fixed;left:0;right:0;top:100px;width:100px;height:20px;margin:0 auto">Delayed</div>'
+    const { svgDoc, doc } = await captureSerializedSvg(
+      html,
+      (frameDoc, win) => {
+        const getComputedStyle = win.getComputedStyle.bind(win)
+        win.getComputedStyle = (element) => {
+          const style = getComputedStyle(element)
+          // jsdom has no layout engine to resolve an auto margin against the 400px viewport.
+          if (element === frameDoc.querySelector('#notice'))
+            Object.defineProperty(style, 'margin', { value: '0px 150px' })
+          return style
+        }
+      },
+      { preserveViewportFixedElements: true }
+    )
+
+    expect(svgDoc.querySelector<HTMLElement>('#notice')!.style.marginLeft).toBe('150px')
+    expect(svgDoc.querySelector<HTMLElement>('#notice')!.style.marginRight).toBe('150px')
+    expect(doc.body.innerHTML).toBe(html)
+  })
+
   it('translates direct children of a scrolled table container and restores scroll after clamping', async () => {
     const { svgDoc, doc } = await captureSerializedSvg(
       '<div id="wrap" style="height:120px;overflow-y:auto"><table id="report-table"><tbody><tr><td>W2</td></tr></tbody></table></div>',
