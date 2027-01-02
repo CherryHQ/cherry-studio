@@ -389,39 +389,41 @@ describe('runFileSweep (FS-level)', () => {
     await expect(stat(orphanedTmpPath)).rejects.toThrow(/ENOENT/)
   })
 
-  it('rechecks a tmp-shaped blob retained after the initial DB snapshot', async () => {
-    const id = '019606a0-0000-7000-8000-00000000ee55'
-    const ext = 'tmp-22222222-2222-4222-8222-aaaaaaaaaaaa'
-    const physicalPath = path.join(filesDir, `${id}.${ext}`)
-    await writeFile(physicalPath, 'published')
-    const now = Date.now()
-    const ancient = (now - 10 * 60 * 1000) / 1000
-    await utimes(physicalPath, ancient, ancient)
+  it.each(['txt', 'tmp-22222222-2222-4222-8222-aaaaaaaaaaaa'])(
+    'rechecks a .%s blob retained after the initial DB snapshot',
+    async (ext) => {
+      const id = '019606a0-0000-7000-8000-00000000ee55'
+      const physicalPath = path.join(filesDir, `${id}.${ext}`)
+      await writeFile(physicalPath, 'published')
+      const now = Date.now()
+      const ancient = (now - 10 * 60 * 1000) / 1000
+      await utimes(physicalPath, ancient, ancient)
 
-    const report = await runFileSweep({
-      fileEntryService,
-      now: () => {
-        dbh.db
-          .insert(fileEntryTable)
-          .values({
-            id,
-            origin: 'internal',
-            name: 'published',
-            ext,
-            size: 9,
-            cleanupPolicy: 'manual',
-            createdAt: now,
-            updatedAt: now
-          })
-          .run()
-        return now
-      }
-    })
+      const report = await runFileSweep({
+        fileEntryService,
+        now: () => {
+          dbh.db
+            .insert(fileEntryTable)
+            .values({
+              id,
+              origin: 'internal',
+              name: 'published',
+              ext,
+              size: 9,
+              cleanupPolicy: 'manual',
+              createdAt: now,
+              updatedAt: now
+            })
+            .run()
+          return now
+        }
+      })
 
-    expect(report).toMatchObject({ outcome: 'completed', plannedDeleteCount: 1, actualDeleteCount: 0 })
-    expect((await stat(physicalPath)).size).toBe(9)
-    expect(fileEntryService.getById(id)).toMatchObject({ ext, cleanupPolicy: 'manual' })
-  })
+      expect(report).toMatchObject({ outcome: 'completed', plannedDeleteCount: 1, actualDeleteCount: 0 })
+      expect((await stat(physicalPath)).size).toBe(9)
+      expect(fileEntryService.getById(id)).toMatchObject({ ext, cleanupPolicy: 'manual' })
+    }
+  )
 
   it('counts and deletes more than 20 old orphan files when bypassing the safety threshold', async () => {
     const ids = Array.from({ length: 25 }, (_, i) => `019606a0-0000-7000-8000-${String(i).padStart(12, '0')}`)
@@ -603,7 +605,7 @@ describe('runFileSweep (FS-level)', () => {
     }
   })
 
-  it('cleans a small batch of old orphan files', async () => {
+  it('cleans a batch without rebuilding the full entry snapshot per unlink', async () => {
     const ids = Array.from({ length: 5 }, (_, i) => `019606a0-0000-7000-8000-${String(i + 200).padStart(12, '0')}`)
     const ancient = (Date.now() - 10 * 60 * 1000) / 1000
     for (const id of ids) {
@@ -612,9 +614,11 @@ describe('runFileSweep (FS-level)', () => {
       await utimes(p, ancient, ancient)
     }
 
+    const snapshots = vi.spyOn(fileEntryService, 'listAllIds')
     const report = await runFileSweep({ fileEntryService })
     expect(report.outcome).toBe('completed')
     expect(report.actualDeleteCount).toBe(5)
+    expect(snapshots).toHaveBeenCalledTimes(1)
   })
 
   // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX directory permissions to make unlink fail.

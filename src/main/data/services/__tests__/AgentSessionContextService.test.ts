@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
@@ -515,6 +515,57 @@ describe('native association transactions', () => {
       .prepare('SELECT searchable_text FROM agent_session_message_fts WHERE agent_session_message_fts MATCH ?')
       .all('HandoffSecretFromAgent')
     expect(ftsMatches).toEqual([])
+  })
+
+  it('stops traversing sibling branches once every store claim is selectable', () => {
+    const store = contexts.createDurableStoreTx(dbh.db, 'branches.sqlite', 'bound')
+    const root = ensureAgentSessionRootTx(dbh.db, 'session')
+    const claims = ['1', '2'].map((nativeThreadId) =>
+      dbh.db
+        .insert(agentSessionContextTable)
+        .values({
+          sessionId: 'session',
+          runtimeKind: 'pi-durable',
+          durableStoreId: store.id,
+          nativeThreadId,
+          status: 'active'
+        })
+        .returning()
+        .get()
+    )
+    for (let i = 0; i < 12; i++) {
+      insertAgentSessionMessages(dbh.db, {
+        id: `leaf-${i}`,
+        sessionId: 'session',
+        parentId: root,
+        contextId: claims[i === 0 ? 0 : 1].id,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [] }
+      })
+    }
+    dbh.db.update(agentSessionTable).set({ activeNodeId: 'leaf-0' }).where(eq(agentSessionTable.id, 'session')).run()
+
+    const prepare = vi.spyOn(dbh.sqlite, 'prepare')
+    try {
+      const snapshot = contexts.readDurableStoreRetentionTx(dbh.db, store.id)
+      expect(snapshot.contexts).toHaveLength(2)
+      expect(snapshot.contexts.every((claim) => claim.isSelectableHead)).toBe(true)
+      const walks = prepare.mock.calls.filter(([sql]) => /WITH RECURSIVE path/i.test(sql))
+      expect(walks.length).toBeLessThanOrEqual(6)
+
+      dbh.db
+        .update(agentSessionContextTable)
+        .set({ handoffStatus: 'pending', handoffCutoffMessageId: root })
+        .where(eq(agentSessionContextTable.sessionId, 'session'))
+        .run()
+      prepare.mockClear()
+      const pending = contexts.readDurableStoreRetentionTx(dbh.db, store.id)
+      expect(pending.contexts).toEqual(snapshot.contexts)
+      expect(prepare.mock.calls.some(([sql]) => /WITH RECURSIVE path/i.test(sql))).toBe(false)
+    } finally {
+      prepare.mockRestore()
+    }
   })
 
   it('tolerates malformed message data JSON and context projection_state JSON without crashing', () => {

@@ -466,6 +466,8 @@ export class AgentWorkspaceStorageService extends BaseService {
     quiesce: Quiesce,
     options: { pack?: () => Promise<void> } = {}
   ): Promise<void> {
+    // Active workspaces only need recovery when a journal exists. Revalidate it under the reservation.
+    if (lifecycle === 'active' && !(await storage.workspaceStat(`${workspace.path}.storage.json`))) return
     let packNeeded = false
     await this.withSystemWorkspaceStorage(workspace.path, async () => {
       const root = application.getPath('feature.agents.system_workspaces')
