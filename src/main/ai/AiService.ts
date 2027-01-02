@@ -114,6 +114,7 @@ import {
   upstreamBodyLimit
 } from './messages/outboundMediaBudget'
 import { applyHttpTrace } from './observability'
+import { usesServerReasoningDefault } from './provider/chatReasoningDefault'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
 import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
@@ -2432,11 +2433,7 @@ export class AiService extends BaseService {
          * @why Some custom OpenAI-compatible servers reject explicit reasoning_effort='none' even though default-effort generation succeeds
          * @revisit If OpenAI-compatible servers universally accept or ignore reasoning_effort='none'
          */
-        const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
-        const useServerReasoningDefault =
-          (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
-          (provider.presetProviderId === undefined ||
-            !providerRegistryService.isRegistryProvider(provider.presetProviderId))
+        const useServerReasoningDefault = usesServerReasoningDefault(provider, model)
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.

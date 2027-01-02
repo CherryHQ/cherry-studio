@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WindowType } from '@main/core/window/types'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 const mocks = vi.hoisted(() => ({
   generateText: vi.fn(),
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   getMessageById: vi.fn(),
   getModelByKey: vi.fn(),
   getProviderByProviderId: vi.fn(),
+  isRegistryProvider: vi.fn(),
   getAgent: vi.fn(),
   getSession: vi.fn(),
   updateSession: vi.fn()
@@ -53,6 +55,12 @@ vi.mock('@data/services/ModelService', () => ({
 vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.getProviderByProviderId
+  }
+}))
+
+vi.mock('@data/services/ProviderRegistryService', () => ({
+  providerRegistryService: {
+    isRegistryProvider: mocks.isRegistryProvider
   }
 }))
 
@@ -122,6 +130,7 @@ describe('TopicNamingService', () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'openai::gpt-4o-mini')
     mocks.getModelByKey.mockReturnValue({ id: 'openai::gpt-4o-mini' })
     mocks.getProviderByProviderId.mockReturnValue({ authMethods: ['api-key'] })
+    mocks.isRegistryProvider.mockReturnValue(false)
     mockRenameInputs()
   })
 
@@ -146,7 +155,21 @@ describe('TopicNamingService', () => {
     )
   })
 
-  it('leaves reasoning un-emitted for assistant-less title requests', async () => {
+  it('leaves reasoning un-emitted for unregistered Chat Completions title requests', async () => {
+    const uniqueModelId = 'claude-gateway::claude-sonnet-4-6' as const
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', uniqueModelId)
+    mocks.getModelByKey.mockReturnValue({ id: uniqueModelId })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'claude-gateway',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://gateway.test/v1'
+        }
+      }
+    })
+
     await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
       role: 'assistant',
       parts: [{ type: 'text', text: 'Assistant response' }]
@@ -155,6 +178,46 @@ describe('TopicNamingService', () => {
     const request = mocks.generateText.mock.calls[0][0]
     expect(request).not.toHaveProperty('assistantId')
     expect(request).not.toHaveProperty('reasoningEffort')
+  })
+
+  it('keeps explicit reasoning off for registered Chat Completions title requests', async () => {
+    const uniqueModelId = 'deepseek::deepseek-flash' as const
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', uniqueModelId)
+    mocks.getModelByKey.mockReturnValue({ id: uniqueModelId })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'deepseek',
+      presetProviderId: 'deepseek',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek' } }
+    })
+    mocks.isRegistryProvider.mockImplementation((providerId: string) => providerId === 'deepseek')
+
+    await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Assistant response' }]
+    } as never)
+
+    const request = mocks.generateText.mock.calls[0][0]
+    expect(request).not.toHaveProperty('assistantId')
+    expect(request).toMatchObject({ uniqueModelId, reasoningEffort: 'none' })
+  })
+
+  it('keeps explicit reasoning off for non-Chat-Completions title requests', async () => {
+    const uniqueModelId = 'claude-relay::claude-sonnet-4-6' as const
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', uniqueModelId)
+    mocks.getModelByKey.mockReturnValue({ id: uniqueModelId })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'claude-relay',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'anthropic' } }
+    })
+
+    await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Assistant response' }]
+    } as never)
+
+    expect(mocks.generateText.mock.calls[0][0]).toMatchObject({ uniqueModelId, reasoningEffort: 'none' })
   })
 
   it('uses the quick assistant model for normal chat summary naming', async () => {

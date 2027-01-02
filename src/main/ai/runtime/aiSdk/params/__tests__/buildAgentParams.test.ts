@@ -4407,6 +4407,106 @@ describe('buildAgentParams assistant-less reasoning', () => {
 
     expect(result.options.providerOptions).toBeUndefined()
   })
+
+  it('leaves reasoning un-emitted on assistant-less unregistered Chat Completions requests', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'claude-gateway',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' }
+      }
+    })
+    const model = makeModel({
+      id: 'claude-gateway::claude-sonnet-4-6',
+      providerId: provider.id,
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'auto'] }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model
+    })
+
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createOpenAICompatible({
+      name: provider.id,
+      baseURL: 'https://gateway.test/v1',
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body))
+        throw new Error('request captured')
+      }
+    }).chatModel('claude-sonnet-4-6')
+
+    await expect(
+      sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Summarize.' }] }],
+        providerOptions: result.options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+    expect(body).not.toHaveProperty('reasoning_effort')
+    expect(result.options.providerOptions).toBeUndefined()
+  })
+
+  it('serializes explicit off on assistant-less DeepSeek Chat Completions requests', async () => {
+    const requests: { url: string; body: Record<string, unknown> }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        id: 'test',
+        created: 0,
+        model: 'deepseek-flash',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: {
+        providerId: 'deepseek',
+        providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
+      },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'deepseek',
+      presetProviderId: 'deepseek',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          adapterFamily: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1'
+        }
+      }
+    })
+    const model = makeModel({
+      id: 'deepseek::deepseek-flash',
+      providerId: 'deepseek',
+      apiModelId: 'deepseek-flash',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'auto'] }
+    })
+
+    const { sdkConfig, options } = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'none' },
+      signal: undefined,
+      provider,
+      model
+    })
+    await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+      model: sdkConfig.modelId,
+      prompt: 'hello',
+      providerOptions: options.providerOptions
+    })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].body).toHaveProperty('thinking', { type: 'disabled' })
+  })
 })
 
 /**
