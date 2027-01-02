@@ -53,9 +53,12 @@ export function LocalAgentCliConfig({
   const deepSeekStatus = useSharedCacheValue('feature.deepseek_harness.status')
   const [stopping, setStopping] = useState(false)
   const dirty = JSON.stringify(files) !== JSON.stringify(original)
+  // Only an open editor can hold an unsaved draft: saving and a confirmed discard both close it
+  // without rewriting `original`, and the trigger stays mounted, so report the session, not the diff.
+  const draftDirty = open && dirty
   useEffect(() => {
-    onDirtyChange?.(dirty)
-  }, [dirty, onDirtyChange])
+    onDirtyChange?.(draftDirty)
+  }, [draftDirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
   const service =
     tool === CodeCli.HERMES

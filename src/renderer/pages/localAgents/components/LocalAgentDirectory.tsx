@@ -372,8 +372,9 @@ export function LocalAgentDirectory({
   }, [selectedAgentPrefReady, committedEntryId])
   // The persisted selection can outlive its entry (e.g. a custom agent deleted outside
   // this page); fall back to the user's top listed entry rather than render a blank
-  // detail pane. Archived agents still resolve here on purpose: the page shows their
-  // details when deep-linked, so they count as existing.
+  // detail pane. Existence is judged against the listed entries, not the broad ones: an
+  // archived custom agent is still resolvable by an explicit deep link (that path returns
+  // above), but a stale persisted id must not keep the pane on it after it left the list.
   useEffect(() => {
     // A route-requested entry may load late; the page waits for it, so never reset it.
     // Archived agents resolve through their own query, so wait for both before concluding
@@ -388,7 +389,7 @@ export function LocalAgentDirectory({
       selected === 'custom-new'
     )
       return
-    if (selectionExists(selected, entries)) return
+    if (selectionExists(selected, listedEntries)) return
     const fallback = fallbackSelectedId(listedEntries)
     if (fallback) setSelected(fallback)
   }, [

@@ -1446,6 +1446,21 @@ describe('local agent settings navigation', () => {
     expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', 'cursor')
   })
 
+  it('falls back to the top listed entry when the saved custom agent is archived', async () => {
+    navigation.search = {}
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'archived-custom')
+    mockPreferenceState.set('feature.code_cli.agent_order', ['codex', 'cursor'])
+    MockUseDataApiUtils.mockQueryData('/agents', {
+      items: [{ ...localAgent('Archived custom', {}, 'archived-custom'), deletedAt: '2027-01-01T00:00:00Z' }],
+      total: 1,
+      page: 1
+    })
+    // The archived agent still resolves by an explicit deep link, but a route-free visit must not
+    // keep the pane on an entry that left the list; it falls back to the user's top entry.
+    render(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+  })
+
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<LocalAgentDirectory />)
