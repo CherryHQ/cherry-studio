@@ -274,6 +274,17 @@ describe('HtmlArtifactView', () => {
     })
   })
 
+  it('keeps the raster failure as the cause of the export abort', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockRejectedValueOnce(new Error('iframe raster exploded'))
+
+    const event = new ImageCaptureEvent()
+    expect(event.preparations).toHaveLength(1)
+    const failure = await event.preparations[0].catch((error: Error) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe('Restricted HTML preview image capture failed')
+    expect(((failure as Error).cause as Error).message).toBe('iframe raster exploded')
+  })
+
   it('restores the iframe after a successful snapshot preparation', async () => {
     vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
     render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
