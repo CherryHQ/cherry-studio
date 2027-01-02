@@ -26,6 +26,25 @@ describe('serializeError', () => {
     }
   })
 
+  it('preserves the current SSE rate limit after a moderated attempt across provider wrappers', () => {
+    const frame = `data: ${JSON.stringify({
+      error: { code: 'rate_limit_exceeded', message: 'Try later.' },
+      previousAttempt: { code: 'data_inspection_failed' }
+    })}`
+    const api = new APICallError({
+      message: 'Bad Request',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: frame
+    })
+    const retry = new RetryError({ message: 'Failed', reason: 'maxRetriesExceeded', errors: [api] })
+    const plain = { status: 400, message: 'Bad Request', error: { message: frame, code: 'bad_request' } }
+    for (const error of [serializeError(api), serializeError(retry).lastError, serializeError(plain)]) {
+      expect(error).toMatchObject({ providerErrorCategory: 'rate_limit', providerErrorCodeCategory: 'rate_limit' })
+    }
+  })
+
   it('retains structured recovery categories without exposing provider fields', () => {
     const payload = { message: 'Bad Request', code: 'invalid_api_key', prompt: 'private prompt' }
     const api = new APICallError({
