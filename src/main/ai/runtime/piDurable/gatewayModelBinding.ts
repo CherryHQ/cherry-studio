@@ -336,19 +336,24 @@ export async function createPiGatewayModelBinding(
   const registered = modelRuntime.getModel(providerName, modelId)
   if (!registered) throw new Error(`Pi gateway model ${modelId} was not registered`)
   // Pi normally reserves 16K plus 32K for background compaction, which a small window cannot afford: even the
-  // first tool exchange crosses both thresholds in a local 32K slot. Size the reserve and the retained tail
-  // from the model itself, so every provider gets budgets its own window can hold.
+  // first tool exchange crosses both thresholds in a local 32K slot. Size that slot's reserve and retained
+  // tail from the model itself.
+  // Only a local slot is Cherry's to size: it owns that model's window, and it schedules no background
+  // compaction of its own. A remote model keeps Pi's defaults, because overriding them would stack Cherry's
+  // reserve on top of Pi's background compaction and start summarizing mid-turn.
   const { reserveTokens, keepRecentTokens } = resolvePiCompactionSettings(model)
-  const compaction = {
-    modelOverrides: {
-      [registered.provider + '/' + registered.id]: {
-        reserveTokens,
-        keepRecentTokens,
-        // A local slot schedules no background compaction of its own.
-        ...(provider.id === LOCAL_LLM_PROVIDER_ID ? { backgroundTokens: 0 } : {})
-      }
-    }
-  }
+  const compaction =
+    provider.id === LOCAL_LLM_PROVIDER_ID
+      ? {
+          modelOverrides: {
+            [registered.provider + '/' + registered.id]: {
+              reserveTokens,
+              keepRecentTokens,
+              backgroundTokens: 0
+            }
+          }
+        }
+      : undefined
   return { modelRuntime, model: registered, compaction, ...(onRetry && { onRetry }) }
 }
 

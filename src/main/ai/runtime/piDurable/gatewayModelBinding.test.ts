@@ -450,7 +450,7 @@ it('keeps space for the first local tool result and its answer in a 32K slot', a
   expect(available).toBeGreaterThan(policy!.keepRecentTokens!)
 })
 
-it('sizes compaction budgets from the model window for a non-local provider', async () => {
+it('leaves a non-local provider on the Pi compaction defaults', async () => {
   const provider = ProviderSchema.parse({
     isEnabled: true,
     apiKeys: [],
@@ -481,13 +481,9 @@ it('sizes compaction budgets from the model window for a non-local provider', as
   })
   registerGatewayModels(provider, [model])
   const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
-  const policy = binding.compaction?.modelOverrides?.[binding.model.provider + '/' + binding.model.id]
-  // Sizing reaches every provider, not only the local slot: Pi's 16K plus 32K defaults do not fit a small window.
-  expect(policy).toBeDefined()
-  expect(policy!.reserveTokens).toBeGreaterThanOrEqual(8192)
-  expect(policy!.reserveTokens! + policy!.keepRecentTokens! + 8192).toBeLessThanOrEqual(binding.model.contextWindow)
-  // Only a local slot turns background compaction off.
-  expect(policy!.backgroundTokens).toBeUndefined()
+  // Cherry sizes compaction only for the local slot. A remote model keeps Pi's budgets, because adding Cherry's
+  // reserve on top of Pi's background compaction makes it summarize mid-turn on a small window.
+  expect(binding.compaction).toBeUndefined()
 })
 
 it.each([{ capabilities: ['image-recognition'] }, { capabilities: [], inputModalities: ['image'] }])(
