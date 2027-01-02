@@ -7,6 +7,16 @@ const LONGEST_OBJECT = 6_000
 const LONGEST_LEFTOVER = 1_000
 
 const optionalText = z.string().trim().min(1).max(200).nullish().catch(undefined)
+export const SourceNumberSchema = z
+  .union([
+    z.number(),
+    z
+      .string()
+      .regex(/^[1-9]\d*$/)
+      .transform(Number)
+  ])
+  .pipe(z.int().positive())
+export const SourcesSchema = z.array(SourceNumberSchema)
 
 /** One point as the model wrote it. Nothing in it has been checked. */
 export const DraftPointSchema = z.object({
@@ -16,8 +26,7 @@ export const DraftPointSchema = z.object({
   owner: optionalText,
   due: optionalText,
   dueQuote: optionalText,
-  /** An unusable list is an empty one, which the check then names as the problem. */
-  sources: z.array(z.coerce.number()).catch([])
+  sources: SourcesSchema.default([])
 })
 export type DraftPoint = z.infer<typeof DraftPointSchema>
 
