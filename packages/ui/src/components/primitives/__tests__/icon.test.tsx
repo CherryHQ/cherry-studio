@@ -54,10 +54,11 @@ describe('Icon', () => {
   })
 
   it('adds lucide-custom alongside semantic tones so Buttons do not override icon color', () => {
-    const { container } = render(<Icon icon={FileDiff} tone="muted" />)
-    const svg = container.querySelector('svg')
+    const { container, rerender } = render(<Icon icon={FileDiff} tone="muted" />)
+    expect(container.querySelector('svg')).toHaveClass('lucide-custom', 'text-muted-foreground')
 
-    expect(svg).toHaveClass('lucide-custom', 'text-muted-foreground')
+    rerender(<Icon icon={FileDiff} tone="primary" />)
+    expect(container.querySelector('svg')).toHaveClass('lucide-custom', 'text-primary')
   })
 
   it('exposes an img role and clears aria-hidden when given an accessible label', () => {

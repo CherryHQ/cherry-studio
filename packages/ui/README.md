@@ -406,8 +406,9 @@ the wrapper's SVG selector. A size on the wrapper alone does not resize its SVG.
 button text color through `[&_.lucide:not(.lucide-custom)]:text-current`. This selector can override a foreground
 utility placed directly on the icon.
 
-For an intentionally different icon color, put **both** `lucide-custom` and the semantic foreground utility on the
-icon. For the built-in loading spinner, pass both through `loadingIconClassName`:
+For an intentionally different icon color, prefer [`<Icon />`](#icon) with a semantic `tone` (which adds
+`lucide-custom` and `strokeWidth={1.5}` automatically), or put **both** `lucide-custom` and the semantic foreground
+utility on the icon. For the built-in loading spinner, pass both through `loadingIconClassName`:
 
 ```tsx
 <Button variant="outline" loading={loading} loadingIconClassName="lucide-custom text-muted-foreground">
@@ -437,6 +438,22 @@ import { Icon } from '@cherrystudio/ui'
 - Decorative icons default to `aria-hidden="true"`; pass `aria-label` to expose `role="img"`.
 - `GenUiIcon` builds on this same contract so plugin and GenUI icons match host stroke weight and sizing without
   encoding visual tokens in layout helpers.
+
+### Icon
+
+Shared UI icon primitive that applies Cherry Studio's size tokens (`xs` `12px`, `sm` `14px`, `md` `16px`, `lg` `20px`, `xl` `24px`), default stroke width (`1.5`), semantic foreground tones (`default`, `muted`, `primary`, `info`, `success`, `warning`, `error`, `destructive`), and accessibility defaults (`aria-hidden` unless `aria-label` is supplied).
+
+```tsx
+import { Icon } from '@cherrystudio/ui'
+import { CheckCircle2, RefreshCw } from 'lucide-react'
+
+<Icon icon={CheckCircle2} size="sm" tone="success" />
+<Icon icon={RefreshCw} size="sm" className={cn(refreshing && 'motion-safe:animate-spin')} />
+```
+
+- Non-default `tone` values automatically include `lucide-custom` so semantic colors are preserved inside `Button` and other containers.
+- Use `<Icon />` for standalone semantic/status icons, cross-boundary plugin/GenUI icons, and any icon that would otherwise combine manual `size-*`, `strokeWidth`, and `lucide-custom text-*` classes.
+- Plain Lucide icons placed directly inside container primitives that already govern size and `currentColor` (`Button`, `ItemMedia`, menus) do not need an extra `<Icon />` wrapper.
 
 ### Input
 

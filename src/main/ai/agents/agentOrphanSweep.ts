@@ -25,6 +25,11 @@ const logger = loggerService.withContext('AgentOrphanSweep')
 /** Per-agent dirs are named by `agent.id` (uuid v4). */
 const AGENT_DIR_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** Whether the sweep ever reclaims this agent's data directory. A fixed id such as `cherry-support` is never a candidate. */
+export function isSweepableAgentDirectory(agentId: string): boolean {
+  return AGENT_DIR_NAME.test(agentId)
+}
+
 /** Artifacts touched within this window are presumed in-flight (file-sweep parity). */
 const FRESHNESS_GATE_MS = 5 * 60 * 1000
 
@@ -96,7 +101,7 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
     // Per entry: the roots can hold thousands of dirs, and a recursive rm is slow
     // enough that a cancel arriving mid-walk must not wait for the whole tree.
     signal?.throwIfAborted()
-    if (!entry.isDirectory() || !AGENT_DIR_NAME.test(entry.name) || agentIds.has(entry.name)) continue
+    if (!entry.isDirectory() || !isSweepableAgentDirectory(entry.name) || agentIds.has(entry.name)) continue
     if (await reclaimAgentDirectory(agentsRoot, entry.name, removed, options)) agentDirs++
   }
 

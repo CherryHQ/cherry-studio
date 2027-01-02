@@ -192,6 +192,18 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
       })
       cleanups.push(() => sub.dispose())
     }
+    const catalog = application.getExisting('McpCatalogService')
+    if (typeof catalog?.onSkillsObserved === 'function') {
+      const catalogSub = catalog.onSkillsObserved(({ serverId, hasEnabledSkills, scope }) => {
+        if (this.disposed) return
+        if (scope && scope.agentId !== this.input.agentId) return
+        const cached = this.skillPresenceByServer.get(serverId)
+        if (cached !== undefined && cached !== hasEnabledSkills) {
+          invalidateServer(serverId)
+        }
+      })
+      cleanups.push(() => catalogSub.dispose())
+    }
     const serverSub = mcpServerService.onChanged?.(({ serverId }) => {
       invalidateServer(serverId)
     })

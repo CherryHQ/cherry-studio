@@ -1,3 +1,7 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { and, count, eq, isNull } from 'drizzle-orm'
@@ -811,6 +815,142 @@ describe('KnowledgeService integration', () => {
       const rows = await baseRows()
       expect(rows).toHaveLength(2)
       expect(rows.some((row) => row.id === EXISTING_NOTE_ID)).toBe(true)
+    })
+
+    it('replace preserves an existing file when the replacement source is renamed before confirmation, and claims its name when present', async () => {
+      await seedCompletedBaseWithNote()
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-kb-replace-file-'))
+      try {
+        const sourcePath = path.join(tempDir, 'guide.md') as AbsoluteFilePath
+        const existingFileId = '0198f3f2-7d2b-7abc-8def-123456789abc'
+        await dbh.db.insert(knowledgeItemTable).values({
+          id: existingFileId,
+          baseId: COMPLETED_BASE_ID,
+          groupId: null,
+          type: 'file',
+          data: { source: sourcePath, relativePath: 'guide.md' as PosixRelativeFilePath },
+          status: 'completed',
+          error: null
+        })
+        fs.writeFileSync(sourcePath, 'updated text')
+        const service = new KnowledgeService()
+        const fileInput = { type: 'file' as const, data: { source: sourcePath, path: sourcePath } }
+
+        expect(await service.addItems(COMPLETED_BASE_ID, [fileInput], 'detect')).toEqual({
+          status: 'conflicts',
+          conflicts: [{ type: 'file', title: 'guide.md' }]
+        })
+
+        // Source disappears after conflict detection and before the user confirms Replace.
+        const renamedPath = path.join(tempDir, 'guide-renamed.md') as AbsoluteFilePath
+        fs.renameSync(sourcePath, renamedPath)
+
+        await expect(service.addItems(COMPLETED_BASE_ID, [fileInput], 'replace')).rejects.toMatchObject({
+          code: 'VALIDATION_ERROR'
+        })
+
+        let rows = await baseRows()
+        expect(rows.find((row) => row.id === existingFileId)).toMatchObject({ status: 'completed' })
+        expect(enqueueMock).not.toHaveBeenCalled()
+
+        // Restoring the source allows Replace to proceed and reuse the freed `guide.md` name.
+        fs.renameSync(renamedPath, sourcePath)
+        await expect(service.addItems(COMPLETED_BASE_ID, [fileInput], 'replace')).resolves.toEqual({ status: 'added' })
+
+        rows = await baseRows()
+        const replaced = rows.filter((row) => row.type === 'file')
+        expect(replaced).toHaveLength(1)
+        expect(replaced[0].id).not.toBe(existingFileId)
+        expect((replaced[0].data as { relativePath: string }).relativePath).toBe('guide.md')
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      }
+    })
+
+    it('replace preserves an existing folder and its child when a regular file takes the folder path', async () => {
+      await seedCompletedBaseWithNote()
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-kb-replace-dir-'))
+      try {
+        const folderPath = path.join(tempDir, 'docs')
+        const existingDirId = '0198f3f2-7d2c-7abc-8def-123456789abc'
+        const existingChildId = '0198f3f2-7d2d-7abc-8def-123456789abc'
+        await dbh.db.insert(knowledgeItemTable).values([
+          {
+            id: existingDirId,
+            baseId: COMPLETED_BASE_ID,
+            groupId: null,
+            type: 'directory',
+            data: { source: folderPath, relativePath: 'docs' as PosixRelativeFilePath },
+            status: 'completed',
+            error: null
+          },
+          {
+            id: existingChildId,
+            baseId: COMPLETED_BASE_ID,
+            groupId: existingDirId,
+            type: 'file',
+            data: { source: path.join(folderPath, 'a.md'), relativePath: 'docs/a.md' as PosixRelativeFilePath },
+            status: 'completed',
+            error: null
+          }
+        ])
+        fs.writeFileSync(folderPath, 'file in place of directory')
+        const service = new KnowledgeService()
+
+        await expect(
+          service.addItems(COMPLETED_BASE_ID, [{ type: 'directory', data: { source: folderPath } }], 'replace')
+        ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+
+        const rows = await baseRows()
+        expect(rows.find((row) => row.id === existingDirId)).toMatchObject({ status: 'completed' })
+        expect(rows.find((row) => row.id === existingChildId)).toMatchObject({ status: 'completed' })
+        expect(enqueueMock).not.toHaveBeenCalled()
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      }
+    })
+
+    it('replace ignores a missing earlier duplicate in the same batch when the last same-name input is readable', async () => {
+      await seedCompletedBaseWithNote()
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-kb-replace-dedup-'))
+      try {
+        const missingDir = path.join(tempDir, 'a')
+        const validDir = path.join(tempDir, 'b')
+        fs.mkdirSync(validDir)
+        const missingPath = path.join(missingDir, 'guide.md') as AbsoluteFilePath
+        const validPath = path.join(validDir, 'guide.md') as AbsoluteFilePath
+        fs.writeFileSync(validPath, 'kept body')
+        const existingFileId = '0198f3f2-7d2e-7abc-8def-123456789abc'
+        await dbh.db.insert(knowledgeItemTable).values({
+          id: existingFileId,
+          baseId: COMPLETED_BASE_ID,
+          groupId: null,
+          type: 'file',
+          data: { source: missingPath, relativePath: 'guide.md' as PosixRelativeFilePath },
+          status: 'completed',
+          error: null
+        })
+        const service = new KnowledgeService()
+
+        await expect(
+          service.addItems(
+            COMPLETED_BASE_ID,
+            [
+              { type: 'file', data: { source: missingPath, path: missingPath } },
+              { type: 'file', data: { source: validPath, path: validPath } }
+            ],
+            'replace'
+          )
+        ).resolves.toEqual({ status: 'added' })
+
+        const replaced = (await baseRows()).filter((row) => row.type === 'file')
+        expect(replaced).toHaveLength(1)
+        expect(replaced[0].id).not.toBe(existingFileId)
+        expect((replaced[0].data as { source: string; relativePath: string }).source).toBe(validPath)
+        expect((replaced[0].data as { source: string; relativePath: string }).relativePath).toBe('guide.md')
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      }
     })
   })
   describe('enableEmbeddingModel backfill', () => {

@@ -110,6 +110,7 @@ async function bundleCjs(entryCode: string, outputExtra: Record<string, unknown>
   const virtualEntry = resolve(repoRoot, '__telegram_bundle_probe__.ts')
   const loggerStub = '\0virtual:logger'
   const downloadStub = '\0virtual:downloadAsBase64'
+  const i18nStub = '\0virtual:i18n'
 
   const result = await build({
     root: repoRoot,
@@ -128,6 +129,7 @@ async function bundleCjs(entryCode: string, outputExtra: Record<string, unknown>
           if (id === virtualEntry) return id
           if (id === '@logger') return loggerStub
           if (id === '@main/utils/downloadAsBase64') return downloadStub
+          if (id === '@main/i18n') return i18nStub
           return null
         },
         load(id) {
@@ -135,6 +137,7 @@ async function bundleCjs(entryCode: string, outputExtra: Record<string, unknown>
           if (id === loggerStub) {
             return `export const loggerService = { withContext: () => ({ info() {}, warn() {}, error() {}, debug() {}, silly() {} }) };`
           }
+          if (id === i18nStub) return `export const t = (key) => key;`
           if (id === downloadStub) {
             return `
               export const MAX_FILE_SIZE_BYTES = 1024 * 1024;

@@ -3,6 +3,7 @@ import Image, { type ImageOptions } from '@tiptap/extension-image'
 import { ReactNodeViewRenderer } from '@tiptap/react'
 
 import ImagePlaceholderNodeView from '../components/placeholder/ImagePlaceholderNodeView'
+import { formatMarkdownDestination } from './markdownDestination'
 import { resolveImageSrc } from './resolveImageSrc'
 
 declare module '@tiptap/core' {
@@ -21,6 +22,11 @@ interface EnhancedImageOptions extends ImageOptions {
 
 // Enhanced Image extension that emits events for image upload
 export const EnhancedImage = Image.extend<EnhancedImageOptions>({
+  renderMarkdown(node) {
+    const { src, alt, title } = node.attrs ?? {}
+    return `![${alt ?? ''}](${formatMarkdownDestination(src ?? '', title)})`
+  },
+
   addOptions() {
     // @tiptap/extension-image@3.26 made `inline`/`resize` required options. Spreading the
     // optional `this.parent?.()` widens them to optional, so cast back to our extended

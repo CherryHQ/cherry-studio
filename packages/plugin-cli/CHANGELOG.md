@@ -1,5 +1,12 @@
 # @cherrystudio/plugin-cli
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [[`51ce341`](https://github.com/CherryHQ/cherry-studio/commit/51ce341b372ff4d31f0571f5104ab8e5262fde66)]:
+  - @cherrystudio/plugin-sdk@0.4.0
+
 ## 0.2.0
 
 ### Minor Changes

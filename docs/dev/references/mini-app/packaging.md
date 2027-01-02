@@ -27,7 +27,7 @@ shasum -a 256 icon.png          # paste into manifest.icon.sha256
 zip -r ../mygame.miniapp . -x '.*' -x '__MACOSX/*'
 ```
 
-"Compress the folder" archives (`mygame/manifest.json` under one top-level directory) are accepted: when the root has no `manifest.json` and exactly one top-level directory, the installer descends once. More than one top-level directory is refused rather than guessed.
+"Compress the folder" archives (`mygame/manifest.json` under one top-level directory) are accepted: when the root has no `manifest.json` and exactly one top-level directory, the installer descends once. macOS Archive Utility metadata (`__MACOSX/` and `.DS_Store`) is ignored for root detection and skipped during extraction, while still subject to the archive entry-table security checks. More than one top-level directory is refused rather than guessed.
 
 ### What the installer rejects
 

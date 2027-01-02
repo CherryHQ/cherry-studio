@@ -26,12 +26,17 @@ const mockBot = {
     sendMessage: vi.fn().mockResolvedValue(undefined),
     sendMessageDraft: vi.fn().mockResolvedValue(true),
     sendChatAction: vi.fn().mockResolvedValue(undefined),
-    sendDocument: vi.fn().mockResolvedValue(undefined)
+    sendDocument: vi.fn().mockResolvedValue(undefined),
+    getFile: vi.fn()
   },
   catch: vi.fn(),
   start: vi.fn(),
   stop: vi.fn().mockResolvedValue(undefined)
 }
+
+const downloads = vi.hoisted(() => ({ downloadImageAsBase64: vi.fn(), downloadFileAsBase64: vi.fn() }))
+
+vi.mock('@main/utils/downloadAsBase64', () => ({ ...downloads, MAX_FILE_SIZE_BYTES: 100 * 1024 * 1024 }))
 
 vi.mock('grammy', () => {
   class MockInputFile {
@@ -50,6 +55,8 @@ vi.mock('grammy', () => {
 
 import { Bot, type HttpError as GrammyHttpError, InputFile } from 'grammy'
 
+import { t } from '@main/i18n'
+
 import { createTelegramAdapter } from '../telegram/TelegramAdapter'
 import { connectWithRuntime } from './connectWithRuntime'
 
@@ -65,6 +72,11 @@ describe('TelegramAdapter', () => {
     mockBot.api.sendMessageDraft.mockClear().mockResolvedValue(true)
     mockBot.api.sendChatAction.mockClear().mockResolvedValue(undefined)
     mockBot.api.sendDocument.mockClear().mockResolvedValue(undefined)
+    mockBot.api.getFile.mockReset().mockResolvedValue({ file_path: 'media/file_1' })
+    downloads.downloadImageAsBase64.mockReset().mockResolvedValue({ data: 'YQ==', media_type: 'image/png' })
+    downloads.downloadFileAsBase64
+      .mockReset()
+      .mockResolvedValue({ filename: 'report.pdf', data: 'YQ==', media_type: 'application/octet-stream', size: 1 })
     mockBot.catch.mockClear()
     mockBot.start.mockReset().mockImplementation(async (options) => {
       await options?.onStart?.({})
@@ -662,6 +674,96 @@ describe('TelegramAdapter', () => {
       userId: '456',
       userName: 'TestUser',
       text: 'Hello bot'
+    })
+  })
+
+  describe('attachments that do not arrive', () => {
+    const media = {
+      photo: { photo: [{ file_id: 'small' }, { file_id: 'large' }] },
+      document: { document: { file_id: 'doc', file_name: 'report.pdf', mime_type: 'application/pdf', file_size: 1 } }
+    }
+
+    async function receive(kind: keyof typeof media, message: Record<string, unknown> = {}) {
+      const adapter = createAdapter()
+      await adapter.connect()
+      const onMessage = vi.fn()
+      adapter.on('message', onMessage)
+      const handler = mockBot.on.mock.calls.find(([event]) => event === `message:${kind}`)![1]
+      await handler({
+        chat: { id: 123 },
+        from: { id: 456, first_name: 'User' },
+        message: { message_id: 7, ...media[kind], ...message }
+      })
+      return { adapter, onMessage }
+    }
+
+    function expectNotice(key: 'common.channel_attachment_dropped' | 'common.channel_message_dropped') {
+      expect(mockBot.api.sendMessage).toHaveBeenCalledTimes(1)
+      const [chatId, text, options] = mockBot.api.sendMessage.mock.calls[0]
+      expect(chatId).toBe('123')
+      expect(text.replaceAll('\\', '')).toBe(t(key))
+      expect(options).toMatchObject({ reply_parameters: { message_id: 7 } })
+    }
+
+    it.each(['photo', 'document'] as const)('asks the sender to retry when a %s sent alone is lost', async (kind) => {
+      // What Telegram answers for any file over the 20 MB Bot API download limit.
+      mockBot.api.getFile.mockRejectedValue(new Error('400: Bad Request: file is too big'))
+
+      const { onMessage } = await receive(kind)
+
+      expect(onMessage).not.toHaveBeenCalled()
+      expectNotice('common.channel_message_dropped')
+    })
+
+    it.each(['photo', 'document'] as const)('delivers the caption and reports the lost %s', async (kind) => {
+      downloads.downloadImageAsBase64.mockResolvedValue(null)
+      downloads.downloadFileAsBase64.mockResolvedValue(null)
+
+      const { onMessage } = await receive(kind, { caption: 'Summarize this' })
+
+      expect(onMessage).toHaveBeenCalledWith({
+        chatId: '123',
+        userId: '456',
+        userName: 'User',
+        text: 'Summarize this'
+      })
+      expectNotice('common.channel_attachment_dropped')
+    })
+
+    it('keeps the caption of a document over the size limit', async () => {
+      const { onMessage } = await receive('document', {
+        caption: 'Summarize this',
+        document: { ...media.document.document, file_size: 101 * 1024 * 1024 }
+      })
+
+      expect(mockBot.api.getFile).not.toHaveBeenCalled()
+      expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'Summarize this' }))
+      expectNotice('common.channel_attachment_dropped')
+    })
+
+    it('still delivers the caption when the notice cannot be sent', async () => {
+      mockBot.api.getFile.mockRejectedValue(new Error('offline'))
+      mockBot.api.sendMessage.mockRejectedValue(new Error('offline'))
+
+      const { onMessage } = await receive('photo', { caption: 'Summarize this' })
+
+      expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'Summarize this' }))
+      await vi.waitFor(() =>
+        expect(loggerMocks.warn).toHaveBeenCalledWith('Failed to send Telegram attachment notice', expect.anything())
+      )
+    })
+
+    it('sends no notice when the attachment arrives', async () => {
+      const photo = await receive('photo')
+      expect(photo.onMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ text: '', images: [{ data: 'YQ==', media_type: 'image/png' }] })
+      )
+      mockBot.on.mockClear()
+      const document = await receive('document')
+      expect(document.onMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ files: [expect.objectContaining({ media_type: 'application/pdf' })] })
+      )
+      expect(mockBot.api.sendMessage).not.toHaveBeenCalled()
     })
   })
 

@@ -1,6 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 
-import { usePreference } from '@data/hooks/usePreference'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
@@ -15,6 +14,7 @@ import {
   type ModelListCapabilityCounts,
   type ModelListFilter
 } from './modelListDerivedState'
+import { useDefaultModelIds } from './useDefaultModelIds'
 
 export interface ModelListGroupItem {
   model: Model
@@ -103,24 +103,13 @@ export function useProviderModelList({
     }
   )
   const { deleteModel, deleteModels } = useModelMutations()
-  const [defaultModelId] = usePreference('chat.default_model_id')
-  const [quickAssistantModelId] = usePreference('feature.quick_assistant.model_id')
-  const [translateModelId] = usePreference('feature.translate.model_id')
   const [searchInputText, setSearchInputText] = useState('')
   const searchText = useDeferredValue(searchInputText)
   const [selectedFilter, setSelectedFilter] = useState<ModelListFilter>('all')
   const [editingModel, setEditingModel] = useState<Model | null>(null)
   const [optimisticDeletedByModelId, setOptimisticDeletedByModelId] = useState<Record<string, true>>({})
   const [pendingModelIdMap, setPendingModelIdMap] = useState<Record<string, true>>({})
-  const defaultModelIds = useMemo(
-    () =>
-      new Set(
-        [defaultModelId, quickAssistantModelId, translateModelId].filter(
-          (modelId): modelId is UniqueModelId => modelId != null
-        )
-      ),
-    [defaultModelId, quickAssistantModelId, translateModelId]
-  )
+  const defaultModelIds = useDefaultModelIds()
 
   const optimisticModels = useMemo(
     () => models.filter((model) => !optimisticDeletedByModelId[model.id]),

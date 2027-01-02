@@ -1,5 +1,11 @@
 # @cherrystudio/plugin-sdk
 
+## 0.4.0
+
+### Minor Changes
+
+- [#31560](https://github.com/CherryHQ/cherry-studio/pull/31560) [`51ce341`](https://github.com/CherryHQ/cherry-studio/commit/51ce341b372ff4d31f0571f5104ab8e5262fde66) Thanks [@DeJeune](https://github.com/DeJeune)! - Allow plugins to bind a session badge to open the panel's summary view via `badge.opensSummary` when the host advertises `reader.supportsBadgeSummary`.
+
 ## 0.3.0
 
 ### Minor Changes

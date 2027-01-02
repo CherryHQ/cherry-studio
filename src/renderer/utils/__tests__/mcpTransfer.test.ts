@@ -99,7 +99,9 @@ describe('MCP export transfer', () => {
     '@cherry/kling-cn',
     '@cherry/hypepaper',
     '@cherry/supabird',
-    '@cherry/markdownregistry'
+    '@cherry/markdownregistry',
+    '@cherry/automatio',
+    '@cherry/brewser'
   ])('preserves manual HTTP servers named %s', (name) => {
     const manual = server(name, {
       type: 'streamableHttp',
@@ -116,7 +118,9 @@ describe('MCP export transfer', () => {
     '@cherry/kling-cn',
     '@cherry/hypepaper',
     '@cherry/supabird',
-    '@cherry/markdownregistry'
+    '@cherry/markdownregistry',
+    '@cherry/automatio',
+    '@cherry/brewser'
   ])('rejects %s as an in-memory implementation', (name) => {
     const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
     expect(result.success).toBe(false)

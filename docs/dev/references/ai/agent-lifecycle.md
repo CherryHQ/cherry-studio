@@ -137,9 +137,10 @@ Startup does not bring a deleted Cherry Assistant or Cherry Support back either.
 profiles seed only Cherry Assistant: its seeder treats its own journal entry from version 2
 on as proof of delivery. `CherrySupportSeeder` keeps version 3 and only maintains existing
 rows (role cleanup, identity claim, and renaming `Cherry 支持` to `产品反馈`); it never inserts
-a row on startup, upgrade, or after a purge. Permanently deleting Cherry Support keeps its
-fixed `cherry-support` data directory on disk, because orphan cleanup only processes
-UUID-named directories. See the
+a row on startup, upgrade, or after a purge. Permanently deleting Cherry Support also removes
+its `cherry-support` data directory after the database commit, as for any other Agent. If that
+removal fails, the directory stays on disk: orphan cleanup only processes UUID-named
+directories and does not retry it. See the
 [Database Seeding Guide](../data/database-seeding-guide.md#important-notes).
 
 ## Admission and concurrency

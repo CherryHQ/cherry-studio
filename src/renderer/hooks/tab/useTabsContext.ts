@@ -1,6 +1,7 @@
 import { createContext, use } from 'react'
 
 import type { Tab, TabType } from '@shared/data/cache/cacheValueTypes'
+import type { TabTransfer } from '@shared/types/tabTransfer'
 
 /**
  * Options for opening a tab
@@ -58,7 +59,7 @@ export interface TabsContextValue {
   detachTab: (tabId: string, activateId?: string) => void
 
   // Attach (from detached window)
-  attachTab: (tabData: Tab) => void
+  attachTab: (tabData: TabTransfer) => void
 }
 
 export const TabsContext = createContext<TabsContextValue | null>(null)

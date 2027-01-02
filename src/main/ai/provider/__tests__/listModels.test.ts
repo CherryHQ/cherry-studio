@@ -592,6 +592,22 @@ describe('listModels — Ollama capabilities', () => {
     expect(models[1].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
   })
 
+  it('reads thinking, tools and embedding from /api/show for models /api/tags reports without flags', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { models: [{ name: 'my-alias:latest' }, { name: 'my-embedder:latest' }, { name: 'plain:latest' }] }
+    })
+    aiSdkPostJsonToApiMock
+      .mockResolvedValueOnce({ value: { capabilities: ['completion', 'tools', 'thinking'] } })
+      .mockResolvedValueOnce({ value: { capabilities: ['embedding'] } })
+      .mockResolvedValueOnce({ value: { capabilities: ['completion'] } })
+
+    const { models } = await listModels(makeOllamaProvider())
+
+    expect(models[0].capabilities).toEqual([MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL])
+    expect(models[1].capabilities).toEqual([MODEL_CAPABILITY.EMBEDDING])
+    expect(models[2].capabilities).toEqual([])
+  })
+
   it('keeps vision from /api/tags when /api/show fails', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({
       value: { models: [{ name: 'gemma4:latest', capabilities: ['completion', 'vision'] }] }

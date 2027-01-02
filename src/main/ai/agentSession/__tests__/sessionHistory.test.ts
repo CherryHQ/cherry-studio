@@ -1180,3 +1180,46 @@ it('re-fits calibrated text + retained historical image tokens to stay within to
   const calibratedTotal = Math.ceil(tokenizer.count(resultText) * 1.8) + result!.retainedFileTokens
   expect(calibratedTotal).toBeLessThanOrEqual(budget)
 })
+
+it('preserves an independent standalone system compaction checkpoint after a handoffSuppressed inline /compact turn', async () => {
+  save('assistant', [{ type: 'text', text: 'Pre-compaction Pi detail that should be folded' }])
+  const keptTurn = save('user', [{ type: 'text', text: 'KEPT_PI_TURN_AFTER_CUT' }])
+  save('assistant', [{ type: 'text', text: 'KEPT_PI_REPLY_AFTER_CUT' }])
+
+  // Inline ACP delta `/compact` turn marked handoffSuppressed (no subsequent user turn yet).
+  const suppressedUser = save('user', [{ type: 'text', text: '/compact focus' }])
+  const suppressedReply = save('assistant', [{ type: 'text', text: 'ACP compacted' }])
+  messages.markHandoffSuppressed('session', [suppressedUser.id, suppressedReply.id])
+
+  // Independent standalone Pi `/compact` system checkpoint committed right after the suppressed turn.
+  messages.saveMessage({
+    sessionId: 'session',
+    message: {
+      role: 'system',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'data-compaction-anchor',
+            data: {
+              phase: 'agent-session',
+              status: 'done',
+              trigger: 'manual',
+              summary: 'STANDALONE_PI_SUMMARY_PRESERVED',
+              firstKeptMessageId: keptTurn.id
+            }
+          }
+        ]
+      }
+    }
+  })
+
+  const current = save('user', [{ type: 'text', text: 'Fresh backend turn' }])
+  const history = await readSessionHistory('session', current.id)
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  expect(text).toContain('[Compacted conversation summary]')
+  expect(text).toContain('STANDALONE_PI_SUMMARY_PRESERVED')
+  expect(text).toContain('KEPT_PI_TURN_AFTER_CUT')
+  expect(text).not.toContain('Pre-compaction Pi detail that should be folded')
+  expect(text).not.toContain('ACP compacted')
+})

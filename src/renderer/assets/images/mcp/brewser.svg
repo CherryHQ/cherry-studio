@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="64" height="64" fill="none">
+  <rect width="128" height="128" fill="#1D1D1B"/>
+  <g transform="translate(16 16) scale(.75)"><g transform="translate(28 16)"><path fill-rule="evenodd" d="M0 0h24v32h16a32 32 0 0 1 0 64H0ZM20.43 50.227A3.61 3.61 0 0 1 25.163 45.72L54.993 57.321A3.61 3.61 0 0 1 54.704 64.149L43.501 67.444A2.66 2.66 0 0 0 41.792 68.983L37.136 80.29A3.61 3.61 0 0 1 30.374 80.057Z" fill="#2BD9A8"/></g></g>
+</svg>

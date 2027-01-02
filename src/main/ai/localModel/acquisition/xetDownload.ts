@@ -296,7 +296,8 @@ async function fetchWithTimeout(
   timeoutMs: number
 ): Promise<Response> {
   const combined = timeoutMs > 0 ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : signal
-  return fetchImpl(url, { ...init, signal: combined })
+  // As in downloadEngine: keep no second copy in Chromium's cache.
+  return fetchImpl(url, { ...init, cache: 'no-store', signal: combined })
 }
 
 async function fetchXorbRangeWithRetry(

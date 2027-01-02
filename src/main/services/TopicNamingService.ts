@@ -6,6 +6,7 @@ import { providerService } from '@data/services/ProviderService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import type { AiGenerateRequest, AsInProcessChat } from '@main/ai/AiService'
+import { supportsExplicitReasoningOff } from '@main/ai/provider/chatReasoningDefault'
 import { WindowType } from '@main/core/window/types'
 import { messageService } from '@main/data/services/MessageService'
 import { getAppLanguage } from '@main/i18n'
@@ -397,6 +398,7 @@ export class TopicNamingService {
     prompt: string
   ): Promise<string | null> {
     const systemPrompt = this.resolveNamingPrompt()
+    const sendExplicitReasoningOff = this.shouldSendExplicitReasoningOff(uniqueModelId)
     // A title is a throwaway 10-word summary: never carry the source assistant /
     // agent id, or buildAgentParams resolves its tool configuration (MCP tools,
     // web search, knowledge bases) onto this request — the manual rename path in
@@ -407,11 +409,10 @@ export class TopicNamingService {
       conversation: { id: chatId, topicId: chatId },
       system: systemPrompt,
       prompt,
-      // A title is 10 words: never reason. Set this explicitly so the request builder does not
-      // fall back to the source assistant's saved `reasoning_effort` (buildAgentParams precedence is
-      // `request.reasoningEffort ?? assistant.settings.reasoning_effort ?? 'default'`), which would
-      // otherwise leak a `high`/`xhigh`/`max` thinking budget onto this throwaway request.
-      reasoningEffort: 'none'
+      // Titles never reason. Presets and models with a known off selection keep
+      // explicit off; unknown unregistered Chat Completions models omit it because
+      // some servers reject reasoning_effort='none'.
+      ...(sendExplicitReasoningOff ? { reasoningEffort: 'none' as const } : {})
     }
 
     try {
@@ -427,6 +428,18 @@ export class TopicNamingService {
         message: error instanceof Error ? error.message : String(error)
       })
       return null
+    }
+  }
+
+  private shouldSendExplicitReasoningOff(uniqueModelId: UniqueModelId): boolean {
+    try {
+      const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+      return supportsExplicitReasoningOff(
+        providerService.getByProviderId(providerId),
+        modelService.getByKey(providerId, modelId)
+      )
+    } catch {
+      return false
     }
   }
 
