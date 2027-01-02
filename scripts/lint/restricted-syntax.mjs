@@ -14,6 +14,7 @@ const mcpEntries = {
   },
   userDataSqliteGuard: {
     evaluateUserDataSqliteGuard: ['ai/runtime/claudeCode/guardRules'],
+    normalizePiNativePathInput: ['ai/runtime/piDurable/durableSearchTools'],
     USER_DATA_SQLITE_GUARD_REASON: ['ai/runtime/claudeCode/guardRules']
   },
   commandPolicy: {

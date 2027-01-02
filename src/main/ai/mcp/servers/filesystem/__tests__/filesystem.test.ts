@@ -718,29 +718,63 @@ describe('filesystem MCP glob path globs and exclusions', () => {
     expect(subMatches).toEqual([srcNested])
   })
 
-  it.skipIf(!rgPath)('excludes default ignored directories such as node_modules, .git, and dist', async () => {
+  it.skipIf(!rgPath)('excludes hidden, ignored and nested dependency files with a broad glob', async () => {
     vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
     const root = await createExternalTempDir('glob-default-excludes-')
     await Promise.all([
       fs.mkdir(path.join(root, 'src'), { recursive: true }),
       fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
+      fs.mkdir(path.join(root, 'packages', 'a', 'node_modules', 'dep'), { recursive: true }),
       fs.mkdir(path.join(root, '.git'), { recursive: true }),
       fs.mkdir(path.join(root, 'dist'), { recursive: true }),
       fs.mkdir(path.join(root, 'build'), { recursive: true }),
       fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
     ])
     const kept = path.join(root, 'src', 'a.js')
+    const excluded = [
+      path.join(root, '.hidden.js'),
+      path.join(root, 'ignored.js'),
+      path.join(root, 'node_modules', 'top.js'),
+      path.join(root, 'node_modules', 'pkg', 'deep.js'),
+      path.join(root, 'packages', 'a', 'node_modules', 'dep', 'index.js'),
+      path.join(root, '.git', 'config.js'),
+      path.join(root, 'dist', 'bundle.js'),
+      path.join(root, 'build', 'out.js'),
+      path.join(root, '__pycache__', 'mod.js')
+    ]
     await Promise.all([
+      fs.writeFile(path.join(root, '.gitignore'), 'ignored.js\n'),
       fs.writeFile(kept, ''),
-      fs.writeFile(path.join(root, 'node_modules', 'top.js'), ''),
-      fs.writeFile(path.join(root, 'node_modules', 'pkg', 'deep.js'), ''),
-      fs.writeFile(path.join(root, '.git', 'config.js'), ''),
-      fs.writeFile(path.join(root, 'dist', 'bundle.js'), ''),
-      fs.writeFile(path.join(root, 'build', 'out.js'), ''),
-      fs.writeFile(path.join(root, '__pycache__', 'mod.js'), '')
+      ...excluded.map((filePath) => fs.writeFile(filePath, ''))
     ])
 
     const matches = toolText(await globTool({ pattern: '*.js' }, root)).split('\n')
     expect(matches).toEqual([kept])
+  })
+
+  it('rejects a malformed glob instead of reporting no matches', async () => {
+    const root = await createExternalTempDir('glob-invalid-pattern-')
+
+    await expect(globTool({ pattern: '[' }, root)).rejects.toThrow('Invalid glob pattern')
+  })
+
+  it('reports when ripgrep cannot start', async () => {
+    const root = await createExternalTempDir('glob-unavailable-')
+    vi.spyOn(types, 'streamRipgrep').mockResolvedValue({
+      lines: (async function* () {})(),
+      result: Promise.resolve({ started: false, exitCode: null, stderr: '', timedOut: false })
+    })
+
+    await expect(globTool({ pattern: '*.txt' }, root)).rejects.toThrow('glob is unavailable')
+  })
+
+  it('reports ripgrep failures instead of reporting no matches', async () => {
+    const root = await createExternalTempDir('glob-failed-')
+    vi.spyOn(types, 'streamRipgrep').mockResolvedValue({
+      lines: (async function* () {})(),
+      result: Promise.resolve({ started: true, exitCode: 2, stderr: 'rg: bad path\n', timedOut: false })
+    })
+
+    await expect(globTool({ pattern: '*.txt' }, root)).rejects.toThrow('glob failed: rg: bad path')
   })
 })

@@ -46,6 +46,9 @@ describe('getAgentBuiltinTools', () => {
   it('preserves Pi native rows and their order on macOS and includes built-in plugin tools', () => {
     const nativeIds = [
       'read',
+      'grep',
+      'find',
+      'ls',
       'bash',
       'terminal_open',
       'terminal_send',

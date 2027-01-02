@@ -45,6 +45,24 @@ describe('streamRipgrep', () => {
     expect(await rg.result).toMatchObject({ started: true, exitCode: null, timedOut: true })
   })
 
+  it.each(['before the start', 'while it runs'])('kills the process when the signal aborts %s', async (when) => {
+    const controller = new AbortController()
+    if (when === 'before the start') controller.abort()
+    const rg = await streamRipgrep(['-e', `process.stdout.write('done\\npart'); setTimeout(() => {}, 60_000)`], {
+      timeoutMs: 10_000,
+      signal: controller.signal
+    })
+    const lines: string[] = []
+    for await (const line of rg.lines) {
+      lines.push(line)
+      controller.abort()
+    }
+
+    // The half-written `part` must not surface as a result line.
+    expect(lines).toEqual(when === 'before the start' ? [] : ['done'])
+    expect(await rg.result).toMatchObject({ started: true, exitCode: null, timedOut: false })
+  })
+
   it('drops the unterminated last line when the timeout kills the process mid-write', async () => {
     const rg = await streamRipgrep(
       ['-e', `process.stdout.write('{"a":1}\\n{"b":2}\\n{"type":"ma'); setTimeout(() => {}, 60_000)`],

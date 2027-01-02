@@ -20,6 +20,9 @@ export const PI_TOOL_RECALL_TOOL_NAME = 'vcc_recall'
 
 export const PI_NATIVE_BUILTIN_TOOLS = [
   { name: 'read', category: 'file', approval: 'auto', permissionClass: 'read' },
+  { name: 'grep', category: 'search', approval: 'auto', permissionClass: 'read' },
+  { name: 'find', category: 'search', approval: 'auto', permissionClass: 'read' },
+  { name: 'ls', category: 'search', approval: 'auto', permissionClass: 'read' },
   { name: 'bash', category: 'shell', approval: 'prompt', permissionClass: 'shell' },
   { name: 'powershell', category: 'shell', approval: 'prompt', permissionClass: 'shell', platform: 'win32' },
   { name: 'terminal_open', category: 'shell', approval: 'prompt', permissionClass: 'shell' },
