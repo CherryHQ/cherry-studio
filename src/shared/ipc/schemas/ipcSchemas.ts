@@ -18,6 +18,7 @@ import { commandRequestSchemas } from './command'
 import { type ComputerUseEventSchemas, computerUseRequestSchemas } from './computerUse'
 import { conversationImportRequestSchemas } from './conversationImport'
 import { copilotRequestSchemas } from './copilot'
+import { decisionsRequestSchemas } from './decisions'
 import { deepSeekHarnessRequestSchemas } from './deepSeekHarness'
 import { diagnosticsRequestSchemas } from './diagnostics'
 import { doctorRequestSchemas } from './doctor'
@@ -130,6 +131,7 @@ export const ipcRequestSchemas = {
   ...systemRequestSchemas,
   ...terminalRequestSchemas,
   ...tabRequestSchemas,
+  ...decisionsRequestSchemas,
   ...translateRequestSchemas,
   ...toolResultRequestSchemas,
   ...traceRequestSchemas,
