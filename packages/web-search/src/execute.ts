@@ -2,6 +2,9 @@ import type { ProtocolContext, WebSearchCall, WebSearchTransport } from './types
 import { resolveApiHost, validateWebSearchCall } from './validation'
 import { isWebSearchError, isWebSearchTransportError, WebSearchError } from './WebSearchError'
 
+/** These providers send the key in the URL, so transport errors and abort reasons may contain it. */
+const QUERY_AUTHENTICATED_PROVIDERS: ReadonlySet<string> = new Set(['serpapi', 'scrapedo'])
+
 export async function runProtocol<T>(
   call: WebSearchCall,
   transport: WebSearchTransport,
@@ -26,8 +29,7 @@ export async function runProtocol<T>(
         code: normalizedKind === 'timeout' ? 'request_timeout' : `${normalizedKind}_error`,
         message: `${call.providerId} ${call.capability} failed (${normalizedKind})`
       },
-      // Query-authenticated requests may include the credential in transport errors.
-      call.providerId === 'serpapi' ? undefined : { cause: error }
+      QUERY_AUTHENTICATED_PROVIDERS.has(call.providerId) ? undefined : { cause: error }
     )
   }
 }
@@ -35,6 +37,6 @@ export async function runProtocol<T>(
 export function cancelled(call: WebSearchCall): WebSearchError {
   return new WebSearchError(
     { ...call, kind: 'cancelled', code: 'request_cancelled', message: 'Web search cancelled' },
-    call.providerId === 'serpapi' ? undefined : { cause: call.signal?.reason }
+    QUERY_AUTHENTICATED_PROVIDERS.has(call.providerId) ? undefined : { cause: call.signal?.reason }
   )
 }

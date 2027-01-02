@@ -70,6 +70,10 @@ export const WEB_SEARCH_PROVIDER_CATALOG: Readonly<Record<RemoteProviderId, WebS
         defaultApiHost: 'https://serpapi.com/search'
       })
     ]),
-    serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')])
+    serpkite: provider('serpkite', 'SerpKite', [capability('searchKeywords', 'required', 'https://api.serpkite.com')]),
+    scrapedo: provider('scrapedo', 'Scrape.do', [
+      capability('searchKeywords', 'required', 'https://api.scrape.do'),
+      capability('fetchUrls', 'required', 'https://api.scrape.do')
+    ])
   }
 )
