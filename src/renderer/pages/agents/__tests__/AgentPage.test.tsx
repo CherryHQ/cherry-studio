@@ -2231,6 +2231,9 @@ describe('AgentPage', () => {
     })
     expect(draft.files).toHaveLength(1)
     expect(draft.files[0]?.origin_name).toBe('conversation-handoff.md')
+    // A file object alone is not sendable: the composer attaches it through the token that names
+    // the same fileTokenSourceId, so the destination is only usable if that link survived.
+    expect(draft.tokens.map((token) => token.id)).toContain(`file:${draft.files[0]?.fileTokenSourceId}`)
     expect(draft.agentId).toBe('agent-a')
     expect(draft.workspaceKey).toBe('workspace-a\0/workspace/a')
   })
