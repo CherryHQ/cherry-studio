@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 
-import type { InterpretationGap } from '@shared/ai/interpretation'
+import type { InterpretationGap, InterpretationSoundSource } from '@shared/ai/interpretation'
 import type { InterpretationCaptionContent, InterpretationCaptionPreset } from '@shared/data/preference/preferenceTypes'
 
 /** In the order in which people choose from them. */
@@ -24,8 +24,16 @@ const GAP_LABELS = {
   'not-translated': 'interpretation.caption.notice.gap_not_translated'
 } as const satisfies Record<InterpretationGap['reason'], string>
 
-export function gapText(t: TFunction, { fromMs, toMs, reason }: InterpretationGap): string {
-  // A kept transcript can have a reason that only later versions know.
-  const label = Object.hasOwn(GAP_LABELS, reason) ? GAP_LABELS[reason] : 'interpretation.caption.notice.gap_other'
-  return t(label, { seconds: Math.round((toMs - fromMs) / 1000) })
+/** While the other source had captions, which one was missing matters more than why. */
+const MISSING_LABELS = {
+  microphone: 'interpretation.caption.notice.gap_microphone_missing',
+  system: 'interpretation.caption.notice.gap_system_sound_missing'
+} as const satisfies Record<InterpretationSoundSource, string>
+
+export function gapText(t: TFunction, { fromMs, toMs, reason, missing }: InterpretationGap): string {
+  // A kept transcript can have a source or a reason that only later versions know.
+  const labels: Readonly<Record<string, string>> = missing ? MISSING_LABELS : GAP_LABELS
+  const key = missing ?? reason
+  const label = Object.hasOwn(labels, key) ? labels[key] : undefined
+  return t(label ?? 'interpretation.caption.notice.gap_other', { seconds: Math.round((toMs - fromMs) / 1000) })
 }

@@ -245,6 +245,14 @@ describe('InterpretationTranscriptService', () => {
         expect(result()).toEqual({ sessionId: id })
       })
 
+      it('leaves a withdrawn checkpoint alone when a late gap arrives after the next session starts', async () => {
+        const id = await withdrawInVain()
+        await sessions.stop(id)
+        await begin()
+        expect(sessions.reportGap(id, GAP)).toBe(true)
+        await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO], gaps: [] })
+      })
+
       it('clears the result while a write and then the removal are still pending', async () => {
         agree('on')
         const id = await begin()
@@ -391,6 +399,43 @@ describe('InterpretationTranscriptService', () => {
       sessions.reportGap(next, GAP)
       await begin()
       await expect(transcripts.read(next)).resolves.toMatchObject({ gaps: [GAP] })
+    })
+
+    it('contains the gap that arrives when the next session has already replaced the text', async () => {
+      const id = await meet(HELLO, BYE)
+      const before = await transcripts.read(id)
+      const next = await begin()
+      say(HELLO)
+      broadcast.mockClear()
+      const late = { ...GAP, reason: 'audio-lost', missing: 'system' } as const
+      sessions.reportGap(id, late)
+      await expect(transcripts.read(id)).resolves.toEqual({ ...before, gaps: [late], gapCount: 1 })
+      expect((await transcripts.list())[0]).toMatchObject({ sessionId: id, gapCount: 1 })
+      expect(broadcast).toHaveBeenCalledWith('ai.interpretation.transcript.changed', undefined)
+
+      await sessions.stop(next)
+      await expect(transcripts.read(next)).resolves.toMatchObject({ segments: [HELLO], gaps: [] })
+    })
+
+    it('leaves a damaged transcript alone when its last gap arrives', async () => {
+      const id = await meet()
+      const file = path.join(root, id, 'transcript.jsonl')
+      writeFileSync(file, '{"half')
+      await begin()
+      sessions.reportGap(id, GAP)
+      await settle()
+      expect(readFileSync(file, 'utf8')).toBe('{"half')
+    })
+
+    it('does not look for a deleted transcript when its last gap arrives', async () => {
+      const id = await meet()
+      await begin()
+      await transcripts.delete(id)
+      vi.mocked(mockMainLoggerService.warn).mockClear()
+      sessions.reportGap(id, GAP)
+      await settle()
+      expect(onDisk()).toEqual([])
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     })
 
     it.each(['reading-aloud', 'from-a-later-version'])('contains a gap with the reason "%s"', async (reason) => {

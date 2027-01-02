@@ -17,7 +17,8 @@ import type {
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
-import { readTranscript, readTranscriptHead, writeTranscript } from './transcriptFile'
+import type { LateGap } from '../InterpretationSessionService'
+import { addGap, readTranscript, readTranscriptHead, writeTranscript } from './transcriptFile'
 import { TranscriptReadError } from './TranscriptReadError'
 
 const logger = loggerService.withContext('InterpretationTranscriptService')
@@ -71,8 +72,7 @@ export class InterpretationTranscriptService extends BaseService {
   protected override onInit(): void {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(sessions.onStateChanged((state) => this.follow(state)))
-    // At once, because the next session replaces what is in memory.
-    this.registerDisposable(sessions.onLateGap(() => this.save()))
+    this.registerDisposable(sessions.onLateGap((late) => this.addLateGap(late)))
     this.registerDisposable(sessions.onTextDropped((sessionId) => this.leaveMemory(sessionId)))
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange(KEEP, (keep) => {
@@ -207,6 +207,27 @@ export class InterpretationTranscriptService extends BaseService {
         }
       }
       if (!this.isActive(sessionId)) this.announceChange()
+    })
+  }
+
+  /** At once, because the next session replaces what is in memory. Once it has, the gap is added to the file. */
+  private addLateGap({ sessionId, gap }: LateGap): void {
+    if (this.current?.sessionId === sessionId) {
+      this.save()
+      return
+    }
+    this.run(async () => {
+      if (this.withdrawn.has(sessionId) || !(await this.isKept(sessionId))) return
+      const file = this.fileOf(sessionId)
+      let content: string
+      try {
+        content = addGap(await readFile(file, 'utf8'), sessionId, gap)
+      } catch (error) {
+        this.warnUnreadable(sessionId, error)
+        return
+      }
+      await atomicWriteFile(file, content, { mode: 0o600 })
+      this.announceChange()
     })
   }
 

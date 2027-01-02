@@ -34,7 +34,8 @@ const gap: z.ZodType<InterpretationGap> = z.looseObject({
   fromMs: z.number(),
   toMs: z.number(),
   // Any reason, also one that only later versions know: `gapText` tells it without the reason.
-  reason: z.string().transform((reason) => reason as InterpretationGap['reason'])
+  reason: z.string().transform((reason) => reason as InterpretationGap['reason']),
+  missing: z.enum(['microphone', 'system']).optional()
 })
 const engine: z.ZodType<InterpretationEngineIdentity> = z
   .looseObject({ id: z.string(), name: z.string(), demo: z.enum(['conversation', 'failure']).optional() })
@@ -72,17 +73,37 @@ export function writeTranscript(
   const ended = last || state.phase === 'stopped' || state.phase === 'failed'
   const spoken = segments.filter(hasText)
   if (!spoken.some(({ final }) => final || ended)) return undefined
-  const first: z.input<typeof head> = {
-    format: FORMAT,
+  return linesOf({
     sessionId: state.sessionId,
     startedAt: state.startedAt,
     durationMs: clock.elapsedMs,
     engine: state.engine,
-    directions: [...state.directions],
-    segmentCount: spoken.length,
+    directions: state.directions,
+    segments: spoken,
+    gaps
+  })
+}
+
+/** The same transcript with one more gap. Throws like `readTranscript`. */
+export function addGap(content: string, sessionId: string, gap: InterpretationGap): string {
+  const transcript = readTranscript(content, sessionId)
+  return linesOf({ ...transcript, gaps: [...transcript.gaps, gap] })
+}
+
+function linesOf({
+  segments,
+  gaps,
+  directions,
+  ...rest
+}: Omit<InterpretationTranscript, 'segmentCount' | 'gapCount'>): string {
+  const first: z.input<typeof head> = {
+    format: FORMAT,
+    ...rest,
+    directions: [...directions],
+    segmentCount: segments.length,
     gapCount: gaps.length
   }
-  const lines = [first, ...spoken.map((segment) => ({ segment })), ...gaps.map((gap) => ({ gap }))]
+  const lines = [first, ...segments.map((segment) => ({ segment })), ...gaps.map((gap) => ({ gap }))]
   return lines.map((value) => `${JSON.stringify(value)}\n`).join('')
 }
 
