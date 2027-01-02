@@ -39,6 +39,8 @@ To use Codex, Claude Code, or a similar tool in **Work**, first [connect a local
 #### 2. Select the Working Directory
 
 If you need to process local files, select the directory for this task. If no files are involved, you can use the default workspace created by the app. One task corresponds to one workspace, preventing the Agent from searching across unrelated directories.
+
+**Do not choose a work directory inside the Cherry Studio installation directory**: in-app upgrades replace the installation directory and delete the files inside it. The app refuses this selection when adding a working directory, except in portable builds and development mode; existing working directory records remain usable.
 {% endstep %}
 
 {% step %}
