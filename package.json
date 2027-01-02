@@ -442,7 +442,7 @@
     "devtools-protocol": "0.0.1692173",
     "dexie": "^4.0.8",
     "dingtalk-stream": "2.1.7-beta.1",
-    "docx": "^9.0.2",
+    "docx": "^9.24.0",
     "dompurify": "^3.4.17",
     "dotenv": "16.6.1",
     "dotenv-cli": "^7.4.2",
