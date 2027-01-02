@@ -19,7 +19,7 @@ const DEVELOPMENT_DEPENDENCY_DIRECTORY_NAMES = new Set([
   'venv'
 ])
 
-function isDevelopmentDependencyDirectory(name: string): boolean {
+export function isDevelopmentDependencyDirectory(name: string): boolean {
   return DEVELOPMENT_DEPENDENCY_DIRECTORY_NAMES.has(name.toLowerCase())
 }
 
