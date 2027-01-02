@@ -204,6 +204,8 @@ export interface VcsCaptureTreeSnapshotInput {
 export interface VcsTreeSnapshot {
   readonly treeOid: string
   readonly headOid: string | null
+  /** Untracked paths skipped because they exceeded the snapshot byte cap. */
+  readonly skippedOversizedPaths?: readonly string[]
 }
 
 export interface VcsTargetBranchOptions extends CallOptions {

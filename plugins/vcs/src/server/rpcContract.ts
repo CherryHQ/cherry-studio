@@ -41,11 +41,13 @@ export const VcsTurnSnapshotSchema = z.discriminatedUnion('completeness', [
     afterTreeOid: z.string().min(1),
     fileCount: z.number().int().nonnegative(),
     additions: z.number().int().nonnegative(),
-    deletions: z.number().int().nonnegative()
+    deletions: z.number().int().nonnegative(),
+    skippedOversizedPaths: z.array(z.string()).optional()
   }),
   VcsTurnSnapshotBaseSchema.extend({
     completeness: z.literal('incomplete'),
-    incompleteReason: VcsTurnSnapshotIncompleteReasonSchema
+    incompleteReason: VcsTurnSnapshotIncompleteReasonSchema,
+    skippedOversizedPaths: z.array(z.string()).optional()
   })
 ])
 export type VcsTurnSnapshotDto = z.infer<typeof VcsTurnSnapshotSchema>

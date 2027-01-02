@@ -41,6 +41,7 @@ import { RepoEngineRegistry } from './repoEngine'
 import { RepoHealthAndMaintenance } from './repoMaintenance'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
+import { ShadowCheckpointStore } from './shadowCheckpointStore'
 import { surfaces } from './surfaces'
 import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
@@ -71,10 +72,20 @@ export default defineServerPlugin({
       activeCloneDirs.clear()
     })
     const refs = createGitRefReader(git, ctx.query, lifetime.signal, engines)
+    const shadowStore = new ShadowCheckpointStore(
+      git,
+      {
+        checkpointsRoot: path.join(ctx.paths.data, 'checkpoints'),
+        shadowIndexRoot: path.join(ctx.paths.cache || path.join(ctx.paths.data, 'cache'), 'vcs', 'shadow-indexes')
+      },
+      engines
+    )
     const provider = createGitVcsProvider(git, {
       tempDir: path.join(ctx.paths.data, 'tmp'),
       storage: ctx.storage,
       engines,
+      shadowStore,
+      getMaxUntrackedFileBytes: async () => (await getSettings()).turnSnapshotMaxUntrackedFileBytes,
       onTargetBranchHintChanged: ({ workspacePath, sessionId, target }) => {
         changes.invalidate(workspacePath)
         if (target) {

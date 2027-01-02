@@ -7,8 +7,10 @@ import type { AgentTurnAfterInput, AgentTurnBeforeInput } from '@cherrystudio/pl
 
 import type { VcsProvider } from '../contract'
 import type { VcsTurnSnapshotsUpdatedPayload } from '../contract/events'
-import { normalizeWorkspaceKeyPath } from './repo'
+import { type GitRepo, normalizeWorkspaceKeyPath } from './repo'
+import type { CheckoutTracker, RepoEngineRegistry } from './repoEngine'
 import { type VcsTurnSnapshotDto, type VcsTurnSnapshotIncompleteReason, VcsTurnSnapshotSchema } from './rpcContract'
+import type { ShadowCheckpointStore } from './shadowCheckpointStore'
 
 const DEFAULT_SNAPSHOT_MAX_FILES = 10_000
 /** Strictly below the host's 3s turn-before budget so baseline capture never finishes after tools start. */
@@ -24,7 +26,11 @@ interface PendingTurnCapture {
   readonly checkoutKey: string
   readonly storageKey: string
   readonly startedAt: number
+  readonly repo?: GitRepo
+  readonly tracker?: CheckoutTracker
+  readonly releaseTurnActive?: () => void
   beforeTreeOid?: string
+  beforeSkippedOversizedPaths?: readonly string[]
   incompleteReason?: VcsTurnSnapshotIncompleteReason
 }
 
@@ -87,7 +93,12 @@ export interface TurnSnapshotManager {
  * workspaces so users can inspect per-turn diffs (`最近一轮` / `轮次 >`).
  */
 export function createTurnSnapshotManager(deps: {
-  readonly provider: Pick<VcsProvider, 'detectRepository' | 'captureTreeSnapshot' | 'getDiffSummary'>
+  readonly provider: Pick<VcsProvider, 'detectRepository' | 'captureTreeSnapshot' | 'getDiffSummary'> & {
+    readonly engines?: RepoEngineRegistry
+    readonly shadowStore?: ShadowCheckpointStore
+  }
+  readonly engines?: RepoEngineRegistry
+  readonly shadowStore?: ShadowCheckpointStore
   readonly cache: PluginCache
   readonly logger?: Pick<ServerPluginLogger, 'debug' | 'warn'>
   readonly onSnapshotSaved?: (payload: VcsTurnSnapshotsUpdatedPayload) => void
@@ -98,11 +109,17 @@ export function createTurnSnapshotManager(deps: {
   const maxFiles = deps.maxFiles ?? DEFAULT_SNAPSHOT_MAX_FILES
   const beforeTimeoutMs = deps.beforeTimeoutMs ?? DEFAULT_BEFORE_SNAPSHOT_TIMEOUT_MS
   const afterTimeoutMs = deps.afterTimeoutMs ?? DEFAULT_AFTER_SNAPSHOT_TIMEOUT_MS
+  const engines = deps.engines ?? deps.provider.engines
+  const shadowStore = deps.shadowStore ?? deps.provider.shadowStore
 
   const pending = new Map<string, PendingTurnCapture>()
   const activeCheckoutTurns = new Map<string, Set<string>>()
   const inFlightBefore = new Map<string, Promise<void>>()
   const inFlightAfterBySession = new Map<string, Promise<void>>()
+  const lastAfterByCheckout = new Map<
+    string,
+    { readonly generationKey: string; readonly treeOid: string; readonly skippedOversizedPaths?: readonly string[] }
+  >()
   const openTurns = (storageKey: string) =>
     deps.cache.namespace<VcsTurnSnapshotDto[]>(`turn-snapshots:${storageKey}`, { persist: true, maxEntries: 1 })
   function readTurnsByKey(storageKey: string, turns = openTurns(storageKey)): VcsTurnSnapshotDto[] {
@@ -147,15 +164,30 @@ export function createTurnSnapshotManager(deps: {
     const detectLeft = Math.max(1, deadline - Date.now())
     const detectTimer = setTimeout(() => detectTimeout.abort(), detectLeft)
     const detectSignal = callerSignal ? AbortSignal.any([callerSignal, detectTimeout.signal]) : detectTimeout.signal
-    let repo: Awaited<ReturnType<typeof deps.provider.detectRepository>> = null
+    let repoRoot: string | null = null
+    let resolvedRepo: GitRepo | undefined
+    let tracker: CheckoutTracker | undefined
+    let releaseTurnActive: (() => void) | undefined
     try {
-      repo = await deps.provider.detectRepository(workspacePath, { signal: detectSignal }).catch(() => null)
+      if (engines) {
+        // Avoid `detectRepository()` remote enumeration (6+ wasted CLI spawns per turn).
+        const resolved = await engines.resolve(workspacePath, detectSignal).catch(() => null)
+        if (resolved) {
+          resolvedRepo = resolved.repo
+          repoRoot = resolved.repo.root
+          tracker = resolved.engine.tracker(resolved.repo.root, resolved.repo.gitDir)
+          releaseTurnActive = resolved.engine.scheduler.markTurnActive()
+        }
+      } else {
+        const repo = await deps.provider.detectRepository(workspacePath, { signal: detectSignal }).catch(() => null)
+        repoRoot = repo?.root ?? null
+      }
     } finally {
       clearTimeout(detectTimer)
     }
-    if (!repo) return
+    if (!repoRoot) return
 
-    const checkoutKey = normalizeWorkspaceKeyPath(repo.root)
+    const checkoutKey = normalizeWorkspaceKeyPath(repoRoot)
     const entry: PendingTurnCapture = {
       turns,
       sessionId: input.sessionId,
@@ -163,7 +195,10 @@ export function createTurnSnapshotManager(deps: {
       workspacePath,
       checkoutKey,
       storageKey,
-      startedAt
+      startedAt,
+      repo: resolvedRepo,
+      tracker,
+      releaseTurnActive
     }
     pending.set(key, entry)
 
@@ -194,6 +229,15 @@ export function createTurnSnapshotManager(deps: {
       return
     }
 
+    // Fast path: when a worktree watcher tracks dirty generation and nothing changed since the prior turn,
+    // reuse its `afterTreeOid` with zero Git spawns.
+    const priorAfter = lastAfterByCheckout.get(checkoutKey)
+    if (priorAfter && tracker?.isWatchingWorktree && tracker.generationKey === priorAfter.generationKey) {
+      entry.beforeTreeOid = priorAfter.treeOid
+      entry.beforeSkippedOversizedPaths = priorAfter.skippedOversizedPaths
+      return
+    }
+
     const remainingMs = Math.max(1, deadline - Date.now())
     const captureTimeout = new AbortController()
     const captureTimer = setTimeout(() => captureTimeout.abort(), remainingMs)
@@ -209,6 +253,7 @@ export function createTurnSnapshotManager(deps: {
         return
       }
       entry.beforeTreeOid = snapshot.treeOid
+      entry.beforeSkippedOversizedPaths = snapshot.skippedOversizedPaths
     } catch (error) {
       if (!entry.incompleteReason) {
         entry.incompleteReason = classifyCaptureFailure(error, captureTimeout.signal.aborted)
@@ -233,6 +278,32 @@ export function createTurnSnapshotManager(deps: {
       opts
     )
     if (captured.incompleteReason) return
+    if (captured.tracker) {
+      lastAfterByCheckout.set(captured.checkoutKey, {
+        generationKey: captured.tracker.generationKey,
+        treeOid: after.treeOid,
+        skippedOversizedPaths: after.skippedOversizedPaths
+      })
+    }
+    const beforeSkipped = new Set(captured.beforeSkippedOversizedPaths ?? [])
+    const afterSkipped = after.skippedOversizedPaths ?? []
+    const allSkippedOversized = [...new Set([...beforeSkipped, ...afterSkipped])]
+    const newlySkippedOversized = afterSkipped.filter((p) => !beforeSkipped.has(p))
+
+    // If the turn produced no diffable tree change only because new untracked files exceeded the byte cap,
+    // mark the turn incomplete rather than silently publishing an empty complete comparison.
+    if (beforeTreeOid === after.treeOid && newlySkippedOversized.length > 0) {
+      captured.incompleteReason = 'baseline-skipped'
+      return {
+        beforeTreeOid,
+        afterTreeOid: after.treeOid,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        skippedOversizedPaths: allSkippedOversized
+      }
+    }
+
     const summary =
       beforeTreeOid === after.treeOid
         ? []
@@ -251,7 +322,8 @@ export function createTurnSnapshotManager(deps: {
       afterTreeOid: after.treeOid,
       fileCount: summary.length,
       additions: summary.reduce((total, file) => total + file.additions, 0),
-      deletions: summary.reduce((total, file) => total + file.deletions, 0)
+      deletions: summary.reduce((total, file) => total + file.deletions, 0),
+      ...(allSkippedOversized.length > 0 ? { skippedOversizedPaths: allSkippedOversized } : {})
     }
   }
 
@@ -263,6 +335,7 @@ export function createTurnSnapshotManager(deps: {
     const captured = pending.get(key)
     if (!captured) return
 
+    let shouldScheduleShadowGc = false
     try {
       const changes = await captureChanges(captured, opts).catch((error: unknown) => {
         captured.incompleteReason ??= classifyCaptureFailure(error, false)
@@ -288,11 +361,39 @@ export function createTurnSnapshotManager(deps: {
       const entry: VcsTurnSnapshotDto =
         changes && !captured.incompleteReason
           ? { ...base, completeness: 'complete', ...changes }
-          : { ...base, completeness: 'incomplete', incompleteReason: captured.incompleteReason ?? 'capture-failed' }
+          : {
+              ...base,
+              completeness: 'incomplete',
+              incompleteReason: captured.incompleteReason ?? 'capture-failed',
+              ...(changes?.skippedOversizedPaths?.length
+                ? { skippedOversizedPaths: changes.skippedOversizedPaths }
+                : {})
+            }
       const updated = sortTurnsNewestFirst([entry, ...existing.filter((item) => item !== previous)])
+      const retained = updated.slice(0, MAX_STORED_TURNS_PER_WORKSPACE)
+      const evicted = updated.slice(MAX_STORED_TURNS_PER_WORKSPACE)
       // A failed set invalidates its key. Write to the unused slot so only a successful save evicts the old one.
       const nextSlot = captured.turns.get('a') ? 'b' : 'a'
-      if (!captured.turns.set(nextSlot, updated.slice(0, MAX_STORED_TURNS_PER_WORKSPACE))) return
+      if (!captured.turns.set(nextSlot, retained)) return
+      // Anchor retained turn trees in the shadow bare repo so checkpoint GC never reclaims active turn history.
+      if (shadowStore && captured.repo) {
+        if (entry.completeness === 'complete') {
+          await shadowStore.anchorTurnTrees(
+            captured.repo,
+            `${entry.sessionId}_${entry.assistantMessageId}`,
+            [entry.beforeTreeOid, entry.afterTreeOid],
+            opts?.signal as AbortSignal | undefined
+          )
+        }
+        if (evicted.length > 0) {
+          await shadowStore.releaseTurnTrees(
+            captured.repo,
+            evicted.map((item) => `${item.sessionId}_${item.assistantMessageId}`),
+            opts?.signal as AbortSignal | undefined
+          )
+          shouldScheduleShadowGc = true
+        }
+      }
       deps.onSnapshotSaved?.({
         sessionId: input.sessionId,
         workspacePath: captured.workspacePath,
@@ -305,8 +406,12 @@ export function createTurnSnapshotManager(deps: {
         error: error instanceof Error ? error.message : String(error)
       })
     } finally {
+      captured.releaseTurnActive?.()
       pending.delete(key)
       removeActiveTurn(captured.checkoutKey, key)
+      if (shouldScheduleShadowGc && shadowStore && captured.repo) {
+        void shadowStore.gcShadowRepo(captured.repo).catch(() => {})
+      }
     }
   }
 

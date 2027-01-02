@@ -549,6 +549,7 @@ export class CheckoutTracker {
   private worktreeGen = 0
   private gitMetaGen = 0
   private active = false
+  private watchingWorktree = false
   private lastSnapshot: CheckoutStatusSnapshot | null = null
   private lastWorkingSummary: { readonly generationKey: string; readonly files: readonly VcsChangedFile[] } | null =
     null
@@ -570,8 +571,16 @@ export class CheckoutTracker {
     return this.active
   }
 
+  get isWatchingWorktree(): boolean {
+    return this.watchingWorktree
+  }
+
   setActive(active: boolean): void {
     this.active = active
+  }
+
+  setWatchingWorktree(watching: boolean): void {
+    this.watchingWorktree = watching
   }
 
   bumpWorktree(): void {
