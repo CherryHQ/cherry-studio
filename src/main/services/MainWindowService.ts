@@ -558,13 +558,19 @@ export class MainWindowService extends BaseService {
     }
 
     let requested = launch === 'foreground'
+    // Explicit user intent (tray click, dock activate, second instance). Unlike an
+    // automatic foreground launch, this must never wait indefinitely for the
+    // first paint — see #26960.
+    let explicitShowRequested = false
     let drawable = false
     let presentation: 'hidden' | 'main' | 'error' = 'hidden'
     let content: MainStartupState | undefined
     let logoTimer: NodeJS.Timeout | undefined
+    let explicitShowTimer: NodeJS.Timeout | undefined
 
     const stop = () => {
       clearTimeout(logoTimer)
+      clearTimeout(explicitShowTimer)
       if (this.pendingMainContent?.window === main) {
         this.pendingMainContent = undefined
       }
@@ -584,6 +590,16 @@ export class MainWindowService extends BaseService {
     const show = () => {
       if (presentation !== 'hidden' || main.isDestroyed()) return
       presentation = 'main'
+      // Restore the Windows taskbar entry for the deferred first show as well —
+      // the pending path returns early from showMainWindow and would otherwise
+      // skip the repair done there. Opacity is intentionally untouched: tray
+      // hiding no longer sets it, and writing it adds WS_EX_LAYERED.
+      if (isWin) {
+        main.setSkipTaskbar(false)
+      }
+      if (main.isFullScreen() && !main.isVisible()) {
+        main.setFullScreen(false)
+      }
       main.show()
     }
     const update = () => {
@@ -595,6 +611,19 @@ export class MainWindowService extends BaseService {
         application.dismissStartupPanel()
         void this.showMainLoadError()
       } else if (drawable && content === 'painted') {
+        show()
+        stop()
+      } else if (
+        explicitShowRequested &&
+        drawable &&
+        content === 'mounted' &&
+        presentation === 'hidden' &&
+        !application.startupPanel
+      ) {
+        // Explicit restore must not wait indefinitely for a missing startup
+        // signal — `mounted` proves the page committed while `painted` may
+        // never arrive (see #26960).
+        logger.warn('Showing main window on explicit restore without waiting for first paint')
         show()
         stop()
       } else if (drawable && !application.startupPanel && !content && !logoTimer) {
@@ -623,9 +652,39 @@ export class MainWindowService extends BaseService {
       requestShow: () => {
         if (presentation !== 'hidden') return presentation === 'error'
         requested = true
+        explicitShowRequested = true
         const panel = application.startupPanel
         if (panel) focusNativeWindow(panel)
         update()
+        // Guarantee restoration even when `ready-to-show`/`painted` never arrives
+        // (slow boot or another missing startup signal). The timer re-checks the
+        // upgrade panel so an in-progress upgrade keeps focus instead of being
+        // covered by the main window.
+        if (presentation === 'hidden' && !explicitShowTimer) {
+          explicitShowTimer = setTimeout(() => {
+            explicitShowTimer = undefined
+            if (presentation !== 'hidden') return
+            if (this.pendingMainContent?.window !== main) return
+            if (main.isDestroyed()) {
+              stop()
+              return
+            }
+            if (content === 'failed') return
+            const activePanel = application.startupPanel
+            if (activePanel) {
+              focusNativeWindow(activePanel)
+              return
+            }
+            logger.warn('Forcing main window show after explicit restore timed out waiting for first paint')
+            show()
+            // Keep failure monitoring armed after the forced show: a late
+            // did-fail-load / preload-error or renderer `failed` report must
+            // still surface the Restart/Quit dialog. Cleanup happens on
+            // `painted` (success), `failed` (error dialog), or window close.
+            clearTimeout(logoTimer)
+            logoTimer = undefined
+          }, 2000)
+        }
         return true
       }
     }

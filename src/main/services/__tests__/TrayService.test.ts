@@ -6,11 +6,14 @@ const mocks = vi.hoisted(() => ({
   createFromPath: vi.fn(),
   normalizedExecutablePath: vi.fn(() => 'C:\\Program Files\\Cherry Studio\\Cherry Studio.exe'),
   platform: { isLinux: false, isMac: false, isPortable: false, isWin: true },
-  preferenceGet: vi.fn(() => false),
+  preferenceGet: vi.fn((key: string) => key === '__never__'),
   resizeImage: vi.fn(),
   runningExecutableSigned: vi.fn(() => true),
   setTemplateImage: vi.fn(),
+  showMainWindow: vi.fn(),
+  showQuickAssistant: vi.fn(),
   trayConstructor: vi.fn(),
+  trayInstances: [] as Array<{ on: ReturnType<typeof vi.fn> }>,
   traySetImage: vi.fn()
 }))
 
@@ -24,6 +27,7 @@ vi.mock('electron', () => ({
   Tray: class {
     constructor(...args: unknown[]) {
       mocks.trayConstructor(...args)
+      mocks.trayInstances.push(this as unknown as { on: ReturnType<typeof vi.fn> })
     }
 
     on = vi.fn()
@@ -40,7 +44,11 @@ vi.mock('@application', () => ({
         ? { get: mocks.preferenceGet }
         : name === 'ComputerUseService'
           ? { getControls: () => [], onControlsChanged: () => ({ dispose() {} }) }
-          : {}
+          : name === 'MainWindowService'
+            ? { showMainWindow: mocks.showMainWindow }
+            : name === 'QuickAssistantService'
+              ? { showQuickAssistant: mocks.showQuickAssistant }
+              : {}
     )
   }
 }))
@@ -73,6 +81,8 @@ function activateTray() {
 describe('TrayService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.trayInstances.length = 0
+    mocks.preferenceGet.mockImplementation((key: string) => key === '__never__')
     const resized = { setTemplateImage: mocks.setTemplateImage }
     mocks.resizeImage.mockReturnValue(resized)
     mocks.createFromPath.mockReturnValue({ resize: mocks.resizeImage })
@@ -198,5 +208,50 @@ describe('TrayService', () => {
 
     expect(mocks.createFromPath).not.toHaveBeenCalled()
     expect(mocks.traySetImage).not.toHaveBeenCalled()
+  })
+
+  it('restores the main window on both single-click and double-click (#26960)', () => {
+    activateTray()
+
+    const tray = mocks.trayInstances.at(-1)
+    expect(tray).toBeDefined()
+    const calls = tray!.on.mock.calls as Array<[string, (...args: unknown[]) => void]>
+    const events = calls.map(([event]) => event)
+    expect(events).toContain('click')
+    expect(events).toContain('double-click')
+
+    const click = calls.find(([event]) => event === 'click')?.[1]
+    const doubleClick = calls.find(([event]) => event === 'double-click')?.[1]
+    expect(click).toBeDefined()
+    expect(doubleClick).toBeDefined()
+
+    const handlers = [
+      ['click', click!],
+      ['double-click', doubleClick!]
+    ] as const
+
+    // Default preferences: BOTH callbacks restore the main window. Exercising
+    // each callback separately fails if either registration is disconnected
+    // or routed elsewhere (e.g. double-click exclusively to Quick Assistant).
+    mocks.preferenceGet.mockImplementation(() => false)
+    for (const [, handler] of handlers) {
+      mocks.showMainWindow.mockClear()
+      mocks.showQuickAssistant.mockClear()
+      handler()
+      expect(mocks.showMainWindow).toHaveBeenCalledTimes(1)
+      expect(mocks.showQuickAssistant).not.toHaveBeenCalled()
+    }
+
+    // Quick Assistant routing: BOTH callbacks open the assistant instead.
+    mocks.preferenceGet.mockImplementation((key: string) =>
+      key === 'feature.quick_assistant.enabled' || key === 'feature.quick_assistant.click_tray_to_show' ? true : false
+    )
+    for (const [, handler] of handlers) {
+      mocks.showMainWindow.mockClear()
+      mocks.showQuickAssistant.mockClear()
+      handler()
+      expect(mocks.showQuickAssistant).toHaveBeenCalledTimes(1)
+      expect(mocks.showMainWindow).not.toHaveBeenCalled()
+    }
   })
 })
