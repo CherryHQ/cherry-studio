@@ -6,7 +6,7 @@ import { providerService } from '@data/services/ProviderService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import type { AiGenerateRequest, AsInProcessChat } from '@main/ai/AiService'
-import { usesServerReasoningDefault } from '@main/ai/provider/chatReasoningDefault'
+import { supportsExplicitReasoningOff } from '@main/ai/provider/chatReasoningDefault'
 import { WindowType } from '@main/core/window/types'
 import { messageService } from '@main/data/services/MessageService'
 import { getAppLanguage } from '@main/i18n'
@@ -398,7 +398,7 @@ export class TopicNamingService {
     prompt: string
   ): Promise<string | null> {
     const systemPrompt = this.resolveNamingPrompt()
-    const useServerReasoningDefault = this.shouldUseServerReasoningDefault(uniqueModelId)
+    const sendExplicitReasoningOff = this.shouldSendExplicitReasoningOff(uniqueModelId)
     // A title is a throwaway 10-word summary: never carry the source assistant /
     // agent id, or buildAgentParams resolves its tool configuration (MCP tools,
     // web search, knowledge bases) onto this request — the manual rename path in
@@ -409,9 +409,10 @@ export class TopicNamingService {
       conversation: { id: chatId, topicId: chatId },
       system: systemPrompt,
       prompt,
-      // Titles never reason. Presets keep explicit off (for example DeepSeek thinking disabled);
-      // unregistered Chat Completions servers omit it because some reject reasoning_effort='none'.
-      ...(useServerReasoningDefault ? {} : { reasoningEffort: 'none' as const })
+      // Titles never reason. Presets and models with a known off selection keep
+      // explicit off; unknown unregistered Chat Completions models omit it because
+      // some servers reject reasoning_effort='none'.
+      ...(sendExplicitReasoningOff ? { reasoningEffort: 'none' as const } : {})
     }
 
     try {
@@ -430,15 +431,15 @@ export class TopicNamingService {
     }
   }
 
-  private shouldUseServerReasoningDefault(uniqueModelId: UniqueModelId): boolean {
+  private shouldSendExplicitReasoningOff(uniqueModelId: UniqueModelId): boolean {
     try {
       const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
-      return usesServerReasoningDefault(
+      return supportsExplicitReasoningOff(
         providerService.getByProviderId(providerId),
         modelService.getByKey(providerId, modelId)
       )
     } catch {
-      return true
+      return false
     }
   }
 

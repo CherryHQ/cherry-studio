@@ -155,10 +155,16 @@ describe('TopicNamingService', () => {
     )
   })
 
-  it('leaves reasoning un-emitted for unregistered Chat Completions title requests', async () => {
+  it('leaves reasoning un-emitted for unregistered Chat Completions models without an off selection', async () => {
     const uniqueModelId = 'claude-gateway::claude-sonnet-4-6' as const
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', uniqueModelId)
-    mocks.getModelByKey.mockReturnValue({ id: uniqueModelId })
+    mocks.getModelByKey.mockReturnValue({
+      id: uniqueModelId,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+        selectableEfforts: ['low', 'medium', 'high']
+      }
+    })
     mocks.getProviderByProviderId.mockReturnValue({
       id: 'claude-gateway',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -177,6 +183,54 @@ describe('TopicNamingService', () => {
 
     const request = mocks.generateText.mock.calls[0][0]
     expect(request).not.toHaveProperty('assistantId')
+    expect(request).not.toHaveProperty('reasoningEffort')
+  })
+
+  it('keeps explicit reasoning off for unregistered Chat Completions models that support none', async () => {
+    const uniqueModelId = 'vllm-qwen3::Qwen/Qwen3-32B' as const
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', uniqueModelId)
+    mocks.getModelByKey.mockReturnValue({
+      id: uniqueModelId,
+      reasoning: {
+        controls: [{ kind: 'toggle' }, { kind: 'budget', min: 1024, max: 38912 }],
+        selectableEfforts: ['none', 'auto']
+      }
+    })
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'vllm-qwen3',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'http://localhost:8000/v1'
+        }
+      }
+    })
+    mocks.isRegistryProvider.mockReturnValue(false)
+
+    await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Assistant response' }]
+    } as never)
+
+    const request = mocks.generateText.mock.calls[0][0]
+    expect(request).not.toHaveProperty('assistantId')
+    expect(request).toMatchObject({ uniqueModelId, reasoningEffort: 'none' })
+  })
+
+  it('omits reasoning when the naming model cannot be resolved', async () => {
+    const uniqueModelId = 'missing-provider::missing-model' as const
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', uniqueModelId)
+    mocks.getProviderByProviderId.mockImplementation(() => {
+      throw new Error('provider not found')
+    })
+
+    await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Assistant response' }]
+    } as never)
+
+    const request = mocks.generateText.mock.calls[0][0]
     expect(request).not.toHaveProperty('reasoningEffort')
   })
 
