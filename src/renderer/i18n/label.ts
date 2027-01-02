@@ -370,6 +370,7 @@ const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.markdownregistry]: 'settings.mcp.builtinServersDescriptions.markdownregistry',
   [BuiltinMcpServerNames.automatio]: 'settings.mcp.builtinServersDescriptions.automatio',
   [BuiltinMcpServerNames.brewser]: 'settings.mcp.builtinServersDescriptions.brewser',
+  [BuiltinMcpServerNames.lemongraph]: 'settings.mcp.builtinServersDescriptions.lemongraph',
   [BuiltinMcpServerNames.mcpAutoInstall]: 'settings.mcp.builtinServersDescriptions.mcp_auto_install',
   [BuiltinMcpServerNames.memory]: 'settings.mcp.builtinServersDescriptions.memory',
   [BuiltinMcpServerNames.sequentialThinking]: 'settings.mcp.builtinServersDescriptions.sequentialthinking',

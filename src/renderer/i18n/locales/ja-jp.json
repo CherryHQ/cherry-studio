@@ -6521,6 +6521,7 @@
   "settings.mcp.builtinServersDescriptions.hypepaper": "研究論文とそのベンチマーク結果、コードを検索します。HypePaper アカウントが必要です（ログインは無料）。ツールの呼び出しにはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.kling": "Kling AI のグローバル版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Kling AI の中国本土版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
+  "settings.mcp.builtinServersDescriptions.lemongraph": "OAuth で Lemongraph に接続し、今日の予定・タスク概要・エージェント受信箱の確認、タスク管理と引き継ぎ、保留中の提案の承認を行います。",
   "settings.mcp.builtinServersDescriptions.markdownregistry": "エージェント用スキルを検索し、公開者と変更点を確認できます。無料で、アカウントは不要です。",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCPサービスの自動インストール（ベータ版）",
   "settings.mcp.builtinServersDescriptions.memory": "ローカルのナレッジグラフに基づく永続的なメモリの基本的な実装です。これにより、モデルは異なる会話間でユーザーの関連情報を記憶できるようになります。MEMORY_FILE_PATH 環境変数の設定が必要です。",

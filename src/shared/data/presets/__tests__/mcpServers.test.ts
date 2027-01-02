@@ -150,6 +150,39 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps Lemongraph opt-in without a preset Authorization header and prompts before mutating tasks, channels or approving actions', () => {
+    const server = preset(BuiltinMcpServerNames.lemongraph)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://api.lemongraph.dev/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'lemongraph', isActive: true }
+    for (const tool of [
+      'approve',
+      'assign',
+      'channel',
+      'connect',
+      'create',
+      'done',
+      'inbox',
+      'message',
+      'update',
+      'ui_assign',
+      'ui_decide',
+      'ui_delegate',
+      'ui_dismiss',
+      'ui_reorder',
+      'ui_snooze'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['today', 'task', 'ui_contacts']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps Markdown Registry opt-in, sends no credentials and prompts before a file or draft is sent', () => {
     const server = preset(BuiltinMcpServerNames.markdownregistry)!
     // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.

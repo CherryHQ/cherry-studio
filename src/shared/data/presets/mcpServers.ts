@@ -256,6 +256,25 @@ const automatioManualApprovalTools = [
 // Require confirmation before Brewser runs a script, sends a request with the page's sign-in, or takes in a file.
 const brewserManualApprovalTools = ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link'] as const
 
+// Require confirmation before Lemongraph mutates tasks, changes wakeup channels, or approves suggestions that may trigger external actions such as sending email.
+const lemongraphManualApprovalTools = [
+  'approve',
+  'assign',
+  'channel',
+  'connect',
+  'create',
+  'done',
+  'inbox',
+  'message',
+  'update',
+  'ui_assign',
+  'ui_decide',
+  'ui_delegate',
+  'ui_dismiss',
+  'ui_reorder',
+  'ui_snooze'
+] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -487,6 +506,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(brewserManualApprovalTools),
     isActive: false,
     provider: 'Brewser',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.lemongraph,
+    reference: 'https://www.lemongraph.dev/docs/mcp/reference',
+    type: 'streamableHttp',
+    baseUrl: 'https://api.lemongraph.dev/mcp',
+    toolSettings: requireApproval(lemongraphManualApprovalTools),
+    isActive: false,
+    provider: 'Lemongraph',
     installSource: 'builtin',
     isTrusted: true
   }
