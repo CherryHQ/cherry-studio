@@ -85,6 +85,8 @@ export interface AgentTaskEventPartData {
   event: 'started' | 'progress' | 'updated' | 'notification'
   taskId: string
   toolUseId?: string
+  /** SDK run identity: equal on every event of one run, new when a resumed task opens another run. */
+  runId?: string
   status?: 'pending' | 'in_progress' | 'completed' | 'stopped' | 'error'
   title?: string
   activeText?: string

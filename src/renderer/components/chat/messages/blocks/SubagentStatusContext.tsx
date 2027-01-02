@@ -121,6 +121,11 @@ function buildSubagentLedger(
       if (canonical?.kind !== 'subagent_control') {
         const rawName = getSubagentRawToolName(part)
         if (isSubagentCanonicalTool(canonical) || rawName === 'Agent' || rawName === 'Task') {
+          const isResumeCall =
+            'input' in part &&
+            isPlainRecord(part.input) &&
+            typeof part.input.resume === 'string' &&
+            part.input.resume.trim().length > 0
           const title =
             canonical?.kind === 'subagent'
               ? canonical.title?.trim() || canonical.description?.trim() || undefined
@@ -129,9 +134,11 @@ function buildSubagentLedger(
           const target = toolCallId
             ? { toolCallId, title, ...(agentId ? { agentId } : {}), ...(role ? { role } : {}) }
             : undefined
-          if (toolCallId && target) spawnTargetByCallId.set(toolCallId, target)
-          for (const id of identifiers) {
-            if (target && !linksBySessionId.has(id)) linksBySessionId.set(id, target)
+          if (!isResumeCall && toolCallId && target) spawnTargetByCallId.set(toolCallId, target)
+          if (!isResumeCall) {
+            for (const id of identifiers) {
+              if (target && !linksBySessionId.has(id)) linksBySessionId.set(id, target)
+            }
           }
         }
         continue
@@ -180,10 +187,14 @@ function buildSubagentLedger(
     const { toolUseId, taskId } = event.data
     if (!toolUseId || !taskId) continue
     const spawnTarget = spawnTargetByCallId.get(toolUseId)
-    if (!spawnTarget || linksBySessionId.has(taskId)) continue
+    if (!spawnTarget) continue
+    const title = spawnTarget.title || event.data.title?.trim() || event.data.description?.trim() || undefined
+    const existing = linksBySessionId.get(taskId)
+    if (existing?.toolCallId === spawnTarget.toolCallId && existing.title === title) continue
     linksBySessionId.set(taskId, {
+      ...(existing?.toolCallId === spawnTarget.toolCallId ? existing : {}),
       ...spawnTarget,
-      title: spawnTarget.title || event.data.title?.trim() || event.data.description?.trim() || undefined
+      ...(title && { title })
     })
   }
 
