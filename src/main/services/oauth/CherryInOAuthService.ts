@@ -3,7 +3,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import type { CherryInBalance, CherryInProfile } from '@shared/ipc/schemas/cherryin'
+import type { CherryInBalance, CherryInProfile, CherryInTopupOptions } from '@shared/ipc/schemas/cherryin'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -21,6 +21,19 @@ const BalanceResponseSchema = z.object({
   success: z.boolean(),
   data: BalanceDataSchema
 })
+
+/** Public `/api/status` carries the per-credit unit prices the web page displays. */
+const StatusConfigSchema = z
+  .object({
+    data: z
+      .object({
+        price: z.number().optional(),
+        stripe_unit_price: z.number().optional()
+      })
+      .passthrough()
+      .optional()
+  })
+  .passthrough()
 
 const UserSelfProfileSchema = z.object({
   display_name: z.string().optional().nullable(),
@@ -244,6 +257,61 @@ export class CherryInOAuthService {
       const detail = error instanceof Error && error.message ? `: ${error.message}` : ''
       throw new CherryInOAuthServiceError(`Failed to get balance${detail}`, error)
     }
+  }
+
+  /**
+   * Published per-credit prices; nulls when the public status endpoint is
+   * unreachable. Both channels settle in CNY on CherryIN: the web page
+   * formats the Stripe amount result with the same CNY formatter as epay,
+   * and the published `stripe_unit_price` equals the CNY `price`. Upstream
+   * checkout charges via an operator-configured Stripe Price ID, whose
+   * currency is independent of the method name, so Stripe must not be
+   * inferred as USD.
+   */
+  private getTopupUnitPrices = async (apiHost: string): Promise<{ cny: number | null; stripe: number | null }> => {
+    try {
+      const response = await net.fetch(`${apiHost}/api/status`)
+      if (!response.ok) return { cny: null, stripe: null }
+      const parsed = StatusConfigSchema.parse(await response.json())
+      return {
+        cny: parsed.data?.price ?? null,
+        stripe: parsed.data?.stripe_unit_price ?? null
+      }
+    } catch (error) {
+      logger.debug('Failed to read CherryIN top-up unit prices:', error as Error)
+      return { cny: null, stripe: null }
+    }
+  }
+
+  /**
+   * Top-up options from CherryIN's *public* status only.
+   *
+   * The dashboard routes behind the web top-up page sit behind upstream
+   * dashboard auth (session, or management access_token plus a matching
+   * New-Api-User header), which the OAuth bearer token held here is not:
+   * it is only accepted by the /api/v1/oauth/* resource endpoints, which
+   * expose no top-up routes. Quoting through the dashboard endpoints can
+   * therefore never succeed for a signed-in Studio user, so the dialog
+   * estimates from the published unit prices and labels the result as an
+   * estimate; the exact charge (channel minimums, promotions) is
+   * confirmed on the CherryIN payment page.
+   *
+   * Both published prices settle in CNY (see getTopupUnitPrices). A
+   * channel whose price is missing or non-positive is not offered.
+   * minCredit is the in-app whole-credit floor: checkout binds an
+   * integer amount, so a fraction of a credit cannot be purchased.
+   */
+  public getTopupOptions = async (apiHost: string): Promise<CherryInTopupOptions> => {
+    this.validateApiHost(apiHost)
+    const unitPrices = await this.getTopupUnitPrices(apiHost)
+    const methods: CherryInTopupOptions['methods'] = []
+    if (unitPrices.cny !== null && unitPrices.cny > 0) {
+      methods.push({ name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: unitPrices.cny })
+    }
+    if (unitPrices.stripe !== null && unitPrices.stripe > 0) {
+      methods.push({ name: 'Stripe', type: 'stripe', currency: 'CNY', minCredit: 1, unitPrice: unitPrices.stripe })
+    }
+    return { methods, amountOptions: [1, 5, 10, 30, 50, 100, 300, 500] }
   }
 
   public logout = async (apiHost: string): Promise<void> => {

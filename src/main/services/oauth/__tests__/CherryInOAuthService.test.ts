@@ -149,6 +149,8 @@ describe('CherryInOAuthService', () => {
 
     await expect(cherryInOAuthService.getBalance(forgedHost)).rejects.toThrow(/Unauthorized API host/)
 
+    await expect(cherryInOAuthService.getTopupOptions(forgedHost)).rejects.toThrow(/Unauthorized API host/)
+
     await expect(cherryInOAuthService.logout(forgedHost)).rejects.toThrow(/Unauthorized API host/)
   })
 
@@ -163,6 +165,70 @@ describe('CherryInOAuthService', () => {
       expect.objectContaining({ method: 'POST', body: 'token=oauth-access&token_type_hint=access_token' })
     )
     expect(runtimeMocks.logout).toHaveBeenCalledWith('cherryin')
+  })
+
+  it('loads top-up options from the public status endpoint only', async () => {
+    const fetchedUrls: string[] = []
+    netMocks.fetch.mockImplementation(async (url: string) => {
+      fetchedUrls.push(url)
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ success: true, data: { price: 6.78, stripe_unit_price: 7 } })
+      }
+    })
+
+    const result = await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')
+
+    // Both channels settle in CNY on CherryIN, at their published unit
+    // prices; minCredit is the whole-credit floor (checkout binds integers).
+    expect(result.methods).toEqual([
+      { name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: 6.78 },
+      { name: 'Stripe', type: 'stripe', currency: 'CNY', minCredit: 1, unitPrice: 7 }
+    ])
+    expect(result.amountOptions).toEqual([1, 5, 10, 30, 50, 100, 300, 500])
+    // The dashboard top-up routes (/api/user/topup/info, /api/user/amount,
+    // /api/user/stripe/amount) require dashboard session auth that the OAuth
+    // bearer cannot provide, so options must never call them — or any
+    // authenticated endpoint — at all.
+    expect(fetchedUrls).toEqual(['https://open.cherryin.ai/api/status'])
+    expect(runtimeMocks.authenticatedFetch).not.toHaveBeenCalled()
+  })
+
+  it('omits channels whose published price is missing or non-positive', async () => {
+    const statusData: Record<string, number> = { price: 6.78 }
+    netMocks.fetch.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({ success: true, data: statusData })
+    }))
+
+    expect(
+      (await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')).methods.map((method) => method.type)
+    ).toEqual(['epay'])
+
+    statusData.price = 0
+    statusData.stripe_unit_price = 7
+    expect(
+      (await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')).methods.map((method) => method.type)
+    ).toEqual(['stripe'])
+
+    delete statusData.price
+    delete statusData.stripe_unit_price
+    const result = await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')
+    expect(result.methods).toEqual([])
+    expect(result.amountOptions).toEqual([1, 5, 10, 30, 50, 100, 300, 500])
+  })
+
+  it('returns no methods when the public status endpoint is unreachable', async () => {
+    netMocks.fetch.mockRejectedValue(new Error('offline'))
+
+    const result = await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')
+
+    expect(result.methods).toEqual([])
+    expect(runtimeMocks.authenticatedFetch).not.toHaveBeenCalled()
   })
 
   it('still clears the local session on logout when the token is temporarily unavailable', async () => {

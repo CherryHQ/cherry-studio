@@ -36,6 +36,11 @@ const DEFAULT_BALANCE = {
 
 const TOPPED_UP_BALANCE = { ...DEFAULT_BALANCE, balance: 256 }
 
+const TOPUP_OPTIONS = {
+  methods: [{ name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: 6.78 }],
+  amountOptions: [10, 50]
+}
+
 vi.mock('@renderer/services/oauth', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   oauthWithCherryIn: vi.fn()
@@ -62,6 +67,7 @@ describe('CherryInOauth', () => {
     oauthWithCherryInMock.mockReset()
     ipcApiRequestMock.mockImplementation((route: string) => {
       if (route === 'cherryin.get_balance') return Promise.resolve(DEFAULT_BALANCE)
+      if (route === 'cherryin.get_topup_options') return Promise.resolve(TOPUP_OPTIONS)
       if (route === 'oauth.has_token') return Promise.resolve(true)
       return Promise.resolve(undefined)
     })
@@ -322,6 +328,7 @@ describe('CherryInOauth', () => {
     ipcApiRequestMock.mockClear()
     ipcApiRequestMock.mockImplementation((route: string) => {
       if (route === 'cherryin.get_balance') return Promise.resolve(TOPPED_UP_BALANCE)
+      if (route === 'cherryin.get_topup_options') return Promise.resolve(TOPUP_OPTIONS)
       if (route === 'oauth.has_token') return Promise.resolve(true)
       return Promise.resolve(undefined)
     })
@@ -331,6 +338,15 @@ describe('CherryInOauth', () => {
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /充值|Top Up/i }))
+    // The pre-flight dialog opens first; the external page opens only on confirm.
+    expect(ipcApiRequestMock).not.toHaveBeenCalledWith(
+      'system.shell.open_external_website',
+      'https://open.cherryin.ai/console/topup'
+    )
+    const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
+    await user.type(amountInput, '67.8')
+    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/67\.8/)
+    await user.click(screen.getByTestId('cherryin-topup-confirm'))
     expect(ipcApiRequestMock).toHaveBeenCalledWith(
       'system.shell.open_external_website',
       'https://open.cherryin.ai/console/topup'
