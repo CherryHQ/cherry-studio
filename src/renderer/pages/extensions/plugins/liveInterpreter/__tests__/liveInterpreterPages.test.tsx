@@ -933,8 +933,10 @@ describe('transcript', () => {
 
   it.each([
     ['reason', { reason: 'from-a-later-version' }],
-    ['source', { reason: 'audio-lost', missing: 'from-a-later-version' }]
-  ])('shows a gap as an ordinary one when only a later version knows its %s', async (_what, rest) => {
+    ['source', { reason: 'audio-lost', missing: 'from-a-later-version' }],
+    ['reason named constructor', { reason: 'constructor' }],
+    ['source named constructor', { reason: 'audio-lost', missing: 'constructor' }]
+  ])('shows the generic gap notice for an unknown %s', async (_what, rest) => {
     kept = [HEAD]
     const gap = { ...GAP, ...rest }
     captionIpc.answer('ai.interpretation.transcript.read', () => ({ ...texts(SESSION), gaps: [gap] }))
@@ -1042,9 +1044,17 @@ describe('transcript', () => {
     expect(await screen.findByText('很好。')).toBeInTheDocument()
   })
 
+  /** The main process says whether the last session is stored completely. */
+  const stored = (problem?: 'disk-full') =>
+    MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', {
+      sessionId: SESSION,
+      ...(problem && { problem })
+    })
+
   it('has the last session in the list only, unless someone has followed it here', async () => {
     kept = [HEAD]
     lastSession()
+    stored()
     openPage()
     expect(await rows()).toHaveLength(1)
     expect(screen.queryByRole('region', { name: 'Last session' })).toBeNull()
@@ -1064,10 +1074,7 @@ describe('transcript', () => {
   const saveFailed = () => {
     storedPreferences.values = { 'feature.interpretation.transcript.keep': 'on' }
     lastSession()
-    MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', {
-      sessionId: SESSION,
-      problem: 'disk-full'
-    })
+    stored('disk-full')
   }
 
   it.each([
@@ -1090,10 +1097,36 @@ describe('transcript', () => {
     expect(await rows()).toHaveLength(1)
   })
 
+  it('shows the whole text while the file of a withdrawn session cannot be removed', async () => {
+    storedPreferences.values = { 'feature.interpretation.transcript.keep': 'off' }
+    const checkpoint = { ...HEAD, segmentCount: 1, gapCount: 0 }
+    kept = [checkpoint]
+    lastSession()
+    openPage()
+    const last = within(await screen.findByRole('region', { name: 'Last session' }))
+    expect(last.getByText('很好。')).toBeInTheDocument()
+    expect(last.getByText('01:20 · 3 sentences')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Kept transcripts' })).toBeNull()
+  })
+
+  it('still lists a complete transcript after the switch is turned off', async () => {
+    storedPreferences.values = { 'feature.interpretation.transcript.keep': 'on' }
+    kept = [HEAD]
+    lastSession()
+    stored()
+    const user = openPage()
+
+    const keep = await screen.findByRole('switch', { name: 'Keep transcripts on this computer' })
+    await user.click(keep)
+    expect(keep).not.toBeChecked()
+    expect(await rows()).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: 'Last session' })).toBeNull()
+  })
+
   it('says why the last session is not kept, and tries again', async () => {
     saveFailed()
     captionIpc.answer('ai.interpretation.transcript.retry', () => {
-      MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', { sessionId: SESSION })
+      stored()
       kept = [HEAD]
       changed()
     })
@@ -1165,7 +1198,9 @@ describe('transcript', () => {
       await exportAs('Plain text')
       await waitFor(() => expect(saved).toHaveBeenCalled())
       expect(file.text).toBe(`00:02\nGood.\n${long}`)
-      expect(Math.max(...file.chunks.map(({ length }) => length))).toBeLessThanOrEqual(FILE_IPC_MAX_SAVE_CHUNK_BYTES)
+      // Sending a chunk sends everything that is behind it.
+      const sent = file.chunks.map(({ buffer }) => buffer.byteLength)
+      expect(Math.max(...sent)).toBeLessThanOrEqual(FILE_IPC_MAX_SAVE_CHUNK_BYTES)
     })
 
     it('has only the chosen language, also for a session that is not kept', async () => {
