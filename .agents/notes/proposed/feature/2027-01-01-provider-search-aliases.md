@@ -28,7 +28,7 @@ This Spec defines the curated alias policy, alias-table data, and alias integrat
 | --- | --- |
 | Provider identity | The persisted `id` and optional `presetProviderId`, the registry catalog `name`, and the current-locale display label resolved through `providerKeyMap`. |
 | Curated alias | An explicit former name, brand name, product name, company name, or model-family name that users type but that is not the current display label. Aliases are global: the same table applies in every UI language. |
-| Alias inheritance | Aliases are looked up by both the provider id and `presetProviderId`, so copied preset instances inherit the preset's aliases. |
+| Alias inheritance | A curated provider entry is authoritative for its own id. Derived or copied ids without an own curated entry also merge aliases from `presetProviderId`, so UUID-backed copies inherit the preset's aliases while distinct curated variants keep their own aliases. |
 | Provider search text | A renderer-only haystack assembled from the current label, id, catalog name, and curated aliases. It is never persisted. |
 | Provider search surface | Contributes to provider selection: provider list, minimal connection dialog, logo picker, preset instance picker, Redaction Exemptions provider picker, ModelSelector provider fields and actions, local Agent model groups. |
 
@@ -38,7 +38,7 @@ Aliases are curated keywords, not automatically imported other-locale labels. Th
 
 | Owner | Responsibility |
 | --- | --- |
-| New `src/renderer/utils/providerAliases.ts` | Curated alias table, `getProviderSearchAliases` merging id and `presetProviderId`, stable dedupe, own-property lookup guarding `__proto__`, `constructor`, and unknown or empty ids. Its key type includes `SystemProviderId` and the CLI-only ids that need aliases. |
+| New `src/renderer/utils/providerAliases.ts` | Curated alias table and `getProviderSearchAliases`: own curated entries are authoritative, while derived ids without an own entry merge `presetProviderId`; stable dedupe and own-property lookup guard `__proto__`, `constructor`, and unknown or empty ids. Its key type includes `SystemProviderId` and the CLI-only ids that need aliases. |
 | `src/renderer/utils/providerSearch.ts` (from the prerequisite normalization fix) | Owns the normalized provider-picker matcher (`normalizeProviderSearchText`, `matchesProviderKeywords`, `matchesProviderQuery`) and the provider search text/matcher helpers (`getProviderSearchString`, `matchKeywordsInProvider`, `matchPresetInstanceSearch`). The alias layer extends `getProviderSearchString` to append catalog `provider.name` and aliases. |
 | `providerDisplay.ts` | Re-exports the provider search helpers for ProviderSettings callers and owns display/preset helpers such as `getFancyProviderName` and `isProviderPresetInstanceSource`. |
 | Provider pickers | ProviderList, MinimalModelConnection, PresetInstancePicker, and the Redaction Exemptions provider picker use the shared normalized provider matcher; ProviderLogoPicker and the Redaction picker import `providerSearch.ts` directly. `ProviderLogoPicker` only has icon keys; non-system keys such as `bailian` and `qwen` do not inherit provider aliases. |
@@ -48,9 +48,9 @@ Aliases are curated keywords, not automatically imported other-locale labels. Th
 ## Invariants
 
 1. Aliases are global, curated, and hidden from display. Resolving aliases may select a provider, but it never changes a display label.
-2. Alias lookup merges id and `presetProviderId`, preserves first-seen order, dedupes, and returns no alias for unknown, empty, `__proto__`, or `constructor` keys.
+2. Alias lookup treats a curated provider id as authoritative; only ids without an own curated entry merge `presetProviderId`. It preserves first-seen order, dedupes, and returns no alias for unknown, empty, `__proto__`, or `constructor` keys.
 3. Canonical provider search includes the catalog `provider.name` and aliases; non-canonical search keeps id and name and adds aliases.
-4. `dashscope` owns the former Bailian/DashScope/千问云 names; `qwencloud` does not match `阿里云百炼` or `百炼`; `qwen-token-plan` explicitly keeps its product aliases without depending on `presetProviderId`.
+4. `dashscope` owns the former Bailian/DashScope/千问云 names; `qwencloud` does not match `阿里云百炼` or `百炼`; `qwen-token-plan` explicitly keeps its product aliases without depending on `presetProviderId`. Distinct curated variants keep their own alias entries: `zai` does not inherit `BigModel`/`智谱AI` from `zhipu`, and `minimax-global` does not inherit `MiniMax CN`/`MiniMax 国内版` from `minimax`.
 5. Provider-picker alias detection uses the shared `providerSearch.ts` matcher from the prerequisite bug fix and never weakens its raw, pinyin, or normalization rules. ModelSelector and local Agent alias matching uses the unchanged `getSearchMatchScore` model scorer with a weight-2 alias field, keeping literal punctuation semantics and no NFKC.
 6. Settings global search continues to exclude provider entities by design. No display label, locale catalog, provider registry schema/data, endpoint, icon, or persisted data changes.
 7. ProviderLogoPicker non-system icon keys remain outside alias coverage; this is an explicit exception covered by a test.
@@ -63,7 +63,8 @@ Alias data is static renderer data with pure lookup. There is no persistence, mi
 | --- | --- |
 | Alias entry missing or reverted | The provider remains searchable by current label, id, and catalog name; connectivity and credentials are unaffected. |
 | `presetProviderId` is absent or unknown | Only id aliases apply; no prototype lookup occurs. |
-| A preset instance is copied | It inherits the preset aliases through `presetProviderId`. |
+| A preset instance without an own curated entry is copied | It inherits the preset aliases through `presetProviderId`. |
+| Distinct curated provider variant | It uses only its own curated alias entry (for example `zai` and `minimax-global`) and does not inherit regional aliases from `presetProviderId`. |
 | `qwen-token-plan` loses `presetProviderId` | Its explicit Qwen/Tongyi and Bailian aliases still resolve; it becomes canonical and its search string remains label, id, name, and aliases. |
 | ProviderLogoPicker non-system icon key | Only the raw icon key and its label match; no provider alias applies. |
 | Prerequisite normalization bug fix absent | Provider-picker surfaces lose the shared `providerSearch.ts` matcher and normalized provider search text; the alias layer stacks above the fix instead of duplicating normalization. ModelSelector and local Agent alias fields use the existing model scorer and do not depend on that fix. |
@@ -89,12 +90,13 @@ Alias data is static renderer data with pure lookup. There is no persistence, mi
 - **Map ProviderLogoPicker non-system icon keys to provider aliases.** It is a small icon-picker edge; document and test the limitation instead unless users report it.
 - **Add aliases for every parent company and model family.** This bloats the table and increases noise; only high-confidence names documented by provider metadata, docs, or product naming are included.
 - **Fold alias policy and data into the normalization bug fix.** Normalization is a direct behavior repair; alias naming policy and the curated table need their own review and can grow later, so it stays a separate Spec.
+- **Split aliases into inheritable preset aliases and provider-specific regional aliases.** Two alias classes and conflict resolution would complicate the table for four registry variants; making curated ids authoritative keeps one table while UUID-derived copies still inherit `presetProviderId`.
 
 ## Proposal
 
 This is delivered as one implementation PR stacked above the prerequisite normalization bug-fix PR and this Spec PR, after explicit human approval of the current Spec head.
 
-Add `src/renderer/utils/providerAliases.ts` with alias keys typed as `SystemProviderId | 'claude-code' | 'openai-codex' | 'grok-cli'` and `getProviderSearchAliases` using `Object.hasOwn` guards, id + `presetProviderId` merge, and stable dedupe.
+Add `src/renderer/utils/providerAliases.ts` with alias keys typed as `SystemProviderId | 'claude-code' | 'openai-codex' | 'grok-cli'` and `getProviderSearchAliases` using `Object.hasOwn` guards, authoritative curated ids (merging `presetProviderId` only for derived ids without an own entry), and stable dedupe.
 
 Alias data (global, curated):
 
@@ -109,7 +111,7 @@ Integration:
 2. `ProviderLogoPicker` adds `getProviderSearchAliases(id)` to its haystack; non-system icon keys remain an explicit limitation.
 3. `useModelSelectorData.ts` adds a provider-alias field `{ value: aliases.join(' '), weight: 2, allowAbbreviation: false, allowPinyin: true }` to both model and action scoring, precomputing the joined alias text per provider outside model loops. While a search is active it ranks matching provider/display groups by their strongest `getSearchMatchScore` result and orders rows inside a merged display group by score, preserving existing provider/display-group order for ties and when not searching. `groupLocalAgentModels.ts` adds the same alias field using `{ id: model?.providerId, presetProviderId: model?.presetProviderId }`; both local Agent option builders (`useLocalAgentModelSelection.ts`, including its selected fallback, and `useManagedLocalAgentDetails.ts`) carry `presetProviderId` from the source provider.
 4. ProviderList, MinimalModelConnection, ProviderLogoPicker, PresetInstancePicker, and the Redaction Exemptions provider picker inherit aliases through the shared provider search text and matcher established by the prerequisite bug fix; ProviderLogoPicker and the Redaction picker import `providerSearch.ts` directly.
-5. Tests: alias lookup/dedupe/preset inheritance/prototype safety/unknown ids; `qwen-token-plan` explicit lookup without preset; dashscope alias matrix in simplified/traditional/English/pinyin queries; qwencloud positive and `阿里云百炼`/`百炼` negative; other documented provider aliases and openai non-match; canonical catalog-only name, derived instance, ModelSelector group ranking and alias matches; action alias, preset-instance alias, ProviderLogoPicker `bailian`/`qwen` raw-key limitation; group local Agent aliases including copied-instance projection; Redaction alias search.
+5. Tests: alias lookup/dedupe/preset inheritance/prototype safety/unknown ids; distinct curated variant isolation (`zai` vs `zhipu`, `minimax-global` vs `minimax`); `qwen-token-plan` explicit lookup without preset; dashscope alias matrix in simplified/traditional/English/pinyin queries; qwencloud positive and `阿里云百炼`/`百炼` negative; other documented provider aliases and openai non-match; canonical catalog-only name, derived instance, ModelSelector group ranking and alias matches; action alias, preset-instance alias, ProviderLogoPicker `bailian`/`qwen` raw-key limitation; group local Agent aliases including copied-instance projection; Redaction alias search.
 
 ## Compatibility and migration
 
@@ -121,16 +123,16 @@ Integration:
 ## Acceptance criteria
 
 - AC1 — ProviderList and MinimalModelConnection find dashscope by its curated aliases including 阿里云百炼, 阿里百炼, Bailian, Model Studio, DashScope, 灵积, 通义千问, 千问云, Qwen, Qwen AI Platform, Tongyi, and Lingji while display labels remain unchanged; the alias matrix covers simplified, traditional, and English forms (verification: renderer)
-- AC2 — Alias lookup merges id and presetProviderId with dedupe and is safe for unknown, empty, __proto__, and constructor keys; derived preset instances inherit aliases; qwen-token-plan explicit aliases work without presetProviderId (verification: unit)
+- AC2 — Alias lookup keeps curated provider ids authoritative and merges presetProviderId only for derived ids without an own entry, with dedupe and safety for unknown, empty, __proto__, and constructor keys; derived preset copies inherit aliases; distinct curated variants such as zai and minimax-global use only their own aliases; qwen-token-plan explicit aliases work without presetProviderId (verification: unit)
 - AC3 — qwencloud matches 通义千问/通义 but not 阿里云百炼/百炼; 千问云 belongs only to dashscope; platform-level aliases are not attached to qwen-token-plan (verification: unit)
-- AC4 — Documented aliases for Kimi/moonshot, Claude/anthropic, 腾讯云/Tencent Cloud/tokenhub, SiliconFlow/SiliconCloud/硅基流动/silicon, 火山引擎/火山方舟/Volcengine/doubao, 智谱/GLM/zhipu, 文心一言/ERNIE/baidu-cloud, Google/Gemini, 深度求索/deepseek, 小米/mimo, 魔搭/modelscope, and the other listed providers resolve from the curated alias lookup without an openai false positive (verification: unit)
+- AC4 — Documented aliases for Kimi/moonshot, Claude/anthropic, 腾讯云/Tencent Cloud/tokenhub, SiliconFlow/SiliconCloud/硅基流动/silicon, 火山引擎/火山方舟/Volcengine/doubao, 智谱/GLM/zhipu, 文心一言/ERNIE/baidu-cloud, Google/Gemini, 深度求索/deepseek, 小米/mimo, 魔搭/modelscope, and the other listed providers resolve from the curated alias lookup without an openai false positive; distinct curated variants stay scoped (zai does not match BigModel/智谱AI; minimax-global does not match MiniMax CN/MiniMax 国内版) (verification: unit)
 - AC5 — Canonical provider search includes catalog provider.name and curated aliases (verified with a catalog-only query such as `platformcn`); non-canonical search keeps id and name and adds aliases; derived instances and catalog names are searchable (verification: unit)
 - AC6 — Alias terms are searchable through ProviderList, MinimalModelConnection, ProviderLogoPicker, PresetInstancePicker, and the Redaction Exemptions provider picker via the shared normalized `providerSearch.ts` matcher; ModelSelector provider fields/actions and groupLocalAgentModels, including copied preset instances, resolve aliases through the unchanged `getSearchMatchScore` alias field (literal punctuation, no NFKC) (verification: renderer)
 - AC7 — While searching, ModelSelector ranks matching provider/display groups by their strongest `getSearchMatchScore` result and orders rows within a merged display group by score, preserving existing provider priority and row order for ties and leaving order unchanged without a search; existing score tiers remain unchanged, so raw model-name hits rank ahead of raw alias-only hits while normalized-only model-name hits may rank behind raw alias hits (verification: renderer)
 - AC8 — ProviderLogoPicker non-system icon keys (bailian and qwen) do not inherit provider aliases; searching 百炼 finds dashscope and neither bailian nor qwen, while literal `qwen` still matches the qwen icon key (verification: renderer)
 - AC9 — Settings global search remains unchanged and does not index provider entities; no display label, i18n locale catalog, provider-registry schema/data, endpoint, or icon changes (verification: unit)
 - AC10 — Each implementation PR runs scoped tests, oxlint/oxfmt on changed files, pnpm change:scope, and pnpm docs:affected; note format and pairing checks pass; the final layer moves this note to implemented with every AC mapped to actual verification evidence (verification: docs gate)
-- AC11 — Regression tests cover alias lookup/prototype safety/preset inheritance, dashscope and other provider alias matrices, qwen-token-plan, canonical/derived/catalog name, ModelSelector group ranking/action, local Agent copied-instance projection, ProviderLogoPicker raw icon keys, and Redaction alias matching (verification: unit | renderer)
+- AC11 — Regression tests cover alias lookup/prototype safety/preset inheritance, distinct curated variant alias isolation, dashscope and other provider alias matrices, qwen-token-plan, canonical/derived/catalog name, ModelSelector group ranking/action, local Agent copied-instance projection, ProviderLogoPicker raw icon keys, and Redaction alias matching (verification: unit | renderer)
 
 ## Risks
 
