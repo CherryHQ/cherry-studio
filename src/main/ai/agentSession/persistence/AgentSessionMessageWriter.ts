@@ -140,14 +140,18 @@ export function saveMessageWithDeferredToolMedia(
   return saved
 }
 
-/** Save completed parts synchronously and schedule post-save externalization when needed. */
+/**
+ * Save completed parts synchronously and schedule post-save externalization when needed.
+ * Returns the IDs actually persisted (`false` when the reply no longer accepts
+ * part saves) so callers release only live payloads that were written.
+ */
 export function saveCompletedMessagePartsWithDeferredToolMedia(
   sessionId: string,
   messageId: string,
   input: SaveCompletedMessagePartsInput
-): boolean {
+): string[] | false {
   const saved = agentSessionMessageService.saveCompletedMessageParts(sessionId, messageId, input)
-  if (saved && needsAgentSessionToolMediaExternalization(input.parts.values())) {
+  if (saved && saved.length > 0 && needsAgentSessionToolMediaExternalization(input.parts.values())) {
     scheduleToolMediaExternalization(sessionId, messageId)
   }
   return saved

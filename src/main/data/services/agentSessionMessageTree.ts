@@ -330,13 +330,25 @@ const archivedFailure = z.object({
 function hydrateResult(part: TerminalTool, output: unknown): CherryMessagePart {
   if (part.state === 'output-available') {
     if (isDeferredToolOutput(part.output) && part.output.archivedProviderMetadata) {
-      const stored = archivedSuccess.parse(output)
-      return { ...part, ...stored }
+      const stored = archivedSuccess.safeParse(output)
+      if (stored.success) return { ...part, ...stored.data }
+      // Capped archived sidecars fall back to a generic truncation envelope
+      // (`_cherryTruncated`) which has no `output`/`resultProviderMetadata`.
+      // Hydrate to the bounded envelope instead of throwing so full reads
+      // never fail on oversized tool results.
+      if (typeof output === 'object' && output !== null && '_cherryTruncated' in output) {
+        return { ...part, output }
+      }
+      return part
     }
     return { ...part, output }
   }
   const failure = archivedFailure.safeParse(output)
-  if (!failure.success) return part
+  if (!failure.success) {
+    // Generic truncation envelope for an archived failure: keep the already
+    // per-part-capped `errorText` instead of throwing or clearing metadata.
+    return part
+  }
   const restored = { ...part, errorText: failure.data.content[0].text }
   if (failure.data.resultProviderMetadata) restored.resultProviderMetadata = failure.data.resultProviderMetadata
   else delete restored.resultProviderMetadata
