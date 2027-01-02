@@ -23,6 +23,20 @@ describe('nativeOutcomeTerminal', () => {
     expect(error.message).toContain('Please reduce your message size and try again')
   })
 
+  it('keeps a provider request rejection a structured 400 instead of an unknown application failure', () => {
+    const message =
+      'Ошибка на стороне поставщика модели. Повторите запрос или выберите другую модель. / Provider error. Please retry or use another model. (request_id: 202612161630284504737158268d9d6QsikQyQT)'
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'invalid_request', message }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    expect(terminal.error).toMatchObject({ statusCode: 400 })
+    const error = serializeError(terminal.error)
+    expect(classifyErrorCategory({ text: error.message ?? '' })).not.toBe('stream')
+  })
+
   it.each([
     ['net::ERR_SSL_BAD_RECORD_MAC_ALERT', 'proxy'],
     ['net::ERR_CONNECTION_RESET', 'stream'],

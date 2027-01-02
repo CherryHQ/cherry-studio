@@ -133,6 +133,16 @@ export function nativeOutcomeTerminal(
       const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
       const serverStatus =
         transport || outputLimited || compactionFiltered ? undefined : extractProviderServerStatus(failure.message)
+      // A provider that rejected the request reports it as the input's error code; without a structured status the
+      // failure reads as an unknown application failure and the renderer falls back to a stream diagnosis.
+      const requestStatus =
+        transport === undefined &&
+        serverStatus === undefined &&
+        !outputLimited &&
+        !compactionFiltered &&
+        input.error?.code === 'invalid_request'
+          ? 400
+          : undefined
       const providerFailure =
         serverStatus === undefined
           ? undefined
@@ -150,6 +160,7 @@ export function nativeOutcomeTerminal(
           Object.assign(providerFailure ?? failure, {
             reason: input.error?.code,
             ...(statusCode === 402 ? { statusCode } : {}),
+            ...(requestStatus === undefined ? {} : { statusCode: requestStatus }),
             ...(outputLimited && outputLimit),
             ...(compactionFiltered && compactionContentFiltered)
           })
