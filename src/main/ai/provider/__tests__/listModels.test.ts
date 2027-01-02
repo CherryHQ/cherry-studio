@@ -1711,6 +1711,21 @@ describe('listModels — OpenAI-compatible output modalities', () => {
     expect(skippedModels).toBeUndefined()
   })
 
+  it('excludes a Sidehop model served only on the decisions endpoint', async () => {
+    const { models, skippedModels, excludedModelIds } = await listCatalog(
+      [
+        { id: 'glm-5.3', endpoint: '/v1/chat/completions' },
+        { id: 'jev-1.14', endpoint: '/v1/decisions' },
+        { id: 'kimi-k3.1-pro', endpoint: '/v1/chat/completions' }
+      ],
+      'sidehop'
+    )
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['glm-5.3', 'kimi-k3.1-pro'])
+    expect(excludedModelIds).toEqual(['jev-1.14'])
+    expect(skippedModels).toBeUndefined()
+  })
+
   it('prefers declared architecture outputs and falls back to non-empty output strings', async () => {
     const { models } = await listCatalog([
       { id: 'top', output: ['decision'] },

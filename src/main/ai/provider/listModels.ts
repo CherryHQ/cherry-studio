@@ -1103,7 +1103,11 @@ function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] 
   return normalize(model.output)
 }
 
+/** Some catalogs name the endpoint that serves a model instead of its outputs. */
+const DECISIONS_ENDPOINT = '/v1/decisions'
+
 function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  if (model.endpoint === DECISIONS_ENDPOINT) return true
   const modalities = readDeclaredOutputModalities(model)
   return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
 }
