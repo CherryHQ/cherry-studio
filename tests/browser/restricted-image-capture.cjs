@@ -235,6 +235,70 @@ async function runSrcsetCases(browser) {
     console.log(`PASS picture source max-width wide: rgba(${inside.join(',')})`)
     await page.close()
   }
+
+  {
+    const html = `<svg width="100" height="80" style="display:block"><foreignObject width="100" height="80"><picture><source media="(min-width: 600px)" srcset="https://example.com/wide.png"><img srcset="${red}"></picture></foreignObject></svg>`
+    const page = await setupScrollPage(
+      browser,
+      html,
+      'width:400px;height:200px',
+      'width:400px;height:200px;border:0',
+      1
+    )
+    const requests = []
+    page.on('request', (req) => {
+      if (!req.url().startsWith('data:')) requests.push(req.url())
+    })
+    await page.route('https://example.com/**', (route) => route.fulfill({ status: 404, body: '' }))
+    const live = () => page.evaluate(() => document.querySelector('iframe').contentDocument.body.innerHTML)
+    const before = await live()
+
+    const popupRes = await page.evaluate(() => window.probePopup(document.querySelector('iframe')))
+    assert.equal(popupRes.ok, true, `svg mixed picture srcset-only popup failed: ${popupRes.error}`)
+    assert.ok(popupRes.png?.startsWith('data:image/png;base64,'), 'svg mixed picture srcset-only popup missing PNG')
+    savePng(evidenceDir, 'svg-mixed-picture-srcset-only-popup.png', popupRes.png)
+    assert.equal(await live(), before, 'svg mixed picture srcset-only popup changed the preview')
+
+    const inlineRes = await page.evaluate(() =>
+      window.probe(document.querySelector('#root'), document.querySelector('iframe'), false, true)
+    )
+    assert.equal(inlineRes.ok, true, `svg mixed picture srcset-only inline failed: ${inlineRes.error}`)
+    assert.ok(inlineRes.png?.startsWith('data:image/png;base64,'), 'svg mixed picture srcset-only inline missing PNG')
+    savePng(evidenceDir, 'svg-mixed-picture-srcset-only-inline.png', inlineRes.png)
+    assert.equal(await live(), before, 'svg mixed picture srcset-only inline changed the preview')
+
+    assert.deepEqual(requests, [], `svg mixed picture srcset-only made unexpected requests: ${requests.join(', ')}`)
+    console.log('PASS svg foreignObject mixed picture srcset-only: popup & inline ok, 0 requests, DOM restored')
+    await page.close()
+  }
+
+  {
+    const html = `<picture><source media="(min-width: 600px)" srcset="https://example.com/wide.png"><img loading="lazy" srcset="${red}"></picture>`
+    const page = await setupScrollPage(
+      browser,
+      html,
+      'width:400px;height:200px',
+      'width:400px;height:200px;border:0',
+      1
+    )
+    const requests = []
+    page.on('request', (req) => {
+      if (!req.url().startsWith('data:')) requests.push(req.url())
+    })
+    const live = () => page.evaluate(() => document.querySelector('iframe').contentDocument.body.innerHTML)
+    const loadingAttr = () =>
+      page.evaluate(() => document.querySelector('iframe').contentDocument.querySelector('img').getAttribute('loading'))
+    const before = await live()
+    assert.equal(await loadingAttr(), 'lazy', 'excluded picture lazy: expected initial loading="lazy"')
+
+    const res = await page.evaluate(() => window.probePopup(document.querySelector('iframe')))
+    assert.equal(res.ok, true, `excluded picture lazy popup failed: ${res.error}`)
+    assert.equal(await loadingAttr(), 'lazy', 'excluded picture lazy: capture mutated loading attribute')
+    assert.equal(await live(), before, 'excluded picture lazy: capture changed the preview')
+    assert.deepEqual(requests, [], `excluded picture lazy made unexpected requests: ${requests.join(', ')}`)
+    console.log('PASS excluded picture loading="lazy": popup ok, 0 requests, loading="lazy" restored')
+    await page.close()
+  }
 }
 
 async function runScrollRegressionCases(browser) {

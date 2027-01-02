@@ -202,7 +202,8 @@ describe('captureScrollableIframe restricted capture of srcset images with the r
       return {
         images: Array.from(svg.getElementsByTagName('img')),
         sources: Array.from(svg.getElementsByTagName('source')),
-        fetchMock
+        fetchMock,
+        doc
       }
     } finally {
       setSrc.mockRestore()
@@ -342,9 +343,45 @@ describe('captureScrollableIframe restricted capture of srcset images with the r
       `<svg width="10" height="10"><foreignObject width="10" height="10"><picture><source media="(min-width: 600px)" srcset="${remote}"><img src="${RED}"></picture></foreignObject></svg>`,
       remote
     )
-    expect(images.map((image) => image.getAttribute('src'))).toEqual([RED])
+    expect(images).toHaveLength(1)
+    expect(images[0].getAttribute('src')).toMatch(/^data:image\/gif;base64,/)
     expect(sources[0].hasAttribute('srcset')).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('replaces a srcset-only img in a rejected SVG foreignObject picture with a safe placeholder', async () => {
+    const remote = uniqueRemote()
+    const { images, sources, fetchMock } = await exportedImages(
+      `<svg width="100" height="80"><foreignObject width="100" height="80"><picture><source media="(min-width: 600px)" srcset="${remote}"><img srcset="${RED}"></picture></foreignObject></svg>`,
+      RED
+    )
+    expect(images).toHaveLength(1)
+    expect(images[0].getAttribute('src')).toMatch(/^data:image\/gif;base64,/)
+    expect(images[0].hasAttribute('srcset')).toBe(false)
+    expect(sources[0].hasAttribute('srcset')).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('restores loading="lazy" on excluded picture descendants after capture', async () => {
+    const remoteHtml = uniqueRemote()
+    const htmlResult = await exportedImages(
+      `<picture><source media="(min-width: 600px)" srcset="${remoteHtml}"><img loading="lazy" srcset="${RED}"></picture>`,
+      RED
+    )
+    expect(htmlResult.images).toEqual([])
+    expect(htmlResult.fetchMock).not.toHaveBeenCalled()
+    expect(htmlResult.doc.querySelector('img')!.getAttribute('loading')).toBe('lazy')
+
+    const remoteSvg = uniqueRemote()
+    const svgResult = await exportedImages(
+      `<svg width="100" height="80"><foreignObject width="100" height="80"><picture><source media="(min-width: 600px)" srcset="${remoteSvg}"><img loading="lazy" srcset="${RED}"></picture></foreignObject></svg>`,
+      RED
+    )
+    expect(svgResult.images).toHaveLength(1)
+    expect(svgResult.images[0].getAttribute('src')).toMatch(/^data:image\/gif;base64,/)
+    expect(svgResult.sources[0].hasAttribute('srcset')).toBe(false)
+    expect(svgResult.fetchMock).not.toHaveBeenCalled()
+    expect(svgResult.doc.querySelector('img')!.getAttribute('loading')).toBe('lazy')
   })
 
   it.each([

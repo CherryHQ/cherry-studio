@@ -738,6 +738,12 @@ function hasNonLocalResource(el: Element, baseUrl: string): boolean {
   return srcset !== null && parseSrcsetUrls(srcset).some((url) => !isLocalResourceUrl(url, baseUrl))
 }
 
+function isExcludedRestrictedImage(image: Element, baseUrl: string): boolean {
+  if (hasNonLocalResource(image, baseUrl)) return true
+  const parent = image.parentElement
+  return parent?.localName === 'picture' && hasNonLocalPictureResource(parent, baseUrl)
+}
+
 /**
  * html-to-image only embeds `img.src` and drops `<picture>` viewport media matching inside SVG-as-image.
  * Pins each browser-selected local candidate to `img.src` and strips `<source srcset>` while capturing; returns LIFO restore.
@@ -752,11 +758,9 @@ async function pinLocalResponsiveImages(doc: Document, win: Window): Promise<() 
     restores.push(() => (value === null ? el.removeAttribute(name) : el.setAttribute(name, value)))
   }
 
-  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset], picture > img')).filter((image) => {
-    if (hasNonLocalResource(image, doc.baseURI)) return false
-    const parent = image.parentElement
-    return !(parent?.localName === 'picture' && hasNonLocalPictureResource(parent, doc.baseURI))
-  })
+  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset], picture > img')).filter(
+    (image) => !isExcludedRestrictedImage(image, doc.baseURI)
+  )
 
   try {
     // Snapshot every image before mutating any `<source>` or `<img>` attribute so `currentSrc` stays accurate.
@@ -981,13 +985,20 @@ function neutralizeNonLocalSvgResources(doc: Document): () => void {
   const restores: Array<() => void> = []
   const baseUrl = doc.baseURI
   doc.querySelectorAll('svg').forEach((svg) => {
+    const rejectedPictures = new Set<Element>()
     const nodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))]
     for (const el of nodes) {
+      if (el.localName === 'picture' && hasNonLocalPictureResource(el, baseUrl)) {
+        rejectedPictures.add(el)
+      }
       for (const attr of SVG_RESOURCE_ATTRIBUTES) {
         const value = el.getAttribute(attr)
         if (value && !value.trim().startsWith('#') && !isLocalResourceUrl(value.trim(), baseUrl)) {
-          if (el.localName === 'image' && attr === 'href') el.setAttribute(attr, TRANSPARENT_IMAGE_PLACEHOLDER)
-          else el.removeAttribute(attr)
+          if ((el.localName === 'image' && attr === 'href') || (el.localName === 'img' && attr === 'src')) {
+            el.setAttribute(attr, TRANSPARENT_IMAGE_PLACEHOLDER)
+          } else {
+            el.removeAttribute(attr)
+          }
           restores.push(() => el.setAttribute(attr, value))
         }
       }
@@ -1001,6 +1012,14 @@ function neutralizeNonLocalSvgResources(doc: Document): () => void {
       if (srcset) {
         el.removeAttribute('srcset')
         restores.push(() => el.setAttribute('srcset', srcset))
+      }
+      if (el.localName === 'img') {
+        const currentSrc = el.getAttribute('src')
+        const inRejectedPicture = el.parentElement !== null && rejectedPictures.has(el.parentElement)
+        if ((inRejectedPicture || !currentSrc?.trim()) && currentSrc !== TRANSPARENT_IMAGE_PLACEHOLDER) {
+          el.setAttribute('src', TRANSPARENT_IMAGE_PLACEHOLDER)
+          restores.push(() => (currentSrc === null ? el.removeAttribute('src') : el.setAttribute('src', currentSrc)))
+        }
       }
       const style = el.getAttribute('style')
       if (style && style.toLowerCase().includes('url(')) {
@@ -1360,6 +1379,7 @@ export async function captureScrollableIframe(
   let restoreResponsiveImages: (() => void) | undefined
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
+  let restoreLazyImages: (() => void) | undefined
   let restoreInnerScrollOffsets: (() => void) | undefined
 
   const createFontStyle = (css: string): HTMLStyleElement => {
@@ -1381,8 +1401,19 @@ export async function captureScrollableIframe(
       restoreSvgResources = neutralizeNonLocalSvgResources(doc)
     }
 
-    // 强制加载懒加载图片
-    doc.querySelectorAll('img[loading="lazy"]').forEach((img) => img.setAttribute('loading', 'eager'))
+    // 强制加载懒加载图片；受限模式下跳过会被排除的图片，并记录原值以便捕获后恢复
+    const lazyImageRestores: Array<() => void> = []
+    restoreLazyImages = () => {
+      for (let i = lazyImageRestores.length - 1; i >= 0; i--) lazyImageRestores[i]()
+    }
+    doc.querySelectorAll('img[loading="lazy"]').forEach((img) => {
+      if (restrictToLocalResources && isExcludedRestrictedImage(img, doc.baseURI)) return
+      const previousLoading = img.getAttribute('loading')
+      img.setAttribute('loading', 'eager')
+      lazyImageRestores.push(() =>
+        previousLoading === null ? img.removeAttribute('loading') : img.setAttribute('loading', previousLoading)
+      )
+    })
 
     // 获取字体CSS
     const fontEmbedCSS = await inlineFonts()
@@ -1447,6 +1478,7 @@ export async function captureScrollableIframe(
     return undefined
   } finally {
     restoreInnerScrollOffsets?.()
+    restoreLazyImages?.()
     restoreSvgResources?.()
     restoreCssUrls?.()
     restoreResponsiveImages?.()
