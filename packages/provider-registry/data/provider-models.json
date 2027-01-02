@@ -19752,6 +19752,36 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "seedream-4-5",
+      "inputModalities": ["text"],
+      "modelId": "seedream-4-5",
+      "providerId": "flatkey"
+    },
+    {
+      "apiModelId": "seedream-5-0",
+      "capabilities": {
+        "force": ["image-generation"]
+      },
+      "inputModalities": ["text"],
+      "modelId": "seedream-5-0",
+      "name": "Seedream 5.0",
+      "outputModalities": ["image"],
+      "ownedBy": "bytedance",
+      "providerId": "flatkey"
+    },
+    {
+      "apiModelId": "seedream-5-0-flash",
+      "inputModalities": ["text"],
+      "modelId": "seedream-5-0-flash",
+      "providerId": "flatkey"
+    },
+    {
+      "apiModelId": "seedream-5-0-pro",
+      "inputModalities": ["text"],
+      "modelId": "seedream-5-0-pro",
+      "providerId": "flatkey"
+    },
+    {
       "apiModelId": "humansand/ampersand-v0.1",
       "modelId": "ampersand-v0-1",
       "pricing": {
@@ -62297,5 +62327,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "eeb40032eef37d4a"
 }

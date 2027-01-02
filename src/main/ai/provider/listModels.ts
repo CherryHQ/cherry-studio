@@ -726,6 +726,30 @@ const newApiFetcher: ModelFetcher = {
   }
 }
 
+/**
+ * Flatkey lists every model it serves. Rows that no Cherry request can reach are left out:
+ * - models without an endpoint Cherry knows (video-to-music, native video tasks), which would fall
+ *   back to the provider's chat endpoint
+ * - video models, because the New API adapter has no video implementation
+ * - Jev, a decision model that is listed as `openai` but only answers its own `/v1/systemone` API
+ * - Gemini 2.5 Flash Image, which is listed as `openai` only and so would be sent to `/images/*`
+ */
+const FLATKEY_UNREACHABLE_MODEL = /(^|\/)(jev-|gemini-2\.5-flash-image$)/i
+
+const flatkeyFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.flatkey),
+  fetch: async (provider, signal, options) => {
+    const { models } = await newApiFetcher.fetch(provider, signal, options)
+    return listing(
+      models.filter(
+        (model) =>
+          model.endpointTypes?.some((endpoint) => endpoint !== ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION) &&
+          !FLATKEY_UNREACHABLE_MODEL.test(model.apiModelId ?? '')
+      )
+    )
+  }
+}
+
 const tokenDanceFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.tokendance),
   fetch: async (provider, signal) => {
@@ -1445,6 +1469,7 @@ const fetchers: ModelFetcher[] = [
   ovmsFetcher,
   comfyuiFetcher,
   togetherFetcher,
+  flatkeyFetcher,
   newApiFetcher,
   tokenDanceFetcher,
   openRouterFetcher,

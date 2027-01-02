@@ -20,6 +20,7 @@ import p_deepseek from './deepseek'
 import p_dmxapi from './dmxapi'
 import p_doubao from './doubao'
 import p_fireworks from './fireworks'
+import p_flatkey from './flatkey'
 import p_gateway from './gateway'
 import p_gemini from './gemini'
 import p_gpustack from './gpustack'
@@ -95,6 +96,7 @@ export const PROVIDERS: Provider[] = [
   p_radeon_cloud,
   p_amd_tokenlab,
   p_tokendance,
+  p_flatkey,
   p_new_api,
   p_lmstudio,
   p_litellm,
