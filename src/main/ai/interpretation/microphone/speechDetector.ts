@@ -23,6 +23,9 @@ export function computeRms(samples: Float32Array): number {
   return Math.sqrt(sumSq / samples.length)
 }
 
+/** What windows get as the level, from 0 to 1. */
+export const meterLevel = (rms: number): number => Math.min(1, rms * 4)
+
 /** `level` is the RMS before gain, because gain also lifts the hum of the room between two sentences. */
 export function listeningState(speaking: boolean, level: number): InterpretationListeningState {
   if (speaking) return 'speech'

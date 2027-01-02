@@ -13,7 +13,7 @@ const microphone = (captureId: string, deviceId: string | null) =>
 const system = (captureId: string) => [{ captureId, source: 'system', deviceId: null }] as const
 
 vi.mock('@renderer/ipc', async () => (await import('../../__tests__/captionFixtures')).captionIpc.module)
-vi.mock('../InterpretationCapture', () => ({
+vi.mock('@renderer/services/interpretation', () => ({
   InterpretationCapture: class {
     close = vi.fn(async () => undefined)
     constructor({ captureId, source, deviceId }: InterpretationCaptureRequest) {
