@@ -702,7 +702,11 @@ function serializeNestedProviderErrorAtDepth(
             })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
-    const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)
+    // Native model errors can carry the quota code only in status-prefixed JSON, which the safe message omits.
+    const quotaRefusal =
+      value.statusCode === 429 &&
+      (hasQuotaExhaustedErrorCodeHeader(value.responseHeaders) ||
+        (category === 'rate_limit' && structuredCodeCategory === 'quota'))
     return {
       ...attribution,
       name: value.name,
@@ -711,7 +715,7 @@ function serializeNestedProviderErrorAtDepth(
       ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
         ? { providerErrorCodeCategory: structuredCodeCategory }
         : {}),
-      providerErrorCategory: headerQuotaRefusal
+      providerErrorCategory: quotaRefusal
         ? 'quota'
         : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'

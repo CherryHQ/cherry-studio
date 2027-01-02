@@ -1,3 +1,4 @@
+import { APICallError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { classifyAiSdkFailure, recoverableModelTransportFailure } from '@main/ai/runtime/aiSdk/failureFacts'
@@ -221,6 +222,22 @@ describe('nativeOutcomeTerminal', () => {
     expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
   })
 
+  it.each(['model_error', 'model-error'])('restores a Cherry Cloud quota refusal for %s', (code) => {
+    const message = '429: {"error":{"code":"QUOTA_EXHAUSTED","message":"Try again in 2 hours."}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(APICallError.isInstance(terminal.error)).toBe(true)
+    expect(terminal.error).toMatchObject({ message, reason: code, statusCode: 429, isRetryable: false })
+
+    const plain = classifyAiSdkFailure(new Error(message))
+    expect(plain).toMatchObject({ source: 'application', kind: 'unknown', reason: 'execution_failed' })
+    expect(shouldReportFailure(plain)).toBe(true)
+  })
+
   it.each(['model_error', 'model-error'])('keeps a native 403 quota rejection local for %s', (code) => {
     const message = '403: {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000"}}'
     const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
@@ -270,6 +287,9 @@ describe('nativeOutcomeTerminal', () => {
     ['model_error', 'Unexpected state while reading the response'],
     ['model-error', 'Unexpected state while reading the response'],
     ['model-error', '403: Forbidden'],
+    ['model-error', '429: {"error":{"code":"CONCURRENCY_LIMITED","message":"Too many requests"}}'],
+    ['model_error', '429: {"error":{"message":"Failed to read local quota settings"}}'],
+    ['faulted', '429: {"error":{"code":"QUOTA_EXHAUSTED"}}'],
     ['model_error', 'Failed to read local quota settings']
   ])('keeps an unrecognized native %s failure reportable: %s', (code, message) => {
     const terminal = nativeOutcomeTerminal({

@@ -15,7 +15,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 import { toProviderTransportError } from '@main/ai/utils/customFetch'
-import { isCompactionContentFilterError } from '@shared/ai/providerError'
+import { classifyProviderErrorCodes, isCompactionContentFilterError } from '@shared/ai/providerError'
 import {
   extractHttpStatus,
   extractProviderServerStatus,
@@ -126,29 +126,35 @@ export function nativeOutcomeTerminal(
       return { status: 'paused' }
     case 'failed':
     case 'unanswered': {
-      const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const code = input.error?.code
+      const outputLimited = code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
       const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
       const statusCode = extractHttpStatus(failure.message)
       const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
       const serverStatus =
         transport || outputLimited || compactionFiltered ? undefined : extractProviderServerStatus(failure.message)
+      const quotaRefusal =
+        statusCode === 429 &&
+        (code === 'model_error' || code === 'model-error') &&
+        classifyProviderErrorCodes(failure) === 'quota'
+      const providerStatus = quotaRefusal ? statusCode : serverStatus
       const providerFailure =
-        serverStatus === undefined
+        providerStatus === undefined
           ? undefined
           : new APICallError({
               message: failure.message,
               url: '',
               requestBodyValues: undefined,
-              statusCode: serverStatus,
-              isRetryable: true
+              statusCode: providerStatus,
+              isRetryable: !quotaRefusal
             })
       return {
         status: 'error',
         error:
           transport ??
           Object.assign(providerFailure ?? failure, {
-            reason: input.error?.code,
+            reason: code,
             ...(statusCode === 402 ? { statusCode } : {}),
             ...(outputLimited && outputLimit),
             ...(compactionFiltered && compactionContentFiltered)
