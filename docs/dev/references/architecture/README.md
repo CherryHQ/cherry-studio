@@ -64,6 +64,7 @@ Renderer Process (Chromium · src/renderer/)
 | Main-process directory charters & dependency rules | [Main Process Architecture](./main-process.md) |
 | Renderer directory layering & dependency rules | [Renderer Architecture](./renderer.md) |
 | Cross-process primitives (`@shared`) | [Shared Layer Architecture](./shared-layer.md) |
+| Proposed standalone App Server and whole-database ownership | [App Server Agent Note](../../../../.agents/notes/proposed/architecture/2026-11-11-app-server.md) |
 | Naming (files, directories, identifiers) | [Naming Conventions](./naming-conventions.md) |
 | Utility processes (crash isolation, lifecycle, entry builds) | [Utility Process Architecture](./utility-process.md) |
 | Data systems (BootConfig / Cache / Preference / DataApi) | [Data System Reference](../data/README.md) |
