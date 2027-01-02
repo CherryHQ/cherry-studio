@@ -575,15 +575,105 @@ describe('ErrorBlock', () => {
     }
   )
 
-  it.each([undefined, 413])(
-    'shows rate-limit guidance for a serialized Groq token rejection (status %s)',
-    (statusCode) => {
-      mocks.translations = new Map(Object.entries(enUS))
-      const detail =
-        '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
-      const failure = new Error(detail)
-      if (statusCode !== undefined) Object.assign(failure, { statusCode })
-      const error = JSON.parse(JSON.stringify(serializeError(failure)))
+  it.each([
+    [
+      undefined,
+      '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+    ],
+    [
+      413,
+      '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+    ],
+    [
+      413,
+      'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 15123. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.'
+    ]
+  ] as const)('shows payload-size guidance for an oversized Groq TPM rejection (status %s)', (statusCode, detail) => {
+    mocks.translations = new Map(Object.entries(enUS))
+    const failure = new Error(detail)
+    if (statusCode !== undefined) Object.assign(failure, { statusCode })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={error}
+        message={{ ...message, model: { ...message.model!, provider: 'groq' } }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.payload'], { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.rate_limit'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.getByText(/Please reduce your message size and try again/)).toBeInTheDocument()
+  })
+
+  it('shows rate-limit guidance for a temporary Groq TPM rejection', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    const detail =
+      '429: {"error":{"message":"Rate limit reached on tokens per minute (TPM): Limit 8000, Used 7500, Requested 1000. Please try again in 3.75s. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+    const failure = Object.assign(new Error(detail), { statusCode: 429 })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={error}
+        message={{ ...message, model: { ...message.model!, provider: 'groq' } }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.rate_limit'], { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'with code',
+      413,
+      {
+        error: {
+          message:
+            'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 15123. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.',
+          code: 'rate_limit_exceeded'
+        }
+      }
+    ],
+    [
+      'without code',
+      413,
+      {
+        error: {
+          message:
+            'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 15123. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.'
+        }
+      }
+    ],
+    [
+      'normalized to HTTP 429',
+      429,
+      {
+        error: {
+          message:
+            'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 15123. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.',
+          code: 'rate_limit_exceeded'
+        }
+      }
+    ]
+  ] as const)(
+    'shows payload heading without 429 retry prefix for serialized APICallError oversized Groq TPM (%s)',
+    (_, statusCode, body) => {
+      mocks.translations = new Map([...Object.entries(enUS), ['HTTP 429', enUS['error.http.429']]])
+      const apiError = new APICallError({
+        message: statusCode === 429 ? 'Too Many Requests' : 'Payload Too Large',
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode,
+        responseBody: JSON.stringify(body),
+        data: body,
+        isRetryable: false
+      })
+      const error = JSON.parse(JSON.stringify(serializeError(apiError)))
 
       render(
         <ErrorBlock
@@ -593,8 +683,10 @@ describe('ErrorBlock', () => {
         />
       )
 
-      expect(screen.getByText(enUS['error.diagnosis.rate_limit'], { exact: true })).toBeInTheDocument()
+      expect(screen.getByText(enUS['error.diagnosis.payload'], { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.rate_limit'], { exact: true })).not.toBeInTheDocument()
       expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(new RegExp(enUS['error.http.429']))).not.toBeInTheDocument()
       expect(screen.getByText(/Please reduce your message size and try again/)).toBeInTheDocument()
     }
   )

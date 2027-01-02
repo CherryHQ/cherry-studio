@@ -112,7 +112,18 @@ export function isGroqServiceTierPermissionErrorMessage(message: string): boolea
 
 // A rate-limit response can name quota while stating that frequency is the actual cause (#23906).
 // That statement outranks the Chinese phrases only; canonical English exhaustion still beats 429.
-const RATE_LIMIT_STATEMENT = /rate[_ -]?limit|too many requests|频率过高|频率限制|过于频繁/i
+const RATE_LIMIT_STATEMENT = /rate[_ -]?limit|too many requests|\btokens per min(?:ute)?\b|频率过高|频率限制|过于频繁/i
+
+const TPM_LIMIT_AND_REQUESTED_RE =
+  /\btokens per min(?:ute)?(?:\s*\(tpm\))?[^\r\n]{0,80}?\blimit[:\s]+(\d+(?:,\d{3})*)\b(?!\.\d|,\d)[^\r\n]{0,60}?\brequested[:\s]+(\d+(?:,\d{3})*)\b(?!\.\d|,\d)/i
+
+export function isRequestExceedingTokenRateLimit(message: string): boolean {
+  const match = TPM_LIMIT_AND_REQUESTED_RE.exec(message)
+  if (!match) return false
+  const limit = Number(match[1].replace(/,/g, ''))
+  const requested = Number(match[2].replace(/,/g, ''))
+  return Number.isSafeInteger(limit) && Number.isSafeInteger(requested) && limit > 0 && requested > limit
+}
 
 function isQuotaExhaustionMessage(message: string): boolean {
   const chineseExhaustion =
@@ -802,6 +813,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   // Invalid inline image payloads are request errors; only a real 429 may carry rate-limit wording.
   if (isInvalidInlineImageMessage(msg, status)) {
     return 'bad_request'
+  }
+
+  // A single request exceeding the full TPM window cannot succeed by waiting (#31644).
+  if (isRequestExceedingTokenRateLimit(msg)) {
+    return 'payload'
   }
 
   // Rate limit (429 / "too many requests")

@@ -9,7 +9,7 @@ import { shouldReportFailure } from '@shared/utils/errorReporting'
 import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
 
 describe('nativeOutcomeTerminal', () => {
-  it('keeps Groq token throttling recognizable after native submission and serialization', () => {
+  it('classifies an oversized Groq TPM rejection as payload after native submission and serialization', () => {
     const message =
       '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
     const terminal = nativeOutcomeTerminal({
@@ -19,8 +19,21 @@ describe('nativeOutcomeTerminal', () => {
     if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
 
     const error = serializeError(terminal.error)
-    expect(classifyErrorCategory({ text: error.message ?? '' })).toBe('rate_limit')
+    expect(classifyErrorCategory({ text: error.message ?? '' })).toBe('payload')
     expect(error.message).toContain('Please reduce your message size and try again')
+  })
+
+  it('keeps a temporary Groq TPM rejection as rate_limit after native submission and serialization', () => {
+    const message =
+      '429: {"error":{"message":"Rate limit reached on tokens per minute (TPM): Limit 8000, Used 7500, Requested 1000. Please try again in 3.75s. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model_error', message }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const error = serializeError(terminal.error)
+    expect(classifyErrorCategory({ text: error.message ?? '' })).toBe('rate_limit')
   })
 
   it.each([

@@ -452,6 +452,53 @@ describe('Groq service-tier serialization', () => {
   })
 })
 
+describe('Groq oversized TPM serialization (#31644)', () => {
+  const message =
+    'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 15123. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.'
+
+  it.each([
+    ['with rate_limit_exceeded code', { error: { message, code: 'rate_limit_exceeded' } }],
+    ['without provider error code', { error: { message } }]
+  ] as const)('classifies HTTP 413 oversized TPM as payload %s', (_, body) => {
+    const error = new APICallError({
+      message: 'Payload Too Large',
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 413,
+      responseBody: JSON.stringify(body),
+      data: body,
+      isRetryable: false
+    })
+
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      message,
+      statusCode: 413,
+      providerErrorCategory: 'payload'
+    })
+  })
+
+  it('keeps an ordinary HTTP 429 temporary TPM rejection as rate_limit', () => {
+    const tempMessage =
+      'Rate limit reached for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Used 7500, Requested 1000. Please try again in 3.75s. Visit https://console.groq.com/settings/billing to upgrade.'
+    const body = { error: { message: tempMessage, code: 'rate_limit_exceeded' } }
+    const error = new APICallError({
+      message: 'Too Many Requests',
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseBody: JSON.stringify(body),
+      data: body,
+      isRetryable: true
+    })
+
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      message: tempMessage,
+      statusCode: 429,
+      providerErrorCategory: 'rate_limit'
+    })
+  })
+})
+
 describe('provider moderation rejection', () => {
   it.each([
     'This conversation was blocked by an upstream moderation rule. Start a new conversation and retry.',

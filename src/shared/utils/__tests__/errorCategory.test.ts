@@ -929,25 +929,72 @@ describe('classifyErrorCategory invalid inline image', () => {
   })
 })
 
-describe('Groq token rate limits with billing links (#31113)', () => {
-  const text =
+describe('Groq token rate limits with billing links (#31113, #31644)', () => {
+  const oversizedWithCode =
     '413: {"error":{"message":"Request too large for model llama-3.3-70b-versatile on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+  const oversizedWithoutCode =
+    'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8000, Requested 15123. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.'
+  const temporaryTpm =
+    'Rate limit reached for model llama-3.3-70b-versatile on tokens per minute (TPM): Limit 8000, Used 7500, Requested 1000. Please try again in 3.75s. Visit https://console.groq.com/settings/billing to upgrade.'
 
-  it.each([undefined, 413, 429])('keeps a billing URL from overriding rate limiting at status %s', (status) => {
-    expect(classifyErrorCategory({ text, status })).toBe('rate_limit')
-    expect(isQuotaErrorMessage(text)).toBe(false)
+  it.each([undefined, 413, 429])(
+    'classifies an oversized TPM request as payload even with rate_limit_exceeded (status %s)',
+    (status) => {
+      expect(classifyErrorCategory({ text: oversizedWithCode, status })).toBe('payload')
+      expect(isQuotaErrorMessage(oversizedWithCode)).toBe(false)
+    }
+  )
+
+  it.each([undefined, 413, 429])(
+    'classifies a message-only oversized TPM request as payload instead of quota (status %s)',
+    (status) => {
+      expect(classifyErrorCategory({ text: oversizedWithoutCode, status })).toBe('payload')
+      expect(isQuotaErrorMessage(oversizedWithoutCode)).toBe(false)
+    }
+  )
+
+  it.each([undefined, 429])('keeps a temporary TPM limit with a billing URL as rate_limit at status %s', (status) => {
+    expect(classifyErrorCategory({ text: temporaryTpm, status })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(temporaryTpm)).toBe(false)
+  })
+
+  it('handles comma-formatted counts, abbreviated min wording, and non-exceeding TPM boundaries', () => {
+    const commaOversized =
+      'Request too large for model openai/gpt-oss-120b on tokens per minute (TPM): Limit 8,000, Requested 15,245. Visit https://console.groq.com/settings/billing to upgrade.'
+    const usedStillOversized =
+      'Rate limit reached on tokens per minute (TPM): Limit 8000, Used 1000, Requested 15123. Visit https://console.groq.com/settings/billing to upgrade.'
+    const abbreviatedMin =
+      'Request too large for model gpt-4o on tokens per min (TPM): Limit 30000, Requested 45000. Visit https://platform.openai.com/account/billing to upgrade.'
+    const decimalLimit =
+      'Rate limit reached on tokens per minute (TPM): Limit 1.5k, Requested 200. Visit https://console.groq.com/settings/billing to upgrade.'
+    const exactBoundary =
+      'Rate limit reached on tokens per minute (TPM): Limit 8000, Requested 8000. Visit https://console.groq.com/settings/billing to upgrade.'
+    const zeroLimit =
+      'Rate limit reached on tokens per minute (TPM): Limit 0, Requested 500. Visit https://console.groq.com/settings/billing to upgrade.'
+
+    expect(classifyErrorCategory({ text: commaOversized, status: 413 })).toBe('payload')
+    expect(classifyErrorCategory({ text: usedStillOversized, status: 429 })).toBe('payload')
+    expect(classifyErrorCategory({ text: abbreviatedMin, status: 429 })).toBe('payload')
+    expect(isQuotaErrorMessage(abbreviatedMin)).toBe(false)
+    expect(classifyErrorCategory({ text: decimalLimit, status: 429 })).toBe('rate_limit')
+    expect(classifyErrorCategory({ text: exactBoundary, status: 429 })).toBe('rate_limit')
+    expect(classifyErrorCategory({ text: zeroLimit, status: 429 })).toBe('rate_limit')
   })
 
   it.each(['insufficient_quota', 'billing_hard_limit_reached', 'insufficient balance', 'Payment Required'])(
     'preserves genuine exhaustion alongside rate-limit wording: %s',
     (signal) => {
-      expect(classifyErrorCategory({ text: `${text}\n${signal}`, status: 429 })).toBe('quota')
-      expect(isQuotaErrorMessage(`${text}\n${signal}`)).toBe(true)
+      for (const base of [oversizedWithCode, oversizedWithoutCode]) {
+        expect(classifyErrorCategory({ text: `${base}\n${signal}`, status: 429 })).toBe('quota')
+        expect(isQuotaErrorMessage(`${base}\n${signal}`)).toBe(true)
+      }
     }
   )
 
-  it('keeps payment-required status ahead of a rate-limit message', () => {
-    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+  it('keeps higher-priority statuses ahead of an oversized TPM message', () => {
+    expect(classifyErrorCategory({ text: oversizedWithCode, status: 402 })).toBe('quota')
+    expect(classifyErrorCategory({ text: oversizedWithCode, status: 403 })).toBe('permission')
+    expect(classifyErrorCategory({ text: oversizedWithCode, status: 500 })).toBe('server')
   })
 })
 

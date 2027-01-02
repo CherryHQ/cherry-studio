@@ -172,7 +172,7 @@ const ErrorMessage: React.FC<{
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !isUpstreamGatewayRejection(error) &&
-    !(errorStatus === 429 && category === 'quota') &&
+    !(errorStatus === 429 && (category === 'quota' || category === 'payload')) &&
     !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&
     !(errorStatus === 400 && diagnosisKey === 'error.diagnosis.image_count_limit')
   ) {
