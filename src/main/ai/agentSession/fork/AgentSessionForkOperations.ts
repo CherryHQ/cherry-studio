@@ -399,6 +399,14 @@ export class AgentSessionForkOperations {
       try {
         groups = groupNativeHistory(source.messages, source.contexts, driver)
         if (!groups.length) native = false
+        // A stale-resume reset reclaims the failed conversation's context while
+        // its checkpoint anchor survives. `groupNativeHistory` skips those rows,
+        // so the selected checkpoint may have no native coverage even though its
+        // anchor resolves: a partial native fork would publish the earlier groups
+        // while the selected segment silently rebuilds. Treat missing coverage of
+        // the selected row as missing native history and rebuild the whole child.
+        else if (!groups.some((group) => group.rows.some((row) => row.id === selected.id)))
+          throw new AgentSessionForkError('unsupported_checkpoint')
         for (const group of groups) {
           const row = group.rows.at(-1)!
           if (resolveForkBoundary(driver, { ...row, anchor: row.forkAnchor }).reason !== null)

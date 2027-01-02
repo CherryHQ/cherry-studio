@@ -411,6 +411,107 @@ describe('native association transactions', () => {
     })
   })
 
+  it('stops the multi-context walk at a stale-resume reset boundary, including after a backend-config switch (#23519 x #26587)', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+    const snap: MessageSnapshot = { id: 'ag-cc', name: 'Claude Agent', emoji: '🧠' }
+
+    // Turns under Claude configuration A.
+    const hA = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude-a' }
+      }).id,
+      'cc-a'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      contextId: hA.id,
+      message: { role: 'user', messageSnapshot: snap, data: { parts: [{ type: 'text', text: 'a u1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u1.id,
+      contextId: hA.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text: 'a a1' }] }
+      }
+    })
+
+    // Switch to configuration B and turn there.
+    const hB = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude-b' }
+      }).id,
+      'cc-b'
+    ).activated
+    const u2 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: a1.id,
+      contextId: hB.id,
+      message: { role: 'user', messageSnapshot: snap, data: { parts: [{ type: 'text', text: 'b u2' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u2.id,
+      contextId: hB.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text: 'b a2' }] }
+      }
+    })
+
+    // Before the stale reset, returning to A resolves A's retained context.
+    const beforeReset = contexts.resolveBranchContextsTx(dbh.db, 'session', a2.id, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude-a'
+    })
+    expect(beforeReset.matchingActiveContext?.row.id).toBe(hA.id)
+    expect(beforeReset.latestContext?.row.id).toBe(hB.id)
+
+    // Stale resume on B: B's binding is retired and the reset boundary is
+    // pinned on this branch head, leaving A untouched.
+    messages.invalidateStaleResumeBindings('session', ['cc-b'], a2.id)
+    expect(contexts.context(hB.id).status).toBe('reclaimable')
+    expect(contexts.context(hA.id).status).toBe('active')
+    expect(contexts.context(hA.id).nativeThreadId).toBe('cc-a')
+
+    // Returning to A on the reset branch must NOT resume A's older
+    // conversation: the multi-context walk truncates at the boundary and
+    // gets no unattached-root fallback. The branch reconnects fresh.
+    const afterReset = contexts.resolveBranchContextsTx(dbh.db, 'session', a2.id, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude-a'
+    })
+    expect(afterReset.latestContext).toBeUndefined()
+    expect(afterReset.matchingActiveContext).toBeUndefined()
+    expect(afterReset.lastSeenMessageId).toBeNull()
+    expect(afterReset.deltaMessageCount).toBe(0)
+    expect(afterReset.hasVisibleHistory).toBe(true)
+
+    // A sibling branch whose path excludes the boundary row still resolves A.
+    const sibling = messages.saveMessage({
+      sessionId: 'session',
+      parentId: a1.id,
+      contextId: hA.id,
+      message: { role: 'user', messageSnapshot: snap, data: { parts: [{ type: 'text', text: 'sibling' }] } }
+    })
+    const siblingResolved = contexts.resolveBranchContextsTx(dbh.db, 'session', sibling.id, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude-a'
+    })
+    expect(siblingResolved.matchingActiveContext?.row.id).toBe(hA.id)
+    expect(siblingResolved.latestContext?.row.id).toBe(hA.id)
+  })
+
   it('resolves deep linear branches via bounded early stop and detects non-leaf or sibling divergence', () => {
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
     const h = contexts.activateContext(

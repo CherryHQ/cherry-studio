@@ -947,6 +947,56 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(existsSync(childJsonl)).toBe(false)
   })
 
+  it('stale invalidation keeps claimed subagent archives through the real scoped collector and sweep (#23519 blocking)', async () => {
+    const sessionId = 's-stale-subagent-gc'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Stale Subagent GC', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const parentCtx = contexts.activateContext(
+      prepareClaudeBranch(sessionId, tempRoot, 'cc-parent-stale', rootId).id,
+      'cc-parent-stale',
+      { supersedeSession: false }
+    ).activated
+    const childCtx = contexts.child(parentCtx.id, 'cc-child-stale', 'call-sub-stale', 'explorer')
+
+    const projSlug = join(claudeProjectsDir, 'proj-stale-subagent')
+    const parentJsonl = join(projSlug, 'cc-parent-stale.jsonl')
+    const childJsonl = join(projSlug, 'cc-parent-stale', 'subagents', 'agent-cc-child-stale.jsonl')
+    mkdirSync(join(projSlug, 'cc-parent-stale', 'subagents'), { recursive: true })
+    writeFileSync(parentJsonl, '{"type":"user"}\n')
+    writeFileSync(childJsonl, '{"type":"user"}\n')
+
+    // Live stale recovery: the parent binding is retired, but its native id
+    // must stay on the reclaimable row while the subagent child is claimed,
+    // so the DB-seeded claim guards still see the lineage.
+    const retired = messages.invalidateStaleResumeBindings(sessionId, ['cc-parent-stale'])
+    expect(retired.map((row) => row.id)).toEqual([parentCtx.id])
+    expect(contexts.context(parentCtx.id).status).toBe('reclaimable')
+    expect(contexts.context(parentCtx.id).nativeThreadId).toBe('cc-parent-stale')
+    expect(contexts.isNativeThreadClaimed('claude-code', 'cc-parent-stale')).toBe(true)
+    expect(contexts.isContextSubtreeClaimed(parentCtx.id)).toBe(true)
+
+    // The real collector (not a recording observer) must refuse to delete
+    // the parent transcript directory containing the active subagent archive.
+    expect(await runScopedAutoGc(retired)).toEqual([])
+    expect(existsSync(parentJsonl)).toBe(true)
+    expect(existsSync(childJsonl)).toBe(true)
+
+    await sweepAgentOrphans()
+    expect(existsSync(parentJsonl)).toBe(true)
+    expect(existsSync(childJsonl)).toBe(true)
+
+    // Once the subagent context settles, the same collector reclaims both.
+    application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, childCtx.id))
+    expect(contexts.isContextSubtreeClaimed(parentCtx.id)).toBe(false)
+    const removed = await runScopedAutoGc(retired)
+    expect(removed).toEqual(expect.arrayContaining([parentJsonl, join(projSlug, 'cc-parent-stale')]))
+    expect(existsSync(parentJsonl)).toBe(false)
+    expect(existsSync(childJsonl)).toBe(false)
+  })
+
   it('rejects malformed nativeThreadId traversal segments in LazyClaudeCodeRuntimeDriver.reclaimTranscript', async () => {
     const driver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
     const projSlug = join(claudeProjectsDir, 'proj-traversal')

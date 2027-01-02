@@ -780,6 +780,7 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.locallyHandled
   delete result.handoffSuppressed
   delete result.stagedFollowup
+  delete (result as { staleResumeReset?: boolean }).staleResumeReset
   return result
 }
 
@@ -2188,6 +2189,164 @@ export class AgentSessionMessageService {
     return resolved && resolved.status !== 'reclaimable' && resolved.nativeThreadId
       ? resolved.nativeThreadId
       : undefined
+  }
+
+  /**
+   * Native-only read for stale scoping: in the thread-ownership model the
+   * native identity lives in `agent_session_context.nativeThreadId`, so this
+   * is an alias for `getNativeSessionId` (no separate `data.nativeSessionId`
+   * column to conflate with a resume token).
+   */
+  getPersistedNativeSessionId(sessionId: string, messageId?: string): string | undefined {
+    return this.getNativeSessionId(sessionId, messageId)
+  }
+
+  /**
+   * Persist a branch-specific stale-resume reset boundary on the failed branch
+   * head (`No conversation found with session ID`, #23421). Identity readers
+   * (`getLastRuntimeResumeToken`, `getNativeSessionId`, plus
+   * `resolveBranchContextTx`) stop at the last boundary, so the failed branch
+   * reconnects fresh instead of falling back to a healthy ancestor, while
+   * sibling branches (whose paths exclude this row) are untouched.
+   */
+  markStaleResumeResetBoundary(sessionId: string, messageId: string): void {
+    if (!messageId) {
+      logger.warn('markStaleResumeResetBoundary called with no message id — no-op', { sessionId })
+      return
+    }
+    application.get('DbService').withWriteTx((tx) => {
+      tx.update(sessionMessagesTable)
+        .set({
+          data: sql`json_set(${sessionMessagesTable.data}, '$.staleResumeReset', 1)`
+        })
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, messageId)))
+        .run()
+    })
+  }
+
+  /**
+   * Drop persisted native bindings for the failed conversation only, scoped
+   * to the stale token value so healthy siblings keep theirs. In the
+   * thread-ownership model resume and native identities both live in
+   * `agent_session_context.nativeThreadId`; reclaiming the matched contexts
+   * makes the next turn connect fresh and lets the orphan sweep drop the
+   * dead id.
+   *
+   * Atomically retire the failed conversation's bindings AND pin the branch
+   * reset boundary in ONE transaction. Splitting the writes lets a boundary
+   * failure (e.g. malformed legacy JSON tripping `json_set`) strand a
+   * cleared branch that then falls back to a healthy ancestor (#23519 review).
+   *
+   * Returns pre-clear snapshots of the retired contexts — the rows as they
+   * were BEFORE `nativeThreadId` was nulled — and notifies the reclaimable
+   * observer with them after commit. Scoped autoGC needs the dead native id
+   * (and its config dir) to reclaim transcripts under non-default config
+   * directories the periodic sweep cannot scan; post-update `RETURNING`
+   * rows have already erased it.
+   */
+  invalidateStaleResumeBindings(
+    sessionId: string,
+    staleIds: readonly string[],
+    resetBoundaryMessageId?: string
+  ): AgentSessionContextRow[] {
+    const ids = [...new Set(staleIds.filter(Boolean))]
+    if (ids.length === 0 && !resetBoundaryMessageId) {
+      logger.warn('invalidateStaleResumeBindings called with no ids or boundary — no-op', { sessionId })
+      return []
+    }
+    const retired = application.get('DbService').withWriteTx((tx) => {
+      // Boundary first: if the `json_set` write throws, the whole transaction
+      // rolls back and no binding is cleared without its boundary.
+      if (resetBoundaryMessageId) {
+        tx.update(sessionMessagesTable)
+          .set({
+            data: sql`json_set(${sessionMessagesTable.data}, '$.staleResumeReset', 1)`
+          })
+          .where(
+            and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, resetBoundaryMessageId))
+          )
+          .run()
+      }
+      if (ids.length === 0) return [] as AgentSessionContextRow[]
+      // Snapshot BEFORE clearing so scoped GC keeps the dead native identity.
+      const matched =
+        ids.length === 1
+          ? eq(agentSessionContextTable.nativeThreadId, ids[0])
+          : inArray(agentSessionContextTable.nativeThreadId, ids)
+      const snapshots = tx
+        .select()
+        .from(agentSessionContextTable)
+        .where(and(eq(agentSessionContextTable.sessionId, sessionId), matched))
+        .all()
+      // Erasing `nativeThreadId` while claimed (pending/active) subagent
+      // descendants exist blinds the DB-seeded claim guards protecting
+      // `<nativeThreadId>/subagents/`: `isNativeThreadClaimed` seeds its
+      // subtree walk from rows carrying the native id, and the periodic
+      // sweep's kept-token walk-up needs the parent token. Retain the id on
+      // those reclaimable rows (resume readers already skip `reclaimable`);
+      // scoped GC additionally checks the context-id subtree. Rows without
+      // claimed descendants are nulled as before (#23519 review, blocking).
+      const retainIds = snapshots
+        .filter((row) => agentSessionContextService.hasPendingOrActiveDescendantTx(tx, row.id))
+        .map((row) => row.id)
+      const clearIds = snapshots.filter((row) => !retainIds.includes(row.id)).map((row) => row.id)
+      if (clearIds.length > 0) {
+        tx.update(agentSessionContextTable)
+          .set({
+            nativeThreadId: null,
+            status: 'reclaimable',
+            handoffStatus: 'none',
+            handoffCutoffMessageId: null,
+            updatedAt: Date.now()
+          })
+          .where(and(eq(agentSessionContextTable.sessionId, sessionId), inArray(agentSessionContextTable.id, clearIds)))
+          .run()
+      }
+      if (retainIds.length > 0) {
+        tx.update(agentSessionContextTable)
+          .set({
+            status: 'reclaimable',
+            handoffStatus: 'none',
+            handoffCutoffMessageId: null,
+            updatedAt: Date.now()
+          })
+          .where(
+            and(eq(agentSessionContextTable.sessionId, sessionId), inArray(agentSessionContextTable.id, retainIds))
+          )
+          .run()
+      }
+      return snapshots.map((row) => ({ ...row, status: 'reclaimable' as const }))
+    })
+    if (retired.length > 0) agentSessionContextService.notifyReclaimable(retired)
+    return retired
+  }
+
+  clearRuntimeResumeTokens(sessionId: string, staleToken: string | readonly string[]): void {
+    const tokens = [
+      ...new Set((Array.isArray(staleToken) ? staleToken : staleToken ? [staleToken] : []).filter(Boolean))
+    ]
+    if (tokens.length === 0) {
+      logger.warn('clearRuntimeResumeTokens called with no ids — no-op', { sessionId })
+      return
+    }
+    this.invalidateStaleResumeBindings(sessionId, tokens)
+  }
+
+  /**
+   * Drop persisted native bindings for the failed conversation only (alias for
+   * `clearRuntimeResumeTokens` in the thread-ownership model — both read
+   * `nativeThreadId`). Kept as a separate entry point so callers scoping by
+   * native id need no model knowledge.
+   */
+  clearNativeSessionIds(sessionId: string, staleNativeId: string | readonly string[]): void {
+    const ids = [
+      ...new Set((Array.isArray(staleNativeId) ? staleNativeId : staleNativeId ? [staleNativeId] : []).filter(Boolean))
+    ]
+    if (ids.length === 0) {
+      logger.warn('clearNativeSessionIds called with no ids — no-op', { sessionId })
+      return
+    }
+    this.clearRuntimeResumeTokens(sessionId, ids)
   }
 
   /** Main-only native fork read. API callers must never receive these raw rows. */
@@ -4194,6 +4353,12 @@ export class AgentSessionMessageService {
       delete mergedData.localSessionCost
       if (existing.data.localSessionCost) mergedData.localSessionCost = existing.data.localSessionCost
       if (existing.data.deliveryReplyAnchor) mergedData.deliveryReplyAnchor = existing.data.deliveryReplyAnchor
+      // Main-owned stale-reset boundary: `publicMessageData` strips it from
+      // caller input, so re-apply the stored marker. Otherwise a valid parts
+      // PATCH would drop the boundary and re-expose ancestor fallback.
+      // Never accept caller-authored markers.
+      if ((existing.data as { staleResumeReset?: boolean }).staleResumeReset)
+        (mergedData as { staleResumeReset?: boolean }).staleResumeReset = true
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
       const incomingBody = MessagePartBody.fromFreshParts(mergedData.parts ?? [])
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
@@ -4916,6 +5081,8 @@ export class AgentSessionMessageService {
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.handoffSuppressed) data.handoffSuppressed = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
+      if ((existingRow.data as { staleResumeReset?: boolean }).staleResumeReset)
+        (data as { staleResumeReset?: boolean }).staleResumeReset = true
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,
