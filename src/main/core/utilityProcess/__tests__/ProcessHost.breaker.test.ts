@@ -157,6 +157,26 @@ describe('ProcessHost circuit breaker', () => {
     await expect(host.request('ping', undefined)).resolves.toBe('pong')
   })
 
+  it('can wait for a quarantined process to confirm exit after the stop deadline', async () => {
+    const script: MemoryChildScript = (child, index, options) => {
+      child.onKill(() => {})
+      void scriptedReady((c, frame) => {
+        if (frame.kind === 'request') c.post({ nope: true })
+      })(child, index, options)
+    }
+    const { host, adapter } = createHost({ script })
+    await rejectionOf(host.request('ping', undefined))
+
+    const stopped = vi.fn()
+    const stopping = host.stop({ waitForExit: true }).then(stopped)
+    await vi.advanceTimersByTimeAsync(STOP_TOTAL_MS)
+    expect(stopped).not.toHaveBeenCalled()
+
+    adapter.spawns[0].child.exit(134)
+    await stopping
+    expect(stopped).toHaveBeenCalledOnce()
+  })
+
   it('keeps the circuit open when a resetting stop times out', async () => {
     const stuckAndMalformed: MemoryChildScript = (child, index, options) => {
       child.onKill(() => {})

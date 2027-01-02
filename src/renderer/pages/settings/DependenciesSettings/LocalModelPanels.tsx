@@ -313,7 +313,9 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
             {activeRuntime.id === 'onnxruntime-node' && info.onnxProvider !== 'cpu' && (
               <SettingRow className="min-h-11 py-2">
                 <Label htmlFor={accelId} className="font-normal">
-                  {t('settings.dependencies.localModels.acceleration.label')} ({backends[info.onnxProvider]})
+                  {info.onnxProvider === 'coreml'
+                    ? t('settings.dependencies.localModels.acceleration.appleSilicon')
+                    : `${t('settings.dependencies.localModels.acceleration.label')} (${backends[info.onnxProvider]})`}
                 </Label>
                 <Switch id={accelId} checked={enabled} onCheckedChange={(value) => void setEnabled(value)} />
               </SettingRow>

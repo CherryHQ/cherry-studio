@@ -25,11 +25,16 @@ vi.mock('../../../installation/LocalModelStorageService', () => ({
   }
 }))
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+
+import { application } from '@application'
+import type { InferenceInitData } from '@main/ai/localModel/runtime/protocol'
 import { BaseService } from '@main/core/lifecycle'
 import { createRecordingLogger } from '@main/core/utilityProcess/__tests__/hostTestUtils'
 import { createMemoryProcessAdapter, waitUntil } from '@main/core/utilityProcess/__tests__/memoryProcessAdapter'
 import type { UtilityProcessStreamHandlers } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 import { UtilityProcessManager } from '@main/core/utilityProcess/UtilityProcessManager'
+import { DIARIZATION_CIRCUIT_CACHE_KEY } from '@shared/data/presets/localModel'
 
 import { DiarizationInferenceService, type VoiceActivityStream } from '../DiarizationInferenceService'
 import type { DiarizationInferenceContract } from '../protocol'
@@ -59,7 +64,26 @@ async function createService(diarize: Diarize) {
   machine.processes = manager
   const service = new DiarizationInferenceService()
   await service._doInit()
-  return { service, running: () => adapter.spawns.filter(({ child }) => !child.exited).length, adapter }
+  return {
+    service,
+    running: () => adapter.spawns.filter(({ child }) => !child.exited).length,
+    adapter,
+    /** What each process was told to run the model on. */
+    providers: () =>
+      adapter.spawns.map(({ child }) => (child.connectFrame!.initData as InferenceInitData).runtimeProfile.id)
+  }
+}
+
+type Service = Awaited<ReturnType<typeof createService>>
+
+/** Ends the process like an abort in native code, before the model is loaded. */
+function crashing(used: () => Service, when: (provider: string) => boolean): Diarize {
+  return (request, context) => {
+    const { adapter, providers } = used()
+    if (!when(providers().at(-1)!)) return counting(request, context)
+    adapter.spawns.at(-1)!.child.exit(134)
+    return new Promise(() => undefined)
+  }
 }
 
 /** Answers each piece with its number of samples, and a flush with 255. */
@@ -85,11 +109,13 @@ function listen(stream: VoiceActivityStream) {
 
 beforeEach(() => {
   BaseService.resetInstances()
+  MockMainPreferenceServiceUtils.resetMocks()
   machine.installed = true
 })
 afterEach(async () => {
   await manager?._doStop()
   manager = undefined
+  vi.restoreAllMocks()
 })
 
 describe('telling voices apart', () => {
@@ -180,5 +206,135 @@ describe('telling voices apart', () => {
       expect(release).toBeDefined()
       release!()
     })
+  })
+})
+
+describe('a computer on which WebGPU ends the process', () => {
+  const platform = process.platform
+  const arch = process.arch
+  const open = ({ service }: Service, signal = new AbortController().signal) => service.openVoiceStream(MODEL, signal)
+
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    Object.defineProperty(process, 'arch', { value: 'arm64' })
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.hardware_acceleration.enabled', true)
+  })
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform })
+    Object.defineProperty(process, 'arch', { value: arch })
+  })
+
+  it('starts once more on the processor, and stays there for later sessions', async () => {
+    const used: Service = await createService((request, context) => {
+      if (used.providers().at(-1) !== 'webgpu') return counting(request, context)
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.hardware_acceleration.enabled', false)
+      return crashing(
+        () => used,
+        () => true
+      )(request, context)
+    })
+
+    for (let session = 0; session < 4; session++) {
+      const stream = await open(used)
+      const { heard } = listen(stream)
+      await stream.write(new Float32Array(1600))
+      await stream.flush()
+      expect(heard).toEqual([10, 255])
+      await stream.close()
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.hardware_acceleration.enabled', true)
+    }
+
+    expect(used.providers()).toEqual(['webgpu', 'cpu', 'cpu', 'cpu', 'cpu'])
+    await waitUntil(() => used.running() === 0)
+  })
+
+  it('does not restart the stream after the model was ready', async () => {
+    const used = await createService(counting)
+    const { ended } = listen(await open(used))
+    used.adapter.spawns[0].child.exit(134)
+
+    await expect(ended).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    expect(used.providers()).toEqual(['webgpu'])
+
+    await (await open(used)).close()
+    expect(used.providers()).toEqual(['webgpu', 'webgpu'])
+  })
+
+  it('tries nothing else when the processor cannot do it either, until the model was downloaded again', async () => {
+    let broken = true
+    const used: Service = await createService(
+      crashing(
+        () => used,
+        () => broken
+      )
+    )
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    expect(used.providers()).toEqual(['webgpu', 'cpu'])
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_CIRCUIT_OPEN' })
+    expect(used.providers()).toEqual(['webgpu', 'cpu', 'cpu', 'cpu'])
+    expect(application.get('CacheService').getShared(DIARIZATION_CIRCUIT_CACHE_KEY)).toBe(true)
+
+    await expect(
+      used.service.removeModelThen(MODEL, async () => {
+        throw new Error('removal failed')
+      })
+    ).rejects.toThrow('removal failed')
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_CIRCUIT_OPEN' })
+
+    broken = false
+    await used.service.removeModelThen(MODEL, async () => undefined)
+    expect(application.get('CacheService').getShared(DIARIZATION_CIRCUIT_CACHE_KEY)).toBe(false)
+    await (await open(used)).close()
+  })
+
+  it('stays on the processor from the start when acceleration is off', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.hardware_acceleration.enabled', false)
+    const used: Service = await createService(
+      crashing(
+        () => used,
+        () => true
+      )
+    )
+
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    expect(used.providers()).toEqual(['cpu'])
+  })
+
+  it('does not start again while inference shuts down', async () => {
+    const starting = Promise.withResolvers<void>()
+    const used = await createService(() => {
+      starting.resolve()
+      return new Promise(() => undefined)
+    })
+    const opening = open(used)
+    const failed = expect(opening).rejects.toMatchObject({ code: 'PROCESS_BLOCKED' })
+    await starting.promise
+
+    await used.service._doStop()
+    await failed
+    await opening.closed
+    expect(used.running()).toBe(0)
+    expect(used.providers()).toEqual(['webgpu'])
+  })
+
+  it('does not start again once the caller has given up', async () => {
+    const controller = new AbortController()
+    const reason = new Error('Session ended before the model was ready')
+    const used: Service = await createService((request, context) => {
+      controller.abort(reason)
+      return crashing(
+        () => used,
+        () => true
+      )(request, context)
+    })
+
+    const opening = open(used, controller.signal)
+    await expect(opening).rejects.toBe(reason)
+    await opening.closed
+    expect(used.running()).toBe(0)
+    expect(used.adapter.spawns).toHaveLength(1)
   })
 })
