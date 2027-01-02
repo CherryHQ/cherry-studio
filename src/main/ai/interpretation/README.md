@@ -1,8 +1,10 @@
 # Live interpretation sessions
 
 `InterpretationSessionService` runs one session at a time, records its captions and broadcasts
-them to every window. The [Spec](../../../../.agents/notes/proposed/feature/2026-12-30-live-interpretation-session.md)
-owns the decisions and invariants. This file says how to build on it.
+them to every window. The [session Spec](../../../../.agents/notes/proposed/feature/2026-12-30-live-interpretation-session.md)
+owns the decisions and invariants, and the
+[caption window Spec](../../../../.agents/notes/proposed/feature/2026-12-30-interpretation-caption-window.md) those on
+changing direction, engine names and elapsed time. This file says how to build on them.
 
 Shared types are in `src/shared/ai/interpretation.ts`, routes in
 `src/shared/ipc/schemas/interpretation.ts`, error codes in `src/shared/ipc/errors/interpretation.ts`.
@@ -20,6 +22,15 @@ A `paused` state has a `reason`: `user`, `screen-locked` or `system-sleep`. Noth
 why captions stopped and offer to continue. The reason stays until the session is resumed: a session the user
 paused still says `user` after the screen locks.
 
+A `switching` state means the direction is changing. The session, its captions and its sequence carry on, and
+`directions` already holds the new ones. The next state is what the session returns to.
+
+`state.engine` names the engine and, when its `kind` is `cloud`, the `service` that receives the audio. Always
+show which one it is.
+
+The snapshot and every `state` event carry a `clock`. While `clock.running`, count on from `elapsedMs` with your
+own timer, starting when you received it. Do not add up the time between events: pauses are already left out.
+
 Settled text of an open segment never changes, so only `tentative` needs redrawing. A segment may
 receive another `final` revision later; whether to redraw it is the window's choice. Segments of
 two people overlap: a translation is often still running when the next person starts. After a
@@ -31,29 +42,41 @@ Call `writeAudio(sessionId, chunk)` with mono 16 kHz `SpeechPcmChunk` values and
 `reportListening(sessionId, state)` with voice detection results. No IPC route exposes them yet;
 the capture layer adds its own.
 
-- Start capturing when the phase becomes `running`. Audio sent in any phase other than `running` or
-  `reconnecting` is ignored, and `writeAudio` returns false.
+- Start capturing when the phase becomes `running`, and stop when it becomes `paused`, `stopping`, `stopped` or
+  `failed`. Carry on through `reconnecting` and `switching`. Audio sent in any other phase is ignored, and
+  `writeAudio` returns false.
+- While an engine restarts to change direction, `writeAudio` also returns false. The service records that audio as
+  a gap, so do not send it again.
 - `startFrame` counts captured frames. It continues where it stopped after a pause, because
   `startFrame / 16` is the session time that captions refer to.
 - A cloud engine expects continuous audio, silence included. Voice detection may hold back silence
   only for a `local` engine, and must keep `startFrame` on the captured timeline.
 - `VoiceSessionService` grants the microphone only to a dictation today.
 
+## React in the main process
+
+`onStateChanged` fires with every state that windows receive. It carries no captions.
+
 ## Add an engine
 
 Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the types:
 
-- Segment IDs stay unique for the whole session, including after a reconnect.
+- Segment IDs stay unique for the whole run, including after a reconnect. The service keeps them unique when it
+  restarts the engine.
+- Implement `setDirections` only if the engine can change direction without losing audio. Otherwise leave it out:
+  the service lets the run finish its utterance and calls `start` again on the same engine.
 - Hold text back as `tentative` until it is stable. A revision that rewrites settled text of an open
   segment is dropped until the final one arrives.
 - Reconnect inside the engine: emit `connection: false`, then the `gap`, then `connection: true`.
   Emit `failed` to give up.
+- When `stop` is called while disconnected, emit the `gap` so far.
 - Release everything when the signal aborts, and never log caption text.
 
 ## Scripted engines
 
 Development builds register `scripted-local` (corrections, changes of speaker, silence, noise, no
-signal), `scripted-cloud` (adds a connection gap) and `scripted-failure`. They ignore audio and
+signal; changes direction in place), `scripted-cloud` (adds a connection gap; restarts to change direction) and
+`scripted-failure`. They ignore audio and
 repeat until stopped. A production build drops the module because it is imported behind
 `import.meta.env.DEV`. From the DevTools console of a development window:
 

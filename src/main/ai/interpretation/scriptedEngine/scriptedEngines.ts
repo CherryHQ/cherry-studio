@@ -1,4 +1,9 @@
-import type { CaptionSegment, CaptionText, InterpretationEngineKind } from '@shared/ai/interpretation'
+import type {
+  CaptionSegment,
+  CaptionText,
+  InterpretationDirection,
+  InterpretationEngineLocation
+} from '@shared/ai/interpretation'
 
 import type {
   InterpretationEngine,
@@ -14,11 +19,14 @@ const DRAIN_MS = 300
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
     const abort = () => {
       clearTimeout(timer)
       reject(signal.reason)
     }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
     signal.addEventListener('abort', abort, { once: true })
   })
 }
@@ -32,19 +40,23 @@ const settle = ({ lang, settled, tentative }: CaptionText): CaptionText => ({
 /** Replays a script on its own clock and ignores audio. The script repeats until the session ends. */
 class ScriptedRun implements InterpretationEngineRun {
   private pending: TimedEvent[] = []
-  private nextPassMs = 0
+  private nextPassMs: number
   private pass = 0
-  private elapsedMs = 0
+  private elapsedMs: number
   private resumedAt?: number
+  private disconnectedAt?: number
   private timer?: ReturnType<typeof setTimeout>
   private listening?: InterpretationEngineEvent
   private readonly open = new Map<string, CaptionSegment>()
   private readonly settledEarly = new Set<string>()
+  private directions: readonly InterpretationDirection[]
 
   constructor(
     private readonly script: readonly ScriptStep[],
     private readonly request: InterpretationEngineRequest
   ) {
+    this.directions = request.directions
+    this.nextPassMs = this.elapsedMs = request.startMs
     request.signal.addEventListener('abort', () => this.stopClock(), { once: true })
     this.startClock()
   }
@@ -64,8 +76,25 @@ class ScriptedRun implements InterpretationEngineRun {
 
   async stop(): Promise<void> {
     this.stopClock()
+    if (this.disconnectedAt !== undefined) {
+      const gap = { fromMs: this.disconnectedAt, toMs: Math.round(this.now()), reason: 'connection-lost' } as const
+      this.request.emit({ type: 'gap', gap })
+    }
     await delay(DRAIN_MS, this.request.signal)
     this.settleOpenSegments()
+  }
+
+  /** Begins the script again in the new directions, without a break in session time. */
+  protected async changeDirections(directions: readonly InterpretationDirection[]): Promise<void> {
+    const paused = this.resumedAt === undefined
+    this.stopClock()
+    await delay(DRAIN_MS, this.request.signal)
+    this.elapsedMs += paused ? 0 : DRAIN_MS
+    this.settleOpenSegments()
+    this.directions = directions
+    this.pending = []
+    this.nextPassMs = this.elapsedMs
+    if (!paused) this.startClock()
   }
 
   private now(): number {
@@ -86,7 +115,7 @@ class ScriptedRun implements InterpretationEngineRun {
 
   private schedule(): void {
     if (!this.pending.length) {
-      const { events, endMs } = buildTimeline(this.script, this.request.directions, {
+      const { events, endMs } = buildTimeline(this.script, this.directions, {
         idPrefix: `${++this.pass}`,
         startMs: this.nextPassMs
       })
@@ -100,7 +129,8 @@ class ScriptedRun implements InterpretationEngineRun {
     // Timers fire up to a millisecond early, so the first event is always due.
     const now = Math.max(this.now(), this.pending[0].atMs)
     while (this.pending.length && this.pending[0].atMs <= now) {
-      const { event } = this.pending.shift()!
+      const { event, atMs } = this.pending.shift()!
+      if (event.type === 'connection') this.disconnectedAt = event.connected ? undefined : atMs
       if (event.type === 'segment') {
         const { segment } = event
         if (this.settledEarly.has(segment.id)) continue
@@ -134,20 +164,28 @@ class ScriptedRun implements InterpretationEngineRun {
   }
 }
 
+class SwitchingScriptedRun extends ScriptedRun {
+  setDirections(directions: readonly InterpretationDirection[]): Promise<void> {
+    return this.changeDirections(directions)
+  }
+}
+
 function scriptedEngine(
   id: string,
-  kind: InterpretationEngineKind,
+  name: string,
+  location: InterpretationEngineLocation,
   script: readonly ScriptStep[]
 ): InterpretationEngine {
   return {
     id,
     getInfo: async () => ({
-      kind,
+      ...location,
+      name,
       languages: [
         { source: 'zh', target: 'en' },
         { source: 'en', target: 'zh' }
       ],
-      offline: kind === 'local',
+      offline: location.kind === 'local',
       speech: false,
       hotwords: false,
       speakers: true,
@@ -155,14 +193,20 @@ function scriptedEngine(
     }),
     start: async (request) => {
       await delay(STARTUP_MS, request.signal)
-      return new ScriptedRun(script, request)
+      // The cloud engine is restarted to change direction, the local one switches in place.
+      return new (location.kind === 'local' ? SwitchingScriptedRun : ScriptedRun)(script, request)
     }
   }
 }
 
 /** Development only. `InterpretationSessionService` loads this module behind `import.meta.env.DEV`. */
 export const scriptedEngines: readonly InterpretationEngine[] = [
-  scriptedEngine('scripted-local', 'local', conversationScript),
-  scriptedEngine('scripted-cloud', 'cloud', reconnectingScript),
-  scriptedEngine('scripted-failure', 'local', failingScript)
+  scriptedEngine('scripted-local', 'Scripted engine', { kind: 'local' }, conversationScript),
+  scriptedEngine(
+    'scripted-cloud',
+    'Scripted cloud engine',
+    { kind: 'cloud', service: 'Example Cloud' },
+    reconnectingScript
+  ),
+  scriptedEngine('scripted-failure', 'Scripted failing engine', { kind: 'local' }, failingScript)
 ]

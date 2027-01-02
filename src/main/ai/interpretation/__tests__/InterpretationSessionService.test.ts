@@ -200,14 +200,14 @@ describe('InterpretationSessionService', () => {
   })
 
   async function expectFailedOnSameEngine(reason: string) {
-    expect(service.getSnapshot().state).toMatchObject({ engineId: 'engine', engineKind: 'local', reason })
+    expect(service.getSnapshot().state).toMatchObject({ engine: { id: 'engine' }, reason })
     expect(engine.requests[0].signal.aborted).toBe(true)
     expect(other.requests).toHaveLength(0)
     expect(audioHeld).toBe(false)
     expect(runtime.sleepHolds.size).toBe(0)
     await expect(service.start({ engineId: 'other', directions: [EN_ZH] })).resolves.toMatchObject({
       phase: 'starting',
-      engineId: 'other'
+      engine: { id: 'other' }
     })
   }
 

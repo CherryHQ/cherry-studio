@@ -119,7 +119,7 @@ No stored data, preference or existing route changes. Dictation and read-aloud b
 - AC7 — Stopping settles the last segment before the session ends; an engine that does not finish is aborted, and nothing it emits afterwards changes the transcript. (verification: unit)
 - AC8 — System sleep or a locked screen pauses the session until someone resumes it, and the computer is kept awake only while the session is working. (verification: unit)
 - AC9 — In development the scripted engines replay corrected words, a change of speaker, silence, a connection gap and an error; a packaged application contains no scripted engine. (verification: packaged artifact)
-- AC10 — In the running application, two windows show the same captions for one session, including a window opened after it started. (verification: Electron)
+- AC10 — In the running application, two windows hold the same transcript for one session, including a window opened after it started. Which finished captions a window keeps on the screen is its own choice. (verification: Electron)
 - AC11 — A paused session and its snapshot say whether the user, a locked screen or system sleep paused it, and a later cause does not replace that reason before the session is resumed. (verification: unit)
 
 ## Risks

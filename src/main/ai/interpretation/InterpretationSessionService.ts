@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto'
 
+import { isEqual } from 'es-toolkit/compat'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import {
   BaseService,
   DependsOn,
   type Disposable,
+  Emitter,
+  type Event,
   Injectable,
   Phase,
   ServicePhase,
@@ -13,9 +17,10 @@ import {
 } from '@main/core/lifecycle'
 import type {
   InterpretationDirection,
+  InterpretationEngineIdentity,
   InterpretationEngineInfo,
-  InterpretationEngineKind,
   InterpretationEngineStatus,
+  InterpretationGap,
   InterpretationListeningState,
   InterpretationPauseReason,
   InterpretationPhase,
@@ -30,28 +35,41 @@ import type { InputFor } from '@shared/ipc/types'
 import { CaptionTranscript } from './CaptionTranscript'
 import type { InterpretationEngine, InterpretationEngineEvent, InterpretationEngineRun } from './engineTypes'
 import { interpretationErrorReason, InterpretationRuntimeError } from './InterpretationRuntimeError'
+import { SessionClock } from './SessionClock'
 
 const logger = loggerService.withContext('InterpretationSessionService')
 
-const STOP_TIMEOUT_MS = 5_000
-const WORKING_PHASES: readonly InterpretationPhase[] = ['starting', 'running', 'reconnecting', 'stopping']
+const SETTLE_TIMEOUT_MS = 5_000
+const FRAMES_PER_MS = 16
+const WORKING_PHASES: readonly InterpretationPhase[] = ['starting', 'running', 'switching', 'reconnecting', 'stopping']
 const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, InterpretationErrorReason> = {
   'needs-download': 'model_required',
   'needs-key': 'key_required',
   unsupported: 'unsupported'
 }
 
+type EngineCommand = (controls: InterpretationEngineRun) => Promise<void>
+/** One start of the engine. Changing the direction may replace it within the same session. */
+type Run = {
+  readonly index: number
+  readonly controller: AbortController
+  /** Absent until the engine is ready. */
+  controls?: InterpretationEngineRun
+  paused: boolean
+  finished?: Promise<void>
+}
 type Session = {
   readonly id: string
-  readonly engineId: string
-  readonly engineKind: InterpretationEngineKind
-  readonly directions: readonly InterpretationDirection[]
-  readonly controller: AbortController
+  readonly engine: InterpretationEngine
+  readonly identity: InterpretationEngineIdentity
   readonly audio: Disposable
-  run?: InterpretationEngineRun
+  directions: readonly InterpretationDirection[]
+  run: Run
   connected: boolean
-  /** Tail of the engine's pause and resume calls, which run one at a time. */
+  /** Tail of the calls to the engine, which run one at a time. */
   commands: Promise<void>
+  /** Audio that arrived while no run could take it. */
+  lost?: { readonly fromFrame: number; readonly toFrame: number }
   stopping?: Promise<InterpretationSessionState>
 }
 type SessionOutcome = { phase: 'stopped' } | { phase: 'failed'; reason: InterpretationErrorReason }
@@ -60,6 +78,19 @@ type EventBody = InterpretationSessionEvent extends infer Event
     ? Omit<Event, 'sequence' | 'sessionId'>
     : never
   : never
+
+/** Whether an engine did its work in the time it has to settle a segment. */
+async function inTime(work: Promise<void>): Promise<boolean> {
+  const timeout = Promise.withResolvers<boolean>()
+  const timer = setTimeout(() => timeout.resolve(false), SETTLE_TIMEOUT_MS)
+  try {
+    return await Promise.race([work.then(() => true), timeout.promise])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const newRun = (index: number): Run => ({ index, controller: new AbortController(), paused: false })
 
 /**
  * Runs one interpretation session at a time and publishes its captions to every window.
@@ -72,15 +103,19 @@ export class InterpretationSessionService extends BaseService {
   private readonly engines = new Map<string, InterpretationEngine>()
   private accepting = false
   private admitting = false
-  /** Set when the computer locks or sleeps before the engine is ready. */
+  /** Why to pause as soon as the engine is ready. No audio is taken while it is set. */
   private pauseWhenReady?: InterpretationPauseReason
   /** Only while a session is active; the state and transcript outlive it. */
   private session?: Session
   private sessionState: InterpretationSessionState = { phase: 'idle' }
   private transcript = new CaptionTranscript()
   private listening?: InterpretationListeningState
+  private clock = new SessionClock()
   private sequence = 0
   private sleepHold?: Disposable
+  private readonly _onStateChanged = new Emitter<InterpretationSessionState>()
+  /** For the main process. Windows receive the same states in `ai.interpretation.session_event`. */
+  readonly onStateChanged: Event<InterpretationSessionState> = this._onStateChanged.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -96,6 +131,10 @@ export class InterpretationSessionService extends BaseService {
   protected override onStop(): void {
     this.accepting = false
     if (this.session) this.end(this.session, { phase: 'stopped' })
+  }
+
+  protected override onDestroy(): void {
+    this._onStateChanged.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -122,6 +161,7 @@ export class InterpretationSessionService extends BaseService {
     return {
       sequence: this.sequence,
       state: this.sessionState,
+      clock: this.clock.read(),
       segments: this.transcript.segments,
       gaps: [...this.transcript.gaps],
       ...(this.listening && { listening: this.listening })
@@ -137,12 +177,7 @@ export class InterpretationSessionService extends BaseService {
     this.admitting = true
     this.pauseWhenReady = undefined
     try {
-      const info = await engine.getInfo()
-      if (info.status !== 'ready') throw new InterpretationRuntimeError(NOT_READY_REASONS[info.status])
-      const supported = input.directions.every(({ source, target }) =>
-        info.languages.some((language) => language.source === source && language.target === target)
-      )
-      if (!supported) throw new InterpretationRuntimeError('language_unsupported')
+      const identity = await this.admit(engine, input.directions)
       const audio = await this.reserveAudio()
       if (!this.accepting) {
         audio.dispose()
@@ -150,22 +185,43 @@ export class InterpretationSessionService extends BaseService {
       }
       const session: Session = {
         id: randomUUID(),
-        engineId: engine.id,
-        engineKind: info.kind,
-        directions: input.directions,
-        controller: new AbortController(),
+        engine,
+        identity,
         audio,
+        directions: input.directions,
+        run: newRun(0),
         connected: true,
         commands: Promise.resolve()
       }
       this.session = session
       this.transcript = new CaptionTranscript()
+      this.clock = new SessionClock()
       const state = this.transition(session, { phase: 'starting' })
-      void this.launch(session, engine)
+      void this.launch(session)
       return state
     } finally {
       this.admitting = false
     }
+  }
+
+  /**
+   * Keeps the session, its captions and its engine. Rejects without changing anything if the engine cannot take
+   * the directions. Resolves in phase `switching`; the session then returns to what it was doing.
+   */
+  async setDirections(
+    sessionId: string,
+    directions: readonly InterpretationDirection[]
+  ): Promise<InterpretationSessionState> {
+    await this.admit(this.requireSwitchable(sessionId).engine, directions)
+    // The session may have been paused, stopped or switched while the engine answered.
+    const session = this.requireSwitchable(sessionId)
+    if (isEqual(session.directions, directions)) return this.sessionState
+    if (this.sessionState.phase === 'paused') this.pauseWhenReady = this.sessionState.reason
+    session.directions = directions
+    this.listening = undefined
+    const state = this.transition(session, { phase: 'switching' })
+    void this.switchDirections(session)
+    return state
   }
 
   /** A paused session keeps the reason it was first paused for. */
@@ -173,10 +229,7 @@ export class InterpretationSessionService extends BaseService {
     const session = this.requireSession(sessionId)
     if (this.sessionState.phase === 'paused') return this.sessionState
     if (!this.isListening()) throw new InterpretationRuntimeError('invalid_request')
-    this.listening = undefined
-    const state = this.transition(session, { phase: 'paused', reason })
-    this.command(session, (run) => run.pause())
-    return state
+    return this.hold(session, reason)
   }
 
   resume(sessionId: string): InterpretationSessionState {
@@ -184,7 +237,8 @@ export class InterpretationSessionService extends BaseService {
     if (this.isListening()) return this.sessionState
     if (this.sessionState.phase !== 'paused') throw new InterpretationRuntimeError('invalid_request')
     const state = this.transition(session, { phase: session.connected ? 'running' : 'reconnecting' })
-    this.command(session, (run) => run.resume())
+    session.run.paused = false
+    void this.command(session, (controls) => controls.resume())
     return state
   }
 
@@ -199,13 +253,22 @@ export class InterpretationSessionService extends BaseService {
 
   /**
    * Boundary for microphone capture. Returns whether the engine took the chunk: audio is ignored unless this
-   * session is running or reconnecting. `startFrame` counts captured frames only, so it continues after a pause.
+   * session is running, reconnecting or switching. `startFrame` counts captured frames only, so it continues
+   * after a pause. Chunks that arrive while the engine restarts are lost and become a gap.
    */
   writeAudio(sessionId: string, chunk: SpeechPcmChunk): boolean {
     const session = this.session
-    if (session?.id !== sessionId || !session.run || !this.isListening()) return false
+    if (session?.id !== sessionId) return false
+    if (!this.isListening()) {
+      if (this.sessionState.phase !== 'switching' || this.pauseWhenReady) return false
+      if (!session.run.controls?.setDirections) {
+        const toFrame = chunk.startFrame + chunk.samples.length
+        session.lost = { fromFrame: session.lost?.fromFrame ?? chunk.startFrame, toFrame }
+        return false
+      }
+    }
     try {
-      session.run.write(chunk)
+      session.run.controls!.write(chunk)
       return true
     } catch (error) {
       this.fail(session, error)
@@ -220,36 +283,105 @@ export class InterpretationSessionService extends BaseService {
     this.publish(sessionId, { type: 'listening', listening })
   }
 
-  private async launch(session: Session, engine: InterpretationEngine): Promise<void> {
+  /** Rejects with the reason why the engine cannot interpret these directions now. */
+  private async admit(
+    engine: InterpretationEngine,
+    directions: readonly InterpretationDirection[]
+  ): Promise<InterpretationEngineIdentity> {
+    const info = await engine.getInfo()
+    if (info.status !== 'ready') throw new InterpretationRuntimeError(NOT_READY_REASONS[info.status])
+    const supported = directions.every(({ source, target }) =>
+      info.languages.some((language) => language.source === source && language.target === target)
+    )
+    if (!supported) throw new InterpretationRuntimeError('language_unsupported')
+    const { name } = info
+    return info.kind === 'cloud'
+      ? { id: engine.id, name, kind: info.kind, service: info.service }
+      : { id: engine.id, name, kind: info.kind }
+  }
+
+  private async launch(session: Session): Promise<void> {
     try {
-      const run = await engine.start({
-        directions: session.directions,
-        signal: session.controller.signal,
-        emit: (event) => this.receive(session, event)
-      })
-      if (this.session !== session) return
-      session.run = run
-      this.transition(session, { phase: session.connected ? 'running' : 'reconnecting' })
-      if (this.pauseWhenReady) this.pause(session.id, this.pauseWhenReady)
+      await this.startRun(session)
+      if (this.session === session) this.listen(session)
     } catch (error) {
       this.fail(session, error)
     }
   }
 
+  private async startRun(session: Session): Promise<void> {
+    const { run } = session
+    run.controls = await session.engine.start({
+      directions: session.directions,
+      startMs: this.clock.read().elapsedMs,
+      signal: run.controller.signal,
+      emit: (event) => {
+        // An ended run may still flush callbacks, and the transcript may already belong to a new session.
+        if (this.session === session && session.run === run) this.receive(session, event)
+      }
+    })
+  }
+
+  private async switchDirections(session: Session): Promise<void> {
+    // A stop, a failure or the end of the service takes over from here on.
+    const superseded = () => this.session !== session || this.sessionState.phase !== 'switching'
+    const { run } = session
+    try {
+      let switched = false
+      if (run.controls!.setDirections) {
+        switched = await inTime(this.command(session, (controls) => controls.setDirections!(session.directions)))
+      } else {
+        await this.finish(session)
+      }
+      if (superseded()) return
+      if (!switched) {
+        // Replaced before it is aborted, so that nothing it still reports or rejects reaches the session.
+        session.run = newRun(run.index + 1)
+        session.commands = Promise.resolve()
+        session.connected = true
+        run.controller.abort()
+        await this.startRun(session)
+      }
+      if (!superseded()) this.listen(session)
+    } catch (error) {
+      this.fail(session, error)
+    }
+  }
+
+  /** The engine is ready: take audio, unless something asked for a pause in the meantime. */
+  private listen(session: Session): void {
+    this.reportLostAudio(session)
+    const reason = this.pauseWhenReady
+    this.pauseWhenReady = undefined
+    if (reason) this.hold(session, reason)
+    else this.transition(session, { phase: session.connected ? 'running' : 'reconnecting' })
+  }
+
+  private hold(session: Session, reason: InterpretationPauseReason): InterpretationSessionState {
+    this.listening = undefined
+    const state = this.transition(session, { phase: 'paused', reason })
+    if (!session.run.paused) {
+      session.run.paused = true
+      void this.command(session, (controls) => controls.pause())
+    }
+    return state
+  }
+
   private receive(session: Session, event: InterpretationEngineEvent): void {
-    // An ended engine may still flush callbacks; its transcript may already belong to a new session.
-    if (this.session !== session) return
     switch (event.type) {
-      case 'segment':
-        if (this.transcript.apply(event.segment)) {
-          this.publish(session.id, { type: 'segment', segment: event.segment })
+      case 'segment': {
+        // A restarted engine counts from the beginning again.
+        const { index } = session.run
+        const segment = index ? { ...event.segment, id: `run-${index}:${event.segment.id}` } : event.segment
+        if (this.transcript.apply(segment)) {
+          this.publish(session.id, { type: 'segment', segment })
         } else {
-          logger.debug('Ignored a caption revision', { sessionId: session.id, revision: event.segment.revision })
+          logger.debug('Ignored a caption revision', { sessionId: session.id, revision: segment.revision })
         }
         return
+      }
       case 'gap':
-        this.transcript.gaps.push(event.gap)
-        this.publish(session.id, { type: 'gap', gap: event.gap })
+        this.addGap(session, event.gap)
         return
       case 'listening':
         this.reportListening(session.id, event.listening)
@@ -264,35 +396,65 @@ export class InterpretationSessionService extends BaseService {
     }
   }
 
-  private command(session: Session, work: (run: InterpretationEngineRun) => Promise<void>): void {
-    session.commands = session.commands.then(() => work(session.run!))
-    session.commands.catch((error: unknown) => this.fail(session, error))
+  private addGap(session: Session, gap: InterpretationGap): void {
+    this.transcript.gaps.push(gap)
+    this.publish(session.id, { type: 'gap', gap })
+  }
+
+  private reportLostAudio(session: Session): void {
+    if (!session.lost) return
+    const { fromFrame, toFrame } = session.lost
+    session.lost = undefined
+    this.addGap(session, {
+      fromMs: Math.round(fromFrame / FRAMES_PER_MS),
+      toMs: Math.round(toFrame / FRAMES_PER_MS),
+      reason: 'direction-change'
+    })
+  }
+
+  private command(session: Session, work: EngineCommand): Promise<void> {
+    const { run } = session
+    session.commands = this.afterCommands(session, work)
+    session.commands.catch((error: unknown) => {
+      if (session.run === run) this.fail(session, error)
+    })
+    return session.commands
+  }
+
+  /** A run may be aborted while an earlier command is still pending; it gets no further ones then. */
+  private async afterCommands(session: Session, work: EngineCommand): Promise<void> {
+    const { run } = session
+    await session.commands
+    if (!run.controller.signal.aborted) await work(run.controls!)
   }
 
   private async drain(session: Session): Promise<InterpretationSessionState> {
     this.listening = undefined
     this.transition(session, { phase: 'stopping' })
-    if (session.run) {
-      const { run } = session
-      const settled = session.commands.then(() => run.stop()).then(() => true)
-      const timeout = Promise.withResolvers<boolean>()
-      const timer = setTimeout(() => timeout.resolve(false), STOP_TIMEOUT_MS)
-      const finished = await Promise.race([settled, timeout.promise]).catch(() => false)
-      clearTimeout(timer)
+    if (session.run.controls) await this.finish(session)
+    return this.end(session, { phase: 'stopped' })
+  }
+
+  /** Lets the current run settle its last segment, but does not wait for ever. */
+  private finish(session: Session): Promise<void> {
+    const { run } = session
+    const settle = async () => {
+      const finished = await inTime(this.afterCommands(session, (controls) => controls.stop())).catch(() => false)
       if (!finished) {
         logger.warn('Interpretation engine did not finish its last segment', {
           sessionId: session.id,
-          engineId: session.engineId
+          engineId: session.engine.id
         })
       }
     }
-    return this.end(session, { phase: 'stopped' })
+    run.finished ??= settle()
+    return run.finished
   }
 
   private fail(session: Session, error: unknown): void {
     if (this.session !== session) return
     const reason = interpretationErrorReason(error)
-    logger.warn('Interpretation engine failed', { sessionId: session.id, engineId: session.engineId, reason })
+    logger.warn('Interpretation engine failed', { sessionId: session.id, engineId: session.engine.id, reason })
     // The user already asked to stop: `drain` ends the session, and a failure would only hide that.
     if (this.sessionState.phase === 'stopping') return
     this.end(session, { phase: 'failed', reason })
@@ -300,9 +462,10 @@ export class InterpretationSessionService extends BaseService {
 
   private end(session: Session, outcome: SessionOutcome): InterpretationSessionState {
     if (this.session !== session) return this.sessionState
+    this.reportLostAudio(session)
     this.session = undefined
     this.listening = undefined
-    session.controller.abort()
+    session.run.controller.abort()
     session.audio.dispose()
     return this.transition(session, outcome)
   }
@@ -314,17 +477,20 @@ export class InterpretationSessionService extends BaseService {
       | { phase: 'paused'; reason: InterpretationPauseReason }
       | { phase: Exclude<InterpretationPhase, 'idle' | 'paused' | SessionOutcome['phase']> }
   ): InterpretationSessionState {
-    const { id: sessionId, engineId, engineKind, directions } = session
-    const state: InterpretationSessionState = { sessionId, engineId, engineKind, directions, ...next }
+    const { id: sessionId, identity: engine, directions } = session
+    const state: InterpretationSessionState = { sessionId, engine, directions, ...next }
     this.sessionState = state
+    if (this.isListening() || (state.phase === 'switching' && !this.pauseWhenReady)) this.clock.start()
+    else this.clock.stop()
     if (WORKING_PHASES.includes(state.phase)) {
       this.sleepHold ??= application.get('PowerService').preventSleep('interpretation')
     } else {
       this.sleepHold?.dispose()
       this.sleepHold = undefined
     }
-    logger.info('Interpretation state changed', { sessionId, engineId, ...next })
-    this.publish(sessionId, { type: 'state', state })
+    logger.info('Interpretation state changed', { sessionId, engineId: engine.id, ...next })
+    this.publish(sessionId, { type: 'state', state, clock: this.clock.read() })
+    this._onStateChanged.fire(state)
     return state
   }
 
@@ -346,12 +512,24 @@ export class InterpretationSessionService extends BaseService {
     return this.session
   }
 
+  private requireSwitchable(sessionId: string): Session {
+    const session = this.requireSession(sessionId)
+    if (!this.isListening() && this.sessionState.phase !== 'paused') {
+      throw new InterpretationRuntimeError('invalid_request')
+    }
+    return session
+  }
+
   private isListening(): boolean {
     return this.sessionState.phase === 'running' || this.sessionState.phase === 'reconnecting'
   }
 
   private handlePowerInterruption(reason: InterpretationPauseReason): void {
-    if (this.admitting || this.sessionState.phase === 'starting') this.pauseWhenReady ??= reason
-    else if (this.session && this.isListening()) this.pause(this.session.id, reason)
+    const { phase } = this.sessionState
+    if (this.admitting || phase === 'starting' || phase === 'switching') {
+      this.pauseWhenReady ??= reason
+      // Stops the clock and says so, because windows count on by themselves.
+      if (this.session && phase === 'switching') this.transition(this.session, { phase })
+    } else if (this.session && this.isListening()) this.pause(this.session.id, reason)
   }
 }
