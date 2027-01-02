@@ -290,6 +290,26 @@ describe('a computer on which WebGPU ends the process', () => {
     await (await open(used)).close()
   })
 
+  it('counts consecutive failures across CPU sessions that never become usable', async () => {
+    let broken = true
+    const used: Service = await createService(
+      crashing(
+        () => used,
+        () => broken
+      )
+    )
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    broken = false
+    await (await open(used)).close()
+
+    broken = true
+    await expect(open(used)).rejects.toMatchObject({ code: 'PROCESS_EXITED' })
+    broken = false
+    await (await open(used)).close()
+    expect(used.providers()).toEqual(['webgpu', 'cpu', 'cpu', 'cpu', 'cpu', 'cpu'])
+  })
+
   it('stays on the processor from the start when acceleration is off', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.hardware_acceleration.enabled', false)
     const used: Service = await createService(

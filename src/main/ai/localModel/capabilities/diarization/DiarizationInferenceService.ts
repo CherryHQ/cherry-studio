@@ -69,8 +69,8 @@ export class DiarizationInferenceService extends InferenceServiceBase<Diarizatio
     this.preferredProfile = preferredProfile
   }
 
-  override terminate(): Promise<void> {
-    return super.terminate({ waitForExit: true })
+  override terminate({ resetFailures = false } = {}): Promise<void> {
+    return super.terminate({ resetFailures, waitForExit: true })
   }
 
   override removeModelThen<T>(modelId: LocalModelBundleId, after: () => Promise<T>): Promise<T> {
@@ -96,15 +96,24 @@ export class DiarizationInferenceService extends InferenceServiceBase<Diarizatio
       signal,
       async (lifetime) => {
         admitted = true
+        let modelReady = false
+        let healthy = false
         try {
           const { stream, frames } = await this.openWorker(modelId, lifetime)
+          modelReady = true
           ready.resolve(this.voiceActivity(stream, frames, closed))
           await stream.completed
+          healthy = true
         } catch (error) {
+          // A clean end after readiness breaks a run of consecutive failures, even when it cancels the stream.
+          healthy =
+            modelReady &&
+            ((lifetime.aborted && error === lifetime.reason) ||
+              (error instanceof DOMException && error.name === 'AbortError'))
           this.publishCircuitState(error)
           ready.reject(error)
         } finally {
-          await this.terminate()
+          await this.terminate({ resetFailures: healthy })
           this.profiles.launched = undefined
         }
       },
