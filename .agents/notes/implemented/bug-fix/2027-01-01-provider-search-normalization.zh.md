@@ -25,7 +25,7 @@ Status: implemented
 
 ## 影响
 
-服务商选择器搜索入口共享服务商感知的归一化与拼音首字母匹配；本地化 label、别名与归一化搜索可能返回更多结果，纯标点查询不再匹配 provider id，而有实质关键词时的标点分隔词不会阻断精确显示名匹配。由于 Redaction Exemptions 服务商选择器改用 `matchesProviderQuery` 而非 cmdk 模糊过滤，`qap`、`qc`、`ds`、`oai` 等非连续缩写在该选择器不再命中；这使其与其他服务商选择器一致，而模型豁免选择器仍保留 Combobox 默认模糊过滤。ModelSelector 与本地 Agent 模型分组保留既有模型搜索评分器与字面标点边界。Redaction 服务商选择器对系统服务商显示本地化 label，同时保持 custom 和缺失已保存选项的行为。无需迁移或持久化数据变更。ProviderLogoPicker 非 system 图标 key 仍只按原始 key/label 搜索。后续别名实现堆叠在本修复之上并复用共享 matcher。
+服务商选择器搜索入口共享服务商感知的归一化与拼音首字母匹配；本地化 label 与归一化搜索可能返回更多结果，纯标点查询不再匹配 provider id，而有实质关键词时的标点分隔词不会阻断精确显示名匹配。由于 Redaction Exemptions 服务商选择器改用 `matchesProviderQuery` 而非 cmdk 模糊过滤，`qap`、`qc`、`ds`、`oai` 等非连续缩写在该选择器不再命中；这使其与其他服务商选择器一致，而模型豁免选择器仍保留 Combobox 默认模糊过滤。ModelSelector 与本地 Agent 模型分组保留既有模型搜索评分器与字面标点边界。Redaction 服务商选择器对系统服务商显示本地化 label，同时保持 custom 和缺失已保存选项的行为。无需迁移或持久化数据变更。ProviderLogoPicker 非 system 图标 key 仍只按原始 key/label 搜索。后续别名实现堆叠在本修复之上并复用共享 matcher。
 
 ## 验证
 

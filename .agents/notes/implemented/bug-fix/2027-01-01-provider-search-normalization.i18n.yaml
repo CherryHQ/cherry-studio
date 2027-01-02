@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-provider-search-normalization.md
-2027-01-01-provider-search-normalization.md: bb6ca62b2aac547e69e02fb42ebdf91d9fc05658
-2027-01-01-provider-search-normalization.zh.md: ec2658c410d3d42d46a9c74077ca8ca6ea8e3627
+2027-01-01-provider-search-normalization.md: 0868603d45bb99effc5af6e3c0988428ed8a0045
+2027-01-01-provider-search-normalization.zh.md: dd3c469eaca46af157db221ea8a22a5332087185
