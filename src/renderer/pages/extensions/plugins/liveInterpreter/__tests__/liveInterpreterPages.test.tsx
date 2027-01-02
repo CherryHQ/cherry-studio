@@ -1247,6 +1247,7 @@ describe('transcript', () => {
     expect(screen.getByText('1 sentence')).toBeInTheDocument()
     expect(await button('Copy')).toBeInTheDocument()
     for (const name of ['Export', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Minutes' })).toBeNull()
 
     await session('starting')
     expect(screen.queryByText('The lockers run')).not.toBeInTheDocument()

@@ -11,6 +11,10 @@ import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { usePairName } from './LanguagePairPicker'
+import { useMinutesOptions } from './minutes/MinutesChoices'
+import { refusalText } from './minutes/minutesProblems'
+import { TEMPLATE_LABELS } from './minutes/minutesText'
+import { useMinutesReceiver } from './minutes/useMinutes'
 import { useProblemText } from './problemText'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { isActive, useInterpreterSetup } from './useInterpreterSetup'
@@ -31,6 +35,10 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const [sensitivity] = usePreference('feature.interpretation.microphone.sensitivity')
   const permission = useMicrophoneState()?.permission
   const device = useMicrophones(permission)?.devices.find((microphone) => microphone.deviceId === deviceId)
+
+  const [{ template }] = useMinutesOptions()
+  const [automatic] = usePreference('feature.interpretation.minutes.auto')
+  const minutes = useMinutesReceiver()
 
   const installing = problem === 'model_installing'
   const place = (info: InterpretationEngineInfo) => {
@@ -70,6 +78,11 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
           : keptCount
             ? t('interpretation.settings.transcript.kept_count', { count: keptCount })
             : t('interpretation.settings.transcript.none')
+    },
+    minutes: {
+      label: [t(TEMPLATE_LABELS[template]), minutes?.receiver?.modelName].filter(Boolean).join(' · '),
+      // Nobody misses a model before they ask for minutes.
+      ...(automatic && minutes?.problem && { attention: refusalText(t, minutes.problem) })
     },
     general: {
       ...(toggle.enabled && toggle.binding.length > 0 && { label: formatShortcutDisplay(toggle.binding, isMac) })

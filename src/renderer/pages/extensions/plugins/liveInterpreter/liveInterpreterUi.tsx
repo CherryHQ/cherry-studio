@@ -1,4 +1,4 @@
-import { Captions, Languages, Mic, ScrollText, SlidersHorizontal } from 'lucide-react'
+import { Captions, Languages, Mic, ScrollText, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
 
 import { defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
@@ -51,6 +51,12 @@ export const liveInterpreterUi = defineUiPlugin({
         titleKey: 'interpretation.settings.topic_transcript',
         icon: ScrollText,
         component: loaded(() => import('./TranscriptTopic').then((page) => page.TranscriptTopic))
+      },
+      {
+        id: 'minutes',
+        titleKey: 'interpretation.minutes.title',
+        icon: Sparkles,
+        component: loaded(() => import('./minutes/MinutesTopic').then((page) => page.MinutesTopic))
       },
       {
         id: 'general',

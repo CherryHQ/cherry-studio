@@ -116,11 +116,14 @@ function SessionTranscript({ session, state, live, keeping, onDeleted }: Session
 
   return (
     <TranscriptView
+      key={state.sessionId}
       title={live ? t('interpretation.settings.transcript.live') : t('interpretation.settings.transcript.last')}
       hint={status === 'ask' || status === 'not-kept' ? t('interpretation.settings.transcript.hint') : undefined}
       details={live ? [] : [formatDuration(session.clock.elapsedMs)]}
       sessionId={state.sessionId}
       startedAt={state.startedAt}
+      durationMs={session.clock.elapsedMs}
+      recognizedHere={state.engine.kind === 'local'}
       text={session}
       live={live}
       notice={
