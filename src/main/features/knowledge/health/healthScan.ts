@@ -64,13 +64,16 @@ export function scanKnowledgeBaseHealth(input: HealthScanInput): HealthFinding[]
     if (!timestamp) continue
     const parsed = Date.parse(timestamp)
     if (Number.isNaN(parsed)) continue
-    const ageDays = Math.floor((now.getTime() - parsed) / DAY_MS)
-    if (ageDays > staleDays) {
+    const ageMs = now.getTime() - parsed
+    // Compare elapsed time against the threshold directly (PR #31422 review round 2):
+    // flooring to whole days first let a snapshot age up to ~1 day past staleDays before
+    // being reported. The floored integer stays as the display value.
+    if (ageMs > staleDays * DAY_MS) {
       findings.push({
         kind: 'stale_snapshot',
         itemIds: [item.id],
         label: String((item.data as { source?: string }).source ?? item.id),
-        ageDays,
+        ageDays: Math.floor(ageMs / DAY_MS),
         fingerprint: fingerprint('stale_snapshot', [item.id])
       })
     }
@@ -97,6 +100,10 @@ export function scanKnowledgeBaseHealth(input: HealthScanInput): HealthFinding[]
   for (const directoryId of directoryIds) {
     if (occupiedDirs.has(directoryId)) continue
     const dir = items.find((item) => item.id === directoryId)!
+    // A `preparing` directory is mid-expansion: its files are copied outside the mutation
+    // lock before child rows exist, so the scan cannot tell "empty" from "still arriving"
+    // (PR #31422 review round 2). Skip it; terminal empty folders keep being reported.
+    if (dir.status === 'preparing') continue
     findings.push({
       kind: 'empty_folder',
       itemIds: [directoryId],

@@ -66,8 +66,9 @@ export class KnowledgeService extends BaseService {
   private readonly queryService = new KnowledgeQueryService()
   private readonly conceptService = new KnowledgeConceptService(this.ingestionService)
   // Read-only by contract (issue #31384 steps 1-2): scans existing rows/files/index
-  // and stores its report as a control-dir artifact; never a mutation dependency.
-  private readonly healthService = new KnowledgeHealthService()
+  // and stores its report as a control-dir artifact; never a mutation dependency. It
+  // shares the per-base mutex so its baseline write serializes with ingestion jobs.
+  private readonly healthService = new KnowledgeHealthService(this.knowledgeLockManager)
 
   protected onInit(): void {
     const jobManager = application.get('JobManager')

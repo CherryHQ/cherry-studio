@@ -4,6 +4,8 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { KeyedMutex } from '@shared/utils/async'
+
 const { getMock, getByIdMock, getItemsByBaseIdMock, dirs } = vi.hoisted(() => ({
   getMock: vi.fn(),
   getByIdMock: vi.fn(),
@@ -32,6 +34,7 @@ const leaf = (id: string, over: Record<string, unknown> = {}) => ({ id, type: 'n
 
 describe('KnowledgeHealthService scan wiring (PR #31422 review F1/F5)', () => {
   let service: InstanceType<typeof KnowledgeHealthService>
+  let locks: KeyedMutex
   let vectorStore: {
     getIndexStore: ReturnType<typeof vi.fn>
     listDuplicateContentGroupsReadOnly: ReturnType<typeof vi.fn>
@@ -51,22 +54,23 @@ describe('KnowledgeHealthService scan wiring (PR #31422 review F1/F5)', () => {
       listDuplicateContentGroupsReadOnly: vi.fn().mockReturnValue(undefined)
     }
     getMock.mockReturnValue(vectorStore)
-    service = new KnowledgeHealthService()
+    locks = new KeyedMutex()
+    service = new KnowledgeHealthService(locks)
   })
 
   afterEach(() => {
     rmSync(dirs.base, { recursive: true, force: true })
   })
 
-  it('scans successfully via the read-only inspection path without touching getIndexStore', () => {
-    const { report } = service.scan('kb-1')
+  it('scans successfully via the read-only inspection path without touching getIndexStore', async () => {
+    const { report } = await service.scan('kb-1')
 
     expect(vectorStore.getIndexStore).not.toHaveBeenCalled()
     expect(report.findings).toEqual([])
     expect(existsSync(join(dirs.base, 'kb-1', '.cherry', 'health.json'))).toBe(true)
   })
 
-  it('passes read-only duplicate groups through to the scan findings', () => {
+  it('passes read-only duplicate groups through to the scan findings', async () => {
     vectorStore.listDuplicateContentGroupsReadOnly.mockReturnValue([
       {
         contentHash: 'h1',
@@ -77,13 +81,13 @@ describe('KnowledgeHealthService scan wiring (PR #31422 review F1/F5)', () => {
       }
     ])
 
-    const { report } = service.scan('kb-1')
+    const { report } = await service.scan('kb-1')
 
     expect(report.findings.map((f) => f.kind)).toContain('duplicate_content')
   })
 
-  it('propagates a duplicate-query failure and keeps the previous report file untouched', () => {
-    service.scan('kb-1')
+  it('propagates a duplicate-query failure and keeps the previous report file untouched', async () => {
+    await service.scan('kb-1')
     const reportPath = join(dirs.base, 'kb-1', '.cherry', 'health.json')
     const before = readFileSync(reportPath, 'utf8')
 
@@ -91,9 +95,31 @@ describe('KnowledgeHealthService scan wiring (PR #31422 review F1/F5)', () => {
       throw new Error('SQLITE_BUSY')
     })
 
-    expect(() => service.scan('kb-1')).toThrow('SQLITE_BUSY')
+    await expect(service.scan('kb-1')).rejects.toThrow('SQLITE_BUSY')
     // The partial scan must not replace the baseline: an empty duplicate list persisted
     // here would later resurface every existing duplicate as "new" (review F5).
     expect(readFileSync(reportPath, 'utf8')).toEqual(before)
+  })
+
+  // PR #31422 review round 2 (finding 1, blocking): the baseline write must serialize with
+  // same-base mutations — a scan landing between vector removal and item-row deletion
+  // would persist an intermediate state as the next baseline.
+  it('waits for the base mutation lock before collecting or persisting the report', async () => {
+    const release = await locks.acquire('kb-1')
+    const reportPath = join(dirs.base, 'kb-1', '.cherry', 'health.json')
+    let done = false
+    const scanning = service.scan('kb-1').then((result) => {
+      done = true
+      return result
+    })
+
+    await Promise.resolve()
+    expect(done).toBe(false)
+    expect(existsSync(reportPath)).toBe(false)
+
+    release()
+    await scanning
+    expect(done).toBe(true)
+    expect(existsSync(reportPath)).toBe(true)
   })
 })

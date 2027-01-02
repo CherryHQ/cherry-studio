@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -602,6 +602,28 @@ describe('KnowledgeVectorStoreService', () => {
       writeFileSync(getPathSyncMock(base.id), 'not a sqlite database')
 
       expect(() => createTrackedService().listDuplicateContentGroupsReadOnly(base)).toThrow()
+    })
+
+    // PR #31422 review round 2 (finding 4): normal init verifies meta.base_id, but this
+    // uncached read-only path did not — a valid current-schema index swapped in from
+    // another base was answered, replacing this base's baseline with foreign content.
+    it('refuses an index owned by a different base before querying materials', () => {
+      const foreign = createBase('kb-foreign')
+      const driver = openBetterSqlite3IndexDriver(getPathSyncMock(foreign.id))
+      schemaModule.createKnowledgeIndexSchema(driver)
+      const store = new KnowledgeIndexStore(driver, betterSqlite3VectorIndex)
+      indexMetaModule.ensureIndexMeta(driver, { baseId: foreign.id })
+      put(store, 'm1', 'a.md', 'same body')
+      put(store, 'm2', 'b.md', 'same body')
+      expect(store.listDuplicateContentGroups()).toHaveLength(1)
+      store.close()
+
+      const base = createBase('kb-swap-target')
+      copyFileSync(getPathSyncMock(foreign.id), getPathSyncMock(base.id))
+
+      expect(() => createTrackedService().listDuplicateContentGroupsReadOnly(base)).toThrow(
+        /belongs to a different base/
+      )
     })
 
     it('reuses an already-open cached store', () => {

@@ -7,6 +7,7 @@ import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { getKnowledgeBaseDir, getKnowledgeMaterialDir } from '@main/features/knowledge/pathStorage'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { KnowledgeBase, KnowledgeItem } from '@shared/data/types/knowledge'
+import type { KeyedMutex } from '@shared/utils/async'
 
 import { loadHealthReport, saveHealthReport } from './healthReport'
 import { diffHealthFindings, scanKnowledgeBaseHealth } from './healthScan'
@@ -42,14 +43,30 @@ function readSnapshotHead(filePath: string): string | undefined {
  * over data that already exists (item rows, the indexed `content_hash`, snapshot
  * frontmatter timestamps, folder edges), persisted as the base's latest report so
  * results survive restarts and the next scan diffs against it. Touches nothing
- * writable: no item mutations, no index writes, no network.
+ * writable in the item/index layer: no item mutations, no index writes, no network.
+ * The scan itself does write one artifact — the persisted baseline — so it holds the
+ * same per-base mutex as the ingestion jobs: collecting between a vector removal and
+ * the matching row deletion (PR #31422 review round 2, blocking) would otherwise store
+ * an intermediate state as the next baseline.
  */
 export class KnowledgeHealthService {
+  constructor(private readonly locks: KeyedMutex) {}
+
   getReport(baseId: string): HealthReport | null {
     return loadHealthReport(getKnowledgeBaseDir(baseId))
   }
 
-  scan(baseId: string, options: { staleDays?: number } = {}): { report: HealthReport; newFindings: HealthFinding[] } {
+  async scan(
+    baseId: string,
+    options: { staleDays?: number } = {}
+  ): Promise<{ report: HealthReport; newFindings: HealthFinding[] }> {
+    return this.locks.runExclusive(baseId, () => this.scanLocked(baseId, options))
+  }
+
+  private scanLocked(
+    baseId: string,
+    options: { staleDays?: number }
+  ): { report: HealthReport; newFindings: HealthFinding[] } {
     const base = knowledgeBaseService.getById(baseId)
     if (!base) {
       throw DataApiErrorFactory.notFound('KnowledgeBase', baseId)

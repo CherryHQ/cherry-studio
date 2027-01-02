@@ -28,11 +28,32 @@ export function ensureIndexMeta(executor: SqliteExecutor, input: IndexMetaInput)
     [KNOWLEDGE_INDEX_SCHEMA_VERSION, input.baseId, now, now]
   )
 
-  const stored = executor.execute(`SELECT base_id FROM meta WHERE id = 1`)
-  const storedBaseId = stored.rows[0]?.base_id as string | undefined
-  if (storedBaseId !== input.baseId) {
+  assertIndexOwnership(executor, input.baseId)
+}
+
+/** Read the stored `meta.base_id`, or `undefined` when the file has no identity row (yet). */
+export function readIndexBaseId(executor: SqliteExecutor): string | undefined {
+  const hasMeta = executor.execute(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'`)
+  if (hasMeta.rows.length === 0) {
+    return undefined
+  }
+  const result = executor.execute(`SELECT base_id FROM meta WHERE id = 1`)
+  const baseId = result.rows[0]?.base_id
+  return typeof baseId === 'string' ? baseId : undefined
+}
+
+/**
+ * Verify the index's stored identity against `expectedBaseId`, reading nothing but the
+ * `meta` row — shared by the writable open ({@link ensureIndexMeta}, which stamps the row
+ * first, so a fresh file passes) and the health scan's strictly read-only inspection
+ * (PR #31422 review round 2: a current-schema `index.sqlite` swapped in from another base
+ * must be refused before its materials are queried, not served as this base's content).
+ */
+export function assertIndexOwnership(executor: SqliteExecutor, expectedBaseId: string): void {
+  const storedBaseId = readIndexBaseId(executor)
+  if (storedBaseId !== undefined && storedBaseId !== expectedBaseId) {
     throw new Error(
-      `index.sqlite belongs to a different base: expected base_id '${input.baseId}', found '${storedBaseId ?? '(none)'}'`
+      `index.sqlite belongs to a different base: expected base_id '${expectedBaseId}', found '${storedBaseId}'`
     )
   }
 }

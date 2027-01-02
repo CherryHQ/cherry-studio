@@ -13,7 +13,7 @@ import { isCompletedKnowledgeBase } from '@shared/data/types/knowledge'
 import { deleteKnowledgeBaseDir, getKnowledgeVectorStoreFilePathSync } from '../../pathStorage'
 import { openReadonlyBetterSqlite3IndexDriver } from './indexStore/BetterSqlite3Driver'
 import { createKnowledgeIndexStoreAtPath } from './indexStore/createIndexStore'
-import { readIndexSchemaVersion } from './indexStore/indexMeta'
+import { assertIndexOwnership, readIndexSchemaVersion } from './indexStore/indexMeta'
 import { queryDuplicateContentGroups } from './indexStore/KnowledgeIndexStore'
 import type { KnowledgeIndexStore } from './indexStore/KnowledgeIndexStore'
 import type { KnowledgeDuplicateGroup } from './indexStore/KnowledgeIndexStore'
@@ -94,7 +94,10 @@ export class KnowledgeVectorStoreService extends BaseService {
    * store when one is already open, otherwise queries the existing file through a strictly
    * read-only connection. Returns undefined when the base has no index file, and an empty
    * list when a legacy version-mismatched index cannot answer the query — silence over
-   * guessing, and the runtime open path still rebuilds it later. Unexpected failures
+   * guessing, and the runtime open path still rebuilds it later. An index whose `meta`
+   * identity row names another base is refused (PR #31422 review round 2), so the health
+   * scan fails loudly instead of answering from foreign content and overwriting the
+   * baseline. Unexpected failures
    * (lock contention, corruption) propagate on purpose so the caller can fail the scan
    * loudly instead of persisting a partial baseline (review F5).
    */
@@ -123,6 +126,9 @@ export class KnowledgeVectorStoreService extends BaseService {
         )
         return []
       }
+      // Read-only twin of the writable open's identity check: refuse a foreign owner
+      // before touching its material rows.
+      assertIndexOwnership(driver, base.id)
       return queryDuplicateContentGroups(driver)
     } finally {
       driver.close()

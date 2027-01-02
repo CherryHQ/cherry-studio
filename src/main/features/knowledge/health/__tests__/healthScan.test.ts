@@ -181,6 +181,33 @@ describe('scanKnowledgeBaseHealth', () => {
 
   // PR #31422 review F4: folder rebuilds reassign child ids, so the duplicate fingerprint
   // must derive from content identity (hash + relative paths), not item ids.
+  // PR #31422 review round 2 (finding 5): fingerprint stability was covered, but a group
+  // GROWING was not — adding a third copy must surface the expanded group as new exactly
+  // once, and keep everything already reported quiet.
+  it('reports the expanded group as new when a third copy joins an existing duplicate', () => {
+    const scanWith = (ids: string[], paths: string[]) =>
+      scanKnowledgeBaseHealth({
+        items: ids.map((id) => leaf(id, { data: { source: id } })),
+        duplicateGroups: [
+          {
+            contentHash: 'h1',
+            materials: ids.map((id, i) => ({ materialId: id, relativePath: paths[i] }))
+          }
+        ],
+        snapshotTimestamps: new Map(),
+        now: NOW,
+        staleDays: 90
+      })
+    const before = scanWith(['m1', 'm2'], ['a.md', 'b.md'])
+    const after = scanWith(['m1', 'm2', 'm3'], ['a.md', 'b.md', 'c.md'])
+
+    const expanded = diffHealthFindings(before, after)
+    expect(expanded).toHaveLength(1)
+    expect(expanded[0].kind).toBe('duplicate_content')
+    expect(expanded[0].itemIds).toEqual(['m1', 'm2', 'm3'])
+    expect(diffHealthFindings(after, after)).toEqual([])
+  })
+
   it('keeps duplicate fingerprints stable when a folder rebuild replaces item ids', () => {
     const scanWith = (ids: [string, string]) =>
       scanKnowledgeBaseHealth({
@@ -203,6 +230,47 @@ describe('scanKnowledgeBaseHealth', () => {
     const fp = (findings: HealthFinding[]) => findings.find((f) => f.kind === 'duplicate_content')!.fingerprint
     expect(fp(second)).toEqual(fp(first))
     expect(diffHealthFindings(first, second)).toEqual([])
+  })
+
+  // PR #31422 review round 2 (finding 3): flooring elapsed time to whole days before the
+  // comparison let a snapshot sit up to ~1 day past staleDays before aging out.
+  it('ages a snapshot out as soon as it passes staleDays, keeping the floored count for display', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000
+    const atThreshold = new Date(NOW.getTime() - 90 * DAY_MS).toISOString()
+    const justOver = new Date(NOW.getTime() - 90 * DAY_MS - 60_000).toISOString()
+    const items = [leaf('i-1', { data: { source: 'https://x', url: 'https://x', relativePath: 'x.md' } })]
+    const scan = (timestamp: string) =>
+      scanKnowledgeBaseHealth({
+        items,
+        duplicateGroups: [],
+        snapshotTimestamps: new Map([['i-1', timestamp]]),
+        now: NOW,
+        staleDays: 90
+      })
+
+    expect(scan(atThreshold).filter((f) => f.kind === 'stale_snapshot')).toEqual([])
+    const stale = scan(justOver).find((f) => f.kind === 'stale_snapshot')!
+    expect(stale.itemIds).toEqual(['i-1'])
+    expect(stale.ageDays).toBe(90)
+  })
+
+  // PR #31422 review round 2 (finding 2): the import persists a directory root as
+  // `preparing` and copies files before child rows exist (the copy deliberately runs
+  // outside the mutation lock) — a scan in that window must not persist a false
+  // empty_folder for a folder that is still being populated.
+  it('does not flag a directory whose expansion is still preparing', () => {
+    const items = [
+      { id: 'd-prep', type: 'directory', status: 'preparing', data: { source: 'incoming' } } as never,
+      { id: 'd-empty', type: 'directory', status: 'completed', data: { source: 'old' } } as never
+    ]
+    const findings = scanKnowledgeBaseHealth({
+      items,
+      duplicateGroups: [],
+      snapshotTimestamps: new Map(),
+      now: NOW,
+      staleDays: 90
+    })
+    expect(findings.filter((f) => f.kind === 'empty_folder').map((f) => f.itemIds[0])).toEqual(['d-empty'])
   })
 
   it('skips a stale check when the snapshot timestamp is unreadable or the file is gone', () => {
