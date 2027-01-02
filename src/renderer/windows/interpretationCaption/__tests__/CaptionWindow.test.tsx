@@ -239,8 +239,8 @@ describe('CaptionWindow', () => {
     })
 
     it.each([
-      ['microphone', 'The microphone cut out. 5 s have captions of the computer only.'],
-      ['system', "The computer's sound cut out. 5 s have captions of the microphone only."]
+      ['microphone', 'The microphone cut out for 5 s.'],
+      ['system', "The computer's sound cut out for 5 s."]
     ] as const)('says which of two sources was missing: %s', async (missing, text) => {
       await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
       await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'audio-lost', missing } })
@@ -603,10 +603,7 @@ describe('CaptionWindow', () => {
       ]
       await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })], gaps }))
       await user.click(opener())
-      const lines = [
-        '00:02 The microphone cut out. 3 s have captions of the computer only.',
-        "00:02 The computer's sound cut out. 3 s have captions of the microphone only."
-      ]
+      const lines = ['00:02 The microphone cut out for 3 s.', "00:02 The computer's sound cut out for 3 s."]
       expect(entries().slice(1)).toEqual(lines)
       await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
       expect(write.mock.calls[0][0].split('\n\n').slice(1)).toEqual(lines)

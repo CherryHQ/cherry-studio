@@ -24,7 +24,7 @@ const GAP_LABELS = {
   'not-translated': 'interpretation.caption.notice.gap_not_translated'
 } as const satisfies Record<InterpretationGap['reason'], string>
 
-/** While the other source had captions, which one was missing matters more than why. */
+/** Which of two sources was missing matters more than why. The other may have been missing as well. */
 const MISSING_LABELS = {
   microphone: 'interpretation.caption.notice.gap_microphone_missing',
   system: 'interpretation.caption.notice.gap_system_sound_missing'

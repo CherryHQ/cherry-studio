@@ -438,8 +438,12 @@ describe('InterpretationTranscriptService', () => {
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     })
 
-    it.each(['reading-aloud', 'from-a-later-version'])('contains a gap with the reason "%s"', async (reason) => {
-      const gap = { ...GAP, reason } as never
+    it.each([
+      { reason: 'reading-aloud' },
+      { reason: 'from-a-later-version' },
+      { reason: 'audio-lost', missing: 'from-a-later-version' }
+    ])('contains a gap that only later versions understand: $reason, $missing', async (rest) => {
+      const gap = { ...GAP, ...rest } as never
       const id = await begin()
       say(HELLO)
       engine.emit({ type: 'gap', gap })
