@@ -102,6 +102,13 @@ export function hasQuotaExhaustedErrorCodeHeader(headers: unknown): boolean {
   )
 }
 
+/** Matches the exact runtime message for a request header value outside U+0000–U+00FF. */
+export function isInvalidRequestHeaderMessage(message: string): boolean {
+  return /^Cannot convert argument to a ByteString because the character at index \d+ has a value of \d+ which is greater than 255\.$/.test(
+    message
+  )
+}
+
 interface ProviderErrorSource {
   message?: unknown
   responseBody?: unknown

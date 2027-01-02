@@ -5,6 +5,7 @@ import { definePlugin, isContextOverflowError } from '@cherrystudio/ai-core'
 import {
   getSafeProviderErrorMessage,
   hasQuotaExhaustedErrorCodeHeader,
+  isInvalidRequestHeaderMessage,
   ProviderContextOverflowError
 } from '@shared/ai/providerError'
 
@@ -30,12 +31,7 @@ function isCloudQuotaExhausted(error: unknown): error is APICallError {
 }
 
 export function normalizeProviderError(error: unknown): unknown {
-  if (
-    error instanceof TypeError &&
-    /^Cannot convert argument to a ByteString because the character at index \d+ has a value of \d+ which is greater than 255\.$/.test(
-      error.message
-    )
-  ) {
+  if (error instanceof TypeError && isInvalidRequestHeaderMessage(error.message)) {
     return Object.assign(new Error(error.message, { cause: error }), {
       name: 'ProviderRequestHeadersError',
       i18nKey: 'provider_request_headers_invalid'
