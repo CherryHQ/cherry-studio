@@ -1509,16 +1509,110 @@ class ProviderRegistryService {
     getDataService('ProviderService').assertAvailable(providerId)
     const context = this.getEffectiveProviderContext(providerId)
     const { providerModel, presetModel, registryOverride } = this.resolveModel(context, modelId)
+    const preset = this.resolveProviderPreset(context.id, context.presetProviderId)
     const support = providerModel
       ? providerModel.imageGeneration
-      : (registryOverride?.imageGeneration ?? presetModel?.imageGeneration)
-    const preset = this.resolveProviderPreset(context.id, context.presetProviderId)
+      : (registryOverride?.imageGeneration ??
+        // A fully custom provider (no preset) has no provider override of its own; its
+        // models.json entry carries the parameter form but not the vendor transport.
+        (preset ? undefined : this.findRegistryImageGeneration(modelId, context)) ??
+        presetModel?.imageGeneration)
     return projectImageGenerationSupport(
       support ?? null,
       context.endpointConfigs ??
         (preset ? buildPersistedEndpointConfigs(preset.endpointConfigs) : undefined) ??
         undefined
     )
+  }
+
+  /**
+   * Borrow the `imageGeneration` block (vendor transport included) from a registry provider
+   * override that declares this model on the DashScope-family image transport (`/api/v1/services/aigc/*`
+   * — the family the `qwencloud` preset serves). Used only for custom providers, which have no
+   * registry preset to resolve an override from — without it their image models never receive a
+   * `modelDescriptor` and the job transport fails.
+   *
+   * Other vendors' overrides are ignored: they often carry a generation-only block (AiHubMix's
+   * `/v1/models/ideogram/V3/predictions`, …) that would replace the model's own creator block.
+   * When several DashScope-family overrides declare the model (dashscope, qwencloud and token plan
+   * differ in their sync/async endpoint), the one whose registry host matches the host the image
+   * origin is derived from — `getBaseUrl(provider, openai-chat-completions)` — wins; catalog order
+   * alone is not a vendor hint. A DashScope-family subdomain of a registry host counts as that
+   * host, and a Token Plan host (e.g. `token-plan.maas.qianwenaiapi.com`) prefers the Token Plan
+   * provider's descriptor over DashScope's asynchronous one. Without a match (a generic
+   * OpenAI-compatible gateway, say) nothing is borrowed — the transport would be built against the
+   * wrong origin.
+   */
+  private findRegistryImageGeneration(
+    modelId: string,
+    context: ReasoningProviderContext
+  ): ImageGenerationSupport | null {
+    const loader = this.getModelLoader()
+    const host = imageOriginHost(context)
+    if (host === undefined) return null
+    // A Token Plan host (token-plan.* or *.token-plan.*) serves the Token Plan descriptor — e.g. the
+    // synchronous multimodal-generation transport for wan2.7-image — even when the hostname is a
+    // subdomain of DashScope's own host (token-plan.maas.qianwenaiapi.com).
+    const tokenPlanHost = host.split('.').includes('token-plan')
+    let hostMatched: ImageGenerationSupport | undefined
+    for (const provider of loader.loadProviders()) {
+      const imageGeneration = loader.findOverride(provider.id, modelId)?.imageGeneration
+      const modes = imageGeneration?.modes
+      if (!modes) continue
+      const dashscopeFamily = Object.values(modes).some((mode) =>
+        mode?.vendorTransport?.endpoint?.startsWith(DASHSCOPE_IMAGE_TRANSPORT_PREFIX)
+      )
+      if (!dashscopeFamily) continue
+      if (tokenPlanHost && provider.id.includes('token-plan')) return imageGeneration
+      const providerHosts = Object.values(provider.endpointConfigs ?? {})
+        .map((endpoint) => endpointHost(endpoint?.baseUrl))
+        .filter((h): h is string => h !== undefined)
+      if (!providerHosts.some((providerHost) => hostMatchesRegistryHost(host, providerHost))) continue
+      if (!tokenPlanHost) return imageGeneration
+      hostMatched ??= imageGeneration
+    }
+    return hostMatched ?? null
+  }
+}
+
+const DASHSCOPE_IMAGE_TRANSPORT_PREFIX = '/api/v1/services/aigc/'
+/** Same fallback order as `getBaseUrl` in `@main/ai/utils/provider`. */
+const CHAT_ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
+  ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+  ENDPOINT_TYPE.OPENAI_RESPONSES,
+  ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+  ENDPOINT_TYPE.OLLAMA_CHAT
+]
+
+/** The host `getBaseUrl(provider, openai-chat-completions)` would pick — where the image origin is derived from. */
+function imageOriginHost(context: ReasoningProviderContext): string | undefined {
+  const configs = context.endpointConfigs
+  if (!configs) return undefined
+  const chatCompletions = configs[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+  if (chatCompletions) return endpointHost(chatCompletions)
+  const preferred = context.defaultChatEndpoint
+  if (preferred && configs[preferred]?.baseUrl) return endpointHost(configs[preferred].baseUrl)
+  for (const candidate of CHAT_ENDPOINT_FALLBACK_ORDER) {
+    const url = configs[candidate]?.baseUrl
+    if (url) return endpointHost(url)
+  }
+  for (const config of Object.values(configs)) {
+    if (config?.baseUrl) return endpointHost(config.baseUrl)
+  }
+  return undefined
+}
+
+function hostMatchesRegistryHost(host: string, registryHost: string): boolean {
+  return host === registryHost || host.endsWith(`.${registryHost}`)
+}
+
+function endpointHost(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  try {
+    return new URL(url).host.toLowerCase()
+  } catch {
+    return undefined
   }
 }
 
