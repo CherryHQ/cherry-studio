@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { resolveOutputDevice, subscribeOutputDevices } from '@renderer/services/voice'
@@ -9,6 +10,7 @@ import type { InputFor } from '@shared/ipc/types'
 import { SpokenPlayer } from './SpokenPlayer'
 
 const logger = loggerService.withContext('SpokenTranslation')
+const DEVICE_KEY = 'feature.interpretation.spoken.device_id'
 
 function report(input: InputFor<'ai.interpretation.spoken.report'>): void {
   void ipcApi
@@ -18,7 +20,7 @@ function report(input: InputFor<'ai.interpretation.spoken.report'>): void {
 
 /** Plays the translations that the main process wants to be heard in this window. */
 export function useSpokenTranslation(): void {
-  const [chosenOutput] = usePreference('feature.interpretation.spoken.device_id')
+  const [chosenOutput] = usePreference(DEVICE_KEY)
   const [volume] = usePreference('feature.interpretation.spoken.volume')
   const [player] = useState(() => new SpokenPlayer())
   const outputRef = useRef<string | null | undefined>(undefined)
@@ -47,10 +49,14 @@ export function useSpokenTranslation(): void {
     let latest = 0
     const update = async () => {
       const turn = ++latest
-      const output = await resolveOutputDevice(chosenOutput).catch((error: unknown) => {
-        logger.warn('The output devices are unknown', error as Error)
-        return null
-      })
+      // The page can open before the setting is there. Its default is another device, perhaps a loud one.
+      const output = await preferenceService
+        .get(DEVICE_KEY)
+        .then(resolveOutputDevice)
+        .catch((error: unknown) => {
+          logger.warn('The output devices are unknown', error as Error)
+          return null
+        })
       if (turn !== latest || output === outputRef.current) return
       outputRef.current = output
       // The main process answers a moment later, and headphones may just have been unplugged.
