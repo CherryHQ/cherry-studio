@@ -21,6 +21,7 @@
   "changes.commit.generating": "メッセージを生成中…",
   "changes.commit.manual": "生成できませんでした。メッセージを入力してください。",
   "changes.commit.placeholder": "コミットメッセージ",
+  "changes.commit.replacement_conflict": "ファイルとディレクトリの置き換えをコミットする際は、両側のパスを含めてください",
   "changes.commit.review": "ローカルの変更すべて（{{count}} ファイル） · {{branch}}",
   "changes.commit.submit": "コミット",
   "changes.commit.submit_push": "コミットしてプッシュ",
