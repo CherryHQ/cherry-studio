@@ -2,6 +2,8 @@ import { pathToFileURL } from 'node:url'
 
 import type { LoadParameters } from 'pdf-parse'
 
+import { application } from '@application'
+
 export async function getPdfPageCount(filePath: string): Promise<number> {
   const parser = await createPdfParser({ url: pathToFileURL(filePath).href })
   try {
@@ -59,5 +61,12 @@ export async function createPdfParser(options: LoadParameters) {
   const { CanvasFactory } = await import('pdf-parse/worker')
   const { PDFParse } = await import('pdf-parse')
 
-  return new PDFParse({ ...options, CanvasFactory })
+  return new PDFParse({
+    ...options,
+    CanvasFactory,
+    // Without the CMaps, pdf.js drops text in fonts that name a predefined CMap (e.g. `UniGB-UCS2-H`).
+    // It requires the trailing slash.
+    cMapUrl: `${application.getPath('feature.pdfjs.cmaps')}/`,
+    cMapPacked: true
+  })
 }
