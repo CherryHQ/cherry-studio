@@ -152,6 +152,20 @@ describe('RichEditor toolbar focus', () => {
     expect(onChange).toHaveBeenCalledWith(expect.stringContaining('status: drafted'))
   })
 
+  it('keeps exact integer IDs and comments when editing another YAML property', async () => {
+    const user = userEvent.setup()
+    const ref: RefObject<RichEditorRef | null> = { current: null }
+    const metadata = 'message_id: 1234567890123456789 # source message'
+    const note = `---\n${metadata}\nstatus: draft\n---\n\nBody`
+    render(<RichEditor ref={ref} initialContent={note} autoFocus={false} />)
+
+    await user.click(await screen.findByRole('button', { name: 'draft' }))
+    await user.keyboard('{End}ed{Enter}')
+
+    expect(ref.current!.getMarkdown()).toContain('status: drafted')
+    expect(ref.current!.getMarkdown()).toContain(metadata)
+  })
+
   it('persists a checkbox-only YAML front-matter edit without focusing the body', async () => {
     const user = userEvent.setup()
     let savedMarkdown = '---\npublished: false\n---\n\nBody'

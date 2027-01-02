@@ -3,7 +3,7 @@ import { Calendar, Check, FileText, Hash, MoreHorizontal, Plus, Tag as TagIcon, 
 import React, { use, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { type Document, isMap, parseDocument, stringify } from 'yaml'
+import { type Document, isMap, isScalar, isSeq, parseDocument, stringify } from 'yaml'
 
 import { Checkbox, Input } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -19,6 +19,10 @@ interface ParsedProperty {
   key: string
   value: any
   type: 'string' | 'array' | 'date' | 'number' | 'boolean'
+}
+
+function parseNumericValue(value: string): number | bigint {
+  return /^[+-]?\d+$/.test(value.trim()) ? BigInt(value) : Number(value) || 0
 }
 
 const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, selected, getPos }) => {
@@ -37,7 +41,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
   const yamlContent = (node.attrs.content || '').replace(/\n---\s*$/, '')
   const { doc, parsedProperties } = useMemo(() => {
     try {
-      const doc = parseDocument(yamlContent)
+      const doc = parseDocument(yamlContent, { intAsBigInt: true })
       if (doc.errors.length || (doc.contents && !isMap(doc.contents))) return { doc: null, parsedProperties: [] }
 
       const parsedProperties = Object.entries(doc.toJS() ?? {}).map(([key, value]): ParsedProperty => {
@@ -45,7 +49,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
 
         if (Array.isArray(value)) {
           type = 'array'
-        } else if (typeof value === 'number') {
+        } else if (typeof value === 'number' || typeof value === 'bigint') {
           type = 'number'
         } else if (typeof value === 'boolean') {
           type = 'boolean'
@@ -112,7 +116,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
   )
 
   const updateYaml = useCallback(
-    (value: Document | Record<string, unknown>) => {
+    (value: Document) => {
       try {
         const contentWithFence = stringify(value) + '---'
         const pos = typeof getPos === 'function' ? getPos() : undefined
@@ -133,19 +137,33 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     [editor, getPos, node.attrs, updateAttributes]
   )
 
-  const updateYamlFromProperties = useCallback(
-    (properties: ParsedProperty[]) => updateYaml(Object.fromEntries(properties.map(({ key, value }) => [key, value]))),
-    [updateYaml]
+  const updateYamlProperty = useCallback(
+    (key: string, value?: unknown) => {
+      if (!doc) return
+      // Keep untouched YAML nodes, including their comments and anchors.
+      const next: Document = doc.clone()
+      if (!isMap(next.contents)) return
+      const pair = next.contents.items.find((item) => isScalar(item.key) && String(item.key.value) === key)
+      if (!pair || !isScalar(pair.key)) return
+      if (value === undefined) {
+        next.delete(pair.key.value)
+      } else if (isSeq(pair.value) && Array.isArray(value)) {
+        pair.value.items = value.map((item) => next.createNode(item))
+      } else {
+        next.set(pair.key.value, value)
+      }
+      updateYaml(next)
+    },
+    [doc, updateYaml]
   )
 
   // Handle property value change
   const handlePropertyChange = useCallback(
     (key: string, newValue: any) => {
-      const updatedProperties = parsedProperties.map((prop) => (prop.key === key ? { ...prop, value: newValue } : prop))
-      updateYamlFromProperties(updatedProperties)
+      updateYamlProperty(key, newValue)
       setEditingProperty(null)
     },
-    [parsedProperties, updateYamlFromProperties]
+    [updateYamlProperty]
   )
 
   // Handle array item removal
@@ -189,47 +207,21 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     setShowAddProperty(false)
   }, [doc, newKey, duplicateKey, updateYaml])
 
-  // Delete property
-  const handleDeleteProperty = useCallback(
-    (propertyKey: string) => {
-      const updatedProperties = parsedProperties.filter((prop) => prop.key !== propertyKey)
-      updateYamlFromProperties(updatedProperties)
-    },
-    [parsedProperties, updateYamlFromProperties]
-  )
-
-  // Change property type
-  const handleChangePropertyType = useCallback(
-    (propertyKey: string, newType: ParsedProperty['type']) => {
-      const updatedProperties = parsedProperties.map((prop) => {
-        if (prop.key === propertyKey) {
-          let newValue = prop.value
-          // Convert value based on new type
-          switch (newType) {
-            case 'array':
-              newValue = Array.isArray(prop.value) ? prop.value : [String(prop.value)]
-              break
-            case 'number':
-              newValue = typeof prop.value === 'number' ? prop.value : Number(String(prop.value)) || 0
-              break
-            case 'boolean':
-              newValue = typeof prop.value === 'boolean' ? prop.value : String(prop.value).toLowerCase() === 'true'
-              break
-            case 'string':
-              newValue = String(prop.value)
-              break
-            case 'date':
-              newValue = prop.value instanceof Date ? prop.value.toISOString().split('T')[0] : String(prop.value)
-              break
-          }
-          return { ...prop, type: newType, value: newValue }
-        }
-        return prop
-      })
-      updateYamlFromProperties(updatedProperties)
-    },
-    [parsedProperties, updateYamlFromProperties]
-  )
+  const handleChangePropertyType = (property: ParsedProperty, newType: ParsedProperty['type']) => {
+    const { key, value } = property
+    switch (newType) {
+      case 'array':
+        return handlePropertyChange(key, [String(value)])
+      case 'number':
+        return handlePropertyChange(key, parseNumericValue(String(value)))
+      case 'boolean':
+        return handlePropertyChange(key, String(value).toLowerCase() === 'true')
+      case 'string':
+        return handlePropertyChange(key, String(value))
+      case 'date':
+        return handlePropertyChange(key, value instanceof Date ? value.toISOString().split('T')[0] : String(value))
+    }
+  }
 
   const buildPropertyMenuItems = (property: ParsedProperty): MenuAction[] => [
     {
@@ -250,7 +242,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
         label: option.label,
         icon: option.icon,
         enabled: property.type !== option.type,
-        run: () => handleChangePropertyType(property.key, option.type)
+        run: () => handleChangePropertyType(property, option.type)
       }))
     },
     { type: 'separator' },
@@ -260,7 +252,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
       label: t('richEditor.frontMatter.deleteProperty'),
       icon: <Trash2 size={14} />,
       destructive: true,
-      run: () => handleDeleteProperty(property.key)
+      run: () => updateYamlProperty(property.key)
     }
   ]
 
@@ -348,7 +340,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
             }
             let newValue: any = e.target.value
             if (property.type === 'number') {
-              newValue = Number(newValue) || 0
+              newValue = parseNumericValue(newValue)
             } else if (property.type === 'boolean') {
               newValue = newValue.toLowerCase() === 'true'
             }
