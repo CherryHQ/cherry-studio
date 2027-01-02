@@ -21,6 +21,7 @@
   "changes.commit.generating": "Rédaction du message…",
   "changes.commit.manual": "Impossible de générer le message. Saisissez-le pour continuer.",
   "changes.commit.placeholder": "Message de commit",
+  "changes.commit.replacement_conflict": "Incluez les deux côtés des remplacements de fichiers et de répertoires lors de la validation",
   "changes.commit.review": "Toutes les modifications locales ({{count}} fichiers) · {{branch}}",
   "changes.commit.submit": "Valider",
   "changes.commit.submit_push": "Valider et pousser",

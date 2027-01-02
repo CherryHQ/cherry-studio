@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -81,6 +81,74 @@ function groupPorcelainByPath(entries: readonly PorcelainEntry[]): Map<string, P
     byPath.set(entry.path, list)
   }
   return byPath
+}
+
+function hasAncestorIn(file: string, paths: ReadonlySet<string>): boolean {
+  for (let end = file.indexOf('/'); end !== -1; end = file.indexOf('/', end + 1)) {
+    if (paths.has(file.slice(0, end))) return true
+  }
+  return false
+}
+
+async function syncIndexPaths(git: Git, root: string, sha: string, commitPaths: ReadonlySet<string>): Promise<void> {
+  const raw = await git.run(['diff-index', '--cached', '--no-renames', '-z', '--raw', sha], { cwd: root })
+  const tokens = raw.split('\0')
+  const removals: string[] = []
+  const updates: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const header = tokens[i]
+    if (!header) continue
+    const filePath = tokens[++i]
+    if (!filePath || !commitPaths.has(filePath)) continue
+    const [oldMode, , oldSha] = header.slice(1).split(' ')
+    if (oldMode === '000000') removals.push(`0 ${oldSha}\t${filePath}\0`)
+    else updates.push(`${oldMode} ${oldSha}\t${filePath}\0`)
+  }
+  const input = removals.join('') + updates.join('')
+  if (input) await git.run(['update-index', '-z', '--index-info'], { cwd: root, input })
+}
+
+// `git commit --only` rejects file/directory replacements and `add -N` can evict tracked entries.
+async function commitWithTempIndex(
+  git: Git,
+  root: string,
+  tempDir: string,
+  args: readonly string[],
+  commitPaths: ReadonlySet<string>,
+  toRemove: readonly string[],
+  toAdd: readonly string[],
+  signal?: AbortSignal
+): Promise<string> {
+  await mkdir(tempDir, { recursive: true })
+  const indexFile = path.join(tempDir, `index-${randomUUID()}`)
+  const indexEnv = { GIT_INDEX_FILE: indexFile }
+  try {
+    if (await hasHead(git, root, signal)) {
+      await git.run(['read-tree', 'HEAD'], { cwd: root, signal, env: indexEnv })
+    }
+    if (toRemove.length > 0) {
+      await git.run(['update-index', '--force-remove', '-z', '--stdin'], {
+        cwd: root,
+        signal,
+        env: indexEnv,
+        input: toRemove.join('\0') + '\0'
+      })
+    }
+    if (toAdd.length > 0) {
+      await git.run(['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+        cwd: root,
+        signal,
+        env: indexEnv,
+        input: toAdd.join('\0') + '\0'
+      })
+    }
+    await git.run(args, { cwd: root, signal, env: indexEnv, timeoutMs: WRITE_TIMEOUT_MS })
+    const sha = (await git.run(['rev-parse', 'HEAD'], { cwd: root })).trim()
+    await syncIndexPaths(git, root, sha, commitPaths)
+    return sha
+  } finally {
+    await rm(indexFile, { force: true }).catch(() => {})
+  }
 }
 
 async function hasHead(git: Git, cwd: string, signal?: AbortSignal): Promise<boolean> {
@@ -947,9 +1015,59 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
       // The whole selection must fit one commit, even when its path list exceeds the OS argument limit.
       const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul']
-      if (requestedPaths.some((name) => name.includes('\0'))) {
+      if ([...commitPaths].some((name) => name.includes('\0'))) {
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid commit path', { outcome: 'response-received' })
       }
+
+      const deleted = new Set<string>()
+      const added = new Set<string>()
+      for (const entry of entries) {
+        const hasUntracked = entriesByPath.get(entry.path)?.some((item) => item.untracked) ?? false
+        if (entry.untracked) {
+          added.add(entry.path)
+        } else if (entry.index === 'D' || entry.worktree === 'D') {
+          if (!hasUntracked) deleted.add(entry.path)
+        } else if (entry.index === 'A' || entry.index === 'R' || entry.index === 'C') {
+          added.add(entry.path)
+        }
+        if (
+          entry.previousPath &&
+          (entry.index === 'R' || entry.worktree === 'R') &&
+          !entriesByPath.get(entry.previousPath)?.some((item) => item.untracked)
+        ) {
+          deleted.add(entry.previousPath)
+        }
+      }
+
+      const selectedAdded = new Set([...added].filter((file) => commitPaths.has(file)))
+      const selectedDeleted = new Set([...deleted].filter((file) => commitPaths.has(file)))
+      const unselectedDeleted = new Set([...deleted].filter((file) => !commitPaths.has(file)))
+      if (
+        [...selectedAdded].some((file) => hasAncestorIn(file, unselectedDeleted)) ||
+        [...unselectedDeleted].some((file) => hasAncestorIn(file, selectedAdded))
+      ) {
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          'Include both sides of file and directory replacements when committing',
+          { outcome: 'response-received', data: { labelKey: 'changes.commit.replacement_conflict' } }
+        )
+      }
+
+      const hasReplacement =
+        [...selectedAdded].some((file) => hasAncestorIn(file, selectedDeleted)) ||
+        [...selectedDeleted].some((file) => hasAncestorIn(file, selectedAdded))
+      if (hasReplacement) {
+        const toRemove: string[] = []
+        const toAdd: string[] = []
+        for (const filePath of commitPaths) {
+          if (deleted.has(filePath)) toRemove.push(filePath)
+          else if (entriesByPath.has(filePath)) toAdd.push(filePath)
+        }
+        const sha = await commitWithTempIndex(git, root, opts.tempDir, args, commitPaths, toRemove, toAdd, signal)
+        invalidateCaches()
+        return { sha }
+      }
+
       const untracked = untrackedToTrack.join('\0') + '\0'
       if (untrackedToTrack.length > 0) {
         await git.run(['--literal-pathspecs', 'add', '-N', ...pathspec], { cwd: root, signal, input: untracked })

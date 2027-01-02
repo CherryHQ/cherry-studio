@@ -21,6 +21,7 @@
   "changes.commit.generating": "Nachricht wird erstellt…",
   "changes.commit.manual": "Keine Nachricht erstellt. Bitte manuell eingeben.",
   "changes.commit.placeholder": "Commit-Nachricht",
+  "changes.commit.replacement_conflict": "Beide Seiten von Datei- und Verzeichnisersetzungen beim Commit einbeziehen",
   "changes.commit.review": "Alle lokalen Änderungen ({{count}} Dateien) · {{branch}}",
   "changes.commit.submit": "Committen",
   "changes.commit.submit_push": "Committen & pushen",

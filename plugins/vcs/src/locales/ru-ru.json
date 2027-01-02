@@ -21,6 +21,7 @@
   "changes.commit.generating": "Создание сообщения…",
   "changes.commit.manual": "Не удалось создать сообщение. Введите его вручную.",
   "changes.commit.placeholder": "Сообщение коммита",
+  "changes.commit.replacement_conflict": "Включайте обе стороны замен файлов и каталогов при коммите",
   "changes.commit.review": "Все локальные изменения (файлов {{count}}) · {{branch}}",
   "changes.commit.submit": "Закоммитить",
   "changes.commit.submit_push": "Закоммитить и отправить",

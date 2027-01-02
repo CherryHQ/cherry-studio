@@ -21,6 +21,7 @@
   "changes.commit.generating": "메시지 생성 중…",
   "changes.commit.manual": "메시지를 생성하지 못했습니다. 직접 입력해 주세요.",
   "changes.commit.placeholder": "커밋 메시지",
+  "changes.commit.replacement_conflict": "파일과 디렉터리 교체를 커밋할 때 양쪽 경로를 모두 포함하세요",
   "changes.commit.review": "모든 로컬 변경 사항(파일 {{count}}개) · {{branch}}",
   "changes.commit.submit": "커밋",
   "changes.commit.submit_push": "커밋 및 푸시",
