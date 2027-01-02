@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-10-30-ask-expert.md
+2026-10-30-ask-expert.md: ba62fbd8232a5be9c24437db25f996dc45feed91
+2026-10-30-ask-expert.zh.md: f34272c7428e5006830b9b3d713b7a0c74f3dd1e
