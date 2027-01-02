@@ -6,6 +6,7 @@ sources:
   - src/main/ai/tools/adapters/aiSdk/repair.ts
   - src/main/ai/replay
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
+  - src/main/ai/runtime/aiSdk/params/customParamsFetch.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
   - src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts
   - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
@@ -115,9 +116,11 @@ Responses, and Ollama Chat use the same route comparison. The endpoint adapter
 owns the wire representation, including signed blocks, plaintext thinking,
 encrypted reasoning, and Responses item references.
 
-Completed turns retain ordinary text and tool pairs when their tagged state is
-omitted on a new route. The saved history can replay again on the original
-route. Older Gemini 3 and 4 text and tool calls can use the recorded provider and
+Completed turns retain ordinary text and client tool calls with their results.
+Chat Completions and Ollama Chat omit provider-executed calls and their inline
+results from history. Native Gemini keeps them when they carry Gemini server
+tool IDs and types. The saved history can replay again on the original route.
+Older Gemini 3 and 4 text and tool calls can use the recorded provider and
 model identity. The native and compatible Gemini paths suppress signature
 backfill for marked tool calls. A tool result in the active turn stays on the
 route that produced its required state, including when that route was a Chat
@@ -290,7 +293,8 @@ attempts for the same model call keep the corrected field.
 2. `model.customParameters.maxOutputTokens`
 3. the enabled assistant max-token setting
 4. `model.maxOutputTokens`, only for an `anthropic-messages` endpoint
-5. `undefined`
+5. `DEFAULT_MAX_TOKENS` (`8192`, bounded by `contextWindow`), only for normal chat (`contextOwner !== 'caller'`) on a non-official Anthropic-compatible provider with an undeclared non-legacy `claude-*` model ID
+6. `undefined`
 
 The resolved raw limit is also used to resolve the reasoning invocation;
 when it is undefined, `model.maxOutputTokens` remains a budget-sizing
@@ -299,10 +303,15 @@ fallback without being forced into `AgentOptions`. For an
 mode after per-call provider-option overrides. It subtracts an explicit additive
 budget exactly once before passing the non-thinking remainder to the SDK (with a
 minimum of one token). Adaptive or disabled thinking has no explicit budget and
-is not subtracted. An undefined raw limit remains omitted, so unknown
+is not subtracted. For normal chat targeting a non-official Anthropic-compatible
+provider (custom provider, `new-api`, or cloned Anthropic with a custom relay
+URL), an undeclared `claude-*` model (excluding legacy 4K `claude-instant`,
+`claude-2`, and `claude-3` models) uses `DEFAULT_MAX_TOKENS` (`8192`, bounded by
+`contextWindow`) instead of falling through to `@ai-sdk/anthropic`'s 128K
+fallback. Non-Claude models keep an undefined raw limit omitted so unknown
 Anthropic-compatible non-Claude models can defer to the endpoint instead of
-inheriting an SDK fallback; unrecognized Claude aliases retain the SDK's Claude
-fallback because Anthropic requires `max_tokens`.
+inheriting an SDK fallback; official Anthropic, Bedrock, Vertex, and
+caller-owned (`contextOwner: 'caller'`) requests preserve existing behavior.
 
 For LM Studio's Anthropic Messages endpoint, its transport wrapper
 (`src/main/ai/provider/lmstudio/`) resolves the active context window from
@@ -346,7 +355,21 @@ AI SDK serializes its JSON POST body. This preserves provider-defined wire names
 such as `snake_case` keys that an adapter schema does not recognize. Provider
 namespace bags remain exclusive to `providerOptions`, non-JSON requests are
 left unchanged, and SDK-produced body fields take precedence over custom
-parameters.
+parameters. Top-level fields use shallow replacement by default, with two
+endpoint-allowlisted exceptions when both custom parameters and the SDK body
+supply plain objects:
+
+- `output_config` on `anthropic-messages` performs shallow top-level sibling
+  merging so SDK subkeys (such as `effort` or `format`) replace their
+  corresponding custom subkey wholesale without cross-variant deep merging
+  while preserving custom sibling keys.
+- `reasoning` on `openai-responses` uses recursive plain-object merging
+  (`mergePlainObjects`) so SDK leaf keys win while custom sibling keys (such as
+  `reasoning.summary`) are preserved; arrays, primitives, `null`, and other
+  non-plain values replace wholesale, and prototype-pollution keys are ignored.
+
+`thinking` on `anthropic-messages` stays excluded from merging so SDK `thinking`
+still replaces the raw object as a whole before the adaptive-budget guard runs.
 
 For Anthropic Messages, each model attempt applies flat model custom
 `tool_choice` strings (`auto`, `none`, `any`, and `required`) through AI SDK

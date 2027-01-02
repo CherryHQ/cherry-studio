@@ -692,4 +692,76 @@ describe('native association transactions', () => {
     })
     expect(claudeResolved.matchingActiveContext).toBeUndefined()
   })
+
+  it('keeps lastSeenMessageId and deltaMessageCount pending across handoffSuppressed inline /compact turns', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+    const store = contexts.createDurableStoreTx(dbh.db, 'pi-delta-suppress.sqlite', 'bound')
+    const hClaude = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude' }
+      }).id,
+      'cc-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      contextId: hClaude.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Claude turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u1.id,
+      contextId: hClaude.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Claude reply 1' }] } }
+    })
+
+    const hPi = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id,
+        handoffCutoffMessageId: a1.id,
+        handoffStatus: 'pending'
+      }).id,
+      'pi-1'
+    ).activated
+    const u2 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: a1.id,
+      contextId: hPi.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Pi turn 2' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u2.id,
+      contextId: hPi.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Pi reply 2' }] } }
+    })
+
+    // Return to Claude and send inline `/compact` whose delta context was suppressed.
+    const u3 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: a2.id,
+      contextId: hClaude.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '/compact focus' }] } }
+    })
+    const a3 = messages.saveMessage({
+      sessionId: 'session',
+      parentId: u3.id,
+      contextId: hClaude.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Compacted' }] } }
+    })
+    messages.markHandoffSuppressed('session', [u3.id, a3.id])
+
+    const resolved = contexts.resolveBranchContextsTx(dbh.db, 'session', a3.id, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude'
+    })
+    expect(resolved.latestContext?.row.id).toBe(hPi.id)
+    expect(resolved.matchingActiveContext?.row.id).toBe(hClaude.id)
+    expect(resolved.lastSeenMessageId).toBe(a1.id)
+    expect(resolved.deltaMessageCount).toBe(2)
+  })
 })

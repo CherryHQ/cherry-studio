@@ -87,8 +87,9 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({ PreferenceService: { get: getPreference }, FileManager: { read: fileRead } })
 })
 
-const { WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
+const { WEB_CONTENT_REJECTED_NOTE, WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
 const { WebSearchConfigError } = await import('@main/services/webSearch')
+const { WebSearchError } = await import('@cherrystudio/web-search')
 await import('../appServer')
 const { createExtensionsServer } = await import('../extensionsServer')
 const { createFilesServer } = await import('../filesServer')
@@ -378,6 +379,23 @@ describe('cherry-tools builtin tools', () => {
     expect(textOf(result)).toBe(WEB_LOOKUP_ERROR_NOTE)
   })
 
+  it('marks web_search as failed when the provider refuses the content', async () => {
+    searchKeywords.mockRejectedValue(
+      new WebSearchError({
+        kind: 'provider',
+        code: 'content_rejected',
+        message: "Sorry, we've detected unsafe content and can't process your request.",
+        providerId: 'exa-mcp',
+        capability: 'searchKeywords'
+      })
+    )
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(WEB_CONTENT_REJECTED_NOTE)
+  })
+
   it('marks web_search as failed for terminal provider configuration errors', async () => {
     for (const [code, message, expectedSnippet] of [
       [
@@ -550,8 +568,13 @@ describe('cherry-tools builtin tools', () => {
     expect(JSON.parse(textOf(result)).map((r: { score: number }) => r.score)).toEqual([1, 0])
   })
 
-  it('returns the error note (not "no matches") when every targeted kb base fails', async () => {
-    kbSearch.mockRejectedValue(new Error('embedding key revoked'))
+  it.each(['fails too', 'has no matches'])('reports the search failure when the other base %s', async (otherBase) => {
+    kbSearch.mockRejectedValueOnce(new Error('embedding key revoked'))
+    if (otherBase === 'fails too') {
+      kbSearch.mockRejectedValueOnce(new Error('vector store down'))
+    } else {
+      kbSearch.mockResolvedValueOnce([])
+    }
 
     const result = await callCherryTool('kb_search', { query: 'topic', baseIds: ['b1', 'b2'] })
 

@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { MODALITY } from '@cherrystudio/provider-registry'
 import * as ui from '@cherrystudio/ui'
@@ -33,6 +33,7 @@ import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -395,6 +396,18 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
         }
       })
     }, [props])
+    const { targetId, sourceEntityId } = props.voiceTarget ?? {}
+    // Binds like the real surface: once per target, not again when another composer closes.
+    useEffect(() => {
+      if (!targetId || !sourceEntityId) return
+      return voiceTargetManager.bind({
+        targetId,
+        sourceEntityId,
+        owner: window,
+        captureReplaceRange: () => ({ from: 0, to: 0 }),
+        replaceRange: () => true
+      })
+    }, [targetId, sourceEntityId])
 
     mocks.surfaceProps = props
     const inputAdapter = {
@@ -1096,6 +1109,58 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
   })
 
+  it.each([
+    ['', false],
+    [' after editing a message was cancelled', true]
+  ])('shows a failed dictation above the input and retries into the same composer%s', async (_, afterEditing) => {
+    mocks.optionalQuickPanel = { isVisible: false, symbol: '', updateList: vi.fn() }
+    const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+      phase: 'failed',
+      error: 'locale_limit_reached',
+      elapsedMs: 0,
+      recoveryAvailable: false
+    })
+    const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+      result: Promise.resolve(),
+      stop: async () => {},
+      cancel: async () => {}
+    })
+    onTestFinished(() => [snapshot, start].forEach((spy) => spy.mockRestore()))
+    const composer = (launchOptions?: ComponentProps<typeof AgentComposer>['launchOptions']) => (
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+        launchOptions={launchOptions}
+      />
+    )
+    // The session composer stays mounted under the one that edits a message.
+    const view = render(<>{composer()}</>)
+    if (afterEditing) {
+      view.rerender(
+        <>
+          {composer()}
+          {composer({
+            initialDraft: { text: 'Earlier message', tokens: [] },
+            editing: { messageId: 'message-1', onCancel: vi.fn() }
+          })}
+        </>
+      )
+      view.rerender(<>{composer()}</>)
+    }
+
+    const { container } = render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = within(container).getByRole('status')
+    expect(notice).toHaveTextContent('settings.voice.status.locale_limit_reached')
+
+    await userEvent.setup().click(within(notice).getByRole('button', { name: 'common.retry' }))
+
+    expect(start).toHaveBeenCalledOnce()
+    expect(voiceTargetManager.captureCurrent()).toMatchObject({ sourceEntityId: 'session-1' })
+  })
+
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {
     mocks.quotaExhaustion = { reason: 'quota_exhausted', isFreeModel: true, isSubscribed: false }
 
@@ -1623,6 +1688,9 @@ describe('AgentComposer', () => {
     void act(() => mocks.setSelectedKnowledgeBases([knowledgeBaseTwo]))
     await act(async () => queued.props.onEdit(queued.props.items[0].id))
     expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBaseOne])
+    expect(composerDraftService.hasEdit('agent.composer_draft.session_session-1')).toBe(true)
+    view.unmount()
+    expect(composerDraftService.hasEdit('agent.composer_draft.session_session-1')).toBe(false)
   })
 
   it('consumes queued items without swapping the edited message into the queue', async () => {
@@ -2171,7 +2239,7 @@ describe('AgentComposer', () => {
     ).toBeNull()
   })
 
-  it('displays runtime permission choices while hiding pinned Cherry resource controls', async () => {
+  it('displays runtime permission choices alongside pinned Cherry resource controls', async () => {
     mocks.pinnedToolIds = ['permission-mode', 'knowledge-base', 'skills', 'mcp-status']
     mocks.toolLaunchers = [
       { id: 'permission-mode', kind: 'group', sources: ['popover'], label: 'Permission Mode', icon: null, submenu: [] }
@@ -2200,9 +2268,9 @@ describe('AgentComposer', () => {
     )
     expect(mocks.runtimeHostProps?.session?.localPermission?.disabled).toBe(false)
     expect(await screen.findByRole('button', { name: /agent\.settings\.permissionMode\.title/ })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: 'chat.input.knowledge_base' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'plugins.skills' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'chat.input.knowledge_base' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'plugins.skills' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'MCP' })).toBeInTheDocument()
   })
 
   it('renders Pi effort without treating it as a permission mode', async () => {
@@ -7296,8 +7364,16 @@ describe('AgentComposer', () => {
   })
 
   // Durable withdrew this message at Stop: resending must deliver it as it was, editing must not erase a draft.
-  it('resends or restores a message that Stop withdrew before sending', async () => {
-    const parts = [{ type: 'text' as const, text: 'Queued question' }]
+  it('keeps attachments when resending or editing a message that Stop withdrew before sending', async () => {
+    mocks.useRealToolState = true
+    const file: FileUIPart = {
+      type: 'file',
+      filename: 'report.pdf',
+      mediaType: 'application/pdf',
+      url: 'file:///managed/entry.pdf',
+      providerMetadata: { cherry: { fileEntryId: 'entry', fileTokenSourceId: 'report' } }
+    }
+    const parts = [{ type: 'text' as const, text: 'Queued question' }, file]
     render(
       <AgentComposer
         agentId="agent-1"
@@ -7331,6 +7407,17 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.text).toBe('Queued question')
     expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('Queued question')
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+
+    act(() => mocks.surfaceProps?.onTextChange('Updated question'))
+    const { text, tokens, onSendDraft } = mocks.surfaceProps!
+    await act(async () => {
+      await onSendDraft({ text, tokens: tokens.map((token, index) => ({ ...token, index, textOffset: text.length })) })
+    })
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mocks.sendMessage.mock.calls[1][1].body.userMessageParts).toEqual([
+      expect.objectContaining({ text: 'Updated question' }),
+      file
+    ])
   })
 
   it('captures generated text once into an immutable draft attachment and refuses another conversation', async () => {
@@ -7654,7 +7741,7 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill. Settings is unresponsive.')
   })
 
-  it('preserves text and files while stripping unsupported tokens when switching to a local agent that resolves after mount', async () => {
+  it('preserves text, files, and supported Cherry resource tokens when switching to a local agent that resolves after mount', async () => {
     const knowledgePrompt =
       'The user attached knowledge base "Knowledge One" (id: kb-1). Include "kb-1" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.'
     const cachedSkillToken = { ...pdfSkillToken, index: 0, textOffset: 0 }
@@ -7721,15 +7808,18 @@ describe('AgentComposer', () => {
     )
 
     await waitFor(() => {
-      expect(mocks.surfaceProps?.text).toBe('keep local text')
+      expect(drafts.get('agent.composer_draft.session_session-1')).toMatchObject({
+        text: cachedText,
+        knowledgeBaseIds: [knowledgeBaseOne.id]
+      })
     })
+    expect(mocks.surfaceProps?.text).toBe(cachedText)
     expect(mocks.files).toEqual([file])
-    expect(mocks.surfaceProps?.draftTokens?.map((token) => token.id)).toEqual([`file:${file.fileTokenSourceId}`])
-    expect(drafts.get('agent.composer_draft.session_session-1')).toMatchObject({
-      text: 'keep local text',
-      knowledgeBaseIds: [],
-      agentId: 'agent-2'
-    })
+    expect(mocks.surfaceProps?.draftTokens?.map((token) => token.id)).toEqual([
+      'skill:pdf',
+      'knowledge:kb-1',
+      `file:${file.fileTokenSourceId}`
+    ])
   })
 
   it('restores composer focus after closing the active session agent edit dialog', async () => {

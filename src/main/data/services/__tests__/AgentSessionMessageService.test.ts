@@ -4993,7 +4993,7 @@ describe('AgentSessionMessageService', () => {
       id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce',
       sessionId: 'session-ranked-shapes',
       role: 'assistant',
-      data: { parts: [{ type: 'text', text: 'TEST_ECHO_42 今天天气很好' }] },
+      data: { parts: [{ type: 'text', text: 'TEST_ECHO_42 今天天气很好 IP 地址' }] },
       status: 'success',
       createdAt: 100,
       updatedAt: 100
@@ -5005,7 +5005,36 @@ describe('AgentSessionMessageService', () => {
     expect(agentSessionMessageService.searchRanked({ q: '天气' }).map((item) => item.messageId)).toEqual([
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
     ])
+    expect(agentSessionMessageService.searchRanked({ q: 'IP地址' }).map((item) => item.messageId)).toEqual([
+      '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
+    ])
     expect(agentSessionMessageService.searchRanked({ q: '全部不存在xyzzy' })).toEqual([])
+  })
+
+  it('finds Bengali words whichever way their marks are encoded', async () => {
+    const forms = ['NFC', 'NFD'] as const
+    for (const form of forms) {
+      const id = `session-ranked-${form.toLowerCase()}`
+      await seedSession({ id, name: form, orderKey: `srb-${form}` })
+      insertAgentSessionMessages(dbh.db, {
+        parentId: seedSessionRoot(dbh.db, id),
+        id: `message-${form}`,
+        sessionId: id,
+        role: 'assistant',
+        data: { parts: [{ type: 'text', text: `${'x '.repeat(200)}নোট কো`.normalize(form) }] },
+        status: 'success',
+        createdAt: 100,
+        updatedAt: 100
+      })
+    }
+
+    for (const word of ['নোট', 'কো', 'নোট কো']) {
+      for (const form of forms) {
+        const result = agentSessionMessageService.searchRanked({ q: word.normalize(form) })
+        expect(result.map((item) => item.messageId).sort()).toEqual(['message-NFC', 'message-NFD'])
+        for (const item of result) expect(item.snippet.normalize('NFC')).toContain(word.split(' ')[0].normalize('NFC'))
+      }
+    }
   })
 
   it('deduplicates and caps pure-LIKE fallback terms below SQLite expression depth', async () => {

@@ -15,6 +15,7 @@ vi.mock('@main/i18n', async () => {
 
 import { logAiFailure } from '@main/ai/errorReporting'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { OAuthAuthenticationRequiredError, OAuthTransientError } from '@main/services/oauth/errors'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { parseFailureFacts, shouldReportFailure } from '@shared/utils/errorReporting'
 import { getSentryLogContext } from '@shared/utils/sentry'
@@ -218,5 +219,39 @@ describe('classifyStreamFailure', () => {
     expect(facts).toMatchObject({ outcome: 'cancelled', reason: 'cancelled' })
     expect(parseFailureFacts(facts)).toEqual(facts)
     expect(shouldReportFailure(facts)).toBe(false)
+  })
+
+  it('classifies OAuthAuthenticationRequiredError as expected auth failure and suppresses Sentry reporting', () => {
+    mockMainLoggerService.error.mockClear()
+    const error = new OAuthAuthenticationRequiredError(
+      'openai-codex',
+      'Not signed in to OpenAI Codex. Open the provider settings and sign in again.'
+    )
+    const facts = classifyStreamFailure(error)
+    expect(facts).toEqual(classifyAiSdkFailure(error))
+    expect(facts).toEqual({
+      runtime: 'ai-sdk',
+      source: 'environment',
+      kind: 'expected',
+      reason: 'auth',
+      outcome: 'failed'
+    })
+    expect(parseFailureFacts(facts)).toEqual(facts)
+    expect(shouldReportFailure(facts)).toBe(false)
+
+    logAiFailure(mockMainLoggerService, 'Stream failed', error, 'ai.stream', facts)
+    expect(getSentryLogContext({ ...mockMainLoggerService.error.mock.calls[0][1], level: 'error' })).toBeUndefined()
+  })
+
+  it('keeps OAuthTransientError reportable through classifyStreamFailure and logAiFailure', () => {
+    mockMainLoggerService.error.mockClear()
+    const error = new OAuthTransientError('Token refresh failed transiently')
+    const facts = classifyStreamFailure(error)
+    expect(facts).toEqual(classifyAiSdkFailure(error))
+    expect(parseFailureFacts(facts)).toEqual(facts)
+    expect(shouldReportFailure(facts)).toBe(true)
+
+    logAiFailure(mockMainLoggerService, 'Stream failed', error, 'ai.stream', facts)
+    expect(getSentryLogContext({ ...mockMainLoggerService.error.mock.calls[0][1], level: 'error' })).toBeDefined()
   })
 })

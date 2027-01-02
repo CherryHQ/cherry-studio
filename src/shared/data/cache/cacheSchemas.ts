@@ -233,6 +233,8 @@ export type UseCacheSchema = {
   // Painting in-flight generation state, keyed by paintingId. Survives page
   // navigation so the spinner reappears when the user returns mid-run.
   'painting.generation.${paintingId}': CacheValueTypes.CachePaintingGenerationState | null
+  // Per-tab draft that was never generated. Renderer memory only; app restart discards it.
+  'painting.draft.${tabId}': CacheValueTypes.CachePaintingDraft | null
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': number
@@ -348,6 +350,7 @@ export const DefaultUseCache: UseCacheSchema = {
   },
 
   'painting.generation.${paintingId}': null,
+  'painting.draft.${tabId}': null,
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': 0,
@@ -462,6 +465,9 @@ export type SharedCacheSchema = {
   'file_processing.task.${taskId}': FileProcessingTask | null
   // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
   'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
+  // Digest of a painting draft that obtained a generation record, keyed by draftId.
+  // Keeps another window from restoring or keeping the same unedited draft after in-flight transfer.
+  'painting.draft_sent.${draftId}': string | null
   // Per-key disposable cross-window memory cache partitioned by hex-encoded pluginId and entryKey.
   'plugin.ui_shared_cache.${pluginId}.${entryKey}': unknown
 }
@@ -536,6 +542,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.file_processing_progress.${itemId}': null,
   'file_processing.task.${taskId}': null,
   'agent.workbench.tab_groups.${sessionId}': null,
+  'painting.draft_sent.${draftId}': null,
   'plugin.ui_shared_cache.${pluginId}.${entryKey}': undefined
 }
 

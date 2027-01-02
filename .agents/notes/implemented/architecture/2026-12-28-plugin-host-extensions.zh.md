@@ -14,13 +14,15 @@ Status: implemented
 
 [Git 官方包决策](2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
+[退役内置插件迁移决策](2026-12-31-retired-builtin-official-migration.md)会为从 `v2.2.12` 升级且曾启用 `builtin.vcs` 或 `builtin.github` 的配置在启动时自动下载、验签、安装并启用对应官方包。全新配置以及此前未启用的配置仍须在「发现」页手动安装。
+
 ## 问题
 
 在最初的独立包中，用户安装并启用 GitHub 后打开“创建项目”，看到 GitHub 排在 Git 前面，图标变成了拼图。用户尚未选择显示 PR 徽标，侧栏就已经显示了它。独立包应能还原预期布局，无需桌面端再随附一套 GitHub 实现。
 
 ## 现状与证据
 
-以下记录对应变更前的 `bf2119fcb98f`。[内置注册入口](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../src/main/features/plugins/package/official/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../src/main/features/plugins/package/official/manifest.ts)只保留 ID、版本和扩展字段。`v2.2.10` 至 `v2.2.12` 标签都包含静态注册。当时仅[试跑入口](../../../../scripts/official-plugins/trialMain.ts)接入了签名包安装流程。
+以下记录对应变更前的 `bf2119fcb98f`。[内置注册入口](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../packages/agent-plugin-format/src/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../packages/agent-plugin-format/src/manifest.ts)只保留 ID、版本和扩展字段。`v2.2.10` 至 `v2.2.12` 标签都包含静态注册。当时仅[试跑入口](../../../../scripts/official-plugins/trialMain.ts)接入了签名包安装流程。
 
 | 验证方式 | 结果 |
 | --- | --- |
@@ -90,7 +92,7 @@ flowchart TD
 
 ### 复用现有插槽契约
 
-内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../src/renderer/utils/agentPluginSlots.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/domain/pluginSlots.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
+内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../src/renderer/utils/agentPluginSlots.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/plugin/surfaces.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
 
 服务端一次注册一组贡献，窗口把宿主组件接到已有插槽令牌。只有数据跨 IPC 传递。以下示例节选默认使用包内图标。
 
@@ -106,7 +108,7 @@ ctx.registerSurfaces({
 })
 ```
 
-服务端提供仓库选项。徽标、顶部操作和摘要共享同一次限定范围的读取，其中包括[单独获准的 Worker](2026-12-27-plugin-slot-web-worker.md) 所需的降级视图。刷新只更新内容。宿主根据 `scope.workspacePath` 判断面板及其概览快捷入口是否可用。没有有效选择时，概览快捷入口打开摘要。只有已绑定的选择才能打开 PR 详情页。
+服务端提供仓库选项。徽标、顶部操作和摘要共享同一次限定范围的读取，其中包括[已声明的 Worker](2026-12-27-plugin-slot-web-worker.md) 所需的降级视图。刷新只更新内容。宿主根据 `scope.workspacePath` 判断面板及其概览快捷入口是否可用。没有有效选择时，概览快捷入口打开摘要。只有已绑定的选择才能打开 PR 详情页。
 
 ### 插槽默认值与包内资源
 
@@ -126,7 +128,7 @@ ctx.registerSurfaces({
 
 打开[官方目录](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx)时，主进程使用宿主内置公钥校验签名索引。列表只显示未撤销且兼容桌面端、SDK、平台和渠道的版本。索引不可用时无法新安装。已启用的包通过本地校验后可以离线恢复。启动应用或浏览常规设置都不会下载插件包。
 
-下载前展示「官方」标签、版本和下载大小。安装前的权限确认展示已核验的插件 ID。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
+下载前展示「官方」标签、版本和下载大小。安装确认和成功通知优先显示已校验包中的名称，缺失时使用目录名称，最后才回退到插件 ID。无论显示哪个名称，宿主始终将授权绑定到已核验的插件身份。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。启用已验签的插件后，宿主即可运行它声明的 Worker。渲染进程不能指定公钥、任意下载地址或可执行代码。
 
 ## 后果
 
@@ -137,10 +139,10 @@ ctx.registerSurfaces({
 [桌面回放](https://github.com/CherryHQ/cherry-studio/pull/30637/artifacts/1)使用临时签名密钥、本地目录、模拟 CLI 和全新用户目录。验证范围是安装和激活流程，公共目录的可用性另行确认。
 
 - AC1 — `SurfacePublication.test.ts` 分别发布不带 HTML 的徽标、摘要、设置区和工作区来源，拒绝页面跳转。缺少必需文档时整组发布失败。
-- AC2 — `build.test.ts` 和 `PluginSurfaceSlots.test.tsx` 验证包内图标与各入口的回退行为。[桌面对照](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1)中 Git 排在前，GitHub 显示自己的图标，停用后仍能辨认。服务端版和已授权 Worker 版使用同一组插槽 ID。
+- AC2 — `build.test.ts` 和 `PluginSurfaceSlots.test.tsx` 验证包内图标与各入口的回退行为。[桌面对照](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1)中 Git 排在前，GitHub 显示自己的图标，停用后仍能辨认。服务端版和Worker 版使用同一组插槽 ID。
 - AC3 — `PluginSurfaceSlots.test.tsx` 验证徽标的默认值、面板标题、工作区条件和独立的概览排序。补充测试中未选中目标时面板显示摘要，页面打开次数为零。用户打开徽标后，同一次读取显示 PR 42 和两项失败的检查。
 - AC4 — 试跑构建阻止桌面端导入 GitHub。`PluginRegistryService.test.ts` 验证注册的服务端、仓库和工作树的独立目录。新用户目录只有 Git，没有 GitHub。偏好仍归原所有者。
 - AC5 — GitHub 的 `surfaces.test.ts` 区分缺少 CLI、未登录和暂时失败。登录后重新检查可见私有仓库和头像。`WorkspaceSelector.test.tsx` 验证手选图标不会被覆盖，`PluginSurfaceSlots.test.tsx` 验证账号重置后清除选择。
-- AC6 — 宿主只通过显式入口打开页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
+- AC6 — 宿主只通过显式入口打开页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和Worker 激活。GitHub 包的 Worker 和静态降级视图使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
 - AC7 — `PluginManagerService.test.ts` 拒绝已取消、过期和来自其他窗口的预览。[安装记录](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1)显示，点击下载前只有目录请求。确认安装后开关保持关闭，直到用户主动启用。
 - AC8 — 下载前过滤不兼容版本。目录缺失或无效时没有可下载的包。恢复已签名的测试目录后重试成功。停用后重启没有恢复 GitHub。

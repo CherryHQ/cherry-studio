@@ -3,7 +3,7 @@ import { AlarmClock, CircleDot, Clock3, Pause, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { McpEventSubscriptionReasonCode, McpEventSubscriptionSummary } from '@cherrystudio/protocol/domain/mcp'
-import { Button } from '@cherrystudio/ui'
+import { Button, Icon } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import {
   type ScheduledTaskFormat,
@@ -60,11 +60,11 @@ function scheduledTaskSubtitle(
 }
 
 function renderScheduledTaskIcon({ task, run }: TaskConversation) {
-  if (isTaskRunRunning(run)) return <CircleDot aria-hidden="true" className="size-3.5 shrink-0 text-info" />
-  if (isTaskRunQueued(run)) return <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-  if (task.status === 'missed') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-  if (task.status === 'paused') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-  return <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+  if (isTaskRunRunning(run)) return <Icon icon={CircleDot} size="sm" tone="info" />
+  if (isTaskRunQueued(run)) return <Icon icon={Clock3} size="sm" tone="muted" />
+  if (task.status === 'missed') return <Icon icon={Pause} size="sm" tone="warning" />
+  if (task.status === 'paused') return <Icon icon={Pause} size="sm" tone="muted" />
+  return <Icon icon={AlarmClock} size="sm" tone="muted" />
 }
 
 const WATCH_REASON_LABEL_KEYS: Record<McpEventSubscriptionReasonCode, string> = {
@@ -80,12 +80,12 @@ function resolveWatchErrorReason(watch: McpEventSubscriptionSummary, t: TFunctio
 }
 
 function renderWatchIcon(watch: McpEventSubscriptionSummary, errorReason: string | undefined) {
-  if (watch.status === 'active') return <Radio aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-  if (watch.status === 'error') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-error" />
+  if (watch.status === 'active') return <Icon icon={Radio} size="sm" tone="primary" />
+  if (watch.status === 'error') return <Icon icon={Pause} size="sm" tone="error" />
   if (watch.status === 'circuit_open' || (watch.status === 'paused' && errorReason)) {
-    return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+    return <Icon icon={Pause} size="sm" tone="warning" />
   }
-  return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+  return <Icon icon={Pause} size="sm" tone="muted" />
 }
 
 /**
@@ -211,7 +211,7 @@ export function SessionAutomationsList({
               <OverflowTitle title={errorReason}>
                 <p
                   className={cn(
-                    'line-clamp-2 break-words pl-5 text-[11px] leading-snug',
+                    'line-clamp-2 pl-5 text-[11px] leading-snug break-words',
                     watch.status === 'error' ? 'text-error' : 'text-warning'
                   )}>
                   {errorReason}

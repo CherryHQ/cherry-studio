@@ -133,6 +133,49 @@ describe('getTopicMessages', () => {
     expect(messages.map((message) => message.id)).toEqual(['older', 'newer'])
   })
 
+  it('returns the original transcript when the active branch changes between pages', async () => {
+    const firstPage = {
+      items: [{ message: apiMessage('original-latest') }],
+      nextCursor: 'original-latest',
+      activeNodeId: 'original-latest',
+      assistantId: 'assistant-1',
+      rootId: 'root'
+    }
+    vi.mocked(dataApiService.get)
+      .mockResolvedValueOnce(firstPage)
+      .mockImplementationOnce(async (_path, options) => {
+        const query = options?.query as { nodeId?: string }
+        if (query.nodeId !== 'original-latest') {
+          throw DataApiErrorFactory.notFound('Message (cursor)', 'original-latest')
+        }
+        return {
+          ...firstPage,
+          items: [{ message: apiMessage('original-first') }],
+          nextCursor: undefined,
+          activeNodeId: 'new-branch-latest'
+        }
+      })
+
+    const messages = await getTopicMessages('topic-a')
+
+    expect(messages.map((message) => message.id)).toEqual(['original-first', 'original-latest'])
+  })
+
+  it('reports a missing later page instead of returning an empty transcript', async () => {
+    const missingPage = DataApiErrorFactory.notFound('Message (cursor)', 'latest')
+    vi.mocked(dataApiService.get)
+      .mockResolvedValueOnce({
+        items: [{ message: apiMessage('latest') }],
+        nextCursor: 'latest',
+        activeNodeId: 'latest',
+        assistantId: 'assistant-1',
+        rootId: 'root'
+      })
+      .mockRejectedValueOnce(missingPage)
+
+    await expect(getTopicMessages('topic-a')).rejects.toBe(missingPage)
+  })
+
   it('lets a later message cite tool results from an earlier page', async () => {
     const searchPart = {
       type: 'tool-web_search' as const,

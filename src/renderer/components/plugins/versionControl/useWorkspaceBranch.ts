@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
+import type { VersionControlContract, PluginEventToken } from '@cherrystudio/plugin-sdk'
 import type { VcsBranchQuery } from '@cherrystudio/protocol/domain/version-control'
 import { usePluginEventSubscriber, usePluginRpcClient } from '@renderer/hooks/plugins/pluginScope'
 
-import type { ChangeEvent } from './vcsChangesEvents'
+export type ChangeEvent = PluginEventToken<{ workspacePath: string }>
 
 export const REF_PAGE_SIZE = 100
 

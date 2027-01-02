@@ -1,3 +1,4 @@
+import '@data/services/AgentSessionMessageService'
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq, isNull, sql } from 'drizzle-orm'
 import { app } from 'electron'
@@ -21,6 +22,11 @@ function builtinAgents(db: ReturnType<typeof setupTestDatabase>['db']) {
     .from(agentTable)
     .where(sql`json_extract(${agentTable.configuration}, '$.builtin_role') = 'assistant'`)
     .all()
+}
+
+/** The seeder as a later release would ship it, so the runner has to run it again. */
+function nextReleaseSeeder(): ISeeder {
+  return Object.defineProperty(new CherryAssistantSeeder(), 'version', { value: '3' })
 }
 
 describe('CherryAssistantSeeder', () => {
@@ -194,5 +200,70 @@ describe('CherryAssistantSeeder', () => {
     expect(builtinAgents(dbh.db)).toHaveLength(1)
     const [journal] = dbh.db.select().from(appStateTable).where(eq(appStateTable.key, 'seed:cherryAssistant')).all()
     expect(journal?.value).toMatchObject({ version: '2' })
+  })
+
+  describe('after the rollout was delivered', () => {
+    const removals: Array<[string, (agentId: string) => void]> = [
+      [
+        'archived',
+        (id) => dbh.db.transaction((tx) => agentService.deleteAgentStateTx(tx, id, { deleteSessions: true }))
+      ],
+      [
+        'purged from the Recycle Bin after its retention period',
+        (id) =>
+          dbh.db.transaction((tx) => {
+            agentService.deleteAgentStateTx(tx, id, { deleteSessions: true })
+            agentService.purgeExpiredTx(tx, Date.now() + 1, 10)
+          })
+      ],
+      [
+        'permanently deleted',
+        (id) =>
+          dbh.db.transaction((tx) =>
+            agentService.deleteAgentStateTx(tx, id, { permanent: true, targetState: 'active', deleteSessions: true })
+          )
+      ]
+    ]
+
+    it.each(removals)('stays away on restart and after an upgrade once it was %s', (_name, remove) => {
+      new SeedRunner(dbh.db).runAll([new CherryAssistantSeeder()])
+      const [assistant] = builtinAgents(dbh.db)
+      remove(assistant.id)
+      const remaining = builtinAgents(dbh.db)
+
+      new SeedRunner(dbh.db).runAll([new CherryAssistantSeeder()])
+      new SeedRunner(dbh.db).runAll([nextReleaseSeeder()])
+
+      expect(builtinAgents(dbh.db)).toEqual(remaining)
+      expect(remaining.filter((agent) => agent.deletedAt === null)).toHaveLength(0)
+      const [journal] = dbh.db.select().from(appStateTable).where(eq(appStateTable.key, 'seed:cherryAssistant')).all()
+      expect(journal?.value).toMatchObject({ version: '3' })
+    })
+
+    it('leaves an upgraded library with other Agents and no Assistant as it was', () => {
+      insertOrdinaryAgent()
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: 'seed:cherryAssistant', value: { version: '2' } })
+        .run()
+      const before = dbh.db.select().from(agentTable).all()
+
+      new SeedRunner(dbh.db).runAll([nextReleaseSeeder()])
+
+      expect(dbh.db.select().from(agentTable).all()).toEqual(before)
+      expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(0)
+    })
+
+    it('still rolls out from a version 1 journal, which could have decided not to create it', () => {
+      insertOrdinaryAgent()
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: 'seed:cherryAssistant', value: { version: '1' } })
+        .run()
+
+      new SeedRunner(dbh.db).runAll([nextReleaseSeeder()])
+
+      expect(builtinAgents(dbh.db)).toHaveLength(1)
+    })
   })
 })

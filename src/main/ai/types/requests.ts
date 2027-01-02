@@ -97,6 +97,8 @@ export interface AiChatRequest extends AiRequest {
   mcpToolIds?: string[]
   /** A utility task (naming, translation, diagnosis, prompt helpers) rather than a conversation turn. */
   utilityTask?: boolean
+  /** Main-only identity from the verified plugin manifest for privacy audit records. */
+  pluginSource?: { id: string; name?: string }
   /** Canonical per-turn reasoning selection captured when the message was submitted. */
   reasoningEffort?: ReasoningEffortOption
   /** Canonical provider request tier captured when the message was submitted. */

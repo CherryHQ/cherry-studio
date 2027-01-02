@@ -52,7 +52,7 @@ flowchart TD
     C -->|invalid| D[Discard candidate registrations]
 ```
 
-Opening the review inbox uses an explicit launchpad entry and the shared document. If the next archive lacks the required HTML or an approved Worker targets the wrong slot ID, fail preparation before any new slot or hook becomes visible. Dispose the candidate. Recover only an authorized committed release under the [online update rules](../architecture/2026-12-29-official-plugin-online-updates.md). A corrected archive can retry through the same path.
+Opening the review inbox uses an explicit launchpad entry and the shared document. If the next archive lacks the required HTML or a declared Worker targets the wrong slot ID, fail preparation before any new slot or hook becomes visible. Dispose the candidate. Recover only an authorized committed release under the [online update rules](../architecture/2026-12-29-official-plugin-online-updates.md). A corrected archive can retry through the same path.
 
 ## Falsifiable assumptions and revisit conditions
 
@@ -67,7 +67,7 @@ A full static inventory can catch omissions before setup. It also requires a mat
 1. **GitHub UI.** The private [package](../../../../plugins/github/package.json) has no `./ui` export. Its Server registers placements once through `ctx.registerSurfaces`. The packaged UI retains its artwork, locales, settings, pages and summary Worker.
 2. **Local UI.** The [UI schema](../../../../src/shared/utils/pluginManifest.ts) accepts `data`, `declarative` and `sandboxed-ui` through `plugin.ui_manifest`. It rejects executable `trusted-worker` UI and reserved `allowCommandReplacement` settings. Programmatic commands, the Server execution check and verified slot Workers remain independent.
 3. **Built-in tools.** Settings list only configurable tools and groups. [Main's complete inventory](../../../../src/main/services/plugins/builtinPluginCatalog.ts) owns execution. The catalog tests check unique entries, ownership and group membership. Read-only classification, policy and preferences remain separate.
-4. **Worker.** [Slots](../../../../plugins/github/src/slots.ts) read `extensions['com.cherryai.studio'].workers.summary.id` from `plugin.json` without a fallback. The host independently [checks the slot](../../../../src/shared/utils/pluginSurfaces.ts) and execution approval. A valid static GenUI summary remains available without Worker approval.
+4. **Worker.** [Slots](../../../../plugins/github/src/slots.ts) read `extensions['com.cherryai.studio'].workers.summary.id` from `plugin.json` without a fallback. The host independently [checks the slot](../../../../src/shared/utils/pluginSurfaces.ts) during activation. A valid static GenUI summary remains available if the Worker fails.
 5. **Pages.** The [build](../../../../plugins/github/vite.config.ts) emits `apps/index.html`. The [Server](../../../../plugins/github/src/server/surfaces.tsx) chooses destinations. [Activation](../../../../src/main/services/plugins/SurfacePublication.ts) requires the document for a panel or launcher.
 6. **Hooks.** The [SDK](../../../../packages/plugin-sdk/src/server/index.ts) takes a handler and its optional policy at `ctx.hooks.tap(token, handler, { onError: 'deny' })`. [HookRegistry](../../../../src/main/services/plugins/HookRegistry.ts) validates the token ID and accepts only `pass` or `deny`. Observe and collect default to `pass`, transform and policy to `deny`. The activation owns the disposable.
 
@@ -86,6 +86,6 @@ Registration tests exercise the installed package. GitHub packages its icons fro
 - AC1 — GitHub's `build.test.ts` and `trial.sh --verify` exercised both launchpads, header, summary, opt-in badge, workspace source and panel. The trial compared all three rendered images with the package bytes and checked removal after disable.
 - AC2 — `PluginManagerService.test.ts`, `pluginActivation.test.ts`, `uiPluginRegistry.test.ts` and `AgentWorkbench.test.tsx` checked IPC, supported local UI lifetimes, forbidden manifests and settings, and programmatic commands.
 - AC3 — `builtinPluginTools.test.ts`, Agent editor tests and `agentConfigTools.integration.test.ts` checked visible IDs, ownership, duplicates, group and knowledge filtering and saved choices in both runtimes.
-- AC4 — GitHub's `build.test.ts` changed only the manifest Worker ID. `SurfacePublication.test.ts` and `PluginManagerService.test.ts` checked mismatched IDs and the static summary without Worker approval.
+- AC4 — GitHub's `build.test.ts` changed only the manifest Worker ID. `SurfacePublication.test.ts` and `PluginManagerService.test.ts` checked mismatched IDs and the static summary alongside the declared Worker.
 - AC5 — The GitHub build test checks one document and two launchers. Archive tests reject per-route HTML. Activation tests reject a missing entry before publication.
 - AC6 — SDK type checks, Git and GitHub tests, `HookRegistry.test.ts` and `PluginRegistryService.test.ts` covered single registration, failure defaults and overrides, invalid policies, undeclared access, in-flight revocation and disposal.

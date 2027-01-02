@@ -4716,6 +4716,82 @@ describe('AgentRightPane', () => {
     }
   })
 
+  it('clears consumed tool-call targets before remount and opens preferred diff scope from host Overview changes summary', async () => {
+    const user = userEvent.setup()
+
+    function ToolCallTrigger() {
+      const { openDiffReview } = useAgentRightPaneActions()
+      return (
+        <button
+          type="button"
+          onClick={() => openDiffReview({ kind: 'tool-call', toolCallId: 'tc-edit-1', filePath: 'src/main.ts' })}>
+          Open tool diff
+        </button>
+      )
+    }
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/workspace/src/main.ts',
+        old_string: 'const a = 1',
+        new_string: 'const a = 2'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-overview-changes"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ 'turn-1': [editPart] }}>
+        <ToolCallTrigger />
+        <ActivePanelProbe />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    // 1. Open explicit tool-call diff -> shows "Tool edit" scope.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+
+    // 2. Open Overview -> host built-in changes summary shows tool-edit totals and clicking it exits Tool edit.
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    const summaryButton = await screen.findByTestId('agent-session-changes-summary')
+    expect(summaryButton).toHaveTextContent('+1')
+    expect(summaryButton).toHaveTextContent('−1')
+    await user.click(summaryButton)
+    expect(screen.queryByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
+
+    // 3. Re-open tool-call diff, then close and reopen the Changes tab -> stale tool-call must not replay.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+    const changesTab = document.querySelector<HTMLElement>('[data-workbench-tab-key="changes"]')
+    expect(changesTab).toBeTruthy()
+    await user.click(within(changesTab!).getByRole('button', { name: /common\.close/i }))
+    await openWorkbenchTool(user, 'changes')
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
+  })
+
   it('scopes plugin right-panel shortcut icons to their pluginId and isolates throwing shortcut icons', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const user = userEvent.setup()

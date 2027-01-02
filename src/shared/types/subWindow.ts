@@ -1,4 +1,5 @@
 import type { Tab, TabType } from '../data/cache/cacheValueTypes'
+import type { PaintingDraftTransfer } from './tabTransfer'
 
 /**
  * Initialization payload for a detached SubWindow.
@@ -15,6 +16,7 @@ import type { Tab, TabType } from '../data/cache/cacheValueTypes'
  */
 export type SubWindowInitData = {
   tabId: string
+  paintingDraft?: PaintingDraftTransfer | null
   metadata?: Tab['metadata']
   url: string
   title?: string

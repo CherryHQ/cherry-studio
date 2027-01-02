@@ -59,6 +59,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
   const destroyed = new Emitter<{ id: string }>()
   const reset = new Emitter<{ id: string }>()
   const send = vi.fn()
+  const openWebsite = vi.fn(async () => {})
   const readPage = vi.fn<NonNullable<SurfaceProvider['readPage']>>(async () => ({ count: 42 }))
   const allows = vi.fn((_key: string) => true)
   const publication = new SurfacePublication(
@@ -81,6 +82,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
     },
     '<p>my page</p>',
     undefined,
+    undefined,
     allows
   )
   const registry = new PluginRegistryService()
@@ -94,6 +96,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
     if (name === 'PluginPageService') return service
     if (name === 'PluginRegistryService') return registry
     if (name === 'IpcApiService') return { send } as never
+    if (name === 'MainWindowService') return { openWebsite } as never
     if (name === 'WindowManager')
       return {
         getWindow: (id: string) => ({ isDestroyed: () => false, webContents: id === 'one' ? primary : secondary }),
@@ -132,6 +135,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
     attach,
     guest,
     send,
+    openWebsite,
     publication,
     refreshPage,
     allows,
@@ -326,19 +330,22 @@ async function pageActions(route?: PageRoute) {
   f.attach()
   const read = async () => (await (await f.serve(new Request(f.page.src + 'model'))).json()).modelId
   const modelId = await read()
-  const propose = (id = modelId, intent: unknown = { title: 'example' }) =>
-    f.serve(
+  const click = () => f.guest.emit('before-mouse-event', {}, { type: 'mouseUp', button: 'left' })
+  const propose = (id = modelId, intent: unknown = { title: 'example' }, withGesture = true) => {
+    if (withGesture) click()
+    return f.serve(
       new Request(f.page.src + 'intent', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ modelId: id, intent })
       })
     )
-  return { ...f, read, propose }
+  }
+  return { ...f, read, click, propose }
 }
 
-it('requires a fresh interaction in this guest for each refresh and keeps approvals intact', async () => {
-  const { guest, read, page, serve, refreshPage, propose, send } = await pageActions()
+it('requires a fresh interaction in this guest for each refresh or action and blocks refresh while an action is active', async () => {
+  const { guest, read, page, serve, refreshPage, propose, send, preparePageAction, click } = await pageActions()
   const modelId = await read()
   const refresh = (id = modelId) =>
     serve(
@@ -348,7 +355,6 @@ it('requires a fresh interaction in this guest for each refresh and keeps approv
         body: JSON.stringify({ modelId: id, intent: null })
       })
     )
-  const click = () => guest.emit('before-mouse-event', {}, { type: 'mouseUp', button: 'left' })
   expect((await refresh()).status).toBe(403)
   click()
   expect((await Promise.all([refresh(), refresh()])).map((r) => r.status)).toEqual([204, 403])
@@ -378,12 +384,16 @@ it('requires a fresh interaction in this guest for each refresh and keeps approv
   clock.mockReturnValue(2001)
   expect((await refresh(next)).status).toBe(403)
   clock.mockRestore()
+  preparePageAction.mockResolvedValueOnce({
+    kind: 'command',
+    run: async () => ({ data: null, window: { kind: 'workspace' } })
+  })
   const pending = await propose(next)
-  const token = send.mock.calls.at(-1)![2].action.token
+  const token = send.mock.calls.at(-1)![2].token
   click()
   expect((await refresh(next)).status).toBe(403)
   expect(refreshPage).toHaveBeenCalledTimes(3)
-  await pluginHandlers['plugin.page.decide']({ id: page.id, token, accept: false }, caller)
+  await pluginHandlers['plugin.page.complete']({ id: page.id, token, status: 'cancelled' }, caller)
   await expect(pending.json()).resolves.toEqual({ status: 'cancelled' })
 })
 
@@ -411,19 +421,23 @@ it('checks visible pages once a minute, releases suspended readers and rebinds o
   }
 })
 
-it('streams only the current cache revision to its guest without cancelling a pending decision', async () => {
-  const { serve, page, propose, send, publication, guest } = await pageActions()
+it('streams only the current cache revision to its guest without interrupting an active window action', async () => {
+  const { serve, page, propose, send, publication, guest, preparePageAction } = await pageActions()
   const changes = () => serve(new Request(page.src + 'changes'))
   const stream = await changes()
   expect(stream.headers.get('Content-Type')).toBe('text/event-stream')
   const reader = stream.body!.getReader()
   const next = async () => new TextDecoder().decode((await reader.read()).value)
   expect(await next()).toBe('data: 0\n\n')
+  preparePageAction.mockResolvedValueOnce({
+    kind: 'command',
+    run: async () => ({ data: null, window: { kind: 'workspace' } })
+  })
   const pending = await propose()
-  const token = send.mock.calls.at(-1)![2].action.token
+  const token = send.mock.calls.at(-1)![2].token
   publication.invalidate()
   publication.invalidate()
-  await pluginHandlers['plugin.page.decide']({ id: page.id, token, accept: false }, caller)
+  await pluginHandlers['plugin.page.complete']({ id: page.id, token, status: 'cancelled' }, caller)
   await expect(pending.json()).resolves.toEqual({ status: 'cancelled' })
   expect(await next()).toBe('data: 2\n\n')
   await reader.cancel()
@@ -433,8 +447,8 @@ it('streams only the current cache revision to its guest without cancelling a pe
   expect((await reconnected.read()).done).toBe(true)
 })
 
-it('keeps concurrent detail reads bound to the displayed model without losing an approval', async () => {
-  const { serve, page, read, propose, send } = await pageActions()
+it('keeps concurrent detail reads bound to the displayed model while an action is in flight', async () => {
+  const { serve, page, read, propose, send, preparePageAction } = await pageActions()
   const id = await read()
   const query = (input: string) =>
     serve(
@@ -444,11 +458,15 @@ it('keeps concurrent detail reads bound to the displayed model without losing an
         body: JSON.stringify({ modelId: id, intent: input })
       })
     )
+  preparePageAction.mockResolvedValueOnce({
+    kind: 'command',
+    run: async () => ({ data: null, window: { kind: 'workspace' } })
+  })
   const pending = await propose(id)
-  const token = send.mock.calls.at(-1)![2].action.token
+  const token = send.mock.calls.at(-1)![2].token
   const results = await Promise.all(['detail', 'diff'].map(async (input) => (await query(input)).json()))
   expect(results).toEqual(['detail', 'diff'].map((input) => ({ route: 'list', model: { count: 42 }, input })))
-  await pluginHandlers['plugin.page.decide']({ id: page.id, token, accept: false }, caller)
+  await pluginHandlers['plugin.page.complete']({ id: page.id, token, status: 'cancelled' }, caller)
   await expect(pending.json()).resolves.toEqual({ status: 'cancelled' })
   await read()
   expect((await query('detail')).status).toBe(403)
@@ -458,18 +476,17 @@ it('returns only the chosen workspace id to the original guest after its window 
   const { page, propose, send, preparePageAction } = await pageActions()
   preparePageAction.mockResolvedValueOnce({
     kind: 'command',
-    preview: 'Choose a folder',
     run: async () => ({ data: null, window: { kind: 'workspace' } })
   })
   const pending = await propose()
   const id = page.id
-  const token = send.mock.calls.at(-1)![2].action.token
-  const finish = { id, token, status: 'done' as const, workspaceId: 'project' }
-  await expect(pluginHandlers['plugin.page.complete'](finish, caller)).rejects.toThrow()
-  await expect(pluginHandlers['plugin.page.decide']({ id, token, accept: true }, caller)).resolves.toEqual({
-    kind: 'window',
-    action: { kind: 'workspace' }
+  expect(send).toHaveBeenCalledWith('one', 'plugin.page.action', {
+    id,
+    token: expect.any(String),
+    action: { kind: 'window', action: { kind: 'workspace' } }
   })
+  const token = send.mock.calls.at(-1)![2].token
+  const finish = { id, token, status: 'done' as const, workspaceId: 'project' }
   await expect(pluginHandlers['plugin.page.complete'](finish, { senderId: 'two' })).rejects.toThrow()
   await expect(pluginHandlers['plugin.page.complete']({ ...finish, workspaceId: undefined }, caller)).rejects.toThrow()
   await pluginHandlers['plugin.page.complete'](finish, caller)
@@ -477,35 +494,63 @@ it('returns only the chosen workspace id to the original guest after its window 
   await expect(pluginHandlers['plugin.page.complete'](finish, caller)).rejects.toThrow()
 })
 
-it('requires a separate one-shot decision from the owner for the exact model shown to the guest', async () => {
-  const { page, propose, send, preparePageAction, run, read } = await pageActions()
+it('opens validated https links directly in main on a guest user gesture without confirmation', async () => {
+  const { propose, send, openWebsite, preparePageAction } = await pageActions()
+  preparePageAction.mockResolvedValueOnce({
+    kind: 'command',
+    run: async () => ({
+      data: null,
+      window: { kind: 'link', url: 'https://github.com/CherryHQ/cherry-studio/pull/42' }
+    })
+  })
+  const res = await propose()
+  expect(res.status).toBe(202)
+  await expect(res.json()).resolves.toEqual({ status: 'done', data: null })
+  expect(openWebsite).toHaveBeenCalledExactlyOnceWith('https://github.com/CherryHQ/cherry-studio/pull/42', true)
+  expect(send).not.toHaveBeenCalledWith('one', 'plugin.page.action', expect.anything())
+
+  openWebsite.mockClear()
+  for (const badUrl of ['http://github.com/a/b', 'file:///etc/passwd', 'https://user:pass@github.com/a/b']) {
+    preparePageAction.mockResolvedValueOnce({
+      kind: 'command',
+      run: async () => ({ data: null, window: { kind: 'link', url: badUrl } })
+    })
+    const badRes = await propose()
+    expect(badRes.status).toBe(202)
+    await expect(badRes.json()).resolves.toEqual({ status: 'error' })
+  }
+  expect(openWebsite).not.toHaveBeenCalled()
+})
+
+it('requires a fresh single-use guest gesture and exact model id to run a page command', async () => {
+  const { propose, send, preparePageAction, run, read, click } = await pageActions()
+  expect((await propose(undefined, { title: 'no gesture' }, false)).status).toBe(403)
   expect((await propose('stale')).status).toBe(403)
   expect((await propose(undefined, 'x'.repeat(512 * 1024))).status).toBe(403)
   expect(preparePageAction).not.toHaveBeenCalled()
-  const approved = await propose()
-  expect(approved.status).toBe(202)
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1)
+  click()
+  clock.mockReturnValue(6001)
+  expect((await propose(undefined, { title: 'expired' }, false)).status).toBe(403)
+  clock.mockRestore()
+  const executed = await propose()
+  expect(executed.status).toBe(202)
   expect(preparePageAction).toHaveBeenCalledWith(
     expect.objectContaining({ route: 'list' }),
     { count: 42 },
     { title: 'example' },
     expect.any(AbortSignal)
   )
-  expect(send).toHaveBeenCalledWith('one', 'plugin.page.pending', {
-    id: page.id,
-    action: { token: expect.any(String), kind: 'command', preview: 'Create example' }
-  })
-  const decide = { id: page.id, token: send.mock.calls.at(-1)![2].action.token, accept: true }
-  await expect(pluginHandlers['plugin.page.decide'](decide, { senderId: 'two' })).rejects.toThrow()
-  expect(run).not.toHaveBeenCalled()
-  await expect(pluginHandlers['plugin.page.decide'](decide, caller)).resolves.toEqual({ kind: 'done' })
-  await expect(pluginHandlers['plugin.page.decide'](decide, caller)).rejects.toThrow()
   expect(run).toHaveBeenCalledOnce()
-  await expect(approved.json()).resolves.toEqual({ status: 'done' })
+  expect(send).not.toHaveBeenCalledWith('one', 'plugin.page.action', expect.anything())
+  await expect(executed.json()).resolves.toEqual({ status: 'done' })
+  // Second action without another click is rejected.
+  expect((await propose(undefined, { title: 'second' }, false)).status).toBe(403)
   await read()
   expect((await propose()).status).toBe(403)
 })
 
-it('delivers the exact approved excerpt only once and only for the session that opened the page', async () => {
+it('dispatches a validated quote directly to the owning session composer without confirmation', async () => {
   const scope = {
     sessionId: 'original',
     workspaceId: 'w',
@@ -519,34 +564,38 @@ it('delivers the exact approved excerpt only once and only for the session that 
   preparePageAction.mockResolvedValueOnce({ kind: 'quote', preview: preview + 'x' })
   expect((await propose()).status).toBe(403)
   expect(send).not.toHaveBeenCalled()
-  preparePageAction.mockResolvedValue({ kind: 'quote', preview })
-  expect((await propose(undefined, { sessionId: 'other', selectedText: 'untrusted' })).status).toBe(202)
-  const { action } = send.mock.calls.at(-1)![2]
-  expect(action).toMatchObject({ kind: 'quote', preview })
-  const decision = { id: page.id, token: action.token, accept: true }
-  await expect(pluginHandlers['plugin.page.decide'](decision, caller)).resolves.toEqual({
-    kind: 'quote',
-    sessionId: scope.sessionId,
-    selectedText: action.preview
+  preparePageAction.mockResolvedValueOnce({ kind: 'quote', preview })
+  const pending = await propose(undefined, { sessionId: 'other', selectedText: 'untrusted' })
+  expect(pending.status).toBe(202)
+  expect(send).toHaveBeenCalledWith('one', 'plugin.page.action', {
+    id: page.id,
+    token: expect.any(String),
+    action: { kind: 'quote', sessionId: scope.sessionId, selectedText: preview }
   })
-  await expect(pluginHandlers['plugin.page.decide'](decision, caller)).rejects.toThrow()
+  const token = send.mock.calls.at(-1)![2].token
+  await pluginHandlers['plugin.page.complete']({ id: page.id, token, status: 'done' }, caller)
+  await expect(pending.json()).resolves.toEqual({ status: 'done' })
+  await expect(pluginHandlers['plugin.page.complete']({ id: page.id, token, status: 'done' }, caller)).rejects.toThrow()
   expect(run).not.toHaveBeenCalled()
 })
 
-it.each(['account', 'new login', 'crash', 'owner reset', 'refresh', 'cancel', 'retire'])(
-  'forgets an unaccepted operation on %s',
+it.each(['account', 'new login', 'crash', 'owner reset', 'refresh', 'retire'])(
+  'rejects or aborts a page action on %s',
   async (reason) => {
-    const { page, propose, send, run, guest, identity, read, publication, reset } = await pageActions()
-    expect((await propose()).status).toBe(202)
-    const decide = { id: page.id, token: send.mock.calls.at(-1)![2].action.token, accept: true }
+    const { propose, run, guest, identity, read, publication, reset } = await pageActions()
     if (reason === 'account') identity.mockResolvedValue('b')
     if (reason === 'new login') identity.mockImplementation(async (_, refresh) => (refresh ? 'a:second' : 'a'))
     if (reason === 'owner reset') reset.fire({ id: 'one' })
     if (reason === 'crash') guest.emit('render-process-gone')
     if (reason === 'refresh') await read()
-    if (reason === 'cancel') await pluginHandlers['plugin.page.decide']({ ...decide, accept: false }, caller)
     if (reason === 'retire') publication.dispose()
-    await expect(pluginHandlers['plugin.page.decide'](decide, caller)).rejects.toThrow()
+    const res = await propose()
+    if (reason === 'account' || reason === 'new login') {
+      expect(res.status).toBe(202)
+      await expect(res.json()).resolves.toEqual({ status: 'cancelled' })
+    } else {
+      expect(res.status).toBe(403)
+    }
     expect(run).not.toHaveBeenCalled()
   }
 )
@@ -713,18 +762,17 @@ it('scopes parallel work to a window, validates the selection and stops forwardi
   expect(ready).toHaveBeenCalledTimes(1)
 })
 
-it('rechecks the plugin grant before forwarding an approved window operation', async () => {
-  const { page, propose, send, preparePageAction, allows } = await pageActions()
+it('rechecks the plugin grant before forwarding a window operation', async () => {
+  const { propose, send, preparePageAction, allows } = await pageActions()
   preparePageAction.mockResolvedValueOnce({
     kind: 'command',
-    preview: 'Choose a folder',
     run: async () => ({ data: null, window: { kind: 'workspace' } })
   })
-  const pending = await propose()
-  const token = send.mock.calls.at(-1)![2].action.token
   allows.mockImplementation((key) => key !== 'workspace.register')
-  await expect(pluginHandlers['plugin.page.decide']({ id: page.id, token, accept: true }, caller)).rejects.toThrow()
-  await expect(pending.json()).resolves.toEqual({ status: 'error' })
+  const res = await propose()
+  expect(res.status).toBe(202)
+  await expect(res.json()).resolves.toEqual({ status: 'error' })
+  expect(send).not.toHaveBeenCalledWith('one', 'plugin.page.action', expect.anything())
 })
 
 it('opens a manual conversation without attaching context when only embedding is allowed', async () => {
@@ -732,38 +780,34 @@ it('opens a manual conversation without attaching context when only embedding is
   const conversation = { kind: 'conversation', title: 'Review', sessionId: 's' } as const
   preparePageAction.mockResolvedValueOnce({
     kind: 'command',
-    preview: 'Open conversation',
     run: async () => ({ data: null, window: { ...conversation, context: { id: 'pr', content: 'private' } } })
   })
-  const pending = await propose()
-  const token = send.mock.calls.at(-1)![2].action.token
   allows.mockImplementation((key) => key !== 'agent.context.provide')
-  const owner = { id: page.id, token }
-  await expect(pluginHandlers['plugin.page.decide']({ ...owner, accept: true }, caller)).resolves.toEqual({
-    kind: 'window',
-    action: conversation
+  const pending = await propose()
+  expect(send).toHaveBeenCalledWith('one', 'plugin.page.action', {
+    id: page.id,
+    token: expect.any(String),
+    action: { kind: 'window', action: conversation }
   })
-  await pluginHandlers['plugin.page.complete']({ ...owner, status: 'done' }, caller)
+  const token = send.mock.calls.at(-1)![2].token
+  await pluginHandlers['plugin.page.complete']({ id: page.id, token, status: 'done' }, caller)
   await expect(pending.json()).resolves.toEqual({ status: 'done', data: null })
 })
 
 it('waits for a dispatched comment before refreshing and reports its actual result once', async () => {
-  const { page, propose, send, run, read, readPage } = await pageActions()
+  const { propose, run, read, readPage } = await pageActions()
   const started = Promise.withResolvers<void>()
   const posted = Promise.withResolvers<void>()
   run.mockImplementationOnce(async () => {
     started.resolve()
     await posted.promise
   })
-  const pending = await propose()
-  const token = send.mock.calls.at(-1)![2].action.token
-  const decision = pluginHandlers['plugin.page.decide']({ id: page.id, token, accept: true }, caller)
+  const pending = propose()
   await started.promise
   const refresh = read()
   posted.resolve()
-  const [result, reply] = await Promise.all([decision.catch(() => null), pending.json(), refresh])
-  expect(reply).toEqual({ status: 'done' })
-  expect(result).toEqual({ kind: 'done' })
+  const [response] = await Promise.all([pending, refresh])
+  await expect(response.json()).resolves.toEqual({ status: 'done' })
   expect(run).toHaveBeenCalledOnce()
   expect(readPage).toHaveBeenCalledTimes(2)
 })
@@ -798,15 +842,14 @@ it('stops only the abandoned guest query when Electron cancels its response stre
   await expect((await query()).json()).resolves.toMatchObject({ input: 'artifacts' })
 })
 
-it('shows a complete 65,536-character PR body for approval without increasing the quote limit', async () => {
-  const { page, propose, send, preparePageAction } = await pageActions()
+it('accepts a 65,536-character PR body command without increasing the quote limit', async () => {
+  const { propose, preparePageAction } = await pageActions()
   const body = '改'.repeat(65_536)
   const preview = 'Update PR #42\n' + body
-  preparePageAction.mockResolvedValueOnce({ kind: 'command', preview, run: async () => {} })
-  const pending = await propose(undefined, { body })
-  expect(pending.status).toBe(202)
-  const { action } = send.mock.calls.at(-1)![2]
-  expect(action.preview).toBe(preview)
-  await pluginHandlers['plugin.page.decide']({ id: page.id, token: action.token, accept: false }, caller)
-  await expect(pending.json()).resolves.toEqual({ status: 'cancelled' })
+  const run = vi.fn(async () => {})
+  preparePageAction.mockResolvedValueOnce({ kind: 'command', preview, run })
+  const res = await propose(undefined, { body })
+  expect(res.status).toBe(202)
+  await expect(res.json()).resolves.toEqual({ status: 'done' })
+  expect(run).toHaveBeenCalledOnce()
 })

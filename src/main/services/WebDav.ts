@@ -116,14 +116,17 @@ export default class WebDav {
     }
   }
 
-  public createReadStream = async (filename: string): Promise<Readable> => {
+  public createReadStream = async (filename: string, signal?: AbortSignal): Promise<Readable> => {
     if (!this.instance) {
       throw new Error('WebDAV client not initialized')
     }
 
     // webdav 5.x pipes into a PassThrough without forwarding response body errors.
     // Give the restore pipeline the original stream so a disconnect releases the backup lock.
-    const response = await this.instance.customRequest(path.posix.join(this.webdavPath, filename), { method: 'GET' })
+    const response = await this.instance.customRequest(path.posix.join(this.webdavPath, filename), {
+      method: 'GET',
+      signal
+    })
     if (!(response.body instanceof Readable)) throw new Error('Missing WebDAV response stream')
     return response.body
   }

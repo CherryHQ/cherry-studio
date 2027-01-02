@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
@@ -97,6 +98,7 @@ interface BranchPathRow {
   contextId: string | null
   inputContextId: string | null
   locallyHandled: number
+  handoffSuppressed: number
   deliveryStatus: string | null
   messageSnapshot: string | null
   depth: number
@@ -119,6 +121,12 @@ function parseMessageSnapshot(raw: string | null): MessageSnapshot | null {
   } catch {
     return null
   }
+}
+
+function stripThreadPromptMeta(meta: AgentSessionContextRow['runtimeMeta']): AgentSessionContextRow['runtimeMeta'] {
+  if (!meta) return null
+  const { injectedPromptHash: _dropped, ...rest } = meta
+  return Object.keys(rest).length > 0 ? rest : null
 }
 
 class AgentSessionContextService {
@@ -431,7 +439,7 @@ class AgentSessionContextService {
         if (row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')) {
           hasVisibleHistory = true
         }
-        if (lastAssistantSnapshot === null && this.isSettledVisibleRow(row)) {
+        if (lastAssistantSnapshot === null && row.handoffSuppressed !== 1 && this.isSettledVisibleRow(row)) {
           const snapshot = parseMessageSnapshot(row.messageSnapshot)
           if (snapshot) {
             if (row.role === 'assistant') lastAssistantSnapshot = snapshot
@@ -440,13 +448,16 @@ class AgentSessionContextService {
             }
           }
         }
-        for (const ctx of handoffByMessageId.get(row.id) ?? []) pushCandidate(ctx)
-        if (row.contextId) pushCandidate(byId.get(row.contextId))
-        if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
+        if (row.handoffSuppressed !== 1) {
+          for (const ctx of handoffByMessageId.get(row.id) ?? []) pushCandidate(ctx)
+          if (row.contextId) pushCandidate(byId.get(row.contextId))
+          if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
+        }
         if (
           lastSeenIdx < 0 &&
           matchingActiveRow &&
           row.stopHere === 0 &&
+          row.handoffSuppressed !== 1 &&
           (row.contextId === matchingActiveRow.id || row.inputContextId === matchingActiveRow.id)
         ) {
           lastSeenIdx = idx
@@ -519,11 +530,16 @@ class AgentSessionContextService {
     let deltaMessageCount = 0
     if (lastSeenIdx > 0) {
       let locallyHandled = false
+      let handoffSuppressed = false
       for (let i = lastSeenIdx - 1; i >= 0; i -= 1) {
         const row = pathRows[i]
         if (row.stopHere !== 0) continue
-        if (row.role === 'user') locallyHandled = row.locallyHandled === 1
-        if (locallyHandled || !this.isSettledVisibleRow(row)) continue
+        if (row.role === 'user') {
+          locallyHandled = row.locallyHandled === 1
+          handoffSuppressed = row.handoffSuppressed === 1
+        }
+        if (locallyHandled || handoffSuppressed || row.handoffSuppressed === 1 || !this.isSettledVisibleRow(row))
+          continue
         deltaMessageCount += 1
       }
     }
@@ -761,6 +777,7 @@ class AgentSessionContextService {
         context_id,
         input_context_id,
         locally_handled,
+        handoff_suppressed,
         delivery_status,
         message_snapshot,
         depth,
@@ -776,6 +793,7 @@ class AgentSessionContextService {
           m.context_id,
           m.input_context_id,
           coalesce(CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.locallyHandled') END, 0),
+          coalesce(CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.handoffSuppressed') END, 0),
           m.delivery_status,
           m.message_snapshot,
           0,
@@ -814,6 +832,7 @@ class AgentSessionContextService {
           parent.context_id,
           parent.input_context_id,
           coalesce(CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.locallyHandled') END, 0),
+          coalesce(CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.handoffSuppressed') END, 0),
           parent.delivery_status,
           parent.message_snapshot,
           path.depth + 1,
@@ -853,6 +872,7 @@ class AgentSessionContextService {
         context_id AS contextId,
         input_context_id AS inputContextId,
         locally_handled AS locallyHandled,
+        handoff_suppressed AS handoffSuppressed,
         delivery_status AS deliveryStatus,
         message_snapshot AS messageSnapshot,
         depth,
@@ -895,6 +915,28 @@ class AgentSessionContextService {
       row.status !== 'streaming' &&
       (!row.deliveryStatus || row.deliveryStatus === 'consumed')
     )
+  }
+
+  /** Claude resume matches the context's config directory even when the turn has no fork checkpoint. */
+  relocateWorkspaceContextsTx(tx: DbOrTx, workspaceId: string, oldDataRoot: string): void {
+    const oldConfigDir = path.join(oldDataRoot, '.claude')
+    const newConfigDir = application.getPath('feature.agents.claude.root')
+    tx.update(contexts)
+      .set({
+        runtimeMeta: sql`json_set(${contexts.runtimeMeta}, '$.configDir', ${newConfigDir})`,
+        updatedAt: contexts.updatedAt
+      })
+      .where(
+        and(
+          eq(contexts.runtimeKind, 'claude-code'),
+          inArray(
+            contexts.sessionId,
+            tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.workspaceId, workspaceId))
+          ),
+          sql`json_extract(${contexts.runtimeMeta}, '$.configDir') = ${oldConfigDir}`
+        )
+      )
+      .run()
   }
 
   saveCheckpointTx(tx: DbOrTx, contextId: string, messageId: string, checkpoint: RuntimeForkAnchor | unknown): void {
@@ -1591,7 +1633,7 @@ class AgentSessionContextService {
           runtimeKind: parent.runtimeKind,
           durableStoreId: parent.durableStoreId,
           localProviderId: parent.localProviderId,
-          runtimeMeta: parent.runtimeMeta,
+          runtimeMeta: stripThreadPromptMeta(parent.runtimeMeta),
           nativeThreadId,
           status: 'active',
           spawnToolCallId: toolCallId,
@@ -1773,7 +1815,7 @@ class AgentSessionContextService {
       runtimeKind: context.runtimeKind,
       durableStoreId: context.durableStoreId,
       localProviderId: context.localProviderId,
-      runtimeMeta: context.runtimeMeta,
+      runtimeMeta: stripThreadPromptMeta(context.runtimeMeta),
       nativeThreadId: uuid(),
       status: 'pending',
       handoffCutoffMessageId: cutoff,
@@ -1935,6 +1977,66 @@ class AgentSessionContextService {
     })
     this.notifyReclaimable(result.superseded)
     return result
+  }
+
+  /** Persist the digest of the latest fallback `<agent_instructions>` delivered to a native thread. */
+  setInjectedPromptHash(id: string, injectedPromptHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedPromptHash ?? '') === injectedPromptHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedPromptHash) nextMeta.injectedPromptHash = injectedPromptHash
+      else delete nextMeta.injectedPromptHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
+  /** Persist the digest of the latest `<agent_identity>` snapshot delivered to a native thread. */
+  setInjectedIdentityHash(id: string, injectedIdentityHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedIdentityHash ?? '') === injectedIdentityHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedIdentityHash) nextMeta.injectedIdentityHash = injectedIdentityHash
+      else delete nextMeta.injectedIdentityHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
+  /** Persist the digest of the latest `<attached_skills>` snapshot delivered to a native thread. */
+  setInjectedSkillsHash(id: string, injectedSkillsHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedSkillsHash ?? '') === injectedSkillsHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedSkillsHash) nextMeta.injectedSkillsHash = injectedSkillsHash
+      else delete nextMeta.injectedSkillsHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
   }
 
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */

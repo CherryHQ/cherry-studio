@@ -406,8 +406,9 @@ the wrapper's SVG selector. A size on the wrapper alone does not resize its SVG.
 button text color through `[&_.lucide:not(.lucide-custom)]:text-current`. This selector can override a foreground
 utility placed directly on the icon.
 
-For an intentionally different icon color, put **both** `lucide-custom` and the semantic foreground utility on the
-icon. For the built-in loading spinner, pass both through `loadingIconClassName`:
+For an intentionally different icon color, prefer [`<Icon />`](#icon) with a semantic `tone` (which adds
+`lucide-custom` and `strokeWidth={1.5}` automatically), or put **both** `lucide-custom` and the semantic foreground
+utility on the icon. For the built-in loading spinner, pass both through `loadingIconClassName`:
 
 ```tsx
 <Button variant="outline" loading={loading} loadingIconClassName="lucide-custom text-muted-foreground">
@@ -420,6 +421,40 @@ Use the same classes for conditional replacement icons and custom `loadingIcon` 
 when the icon should inherit the button variant's text color, such as a primary or destructive action. Avoid
 hard-coded colors, `!important`, or page-level SVG overrides to bypass this contract.
 
+### Icon
+
+Shared UI icon primitive that owns Cherry Studio's default icon scale (`xs`: 12px, `sm`: 14px, `md`: 16px, `lg`: 20px,
+`xl`: 24px), stroke weight (`DEFAULT_ICON_STROKE_WIDTH = 1.5`), and semantic tone contract.
+
+```tsx
+import { FileDiff } from 'lucide-react'
+import { Icon } from '@cherrystudio/ui'
+
+<Icon icon={FileDiff} size="sm" tone="muted" />
+```
+
+- Non-default `tone` values (`muted`, `info`, `success`, `warning`, `error`, `destructive`) automatically apply
+  `lucide-custom` alongside the semantic text token so `Button` does not override them.
+- Decorative icons default to `aria-hidden="true"`; pass `aria-label` to expose `role="img"`.
+- `GenUiIcon` builds on this same contract so plugin and GenUI icons match host stroke weight and sizing without
+  encoding visual tokens in layout helpers.
+
+### Icon
+
+Shared UI icon primitive that applies Cherry Studio's size tokens (`xs` `12px`, `sm` `14px`, `md` `16px`, `lg` `20px`, `xl` `24px`), default stroke width (`1.5`), semantic foreground tones (`default`, `muted`, `primary`, `info`, `success`, `warning`, `error`, `destructive`), and accessibility defaults (`aria-hidden` unless `aria-label` is supplied).
+
+```tsx
+import { Icon } from '@cherrystudio/ui'
+import { CheckCircle2, RefreshCw } from 'lucide-react'
+
+<Icon icon={CheckCircle2} size="sm" tone="success" />
+<Icon icon={RefreshCw} size="sm" className={cn(refreshing && 'motion-safe:animate-spin')} />
+```
+
+- Non-default `tone` values automatically include `lucide-custom` so semantic colors are preserved inside `Button` and other containers.
+- Use `<Icon />` for standalone semantic/status icons, cross-boundary plugin/GenUI icons, and any icon that would otherwise combine manual `size-*`, `strokeWidth`, and `lucide-custom text-*` classes.
+- Plain Lucide icons placed directly inside container primitives that already govern size and `currentColor` (`Button`, `ItemMedia`, menus) do not need an extra `<Icon />` wrapper.
+
 ### Input
 
 The Shadcn-compatible native input primitive.
@@ -430,11 +465,33 @@ The Shadcn-compatible native input primitive.
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
 
+### Composer
+
+Branded lightweight composer shell for comment boxes, reply drafts, and plugin inputs. Composes `Composer`,
+`ComposerHeader`, `ComposerInput`, `ComposerFooter`, `ComposerTools`, and `ComposerSubmit`.
+
+- Owns `--composer-surface`, border radius, focus-visible ring/halo, borderless auto-sizing input padding, and
+  `Cmd/Ctrl+Enter` submission.
+- Supports `size` (`default` | `sm`) and `layout` (`stacked` | `inline`).
+- `ComposerSubmit` renders a circular icon send button when given no children (supply `aria-label`) or a labeled
+  primary button when given children.
+- Keep consumer `className` on `Composer` limited to outer layout positioning (e.g. width/margin); do not restyle
+  its surface, border, radius, or padding.
+
 ### ControlRow and ControlSlot
 
 Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside label text, instead of `items-center` (which slides the control to the middle when the label wraps) or `items-start` with manual `mt-*` / `translate-y-*` offsets.
 
 - `ControlRow` aligns items to the top (`items-start`) and wraps the `control` prop inside `ControlSlot`, which sets `height: 1lh` (`h-[1lh]`) and centers the control vertically against the first line of text at any control size, font size, or line height.
+
+### Item
+
+List-row primitive (`Item`, `ItemGroup`, `ItemMedia`, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions`,
+`itemVariants`, `itemMediaVariants`).
+
+- Use `size="compact"` (`min-h-7 flex-nowrap gap-2 px-3 py-1 text-[13px] leading-5`) with
+  `<ItemMedia variant="icon-compact">` (`14px` / `1.5` stroke leading icon) for dense desktop rows such as Agent
+  Overview entries, keeping left inset (`12px`) and icon-to-label spacing (`8px`) consistent across sections.
 - By default `ControlRow` renders a `<label>`. Pass `as="div"` when linking explicitly via `id`/`htmlFor` (e.g. with `<Label>` or when the text includes links/buttons).
 - Put typography utilities (`text-*`, `leading-*`) on `ControlRow` rather than only on a child text node so `ControlSlot`'s `1lh` matches line 1 of the label.
 - Use `ControlSlot` directly for additional leading inline items (such as an icon beside a checkbox) or inside `Field orientation="horizontal"`.

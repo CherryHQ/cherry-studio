@@ -32,13 +32,16 @@ it('accepts page reads but rejects a cache override even for an untyped caller',
 function listPage(
   route: 'inbox' | 'issues',
   list: (input: { query?: string }) => Promise<unknown>,
-  links: () => string[] = () => []
+  links: () => string[] = () => [],
+  avatars?: (urls: string[]) => Promise<(string | null)[]>
 ) {
   const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
   return openPage(route, { account: 'github.com::alice' }, async (url, intent) => {
     if (url !== '/model') throw new Error('Unexpected command')
     const { method, input } = await parsePageCall(pageContract, intent)
     switch (method) {
+      case 'avatar.read':
+        return avatars?.(input.urls)
       case 'auth.status':
         return { installed: true, authenticated: true, host: 'github.com', username: 'alice' }
       case 'inbox.list':
@@ -59,6 +62,51 @@ function listPage(
     }
   })
 }
+
+it.each(['issues', 'inbox'] as const)('distinguishes a pending %s list from an empty result', async (route) => {
+  const list = Promise.withResolvers<unknown>()
+  listPage(route, () => list.promise)
+  const empty = labels[route === 'issues' ? 'issues.empty' : 'inbox.empty']
+  const loading = await screen.findByRole('status', { name: labels['common.loading'] })
+  expect(screen.queryByText(empty)).toBeNull()
+  await act(async () => list.resolve({ items: [] }))
+  await screen.findByText(empty)
+  expect(loading.isConnected).toBe(false)
+})
+
+it('shows the viewer and author through a single page read and keeps an initial if an avatar fails', async () => {
+  const url = 'https://avatars.githubusercontent.com/u/1?v=4'
+  const missing = 'https://avatars.githubusercontent.com/u/2?v=4'
+  const png = 'data:image/png;base64,iVBORw0KGgo='
+  const load = vi.fn(async (urls: string[]) => urls.map((key) => (key === url ? png : null)))
+  vi.stubGlobal(
+    'Image',
+    class extends EventTarget {
+      src = ''
+      complete = true
+      get naturalWidth() {
+        return this.src === png ? 16 : 0
+      }
+    }
+  )
+  listPage(
+    'inbox',
+    async () => ({
+      viewerAvatarUrl: url,
+      items: [
+        makePrItem(42, { author: 'alice', authorAvatarUrl: url }),
+        makePrItem(43, { author: 'bob', authorAvatarUrl: missing })
+      ]
+    }),
+    undefined,
+    load
+  )
+  await waitFor(() => expect(screen.getAllByRole('img', { name: 'alice' })).toHaveLength(2))
+  for (const image of screen.getAllByRole('img', { name: 'alice' })) expect(image.getAttribute('src')).toBe(png)
+  expect(screen.getByLabelText('bob').textContent).toBe('b')
+  expect(load).toHaveBeenCalledTimes(1)
+  expect(load.mock.calls[0][0].sort()).toEqual([url, missing])
+})
 
 it.each([[], [item(31, title)]].map((items) => ({ items })))(
   'keeps a partial inbox distinct from an empty one (%#)',

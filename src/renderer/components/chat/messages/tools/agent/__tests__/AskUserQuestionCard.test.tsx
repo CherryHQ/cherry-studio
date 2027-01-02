@@ -68,6 +68,13 @@ describe('AskUserQuestionCard', () => {
     const answer = await screen.findByText('Postgres')
     expect(answer).toBeVisible()
     expect(screen.getByText('agent.askUserQuestion.answered')).toBeVisible()
+
+    // The answered box reads in the success family, not the brand colour that sits next to error (#26612).
+    const box = answer.parentElement as HTMLElement
+    expect(box.className).toContain('border-success-border')
+    expect(box.className).toContain('bg-success-subtle')
+    expect(box.className).not.toContain('primary')
+    expect(answer.className).toContain('text-success-subtle-foreground')
   })
 
   it('renders recommended answered options with a trailing icon and leaves custom answers untouched', async () => {

@@ -49,14 +49,14 @@ flowchart TD
   Compact -->|Unsupported| Text[Text only, no actions]
   Host --> Fallback[Current fallback document]
   Fallback --> Reader
-  Host -->|Display props| Worker[Approved React Worker]
+  Host -->|Display props| Worker[Verified package Worker]
   Worker -->|Frame and local event IDs| Check[Host checks against fallback]
   Check -->|Accepted nodes| Reader
   Check -->|Failure| Fallback
   Reader --> UI[Themed host controls]
   UI -->|Built-in edit| Local[State in this mount]
   UI -->|Current local event ID| Worker
-  UI -->|Bound plugin selection| Main[Main validates reference]
+  UI -->|Bound plugin action| Main[Main validates reference]
   UI -->|Explicit chat submission| Send[Chat validates message]
 ```
 
@@ -91,7 +91,7 @@ flowchart TD
 
 保留 `Icon.name` 作为可移植的降级图标，继续读取已有的 `pull-request` 和 `create-pull-request`。可选的 `symbol` 用短横线分隔的小写名称指定本地图标，例如 `git-branch`。读取器只从本地图标库解析，找不到就显示 `name`，插件无需向协议逐个登记图标。入口图标由宿主按贡献解析。插件能否展示自己的 Logo 不再取决于[内容图标目录](../../../../packages/gen-ui-protocol/src/catalog.ts)。现有对话图片规则与包图标保持独立。
 
-下面两个按钮可以在同一获准 Worker 中使用。第一个改变可见行，第二个请求服务端降级视图中已经展示的那个动作。
+下面两个按钮可以在同一个 Worker 中使用。第一个改变可见行，第二个请求服务端降级视图中已经展示的那个动作。
 
 ```tsx
 <ui.Stack id="actions" gap="xs">
@@ -100,11 +100,13 @@ flowchart TD
 </ui.Stack>
 ```
 
-本地回调留在 Worker 内。宿主仅在对应帧仍显示时才能回传临时事件 ID。对于绑定按钮，宿主对照当前插槽的降级视图核对 ID、标签和完整的 `actionRef`，恢复已批准的内容，保留符合规则的分组。只有用户实际激活控件时才进入 `plugin.surface.select`。目标、RPC 客户端和凭据留在服务端。内容文档和 Worker 帧均不能指定要执行的程序。
+本地回调留在 Worker 内。宿主仅在对应帧仍显示时才能回传临时事件 ID。对于绑定按钮，宿主对照当前插槽的降级视图核对 ID、标签和完整的 `actionRef`，恢复已批准的内容，保留符合规则的分组。只有用户实际激活控件时才进入 `plugin.surface.invoke`。目标、RPC 客户端和凭据留在服务端。内容文档和 Worker 帧均不能指定要执行的程序。
 
 ## 兼容性与迁移
 
-保留[协议核心](2026-12-14-gen-ui-protocol-core-module.md)、现有 TSX 转换、Worker 授权和[恢复规则](2026-12-27-plugin-slot-web-worker.md)。插槽适配器兼容旧图标名称。读取器保留已发布的图标名称、旧版标量行和原始 `render_ui` 参数。无需改写文档、增加求值器、RPC 分发器或后端服务。
+[插槽适配层](2026-12-31-plugin-slot-interactions.md)解析每个命令声明的字段，计入默认值和用户明确清空的值。`plugin.surface.invoke` 传递准确的引用和相应字段值。内容协议不携带操作目标或可执行逻辑。
+
+保留[协议核心](2026-12-14-gen-ui-protocol-core-module.md)、现有 TSX 转换、Worker 校验和[恢复规则](2026-12-27-plugin-slot-web-worker.md)。插槽适配器兼容旧图标名称。读取器保留已发布的图标名称、旧版标量行和原始 `render_ui` 参数。无需改写文档、增加求值器、RPC 分发器或后端服务。
 
 ## 后果
 

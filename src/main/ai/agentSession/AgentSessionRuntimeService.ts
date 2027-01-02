@@ -6,10 +6,12 @@ import { isToolUIPart } from 'ai'
 import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
-import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
+import { hasProductInputId, runtimeId, type SubmitResult, type ThreadContextUsage } from '@cherrystudio/agent-runtime'
 import { isAgentFullAccessMode, requiresPermissionConfirmation } from '@cherrystudio/agent-runtime/cli'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -33,6 +35,7 @@ import {
   enqueueToolMediaBackfill,
   TOOL_MEDIA_BACKFILL_JOB
 } from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
+import { resolveAgentContextWindow } from '@main/ai/runtime/agentContextWindow'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -244,6 +247,13 @@ import {
 import { AgentSessionUsageAttribution } from './AgentSessionUsageAttribution'
 import { childTimelines } from './childTimelines'
 import { validateEditedInput } from './editInput'
+import {
+  DEFAULT_HANDOFF_MAX_TOKENS,
+  estimateCurrentTurnInputTokensBpe,
+  evaluateHandoffBudget,
+  type HandoffBudgetDecision
+} from './handoffBudget'
+import { applyInlineHandoffGuard } from './inlineHandoffGuard'
 import { resolveLocalContext, resolveLocalLaunch, resolveLocalSessionBinding } from './localContext'
 import {
   bindNativeInput,
@@ -255,9 +265,9 @@ import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBac
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
 import {
-  readHistoryForDirective,
-  readSessionHistory,
-  type ReadSessionHistoryNativeUsage,
+  readHistoryForDirectiveWithManifest,
+  readSessionHistoryWithManifest,
+  type ReadSessionHistoryOptions,
   type ReadSessionHistoryTargetModel
 } from './sessionHistory'
 import { previewSessionTransition, resolveTargetAgentRuntime, resolveTurnHandover } from './sessionTransition'
@@ -498,6 +508,8 @@ type AgentSessionRuntimeEntry = {
   deferredPlacements?: (readonly string[])[]
   recoveryHeadless?: boolean
   compactionAnchorId?: string
+  /** One-shot rollover exclusion passed to the next driver connect without detaching the old context. */
+  pendingRolloverExcludeContextId?: string
   /** Native answers can arrive while their queued placement still awaits a reply. */
   pendingRunCheckpoints?: Map<string, RuntimeForkAnchor>
   /** Pending input outcomes share one aggregate per Run provisionally settled by a queued placement. */
@@ -597,7 +609,6 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'ClaudeCodeProcessManager',
   'ClaudeCodeWarmQueryManager',
   'AutomationReplService',
-  'LocalAgentMcpBridgeService',
   'TerminalService',
   'AgentTaskNotificationService',
   'AgentWorkspaceStorageService',
@@ -756,6 +767,12 @@ export class AgentSessionRuntimeService extends BaseService {
     this._onLocalSessionUpdated.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
+  /** Calibrated runtime static overhead (tokens) keyed by backend + workspace from confirmed ThreadContextUsage breakdowns. */
+  private readonly observedRuntimeOverhead = new Map<string, number>()
+  private readonly confirmedContextUsageByContext = new Map<
+    string,
+    { readonly modelId?: string; readonly epoch: number; readonly usage: ThreadContextUsage }
+  >()
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -875,6 +892,21 @@ export class AgentSessionRuntimeService extends BaseService {
         void this.handleAgentUpdated(agentId, updates, agent).catch((error) => {
           logger.warn('Failed to apply live agent policy update', { agentId, error })
         })
+      })
+    )
+    this.registerDisposable(
+      agentGlobalSkillService.onGlobalEnabledChanged(() => {
+        const cache = application.get('CacheService')
+        for (const entry of this.entries.values()) {
+          if (entry.agentType !== 'local') continue
+          const agent = agentService.getAgent(entry.agentId)
+          if (agent?.type !== 'local') continue
+          cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
+          void this.refreshSessionCommands(entry.sessionId).catch(() => {})
+          void this.reconcileEntryConnection(entry, agent).catch((error) =>
+            logger.warn('Global skill toggle reconcile failed', { sessionId: entry.sessionId, error })
+          )
+        }
       })
     )
     this.registerDisposable(
@@ -2008,7 +2040,9 @@ export class AgentSessionRuntimeService extends BaseService {
         )
       )
     }
-    if (capabilities?.liveCatalog) {
+    const hasStagedFollowups =
+      agent.type === 'pi-durable' && agentSessionMessageService.stagedFollowups(sessionId).length > 0
+    if (capabilities?.liveCatalog || hasStagedFollowups) {
       await this.prepareBranch(sessionId, head)
       if (agentSessionMessageService.captureHead(sessionId) !== head) return []
       const previousEntry = this.entries.get(sessionId)
@@ -2026,7 +2060,7 @@ export class AgentSessionRuntimeService extends BaseService {
         this.currentConnection(entry) === connection &&
         !entry.closing
       ) {
-        const forceReload = capabilities.liveCatalog === 'query' && previousConnection === connection
+        const forceReload = capabilities?.liveCatalog === 'query' && previousConnection === connection
         const commands = await connection.getSupportedCommands?.(forceReload || undefined)
         if (
           this.currentConnection(entry) !== connection ||
@@ -2272,9 +2306,21 @@ export class AgentSessionRuntimeService extends BaseService {
    */
   private async handleAgentUpdated(agentId: string, updates: UpdateAgentDto, agent: AgentEntity): Promise<void> {
     const modelEdited = Object.prototype.hasOwnProperty.call(updates, 'model')
+    const localProfileChanged =
+      agent.type === 'local' &&
+      (Object.prototype.hasOwnProperty.call(updates, 'skillUpdates') ||
+        Object.prototype.hasOwnProperty.call(updates, 'mcps') ||
+        Object.prototype.hasOwnProperty.call(updates, 'instructions') ||
+        Object.prototype.hasOwnProperty.call(updates, 'disabledTools') ||
+        Object.prototype.hasOwnProperty.call(updates, 'configuration'))
+    const cache = localProfileChanged ? application.get('CacheService') : undefined
     const reconciles: Promise<void>[] = []
     for (const entry of this.entries.values()) {
       if (entry.agentId !== agentId) continue
+      if (cache) {
+        cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
+        void this.refreshSessionCommands(entry.sessionId).catch(() => {})
+      }
 
       // A cleared model (`PATCH { model: null }`) is unroutable only when no
       // session override remains — a session with its own model stays routable.
@@ -3845,7 +3891,9 @@ export class AgentSessionRuntimeService extends BaseService {
     for (const failed of [...(this.failedClosures.get(entry.sessionId) ?? [])]) {
       await this.closeRuntimeConnection(failed, entry.sessionId, entry.agentType === 'pi-durable')
     }
-    this.hydrateResumeToken(entry)
+    const excludeContextId = entry.pendingRolloverExcludeContextId
+    entry.pendingRolloverExcludeContextId = undefined
+    if (!excludeContextId) this.hydrateResumeToken(entry)
     if (!this.isCurrentEntry(entry)) return false
     // A prewarmed native session belongs to its original directory, even before the first input.
     if (entry.localWorkingDirectory && entry.localWorkingDirectory !== target.localWorkingDirectory) {
@@ -3867,9 +3915,13 @@ export class AgentSessionRuntimeService extends BaseService {
       useAgentDefaultModel: target.useAgentDefaultModel,
       ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
       ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
-      resumeToken: entry.lastResumeToken,
+      ...(excludeContextId
+        ? { excludeContextId }
+        : {
+            resumeToken: entry.lastResumeToken,
+            nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead)
+          }),
       trace: this.sessionTraceContext(entry, target.modelId),
-      nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
       ...(entry.agentType === 'local'
@@ -4733,6 +4785,7 @@ export class AgentSessionRuntimeService extends BaseService {
           }
         }
       }
+      if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
       const notice = await connection.executeCommand({ command, args: invocation.args, requestId, branchHead })
       return { accepted: notice?.severity !== 'error', ...discovered, ...(notice && { notice }) }
     } catch (error) {
@@ -5210,7 +5263,10 @@ export class AgentSessionRuntimeService extends BaseService {
           const result = await read.call(connection)
           if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return undefined
           if (epoch !== entry.contextUsageEpoch || refresh.pending) continue
-          if (result.status === 'unknown' && result.error.code === 'context-changed') return undefined
+          if (result.status === 'unknown' && result.error.code === 'context-changed') {
+            if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
+            return undefined
+          }
           this.persistContextUsage(entry, result)
           return result
         }
@@ -5227,6 +5283,9 @@ export class AgentSessionRuntimeService extends BaseService {
   private invalidateContextUsage(entry: AgentSessionRuntimeEntry, options?: { clearPersisted?: boolean }): void {
     entry.prediction?.controller.abort()
     entry.contextUsageEpoch = (entry.contextUsageEpoch ?? 0) + 1
+    const contextId = this.currentConnection(entry)?.contextId
+    if (contextId) this.confirmedContextUsageByContext.delete(contextId)
+    if (this.entries.get(entry.sessionId) !== entry) return
     application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
     if (options?.clearPersisted) {
       try {
@@ -5249,7 +5308,24 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
+    const connection = this.currentConnection(entry)
+    const contextId = connection?.contextId
+    if (result.status !== 'confirmed' || entry.contextUsageModel !== entry.modelId) {
+      if (contextId) this.confirmedContextUsageByContext.delete(contextId)
+    }
     if (entry.contextUsageModel !== entry.modelId) return
+    if (result.status === 'confirmed') {
+      this.recordObservedRuntimeOverhead(entry, result.value)
+      // Pull-capable runtimes read fresh revisions via `getContextUsage()`; cache only push-only connections.
+      if (contextId && !connection?.getContextUsage) {
+        this.confirmedContextUsageByContext.set(contextId, {
+          modelId: entry.modelId,
+          epoch: entry.contextUsageEpoch ?? 0,
+          usage: result.value
+        })
+      }
+    }
+    if (this.entries.get(entry.sessionId) !== entry) return
     const snapshot = {
       modelId: entry.modelId,
       sessionId: entry.sessionId,
@@ -5267,6 +5343,83 @@ export class AgentSessionRuntimeService extends BaseService {
         logger.warn('Failed to persist agent session context usage', { sessionId: entry.sessionId, error })
       }
     }
+  }
+
+  private runtimeOverheadKey(entry: AgentSessionRuntimeEntry): string {
+    let workspaceKey = entry.localWorkingDirectory ?? ''
+    if (!workspaceKey) {
+      try {
+        const session = agentSessionService.getById(entry.sessionId)
+        workspaceKey = session.workspaceId ?? session.workspace?.path ?? ''
+      } catch {
+        workspaceKey = ''
+      }
+    }
+    return `${entry.agentType}:${workspaceKey}`
+  }
+
+  private supportedSlashCommandNames(entry: AgentSessionRuntimeEntry): Set<string> {
+    const names = new Set<string>()
+    const addCommand = (command: { name: string; aliases?: readonly string[] }) => {
+      names.add(command.name.toLowerCase())
+      for (const alias of command.aliases ?? []) names.add(alias.toLowerCase())
+    }
+    const cached = application.get('CacheService').getShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
+    for (const command of cached ?? []) {
+      if (command.source === 'offline' && !command.builtin) continue
+      addCommand(command)
+    }
+    const parsedType = AgentTypeSchema.safeParse(entry.agentType)
+    if (parsedType.success) {
+      for (const command of this.builtinCommands(parsedType.data)) addCommand(command)
+    }
+    return names
+  }
+
+  private recordObservedRuntimeOverhead(entry: AgentSessionRuntimeEntry, usage: ThreadContextUsage): void {
+    const categories = usage.breakdown?.categories
+    if (!categories?.length) return
+    let nonMessageIncluded = 0
+    let sawNonMessage = false
+    for (const category of categories) {
+      if (category.occupancy !== 'included' || category.key === 'messages') continue
+      sawNonMessage = true
+      if (Number.isFinite(category.tokens) && category.tokens >= 0) nonMessageIncluded += category.tokens
+    }
+    if (sawNonMessage && nonMessageIncluded > 0) {
+      this.observedRuntimeOverhead.set(this.runtimeOverheadKey(entry), nonMessageIncluded)
+    }
+  }
+
+  private async readConfirmedContextUsage(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection,
+    effectiveModelId?: string
+  ): Promise<ThreadContextUsage | undefined> {
+    if (connection.getContextUsage) {
+      const epochBeforeRead = entry.contextUsageEpoch ?? 0
+      const liveUsage = await connection.getContextUsage().catch(() => undefined)
+      if (
+        !this.isCurrentEntry(entry) ||
+        this.currentConnection(entry) !== connection ||
+        (entry.contextUsageEpoch ?? 0) !== epochBeforeRead
+      ) {
+        return undefined
+      }
+      if (liveUsage?.status === 'confirmed') {
+        this.recordObservedRuntimeOverhead(entry, liveUsage.value)
+        return liveUsage.value
+      }
+      // Fail closed when a pull-capable runtime cannot confirm the current native context revision.
+      if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
+      return undefined
+    }
+    if (!connection.contextId) return undefined
+    const cached = this.confirmedContextUsageByContext.get(connection.contextId)
+    if (cached && cached.modelId === effectiveModelId && cached.epoch === (entry.contextUsageEpoch ?? 0)) {
+      return cached.usage
+    }
+    return undefined
   }
 
   /**
@@ -5762,6 +5915,233 @@ export class AgentSessionRuntimeService extends BaseService {
       if (!this.isCurrentEntry(entry) || this.currentTurn(entry) !== turn || !this.isTurnLive(entry, turn)) return
       if (isAgentSessionRuntimeTurnAdmitted(entry.runtimeState, turn)) return
     }
+
+    const db = application.get('DbService').getDb()
+    const currentAgent = agentService.getAgent(entry.agentId)
+    let connection = this.currentConnection(entry)
+    if (!connection) throw new Error('Agent runtime connection unavailable')
+
+    const sanitizedParts = stripContextHandoffPart(turn.userMessage.data?.parts ?? [])
+    const outboundMessage =
+      sanitizedParts.length !== (turn.userMessage.data?.parts?.length ?? 0)
+        ? { ...turn.userMessage, data: { ...turn.userMessage.data, parts: sanitizedParts } }
+        : turn.userMessage
+
+    const resolveTargetSync = (conn: AgentRuntimeConnection) => {
+      if (!currentAgent || !turn.taskIds.includes(turn.userMessage.id) || !isLiveRuntimeKind(currentAgent.type)) {
+        return { resolved: true as const, target: undefined }
+      }
+      if (currentAgent.type === 'pi-durable') {
+        return {
+          resolved: true as const,
+          target: {
+            kind: 'pi-durable' as const,
+            agentId: currentAgent.id,
+            agentUpdatedAt: currentAgent.updatedAt
+          }
+        }
+      }
+      if (currentAgent.type === 'local') {
+        let localProviderId: string | null = currentAgent.localRuntime?.providerId ?? null
+        try {
+          localProviderId = agentProviderService.getProjection(currentAgent.id)?.providerId ?? localProviderId
+        } catch {
+          // Fall back to embedded localRuntime.providerId when provider binding is absent.
+        }
+        return {
+          resolved: true as const,
+          target: {
+            kind: 'local' as const,
+            agentId: currentAgent.id,
+            agentUpdatedAt: currentAgent.updatedAt,
+            localProviderId
+          }
+        }
+      }
+      if (conn.contextId) {
+        try {
+          const active = childContexts.context(conn.contextId)
+          if (active.runtimeKind === 'claude-code') {
+            return {
+              resolved: true as const,
+              target: {
+                kind: 'claude-code' as const,
+                agentId: currentAgent.id,
+                agentUpdatedAt: currentAgent.updatedAt,
+                claudeConfigDir: active.runtimeMeta?.configDir ?? null
+              }
+            }
+          }
+        } catch {
+          // Fall through to async configDir resolution when context row is absent.
+        }
+      }
+      return { resolved: false as const, target: undefined }
+    }
+
+    const resolveHandoverForConnection = async (conn: AgentRuntimeConnection) => {
+      const sync = resolveTargetSync(conn)
+      const target = sync.resolved
+        ? sync.target
+        : currentAgent && turn.taskIds.includes(turn.userMessage.id)
+          ? await resolveTargetAgentRuntime(entry.sessionId, currentAgent, {
+              headless: turn.headless === true,
+              activeContextId: conn.contextId
+            })
+          : undefined
+      return currentAgent && target
+        ? resolveTurnHandover(db, {
+            sessionId: entry.sessionId,
+            userMessageId: turn.userMessage.id,
+            agent: currentAgent,
+            target,
+            admittedContextId: conn.contextId
+          })
+        : undefined
+    }
+
+    const effectiveModelId = turn.modelId ?? entry.modelId
+    const targetModel = this.resolveHandoffTargetModel(db, effectiveModelId, entry.agentType)
+    const runtimeKind = isLiveRuntimeKind(entry.agentType) ? entry.agentType : undefined
+    const modelContextWindow = targetModel ? resolveAgentContextWindow(targetModel.model) : undefined
+    const maxOutputTokens = targetModel?.model.maxOutputTokens
+    const observedOverheadTokens = this.observedRuntimeOverhead.get(this.runtimeOverheadKey(entry))
+
+    const syncTarget = resolveTargetSync(connection)
+    let resolvedHandover =
+      syncTarget.resolved && currentAgent && syncTarget.target
+        ? resolveTurnHandover(db, {
+            sessionId: entry.sessionId,
+            userMessageId: turn.userMessage.id,
+            agent: currentAgent,
+            target: syncTarget.target,
+            admittedContextId: connection.contextId
+          })
+        : undefined
+    let handoverResolved = syncTarget.resolved
+
+    let confirmedUsage: ThreadContextUsage | undefined
+    let currentTurnInputTokens: number | undefined
+    let budgetDecision: HandoffBudgetDecision | undefined
+
+    // Only delta handoffs can roll over before `turn-admitted`; keep ordinary reuse / cold-start
+    // turns synchronously admitted without introducing extra microtask hops before `turn-admitted`.
+    if (resolvedHandover?.history.kind === 'delta' && connection.contextId) {
+      currentTurnInputTokens = await estimateCurrentTurnInputTokensBpe(outboundMessage.data?.parts, {
+        systemReminder: turn.systemReminder === true
+      })
+      if (
+        !this.isCurrentEntry(entry) ||
+        entry.stopping ||
+        this.currentTurn(entry) !== turn ||
+        !this.isTurnLive(entry, turn) ||
+        this.currentConnection(entry) !== connection
+      )
+        return
+
+      confirmedUsage = await this.readConfirmedContextUsage(entry, connection, effectiveModelId)
+      if (
+        !this.isCurrentEntry(entry) ||
+        entry.stopping ||
+        this.currentTurn(entry) !== turn ||
+        !this.isTurnLive(entry, turn) ||
+        this.currentConnection(entry) !== connection
+      )
+        return
+
+      budgetDecision = evaluateHandoffBudget({
+        mode: 'delta',
+        modelContextWindow,
+        maxOutputTokens,
+        maxTokensCap: resolvedHandover.history.maxTokens,
+        contextUsage: confirmedUsage,
+        runtimeKind,
+        observedOverheadTokens,
+        currentTurnInputTokens
+      })
+
+      // Single-shot pre-admission rollover strictly before `turn-admitted` when a `resume_with_delta`
+      // context lacks useful headroom and a fresh context provides strictly more room.
+      // Never detach `oldContextId` globally: sibling branches sharing it keep their native continuation,
+      // and `activateContextTx` reclaims unreferenced same-backend roots automatically while preserving nativeThreadId.
+      if (budgetDecision.mode === 'rollover-fresh') {
+        const oldContextId = connection.contextId
+        logger.info('Rolling over near-full resume_with_delta context to a fresh context before admission', {
+          sessionId: entry.sessionId,
+          oldContextId,
+          deltaHeadroom: budgetDecision.deltaHeadroom,
+          freshHeadroom: budgetDecision.freshHeadroom
+        })
+        this.invalidateContextUsage(entry)
+        entry.lastResumeToken = undefined
+        entry.pendingRolloverExcludeContextId = oldContextId
+        this.closeConnectionAsync(entry)
+        try {
+          if (!(await this.ensureConnection(entry))) return
+        } finally {
+          if (entry.pendingRolloverExcludeContextId === oldContextId) {
+            entry.pendingRolloverExcludeContextId = undefined
+          }
+        }
+        if (
+          !this.isCurrentEntry(entry) ||
+          entry.stopping ||
+          this.currentTurn(entry) !== turn ||
+          !this.isTurnLive(entry, turn)
+        )
+          return
+        for (
+          let nextConnection = this.currentConnection(entry);
+          nextConnection?.claimLocalContext;
+          nextConnection = this.currentConnection(entry)
+        ) {
+          if (nextConnection.claimLocalContext(turn.userMessage.id)) break
+          this.closeConnectionAsync(entry)
+          if (!(await this.ensureConnection(entry))) return
+          if (
+            !this.isCurrentEntry(entry) ||
+            entry.stopping ||
+            this.currentTurn(entry) !== turn ||
+            !this.isTurnLive(entry, turn)
+          )
+            return
+        }
+        const rolledConnection = this.currentConnection(entry)
+        if (!rolledConnection) throw new Error('Agent runtime connection unavailable after capacity rollover')
+        connection = rolledConnection
+        resolvedHandover = await resolveHandoverForConnection(connection)
+        handoverResolved = true
+        if (
+          !this.isCurrentEntry(entry) ||
+          entry.stopping ||
+          this.currentTurn(entry) !== turn ||
+          !this.isTurnLive(entry, turn) ||
+          this.currentConnection(entry) !== connection
+        )
+          return
+        confirmedUsage = await this.readConfirmedContextUsage(entry, connection, effectiveModelId)
+        if (
+          !this.isCurrentEntry(entry) ||
+          entry.stopping ||
+          this.currentTurn(entry) !== turn ||
+          !this.isTurnLive(entry, turn) ||
+          this.currentConnection(entry) !== connection
+        )
+          return
+        budgetDecision = evaluateHandoffBudget({
+          mode: 'fresh',
+          modelContextWindow,
+          maxOutputTokens,
+          maxTokensCap:
+            resolvedHandover?.history.kind === 'full' ? resolvedHandover.history.maxTokens : DEFAULT_HANDOFF_MAX_TOKENS,
+          contextUsage: confirmedUsage,
+          runtimeKind,
+          observedOverheadTokens,
+          currentTurnInputTokens
+        })
+      }
+    }
+
     this.applyRuntimeStateEvent(entry, { type: 'turn-admitted', turn })
     // A fresh request starts clean — drop status left over from the previous turn.
     this.clearApiRetry(entry)
@@ -5773,63 +6153,78 @@ export class AgentSessionRuntimeService extends BaseService {
     const before = this.notifyTurnBefore(entry, turn, 'before-send')
     await this.refreshTurnTraceContext(entry, turn)
     // A Stop during the await must not reach a connection that it leaves open.
-    if (entry.stopping || !this.isTurnLive(entry, turn)) return
-    const connection = this.currentConnection(entry)
-    if (!connection) throw new Error('Agent runtime connection unavailable')
-    const db = application.get('DbService').getDb()
-    const currentAgent = agentService.getAgent(entry.agentId)
-    const target =
-      currentAgent && turn.taskIds.includes(turn.userMessage.id)
-        ? await resolveTargetAgentRuntime(entry.sessionId, currentAgent, {
-            headless: turn.headless === true,
-            activeContextId: connection.contextId
-          })
-        : undefined
-    const resolvedHandover =
-      currentAgent && target
-        ? resolveTurnHandover(db, {
-            sessionId: entry.sessionId,
-            userMessageId: turn.userMessage.id,
-            agent: currentAgent,
-            target,
-            admittedContextId: connection.contextId
-          })
-        : undefined
+    if (
+      !this.isCurrentEntry(entry) ||
+      entry.stopping ||
+      this.currentTurn(entry) !== turn ||
+      !this.isTurnLive(entry, turn) ||
+      this.currentConnection(entry) !== connection
+    )
+      return
 
-    const effectiveModelId = turn.modelId ?? entry.modelId
-    const targetModel = this.resolveHandoffTargetModel(db, effectiveModelId, entry.agentType)
-    let nativeUsage: ReadSessionHistoryNativeUsage | undefined
-    if (resolvedHandover?.history.kind === 'delta') {
-      const liveUsage = await connection.getContextUsage?.().catch(() => undefined)
-      if (liveUsage?.status === 'confirmed') {
-        nativeUsage = {
-          usedTokens: liveUsage.value.used?.tokens,
-          contextWindow: liveUsage.value.contextWindow
-        }
-      } else {
-        const cachedUsage = cache.getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
-        if (cachedUsage?.result.status === 'confirmed' && cachedUsage.modelId === effectiveModelId) {
-          nativeUsage = {
-            usedTokens: cachedUsage.result.value.used?.tokens,
-            contextWindow: cachedUsage.result.value.contextWindow
-          }
-        }
-      }
+    if (!handoverResolved) {
+      resolvedHandover = await resolveHandoverForConnection(connection)
+      if (
+        !this.isCurrentEntry(entry) ||
+        entry.stopping ||
+        this.currentTurn(entry) !== turn ||
+        !this.isTurnLive(entry, turn) ||
+        this.currentConnection(entry) !== connection
+      )
+        return
     }
-    const historyOptions =
-      targetModel || nativeUsage
-        ? { ...(targetModel && { targetModel }), ...(nativeUsage && { nativeUsage }) }
+
+    if (resolvedHandover && resolvedHandover.history.kind !== 'none' && !budgetDecision) {
+      currentTurnInputTokens ??= await estimateCurrentTurnInputTokensBpe(outboundMessage.data?.parts, {
+        systemReminder: turn.systemReminder === true
+      })
+      confirmedUsage ??= await this.readConfirmedContextUsage(entry, connection, effectiveModelId)
+      if (
+        !this.isCurrentEntry(entry) ||
+        entry.stopping ||
+        this.currentTurn(entry) !== turn ||
+        !this.isTurnLive(entry, turn) ||
+        this.currentConnection(entry) !== connection
+      )
+        return
+      budgetDecision = evaluateHandoffBudget({
+        mode: resolvedHandover.history.kind === 'delta' ? 'delta' : 'fresh',
+        modelContextWindow,
+        maxOutputTokens,
+        maxTokensCap: resolvedHandover.history.maxTokens,
+        contextUsage: confirmedUsage,
+        runtimeKind,
+        observedOverheadTokens,
+        currentTurnInputTokens
+      })
+    }
+
+    const historyOptions: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'> | undefined =
+      targetModel || budgetDecision || confirmedUsage || runtimeKind || currentTurnInputTokens !== undefined
+        ? {
+            ...(targetModel && { targetModel }),
+            ...(budgetDecision && { budgetDecision }),
+            ...(confirmedUsage && { contextUsage: confirmedUsage }),
+            ...(runtimeKind && { runtimeKind }),
+            ...(currentTurnInputTokens !== undefined && { currentTurnInputTokens })
+          }
         : undefined
 
-    const context = resolvedHandover
-      ? await readHistoryForDirective(
+    const historyResult = resolvedHandover
+      ? await readHistoryForDirectiveWithManifest(
           entry.sessionId,
           turn.userMessage.id,
           resolvedHandover.history,
           connection.contextId,
           historyOptions
         )
-      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId, false, historyOptions)
+      : await readSessionHistoryWithManifest(
+          entry.sessionId,
+          turn.userMessage.id,
+          connection.contextId,
+          false,
+          historyOptions
+        )
     if (before) await before
     if (
       !this.isCurrentEntry(entry) ||
@@ -5839,23 +6234,38 @@ export class AgentSessionRuntimeService extends BaseService {
       this.currentConnection(entry) !== connection
     )
       return
-    const sanitizedParts = stripContextHandoffPart(turn.userMessage.data?.parts ?? [])
-    const outboundMessage =
-      sanitizedParts.length !== (turn.userMessage.data?.parts?.length ?? 0)
-        ? { ...turn.userMessage, data: { ...turn.userMessage.data, parts: sanitizedParts } }
-        : turn.userMessage
+
+    const isDeltaHandoff = resolvedHandover?.history.kind === 'delta'
+    const inlineGuard =
+      entry.agentType !== 'pi-durable'
+        ? applyInlineHandoffGuard(outboundMessage.data?.parts, historyResult?.parts, {
+            supportedCommands: this.supportedSlashCommandNames(entry),
+            allowCompactSuppress: isDeltaHandoff
+          })
+        : undefined
+    const outboundContext = inlineGuard ? inlineGuard.context : historyResult?.parts
+    const handoffSuppressedByGuard = inlineGuard?.suppressed === true
+    if (handoffSuppressedByGuard && isDeltaHandoff && inlineGuard?.command === 'compact') {
+      agentSessionMessageService.markHandoffSuppressed?.(entry.sessionId, [turn.userMessage.id, turn.runId])
+    }
+
+    if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
     const receipt = await connection.send({
       message: outboundMessage,
       systemReminder: turn.systemReminder === true,
-      ...(context && {
-        context,
-        contextMode: resolvedHandover?.history.kind === 'delta' ? ('delta' as const) : ('seed' as const)
+      ...(outboundContext && {
+        context: outboundContext,
+        contextMode: isDeltaHandoff ? ('delta' as const) : ('seed' as const),
+        ...(inlineGuard && {
+          contextPlacement: inlineGuard.placement === 'append' ? ('append' as const) : ('prepend' as const)
+        })
       })
     })
     if (
       resolvedHandover?.handoff &&
       turn.taskIds.includes(turn.userMessage.id) &&
-      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context)) &&
+      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(outboundContext)) &&
+      !handoffSuppressedByGuard &&
       !(receipt && receipt.handoffSuppressed)
     ) {
       try {
@@ -7250,6 +7660,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const connection = this.currentConnection(entry)
     if (connection && resetRuntimeState) this.resetConnectionRuntimeState(entry, connection)
     if (connection) {
+      if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
       this.applyRuntimeStateEvent(entry, { type: 'connection-disconnected', connection })
       this.publishRuntimeControls(entry)
       this.publishLocalSessionInfo(entry, null)

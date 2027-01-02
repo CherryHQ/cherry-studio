@@ -209,6 +209,34 @@ describe('routeCherryCloudAutoTurn', () => {
     expect(route.fallbackModelIds).toEqual([])
   })
 
+  it('keeps tool screenshots on vision models across saved, inline and SDK history', async () => {
+    mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
+    const data = 'iVBORw0KGgo'.repeat(256)
+    const saved = { type: 'image_ref', fileEntryId: 'shot', mimeType: 'image/png', bytes: 2112 }
+    const inline = { type: 'image', mimeType: 'image/png', data }
+    const tool = { type: 'tool-screenshot', toolCallId: 'shot', state: 'output-available', input: {} }
+    const output = { type: 'content', value: [{ type: 'image-data', mediaType: 'image/png', data }] }
+
+    for (const message of [
+      { role: 'assistant', parts: [{ ...tool, output: { content: [saved] } }] },
+      { role: 'assistant', parts: [{ ...tool, output: { content: [inline] } }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'shot', toolName: 'screenshot', output }] }
+    ]) {
+      const content = measureTurnMessages([message], 'What does the screenshot show?', undefined)
+      const route = await routeCherryCloudAutoTurn(turn({ content, usesTools: true }))
+      expect(route.uniqueModelId).toBe(id('vision'))
+      expect(route.fallbackModelIds).toEqual([])
+      expect(content.inputTokens).toBeLessThan(200)
+    }
+  })
+
+  it('keeps image-shaped metadata out of the vision requirement', () => {
+    const image = { type: 'image', data: 'AQID', mimeType: 'image/png' }
+    const output = { content: [{ type: 'text', text: 'ok' }], structuredContent: { image } }
+    const parts = [{ type: 'dynamic-tool', state: 'output-available', input: image, output }]
+    expect(measureTurnMessages([{ role: 'assistant', parts }], undefined, undefined).sendsImages).toBe(false)
+  })
+
   it('refuses the turn and forgets every choice when the policy turns Auto off', async () => {
     mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
     const route = await routeCherryCloudAutoTurn(turn())

@@ -55,25 +55,25 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
       if (!surfaces?.declaration.setup) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(pluginId, (ctx) => surfaces.readStatus(locale, ctx.signal), signal)
     }),
-  'plugin.surface.read': ({ pluginId, generation, instance, scope }, ctx) =>
+  'plugin.surface.read': ({ pluginId, generation, instance, scope, demand }, ctx) =>
     withSendingWindow(ctx.senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')
       const surfaces = registry.getSurfaces(pluginId, generation)
       if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(
         pluginId,
-        (ctx) => surfaces.read({ windowId, instance }, scope, ctx.signal),
+        (ctx) => surfaces.read({ windowId, instance }, scope, ctx.signal, demand),
         signal
       )
     }),
-  'plugin.surface.select': ({ pluginId, generation, instance, revision, ref }, { senderId }) =>
+  'plugin.surface.invoke': ({ pluginId, generation, instance, ...input }, { senderId }) =>
     withSendingWindow(senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')
       const surfaces = registry.getSurfaces(pluginId, generation)
       if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(
         pluginId,
-        (ctx) => surfaces.select({ windowId, instance }, revision, ref, ctx.signal),
+        (ctx) => surfaces.invoke({ windowId, instance }, input, ctx.signal),
         signal
       )
     }),
@@ -109,10 +109,6 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     withSendingWindow(senderId, (windowId, signal) =>
       application.get('PluginPageService').open(windowId, input, signal)
     ),
-  'plugin.page.decide': (input, { senderId }) =>
-    withSendingWindow(senderId, (windowId, signal) =>
-      application.get('PluginPageService').decide(windowId, input, signal)
-    ),
   'plugin.page.complete': (input, { senderId }) =>
     withSendingWindow(senderId, async (windowId) => application.get('PluginPageService').complete(windowId, input)),
   'plugin.page.close': async ({ id }, { senderId }) => {
@@ -143,17 +139,17 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     ),
   'plugin.official.preview': async ({ pluginId, version }, ctx) =>
     withSendingWindow(ctx.senderId, async (sender, signal) => {
-      const { previewId, capabilityDigest, hostAccess, denied } = await application
+      const { previewId, displayName, capabilityDigest, hostAccess, denied } = await application
         .get('PluginManagerService')
         .previewOfficialInstall(pluginId, version, sender, { signal })
-      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied }
+      return { pluginId, version, previewId, displayName, capabilityDigest, hostAccess, denied }
     }),
   'plugin.official.preview_update': async ({ pluginId, version, base }, ctx) =>
     withSendingWindow(ctx.senderId, async (sender, signal) => {
-      const { previewId, capabilityDigest, hostAccess, denied, update } = await application
+      const { previewId, displayName, capabilityDigest, hostAccess, denied, update } = await application
         .get('PluginManagerService')
         .previewOfficialInstall(pluginId, version, sender, { signal, base })
-      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied, update }
+      return { pluginId, version, previewId, displayName, capabilityDigest, hostAccess, denied, update }
     }),
   'plugin.official.set_access': (input, ctx) =>
     withSendingWindow(ctx.senderId, (_sender, signal) =>
