@@ -79,6 +79,44 @@ describe('computeMessageSearchMatches', () => {
     ])
   })
 
+  it('searches final answer text preceding a trailing completed tool', () => {
+    const messages = [message('a1', 'assistant')]
+    const parts = {
+      a1: [textPart('history apple'), toolPart(), textPart('answer apple'), toolPart()]
+    }
+
+    expect(computeMessageSearchMatches(messages, parts, 'apple', DEFAULT_OPTIONS)).toEqual([
+      { type: 'text', key: 'a1-part-2:0', messageId: 'a1', partId: 'a1-part-2', role: 'assistant', occurrence: 0 }
+    ])
+  })
+
+  it('searches commentary-tagged final answer text when no other non-commentary answer is visible', () => {
+    const commentaryPart: CherryMessagePart = {
+      type: 'text',
+      text: 'commentary apple',
+      providerMetadata: { openai: { phase: 'commentary' } }
+    }
+    const messages = [message('a1', 'assistant')]
+    const parts = {
+      a1: [textPart('history apple'), toolPart(), commentaryPart]
+    }
+
+    expect(computeMessageSearchMatches(messages, parts, 'apple', DEFAULT_OPTIONS)).toEqual([
+      { type: 'text', key: 'a1-part-2:0', messageId: 'a1', partId: 'a1-part-2', role: 'assistant', occurrence: 0 }
+    ])
+  })
+
+  it('does not search mid-turn text before a trailing tool for paused replies or pre-steer slices', () => {
+    const paused = message('a1', 'assistant', 'paused')
+    const preSteer = { ...message('a2', 'assistant', 'success'), isRunBoundary: false }
+    const parts = {
+      a1: [textPart('history apple'), toolPart(), textPart('mid-turn apple'), toolPart()],
+      a2: [textPart('history apple'), toolPart(), textPart('mid-turn apple'), toolPart()]
+    }
+
+    expect(computeMessageSearchMatches([paused, preSteer], parts, 'apple', DEFAULT_OPTIONS)).toEqual([])
+  })
+
   it('searches intermediate assistant text kept in the response lane', () => {
     const messages = [message('a1', 'assistant')]
     const parts = {

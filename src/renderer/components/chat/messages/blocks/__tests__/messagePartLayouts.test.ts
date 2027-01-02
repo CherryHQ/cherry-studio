@@ -526,36 +526,129 @@ describe('projectCompletedMessageParts', () => {
     })
   })
 
-  it('keeps prose and attachments in place when a reply ends in further process activity', () => {
-    const layout = projectCompletedMessageParts(
-      entries([
-        { type: 'text', text: 'Initial narration' },
-        { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
-        { type: 'text', text: 'Final answer' },
-        { type: 'file', mediaType: 'image/png', url: 'file:///result.png' },
-        { type: 'data-video', data: { filePath: '/tmp/result.mp4' } },
-        { type: 'reasoning', text: 'Bookkeeping', state: 'done' },
-        { type: 'dynamic-tool', toolCallId: 'cleanup', toolName: 'Cleanup', state: 'output-available' }
-      ])
-    )
+  it('keeps the final answer and its immediately following attachments visible before trailing process activity, and folds them when fallback promotion is disabled', () => {
+    const parts = entries([
+      { type: 'text', text: 'Initial narration' },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'Final answer' },
+      { type: 'file', mediaType: 'image/png', url: 'file:///result.png' },
+      { type: 'data-video', data: { filePath: '/tmp/result.mp4' } },
+      { type: 'reasoning', text: 'Bookkeeping', state: 'done' },
+      { type: 'dynamic-tool', toolCallId: 'cleanup', toolName: 'Cleanup', state: 'output-available' }
+    ])
+    const layout = projectCompletedMessageParts(parts)
+    const guarded = projectCompletedMessageParts(parts, { promoteFallbackAnswer: false })
 
-    expect(indexes(inlineEntries(layout.items))).toEqual([])
-    expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(layout.items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+      { kind: 'part', key: 2, entry: parts[2] },
+      { kind: 'part', key: 3, entry: parts[3] },
+      { kind: 'part', key: 4, entry: parts[4] },
+      { kind: 'process', key: 5, entries: [parts[5], parts[6]] }
+    ])
+    expect(indexes(inlineEntries(layout.items))).toEqual([2, 3, 4])
+    expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 5, 6])
+    expect(indexes(inlineEntries(guarded.items))).toEqual([])
+    expect(indexes(historyEntries(guarded.items))).toEqual([0, 1, 2, 3, 4, 5, 6])
   })
 
-  it('keeps interleaved attachments with prose in a tool-ended process', () => {
-    const layout = projectCompletedMessageParts(
-      entries([
-        { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
-        { type: 'text', text: 'First answer paragraph' },
-        { type: 'file', mediaType: 'image/png', url: 'file:///result.png' },
-        { type: 'text', text: 'Second answer paragraph' },
-        { type: 'dynamic-tool', toolCallId: 'cleanup', toolName: 'Cleanup', state: 'output-available' }
-      ])
-    )
+  it('promotes only the final prose paragraph before a trailing completed tool while keeping earlier interleaved attachments in process', () => {
+    const parts = entries([
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'First answer paragraph' },
+      { type: 'file', mediaType: 'image/png', url: 'file:///result.png' },
+      { type: 'text', text: 'Second answer paragraph' },
+      { type: 'dynamic-tool', toolCallId: 'cleanup', toolName: 'Cleanup', state: 'output-available' }
+    ])
+    const layout = projectCompletedMessageParts(parts)
+    const guarded = projectCompletedMessageParts(parts, { promoteFallbackAnswer: false })
 
-    expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 3, 4])
-    expect(indexes(inlineEntries(layout.items))).toEqual([])
+    expect(layout.items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0], parts[1], parts[2]] },
+      { kind: 'part', key: 3, entry: parts[3] },
+      { kind: 'process', key: 4, entries: [parts[4]] }
+    ])
+    expect(indexes(historyEntries(layout.items))).toEqual([0, 1, 2, 4])
+    expect(indexes(inlineEntries(layout.items))).toEqual([3])
+    expect(indexes(historyEntries(guarded.items))).toEqual([0, 1, 2, 3, 4])
+    expect(indexes(inlineEntries(guarded.items))).toEqual([])
+  })
+
+  it('keeps QA case 2 answer text with Markdown table visible when followed by a completed trailing tool', () => {
+    const answerText = '| Item | Score |\n| --- | --- |\n| A | 10 |\n\n**Summary:** Option A wins.'
+    const parts = entries([
+      { type: 'text', text: 'Checking options first.' },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: answerText },
+      { type: 'dynamic-tool', toolCallId: 'mem', toolName: 'memory', state: 'output-available' }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+      { kind: 'part', key: 2, entry: parts[2] },
+      { kind: 'process', key: 3, entries: [parts[3]] }
+    ])
+  })
+
+  it('keeps QA case 3 answer text visible between reasoning and a completed trailing memory tool', () => {
+    const parts = entries([
+      { type: 'reasoning', text: 'Analyzing options', state: 'done' },
+      { type: 'text', text: '| Option | Result |\n| --- | --- |\n| B | OK |\n\nClosing summary.' },
+      { type: 'dynamic-tool', toolCallId: 'mem', toolName: 'memory', state: 'output-available' }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0]] },
+      { kind: 'part', key: 1, entry: parts[1] },
+      { kind: 'process', key: 2, entries: [parts[2]] }
+    ])
+  })
+
+  it('keeps QA case 1 text -> tool -> final text in a single process group above the answer', () => {
+    const parts = entries([
+      { type: 'text', text: 'Checking files.' },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'Final answer.' }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+      { kind: 'part', key: 2, entry: parts[2] }
+    ])
+  })
+
+  it.each(['output-error', 'output-denied', 'approval-requested', 'input-available'] as const)(
+    'does not promote prose before a trailing tool in state %s',
+    (state) => {
+      const parts = entries([
+        { type: 'text', text: 'Mid-turn narration' },
+        { type: 'dynamic-tool', toolCallId: 'mem', toolName: 'memory', state }
+      ])
+
+      expect(indexes(inlineEntries(projectCompletedMessageParts(parts).items))).toEqual([])
+      expect(indexes(historyEntries(projectCompletedMessageParts(parts).items))).toEqual([0, 1])
+    }
+  )
+
+  it('does not promote prose before a historical_tool record', () => {
+    const parts = entries([
+      { type: 'text', text: 'Historical narration' },
+      { type: 'dynamic-tool', toolCallId: 'hist', toolName: 'historical_tool', state: 'output-available' }
+    ])
+
+    expect(indexes(inlineEntries(projectCompletedMessageParts(parts).items))).toEqual([])
+    expect(indexes(historyEntries(projectCompletedMessageParts(parts).items))).toEqual([0, 1])
+  })
+
+  it('does not promote standalone attachments before a trailing completed tool when no answer text precedes them', () => {
+    const parts = entries([
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'file', mediaType: 'image/png', url: 'file:///result.png' },
+      { type: 'dynamic-tool', toolCallId: 'cleanup', toolName: 'Cleanup', state: 'output-available' }
+    ])
+
+    expect(indexes(inlineEntries(projectCompletedMessageParts(parts).items))).toEqual([])
+    expect(indexes(historyEntries(projectCompletedMessageParts(parts).items))).toEqual([0, 1, 2])
   })
 
   it('does not let hidden transport markers split associated final-answer values', () => {
@@ -1107,15 +1200,80 @@ describe('message phase classification', () => {
     }
   )
 
-  it('keeps commentary-only messages in process and out of simplified results', () => {
+  it('falls back to commentary-only text in completed layout and simplified results while keeping it hidden while active or unpromoted', () => {
     const parts = entries([
       { type: 'text', text: 'Inspecting workspace.', providerMetadata: { codex: { phase: 'commentary' } } }
     ])
 
     expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
-      { kind: 'process', key: 0, entries: [parts[0]] }
+      { kind: 'part', key: 0, entry: parts[0] }
     ])
-    expect(projectResultsOnly(parts, false)).toEqual([])
+    expect(
+      projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false, promoteFallbackAnswer: false }).items
+    ).toEqual([{ kind: 'process', key: 0, entries: [parts[0]] }])
+    expect(projectResultsOnly(parts, false)).toEqual([parts[0]])
+    expect(projectResultsOnly(parts, true)).toEqual([])
+  })
+
+  it.each([
+    ['codex', { codex: { itemId: 'c1', kind: 'agentMessage', phase: 'commentary' } }],
+    ['openai', { openai: { itemId: 'msg_1', phase: 'commentary' } }],
+    ['pi textSignature', { pi: { textSignature: JSON.stringify({ v: 1, id: 'msg_1', phase: 'commentary' }) } }]
+  ] as const)(
+    'promotes trailing %s commentary text after a tool when no other non-commentary answer is visible',
+    (_label, commentaryMeta) => {
+      const parts = entries([
+        { type: 'text', text: 'Inspecting workspace.', providerMetadata: commentaryMeta },
+        { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+        { type: 'text', text: 'Final commentary answer.', providerMetadata: commentaryMeta }
+      ])
+
+      expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+        { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+        { kind: 'part', key: 2, entry: parts[2] }
+      ])
+      expect(projectResultsOnly(parts, false)).toEqual([parts[2]])
+      expect(projectResultsOnly(parts, true)).toEqual([])
+    }
+  )
+
+  it('promotes only the final commentary answer before a completed trailing tool in the combined case', () => {
+    const commentaryMeta = { openai: { itemId: 'msg_c', phase: 'commentary' } }
+    const parts = entries([
+      { type: 'text', text: 'Checking first.', providerMetadata: commentaryMeta },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'Final answer table.', providerMetadata: commentaryMeta },
+      { type: 'dynamic-tool', toolCallId: 'mem', toolName: 'memory', state: 'output-available' }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0], parts[1]] },
+      { kind: 'part', key: 2, entry: parts[2] },
+      { kind: 'process', key: 3, entries: [parts[3]] }
+    ])
+  })
+
+  it('suppresses commentary fallback when a partial_answer or inline result is already visible', () => {
+    const withPartial = entries([
+      { type: 'text', text: 'First section.', providerMetadata: { codex: { phase: 'partial_answer' } } },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'Saving notes...', providerMetadata: { codex: { phase: 'commentary' } } }
+    ])
+    const withImage = entries([
+      { type: 'text', text: 'Generating now.', providerMetadata: { openai: { phase: 'commentary' } } },
+      generatedImagePart,
+      { type: 'text', text: 'Checking output...', providerMetadata: { openai: { phase: 'commentary' } } }
+    ])
+
+    expect(projectCompletedMessageParts(withPartial, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'part', key: 0, entry: withPartial[0] },
+      { kind: 'process', key: 1, entries: [withPartial[1], withPartial[2]] }
+    ])
+    expect(projectCompletedMessageParts(withImage, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [withImage[0]] },
+      { kind: 'part', key: 1, entry: withImage[1] },
+      { kind: 'process', key: 2, entries: [withImage[2]] }
+    ])
   })
 
   it('does not promote commentary before an inline image result as an introduction', () => {

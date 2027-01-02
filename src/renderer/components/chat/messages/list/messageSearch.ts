@@ -139,7 +139,8 @@ function projectMessageSearchDocuments(
     const searchableEntries =
       message.role === 'assistant'
         ? projectCompletedMessageParts(entries, {
-            keepIntermediateAssistantText: options.keepIntermediateAssistantText
+            keepIntermediateAssistantText: options.keepIntermediateAssistantText,
+            promoteFallbackAnswer: message.status !== 'paused' && message.isRunBoundary !== false
           }).items.flatMap((item) => (item.kind === 'part' ? [item.entry] : []))
         : entries
 
