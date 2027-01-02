@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 
-import { startAimockServer } from '@test-helpers/ai'
+import { type AimockServerOptions, startAimockServer } from '@test-helpers/ai'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -8,7 +8,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError } from 'ai'
 import { eq } from 'drizzle-orm'
 import { net } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -17,7 +17,7 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
 import { BaseService } from '@main/core/lifecycle'
-import { createUniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { EN_ZH, installRuntime, ZH_EN } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
@@ -90,6 +90,25 @@ describe('Qwen engines that only recognise', () => {
     }
     await until(() => state().phase === 'running')
     return sessionId
+  }
+
+  const captureTranslationRequests = async (options?: AimockServerOptions) => {
+    const http = await startAimockServer({ ...options, wireTap: true })
+    onTestFinished(() => http.close())
+    const authorization: (string | null)[] = []
+    vi.mocked(net.fetch).mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : input.toString()
+      expect(new URL(url).origin).toBe(http.url)
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+      authorization.push(headers.get('authorization'))
+      return globalThis.fetch(input, init)
+    })
+    onTestFinished(() => {
+      vi.mocked(net.fetch).mockReset()
+    })
+    const ai = new AiService()
+    generateText.mockImplementation((request) => ai.generateText(request))
+    return { http, authorization }
   }
 
   beforeEach(async () => {
@@ -279,23 +298,10 @@ describe('Qwen engines that only recognise', () => {
     for (const word of [KEY, '秘密', '我们开始吧', 'Let us start']) expect(written).not.toContain(word)
   })
 
-  it('uses the same HTTP authorization for the first translation and its retry', async ({ onTestFinished }) => {
+  it('uses the same HTTP authorization for the first translation and its retry', async () => {
     MockMainCacheServiceUtils.resetMocks()
     const keys = ['first-fixture', 'second-fixture', 'third-fixture']
-    const http = await startAimockServer({ auth: { apiKeys: keys }, wireTap: true })
-    onTestFinished(() => http.close())
-    const authorization: (string | null)[] = []
-    vi.mocked(net.fetch).mockImplementation((input, init) => {
-      const url = input instanceof Request ? input.url : input.toString()
-      expect(new URL(url).origin).toBe(http.url)
-      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-      authorization.push(headers.get('authorization'))
-      return globalThis.fetch(input, init)
-    })
-    onTestFinished(() => {
-      vi.mocked(net.fetch).mockReset()
-    })
-
+    const { http, authorization } = await captureTranslationRequests({ auth: { apiKeys: keys } })
     storeProvider('dashscope', 'Bailian')
     storeProvider('deepseek', 'DeepSeek', {
       apiKeys: keys.map((key, index) => ({ id: `fixture-${index}`, key, isEnabled: true })),
@@ -305,8 +311,6 @@ describe('Qwen engines that only recognise', () => {
     choose('deepseek', 'deepseek-chat')
     http.nextRequestError(503, { message: 'Try again' })
     http.on({ model: 'deepseek-chat' }, { content: 'Let us start.' })
-    const ai = new AiService()
-    generateText.mockImplementation((request) => ai.generateText(request))
 
     expect(providerService.resolveApiKey('deepseek').value).toBe(keys[0])
     const sessionId = await begin()
@@ -320,5 +324,36 @@ describe('Qwen engines that only recognise', () => {
     expect(generateText).toHaveBeenCalledTimes(2)
     expect(authorization).toEqual([`Bearer ${keys[1]}`, `Bearer ${keys[1]}`])
     expect(service.getSnapshot().segments).toMatchObject([{ final: true, translation: { settled: 'Let us start.' } }])
+  })
+
+  it('keeps anonymous translation anonymous when a key is added during the session', async () => {
+    const { http, authorization } = await captureTranslationRequests()
+    const endpoint = ENDPOINT_TYPE.OLLAMA_CHAT
+    const model = 'fixture:latest'
+    storeProvider('dashscope', 'Bailian')
+    storeProvider('ollama', 'Ollama', {
+      apiKeys: [],
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { baseUrl: http.url, adapterFamily: 'ollama' } }
+    })
+    storeModel('ollama', model, 'Ollama Fixture')
+    choose('ollama', model)
+    http.on({ model }, { content: 'Hello.' })
+
+    const sessionId = await begin()
+    service.writeAudio(sessionId, { startFrame: 0, samples: new Float32Array(32_000) })
+    await until(() => stand.latest.soundMs === 2_000)
+    stand.latest.hears(1, '你好。', [['你好。', 0, 900]], { language: 'zh' })
+    await until(() => service.getSnapshot().segments.some(({ final }) => final))
+    expect(authorization).toEqual([null])
+
+    providerService.addApiKey('ollama', 'added-during-interpretation')
+    http.nextRequestError(503, { message: 'Try again' })
+    stand.latest.hears(2, '你好。', [['你好。', 1_000, 1_800]], { language: 'zh' })
+    await until(() => service.getSnapshot().segments.filter(({ final }) => final).length === 2)
+
+    expect(http.wireRequests.map(({ status }) => status)).toEqual([200, 503, 200])
+    expect(authorization).toEqual([null, null, null])
+    expect(service.getSnapshot().segments.map(({ translation }) => translation.settled)).toEqual(['Hello.', 'Hello.'])
   })
 })
