@@ -826,6 +826,33 @@ class ProviderService {
     return rowToRuntimeProvider(row)
   }
 
+  /** Main-only backup restore. Normal renderer DTOs never accept adapter-family provenance. */
+  restoreBackupEndpointHints(
+    providerId: string,
+    configs: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | undefined
+  ): void {
+    if (!configs) return
+    application.get('DbService').withWriteTx((tx) => {
+      const [row] = tx.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).all()
+      if (!row || row.presetProviderId !== null || isManagedCherryProviderId(providerId)) return
+      const endpointConfigs = { ...row.endpointConfigs }
+      for (const [endpoint, config] of Object.entries(configs)) {
+        const family = config?.adapterFamily
+        const next = { ...endpointConfigs[endpoint as EndpointType] }
+        if (family === 'newapi' || family === 'gateway') {
+          next.adapterFamily = family
+        } else {
+          // The file carries this endpoint without a hint, so Replace has to reproduce that state.
+          // Keeping the destination hint here leaves the provider on the legacy newapi/gateway
+          // protocol even though the exported config routes through the inferred one.
+          delete next.adapterFamily
+        }
+        endpointConfigs[endpoint as EndpointType] = next
+      }
+      tx.update(userProviderTable).set({ endpointConfigs }).where(eq(userProviderTable.providerId, providerId)).run()
+    })
+  }
+
   /**
    * Update an existing provider. Enabling or disabling does not change
    * `orderKey`; callers that want a new position must use `move` / `reorder`.
