@@ -100,13 +100,13 @@ describe('ProviderService.update — endpoint config overrides', () => {
     // Rows persist only the user-owned override shape — the echoed
     // adapterFamily is stripped for preset-linked providers.
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]).toEqual({
-      baseUrl: 'https://express-ent-admin.cherryin.ai/v1',
-      revision: expect.any(String)
+      baseUrl: 'https://express-ent-admin.cherryin.ai/v1'
     })
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual({
-      baseUrl: 'https://express-ent-admin.cherryin.ai',
-      revision: expect.any(String)
+      baseUrl: 'https://express-ent-admin.cherryin.ai'
     })
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]).toEqual(expect.any(String))
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual(expect.any(String))
     // The runtime read supplies the preset family for the newly-added
     // endpoint instead of the openai-compatible fallback.
     const runtime = providerService.getByProviderId('cherryin-express')
@@ -139,9 +139,9 @@ describe('ProviderService.update — endpoint config overrides', () => {
       .where(eq(userProviderTable.providerId, 'custom-newapi-relay'))
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual({
       baseUrl: 'https://new-relay.example.com',
-      adapterFamily: 'newapi',
-      revision: expect.any(String)
+      adapterFamily: 'newapi'
     })
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]).toEqual(expect.any(String))
     const runtime = providerService.getByProviderId('custom-newapi-relay')
     expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.adapterFamily).toBe('newapi')
   })
@@ -168,9 +168,9 @@ describe('ProviderService.update — endpoint config overrides', () => {
       .from(userProviderTable)
       .where(eq(userProviderTable.providerId, 'cherryin-express-2'))
     expect(row.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]).toEqual({
-      baseUrl: 'https://express-ent-admin.cherryin.ai',
-      revision: expect.any(String)
+      baseUrl: 'https://express-ent-admin.cherryin.ai'
     })
+    expect(row.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_RESPONSES]).toEqual(expect.any(String))
     const runtime = providerService.getByProviderId('cherryin-express-2')
     expect(runtime.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.adapterFamily).toBe('cherryin')
   })

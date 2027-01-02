@@ -13,7 +13,11 @@ import { application } from '@application'
 import { providerLogoFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { InsertUserProviderRow, UserProviderRow } from '@data/db/schemas/userProvider'
-import { type StoredEndpointConfigOverride, userProviderTable } from '@data/db/schemas/userProvider'
+import {
+  type EndpointRevisions,
+  type StoredEndpointConfigOverride,
+  userProviderTable
+} from '@data/db/schemas/userProvider'
 import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
@@ -841,6 +845,7 @@ class ProviderService {
       .select({
         ...providerAvailabilityColumns,
         endpointConfigs: userProviderTable.endpointConfigs,
+        endpointRevisions: userProviderTable.endpointRevisions,
         defaultChatEndpoint: userProviderTable.defaultChatEndpoint
       })
       .from(userProviderTable)
@@ -997,6 +1002,7 @@ class ProviderService {
         .select({
           ...providerAvailabilityColumns,
           endpointConfigs: userProviderTable.endpointConfigs,
+          endpointRevisions: userProviderTable.endpointRevisions,
           authConfig: userProviderTable.authConfig,
           providerSettings: userProviderTable.providerSettings
         })

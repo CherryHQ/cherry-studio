@@ -570,14 +570,15 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     })
 
     const [row] = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'cherryin'))
-    // The registry-default endpoint keeps no URL in the row but now carries its durable revision,
-    // because a pristine registry endpoint is an authoritative configuration too.
+    // The registry-default endpoint keeps no URL in the row; its durable revision lives in the
+    // revision column, because a pristine registry endpoint is an authoritative configuration too.
     expect(row.endpointConfigs).toEqual({
-      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
-        baseUrl: 'https://proxy.corp.example',
-        revision: expect.any(String)
-      },
-      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { revision: expect.any(String) }
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://proxy.corp.example' },
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {}
+    })
+    expect(row.endpointRevisions).toEqual({
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: expect.any(String),
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: expect.any(String)
     })
     // The runtime still sees both endpoints — the dropped one from the registry.
     const runtime = providerService.getByProviderId('cherryin')
@@ -621,7 +622,7 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     const revision = () =>
       dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
-        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.revision
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_RESPONSES]
 
     providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
     const customized = revision()
@@ -659,7 +660,7 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     const revision = () =>
       dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
-        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
 
     providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
     const first = revision()
@@ -693,7 +694,7 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     const revision = () =>
       dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
-        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
 
     providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
     providerService.update(providerId, { providerSettings: { extraHeaders: { Authorization: 'Bearer secret-a' } } })
@@ -730,7 +731,7 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     const revision = () =>
       dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
-        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
 
     providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
     const first = revision()
@@ -768,12 +769,12 @@ describe('ProviderService read-time registry merge (#17096)', () => {
       .select()
       .from(userProviderTable)
       .where(eq(userProviderTable.providerId, providerId))
-      .get()?.endpointConfigs
+      .get()?.endpointRevisions
 
-    expect(stored?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.revision).toEqual(expect.any(String))
+    expect(stored?.[ENDPOINT_TYPE.OPENAI_RESPONSES]).toEqual(expect.any(String))
     // The image endpoint owns no URL: it inherits the Responses host at read time, so it must not
     // claim an identity that would survive an edit to the endpoint the URL really comes from.
-    expect(stored?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.revision).toBeUndefined()
+    expect(stored?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]).toBeUndefined()
   })
 
   it('keeps an endpoint revision across unrelated edits and rotates it when the URL changes', () => {
@@ -793,7 +794,7 @@ describe('ProviderService read-time registry merge (#17096)', () => {
 
     const storedRevision = () =>
       dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
-        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+        ?.endpointRevisions?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
 
     // A row written before revisions existed gains one on its first write back.
     expect(storedRevision()).toBeUndefined()
