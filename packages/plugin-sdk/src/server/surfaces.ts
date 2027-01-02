@@ -61,7 +61,7 @@ export type SurfacePageAction =
   | { readonly kind: 'quote'; readonly preview: string }
   | {
       readonly kind: 'command'
-      readonly preview: string
+      readonly preview?: string
       run(signal: AbortSignal): Promise<void | { data: unknown; window?: PageWindowAction }>
     }
 
@@ -95,6 +95,8 @@ export interface SurfaceSlotReader extends SurfaceReader {
   readonly demand: readonly SurfaceSlot[]
   /** Older hosts reject unknown badge fields. Only supply an action when supported. */
   readonly supportsBadgeAction?: boolean
+  /** Older hosts reject unknown badge fields. Only set opensSummary when supported. */
+  readonly supportsBadgeSummary?: boolean
 }
 
 export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBinding = SurfaceBinding> {

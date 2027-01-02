@@ -82,6 +82,12 @@ export const localModelRequestSchemas = {
     })
   }),
   'local_model.open_models_dir': defineRoute({ input: z.void(), output: z.void() }),
+  // Offline path: copies the bundle's shared runtimes from a user-chosen folder (for example a
+  // copied `Toolchain/onnxruntime`) when the download sources are unreachable.
+  'local_model.import_runtime': defineRoute({
+    input: bundleInput.extend({ sourcePath: z.string().min(1) }),
+    output: z.void()
+  }),
   'local_model.clean_cache': defineRoute({
     input: z.void(),
     output: z.object({ freedBytes: z.number().nonnegative() })

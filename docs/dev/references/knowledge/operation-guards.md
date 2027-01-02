@@ -92,9 +92,10 @@ The conflict strategy is part of admission:
 
 - `rename` (default) keeps every input and allocates collision-free `_N` paths.
 - `detect` returns conflicts and writes nothing when root names collide.
-- `replace` uses last-input-wins within the batch, cancels active jobs for
-  conflicting roots before taking the base lock, purges those roots under the
-  lock, and then imports the replacements.
+- `replace` uses last-input-wins within the batch, validates incoming inputs and
+  probes filesystem sources before cancelling active jobs for conflicting roots,
+  re-verifies and plans incoming items under the base lock before purging those
+  roots, and then imports the replacements.
 
 ```text
 addItems(baseId, inputs)

@@ -27,6 +27,28 @@ import type { FileEntryId } from '@shared/data/types/file'
 describe('TopicService', () => {
   const dbh = setupTestDatabase()
 
+  describe('createGroupAndAssign', () => {
+    it('publishes the group and the topic in one post-commit broadcast', async () => {
+      const service = new TopicService()
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-group-assign', name: 'Grouped', orderKey: 'a0', lastActivityAt: 100, updatedAt: 100 })
+      notifyDataApiDataChangeMock.mockClear()
+
+      const result = service.createGroupAndAssign('topic-group-assign', { groupId: 'group-assign', name: 'Grouped' })
+
+      expect(result.group.id).toBe('group-assign')
+      expect(result.topic.id).toBe('topic-group-assign')
+      // One write, one broadcast: two notifications would make the renderer apply the same commit twice,
+      // and the group's by-id effect has to travel with its collection effect.
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
+      const endpoints = (notifyDataApiDataChangeMock.mock.calls[0][0] as { endpoint: string }[]).map(
+        (effect) => effect.endpoint
+      )
+      expect(endpoints).toEqual(expect.arrayContaining(['/groups', '/groups/:id', '/topics', '/topics/:id']))
+    })
+  })
+
   describe('search', () => {
     it('orders matching topics and exposes timestamps by conversation activity', async () => {
       const service = new TopicService()
@@ -1536,6 +1558,7 @@ describe('TopicService', () => {
             },
             status: 'success',
             siblingsGroupId: 77,
+            compactionSummary: 'Summary of the selected path',
             createdAt: 2,
             updatedAt: 2
           },
@@ -1547,6 +1570,7 @@ describe('TopicService', () => {
             data: { parts: [{ type: 'text', text: 'sibling answer' }] },
             status: 'success',
             siblingsGroupId: 77,
+            compactionSummary: 'Summary of the alternate path',
             createdAt: 3,
             updatedAt: 3
           },
@@ -1607,6 +1631,7 @@ describe('TopicService', () => {
 
       const copiedLeaf = copiedRows.find((row) => row.parentId === copiedRoot?.id)
       expect(copiedLeaf?.data.parts?.[0]).toEqual({ type: 'text', text: 'selected answer' })
+      expect(copiedLeaf?.compactionSummary).toBe('Summary of the selected path')
       expect(copiedLeaf?.siblingsGroupId).toBe(0)
       expect(result.activeNodeId).toBe(copiedLeaf?.id)
       expect(copiedLeaf?.data.parts?.[1]).toMatchObject({

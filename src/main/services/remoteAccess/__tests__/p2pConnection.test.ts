@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -27,6 +29,23 @@ const makeLogger = (): TestComponentLogger => {
 }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+function getGc(): () => void {
+  if (typeof globalThis.gc === 'function') return globalThis.gc
+  v8.setFlagsFromString('--expose_gc')
+  return vm.runInNewContext('gc') as () => void
+}
+
+async function collectRefs(...refs: WeakRef<object>[]): Promise<void> {
+  const gc = getGc()
+  for (let i = 0; i < 20; i++) {
+    await delay(10)
+    gc()
+    await delay(0)
+    gc()
+    if (refs.every((ref) => ref.deref() === undefined)) return
+  }
+}
 
 async function sendAll(stream: P2pDataStream, payload: Uint8Array): Promise<void> {
   const chunkSize = 15_000
@@ -393,4 +412,101 @@ describe('answerP2p with @webrtc-node/webrtc', () => {
       controller.abort()
     }
   }, 30_000)
+
+  it('releases parent callbacks and negotiation for GC after detachSignaling while P2P remains usable', async () => {
+    async function establishAndDetach(signal: AbortSignal) {
+      const parentToken = { label: 'closed-relay-parent' }
+      const weakParent = new WeakRef(parentToken)
+      const { RTCPeerConnection } = await import('@webrtc-node/webrtc')
+      const callerNative = new RTCPeerConnection({ iceServers: [{ urls: localStun }] })
+      const callerPeer = callerNative as unknown as P2pPeer
+      const callerNeg = new P2pNegotiation(callerPeer)
+      const callerChannel = callerNative.createDataChannel(p2pLabel, { ordered: true, protocol: p2pLabel })
+      const callerStreamPromise = openP2pDataChannel(
+        callerChannel as unknown as Parameters<typeof openP2pDataChannel>[0],
+        callerPeer,
+        makeLogger().forComponent('remote-p2p'),
+        'outbound',
+        signal
+      )
+
+      const offerSdp = await callerNeg.describe(await callerPeer.createOffer())
+      let resolveAnswererStream!: (stream: P2pDataStream) => void
+      let rejectAnswererStream!: (error: unknown) => void
+      const answererStreamPromise = new Promise<P2pDataStream>((resolve, reject) => {
+        resolveAnswererStream = resolve
+        rejectAnswererStream = reject
+      })
+
+      const { answer, negotiation, detachSignaling } = await answerP2p(
+        offerSdp,
+        localStun,
+        makeLogger(),
+        signal,
+        (stream) => {
+          if (parentToken.label) resolveAnswererStream(stream)
+        },
+        (error) => {
+          if (parentToken.label) rejectAnswererStream(error)
+        }
+      )
+      const weakNegotiation = new WeakRef(negotiation)
+      await callerPeer.setRemoteDescription({ type: 'answer', sdp: answer })
+
+      const pumpController = new AbortController()
+      const pumpSignal = AbortSignal.any([signal, pumpController.signal])
+      const pumpPromise = pumpCandidates(callerNeg, negotiation, pumpSignal)
+      const streamsPromise = Promise.all([callerStreamPromise, answererStreamPromise])
+      try {
+        const [callerStream, answererStream] = await Promise.race([
+          streamsPromise,
+          pumpPromise.then(() => streamsPromise)
+        ])
+        detachSignaling()
+        return { callerNative, callerPeer, callerStream, answererStream, weakParent, weakNegotiation }
+      } finally {
+        pumpController.abort()
+        await pumpPromise.catch(() => {})
+      }
+    }
+
+    const controller = new AbortController()
+    const pair = await establishAndDetach(controller.signal)
+    cleanups.push(async () => {
+      controller.abort()
+      await pair.callerStream.close()
+      await pair.answererStream.close()
+      pair.callerPeer.close()
+    })
+
+    await collectRefs(pair.weakParent, pair.weakNegotiation)
+    expect({
+      parent: pair.weakParent.deref(),
+      negotiation: pair.weakNegotiation.deref()
+    }).toEqual({ parent: undefined, negotiation: undefined })
+
+    const probe = randomBytes(32 * 1024)
+    const collector = createCollector(pair.answererStream)
+    const [received] = await Promise.all([collector.readExact(probe.byteLength), sendAll(pair.callerStream, probe)])
+    expect(sha256(received)).toBe(sha256(probe))
+
+    const extra = pair.callerNative.createDataChannel('extra', { ordered: true })
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Extra channel did not close')), 5_000)
+      extra.addEventListener('close', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+
+    const closed = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Answerer stream did not close on abort')), 5_000)
+      pair.answererStream.addEventListener('close', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+    controller.abort()
+    await closed
+  }, 20_000)
 })

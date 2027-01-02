@@ -77,13 +77,14 @@ async function discover(page, name, metadata = 'metadata.json') {
   expect(requests().slice(before.length).sort()).toEqual(
     [
       'catalog.json',
-      'approvals.json',
       metadata,
       'git/metadata.json',
       'cherry.github/plugin.json',
       'cherry.git/plugin.json',
       'cherry.github/README.md',
       'cherry.git/README.md',
+      'cherry.github/CHANGELOG.md',
+      'cherry.git/CHANGELOG.md',
       'cherry.github/src/assets/icon.svg',
       'cherry.git/src/assets/icon.svg'
     ].sort()
@@ -561,7 +562,6 @@ async function review(p, model, host, sessionId) {
   await enableSessionBadge(p, 'PR status', badge)
   const summary = await overview(p)
   await review42(summary).focus()
-  const check = (text) => p.getByText(text, { exact: true })
   await expect(badge).toHaveAccessibleName('#42 · 2 checks failed')
   await expect(badge).toHaveAttribute('title', '#42 · 2 checks failed')
   await expect(review42(summary)).toHaveAccessibleName(/· Failed$/)
@@ -620,17 +620,9 @@ async function review(p, model, host, sessionId) {
   await view(p, '/ 8192')
   await snap(p, 'quote-limit')
   await clickGuest(p, '[aria-label="+ L1"]')
-  await clickGuest(p, quoteButton)
-  await expect(button(p, 'Quote')).toBeVisible()
-  await expect(p.locator('body')).toContainText('b'.repeat(40))
-  await snap(p, 'confirm')
-  // Lose connectivity in the same turn, after the click and before the host's decision returns.
-  await button(p, 'Quote').evaluate((button) => {
-    button.click()
-    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
-  })
+  await p.evaluate(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }))
   try {
-    await expect(check('Save failed')).toBeVisible()
+    await clickGuest(p, quoteButton)
     await expect(p.locator('.node-composerToken')).toHaveCount(0)
     await expect(box).toContainText(draft)
     await snap(p, 'quote-offline')
@@ -638,7 +630,6 @@ async function review(p, model, host, sessionId) {
     await p.evaluate(() => delete navigator.onLine)
   }
   await clickGuest(p, quoteButton)
-  await button(p, 'Quote').click()
   const quote = p.locator('.node-composerToken').first()
   await expect(quote).toBeVisible()
   await expect(box).toContainText(draft)
@@ -734,12 +725,8 @@ async function create(p, { api }) {
   await fillGuest(p, 'form input[name=title]', title)
   await fillGuest(p, 'textarea[name=body]', 'Check handoff')
   await clickGuest(p, 'form button[type=submit]')
-  await expect(button(p, 'Confirm')).toBeVisible()
-  assert.ok(!existsSync(created))
-  assert.equal(commands(), '')
-  await snap(p, 'create')
-  await button(p, 'Confirm').click()
   await expect.poll(commands).toBe(oneCommand)
+  await snap(p, 'create')
   assert.deepEqual(writes(), [
     [
       'pr',
@@ -1213,9 +1200,6 @@ async function verifyUpdates(model) {
     async function update(sequence, version, reason, source = settings) {
       const dir = join(resources, 'trial')
       renameSync(join(dir, 'catalog-' + sequence + '.json'), join(dir, 'catalog.json'))
-      // Delay live approval until the new version has already started after restart.
-      if (sequence !== restartUpdate)
-        renameSync(join(dir, 'approvals-' + sequence + '.json'), join(dir, 'approvals.json'))
       await source.bringToFront()
       const before = requests()
       const dialog = source.getByRole('dialog')
@@ -1225,13 +1209,13 @@ async function verifyUpdates(model) {
         await button(source, 'Check for updates').click()
         offer = dialog.getByRole('listitem')
         await expect(offer).toHaveCount(1)
-        expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
+        expect(requests().slice(before.length)).toContain('catalog.json')
         await expect(offer.getByText('GitHub', { exact: true })).toBeVisible()
       }
       await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
       await snap(source, 'offer-' + version)
       const listed = requests()
-      await button(offer, 'Download').click()
+      await button(offer, 'Update').click()
       await expect(dialog.getByText(reason)).toBeVisible()
       expect(requests()).toEqual([...listed, version + '/package.tgz'])
       await snap(source, 'review-' + version)
@@ -1256,6 +1240,7 @@ async function verifyUpdates(model) {
     await detail.bringToFront()
     await expect(detail.getByText(/Close plugin pages/)).toBeVisible()
     await snap(detail, 'pending-detail')
+    await detail.getByRole('button', { name: /Requested host access/ }).click()
     const grant = detail.getByRole('switch', { name: 'Provide context to the agent' })
     await grant.click()
     await expect(grant).not.toBeChecked()
@@ -1361,7 +1346,6 @@ async function verifyUpdates(model) {
     await expect(button(p, 'Failed only')).toHaveCount(0)
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])
     const [{ worker: activeWorker }] = await pluginWorkerEntries(p)
-    renameSync(join(resources, 'trial/approvals-' + restartUpdate + '.json'), join(resources, 'trial/approvals.json'))
     await api('plugin.official.list')
     await expect(review17(p)).toBeEnabled()
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])

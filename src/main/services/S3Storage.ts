@@ -131,9 +131,11 @@ export default class S3Storage {
     }
   }
 
-  async getFileStream(key: string): Promise<Readable> {
+  async getFileStream(key: string, signal?: AbortSignal): Promise<Readable> {
     try {
-      const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.buildKey(key) }))
+      const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.buildKey(key) }), {
+        abortSignal: signal
+      })
       if (!res.Body || !(res.Body instanceof Readable)) {
         throw new Error('Empty body received from S3')
       }

@@ -186,6 +186,78 @@ describe('ProviderService API keys', () => {
     })
   })
 
+  it('gives each key a durable revision that rotates only when its value is replaced', async () => {
+    await seedProvider()
+
+    providerService.updateApiKey('openai', 'key-a', { label: 'Renamed' })
+    const afterLabel = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+    // A legacy entry gains a revision on its first write; a label edit must not rotate it.
+    expect(afterLabel.revision).toEqual(expect.any(String))
+
+    providerService.updateApiKey('openai', 'key-a', { isEnabled: false })
+    const afterToggle = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+    expect(afterToggle.revision).toBe(afterLabel.revision)
+
+    providerService.updateApiKey('openai', 'key-a', { key: 'sk-rotated' })
+    const afterRotate = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+    expect(afterRotate.revision).toEqual(expect.any(String))
+    expect(afterRotate.revision).not.toBe(afterLabel.revision)
+
+    // Another entry keeps no revision: an edit elsewhere must not touch siblings.
+    expect((await readApiKeys()).find((entry) => entry.id === 'key-b')!.revision).toBeUndefined()
+  })
+
+  it('decides the revision from the stored credential, not from the caller', async () => {
+    await seedProvider()
+
+    providerService.updateApiKey('openai', 'key-a', { label: 'Renamed' })
+    const before = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+
+    // The setup dialog merges the entry it read and posts it back, revision included.
+    providerService.replaceApiKeys('openai', [
+      { id: 'key-a', key: 'sk-replaced', label: 'Renamed', isEnabled: true, revision: before.revision },
+      { id: 'key-b', key: 'sk-b', label: 'B', isEnabled: true, revision: 'caller-supplied' }
+    ])
+
+    const after = await readApiKeys()
+    // Replaced credential: a fresh revision, so the echo cannot keep the old identity.
+    expect(after.find((entry) => entry.id === 'key-a')!.revision).toEqual(expect.any(String))
+    expect(after.find((entry) => entry.id === 'key-a')!.revision).not.toBe(before.revision)
+    // Unchanged credential: the caller's value is ignored, and a legacy entry that never had a
+    // revision still has none - it gains one when its own credential changes or an edit touches it.
+    expect(after.find((entry) => entry.id === 'key-b')!.revision).toBeUndefined()
+  })
+
+  it('rotates the revision when a vault-backed key is replaced through either write path', async () => {
+    // Its own provider: replacing the whole key list on the shared 'openai' row would leave the
+    // later tests in this file looking at a different set of keys.
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'vault-probe',
+      name: 'Vault probe',
+      orderKey: generateOrderKeyBetween(null, null),
+      apiKeys: []
+    })
+    const keysOf = () => Promise.resolve(providerService.getApiKeysForRuntime('vault-probe'))
+
+    // Go through the service so the stored value is a vault reference, which is the production
+    // shape; a plaintext seed would hide the overwrite-then-read ordering.
+    providerService.addApiKey('vault-probe', 'sk-vault-new', 'Vault')
+    const added = (await keysOf()).find((entry) => entry.key === 'sk-vault-new')!
+    expect(added.revision).toEqual(expect.any(String))
+
+    providerService.updateApiKey('vault-probe', added.id, { key: 'sk-vault-edited' })
+    const afterEdit = (await keysOf()).find((entry) => entry.id === added.id)!
+    expect(afterEdit.key).toBe('sk-vault-edited')
+    expect(afterEdit.revision).not.toBe(added.revision)
+
+    providerService.replaceApiKeys('vault-probe', [
+      { id: added.id, key: 'sk-vault-replaced', label: 'Vault', isEnabled: true, revision: afterEdit.revision }
+    ])
+    const afterReplace = (await keysOf()).find((entry) => entry.id === added.id)!
+    expect(afterReplace.key).toBe('sk-vault-replaced')
+    expect(afterReplace.revision).not.toBe(afterEdit.revision)
+  })
+
   it('preserves independent fields changed by successive API key updates', async () => {
     await seedProvider()
 
@@ -250,14 +322,15 @@ describe('ProviderService API keys', () => {
     const updated = providerService.replaceApiKeys('openai', replacement)
 
     expect(updated.name).toBe('OpenAI')
+    // New credentials get a durable revision of their own (#18967).
     expect(updated.apiKeys).toEqual([
-      { id: 'key-new', label: 'New label', isEnabled: true },
-      { id: 'key-disabled', isEnabled: false }
+      { id: 'key-new', label: 'New label', isEnabled: true, revision: expect.any(String) },
+      { id: 'key-disabled', isEnabled: false, revision: expect.any(String) }
     ])
     const storedKeys = await readApiKeys()
     expect(storedKeys).toEqual([
-      { id: 'key-new', key: 'sk-new', label: 'New label', isEnabled: true },
-      { id: 'key-disabled', key: 'sk-disabled', isEnabled: false }
+      { id: 'key-new', key: 'sk-new', label: 'New label', isEnabled: true, revision: expect.any(String) },
+      { id: 'key-disabled', key: 'sk-disabled', isEnabled: false, revision: expect.any(String) }
     ])
   })
 

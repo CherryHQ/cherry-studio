@@ -182,6 +182,13 @@ export class LocalModelService extends BaseService {
     const affected = this.knownBundles().filter(
       (bundle) => !this.operations.has(bundle.id) && requiredArtifacts(bundle.runtime).some((id) => restored.has(id))
     )
+    // The runtime is on disk now, so a failure remembered against it no longer describes the model.
+    // Clearing only the importing bundle leaves every other consumer stuck at its own download error.
+    for (const bundle of affected) {
+      if (this.interruptions.has(bundle.id) && getBundleStatus(bundle, undefined).status === 'ready') {
+        this.interruptions.delete(bundle.id)
+      }
+    }
     if (affected.length > 0) this.refreshCatalogStatuses(affected.map((bundle) => ({ bundle })))
     this.notifyCatalogChange()
   }
@@ -694,6 +701,27 @@ export class LocalModelService extends BaseService {
     return promise
   }
 
+  /** Imports the shared runtimes a bundle needs from a folder, for offline machines. */
+  async importRuntime(id: LocalModelBundleId, sourceDir: string): Promise<void> {
+    const bundle =
+      findBuiltinBundle(id) ??
+      localModelStorageService.getInstallation(id)?.bundle ??
+      localModelStorageService.getPendingInstallation(id)?.bundle
+    if (!bundle) throw new Error(`Unknown local model bundle: ${id}`)
+    const imported: SharedArtifactId[] = []
+    for (const artifactId of new Set(requiredArtifacts(bundle.runtime))) {
+      if (runtimeArtifactManager.isReady(artifactId)) continue
+      await runtimeArtifactManager.import(artifactId, sourceDir)
+      imported.push(artifactId)
+    }
+    // The disk is the whole truth now: a remembered download failure must stop masking the import,
+    // or the card keeps showing the download error over a runtime that is actually installed.
+    this.interruptions.delete(id)
+    this.refreshStatus(id)
+    // Other models can need the same shared runtime; they were failing for the same reason.
+    this.refreshRuntimeConsumers(imported)
+  }
+
   isDefaultModelReady(task: ModelTask): boolean {
     return this.isModelReady(DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK[task])
   }
@@ -834,14 +862,22 @@ export class LocalModelService extends BaseService {
     this.attemptedRuntimeRecovery.clear()
     const before = await this.getStorageInfo()
     const beforeTotal = before.modelsBytes + before.runtimesBytes + before.cacheBytes
-    const idleBundles = this.knownBundles().filter((bundle) => !this.operations.has(bundle.id))
+    const bundleCleanups = this.knownBundles().map(async (bundle) => {
+      const { id } = bundle
+      if (this.operations.has(id)) return
+      const pending = this.bundleSweeps.get(id)
+      if (pending) return pending
+
+      const sweep = localModelStorageService
+        .sweepStaleDownloads(bundle)
+        .catch((error) => logger.warn('failed to sweep stale local model downloads', { bundle: id, error }))
+        .finally(() => this.bundleSweeps.delete(id))
+      this.bundleSweeps.set(id, sweep)
+      await sweep
+    })
     let restoredRuntimes: SharedArtifactId[] = []
     await Promise.all([
-      ...idleBundles.map((bundle) =>
-        localModelStorageService
-          .sweepStaleDownloads(bundle)
-          .catch((error) => logger.warn('failed to sweep stale local model downloads', { bundle: bundle.id, error }))
-      ),
+      ...bundleCleanups,
       localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
       runtimeArtifactManager
         .sweepArchives(localModelStorageService.referencedArchives())

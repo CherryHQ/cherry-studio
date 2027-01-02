@@ -103,6 +103,16 @@ existing sticky-binding detachment policy.
 A built-in role has at most one active Agent. Only an explicit restore or adding
 Cherry Assistant back makes a deleted one active again.
 
+Users can archive and permanently delete Cherry Assistant and Cherry Support like any other
+Agent. `ai.agent.delete` and `ai.agent.delete_permanently` read the stored `builtin_role` in the
+main process (`AgentService.assertDeletable`) and refuse Cherry Doctor or a role this version does
+not know for an active Agent before they stop any work; purging one that is already archived stays
+allowed so that it can expire. Because Cherry Doctor is excluded from Agents lists and unknown
+roles are dropped from renderer schemas, every Agent shown in the UI offers both archive and
+permanent delete. `isProtectedBuiltinAgentRole` is unchanged and still controls default models,
+self-configuration, and collaboration. Only Cherry Assistant can be added back, so the
+confirmation for Cherry Support says that the marketplace does not offer it.
+
 The feedback, Assistant, and Skill session commands choose an existing Agent and create
 the session in one write transaction. Feedback prefers an active Cherry Support and
 otherwise uses Cherry Assistant; the other two need Cherry Assistant. Without the Agent
@@ -117,14 +127,20 @@ outcome:
    the Sessions archived with it. If that restore fails, the archive stays as it was and no
    replacement is created.
 3. `created`: a new one is created from the packaged defaults. `createSession: true` adds an
-   empty Session for callers that do not start one themselves.
+   empty Session for callers that do not start one themselves, such as the marketplace.
 
 Every restore of a built-in Agent checks for an active Agent with the same role, before
 unpacking any archived workspace and again in the write transaction. The refusal is
 `AI_AGENT_BUILTIN_ALREADY_ACTIVE`, and the archive is unchanged.
 
-Startup does not bring a deleted Cherry Assistant back either: its seeder treats its own
-journal entry as proof of delivery. See the
+Startup does not bring a deleted Cherry Assistant or Cherry Support back either. New
+profiles seed only Cherry Assistant: its seeder treats its own journal entry from version 2
+on as proof of delivery. `CherrySupportSeeder` keeps version 3 and only maintains existing
+rows (role cleanup, identity claim, and renaming `Cherry 支持` to `产品反馈`); it never inserts
+a row on startup, upgrade, or after a purge. Permanently deleting Cherry Support also removes
+its `cherry-support` data directory after the database commit, as for any other Agent. If that
+removal fails, the directory stays on disk: orphan cleanup only processes UUID-named
+directories and does not retry it. See the
 [Database Seeding Guide](../data/database-seeding-guide.md#important-notes).
 
 ## Admission and concurrency

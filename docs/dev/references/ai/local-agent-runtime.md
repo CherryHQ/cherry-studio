@@ -84,8 +84,9 @@ Agents and saved records without a recognized preset. Soft-deleting a Base Local
 active sibling Custom Local Profile turns (`target-agent-deleted`) and emits `_onAgentUpdated` so
 live CLI connections close; restoring re-emits `_onAgentUpdated`. Manual permanent deletion of a
 Base Local Agent is rejected with `invalidOperation` while active Custom Local Profiles exist;
-retention `purgeExpiredTx` cascades orphan cleanup for non-recreatable custom ACP Bases while
-preserving preset Base reconnect-on-recreate behavior. Restore archived items
+custom ACP Bases also remain protected while archived profiles reference them. Scheduled retention
+and Empty Archive purge profiles only after their own archive cutoff, retaining a protected Base
+and its profiles' independent data until those references are removed. Restore archived items
 from Settings → Archive.
 Disabling requires confirmation and archives the Agent and its active conversations
 after running tasks stop. It also stops the managed WebUI. Re-enabling restores
@@ -513,9 +514,14 @@ own executable names, arguments and package sources.
   environment. Explicit overrides apply last and participate in executable lookup.
   Windows matches environment keys case-insensitively. Arguments stay structured
   and logs and DataApi devtools redact argument and environment values.
-- Agent Services uses system package managers, official installers or registry
-  archives. It rejects package manager targets inside Cherry-managed paths, and
-  refuses a registry archive without a `sha256` digest before downloading it.
+- Agent Services remains system-first and uses system package managers, official
+  installers or registry archives. It rejects package manager targets inside
+  Cherry-managed paths, and refuses a registry archive without a `sha256` digest
+  before downloading it. When system `npm` is absent or rejects an npm Code CLI
+  preset with `EBADENGINE` (and `systemOnly` is not set), installation falls back
+  to `BinaryManager.installManagedNpmCli()` on Cherry's isolated Node 24 runtime
+  while keeping `--engine-strict` (`NPM_CONFIG_ENGINE_STRICT=true`); those managed
+  npm Code CLIs also support in-place upgrades and removal through `BinaryManager`.
   Version checks include installations below the runtime's ACP minimum. A newer
   package release is shown even when the active package manager cannot upgrade
   the detected executable in place.
