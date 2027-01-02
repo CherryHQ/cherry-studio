@@ -862,14 +862,22 @@ export class LocalModelService extends BaseService {
     this.attemptedRuntimeRecovery.clear()
     const before = await this.getStorageInfo()
     const beforeTotal = before.modelsBytes + before.runtimesBytes + before.cacheBytes
-    const idleBundles = this.knownBundles().filter((bundle) => !this.operations.has(bundle.id))
+    const bundleCleanups = this.knownBundles().map(async (bundle) => {
+      const { id } = bundle
+      if (this.operations.has(id)) return
+      const pending = this.bundleSweeps.get(id)
+      if (pending) return pending
+
+      const sweep = localModelStorageService
+        .sweepStaleDownloads(bundle)
+        .catch((error) => logger.warn('failed to sweep stale local model downloads', { bundle: id, error }))
+        .finally(() => this.bundleSweeps.delete(id))
+      this.bundleSweeps.set(id, sweep)
+      await sweep
+    })
     let restoredRuntimes: SharedArtifactId[] = []
     await Promise.all([
-      ...idleBundles.map((bundle) =>
-        localModelStorageService
-          .sweepStaleDownloads(bundle)
-          .catch((error) => logger.warn('failed to sweep stale local model downloads', { bundle: bundle.id, error }))
-      ),
+      ...bundleCleanups,
       localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
       runtimeArtifactManager
         .sweepArchives(localModelStorageService.referencedArchives())
