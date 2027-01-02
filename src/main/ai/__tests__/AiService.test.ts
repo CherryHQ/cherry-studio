@@ -1592,9 +1592,10 @@ describe('AiService', () => {
       paramValues: { numImages: 1, size: '1024x1024', outputFormat: 'gif', frameCount: 9, frameDurationMs: 200 }
     })
 
-    const providerOptions = JSON.stringify(mockGenerateImage.mock.calls[0]?.[2]?.providerOptions)
-    expect(providerOptions).toContain('"frameCount":9')
-    expect(providerOptions).toContain('"frameDurationMs":200')
+    // The gpt-image model reads only the `openai` sibling key, so the timing has to land there
+    // exactly rather than merely somewhere in the options bag.
+    const providerOptions = mockGenerateImage.mock.calls[0]?.[2]?.providerOptions as Record<string, unknown> | undefined
+    expect(providerOptions?.openai).toEqual({ outputFormat: 'gif', frameCount: 9, frameDurationMs: 200 })
     expect(createInternalEntry).toHaveBeenCalledWith({
       source: 'base64',
       data: 'data:image/gif;base64,Z2lmYnl0ZXM=',
