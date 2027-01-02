@@ -3,6 +3,7 @@ import { v4 as uuid } from 'uuid'
 
 import { ipcApi } from '@renderer/ipc'
 import { isTranslateLangCode, type TranslateLangCode } from '@shared/data/preference/preferenceTypes'
+import type { UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
 /** Must stay in sync with main-side prefix (validated in `translateService.open`). */
@@ -17,7 +18,8 @@ export const translateText = async (
   text: string,
   targetLanguage: TranslateLangCode | TranslateLanguage,
   onResponse?: (text: string, isComplete: boolean) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  modelId?: UniqueModelId
 ): Promise<string> => {
   if (signal?.aborted) {
     throw new DOMException('Translation aborted before start', 'AbortError')
@@ -49,6 +51,11 @@ export const translateText = async (
   }
 
   return new Promise<string>((resolve, reject) => {
+    let aborted = false
+    const sendAbort = () => {
+      void ipcApi.request('ai.stream.abort', { topicId: streamId }).catch(() => undefined)
+    }
+
     // Subscribe **before** calling main. Main starts the stream synchronously
     // inside `translate.open`, so the first chunk can land between `open()`'s
     // resolve and any post-await subscriber registration.
@@ -101,16 +108,26 @@ export const translateText = async (
     if (signal) {
       abortListener = () => {
         // A paused stream can emit done. Settle locally before it can look like a completed translation.
+        if (cleaned) return
+        aborted = true
         cleanup()
         reject(new DOMException('Translation aborted', 'AbortError'))
-        void ipcApi.request('ai.stream.abort', { topicId: streamId }).catch(() => undefined)
+        sendAbort()
       }
       signal.addEventListener('abort', abortListener, { once: true })
     }
 
-    ipcApi.request('translate.open', { streamId, text, targetLangCode }).catch((openError: unknown) => {
-      cleanup()
-      reject(openError instanceof Error ? openError : new Error(String(openError)))
-    })
+    void ipcApi
+      .request('translate.open', { streamId, text, targetLangCode, ...(modelId !== undefined && { modelId }) })
+      .then(
+        () => {
+          if (aborted) sendAbort()
+        },
+        (openError: unknown) => {
+          if (cleaned) return
+          cleanup()
+          reject(openError instanceof Error ? openError : new Error(String(openError)))
+        }
+      )
   })
 }
