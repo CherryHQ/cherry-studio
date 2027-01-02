@@ -5,10 +5,9 @@
 import rehypeKatex from 'rehype-katex'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough'
-import remarkMath from 'remark-math'
 import { visit } from 'unist-util-visit'
 
-import { createCodeHighlightPlugin, rehypeStreamingMath } from './plugins'
+import { createCodeHighlightPlugin, rehypeStreamingMath, remarkSafeMath } from './plugins'
 import type { CjkPlugin, PluginConfig, ThemeInput } from './types'
 
 export interface WithMathOptions {
@@ -96,7 +95,7 @@ export function withMath(opts?: WithMathOptions): PluginConfig['math'] {
   const math = {
     name: 'katex' as const,
     type: 'math' as const,
-    remarkPlugin: [remarkMath, { singleDollarTextMath: opts?.singleDollar ?? false }] as never,
+    remarkPlugin: [remarkSafeMath, { singleDollarTextMath: opts?.singleDollar ?? false }] as never,
     rehypePlugin: [rehypeKatex, { errorColor: 'var(--color-muted-foreground)' }] as never,
     getStyles: () => 'katex/dist/katex.min.css'
   }
