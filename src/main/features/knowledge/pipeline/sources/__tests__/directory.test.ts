@@ -134,6 +134,37 @@ describe('chooseDirectoryPathPrefix', () => {
     expect(chooseDirectoryPathPrefix(owner, new Set(['project', 'stale']), 'project')).toBe('docs')
   })
 
+  // Regression (PR #31408 f9, I1): rows written by the PRE-pinning build (frozen base
+  // 3019fa86, directory.ts:144-148) carry only `source` — the f8 reuse rule skipped them
+  // and re-picked a fresh top-level name, drifting the subtree and later redirecting
+  // approved citations. When the caller offers a recovered ancestor-relative namespace
+  // (nearest pinned ancestor + source-relative chain), an unpinned row takes it instead.
+  it('takes the caller-recovered namespace for a legacy row without a pin', () => {
+    expect(
+      chooseDirectoryPathPrefix(
+        createDirectoryOwner('/abs/project/docs'),
+        new Set(['project']),
+        'project',
+        'project/docs'
+      )
+    ).toBe('project/docs')
+  })
+
+  it('keeps the own-pin reuse decision ahead of the recovered candidate', () => {
+    // Defensive precedence: recovery only speaks for never-pinned rows; a corrupt candidate
+    // must never override the reuse rules f7/f8 established.
+    const owner = createDirectoryOwner('/abs/project/docs', 'project/docs')
+    expect(chooseDirectoryPathPrefix(owner, new Set(['project']), 'project', 'project/other')).toBe('project/docs')
+  })
+
+  it('drops a recovered candidate that is not a contained relative path', () => {
+    // Defense in depth: the caller guards nesting, but an escaping candidate must not reach
+    // storage — PosixRelativeFilePathSchema tolerates `../x`, so the chooser checks segments.
+    expect(
+      chooseDirectoryPathPrefix(createDirectoryOwner('/abs/x/docs'), new Set(['docs']), undefined, '../escape')
+    ).toBe('docs_1')
+  })
+
   it('dedupes after the whole basename, not before a fake extension', () => {
     // A folder literally named `report.v2`: the trailing `.v2` is part of the name,
     // not a file extension, so the suffix must land after it (`report.v2_1`).
@@ -219,6 +250,38 @@ describe('expandDirectoryOwnerToTree', () => {
       }
     ])
   })
+
+  // Regression (PR #31408 f9, I2): the scan folded EVERY `\` in entry names to `/`, but on
+  // POSIX `\` is an ordinary filename character — a sibling literally named `docs\extra.md`
+  // got stored one segment deep inside the `docs` shell, where a single-subfolder reindex
+  // (shell-level recursive remove) silently deleted its stored copy while its row stayed
+  // `completed`. Only the host separator may be folded.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises the POSIX filename boundary (literal `\`), which Windows cannot host.
+  it.skipIf(process.platform === 'win32')(
+    'keeps literal backslashes of POSIX filenames inside the name instead of splitting segments',
+    async () => {
+      tempRoot = createTempRoot()
+      const rootDir = path.join(tempRoot, 'project')
+      realFs.mkdirSync(path.join(rootDir, 'docs'), { recursive: true })
+      realFs.writeFileSync(path.join(rootDir, 'docs', 'a.md'), '# a')
+      realFs.writeFileSync(path.join(rootDir, 'docs\\extra.md'), '# extra')
+
+      const owner = createDirectoryOwner(rootDir)
+      const children = await expandDirectoryOwnerToTree(owner, 'kb-1', 'project', createSignal(), ignoreCopyProgress)
+
+      const filePaths: string[] = []
+      const walk = (nodes: typeof children) => {
+        for (const node of nodes) {
+          if (node.type === 'file') filePaths.push(node.data.relativePath)
+          else walk(node.children)
+        }
+      }
+      walk(children)
+      expect(filePaths).toContain('project/docs/a.md')
+      expect(filePaths).toContain('project/docs\\extra.md')
+      expect(filePaths).not.toContain('project/docs/extra.md')
+    }
+  )
 
   it('skips empty nested directories while preserving non-empty directory hierarchy', async () => {
     tempRoot = createTempRoot()

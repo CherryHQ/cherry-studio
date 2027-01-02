@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
@@ -18,6 +19,7 @@ import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { FileProcessingWaitManager } from '../../ingestion/FileProcessingWaitManager'
 import { KnowledgeIngestionService, KnowledgeReindexPendingError } from '../../ingestion/KnowledgeIngestionService'
+import { KnowledgeService } from '../../KnowledgeService'
 import { createKnowledgeIndexStoreAtPath } from '../../pipeline/vectorstore/indexStore/createIndexStore'
 import type { KnowledgeIndexStore } from '../../pipeline/vectorstore/indexStore/KnowledgeIndexStore'
 import { toKnowledgeBaseId, toKnowledgeItemId } from '../../types'
@@ -627,6 +629,215 @@ describe('reindex vector reuse on a real index store', () => {
         env.store = store
         serviceRegistry.ingestion = ingestion
       }
+    })
+
+    // Regression (PR #31408 f9, I1 — review 6584854376, repeated from f1): f8's pinning only
+    // protects rows a NEW scan creates. Rows written by pre-PR builds (frozen base 3019fa86)
+    // record `source` only on scan-derived subfolders, so after upgrading, reindexing one
+    // subfolder alone drifted its subtree to a fresh top-level prefix
+    // (`legacy-project/docs/a.md` → `docs/a.md`). A synthesis approved during that window
+    // pinned `verified.by = human:owner` onto the drifted path; a restore re-scanned the
+    // parent back to `legacy-project/docs/`, freeing `docs`, and an unrelated import took it —
+    // the human-approved citation then silently resolved to another document's content.
+    // The fix recovers the namespace of unpinned rows from the nearest pinned ancestor plus
+    // the source-relative chain. This case runs the bot's exact scenario through the real
+    // reindex surface, real synthesis approval, and the real `KnowledgeService.restoreBase`.
+    it('recovers legacy unpinned subfolder namespaces through reindex, approval, real restoreBase, and freed-name reuse', async () => {
+      // 1. Import `project` (docs/a.md + b.md), then forge the pre-change row shape: strip the
+      //    nested folder's recorded namespace (same direct-row surgery pattern as the legacy
+      //    shapes in KnowledgeService.integration.test.ts).
+      const project = path.join(sourceDir, 'legacy-project')
+      fs.mkdirSync(path.join(project, 'docs'), { recursive: true })
+      fs.writeFileSync(path.join(project, 'docs', 'a.md'), paragraph('glacier'))
+      fs.writeFileSync(path.join(project, 'b.md'), paragraph('harbour'))
+      await ingestion.addItems(BASE_ID, [{ type: 'directory', data: { source: project } }])
+      await drainJobs()
+
+      const [projectRow] = knowledgeItemService.getRootItemsByBaseId(BASE_ID)
+      const nested = knowledgeItemService
+        .getSubtreeItems(BASE_ID, [projectRow.id])
+        .filter((i): i is KnowledgeItemOf<'directory'> => i.type === 'directory')
+        .find((i) => i.id !== projectRow.id)!
+      dbh.db
+        .update(knowledgeItemTable)
+        .set({ data: { source: nested.data.source } })
+        .where(eq(knowledgeItemTable.id, nested.id))
+        .run()
+      expect(knowledgeItemService.getById(nested.id).data.relativePath).toBeUndefined()
+
+      // 2. Reindex the subfolder alone: the legacy recovery must reclaim `legacy-project/docs`
+      //    and persist the recovered pin. No drifted `docs/a.md` identity may appear.
+      await ingestion.reindexItems(BASE_ID, [nested.id])
+      await drainJobs()
+      expect(knowledgeItemService.getById(nested.id).data.relativePath).toBe('legacy-project/docs')
+      expect(knowledgeItemService.getById(nested.id).status).toBe('completed')
+      expect(store.getMaterialByRelativePath('legacy-project/docs/a.md')).not.toBeNull()
+      expect(store.getMaterialByRelativePath('docs/a.md')).toBeNull()
+      expect(fs.readFileSync(rawPath(path.join('legacy-project', 'docs', 'a.md')), 'utf8')).toContain('glacier')
+
+      // 3. Approve a synthesis citing the live (undrifted) ids through the real kb_manage surface.
+      const leafFiles = knowledgeItemService
+        .getSubtreeItems(BASE_ID, [projectRow.id])
+        .filter((i): i is KnowledgeItemOf<'file'> => i.type === 'file')
+      const fileA = leafFiles.find((i) => i.data.relativePath === 'legacy-project/docs/a.md')!
+      const fileB = leafFiles.find((i) => i.data.relativePath === 'legacy-project/b.md')!
+      const manageResult = await manageKnowledge(
+        {
+          action: 'add',
+          baseId: BASE_ID,
+          type: 'note',
+          title: 'Legacy Synthesis',
+          content: 'The glacier and the harbour complement each other.',
+          sources: [{ conceptId: fileA.data.relativePath }, { conceptId: fileB.data.relativePath }]
+        },
+        [],
+        { humanApproved: true }
+      )
+      await drainJobs()
+      expect(manageResult).not.toHaveProperty('error')
+      const synthesisRow = knowledgeItemService
+        .getRootItemsByBaseId(BASE_ID)
+        .filter((i): i is KnowledgeItemOf<'note'> => i.type === 'note')
+        .find((i) => i.data.synthesis)
+      expect(synthesisRow?.data.synthesis).toMatchObject({ verified: { by: 'human:owner' } })
+
+      // 4. Restore via the real admin surface (no handcrafted restore inputs). Sources are
+      //    untouched on disk, so nothing may be skipped. The new base id is minted inside
+      //    createBase; swap env.store to a fresh store before draining so the restored base's
+      //    pages index into a store labeled with the restored id.
+      const [baseRow] = dbh.db.select().from(knowledgeBaseTable).all()
+      const restored = await new KnowledgeService().restoreBase({
+        sourceBaseId: BASE_ID,
+        name: 'Restored Legacy',
+        embeddingModelId: baseRow.embeddingModelId,
+        dimensions: DIMENSIONS
+      })
+      expect(restored.skippedMissingSourceCount).toBe(0)
+      const restoredRaw = (relative: string) => path.join(env.dataRoot, restored.base.id, 'raw', relative)
+      const restoredStore = createKnowledgeIndexStoreAtPath(path.join(env.dataRoot, 'index-legacy.sqlite'), {
+        baseId: restored.base.id
+      })
+      env.store = restoredStore
+      const restoredIngestion = new KnowledgeIngestionService(new KeyedMutex(), new FileProcessingWaitManager())
+      serviceRegistry.ingestion = restoredIngestion
+      try {
+        await drainJobs()
+
+        // The parent's restore scan recreated the subfolder under its ancestor namespace, and
+        // the synthesis carried its approval provenance through.
+        const restoredProject = knowledgeItemService
+          .getRootItemsByBaseId(restored.base.id)
+          .find((i) => i.type === 'directory')!
+        const restoredNested = knowledgeItemService
+          .getSubtreeItems(restored.base.id, [restoredProject.id])
+          .filter((i): i is KnowledgeItemOf<'directory'> => i.type === 'directory')
+          .find((i) => i.id !== restoredProject.id)!
+        expect(restoredNested.data.relativePath).toBe('legacy-project/docs')
+        const restoredSynthesis = knowledgeItemService
+          .getRootItemsByBaseId(restored.base.id)
+          .filter((i): i is KnowledgeItemOf<'note'> => i.type === 'note')
+          .find((i) => i.data.synthesis)!
+        expect(restoredSynthesis.data.synthesis).toMatchObject({ verified: { by: 'human:owner' } })
+
+        // 5. Import an unrelated folder named `docs` — the freed top-level slot a drifted
+        //    citation would silently resolve into.
+        const unrelated = path.join(env.dataRoot, 'unrelated-legacy', 'docs')
+        fs.mkdirSync(unrelated, { recursive: true })
+        fs.writeFileSync(path.join(unrelated, 'a.md'), 'Unrelated payroll information.\n\n' + paragraph('ledger'))
+        await restoredIngestion.addItems(restored.base.id, [{ type: 'directory', data: { source: unrelated } }])
+        await drainJobs()
+        expect(fs.readFileSync(restoredRaw(path.join('docs', 'a.md')), 'utf8')).toContain('payroll')
+
+        // Every approved citation still resolves to exactly the content it was approved against.
+        for (const citation of (restoredSynthesis.data.synthesis as { sources: Array<{ resource: string }> }).sources) {
+          const relativePath = citation.resource.slice(1)
+          expect(restoredStore.getMaterialByRelativePath(relativePath)).not.toBeNull()
+          const bytes = fs.readFileSync(restoredRaw(relativePath), 'utf8')
+          const marker = relativePath === 'legacy-project/docs/a.md' ? 'glacier' : 'harbour'
+          expect(bytes).toContain(marker)
+          expect(bytes).not.toContain('payroll')
+        }
+      } finally {
+        restoredStore.close()
+        env.store = store
+        serviceRegistry.ingestion = ingestion
+      }
+    })
+
+    // Regression (PR #31408 f9, I2): the scan folded every `\` in entry names, so on POSIX a
+    // sibling file literally named `docs\extra.md` (a legal single filename) was stored one
+    // segment DEEP inside the `docs` shell. Reindexing the `docs` subfolder alone then removed
+    // that shell recursively — the sibling's stored copy vanished while its row stayed
+    // `completed`, and the query layer kept serving the missing path for preview.
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture exercises the POSIX filename boundary (literal `\`), which Windows cannot host.
+    it.skipIf(process.platform === 'win32')(
+      'keeps a backslash-named sibling document out of the nested shell and alive across reindex',
+      async () => {
+        const project = path.join(sourceDir, 'posix-project')
+        fs.mkdirSync(path.join(project, 'docs'), { recursive: true })
+        fs.writeFileSync(path.join(project, 'docs', 'a.md'), paragraph('glacier'))
+        fs.writeFileSync(path.join(project, 'docs\\extra.md'), paragraph('lantern'))
+        await ingestion.addItems(BASE_ID, [{ type: 'directory', data: { source: project } }])
+        await drainJobs()
+
+        expect(fs.existsSync(rawPath(path.join('posix-project', 'docs\\extra.md')))).toBe(true)
+        expect(fs.existsSync(rawPath(path.join('posix-project', 'docs', 'extra.md')))).toBe(false)
+
+        const [projectRow] = knowledgeItemService.getRootItemsByBaseId(BASE_ID)
+        const nested = knowledgeItemService
+          .getSubtreeItems(BASE_ID, [projectRow.id])
+          .filter((i): i is KnowledgeItemOf<'directory'> => i.type === 'directory')
+          .find((i) => i.id !== projectRow.id)!
+        await ingestion.reindexItems(BASE_ID, [nested.id])
+        await drainJobs()
+
+        // The sibling's stored copy survives the nested shell cleanup and stays readable.
+        expect(fs.readFileSync(rawPath(path.join('posix-project', 'docs\\extra.md')), 'utf8')).toContain('lantern')
+        expect(fs.readFileSync(rawPath(path.join('posix-project', 'docs', 'a.md')), 'utf8')).toContain('glacier')
+      }
+    )
+
+    // Regression (PR #31408 f9, I2) defense for EXISTING folded bytes: databases already hold
+    // legacy rows whose stored copy sits inside a foreign subfolder shell (created by the old
+    // fold). When such a foreign owner exists, the shell-level recursive reclaim is skipped —
+    // leaking crash-orphan bytes beats deleting a live row's material.
+    it('keeps a foreign-owned legacy path alive across the nested shell reclaim', async () => {
+      const project = path.join(sourceDir, 'legacy-fold')
+      fs.mkdirSync(path.join(project, 'docs'), { recursive: true })
+      fs.writeFileSync(path.join(project, 'docs', 'a.md'), paragraph('glacier'))
+      await ingestion.addItems(BASE_ID, [{ type: 'directory', data: { source: project } }])
+      await drainJobs()
+
+      const [projectRow] = knowledgeItemService.getRootItemsByBaseId(BASE_ID)
+      // A top-level file row (outside the `docs` subtree) whose bytes sit INSIDE the docs shell —
+      // exactly the shape the old POSIX fold produced.
+      const legacyName = 'legacy-fold/docs/stray.md'
+      fs.mkdirSync(path.dirname(rawPath(legacyName)), { recursive: true })
+      fs.writeFileSync(rawPath(legacyName), paragraph('orchard'))
+      dbh.db
+        .insert(knowledgeItemTable)
+        .values({
+          id: '0198f3f2-7d1c-7abc-8def-123456789abc',
+          baseId: BASE_ID,
+          groupId: projectRow.id,
+          type: 'file',
+          data: {
+            source: path.join(project, 'stray.md'),
+            relativePath: legacyName
+          } as typeof knowledgeItemTable.$inferInsert.data,
+          status: 'completed'
+        })
+        .run()
+
+      const nested = knowledgeItemService
+        .getSubtreeItems(BASE_ID, [projectRow.id])
+        .filter((i): i is KnowledgeItemOf<'directory'> => i.type === 'directory')
+        .find((i) => i.id !== projectRow.id)!
+      await ingestion.reindexItems(BASE_ID, [nested.id])
+      await drainJobs()
+
+      expect(fs.readFileSync(rawPath(legacyName), 'utf8')).toContain('orchard')
+      expect(fs.readFileSync(rawPath(path.join('legacy-fold', 'docs', 'a.md')), 'utf8')).toContain('glacier')
     })
   })
 })

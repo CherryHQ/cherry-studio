@@ -1,6 +1,7 @@
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
+import type { KnowledgeItem } from '@shared/data/types/knowledge'
 import { KeyedMutex } from '@shared/utils/async'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
@@ -18,6 +19,7 @@ import {
   expandDirectoryOwnerToTreeMock,
   ingestionService,
   knowledgeItemGetByIdMock,
+  knowledgeItemGetItemsByBaseIdMock,
   knowledgeItemGetSubtreeItemsMock,
   knowledgeItemSetSubtreeStatusMock,
   knowledgeItemUpdateStatusMock,
@@ -294,6 +296,41 @@ describe('prepare-root job handler', () => {
     await handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }, 'prepare-job'))
 
     expect(removeDirMock).not.toHaveBeenCalled()
+  })
+
+  // Regression (PR #31408 f9, I2): legacy POSIX-folded rows can store a document OUTSIDE the
+  // subtree inside the container's shell (`docs\extra.md` saved as `docs/extra.md` under the
+  // old scanner). The shell-level recursive reclaim would delete that live row's bytes while
+  // its row stayed `completed`. Foreign ownership inside the shell skips the shell rm — a
+  // leaked crash-orphan beats destroying a sibling's only stored copy.
+  it('skips the shell-level reclaim when rows outside the subtree own paths inside the shell', async () => {
+    const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
+    const foreign: KnowledgeItem = {
+      ...createFileItem('foreign-legacy', 'completed'),
+      groupId: null,
+      data: { source: '/abs/legacy/docs\\extra.md', relativePath: 'docs/extra.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetByIdMock.mockReturnValue(createPinnedDirectoryItem('docs'))
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([])
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([foreign])
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }, 'prepare-job'))
+
+    expect(removeDirMock).not.toHaveBeenCalled()
+  })
+
+  it('still reclaims the shell when foreign paths inside it belong to the subtree itself', async () => {
+    const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
+    const child = createExpandedFile('child-doc', 'dir-1')
+    knowledgeItemGetByIdMock.mockReturnValue(createPinnedDirectoryItem('docs'))
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([child])
+    // getItemsByBaseId also returns the subtree rows — ownership inside the shell by descendant
+    // rows must NOT disable the reclaim (that is the crash-orphan recovery f8 relies on).
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createPinnedDirectoryItem('docs'), child])
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }, 'prepare-job'))
+
+    expect(removeDirMock).toHaveBeenCalledWith(getKnowledgeBaseFilePath('kb-1', 'docs'))
   })
 
   it('purges descendant rows before reclaiming the container shell', async () => {

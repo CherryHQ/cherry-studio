@@ -1,6 +1,13 @@
+import path from 'node:path'
+
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
-import { type CreateKnowledgeItemDto, type KnowledgeItemOf, type KnowledgeItemType } from '@shared/data/types/knowledge'
+import {
+  type CreateKnowledgeItemDto,
+  type KnowledgeItem,
+  type KnowledgeItemOf,
+  type KnowledgeItemType
+} from '@shared/data/types/knowledge'
 
 import type { IndexableKnowledgeItem } from '../items'
 import { collectKnowledgeReservedRelativePaths } from '../pathStorage'
@@ -8,6 +15,26 @@ import { chooseDirectoryPathPrefix, type ExpandedDirectoryNode } from '../pipeli
 
 const logger = loggerService.withContext('KnowledgePrepare')
 const EMPTY_DIRECTORY_ERROR = 'Directory contains no indexable files'
+
+/**
+ * Source-relative POSIX chain between an ancestor's scanned path and this row's own — the
+ * suffix a recovered namespace appends to the ancestor's pin. Undefined when the row no
+ * longer nests under the ancestor (moved folder / corrupt chain).
+ */
+function posixChainFromAncestorSource(ancestorSource: string, ownSource: string): string | undefined {
+  const relative = path.relative(ancestorSource, ownSource)
+  if (!relative) {
+    return undefined
+  }
+  const posixRelative = path.sep === '\\' ? relative.replace(/\\/g, '/') : relative
+  if (
+    path.isAbsolute(relative) ||
+    posixRelative.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+  ) {
+    return undefined
+  }
+  return posixRelative
+}
 
 /**
  * Claim the container's deduped `raw/` prefix BEFORE any byte is copied, under the base mutation
@@ -26,7 +53,24 @@ export function pinDirectoryPathPrefix(baseId: string, item: KnowledgeItemOf<'di
   // prefix, and counting it as reserved would self-collide it to `_1` every time.
   const reservedTopLevelNames = collectReservedTopLevelNames(baseId, item.id)
   const previousPrefix = item.data.relativePath
-  const pathPrefix = chooseDirectoryPathPrefix(item, reservedTopLevelNames, resolveParentNamespace(item))
+  const ancestorNamespaces = resolveAncestorNamespaces(item)
+  const pathPrefix = chooseDirectoryPathPrefix(
+    item,
+    reservedTopLevelNames,
+    ancestorNamespaces.parentPrefix,
+    ancestorNamespaces.recoveredPrefix
+  )
+  if (ancestorNamespaces.recoveryRejected) {
+    // Diagnostics (PR #31408 f9, I1): the row's source no longer nests under the pinned
+    // ancestor (moved folder / corrupt chain) — the fresh top-level pick that follows IS a
+    // real identity shift and must leave a trail.
+    logger.warn('Directory namespace recovery rejected', {
+      baseId,
+      itemId: item.id,
+      reason: 'source-not-nested-under-ancestor',
+      source: item.data.source
+    })
+  }
   if (previousPrefix && previousPrefix !== pathPrefix) {
     logger.warn('Directory expansion re-picked an occupied prefix', {
       baseId,
@@ -62,21 +106,65 @@ export async function createExpandedDirectoryChildren(
 }
 
 /**
- * The pinned namespace of this container's parent, when it IS a nested container — the
- * boundary `chooseDirectoryPathPrefix` validates an ancestor-relative pin against.
- * Undefined for top-level containers (no group), for children of non-directory groups
- * (independently added documents can carry a groupId), and for parents not yet pinned.
+ * Namespaces the ancestor chain contributes to pin selection:
+ * - `parentPrefix` — the DIRECT parent's pinned namespace, when this container IS a nested
+ *   scan row: the boundary `chooseDirectoryPathPrefix` validates an ancestor-relative pin
+ *   against. Undefined for top-level containers (no group), children of non-directory groups
+ *   (independently added documents can carry a groupId), and parents not yet pinned.
+ * - `recoveredPrefix` — legacy recovery (PR #31408 f9, I1): rows written by pre-pinning
+ *   builds carry no pin on scan-created subfolders, so the reuse rules cannot speak for them.
+ *   The nearest pinned ancestor (direct parent included) plus this row's source-relative
+ *   chain under it rebuilds the namespace the old scan already materialized
+ *   (`project/docs/deep`), preventing the fresh top-level re-pick that silently redirected
+ *   approved synthesis citations. Only offered for never-pinned rows; the cycle-guarded walk
+ *   reads each ancestor row at most once.
+ * - `recoveryRejected` — a pinned ancestor was found but this row's source no longer nests
+ *   under it (moved folder / corrupt chain): recovery cannot vouch for the namespace, and the
+ *   caller leaves a warn trail because the fallback rename is a real identity shift.
  */
-function resolveParentNamespace(item: KnowledgeItemOf<'directory'>): string | undefined {
+function resolveAncestorNamespaces(item: KnowledgeItemOf<'directory'>): {
+  parentPrefix?: string
+  recoveredPrefix?: string
+  recoveryRejected?: boolean
+} {
   if (!item.groupId) {
-    return undefined
+    return {}
   }
   const parent = knowledgeItemService.getById(item.groupId)
   if (parent?.type !== 'directory') {
-    return undefined
+    return {}
   }
-  const parentPrefix = parent.data.relativePath
-  return typeof parentPrefix === 'string' && parentPrefix.length > 0 ? parentPrefix : undefined
+  const pinOf = (row: KnowledgeItem): string | undefined => {
+    const pinned = row.data.relativePath
+    return typeof pinned === 'string' && pinned.length > 0 ? pinned : undefined
+  }
+  const parentPrefix = pinOf(parent)
+  if (pinOf(item)) {
+    return { parentPrefix }
+  }
+  let ancestor: KnowledgeItem | undefined = parent
+  const visited = new Set<string>([item.id, parent.id])
+  while (ancestor) {
+    const ancestorPin = pinOf(ancestor)
+    if (ancestorPin) {
+      const chain =
+        typeof ancestor.data.source === 'string' && typeof item.data.source === 'string'
+          ? posixChainFromAncestorSource(ancestor.data.source, item.data.source)
+          : undefined
+      if (chain) {
+        return { parentPrefix, recoveredPrefix: `${ancestorPin}/${chain}` }
+      }
+      return { parentPrefix, recoveryRejected: true }
+    }
+    const nextId = ancestor.groupId
+    if (!nextId || visited.has(nextId)) {
+      break
+    }
+    visited.add(nextId)
+    const next = knowledgeItemService.getById(nextId)
+    ancestor = next?.type === 'directory' ? next : undefined
+  }
+  return { parentPrefix }
 }
 
 /**

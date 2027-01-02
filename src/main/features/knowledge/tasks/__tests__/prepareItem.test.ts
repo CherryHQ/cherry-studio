@@ -228,6 +228,93 @@ describe('prepareItem', () => {
     expect(reserved.has('docs')).toBe(true)
   })
 
+  // Regression (PR #31408 f9, I1): rows written before namespace pinning existed (frozen base
+  // 3019fa86) carry no `relativePath` on scan-created subfolders. The caller now recovers the
+  // ancestor-relative namespace from the nearest pinned ancestor's pin plus the source-relative
+  // chain, and hands it to the chooser as its fourth argument.
+  it('offers the recovered namespace to the chooser for a legacy row without a pin', () => {
+    const nested = createDirectoryItem('dir-nested', 'dir-parent')
+    nested.data = { source: '/abs/project/docs' } // legacy shape: source only
+    knowledgeItemGetByIdMock.mockReturnValueOnce({
+      ...createDirectoryItem('dir-parent'),
+      data: { source: '/abs/project', relativePath: 'project' as PosixRelativeFilePath }
+    })
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('project/docs')
+
+    expect(pinDirectoryPathPrefix(baseId, nested)).toBe('project/docs')
+
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][3]).toBe('project/docs')
+    expect(knowledgeItemUpdateDirectoryRelativePathMock).toHaveBeenCalledWith(nested.id, 'project/docs')
+  })
+
+  it('walks through unpinned intermediate ancestors to the nearest pinned one', () => {
+    // deep (unpinned) → docs (unpinned) → project (pinned `project`): the recovered namespace
+    // spans the whole source-relative chain, not just one segment.
+    const deep = createDirectoryItem('dir-deep', 'dir-docs')
+    deep.data = { source: '/abs/project/docs/deep' }
+    knowledgeItemGetByIdMock
+      .mockReturnValueOnce({ ...createDirectoryItem('dir-docs', 'dir-parent'), data: { source: '/abs/project/docs' } })
+      .mockReturnValueOnce({
+        ...createDirectoryItem('dir-parent'),
+        data: { source: '/abs/project', relativePath: 'project' as PosixRelativeFilePath }
+      })
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('project/docs/deep')
+
+    expect(pinDirectoryPathPrefix(baseId, deep)).toBe('project/docs/deep')
+
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][3]).toBe('project/docs/deep')
+  })
+
+  it('offers no recovery when the legacy source no longer nests under the pinned ancestor', () => {
+    // Corrupt/moved state: `docs` now lives outside the ancestor's source — recovery must bail
+    // (bytes would land outside the ancestor shell) and the ordinary fresh selection applies.
+    const nested = createDirectoryItem('dir-nested', 'dir-parent')
+    nested.data = { source: '/elsewhere/docs' }
+    knowledgeItemGetByIdMock.mockReturnValueOnce({
+      ...createDirectoryItem('dir-parent'),
+      data: { source: '/abs/project', relativePath: 'project' as PosixRelativeFilePath }
+    })
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('docs')
+
+    expect(pinDirectoryPathPrefix(baseId, nested)).toBe('docs')
+
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][3]).toBeUndefined()
+    // Diagnostics (f9): the rejected recovery must leave a trail — bytes escaping the ancestor
+    // shell mean the row is corrupt and the rename is a real identity shift.
+    expect(loggerWarnMock).toHaveBeenCalledWith(
+      'Directory namespace recovery rejected',
+      expect.objectContaining({ itemId: nested.id, reason: 'source-not-nested-under-ancestor' })
+    )
+  })
+
+  it('offers no recovery for a row that already owns a pin (the f7/f8 reuse rules own it)', () => {
+    const nested = createDirectoryItem('dir-nested', 'dir-parent')
+    nested.data = { source: '/abs/project/docs', relativePath: 'project/docs' as PosixRelativeFilePath }
+    knowledgeItemGetByIdMock.mockReturnValueOnce({
+      ...createDirectoryItem('dir-parent'),
+      data: { source: '/abs/project', relativePath: 'project' as PosixRelativeFilePath }
+    })
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('project/docs')
+
+    pinDirectoryPathPrefix(baseId, nested)
+
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][3]).toBeUndefined()
+  })
+
+  it('terminates the ancestor walk on a groupId cycle', () => {
+    // Corrupt rows: parent chain loops. The recovery must stop (visited guard), not hang,
+    // and fall through to the ordinary selection.
+    const nested = createDirectoryItem('dir-nested', 'dir-a')
+    nested.data = { source: '/abs/project/docs' }
+    knowledgeItemGetByIdMock
+      .mockReturnValueOnce({ ...createDirectoryItem('dir-a', 'dir-b'), data: { source: '/abs/project' } })
+      .mockReturnValueOnce({ ...createDirectoryItem('dir-b', 'dir-a'), data: { source: '/abs' } })
+      .mockReturnValue({ ...createDirectoryItem('dir-a', 'dir-b'), data: { source: '/abs/project' } })
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('docs')
+
+    expect(pinDirectoryPathPrefix(baseId, nested)).toBe('docs')
+  })
+
   it('creates rows for an expanded tree and returns only file leaves', async () => {
     const root = createDirectoryItem('dir-root')
     const childDir = createDirectoryItem('dir-child', root.id)

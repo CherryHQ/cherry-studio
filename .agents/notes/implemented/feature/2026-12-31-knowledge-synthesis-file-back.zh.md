@@ -98,3 +98,4 @@ Status: implemented
 - AC5 — `knowledgeLookup.test.ts` 的 it.each 钉住空列表、缺/纯空白 `conceptId`、越界/绝对/非规范路径、`baseId` 含分隔符均返回引导文本且零写入；反斜杠 id 按 #31408 评审结论改为钉住合法逐字携带（POSIX 文件名）。
 - AC6 — `citationInstructions.test.ts` 按生产形状钉住：提示词段仅在 kb_search 可引用时出现；保存提议仅在 `kb_manage` 进最终工具集合（原生）或被解析为可调用（agent 运行时）时出现；纯 web 会话不含。
 - 运行时证据 — Electron 端到端回灌往返（建库、综合、批准、磁盘快照、重索引、检索命中）在开发期 head `423baed4` 实跑；`8e296f60` 的评审修复由以上单测证据覆盖。
+- 快照/前缀身份系列评审修复（`09b0429c`、`7791c4fa`、`28083233`，以及解决评审 `pullrequestreview-6584854376` 的 f9 批：无钉名旧子目录行经重索引恢复祖先相对命名空间、POSIX 反斜杠折叠改为仅折叠宿主分隔符、shell 清理遇子树外存活行跳过）由目录身份测试集钉住：`directory.test.ts`、`prepareItem.test.ts`、`prepareRootJobHandler.test.ts`，以及 `reindexSubtreeJobHandler.integration.test.ts` 嵌套身份用例——旧行形状走真实综合审批与真实 `restoreBase`。

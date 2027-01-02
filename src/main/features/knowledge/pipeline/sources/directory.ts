@@ -63,7 +63,11 @@ async function readDirectoryTree(
 
     const entryPath = path.join(dirPath, entry.name)
     const relativePath = path.relative(rootPath, entryPath)
-    const treePath = `/${relativePath.replace(/\\/g, '/')}`
+    // Fold only the host separator: on POSIX `\` is an ordinary filename character, and
+    // folding it split a sibling literally named `docs\extra.md` INTO the `docs` shell, where
+    // nested reindex cleanup deleted the stored copy (PR #31408 f9, I2).
+    const posixRelative = path.sep === '\\' ? relativePath.replace(/\\/g, '/') : relativePath
+    const treePath = `/${posixRelative}`
 
     if (entry.isDirectory()) {
       nodes.push({
@@ -187,11 +191,20 @@ async function expandDirectoryNode(
  * outside the parent shell (only reachable from corrupt rows) is NOT reused — bytes
  * would land outside the shell the parent's cleanup removes — and falls back to the
  * fresh top-level selection below (the caller warns).
+ *
+ * Legacy rows (PR #31408 f9, I1): rows written before pinning existed carry no
+ * `relativePath` on scan-created subfolders, so the reuse rules above cannot speak for
+ * them. When the caller offers a `recoveredPrefix` — the ancestor-relative namespace
+ * rebuilt from the nearest pinned ancestor plus the source-relative chain — an unpinned
+ * row takes it in preference to a fresh top-level selection (which is the drift that
+ * silently redirected approved citations). The candidate must be a contained relative
+ * path; the storage schema alone tolerates `../x`, so the segments are checked here.
  */
 export function chooseDirectoryPathPrefix(
   owner: KnowledgeItem,
   reservedTopLevelNames: Set<string>,
-  parentPrefix?: string
+  parentPrefix?: string,
+  recoveredPrefix?: string
 ): string {
   if (owner.type !== 'directory') {
     throw new Error(`Knowledge item '${owner.id}' must be type 'directory', received '${owner.type}'`)
@@ -208,6 +221,13 @@ export function chooseDirectoryPathPrefix(
     if (reusable) {
       return pinnedPrefix
     }
+  }
+
+  // Recovery rule (f9): only for rows that carry no usable pin — an offered candidate that
+  // stays inside the storage contract wins over picking a brand-new top-level name.
+  if (recoveredPrefix && isContainedPosixRelativePath(recoveredPrefix)) {
+    assertSafeKnowledgeRelativePath(recoveredPrefix)
+    return recoveredPrefix
   }
 
   // The original folder to scan lives in `source` (shared by every item type). `path`
@@ -231,6 +251,15 @@ function isDirectChildNamespace(parentPrefix: string | undefined, pinned: string
   }
   const remainder = pinned.startsWith(`${parentPrefix}/`) ? pinned.slice(parentPrefix.length + 1) : ''
   return remainder.length > 0 && !remainder.includes('/')
+}
+
+/** Whether every segment is a plain name — no `.`, `..`, or empty hop that could escape a shell. */
+function isContainedPosixRelativePath(candidate: string): boolean {
+  return (
+    candidate.length > 0 &&
+    !candidate.startsWith('/') &&
+    candidate.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
+  )
 }
 
 /**
