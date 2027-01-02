@@ -164,16 +164,33 @@ snapshots. SOUL.md and USER.md still provide persona and profile context.
 Neither switch deletes stored files.
 
 Before each new turn, the harness checks `SOUL.md`, `USER.md`, and `memory/FACT.md`
-in Agent storage and delivers a complete `<agent_identity>` snapshot. This does
+in Agent storage and builds an `<agent_identity>` snapshot. This does
 not depend on the model choosing a Read tool or a skill. Creation, edits,
 clearing, and deletion take effect on the next turn of a reused connection.
 Empty sections explicitly withdraw previous contents, including those preserved
 in conversation summaries. The latest snapshot remains subordinate to the Agent
 System Prompt and current user instructions.
 
-Claude Code supplies identity through `UserPromptSubmit.additionalContext`,
-deduplicated per connection, and reloads it through `SessionStart` after native
-compaction or session restoration. Pi updates the `agent_identity` system section
+Claude Code delivers the snapshot through `UserPromptSubmit.additionalContext`
+and skips unchanged snapshots on the same connection. `SessionStart` forces a
+reload, including after native compaction or session restoration. Each event has
+16 fixed hook slots. Each `<agent_identity_part>` carries up to 9,600 UTF-16 code
+units of body text and at most 10,000 units including its wrapper. Parts may
+arrive in any order. Each includes a batch ID, part number, total and assembly
+instructions. Only a complete batch replaces earlier snapshots. Concatenate the
+bodies verbatim in part number order.
+
+Line breaks and surrogate pair boundaries can reduce the nominal capacity of
+153,600 UTF-16 code units. On overflow, Claude Code delivers a prefix, marks
+every part `truncated="true"` and includes an `<identity_overflow>` notice in the
+last part with the snapshot, delivered and omitted unit counts and absolute paths
+to `SOUL.md` and `USER.md`. The notice lists `memory/FACT.md` only when global
+Memory is enabled for that snapshot. The main process logs a structured warning. Omitted
+content is unknown and must never be inferred from earlier snapshots. The model
+may read the listed files if its tools and permissions allow. If the notice
+itself cannot fit, the main process withholds the entire batch and logs a warning.
+
+Pi updates the `agent_identity` system section
 in `before_agent_start`; its native section diffing preserves unchanged context
 and replaces changed content. Neither path rebuilds a connection solely because
 an identity file changed. Changes made during an active turn are picked up at the
