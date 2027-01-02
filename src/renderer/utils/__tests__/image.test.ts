@@ -613,6 +613,15 @@ describe('utils/image', () => {
       expect(options?.filter?.(local)).toBe(true)
     })
 
+    it('surfaces a rasterization failure to the caller instead of returning undefined', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 404 })))
+      vi.mocked(htmlToImage.toCanvas).mockRejectedValueOnce(new Error('iframe raster exploded'))
+
+      await expect(captureScrollableIframe(createIframeRef(), { restrictToLocalResources: true })).rejects.toThrow(
+        'iframe raster exploded'
+      )
+    })
+
     it('keeps embedding remote stylesheets by default', async () => {
       const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
       vi.stubGlobal('fetch', fetchMock)

@@ -406,10 +406,16 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
         frameDocument?.documentElement.scrollWidth ?? 0,
         iframe.clientWidth
       )
-      const dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, {
-        restrictToLocalResources: true,
-        preserveViewportFixedElements: true
-      })
+      let dataUrl: string | undefined
+      try {
+        dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, {
+          restrictToLocalResources: true,
+          preserveViewportFixedElements: true
+        })
+      } catch (error) {
+        // Chain the raster failure so the abort names its cause instead of only the policy.
+        throw new Error('Restricted HTML preview image capture failed', { cause: error })
+      }
       // Both outer export entry points abort on a rejected preparation. Never leave the
       // live iframe for an unrestricted retry: the parent clone is outside its CSP.
       if (!dataUrl) throw new Error('Restricted HTML preview image capture failed')

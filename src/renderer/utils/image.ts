@@ -1519,8 +1519,10 @@ export async function captureScrollableIframe(
       }
     })
   } catch (error) {
+    // Keep the cause: callers replace this failure with a policy-level message, and a swallowed
+    // error leaves the export aborting with no way to tell what actually threw.
     logger.error('Error capturing iframe:', error as Error)
-    return undefined
+    throw error instanceof Error ? error : new Error(String(error))
   } finally {
     restoreInnerScrollOffsets?.()
     restoreFixedElements?.()
