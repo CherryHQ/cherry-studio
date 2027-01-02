@@ -998,6 +998,54 @@ function neutralizeNonLocalSvgResources(doc: Document): () => void {
   return () => restores.reverse().forEach((restore) => restore())
 }
 
+/** Overrides blocked pseudo-element URLs during cloning, preserving the remaining computed styles. */
+function neutralizeNonLocalPseudoResources(doc: Document, win: Window): () => void {
+  const changes: Array<{ el: Element; pseudo: string; properties: Array<[string, string]> }> = []
+  for (const el of doc.querySelectorAll('*')) {
+    for (const pseudo of ['::before', '::after']) {
+      const computed = win.getComputedStyle(el, pseudo)
+      const properties: Array<[string, string]> = []
+      for (const property of Array.from(computed)) {
+        const value = computed.getPropertyValue(property)
+        const next = neutralizeCssText(value, doc.baseURI)
+        if (next !== value) properties.push([property, next])
+      }
+      if (properties.length) changes.push({ el, pseudo, properties })
+    }
+  }
+  if (changes.length === 0) return () => {}
+
+  const marker = 'data-cs-capture-pseudo'
+  const attributes = new Map<Element, string | null>()
+  const style = doc.createElement('style')
+  const restore = () => {
+    style.remove()
+    for (const [el, value] of attributes) {
+      if (value === null) el.removeAttribute(marker)
+      else el.setAttribute(marker, value)
+    }
+  }
+  try {
+    // Important declarations in the first anonymous layer outrank existing author rules, regardless of specificity.
+    doc.head.prepend(style)
+    const sheet = style.sheet!
+    const layer = sheet.cssRules[sheet.insertRule('@layer {}')] as CSSGroupingRule
+    for (const { el, pseudo, properties } of changes) {
+      if (!attributes.has(el)) {
+        attributes.set(el, el.getAttribute(marker))
+        el.setAttribute(marker, String(attributes.size))
+      }
+      const index = layer.insertRule(`[${marker}="${el.getAttribute(marker)}"]${pseudo} {}`)
+      const rule = layer.cssRules[index] as CSSStyleRule
+      for (const [property, value] of properties) rule.style.setProperty(property, value, 'important')
+    }
+    return restore
+  } catch (error) {
+    restore()
+    throw error
+  }
+}
+
 /** Reject surfaces the local-only clone cannot safely traverse. Never retry these without restrictions. */
 function assertRestrictedCaptureIsSafe(doc: Document, win: Window): void {
   for (const el of doc.querySelectorAll('*')) {
@@ -1343,6 +1391,7 @@ export async function captureScrollableIframe(
 
   const animationStyle = disableAnimations()
   let injectedFontStyle: HTMLStyleElement | null = null
+  let restorePseudoResources: (() => void) | undefined
   let restoreSrcsetImages: (() => void) | undefined
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
@@ -1361,6 +1410,7 @@ export async function captureScrollableIframe(
     await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(() => r(null))))
 
     if (restrictToLocalResources) {
+      restorePseudoResources = neutralizeNonLocalPseudoResources(doc, win)
       assertRestrictedCaptureIsSafe(doc, win)
       restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
       restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
@@ -1436,6 +1486,7 @@ export async function captureScrollableIframe(
     restoreSvgResources?.()
     restoreCssUrls?.()
     restoreSrcsetImages?.()
+    restorePseudoResources?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()

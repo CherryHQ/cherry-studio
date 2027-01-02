@@ -23,7 +23,8 @@ function createIframeRef(bodyHtml: string, headHtml = '') {
   // jsdom does not implement pseudo-element computed styles, which html-to-image requests for every node.
   const win = iframe.contentWindow!
   const getComputedStyle = win.getComputedStyle.bind(win)
-  win.getComputedStyle = (el: Element) => getComputedStyle(el)
+  win.getComputedStyle = (el: Element, pseudo?: string | null) =>
+    pseudo ? doc.createElement('span').style : getComputedStyle(el)
   return { current: iframe }
 }
 
