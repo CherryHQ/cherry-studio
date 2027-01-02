@@ -89,6 +89,7 @@ export {
   realpath,
   remove,
   removeDir,
+  resolveWriteTarget,
   shouldSilenceFsyncDirError,
   stat,
   write
