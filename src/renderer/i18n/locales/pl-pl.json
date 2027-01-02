@@ -2806,6 +2806,7 @@
   "interpretation.settings.edge_outline": "Kontur",
   "interpretation.settings.edge_shadow": "Cień",
   "interpretation.settings.engine": "Silnik",
+  "interpretation.settings.engine_load_failed": "Nie udało się wczytać ustawień silników tłumaczenia ustnego.",
   "interpretation.settings.engine_not_chosen": "Nie wybrano silnika.",
   "interpretation.settings.first_language": "Pierwszy język",
   "interpretation.settings.font": "Czcionka",

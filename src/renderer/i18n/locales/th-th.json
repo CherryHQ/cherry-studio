@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "เส้นขอบ",
   "interpretation.settings.edge_shadow": "เงา",
   "interpretation.settings.engine": "เครื่องมือ",
+  "interpretation.settings.engine_load_failed": "โหลดการตั้งค่าเอนจินล่ามไม่สำเร็จ",
   "interpretation.settings.engine_not_chosen": "ยังไม่ได้เลือกเครื่องมือ",
   "interpretation.settings.first_language": "ภาษาแรก",
   "interpretation.settings.font": "แบบอักษร",

@@ -2769,6 +2769,7 @@
   "interpretation.settings.edge_outline": "Obrys",
   "interpretation.settings.edge_shadow": "Stín",
   "interpretation.settings.engine": "Modul",
+  "interpretation.settings.engine_load_failed": "Nastavení překladových modulů se nepodařilo načíst.",
   "interpretation.settings.engine_not_chosen": "Není vybrán žádný modul.",
   "interpretation.settings.first_language": "První jazyk",
   "interpretation.settings.font": "Písmo",

@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "Περίγραμμα",
   "interpretation.settings.edge_shadow": "Σκιά",
   "interpretation.settings.engine": "Μηχανή",
+  "interpretation.settings.engine_load_failed": "Δεν ήταν δυνατή η φόρτωση των ρυθμίσεων των μηχανών διερμηνείας.",
   "interpretation.settings.engine_not_chosen": "Δεν έχει επιλεγεί μηχανή.",
   "interpretation.settings.first_language": "Πρώτη γλώσσα",
   "interpretation.settings.font": "Γραμματοσειρά",

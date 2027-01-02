@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "Outline",
   "interpretation.settings.edge_shadow": "Shadow",
   "interpretation.settings.engine": "Engine",
+  "interpretation.settings.engine_load_failed": "Could not load interpretation engine settings.",
   "interpretation.settings.engine_not_chosen": "No engine has been chosen.",
   "interpretation.settings.first_language": "First language",
   "interpretation.settings.font": "Font",

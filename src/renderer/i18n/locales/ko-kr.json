@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "윤곽선",
   "interpretation.settings.edge_shadow": "그림자",
   "interpretation.settings.engine": "엔진",
+  "interpretation.settings.engine_load_failed": "통역 엔진 설정을 불러오지 못했습니다.",
   "interpretation.settings.engine_not_chosen": "선택한 엔진이 없습니다.",
   "interpretation.settings.first_language": "첫 번째 언어",
   "interpretation.settings.font": "글꼴",

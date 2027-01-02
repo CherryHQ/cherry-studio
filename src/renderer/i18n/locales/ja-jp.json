@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "輪郭",
   "interpretation.settings.edge_shadow": "影",
   "interpretation.settings.engine": "エンジン",
+  "interpretation.settings.engine_load_failed": "通訳エンジンの設定を読み込めませんでした。",
   "interpretation.settings.engine_not_chosen": "エンジンが選択されていません。",
   "interpretation.settings.first_language": "第 1 言語",
   "interpretation.settings.font": "フォント",

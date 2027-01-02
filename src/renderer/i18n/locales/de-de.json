@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "Kontur",
   "interpretation.settings.edge_shadow": "Schatten",
   "interpretation.settings.engine": "Engine",
+  "interpretation.settings.engine_load_failed": "Die Einstellungen der Dolmetsch-Engines konnten nicht geladen werden.",
   "interpretation.settings.engine_not_chosen": "Es ist keine Engine ausgewählt.",
   "interpretation.settings.first_language": "Erste Sprache",
   "interpretation.settings.font": "Schriftart",

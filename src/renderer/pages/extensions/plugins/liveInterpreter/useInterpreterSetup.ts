@@ -37,19 +37,28 @@ function useEngines() {
   const [translator] = usePreference('feature.translate.model_id')
   const {
     data: engines,
-    isLoading,
+    isValidating,
     error,
-    mutate: refreshEngines
+    mutate
   } = useSWR([ENGINES, recognition, translation, installed, providers, translator], () => ipcApi.request(ENGINES), {
     keepPreviousData: true
   })
-  useDataChange('/models', () => void refreshEngines())
-  return { engines, enginesReady: engines !== undefined && !isLoading && !error, models }
+  const refreshEngines = () => {
+    void mutate().catch((error: unknown) => logger.warn('Failed to refresh interpretation engines', error as Error))
+  }
+  useDataChange('/models', refreshEngines)
+  return {
+    engines,
+    enginesReady: engines !== undefined && !isValidating && !error,
+    enginesFailed: Boolean(error),
+    refreshEngines,
+    models
+  }
 }
 
 /** The engine and the languages for the next session, and what is wrong with them. */
 export function useInterpreterSetup() {
-  const { engines, enginesReady, models } = useEngines()
+  const { engines, enginesReady, enginesFailed, refreshEngines, models } = useEngines()
   const [engineId, saveEngineId] = usePreference('feature.interpretation.engine')
   const [pair, savePair] = usePreference('feature.interpretation.languages')
   const engine = engines && chosenEngine(engines, engineId)
@@ -58,6 +67,8 @@ export function useInterpreterSetup() {
     /** Absent until they are known. */
     engines: engines?.filter(({ demo }) => !demo),
     enginesReady,
+    enginesFailed,
+    refreshEngines,
     engine,
     /** Every model of an engine, also those that it cannot use on this computer. */
     modelsOf: (id: string | undefined) => models?.filter(({ engineId: owner }) => owner === id) ?? [],

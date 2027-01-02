@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "Dış çizgi",
   "interpretation.settings.edge_shadow": "Gölge",
   "interpretation.settings.engine": "Motor",
+  "interpretation.settings.engine_load_failed": "Sözlü çeviri motoru ayarları yüklenemedi.",
   "interpretation.settings.engine_not_chosen": "Motor seçilmedi.",
   "interpretation.settings.first_language": "Birinci dil",
   "interpretation.settings.font": "Yazı tipi",

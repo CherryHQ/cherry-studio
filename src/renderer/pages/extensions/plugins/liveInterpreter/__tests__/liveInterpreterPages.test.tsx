@@ -629,6 +629,7 @@ describe('engines in the cloud', () => {
       openAt(PAGE)
       expect(await button('Engine Example Ears Example Cloud (Beijing)')).toBeVisible()
       expect(screen.queryByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeNull()
+      expect(await button('Start')).toBeDisabled()
 
       // The older event/snapshot shape gives an audio receiver without a separate translator.
       waiting.resolve(snapshot('running', { state: { engine: recogniser() } }))
@@ -637,14 +638,14 @@ describe('engines in the cloud', () => {
       expect(screen.queryByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeNull()
     })
 
-    it('does not claim text stays local when the next engine configuration cannot be refreshed', async () => {
+    it('won’t start with stale recipient information and can retry a failed refresh', async () => {
       engines = [LOCAL, recogniser({ translator: ON_DEVICE })]
       storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
       openAt(PAGE)
       expect(await screen.findByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeVisible()
 
-      const waiting = Promise.withResolvers<unknown>()
-      const refresh = vi.fn(() => waiting.promise)
+      const waiting = Promise.withResolvers<typeof engines>()
+      const refresh = vi.fn(async () => engines).mockReturnValueOnce(waiting.promise)
       captionIpc.answer('ai.interpretation.engine.list', refresh)
       await act(async () => preferenceService.set('feature.translate.model_id', 'example-text::writer'))
       await waitFor(() => expect(refresh).toHaveBeenCalled())
@@ -653,6 +654,17 @@ describe('engines in the cloud', () => {
         waiting.reject(new Error('Could not read engine settings'))
       })
       expect(screen.queryByText(LOCAL_DISCLOSURE, { selector: 'p' })).toBeNull()
+      const start = await button('Start')
+      expect(start).toBeDisabled()
+      await userEvent.click(start)
+      expect(requestsTo('ai.interpretation.session.start')).toHaveLength(0)
+
+      engines = [LOCAL, recogniser({ translator: TRANSLATOR })]
+      await userEvent.click(await button('Retry'))
+      expect(await screen.findByText(CLOUD_DISCLOSURE, { selector: 'p' })).toBeVisible()
+      expect(start).toBeEnabled()
+      await userEvent.click(start)
+      expect(requestsTo('ai.interpretation.session.start')).toHaveLength(1)
     })
 
     it('uses saved and enabled text models and writes the global translation selection', async () => {
@@ -712,18 +724,21 @@ describe('engines in the cloud', () => {
       expect(opened()).toEqual(MODEL_SETTINGS)
     })
 
-    it('lead to the settings of the translation when that was refused', async () => {
+    it.each([
+      ['example-text', 'Open provider settings', [{ path: '/settings/provider?id=example-text' }]],
+      ['cherryai', 'Choose translation model', MODEL_SETTINGS]
+    ])('offers an applicable recovery when translation from %s is refused', async (translatorId, action, settings) => {
       openAt(PAGE)
       await button('Start')
       const { id, name, kind, service, providerId } = recogniser()
-      const engine = { id, name, kind, service, providerId, translator: TRANSLATOR }
+      const engine = { id, name, kind, service, providerId, translator: { ...TRANSLATOR, providerId: translatorId } }
       await session('failed', { reason: 'translation_unavailable', engine })
       expect(await screen.findByRole('alert')).toHaveTextContent('Nothing could be translated for a minute')
       expect(screen.queryByRole('button', { name: /^(Open provider settings|Choose translation model)$/ })).toBeNull()
 
       await session('failed', { reason: 'translation_refused', engine })
-      await userEvent.click(await button('Open provider settings'))
-      expect(opened()).toEqual([{ path: '/settings/provider?id=example-text' }])
+      await userEvent.click(await button(action))
+      expect(opened()).toEqual(settings)
     })
   })
 

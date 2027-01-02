@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "Linha",
   "interpretation.settings.edge_shadow": "Sombra",
   "interpretation.settings.engine": "Motor",
+  "interpretation.settings.engine_load_failed": "Não foi possível carregar as definições dos motores de interpretação.",
   "interpretation.settings.engine_not_chosen": "Nenhum motor foi escolhido.",
   "interpretation.settings.first_language": "Primeiro idioma",
   "interpretation.settings.font": "Tipo de letra",

@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "Contour",
   "interpretation.settings.edge_shadow": "Ombre",
   "interpretation.settings.engine": "Moteur",
+  "interpretation.settings.engine_load_failed": "Impossible de charger les paramètres des moteurs d’interprétation.",
   "interpretation.settings.engine_not_chosen": "Aucun moteur n’est choisi.",
   "interpretation.settings.first_language": "Première langue",
   "interpretation.settings.font": "Police",

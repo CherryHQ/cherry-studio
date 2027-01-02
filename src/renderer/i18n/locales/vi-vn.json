@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "Đường viền",
   "interpretation.settings.edge_shadow": "Bóng",
   "interpretation.settings.engine": "Công cụ",
+  "interpretation.settings.engine_load_failed": "Không thể tải cài đặt công cụ phiên dịch.",
   "interpretation.settings.engine_not_chosen": "Chưa chọn công cụ nào.",
   "interpretation.settings.first_language": "Ngôn ngữ thứ nhất",
   "interpretation.settings.font": "Phông chữ",

@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "描边",
   "interpretation.settings.edge_shadow": "阴影",
   "interpretation.settings.engine": "引擎",
+  "interpretation.settings.engine_load_failed": "无法加载同声传译引擎设置。",
   "interpretation.settings.engine_not_chosen": "还没有选择引擎。",
   "interpretation.settings.first_language": "第一种语言",
   "interpretation.settings.font": "字体",

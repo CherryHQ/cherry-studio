@@ -2766,6 +2766,7 @@
   "interpretation.settings.edge_outline": "外框",
   "interpretation.settings.edge_shadow": "陰影",
   "interpretation.settings.engine": "引擎",
+  "interpretation.settings.engine_load_failed": "無法載入同步口譯引擎設定。",
   "interpretation.settings.engine_not_chosen": "還沒有選擇引擎。",
   "interpretation.settings.first_language": "第一種語言",
   "interpretation.settings.font": "字型",

@@ -2769,6 +2769,7 @@
   "interpretation.settings.edge_outline": "Contur",
   "interpretation.settings.edge_shadow": "Umbră",
   "interpretation.settings.engine": "Motor",
+  "interpretation.settings.engine_load_failed": "Nu s-au putut încărca setările motoarelor de interpretare.",
   "interpretation.settings.engine_not_chosen": "Nu a fost ales niciun motor.",
   "interpretation.settings.first_language": "Prima limbă",
   "interpretation.settings.font": "Font",

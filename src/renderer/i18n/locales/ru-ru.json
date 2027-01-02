@@ -2806,6 +2806,7 @@
   "interpretation.settings.edge_outline": "Контур",
   "interpretation.settings.edge_shadow": "Тень",
   "interpretation.settings.engine": "Движок",
+  "interpretation.settings.engine_load_failed": "Не удалось загрузить настройки движков устного перевода.",
   "interpretation.settings.engine_not_chosen": "Движок не выбран.",
   "interpretation.settings.first_language": "Первый язык",
   "interpretation.settings.font": "Шрифт",
