@@ -2970,7 +2970,15 @@ describe('BinaryManager', () => {
       // keeps that known target for progress display, failure diagnostics and Retry.
       expect(miseArgs().some((args: string[]) => args[0] === 'use' && args.includes('npm:mytool@2.0.0'))).toBe(true)
       expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toMatchObject({
-        mytool: { status: 'failed', action: 'install', error: 'network is down', targetVersion: '2.0.0' }
+        mytool: {
+          status: 'failed',
+          action: 'install',
+          error: 'network is down',
+          targetVersion: '2.0.0',
+          // The pin is the diagnostic target, not an explicit one: Retry must stay name-only so the
+          // repair does not reach the update-only prune.
+          targetInherited: true
+        }
       })
     })
 
