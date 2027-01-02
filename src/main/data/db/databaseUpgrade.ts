@@ -37,6 +37,22 @@ export function hasPendingDatabaseUpgrade(sqlite: Database.Database, migrationsF
   return journal.entries.some((entry) => entry.when > applied)
 }
 
+/**
+ * True when the profile carries migrations this build does not ship, which means a newer release opened it.
+ * Seeding against that schema fails on a missing column, and the failure surfaces as an unexplained fatal startup.
+ */
+export function isDatabaseAheadOfBuild(sqlite: Database.Database, migrationsFolder: string): boolean {
+  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = '__drizzle_migrations' AND type = 'table'").get())
+    return false
+  const applied = sqlite.prepare('SELECT max(created_at) FROM __drizzle_migrations').pluck().get() as number | null
+  if (applied === null) return false
+  const journal = JSON.parse(readFileSync(join(migrationsFolder, 'meta/_journal.json'), 'utf8')) as {
+    entries: Array<{ when: number }>
+  }
+  const newest = journal.entries.reduce((latest, entry) => Math.max(latest, entry.when), 0)
+  return applied > newest
+}
+
 export function readDatabaseUpgradeSnapshot<K extends PreferenceKeyType>(
   sqlite: Database.Database,
   keys: readonly K[]

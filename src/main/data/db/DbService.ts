@@ -14,7 +14,7 @@ import { logFailure } from '@main/core/logger/logFailure'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
-import { hasPendingDatabaseUpgrade, runDatabaseUpgrade } from './databaseUpgrade'
+import { hasPendingDatabaseUpgrade, isDatabaseAheadOfBuild, runDatabaseUpgrade } from './databaseUpgrade'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
 import { seeders } from './seeding/seederRegistry'
@@ -226,6 +226,11 @@ export class DbService extends BaseService {
   private async migrateDb(): Promise<void> {
     try {
       const migrationsFolder = application.getPath('app.database.migrations')
+      if (isDatabaseAheadOfBuild(this.sqlite, migrationsFolder)) {
+        throw new Error(
+          'This profile was opened by a newer version of Cherry Studio. Install that version or a later one to use it.'
+        )
+      }
       if (hasPendingDatabaseUpgrade(this.sqlite, migrationsFolder)) {
         const hold = application.preventQuit('Database upgrade')
         try {
