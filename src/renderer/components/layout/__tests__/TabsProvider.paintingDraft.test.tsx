@@ -4,15 +4,19 @@ import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { useState } from 'react'
+import { type Dispatch, type SetStateAction, useEffect, useState } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import { TabIdContext, useTabs, type TabsContextValue } from '@renderer/hooks/tab'
 import { usePaintingDraft } from '@renderer/pages/paintings/hooks/usePaintingDraft'
+import type { PaintingData } from '@renderer/pages/paintings/model/types/paintingData'
+import { paintingDraftTransferService } from '@renderer/services/PaintingDraftTransferService'
+import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { SubWindowAppShell } from '@renderer/windows/subWindow/SubWindowAppShell'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import { tabRequestSchemas } from '@shared/ipc/schemas/tab'
-import { FILE_TYPE } from '@shared/types/file'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { TabsProvider } from '../TabsProvider'
 
@@ -28,18 +32,32 @@ const paintingTab: Tab = { id: 'painting-tab', type: 'route', url: '/app/paintin
 const otherTab: Tab = { ...paintingTab, id: 'other-painting-tab' }
 let tabs: TabsContextValue
 let attachmentBlob: Blob
+const draftControllers = new Map<
+  string,
+  { currentPainting: PaintingData; setCurrentPainting: Dispatch<SetStateAction<PaintingData>> }
+>()
 
-function Draft({ tabId }: { tabId: string }) {
-  const { currentPainting, setCurrentPainting, setAttachments } = usePaintingDraft({
-    providerId: 'openai',
-    modelId: 'image-model'
-  })
+function AttachmentsTray({
+  tabId,
+  initialAttachments,
+  onChange
+}: {
+  tabId: string
+  initialAttachments?: ComposerAttachment[]
+  onChange: (attachments: ComposerAttachment[]) => void
+}) {
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>(() => initialAttachments ?? [])
+  const update = (next: ComposerAttachment[]) => {
+    setAttachments(next)
+    onChange(next)
+  }
   return (
     <>
+      <output aria-label={`Attachments ${tabId}`}>{attachments.length}</output>
       <button
         type="button"
         onClick={() =>
-          setAttachments([
+          update([
             {
               fileTokenSourceId: 'reference-image',
               blob: attachmentBlob,
@@ -53,6 +71,43 @@ function Draft({ tabId }: { tabId: string }) {
         }>
         Attach reference image {tabId}
       </button>
+      <button
+        type="button"
+        onClick={() =>
+          update([
+            {
+              fileTokenSourceId: 'local-reference-image',
+              path: '/tmp/reference.png' as AbsoluteFilePath,
+              name: 'reference.png',
+              origin_name: 'reference.png',
+              ext: '.png',
+              size: 10,
+              type: FILE_TYPE.IMAGE
+            }
+          ])
+        }>
+        Attach local reference image {tabId}
+      </button>
+    </>
+  )
+}
+
+function Draft({ tabId }: { tabId: string }) {
+  const { currentPainting, setCurrentPainting, restoredAttachments, setAttachments } = usePaintingDraft({
+    providerId: 'openai',
+    modelId: 'image-model'
+  })
+  useEffect(() => {
+    draftControllers.set(tabId, { currentPainting, setCurrentPainting })
+  }, [tabId, currentPainting, setCurrentPainting])
+  return (
+    <>
+      <AttachmentsTray
+        key={currentPainting.id}
+        tabId={tabId}
+        initialAttachments={restoredAttachments}
+        onChange={setAttachments}
+      />
       <textarea
         aria-label={`Prompt ${tabId}`}
         value={currentPainting.prompt}
@@ -123,7 +178,21 @@ function saveWindowCache() {
   }
 }
 
+function saveSharedCache(): Array<[string, unknown]> {
+  const state = MockCacheUtils.getCurrentState()
+  return [...state.sharedCache].map(([key, entry]) => [key, entry.value])
+}
+
+function replaySharedCache(entries: Array<[string, unknown]>) {
+  act(() => {
+    for (const [key, value] of entries) {
+      cacheService.setShared(key as never, value as never)
+    }
+  })
+}
+
 const prompt = () => screen.getByRole('textbox', { name: `Prompt ${paintingTab.id}` })
+const attachmentCount = () => screen.getByLabelText(`Attachments ${paintingTab.id}`)
 
 async function switchAwayAndBack(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Switch page' }))
@@ -133,6 +202,7 @@ async function switchAwayAndBack(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   MockCacheUtils.resetMocks()
+  draftControllers.clear()
   ipc.request.mockReset().mockResolvedValue(undefined)
 })
 
@@ -230,5 +300,123 @@ describe('painting draft tab transfer', () => {
     expect(screen.getByRole('textbox', { name: `Prompt ${otherTab.id}` })).toHaveValue('Independent draft')
     await switchAwayAndBack(user)
     expect(prompt()).toHaveValue(edited)
+  })
+
+  it('does not revive an in-flight submitted draft in the detached window or after returning to main', async () => {
+    const user = userEvent.setup()
+    const main = mountWindow()
+    act(() => {
+      tabs.attachTab(paintingTab)
+      tabs.attachTab(otherTab)
+      tabs.setActiveTab(paintingTab.id)
+    })
+    await user.type(prompt(), 'Secret in-flight prompt')
+    await user.click(screen.getByRole('button', { name: `Attach local reference image ${paintingTab.id}` }))
+    await user.type(screen.getByRole('textbox', { name: `Prompt ${otherTab.id}` }), 'Independent draft')
+    const sourceController = draftControllers.get(paintingTab.id)!
+    expect(attachmentCount()).toHaveTextContent('1')
+
+    await user.click(screen.getByRole('button', { name: 'Open in New Window' }))
+    const detachedPayload = ipc.request.mock.calls.find(([route]) => route === 'tab.detach')?.[1]
+    // oxlint-disable-next-line no-restricted-globals -- Model Electron's structured-clone window handoff.
+    const received = tabRequestSchemas['tab.detach'].input.parse(structuredClone(detachedPayload))
+    main.unmount()
+
+    // Simulate source import + createPainting finishing after detach/unmount.
+    act(() => {
+      sourceController.setCurrentPainting({
+        ...sourceController.currentPainting,
+        id: 'record-1',
+        persistedAt: '2026-01-01T00:00:00.000Z',
+        generationStatus: 'running'
+      })
+    })
+    const mainCache = saveWindowCache()
+    const sharedEntries = saveSharedCache()
+    expect(JSON.stringify(sharedEntries)).not.toContain('Secret in-flight prompt')
+
+    // Child window cold-starts before SharedCache sync arrives from main.
+    MockCacheUtils.setInitialState({ memory: [], shared: [] })
+    ipc.request.mockImplementation(async (route) =>
+      route === 'window.get_init_data' ? { ...received, tabId: received.id } : undefined
+    )
+    const child = mountWindow(true)
+    await screen.findByRole('textbox', { name: `Prompt ${paintingTab.id}` })
+    expect(prompt()).toHaveValue('Secret in-flight prompt')
+    expect(attachmentCount()).toHaveTextContent('1')
+
+    // SharedCache sent marker arrives while the child page is mounted.
+    replaySharedCache(sharedEntries)
+    expect(prompt()).toHaveValue('')
+    expect(attachmentCount()).toHaveTextContent('0')
+
+    await switchAwayAndBack(user)
+    expect(prompt()).toHaveValue('')
+    expect(attachmentCount()).toHaveTextContent('0')
+
+    await user.click(screen.getByRole('button', { name: 'Back to Main Window' }))
+    const attachedPayload = ipc.request.mock.calls.find(([route]) => route === 'tab.attach')?.[1]
+    // oxlint-disable-next-line no-restricted-globals -- Model Electron's structured-clone window handoff.
+    const returned = tabRequestSchemas['tab.attach'].input.parse(structuredClone(attachedPayload))
+    child.unmount()
+
+    MockCacheUtils.setInitialState({ ...mainCache, shared: sharedEntries })
+    mountWindow()
+    act(() => {
+      tabs.attachTab(returned)
+      tabs.attachTab(otherTab)
+    })
+    expect(prompt()).toHaveValue('')
+    expect(attachmentCount()).toHaveTextContent('0')
+    expect(tabs.tabs.find((tab) => tab.id === paintingTab.id)).not.toHaveProperty('paintingDraft')
+    expect(screen.getByRole('textbox', { name: `Prompt ${otherTab.id}` })).toHaveValue('Independent draft')
+    await switchAwayAndBack(user)
+    expect(prompt()).toHaveValue('')
+    expect(attachmentCount()).toHaveTextContent('0')
+  })
+
+  it('drops a sent draft even when the destination never mounts the painting page', async () => {
+    const user = userEvent.setup()
+    const main = mountWindow()
+    act(() => {
+      tabs.attachTab(paintingTab)
+      tabs.setActiveTab(paintingTab.id)
+    })
+    await user.type(prompt(), 'Never mounted in child')
+    await user.click(screen.getByRole('button', { name: `Attach local reference image ${paintingTab.id}` }))
+    const sourceController = draftControllers.get(paintingTab.id)!
+
+    await user.click(screen.getByRole('button', { name: 'Open in New Window' }))
+    const detachedPayload = ipc.request.mock.calls.find(([route]) => route === 'tab.detach')?.[1]
+    // oxlint-disable-next-line no-restricted-globals -- Model Electron's structured-clone window handoff.
+    const received = tabRequestSchemas['tab.detach'].input.parse(structuredClone(detachedPayload))
+    main.unmount()
+
+    act(() => {
+      sourceController.setCurrentPainting({
+        ...sourceController.currentPainting,
+        id: 'record-2',
+        persistedAt: '2026-01-01T00:00:00.000Z',
+        generationStatus: 'running'
+      })
+    })
+    const sharedEntries = saveSharedCache()
+
+    // Destination restores before SharedCache sync, never mounts PaintingPage, then receives sent marker.
+    MockCacheUtils.setInitialState({ memory: [], shared: [] })
+    paintingDraftTransferService.restore({ ...paintingTab, paintingDraft: received.paintingDraft })
+    replaySharedCache(sharedEntries)
+    const returned = await paintingDraftTransferService.snapshot(paintingTab)
+    expect(returned.paintingDraft).toBeNull()
+
+    // A stale transfer arriving in a window that already has the sent marker must clear cache, not restore.
+    MockCacheUtils.setInitialState({ memory: [], shared: sharedEntries })
+    paintingDraftTransferService.restore({ ...paintingTab, paintingDraft: received.paintingDraft })
+    mountWindow()
+    act(() => {
+      tabs.attachTab(paintingTab)
+    })
+    expect(prompt()).toHaveValue('')
+    expect(attachmentCount()).toHaveTextContent('0')
   })
 })

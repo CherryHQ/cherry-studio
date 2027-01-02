@@ -439,7 +439,11 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
               onBlur={(value) => {
                 const nextPrice = value === null ? '' : String(value)
                 setImagePrice(nextPrice)
-                if (nextPrice !== getModelImagePriceDraft(pricing)) commitImagePrice(nextPrice)
+                if (nextPrice !== getModelImagePriceDraft(pricing)) {
+                  commitImagePrice(nextPrice)
+                } else if (retrySave) {
+                  commitImagePrice()
+                }
               }}
             />
             <span className={drawerClasses.valueSuffix}>

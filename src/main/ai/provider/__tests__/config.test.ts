@@ -2393,6 +2393,27 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(config.providerId).toBe('modelscope')
       expect(settings.apiKey).toBe('sk-test-key')
+      expect(settings.imageBaseURL).toBe('https://api-inference.modelscope.cn')
+    })
+
+    it('derives the ModelScope image host from a configured base URL override', async () => {
+      const provider = makeProvider({
+        id: 'modelscope',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://api-inference.modelscope.ai/v1/',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({ providerId: 'modelscope', capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+
+      expect(config.providerId).toBe('modelscope')
+      expect(settings.imageBaseURL).toBe('https://api-inference.modelscope.ai')
     })
 
     it('leaves ModelScope CHAT models on openai-compatible (image-only override; keeps includeUsage)', async () => {

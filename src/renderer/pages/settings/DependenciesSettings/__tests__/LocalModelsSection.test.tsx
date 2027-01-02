@@ -821,7 +821,11 @@ describe('LocalModelsSection', () => {
       .click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.download' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: asr })
     act(() => publishLocalModelStatus(asr, { status: 'ready', percent: 100 }))
-    expect(within(card).getByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
+    const readyBadge = within(card).getByText('settings.dependencies.localModels.status.ready')
+    expect(readyBadge).toBeInTheDocument()
+    // The ready state stays in the success family: it must not fall back to the brand colour (#26612).
+    expect(readyBadge).not.toHaveClass('text-primary')
+    expect(card.querySelector('.text-primary')).toBeNull()
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe(
       'local-voice::apple-system-asr'
     )

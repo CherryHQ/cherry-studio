@@ -6,6 +6,7 @@ import { useModels } from '@renderer/hooks/useModel'
 import { usePins } from '@renderer/hooks/usePins'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { getSearchMatchScore } from '@renderer/utils/model'
+import { getProviderSearchAliases } from '@renderer/utils/providerAliases'
 import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -33,7 +34,24 @@ const EMPTY_CATALOG_LISTS = {
   modelItems: [] as ModelSelectorModelItem[],
   navigableItems: [] as ModelSelectorNavigableItem[]
 }
-function getModelSearchScore(keywords: string, model: Model, provider: Provider, providerDisplayName: string) {
+
+type ProviderModelSearchEntry = { model: Model; searchScore?: number }
+type DisplayGroupModel = { model: Model; provider: Provider; searchScore?: number }
+type DisplayGroupAction = { item: ModelSelectorActionItem; searchScore?: number }
+type DisplayGroup = {
+  id: string
+  provider: Provider
+  models: DisplayGroupModel[]
+  actions: DisplayGroupAction[]
+  bestScore: number
+}
+function getModelSearchScore(
+  keywords: string,
+  model: Model,
+  provider: Provider,
+  providerDisplayName: string,
+  providerAliases: string
+) {
   return getSearchMatchScore(keywords, [
     { value: model.name, weight: 0, allowAbbreviation: true },
     { value: model.apiModelId, weight: 1, allowAbbreviation: true },
@@ -42,7 +60,8 @@ function getModelSearchScore(keywords: string, model: Model, provider: Provider,
     { value: provider.id, weight: 2, allowAbbreviation: false },
     { value: provider.presetProviderId, weight: 2, allowAbbreviation: false },
     // UI 展示的 provider 名（内置 provider 走 i18n 翻译），确保用户按界面上看到的名字搜索能命中
-    { value: providerDisplayName, weight: 2, allowAbbreviation: false, allowPinyin: true }
+    { value: providerDisplayName, weight: 2, allowAbbreviation: false, allowPinyin: true },
+    { value: providerAliases, weight: 2, allowAbbreviation: false, allowPinyin: true }
   ])
 }
 
@@ -242,26 +261,32 @@ export function useModelSelectorData({
     return new Set(resolvedSelectedModelIds.slice(0, maxSelectedCount))
   }, [maxSelectedCount, resolvedSelectedModelIds])
 
+  const providerAliasesById = useMemo(
+    () => new Map(sortedProviders.map((provider) => [provider.id, getProviderSearchAliases(provider).join(' ')])),
+    [sortedProviders]
+  )
+
   const searchFilter = useCallback(
-    (provider: Provider) => {
+    (provider: Provider): ProviderModelSearchEntry[] => {
       const providerModels = (modelsByProvider.get(provider.id) ?? []).filter(
         (model) => visibilityFilter?.(model, provider) ?? true
       )
 
       if (searchText.trim()) {
         const providerDisplayName = getProviderDisplayName(provider)
+        const providerAliases = providerAliasesById.get(provider.id) ?? ''
         return sortBy(
           providerModels.flatMap((model) => {
-            const searchScore = getModelSearchScore(searchText, model, provider, providerDisplayName)
+            const searchScore = getModelSearchScore(searchText, model, provider, providerDisplayName, providerAliases)
             return searchScore === null ? [] : [{ model, searchScore }]
           }),
           ['searchScore', 'model.group', 'model.name']
-        ).map(({ model }) => model)
+        )
       }
 
-      return sortModels(providerModels)
+      return sortModels(providerModels).map((model) => ({ model }))
     },
-    [modelsByProvider, searchText, visibilityFilter]
+    [modelsByProvider, providerAliasesById, searchText, visibilityFilter]
   )
 
   const createModelItem = useCallback(
@@ -304,33 +329,36 @@ export function useModelSelectorData({
         (visibilityFilter?.(model, provider) ?? true)
       )
     }
+    const hasSearch = searchText.trim().length > 0
     // `searchFilter(provider)` runs fuzzy scoring + sort per provider; cache the tag-filtered
     // result so global duplicate-name detection and the list below share one pass.
-    const tagFilteredModelsByProvider = new Map<string, Model[]>(
+    const filteredEntriesByProvider = new Map<string, ProviderModelSearchEntry[]>(
       sortedProviders.map((provider) => [
         provider.id,
-        searchFilter(provider).filter((model) => (!showTagFilter ? true : tagFilter(model, provider)))
+        searchFilter(provider).filter(({ model }) => (!showTagFilter ? true : tagFilter(model, provider)))
       ])
     )
-    const displayGroupsById = new Map<
-      string,
-      {
-        id: string
-        provider: Provider
-        models: Array<{ model: Model; provider: Provider }>
-        actions: ModelSelectorActionItem[]
-      }
-    >()
+    const tagFilteredModelsByProvider = new Map<string, Model[]>(
+      [...filteredEntriesByProvider].map(([providerId, entries]) => [providerId, entries.map(({ model }) => model)])
+    )
+    const displayGroupsById = new Map<string, DisplayGroup>()
     for (const provider of sortedProviders) {
-      const providerModels = tagFilteredModelsByProvider.get(provider.id) ?? []
+      const entries = filteredEntriesByProvider.get(provider.id) ?? []
       const groupId = getDisplayGroupId(provider.id)
       const group = displayGroupsById.get(groupId)
-      const modelsWithProvider = providerModels.map((model) => ({ model, provider }))
+      const modelsWithProvider = entries.map(({ model, searchScore }) => ({ model, provider, searchScore }))
 
       if (group) {
         group.models.push(...modelsWithProvider)
+        for (const entry of modelsWithProvider) {
+          if (entry.searchScore != null) group.bestScore = Math.min(group.bestScore, entry.searchScore)
+        }
       } else {
-        displayGroupsById.set(groupId, { id: groupId, provider, models: modelsWithProvider, actions: [] })
+        let bestScore = Infinity
+        for (const entry of modelsWithProvider) {
+          if (entry.searchScore != null) bestScore = Math.min(bestScore, entry.searchScore)
+        }
+        displayGroupsById.set(groupId, { id: groupId, provider, models: modelsWithProvider, actions: [], bestScore })
       }
     }
     for (const action of composition?.actions ?? []) {
@@ -339,21 +367,37 @@ export function useModelSelectorData({
       const groupId = action.groupId ?? getDisplayGroupId(action.providerId)
       const provider = providerById.get(action.providerId) ?? displayGroupsById.get(groupId)?.provider
       if (!provider) continue
-      if (
-        searchText.trim() &&
-        getSearchMatchScore(searchText, [
+      let actionScore: number | undefined
+      if (hasSearch) {
+        const score = getSearchMatchScore(searchText, [
           { value: action.label, weight: 0, allowAbbreviation: true },
           { value: action.searchId, weight: 1, allowAbbreviation: true },
           { value: provider.name, weight: 2, allowAbbreviation: false, allowPinyin: true },
           { value: provider.id, weight: 2, allowAbbreviation: false },
           { value: provider.presetProviderId, weight: 2, allowAbbreviation: false },
-          { value: getProviderDisplayName(provider), weight: 2, allowAbbreviation: false, allowPinyin: true }
-        ]) === null
-      )
-        continue
-      displayGroupsById.get(groupId)?.actions.push(action)
+          { value: getProviderDisplayName(provider), weight: 2, allowAbbreviation: false, allowPinyin: true },
+          {
+            value: providerAliasesById.get(provider.id) ?? '',
+            weight: 2,
+            allowAbbreviation: false,
+            allowPinyin: true
+          }
+        ])
+        if (score === null) continue
+        actionScore = score
+      }
+      const group = displayGroupsById.get(groupId)
+      if (!group) continue
+      group.actions.push({ item: action, searchScore: actionScore })
+      if (actionScore != null) group.bestScore = Math.min(group.bestScore, actionScore)
     }
     const displayGroups = [...displayGroupsById.values()]
+    if (hasSearch) {
+      displayGroups.sort((a, b) => {
+        if (a.bestScore === b.bestScore) return 0
+        return a.bestScore - b.bestScore
+      })
+    }
     // Favorites and all providers share one list, so matching names need labels across sections.
     const duplicateModelNames = getDuplicateModelNames([...tagFilteredModelsByProvider.values()].flat())
 
@@ -379,17 +423,35 @@ export function useModelSelectorData({
     }
 
     displayGroups.forEach((group) => {
-      const modelRows = group.models.map(({ model, provider }) =>
-        createModelItem(
-          model,
-          provider,
-          'provider',
-          showPinnedModels && pinnedIdSet.has(model.id),
-          duplicateModelNames.has(model.name)
-        )
-      )
-      const rows: ModelSelectorNavigableItem[] = [...modelRows, ...group.actions]
-      if (rows.length === 0) return
+      const scoredRows: Array<{ item: ModelSelectorNavigableItem; searchScore?: number; order: number }> = [
+        ...group.models.map(({ model, provider, searchScore }, index) => ({
+          item: createModelItem(
+            model,
+            provider,
+            'provider',
+            showPinnedModels && pinnedIdSet.has(model.id),
+            duplicateModelNames.has(model.name)
+          ),
+          searchScore,
+          order: index
+        })),
+        ...group.actions.map(({ item, searchScore }, index) => ({
+          item,
+          searchScore,
+          order: group.models.length + index
+        }))
+      ]
+      if (scoredRows.length === 0) return
+      const rows = hasSearch
+        ? [...scoredRows]
+            .sort((a, b) => {
+              const aScore = a.searchScore ?? Infinity
+              const bScore = b.searchScore ?? Infinity
+              if (aScore === bScore) return a.order - b.order
+              return aScore - bScore
+            })
+            .map(({ item }) => item)
+        : scoredRows.map(({ item }) => item)
       const groupPresentation = composition?.providerGroups?.find((entry) => entry.id === group.id)
       items.push({
         key: `provider-${group.id}`,
@@ -428,6 +490,7 @@ export function useModelSelectorData({
     getModelPresentation,
     pinnedIds,
     effectivePinnedIds,
+    providerAliasesById,
     searchFilter,
     selectableModelsById,
     searchText,

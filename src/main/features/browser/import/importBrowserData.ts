@@ -15,12 +15,41 @@ import { listBrowserProfiles } from './browserProfiles'
 import { ChromiumCookieDecryptor } from './ChromiumCookieDecryptor'
 import { CookieImportError } from './CookieImportError'
 import {
+  hasControlChar,
+  type ImportedCookie,
   ImportedCookieSchema,
   ImportedOriginSchema,
   matchesImportDomain,
   parsePortableBrowserData
 } from './portableBrowserData'
 import { withBrowserSnapshot } from './sqliteSnapshot'
+
+function resolveCookieTarget(cookie: ImportedCookie): { url: string; domain?: string } {
+  const subdomain = cookie.domain.startsWith('.')
+  const host = subdomain ? cookie.domain.slice(1) : cookie.domain
+  const isBracketedIpv6 = /^\[[0-9a-fA-F:]+\]$/.test(host)
+  if (
+    !host ||
+    host.startsWith('.') ||
+    hasControlChar(host) ||
+    /[\s/?#\\@]/.test(host) ||
+    (host.includes(':') && !isBracketedIpv6) ||
+    (subdomain && isBracketedIpv6) ||
+    hasControlChar(cookie.path) ||
+    /[?#\\;]/.test(cookie.path)
+  ) {
+    throw new Error('Invalid cookie domain or path')
+  }
+  const url = new URL(normalizeBrowserUrl(`${cookie.secure ? 'https' : 'http'}://${host}/`))
+  if (url.port || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('Invalid cookie domain or path')
+  }
+  url.pathname = cookie.path
+  return {
+    url: url.href,
+    ...(subdomain ? { domain: `.${url.hostname}` } : {})
+  }
+}
 
 export function emptyImportResult(): BrowserImportResult {
   return {
@@ -66,15 +95,13 @@ export async function importBrowserData(
       return
     }
     try {
-      const host = cookie.domain.replace(/^\./, '')
-      const url = new URL(normalizeBrowserUrl(`${cookie.secure ? 'https' : 'http'}://${host}${cookie.path}`))
-      if (url.hostname !== host || url.pathname !== cookie.path) throw new Error('Invalid cookie domain or path')
+      const { url, domain } = resolveCookieTarget(cookie)
       await target.cookies.set({
-        url: url.href,
+        url,
         name: cookie.name,
         value: cookie.value,
         path: cookie.path,
-        ...(cookie.domain.startsWith('.') ? { domain: cookie.domain } : {}),
+        ...(domain ? { domain } : {}),
         secure: cookie.secure,
         httpOnly: cookie.httpOnly,
         ...(cookie.expires && cookie.expires > 0 ? { expirationDate: cookie.expires } : {}),

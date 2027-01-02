@@ -24,6 +24,7 @@ import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from '../../blocks/PlaceholderBlock'
+import { useSubagentLink } from '../../blocks/SubagentStatusContext'
 import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -103,6 +104,12 @@ function shouldShowHeaderErrorText(
     canonicalTool?.kind === 'edit' ||
     canonicalTool?.kind === 'multi_edit'
   )
+}
+
+function getSubagentResumeTarget(input: ToolInput | Record<string, unknown> | undefined): string | undefined {
+  if (!isPlainRecord(input)) return undefined
+  const resume = (input as Record<string, unknown>).resume
+  return typeof resume === 'string' && resume.trim() ? resume.trim() : undefined
 }
 
 function getAgentToolFlowTitle(
@@ -206,25 +213,32 @@ export function AgentToolCallCard({
   const actions = useOptionalMessageListActions('tool')
   const { t } = useTranslation()
   const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
+  const resumeTarget = getSubagentResumeTarget(input)
+  const linkSessionId = canonicalTool?.kind === 'subagent' ? (canonicalTool.sessionId ?? resumeTarget) : resumeTarget
+  const linkedSubagent = useSubagentLink(linkSessionId)
+  const flowTarget = linkedSubagent?.toolCallId && linkedSubagent.toolCallId !== toolCallId ? linkedSubagent : undefined
+  const flowToolCallId = flowTarget?.toolCallId ?? toolCallId ?? ''
+  const flowTitle = flowTarget?.title?.trim() || getAgentToolFlowTitle(toolName, input, canonicalTool)
   const openToolFlow =
     openFlowOnClick && actions?.openAgentToolFlow && toolCallId
       ? () => {
           const { agentId, role } = extractSubagentAvatarIdentity(input, canonicalTool)
           actions.openAgentToolFlow?.({
-            toolCallId,
+            toolCallId: flowToolCallId,
+            ...(linkSessionId && { taskId: linkSessionId }),
             toolName,
-            title: getAgentToolFlowTitle(toolName, input, canonicalTool),
-            ...(agentId ? { agentId } : {}),
-            ...(role ? { role } : {})
+            ...(flowTitle && { title: flowTitle }),
+            ...(flowTarget?.agentId || agentId ? { agentId: flowTarget?.agentId ?? agentId } : {}),
+            ...(flowTarget?.role || role ? { role: flowTarget?.role ?? role } : {})
           })
         }
       : undefined
   if (openToolFlow) {
-    const title = getAgentToolFlowTitle(toolName, input, canonicalTool) ?? t('agent.right_pane.info.subagents')
-    const selected = actions?.isAgentToolFlowActive ? actions.isAgentToolFlowActive(toolCallId ?? '') : undefined
+    const title = flowTitle ?? t('agent.right_pane.info.subagents')
+    const selected = actions?.isAgentToolFlowActive ? actions.isAgentToolFlowActive(flowToolCallId) : undefined
     return (
       <SubagentTaskRow
-        toolCallId={toolCallId}
+        toolCallId={flowToolCallId}
         toolName={toolName}
         title={title}
         input={input}

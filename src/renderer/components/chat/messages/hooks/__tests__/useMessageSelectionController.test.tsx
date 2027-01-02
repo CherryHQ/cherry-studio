@@ -1,6 +1,7 @@
+import { mockLocalTime } from '@test-helpers/renderer/localTime'
 import { MockUseCache } from '@test-mocks/renderer/useCache'
 import { act, renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageListItem, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
 import { invalidateCachedMessageUiStates, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
@@ -811,6 +812,35 @@ describe('useMessageSelectionController', () => {
 
       rerender({ messages: [message('a')], pagination: { ...handle, hasOlder: false } })
       expect(result.current.selection.selectAllState).toBe(true)
+    })
+  })
+
+  describe('saveSelectedMessages', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    it.each([
+      { place: 'Shanghai', offsetHours: 8, now: '2027-01-01T23:30:05Z', localTime: '2027-01-02-07-30-05' },
+      { place: 'Los Angeles', offsetHours: -8, now: '2027-01-02T01:30:05Z', localTime: '2027-01-01-17-30-05' }
+    ])('suggests a file name with the local time in $place', async ({ offsetHours, now, localTime }) => {
+      mockLocalTime(now, offsetHours)
+      const saveTextFile = vi.fn().mockResolvedValue(null)
+      const { result } = renderHook(() =>
+        useMessageSelectionController({
+          topicId: 'topic-1',
+          messages: [message('a')],
+          partsByMessageId: { a: [{ type: 'text', text: 'plain' }] as CherryMessagePart[] },
+          saveTextFile
+        })
+      )
+
+      await act(async () => {
+        await result.current.actions.saveSelectedMessages?.(['a'])
+      })
+
+      expect(saveTextFile).toHaveBeenCalledWith(`chat_export_${localTime}.md`, expect.stringContaining('plain'))
     })
   })
 

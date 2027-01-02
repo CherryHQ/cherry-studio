@@ -12,7 +12,7 @@ A scheduled `agent.task` tick can end on the model output-length condition while
 
 - The cutoff is already classified. `nativeOutcomeTerminal` (`src/main/ai/agentSession/nativeSubmission.ts:119`) treats `output-truncated` and an incomplete-max-output-tokens error as `outputLimited`, separately from transport and provider-server failures.
 - The reason is already recorded. `JobManager` finalizes a failed job with a `JobError` (`src/main/core/job/JobManager.ts:1971-1993`), and `JobSnapshotSchema` carries `error: JobErrorSchema | null` (`src/shared/data/api/schemas/jobs.ts`).
-- Nothing reads either fact back to the operator. The Scheduled Tasks page shows a failed run; the cutoff classification does not reach the row, the list, or the task detail, and no surface names the actions the turn dropped.
+- The message reaches the operator; the classification does not. The Scheduled Tasks page renders the stored failure message on the run, so a run that failed with a recorded reason is not silent; the cutoff classification still does not reach the row, the list, or the task detail, and no surface names the actions the turn dropped.
 - `#27208` attempted the smallest display version (the reason on hover in the task detail) and was withdrawn by its author, not declined by a maintainer. This note treats that shape as unfinished, not rejected.
 
 ## Bounded context and domain model
@@ -68,7 +68,7 @@ When a run's terminal failure came from `outputLimited`, the recorded `JobError`
 
 ### 2. Record what the cutoff abandoned
 
-When a turn ends `outputLimited` and its final assistant content carries tool calls that were never executed, the run records a bounded summary of them (call id, tool name, and a count of the remainder) on the run's job metadata. The summary is explicitly derived from the cutoff: it is a hint about what to re-check, not a guarantee that those calls were meant to run.
+When a turn ends `outputLimited` and its final assistant content carries tool calls that were never executed, the run records a bounded summary of them (call id, tool name, and a count of the remainder) on the run record itself, next to the reason, not on job metadata: job metadata is collected once the job reaches a terminal state, so a summary stored there would be gone by the time an operator audits the run days later. The summary is explicitly derived from the cutoff: it is a hint about what to re-check, not a guarantee that those calls were meant to run.
 
 ### 3. Offer a continuation, never take one
 

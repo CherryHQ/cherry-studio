@@ -14,6 +14,7 @@ import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import en from '@renderer/i18n/locales/en-us.json'
 import { getSettingDomId } from '@renderer/pages/settings/settingsSearch/types'
 import { Route as RedactionRoute } from '@renderer/routes/settings/redaction'
+import { getProviderDisplayName } from '@renderer/utils/naming'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
@@ -449,6 +450,40 @@ describe('RedactionSettings', () => {
         providerId: 'id-0',
         exempt: false
       })
+    })
+
+    it('labels system providers locally and matches normalized names and ids', async () => {
+      const provider = {
+        id: 'dashscope',
+        name: 'Qianwen AI platform - CN',
+        presetProviderId: 'dashscope',
+        isEnabled: true,
+        reportsActualCost: false,
+        apiKeys: [],
+        authType: 'api-key',
+        settings: {}
+      } as Provider
+      mockDataApiService.get.mockImplementation(async (path) => (path === '/providers' ? [provider] : []))
+      const label = getProviderDisplayName(provider)
+      const query = label.replace(/[^\p{L}\p{N}]+/gu, '')
+      const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const user = userEvent.setup()
+      render(<Config />, { wrapper: Locale })
+      await user.click(
+        await screen.findByRole('combobox', { name: en['settings.redaction.exemptions.providers.title'] })
+      )
+      const search = screen.getByPlaceholderText(en['settings.provider.search'])
+
+      await user.type(search, query)
+      expect(await screen.findByRole('option', { name: new RegExp(escapedLabel) })).toBeInTheDocument()
+
+      await user.clear(search)
+      await user.type(search, 'dashscope')
+      expect(await screen.findByRole('option', { name: new RegExp(escapedLabel) })).toBeInTheDocument()
+
+      await user.clear(search)
+      await user.type(search, '阿里云百炼')
+      expect(await screen.findByRole('option', { name: new RegExp(escapedLabel) })).toBeInTheDocument()
     })
 
     it('selects and revokes only the provider-qualified model when names are identical', async () => {

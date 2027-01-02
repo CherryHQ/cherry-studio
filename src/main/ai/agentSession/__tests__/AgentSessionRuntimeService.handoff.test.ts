@@ -18,6 +18,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -52,7 +53,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
-import { planSessionTransition } from '../threadOwnership'
+import { planSessionTransition, resolveBranchContextAllocationTx } from '../threadOwnership'
 
 vi.mock('@main/utils/shellEnv', async (importOriginal) => {
   const actual = await importOriginal<typeof ShellEnv>()
@@ -2826,4 +2827,302 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     if (previousEntry !== undefined) entriesMap.set('roll-session', previousEntry)
     else entriesMap.delete('roll-session')
   }
+})
+
+it('preserves /private and arbitrary single-segment paths across inline handoff to local while defanging known and cached commands', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::model',
+      providerId: 'test',
+      modelId: 'model',
+      name: 'Model',
+      contextWindow: 64_000,
+      maxOutputTokens: 4_096,
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi-path',
+        type: 'pi-durable',
+        name: 'Pi Path',
+        instructions: '',
+        model: 'test::model',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-local-path',
+        type: 'local',
+        name: 'Local Path',
+        instructions: '',
+        configuration: { avatar: '💻' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  agentProviderService.setBindingTx(dbh.db, 'ag-local-path', {
+    enabled: true,
+    presetId: 'codex',
+    executableOverride: process.execPath,
+    args: ['fixture']
+  })
+  const localProviderId = agentProviderService.getBinding('ag-local-path')!.providerId
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-path-handoff', name: 'Path Workspace', path: '/test-ws', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'path-handoff-session',
+      agentId: 'ag-pi-path',
+      workspaceId: 'ws-path-handoff',
+      name: 'Path Handoff QA',
+      orderKey: 'a0'
+    })
+    .run()
+
+  let nextNative = 1
+  let lastLocalEmit: ((event: AgentRuntimeEvent) => Promise<void>) | undefined
+  let cachedCommands: Array<{ name: string; description: string; builtin: boolean; source: string }> | undefined
+  const sentInputs: Array<{
+    runtime: 'pi-durable' | 'local'
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+
+  const registerDriver = (runtime: 'pi-durable' | 'local') => {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      ...(runtime === 'local' && { getExecutionId: () => 'test::model' }),
+      validateSession: () => {},
+      connect: async (connectInput: AgentRuntimeConnectInput) => {
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        let ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(
+                connectInput.sessionId,
+                connectInput.branchHead,
+                undefined,
+                connectInput.excludeContextId
+              )
+            : dbh.db.transaction((tx) => {
+                const allocation = resolveBranchContextAllocationTx(
+                  tx,
+                  connectInput.sessionId,
+                  { kind: 'local', localProviderId },
+                  connectInput.branchHead ?? ''
+                )
+                if (allocation.kind === 'reuse') return allocation.context
+                const cutoff = allocation.hasVisibleHistory ? (connectInput.branchHead ?? null) : null
+                return contexts.reserveBranchTx(tx, {
+                  sessionId: connectInput.sessionId,
+                  runtimeKind: 'local',
+                  localProviderId,
+                  status: 'pending',
+                  ...(cutoff && { handoffCutoffMessageId: cutoff, handoffStatus: 'pending' as const })
+                })
+              })
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        if (runtime === 'local') lastLocalEmit = emit
+        return {
+          get contextId() {
+            return ctx.id
+          },
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          send: async (sendInput) => {
+            if (!('message' in sendInput)) return
+            const nativeId = ctx.nativeThreadId ?? `${runtime}-${nextNative++}`
+            if (ctx.status !== 'active') {
+              ctx = contexts.activateContext(ctx.id, nativeId, { supersedeSession: false }).activated
+            }
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, sendInput.message.id))
+              .run()
+            sentInputs.push({ runtime, contextId: ctx.id, input: sendInput })
+            void (async () => {
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${sendInput.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${sendInput.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            queue.close()
+          },
+          reconcile: async () => 'current',
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+  registerDriver('pi-durable')
+  registerDriver('local')
+
+  const commandsCacheKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('path-handoff-session')
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: () => {},
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => (key === commandsCacheKey ? cachedCommands : undefined),
+    setShared: (key: string, value: unknown) => {
+      if (key === commandsCacheKey) {
+        cachedCommands = value as typeof cachedCommands
+      }
+    },
+    deleteShared: (key: string) => {
+      if (key === commandsCacheKey) cachedCommands = undefined
+    }
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('path-handoff-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  async function runTurn(agentId: string, agentType: 'pi-durable' | 'local', text: string) {
+    const snap: MessageSnapshot = { id: agentId, name: agentId, emoji: agentType === 'pi-durable' ? '🤖' : '💻' }
+    const user = messages.saveMessage({
+      sessionId: 'path-handoff-session',
+      message: {
+        role: 'user',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text }] }
+      }
+    })
+    const reply = messages.saveMessage({
+      sessionId: 'path-handoff-session',
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+    })
+    const turn = service.beginTurn({
+      sessionId: 'path-handoff-session',
+      topicId: 'agent-session:path-handoff-session',
+      agentId,
+      agentType,
+      modelId: 'test::model',
+      assistantMessageId: reply.id,
+      userMessage: user,
+      messageSnapshot: snap
+    })
+    const source = service.openTurnStream({
+      sessionId: 'path-handoff-session',
+      turnId: turn.turnId,
+      signal: turn.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const result = await pipeMessageStream(
+      source,
+      turn.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    expect(result.threw).toBeUndefined()
+    for (const listener of turn.listeners) {
+      await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+    }
+    return { user, reply }
+  }
+
+  // 1. Seed history on Pi Durable with /private, /data, /scratch, /tmp, and slash commands.
+  await runTurn(
+    'ag-pi-path',
+    'pi-durable',
+    'Working directory is /private and output goes to /data and /scratch (also /tmp); earlier we ran /compact, /review, and /custom-cmd'
+  )
+
+  // 2. Reassign to local (clears slash-command cache) -> cold-start full inline handoff.
+  await lifecycle.reassignSession('path-handoff-session', { agentId: 'ag-local-path' })
+  await runTurn('ag-local-path', 'local', 'Use the exact working directory from earlier')
+  expect(sentInputs[1].runtime).toBe('local')
+  expect(sentInputs[1].input.context).toBeDefined()
+  const fullContextText = JSON.stringify(sentInputs[1].input.context)
+  expect(fullContextText).toContain('/private')
+  expect(fullContextText).toContain('/data')
+  expect(fullContextText).toContain('/scratch')
+  expect(fullContextText).toContain('/tmp')
+  expect(fullContextText).not.toContain('/\u2060private')
+  expect(fullContextText).not.toContain('/\u2060data')
+  expect(fullContextText).not.toContain('/\u2060scratch')
+  expect(fullContextText).not.toContain('/\u2060tmp')
+  expect(fullContextText).toContain('/\u2060compact')
+  expect(fullContextText).toContain('/\u2060review')
+  expect(fullContextText).toContain('/custom-cmd')
+  expect(fullContextText).not.toContain('/\u2060custom-cmd')
+
+  // 3. Switch back to Pi Durable -> out-of-band delta must not contain U+2060.
+  await lifecycle.reassignSession('path-handoff-session', { agentId: 'ag-pi-path' })
+  await runTurn('ag-pi-path', 'pi-durable', 'Check /private, /data, /compact, and /custom-cmd on Pi')
+  expect(sentInputs[2].runtime).toBe('pi-durable')
+  expect(sentInputs[2].input.context).toBeDefined()
+  expect(JSON.stringify(sentInputs[2].input.context)).not.toContain('\u2060')
+
+  // 4. Switch back to local with live advertised /custom-cmd -> delta defangs /custom-cmd and /compact while preserving paths.
+  await lifecycle.reassignSession('path-handoff-session', { agentId: 'ag-local-path' })
+  await service.closeSession('path-handoff-session')
+  lastLocalEmit = undefined
+  await service['ensureSessionConnection']('path-handoff-session')
+  expect(lastLocalEmit).toBeDefined()
+  await lastLocalEmit!({
+    type: 'supported-commands',
+    commands: [{ name: 'custom-cmd', description: 'Custom', argumentHint: '' }]
+  })
+  await runTurn('ag-local-path', 'local', 'Mention /custom-cmd on /private and /data')
+  expect(sentInputs[3].runtime).toBe('local')
+  expect(sentInputs[3].input.context).toBeDefined()
+  expect(sentInputs[3].input.contextMode).toBe('delta')
+  const deltaContextText = JSON.stringify(sentInputs[3].input.context)
+  expect(deltaContextText).toContain('/private')
+  expect(deltaContextText).toContain('/data')
+  expect(deltaContextText).not.toContain('/\u2060private')
+  expect(deltaContextText).not.toContain('/\u2060data')
+  expect(deltaContextText).toContain('/\u2060compact')
+  expect(deltaContextText).toContain('/\u2060custom-cmd')
 })

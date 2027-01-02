@@ -21,6 +21,7 @@
   "changes.commit.generating": "Generazione del messaggio…",
   "changes.commit.manual": "Impossibile generare il messaggio. Inseriscilo manualmente.",
   "changes.commit.placeholder": "Messaggio di commit",
+  "changes.commit.replacement_conflict": "Includi entrambi i lati delle sostituzioni di file e directory durante il commit",
   "changes.commit.review": "Tutte le modifiche locali ({{count}} file) · {{branch}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit e push",

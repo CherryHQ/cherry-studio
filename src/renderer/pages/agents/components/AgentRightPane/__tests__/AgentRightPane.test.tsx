@@ -698,17 +698,21 @@ function OpenFlowButton({
   label = 'open flow',
   title = 'Inspect flow',
   toolCallId = 'flow-1',
+  taskId,
   nested = false
 }: {
   label?: string
   title?: string
   toolCallId?: string
+  taskId?: string
   nested?: boolean
 }) {
   const { openAgentToolFlow } = useAgentRightPaneActions()
 
   return (
-    <button type="button" onClick={() => openAgentToolFlow({ toolCallId, toolName: 'task', title }, nested)}>
+    <button
+      type="button"
+      onClick={() => openAgentToolFlow({ toolCallId, ...(taskId && { taskId }), toolName: 'task', title }, nested)}>
       {label}
     </button>
   )
@@ -2814,6 +2818,122 @@ describe('AgentRightPane', () => {
       target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'native-agent-tool' },
       subscriptionId: expect.any(String)
     })
+  })
+
+  it('normalizes a continuation flow to the subagent spawn anchor with the unified title', async () => {
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'child-archive',
+            contextId: 'child-context',
+            revision: 1,
+            messages: [],
+            active: true,
+            available: true,
+            canSubmit: false
+          }
+        : undefined
+    )
+    const spawnPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'spawn-1',
+      toolName: 'Agent',
+      state: 'output-available',
+      input: { description: 'Inspect renderer', prompt: 'Check the renderer' },
+      output: { status: 'async_launched', agentId: 'agent-1' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent',
+            rawName: 'Agent',
+            description: 'Inspect renderer',
+            prompt: 'Check the renderer'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const sendMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'send-1',
+      toolName: 'SendMessage',
+      state: 'output-available',
+      input: { to: 'agent-1', message: 'Continue checking' },
+      output: 'Resuming agent a6c7068',
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent_control',
+            rawName: 'SendMessage',
+            action: 'message',
+            targetIds: ['agent-1'],
+            targetLabel: 'agent-1'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const spawnEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'in_progress',
+        title: 'Inspect renderer',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const spawnDone = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'notification',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'completed'
+      }
+    } as unknown as CherryMessagePart
+    const resumedEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'send-1',
+        runId: 'run-2',
+        status: 'in_progress',
+        title: 'Resuming agent a6c7068',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const m1 = [spawnPart, spawnEvent, spawnDone]
+    const m2 = [sendMessagePart, resumedEvent]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: m1, metadata: { status: 'success' } },
+      { id: 'm2', role: 'assistant', parts: m2, metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="claude-owner"
+        runtimeType="claude-code"
+        messages={messages}
+        partsByMessageId={{ m1, m2 }}>
+        <OpenFlowButton label="open continuation" toolCallId="send-1" taskId="agent-1" title="agent-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'open continuation' }))
+
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect renderer')
+    expect(activeWorkbenchTab()).toHaveTextContent('message.tools.status.running')
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
+        target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'spawn-1' },
+        subscriptionId: expect.any(String)
+      })
+    )
   })
 
   it('shows the child context usage meter in the flow header and refreshes it on hover', async () => {

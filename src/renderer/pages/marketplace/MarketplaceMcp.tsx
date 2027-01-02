@@ -184,7 +184,11 @@ export function MarketplaceMcp({
   const visible = useMemo(() => {
     const matched = keyword
       ? catalog.presets.filter((preset) =>
-          [preset.name, description(preset)].join(' ').toLocaleLowerCase().includes(keyword)
+          [preset.name, description(preset), preset.provider]
+            .filter(Boolean)
+            .join(' ')
+            .toLocaleLowerCase()
+            .includes(keyword)
         )
       : catalog.presets
     return (preview ? matched.slice(0, 6) : matched).map((preset) => ({ ...preset, id: preset.name }))

@@ -4,6 +4,7 @@ import { net } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 
 import { customFetch } from '@main/ai/utils/customFetch'
+import { OAuthAuthenticationRequiredError, OAuthServiceError, OAuthTransientError } from '@main/services/oauth/errors'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { classifyAiSdkFailure, recoverableModelTransportFailure } from '../failureFacts'
@@ -162,5 +163,66 @@ describe('AI SDK failure classification', () => {
     expect(classifyAiSdkFailure(error).kind).toBe('defect')
     expect(shouldReportFailure(classifyAiSdkFailure(new Error('network failure')))).toBe(true)
     expect(shouldReportFailure(classifyAiSdkFailure(new DOMException('Cancelled', 'AbortError')))).toBe(false)
+  })
+
+  it('keeps direct and retry-wrapped OAuthAuthenticationRequiredError local as expected auth failures', () => {
+    const expectedFacts = {
+      runtime: 'ai-sdk',
+      source: 'environment',
+      kind: 'expected',
+      reason: 'auth',
+      outcome: 'failed'
+    }
+    const noSession = new OAuthAuthenticationRequiredError(
+      'openai-codex',
+      'Not signed in to OpenAI Codex. Open the provider settings and sign in again.'
+    )
+    expect(classifyAiSdkFailure(noSession)).toEqual(expectedFacts)
+    expect(shouldReportFailure(classifyAiSdkFailure(noSession))).toBe(false)
+
+    const terminalRefreshFailure = new OAuthAuthenticationRequiredError(
+      'openai-codex',
+      'Not signed in to OpenAI Codex. Open the provider settings and sign in again.'
+    )
+    const retryWrapped = new RetryError({
+      message: 'Retries exhausted',
+      reason: 'maxRetriesExceeded',
+      errors: [terminalRefreshFailure]
+    })
+    expect(classifyAiSdkFailure(retryWrapped)).toEqual(expectedFacts)
+    expect(shouldReportFailure(classifyAiSdkFailure(retryWrapped))).toBe(false)
+  })
+
+  it('keeps OAuthAuthenticationRequiredError local when propagated through the AI SDK fetch boundary', async () => {
+    const provider = createOpenAICompatible({
+      name: 'openai-codex',
+      baseURL: 'http://127.0.0.1:12345/v1',
+      fetch: async () => {
+        throw new OAuthAuthenticationRequiredError(
+          'openai-codex',
+          'Not signed in to OpenAI Codex. Open the provider settings and sign in again.'
+        )
+      }
+    })
+    const error = await generateText({ model: provider('test'), prompt: 'hello', maxRetries: 0 }).catch(
+      (err: unknown) => err
+    )
+    expect(error).toBeInstanceOf(OAuthAuthenticationRequiredError)
+    const facts = classifyAiSdkFailure(error)
+    expect(facts).toEqual({
+      runtime: 'ai-sdk',
+      source: 'environment',
+      kind: 'expected',
+      reason: 'auth',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(facts)).toBe(false)
+  })
+
+  it('keeps OAuthTransientError and generic OAuthServiceError reportable', () => {
+    expect(
+      shouldReportFailure(classifyAiSdkFailure(new OAuthTransientError('Token refresh failed with HTTP 503')))
+    ).toBe(true)
+    expect(shouldReportFailure(classifyAiSdkFailure(new OAuthServiceError('OAuth runtime is stopping')))).toBe(true)
   })
 })

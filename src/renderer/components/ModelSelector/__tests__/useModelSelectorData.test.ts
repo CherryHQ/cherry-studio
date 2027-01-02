@@ -556,4 +556,165 @@ describe('useModelSelectorData', () => {
     expect(keys).toContain('pinned:p::alpha_pinned')
     expect(keys).toContain('provider:p::alpha_pinned')
   })
+
+  it('matches provider display names without whitespace via the normalized search pass', () => {
+    wireDeps({
+      providers: [makeProvider('p', { name: '千问 AI 平台' }), makeProvider('openai')],
+      models: [makeModel('qwen3', 'p'), makeModel('gpt-4o', 'openai')]
+    })
+
+    const { result } = renderHook(() => useModelSelectorData({ searchText: '千问AI平台' }))
+
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual(['p::qwen3'])
+  })
+
+  it('matches provider aliases and orders models by score within a provider group', () => {
+    wireDeps({
+      providers: [
+        makeProvider('dashscope', { presetProviderId: 'dashscope', name: 'Qianwen AI platform - CN' }),
+        makeProvider('openai')
+      ],
+      models: [
+        makeModel('deepseek-v3', 'dashscope', { name: 'DeepSeek V3' }),
+        makeModel('qwen3', 'dashscope', { name: 'Qwen3' }),
+        makeModel('gpt-4o', 'openai', { name: 'GPT-4o' })
+      ]
+    })
+
+    const { result, rerender } = renderHook(({ searchText }) => useModelSelectorData({ searchText }), {
+      initialProps: { searchText: '阿里云百炼' }
+    })
+    expect(result.current.modelItems.map((item) => item.modelId).sort()).toEqual([
+      'dashscope::deepseek-v3',
+      'dashscope::qwen3'
+    ])
+
+    rerender({ searchText: 'qwen' })
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual([
+      'dashscope::qwen3',
+      'dashscope::deepseek-v3'
+    ])
+
+    rerender({ searchText: 'Bai-lian' })
+    expect(result.current.modelItems).toEqual([])
+  })
+
+  it('ranks matching provider groups by strongest result while preserving group order without search', () => {
+    wireDeps({
+      providers: [
+        makeProvider('dashscope', { presetProviderId: 'dashscope', name: 'Qianwen AI platform - CN' }),
+        makeProvider('doubao', { presetProviderId: 'doubao', name: 'Doubao' })
+      ],
+      models: [
+        makeModel('deepseek-v4-pro', 'dashscope', { name: 'DeepSeek V4 Pro' }),
+        makeModel('qwen3-14b', 'doubao', { name: 'Qwen3 14B' })
+      ]
+    })
+    const { result, rerender } = renderHook(({ searchText }) => useModelSelectorData({ searchText }), {
+      initialProps: { searchText: 'qwen' }
+    })
+
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual([
+      'doubao::qwen3-14b',
+      'dashscope::deepseek-v4-pro'
+    ])
+    expect(result.current.listItems.filter((item) => item.type === 'group').map((item) => item.key)).toEqual([
+      'provider-doubao',
+      'provider-dashscope'
+    ])
+    expect(result.current.navigableItems[0]).toMatchObject({ type: 'model', modelId: 'doubao::qwen3-14b' })
+
+    rerender({ searchText: '' })
+    expect(result.current.listItems.filter((item) => item.type === 'group').map((item) => item.key)).toEqual([
+      'provider-dashscope',
+      'provider-doubao'
+    ])
+  })
+
+  it('preserves provider priority for equal search scores', () => {
+    wireDeps({
+      providers: [makeProvider('alpha'), makeProvider('beta')],
+      models: [makeModel('shared', 'alpha', { name: 'Shared' }), makeModel('shared', 'beta', { name: 'Shared' })]
+    })
+    const { result } = renderHook(() =>
+      useModelSelectorData({ searchText: 'shared', prioritizedProviderIds: ['beta'] })
+    )
+
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual(['beta::shared', 'alpha::shared'])
+  })
+
+  it('orders rows inside a merged display group by score during search', () => {
+    wireDeps({
+      providers: [
+        makeProvider('dashscope', { presetProviderId: 'dashscope', name: 'Qianwen AI platform - CN' }),
+        makeProvider('doubao', { presetProviderId: 'doubao', name: 'Doubao' })
+      ],
+      models: [
+        makeModel('deepseek-v4-pro', 'dashscope', { name: 'DeepSeek V4 Pro' }),
+        makeModel('qwen3-14b', 'doubao', { name: 'Qwen3 14B' })
+      ]
+    })
+    const { result } = renderHook(() =>
+      useModelSelectorData({
+        searchText: 'qwen',
+        composition: { providerGroups: [{ id: 'combined', providerIds: ['dashscope', 'doubao'] }] }
+      })
+    )
+
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual([
+      'doubao::qwen3-14b',
+      'dashscope::deepseek-v4-pro'
+    ])
+  })
+
+  it('keeps existing score tiers: raw alias hits can outrank normalized-only model names', () => {
+    wireDeps({
+      providers: [
+        makeProvider('dashscope', { presetProviderId: 'dashscope', name: 'Qianwen AI platform - CN' }),
+        makeProvider('openai')
+      ],
+      models: [
+        makeModel('deepseek-v4-pro', 'dashscope', { name: 'DeepSeek V4 Pro' }),
+        makeModel('spaced-name', 'openai', { name: 'Q w e n 3' })
+      ]
+    })
+    const { result } = renderHook(() => useModelSelectorData({ searchText: 'qwen' }))
+
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual([
+      'dashscope::deepseek-v4-pro',
+      'openai::spaced-name'
+    ])
+  })
+
+  it('matches command rows by provider aliases', () => {
+    wireDeps({
+      providers: [makeProvider('dashscope', { presetProviderId: 'dashscope' }), makeProvider('openai')],
+      models: []
+    })
+    const dashscopeAction = {
+      type: 'action' as const,
+      key: 'dashscope-action',
+      providerId: 'dashscope',
+      label: 'Open billing',
+      searchId: 'billing',
+      tags: [],
+      onAction: vi.fn()
+    }
+    const openaiAction = {
+      ...dashscopeAction,
+      key: 'openai-action',
+      providerId: 'openai',
+      label: 'Other action',
+      searchId: 'other'
+    }
+    const { result, rerender } = renderHook(
+      ({ searchText }) =>
+        useModelSelectorData({ searchText, composition: { actions: [dashscopeAction, openaiAction] } }),
+      { initialProps: { searchText: 'Bailian' } }
+    )
+
+    expect(result.current.navigableItems).toEqual([dashscopeAction])
+    rerender({ searchText: 'unrelated' })
+    expect(result.current.navigableItems).toEqual([])
+  })
 })

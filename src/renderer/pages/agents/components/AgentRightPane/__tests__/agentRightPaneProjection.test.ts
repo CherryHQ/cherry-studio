@@ -12,7 +12,8 @@ import {
   findAgentPreviewUrlCandidates,
   findAgentToolFlowMeta,
   isAgentStatusPart,
-  resolveAgentTaskFlowKind
+  resolveAgentTaskFlowKind,
+  resolveAgentToolFlowAnchor
 } from '../agentRightPaneProjection'
 
 const message = (id: string, parts: CherryMessagePart[]): CherryUIMessage =>
@@ -856,6 +857,214 @@ describe('agent right pane projections', () => {
     expect(status.runTasks).toEqual([expect.objectContaining({ id: 'bg-1', status: 'completed' })])
   })
 
+  it('reopens a settled subagent task for a resumed run while keeping its spawn anchor', () => {
+    const spawnParts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'spawn-1',
+          runId: 'run-1',
+          status: 'in_progress',
+          title: 'Inspect renderer',
+          taskType: 'local_agent'
+        }
+      },
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'notification',
+          taskId: 'agent-1',
+          toolUseId: 'spawn-1',
+          runId: 'run-1',
+          status: 'completed'
+        }
+      }
+    ] as unknown as CherryMessagePart[]
+    const resumedParts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'in_progress',
+          title: 'Resuming agent a6c7068',
+          taskType: 'local_agent'
+        }
+      }
+    ] as unknown as CherryMessagePart[]
+    const messages = [message('m1', spawnParts), message('m2', resumedParts)]
+
+    const status = buildAgentRightPaneStatus(
+      messages,
+      { m1: spawnParts, m2: resumedParts },
+      {
+        'agent-1': {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'in_progress'
+        }
+      }
+    )
+
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({
+        id: 'agent-1',
+        toolUseId: 'spawn-1',
+        title: 'Inspect renderer',
+        status: 'in_progress'
+      })
+    ])
+  })
+
+  it('reopens a resumed task from its new trigger when historical parts have no run id', () => {
+    const spawnParts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'spawn-1',
+          status: 'in_progress',
+          title: 'Inspect renderer',
+          taskType: 'local_agent'
+        }
+      },
+      {
+        type: 'data-agent-task-event',
+        data: { event: 'notification', taskId: 'agent-1', toolUseId: 'spawn-1', status: 'completed' }
+      }
+    ] as unknown as CherryMessagePart[]
+    const resumedParts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'continue-1',
+          status: 'in_progress'
+        }
+      }
+    ] as unknown as CherryMessagePart[]
+
+    const status = buildAgentRightPaneStatus([message('m1', spawnParts), message('m2', resumedParts)], {
+      m1: spawnParts,
+      m2: resumedParts
+    })
+
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({ id: 'agent-1', toolUseId: 'spawn-1', status: 'in_progress' })
+    ])
+  })
+
+  it('does not resurrect a settled run from a stale cache frame carrying the current trigger id', () => {
+    const spawnParts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'spawn-1',
+          runId: 'run-1',
+          status: 'in_progress',
+          title: 'Inspect renderer',
+          taskType: 'local_agent'
+        }
+      },
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'notification',
+          taskId: 'agent-1',
+          toolUseId: 'spawn-1',
+          runId: 'run-1',
+          status: 'completed'
+        }
+      }
+    ] as unknown as CherryMessagePart[]
+    const resumedParts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'in_progress',
+          taskType: 'local_agent'
+        }
+      },
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'notification',
+          taskId: 'agent-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'completed'
+        }
+      }
+    ] as unknown as CherryMessagePart[]
+
+    const status = buildAgentRightPaneStatus(
+      [message('m1', spawnParts), message('m2', resumedParts)],
+      { m1: spawnParts, m2: resumedParts },
+      {
+        'agent-1': {
+          event: 'progress',
+          taskId: 'agent-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'in_progress'
+        }
+      }
+    )
+
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({ id: 'agent-1', toolUseId: 'spawn-1', status: 'completed' })
+    ])
+  })
+
+  it('ignores a late frame from an older run', () => {
+    const parts = [
+      {
+        type: 'data-agent-task-event',
+        data: {
+          event: 'started',
+          taskId: 'agent-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'in_progress',
+          title: 'Inspect renderer',
+          taskType: 'local_agent'
+        }
+      }
+    ] as unknown as CherryMessagePart[]
+
+    const status = buildAgentRightPaneStatus(
+      [message('m1', parts)],
+      { m1: parts },
+      {
+        'agent-1': {
+          event: 'notification',
+          taskId: 'agent-1',
+          toolUseId: 'spawn-1',
+          runId: 'run-1',
+          status: 'completed'
+        }
+      }
+    )
+
+    expect(status.runTasks).toEqual([
+      expect.objectContaining({ id: 'agent-1', toolUseId: 'continue-1', status: 'in_progress' })
+    ])
+  })
+
   it('keeps a stopped task terminal when liveness no longer reports it', () => {
     const parts = [
       {
@@ -1599,6 +1808,137 @@ describe('buildAgentShellFlowProjection', () => {
       command: 'tail -f log',
       outputSource: { type: 'none' },
       status: 'stopped'
+    })
+  })
+})
+
+describe('resolveAgentToolFlowAnchor', () => {
+  const subagentPart = (
+    toolCallId: string,
+    overrides: {
+      title?: string
+      sessionId?: string
+      input?: Record<string, unknown>
+      resume?: string
+    } = {}
+  ) =>
+    ({
+      type: 'dynamic-tool',
+      toolCallId,
+      toolName: 'Agent',
+      state: 'output-available',
+      input: {
+        description: overrides.title,
+        ...(overrides.resume && { resume: overrides.resume }),
+        ...overrides.input
+      },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent',
+            rawName: 'Agent',
+            ...(overrides.title && { description: overrides.title }),
+            ...(overrides.sessionId && { sessionId: overrides.sessionId })
+          }
+        }
+      }
+    }) as unknown as CherryMessagePart
+
+  it('resolves a continuation control call to the original spawn tool call', () => {
+    const spawnPart = subagentPart('spawn-1', { title: 'Inspect renderer', sessionId: 'agent-1' })
+    const sendMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'send-1',
+      toolName: 'SendMessage',
+      state: 'output-available',
+      input: { to: 'agent-1', message: 'Continue' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent_control',
+            rawName: 'SendMessage',
+            action: 'message',
+            targetIds: ['agent-1'],
+            targetLabel: 'agent-1'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const spawnEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'in_progress',
+        title: 'Inspect renderer',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const resumedEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'send-1',
+        runId: 'run-2',
+        status: 'in_progress',
+        title: 'Resuming agent',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const messages = [message('m1', [spawnPart, spawnEvent]), message('m2', [sendMessagePart, resumedEvent])]
+    const parts = { m1: [spawnPart, spawnEvent], m2: [sendMessagePart, resumedEvent] }
+
+    expect(resolveAgentToolFlowAnchor(messages, parts, { toolCallId: 'send-1', taskId: 'agent-1' })).toMatchObject({
+      toolCallId: 'spawn-1',
+      taskId: 'agent-1',
+      title: 'Inspect renderer'
+    })
+    expect(resolveAgentToolFlowAnchor(messages, parts, { toolCallId: 'send-1' })).toMatchObject({
+      toolCallId: 'spawn-1',
+      taskId: 'agent-1'
+    })
+    expect(resolveAgentToolFlowAnchor(messages, parts, { toolCallId: 'spawn-1' }).toolCallId).toBe('spawn-1')
+    expect(resolveAgentToolFlowAnchor(messages, parts, { toolCallId: 'unknown-1' })).toEqual({
+      toolCallId: 'unknown-1'
+    })
+  })
+
+  it('does not take an Agent resume call as the spawn anchor', () => {
+    const spawnPart = subagentPart('spawn-1', { title: 'Inspect renderer' })
+    const resumePart = subagentPart('resume-1', { title: 'Inspect renderer again', resume: 'agent-1' })
+    const spawnEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'spawn-1',
+        runId: 'run-1',
+        status: 'in_progress',
+        title: 'Inspect renderer',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const resumedEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'agent-1',
+        toolUseId: 'resume-1',
+        runId: 'run-2',
+        status: 'in_progress',
+        taskType: 'local_agent'
+      }
+    } as unknown as CherryMessagePart
+    const messages = [message('m1', [spawnPart, spawnEvent]), message('m2', [resumePart, resumedEvent])]
+    const parts = { m1: [spawnPart, spawnEvent], m2: [resumePart, resumedEvent] }
+
+    expect(resolveAgentToolFlowAnchor(messages, parts, { toolCallId: 'resume-1', taskId: 'agent-1' })).toMatchObject({
+      toolCallId: 'spawn-1',
+      taskId: 'agent-1',
+      title: 'Inspect renderer'
     })
   })
 })

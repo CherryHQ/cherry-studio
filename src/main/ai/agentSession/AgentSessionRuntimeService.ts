@@ -5668,9 +5668,12 @@ export class AgentSessionRuntimeService extends BaseService {
     const cache = application.get('CacheService')
     const key = AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId)
     const events = cache.getShared(key) ?? {}
+    const previous = events[data.taskId]
+    // Run ids sort in open order; a frame naming an earlier run is a late duplicate.
+    if (data.runId && previous?.runId && data.runId < previous.runId) return
     // Merge instead of replace: identity fields and the row title may exist only on the start edge.
     // A completion overwriting it wholesale would strip the task of its type and display name.
-    const merged: Record<string, unknown> = { ...events[data.taskId] }
+    const merged: Record<string, unknown> = { ...previous }
     for (const [field, value] of Object.entries(data)) {
       if (value !== undefined) merged[field] = value
     }

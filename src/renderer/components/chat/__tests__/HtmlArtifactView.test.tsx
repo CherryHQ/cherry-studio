@@ -268,7 +268,10 @@ describe('HtmlArtifactView', () => {
     screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
     expect(event.preparations).toHaveLength(1)
     await expect(event.preparations[0]).rejects.toThrow('Restricted HTML preview image capture failed')
-    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), { restrictToLocalResources: true })
+    expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), {
+      restrictToLocalResources: true,
+      preserveViewportFixedElements: true
+    })
   })
 
   it('restores the iframe after a successful snapshot preparation', async () => {
@@ -326,6 +329,58 @@ describe('HtmlArtifactView', () => {
     await restore()
     expect(iframe.nextElementSibling).toBeNull()
     expect(iframe.contentWindow!.scrollY).toBe(400)
+  })
+
+  it('restores iframe outer and inner scroll positions when display:none resets them during inline capture', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
+    render(
+      <HtmlArtifactView
+        html='<div id="table-wrap" style="height:100px;overflow-y:auto"><div style="height:400px">rows</div></div>'
+        title="Report"
+      />
+    )
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    const frameWindow = iframe.contentWindow!
+    const frameDoc = iframe.contentDocument!
+    frameDoc.body.innerHTML =
+      '<div id="table-wrap" style="height:100px;overflow-y:auto"><div style="height:400px">rows</div></div>'
+    let winScrollX = 12
+    let winScrollY = 40
+    Object.defineProperty(frameWindow, 'scrollX', { configurable: true, get: () => winScrollX })
+    Object.defineProperty(frameWindow, 'scrollY', { configurable: true, get: () => winScrollY })
+    Object.defineProperty(frameWindow, 'scrollTo', {
+      configurable: true,
+      value: (options: ScrollToOptions | number, y?: number) => {
+        if (typeof options === 'object') {
+          winScrollX = options.left ?? winScrollX
+          winScrollY = options.top ?? winScrollY
+        } else {
+          winScrollX = options
+          winScrollY = y ?? winScrollY
+        }
+      }
+    })
+    const tableWrap = frameDoc.querySelector<HTMLElement>('#table-wrap')!
+    tableWrap.scrollLeft = 15
+    tableWrap.scrollTop = 89
+
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    const restore = await event.preparations[0]
+    expect(iframe.style.display).toBe('none')
+
+    // Simulate Chromium resetting iframe viewport and inner scroll positions after display:none.
+    winScrollX = 0
+    winScrollY = 0
+    tableWrap.scrollLeft = 0
+    tableWrap.scrollTop = 0
+
+    await restore()
+    expect(iframe.style.display).toBe('')
+    expect(frameWindow.scrollX).toBe(12)
+    expect(frameWindow.scrollY).toBe(40)
+    expect(tableWrap.scrollLeft).toBe(15)
+    expect(tableWrap.scrollTop).toBe(89)
   })
 
   it('switches directly between HTML and code in the message surface', () => {

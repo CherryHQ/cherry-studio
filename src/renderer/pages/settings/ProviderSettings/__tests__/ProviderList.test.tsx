@@ -270,6 +270,30 @@ describe('ProviderList', () => {
     expect(onSelectProvider).toHaveBeenCalledWith('anthropic')
   })
 
+  it('filters dashscope by curated aliases and normalized label', () => {
+    const dashscope = {
+      id: 'dashscope',
+      name: 'Qianwen AI platform - CN',
+      presetProviderId: 'dashscope',
+      isEnabled: true,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://maas.qianwenaiapi.com' }
+      }
+    }
+    useProvidersMock.mockReturnValue({ providers: [...providers, dashscope], createProvider: vi.fn() })
+
+    render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
+    const search = screen.getByRole('textbox', { name: '搜索模型平台...' })
+
+    fireEvent.change(search, { target: { value: '阿里云百炼' } })
+    expect(screen.getByText('Qianwen AI platform - CN')).toBeInTheDocument()
+    expect(screen.queryByText('OpenAI')).not.toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: '千问AI平台' } })
+    expect(screen.getByText('Qianwen AI platform - CN')).toBeInTheDocument()
+  })
+
   it('offers only safe canonical preset sources to the custom provider editor', async () => {
     const user = userEvent.setup()
     const canonicalOpenAI = {

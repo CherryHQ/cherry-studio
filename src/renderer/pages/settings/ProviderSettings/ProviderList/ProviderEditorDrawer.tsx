@@ -41,6 +41,7 @@ import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { ApiKeyEntry, AuthConfig, AuthType, EndpointConfig, Provider } from '@shared/data/types/provider'
 
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
+import { matchPresetInstanceSearch } from '../utils/providerDisplay'
 import {
   buildCustomProviderCreationPayload,
   buildCustomProviderEndpointPreview,
@@ -887,10 +888,7 @@ function PresetInstancePicker({
         }}
         className="min-h-10 w-full justify-between px-3 text-left font-normal"
         emptyText={t('settings.provider.create_custom.preset_instance.empty')}
-        filterOption={(option, search) => {
-          const haystack = `${option.label} ${option.value} ${option.source.name}`.toLocaleLowerCase()
-          return haystack.includes(search.trim().toLocaleLowerCase())
-        }}
+        filterOption={(option, search) => matchPresetInstanceSearch(search, option.source)}
         placeholder={t('settings.provider.create_custom.preset_instance.placeholder')}
         popoverAlign="start"
         popoverClassName="w-(--radix-popover-trigger-width)! [&_[data-slot=command-list]]:max-h-[280px]"

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { acpHostError } from '@cherrystudio/agent-runtime-acp/v1'
+import { serializeError } from '@main/ai/utils/serializeError'
 
 vi.mock('@main/i18n', () => ({
   t: vi.fn((key: string) => key)
@@ -29,5 +30,27 @@ describe('acpError', () => {
     const diagnostic = diagnosticOf(acpError(acpHostError.invalidRequest(detail)))
 
     expect(diagnostic).toBe(detail)
+  })
+
+  it('explains a request header conversion failure reported by the agent', () => {
+    let detail = ''
+    try {
+      new Headers({ Authorization: 'Bearer 错' })
+    } catch (error) {
+      detail = (error as Error).message
+    }
+    expect(detail).toMatch(/index 7.*38169.*greater than 255/)
+
+    const failure = acpError(acpHostError.invalidRequest(detail))
+
+    expect(diagnosticOf(failure)).toBe(detail)
+    expect(serializeError(failure)).toMatchObject({ i18nKey: 'provider_request_headers_invalid' })
+  })
+
+  it('does not blame request headers when other text only quotes the conversion failure', () => {
+    const detail =
+      'The model replied: Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.'
+
+    expect(acpError(acpHostError.invalidRequest(detail))).not.toHaveProperty('i18nKey')
   })
 })

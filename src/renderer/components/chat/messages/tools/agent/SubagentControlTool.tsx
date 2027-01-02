@@ -6,6 +6,7 @@ import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
+import { useSubagentLink } from '../../blocks/SubagentStatusContext'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
@@ -172,18 +173,27 @@ function SubagentControlLabel({ tool, entries }: { tool: SubagentControlToolCall
 function SubagentJumpAction({ tool, toolCallId }: { tool: SubagentControlToolCall; toolCallId?: string }) {
   const { t } = useTranslation()
   const messageListActions = useOptionalMessageListActions('tool')
+  const targetId = tool.targetIds?.length === 1 ? nonEmptyString(tool.targetIds[0]) : undefined
+  const linked = useSubagentLink(targetId)
   if (!toolCallId || !tool.targetIds?.length || !messageListActions?.openAgentToolFlow) return null
 
-  const flowTitle = tool.targetLabel?.trim() || tool.title?.trim() || t(getSubagentControlActionLabelKey(tool.action))
+  const flowTitle =
+    linked?.title?.trim() ||
+    tool.targetLabel?.trim() ||
+    tool.title?.trim() ||
+    t(getSubagentControlActionLabelKey(tool.action))
 
   return (
     <button
       type="button"
       onClick={() =>
         messageListActions.openAgentToolFlow?.({
-          toolCallId,
+          toolCallId: linked?.toolCallId ?? toolCallId,
+          ...(targetId && { taskId: targetId }),
           toolName: tool.rawName ?? tool.action,
-          title: flowTitle
+          title: flowTitle,
+          ...(linked?.agentId && { agentId: linked.agentId }),
+          ...(linked?.role && { role: linked.role })
         })
       }
       className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground">

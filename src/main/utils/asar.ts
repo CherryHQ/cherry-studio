@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 
 import { app } from 'electron'
@@ -7,20 +8,24 @@ export function toAsarUnpackedPath(filePath: string): string {
     return filePath
   }
 
-  const appPath = app.getAppPath()
+  let appPath = app.getAppPath()
   if (!appPath.endsWith('.asar')) {
     return filePath
   }
 
-  const unpackedAppPath = appPath.replace(/\.asar$/, '.asar.unpacked')
-  if (filePath === appPath) {
-    return unpackedAppPath
+  const isInArchive = (archive: string) => filePath === archive || filePath.startsWith(`${archive}${path.sep}`)
+  if (!isInArchive(appPath)) {
+    // Module resolution can follow a directory junction while Electron keeps the launch path.
+    try {
+      appPath = realpathSync(appPath)
+    } catch {
+      return filePath
+    }
+
+    if (!isInArchive(appPath)) {
+      return filePath
+    }
   }
 
-  const appPathPrefix = `${appPath}${path.sep}`
-  if (!filePath.startsWith(appPathPrefix)) {
-    return filePath
-  }
-
-  return path.join(unpackedAppPath, path.relative(appPath, filePath))
+  return path.join(`${appPath}.unpacked`, path.relative(appPath, filePath))
 }
