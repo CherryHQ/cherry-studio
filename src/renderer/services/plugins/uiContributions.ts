@@ -95,13 +95,17 @@ export function projectUi(modules: ReadonlyMap<string, UiRegistration>, version:
       }
     }
     if (page) {
-      for (const field of page.schema ?? []) assertValidPluginSettingKey(field.key)
+      for (const entry of page.schema ?? []) if ('key' in entry) assertValidPluginSettingKey(entry.key)
       settings.set(pluginId, { pluginId, contribution: page })
     }
     if (
       replaces &&
       !page?.schema?.some(
-        (field) => field.key === COMMAND_REPLACEMENT_SETTING && field.type === 'boolean' && field.defaultValue === false
+        (entry) =>
+          'key' in entry &&
+          entry.key === COMMAND_REPLACEMENT_SETTING &&
+          entry.type === 'boolean' &&
+          entry.defaultValue === false
       )
     )
       throw new Error('Replacement requires an opt-in settings switch')

@@ -3,7 +3,7 @@ import { FolderOpen, RotateCcw, ArrowLeft, ChevronRight, ExternalLink, MoreHoriz
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { type SettingsFieldSchema, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
+import { type SettingsFieldSchema, type SettingsHostEntry, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import {
   Alert,
   Badge,
@@ -20,6 +20,7 @@ import {
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectItem,
@@ -71,20 +72,23 @@ import {
   OfficialPluginUpdateButton,
   OfficialPluginUpdateNotice
 } from './OfficialPluginSettings'
+import { PluginHostRow, PluginSettingLabel, PluginSlider } from './PluginSettingControls'
 import { PluginTopicRows } from './PluginTopicRows'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 import { usePluginTopicUpdates } from './usePluginTopicValues'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
 
+type SettingsEntry = SettingsFieldSchema | SettingsHostEntry
+
 interface SchemaSection {
   readonly sectionKey: string
-  readonly fields: readonly SettingsFieldSchema[]
+  readonly fields: readonly SettingsEntry[]
 }
 
-function groupSchemaFields(schema: readonly SettingsFieldSchema[]): readonly SchemaSection[] {
-  const sections: { sectionKey: string; fields: SettingsFieldSchema[] }[] = []
-  const byKey = new Map<string, { sectionKey: string; fields: SettingsFieldSchema[] }>()
+function groupSchemaFields(schema: readonly SettingsEntry[]): readonly SchemaSection[] {
+  const sections: { sectionKey: string; fields: SettingsEntry[] }[] = []
+  const byKey = new Map<string, { sectionKey: string; fields: SettingsEntry[] }>()
   for (const field of schema) {
     const key = field.sectionKey ?? ''
     let section = byKey.get(key)
@@ -213,12 +217,7 @@ function PluginSchemaFieldRow({
 
   return (
     <SettingRow>
-      <div className="min-w-0 flex-1">
-        <SettingRowTitle>{t(field.labelKey)}</SettingRowTitle>
-        {field.descriptionKey && (
-          <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t(field.descriptionKey)}</p>
-        )}
-      </div>
+      <PluginSettingLabel pluginId={pluginId} entry={field} />
       <div className="ml-auto flex max-w-full items-center justify-end gap-2">
         {canReset && (
           <Tooltip content={tApp('settings.plugins.resetField')} asChild>
@@ -273,7 +272,16 @@ function PluginSchemaFieldRow({
             onBlur={() => commitText(draft)}
           />
         )}
-        {field.type === 'number' && (
+        {field.control?.kind === 'slider' && (
+          <PluginSlider
+            control={field.control}
+            label={t(field.labelKey)}
+            value={typeof resolvedValue === 'number' ? resolvedValue : Number(field.defaultValue)}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        )}
+        {field.type === 'number' && !field.control && (
           <Input
             disabled={disabled}
             type="number"
@@ -283,7 +291,17 @@ function PluginSchemaFieldRow({
             onBlur={() => commitText(draft)}
           />
         )}
-        {field.type === 'select' && (
+        {field.control?.kind === 'segmented' && (
+          <SegmentedControl
+            size="sm"
+            aria-label={t(field.labelKey)}
+            disabled={disabled}
+            value={stringValue}
+            onValueChange={onChange}
+            options={(field.options ?? []).map((option) => ({ value: option.value, label: t(option.labelKey) }))}
+          />
+        )}
+        {field.type === 'select' && !field.control && (
           <Select
             disabled={disabled}
             value={typeof resolvedValue === 'string' ? resolvedValue : ''}
@@ -908,17 +926,21 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </>
                 )}
-                {section.fields.map((field) => (
-                  <div key={field.key}>
-                    <PluginSchemaFieldRow
-                      pluginId={pluginId}
-                      field={field}
-                      value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
-                      generation={settings.generation}
-                      disabled={!settingsReady}
-                      onEdit={handleSettingEdit}
-                      onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
-                    />
+                {section.fields.map((field, index) => (
+                  <div key={'key' in field ? `field:${field.key}` : `host:${index}`}>
+                    {'key' in field ? (
+                      <PluginSchemaFieldRow
+                        pluginId={pluginId}
+                        field={field}
+                        value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                        generation={settings.generation}
+                        disabled={!settingsReady}
+                        onEdit={handleSettingEdit}
+                        onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
+                      />
+                    ) : (
+                      <PluginHostRow pluginId={pluginId} entry={field} />
+                    )}
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </div>
                 ))}

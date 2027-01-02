@@ -24,7 +24,13 @@ import type { parseUiManifest } from './pluginManifest'
 import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
 
 type Manifest = ReturnType<typeof parseUiManifest>
-export type UiModule = UiPluginModule | (Manifest & { views?: SurfaceViews; usesWindowApi?: boolean })
+export type UiModule =
+  | UiPluginModule
+  | (Omit<Manifest, 'settings'> & {
+      settings?: PluginSettingsContribution
+      views?: SurfaceViews
+      usesWindowApi?: boolean
+    })
 export interface SlotEntry extends PluginExtension {
   readonly pluginId: string
   readonly sequence: number

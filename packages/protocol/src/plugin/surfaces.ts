@@ -43,6 +43,24 @@ export interface SettingsFieldSchema {
   readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
   /** The settings topic of an official plugin that shows this field. Omit it for the plugin's first page. */
   readonly topic?: string
+  /** `tooltip` moves the description of an official plugin's field behind an info icon. */
+  readonly descriptionStyle?: 'text' | 'tooltip'
+  /** How the host draws a field of an official plugin. Omit it for the control that `type` implies. */
+  readonly control?: SettingsFieldControl
+}
+
+/** A `slider` draws a number and a `segmented` control draws the options of a select. */
+export type SettingsFieldControl =
+  | { readonly kind: 'slider'; readonly min: number; readonly max: number; readonly step?: number }
+  | { readonly kind: 'segmented' }
+
+/** A row of an official plugin whose value Cherry holds. It has no key and never writes to the plugin's settings. */
+export interface SettingsHostEntry extends Pick<
+  SettingsFieldSchema,
+  'labelKey' | 'descriptionKey' | 'sectionKey' | 'topic' | 'descriptionStyle'
+> {
+  /** `settings-link` opens a page of Cherry's settings. */
+  readonly control: { readonly kind: 'settings-link'; readonly page: 'local-models' | 'providers' }
 }
 
 /** A settings page of an official plugin. The host reserves the ID `permissions`. */
@@ -104,7 +122,7 @@ export interface SurfaceDeclaration {
   readonly settings?: SettingsLabels & {
     /** Each topic gets its own page. The plugin's page then lists them and moves permissions to a page of their own. */
     readonly topics?: readonly SettingsTopic[]
-    readonly schema: readonly SettingsFieldSchema[]
+    readonly schema: readonly (SettingsFieldSchema | SettingsHostEntry)[]
   }
   readonly badge?: SurfaceContribution
   readonly summary?: SurfaceContribution
