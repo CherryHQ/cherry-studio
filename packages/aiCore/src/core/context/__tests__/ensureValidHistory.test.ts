@@ -41,6 +41,49 @@ describe('ensureValidHistory', () => {
     expect(result[1].content).toBe('hi')
   })
 
+  it('keeps only the first result for each parallel call in the current assistant turn', () => {
+    const user: ContextMessage = { role: 'user', content: 'look up both' }
+    const assistant: ContextMessage = {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'c1', type: 'function', function: { name: 'first', arguments: '{}' } },
+        { id: 'c2', type: 'function', function: { name: 'second', arguments: '{}' } }
+      ]
+    }
+    const first: ContextMessage = { role: 'tool', tool_call_id: 'c1', content: 'first result' }
+    const second: ContextMessage = { role: 'tool', tool_call_id: 'c2', content: 'second result' }
+
+    expect(
+      ensureValidHistory([
+        user,
+        assistant,
+        first,
+        { ...first, content: 'duplicate' },
+        { role: 'tool', content: 'no call ID' },
+        second
+      ])
+    ).toEqual([user, assistant, first, second])
+  })
+
+  it.each(['user', 'assistant'] as const)('drops late results across a %s message boundary', (role) => {
+    const user: ContextMessage = { role: 'user', content: 'look up a result' }
+    const assistant: ContextMessage = {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'lookup', arguments: '{}' } }]
+    }
+    const boundary: ContextMessage = { role, content: 'continue' }
+    const late: ContextMessage = { role: 'tool', tool_call_id: 'c1', content: 'late result' }
+
+    expect(ensureValidHistory([user, assistant, boundary, late])).toEqual([
+      user,
+      assistant,
+      { role: 'tool', tool_call_id: 'c1', name: 'lookup', content: '[No tool result available]' },
+      boundary
+    ])
+  })
+
   it('replaces with placeholder when removing all messages', () => {
     const history: ContextMessage[] = [{ role: 'tool', content: 'orphan', tool_call_id: 'c1' }]
 
