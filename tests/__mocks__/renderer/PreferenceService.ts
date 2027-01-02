@@ -161,6 +161,19 @@ export const createMockPreferenceService = (
       return Promise.resolve()
     }),
 
+    /**
+     * Mirrors the production method: run the domain write, then apply the value it committed to the
+     * cache, so a caller that reads the cache right after the setter sees it.
+     */
+    applyCommittedPreferenceWrite: vi.fn(async (key: string, write: () => Promise<any>) => {
+      const committed = await write()
+      if (committed !== undefined) {
+        alignedValues.set(key, committed)
+        state.set(key, committed)
+        listeners.get(key)?.forEach((listener) => listener())
+      }
+    }),
+
     preload: vi.fn(() => Promise.resolve()),
 
     preloadAll: vi.fn(() => Promise.resolve()),

@@ -41,6 +41,54 @@ const startTaskInputSchema = z
   })
   .strict()
 
+const capabilityFieldSchema = z.enum(['apiHost', 'modelId', 'formulaLevel', 'mergeCrossPageForms'])
+
+/** One field edit against the current processor override; the file-processing domain resolves its meaning. */
+const fileProcessorOptionEditSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('apiKeys'), apiKeys: z.array(z.string()) }).strict(),
+  z.object({ type: z.literal('langs'), langs: z.array(z.string()) }).strict(),
+  z
+    .object({
+      type: z.literal('capability'),
+      feature: z.enum(FILE_PROCESSOR_FEATURES),
+      field: capabilityFieldSchema,
+      value: z.union([z.string(), z.number(), z.boolean()])
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('clearCapabilityField'),
+      feature: z.enum(FILE_PROCESSOR_FEATURES),
+      field: capabilityFieldSchema
+    })
+    .strict()
+])
+
+const processorCapabilityOverrideSchema = z.object({
+  apiHost: z.string().optional(),
+  modelId: z.string().optional(),
+  formulaLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+  mergeCrossPageForms: z.boolean().optional()
+})
+
+const processorOverrideSchema = z.object({
+  apiKeys: z.array(z.string()).optional(),
+  capabilities: z
+    .object({
+      document_to_markdown: processorCapabilityOverrideSchema.optional(),
+      image_to_text: processorCapabilityOverrideSchema.optional()
+    })
+    .optional(),
+  options: z.object({ langs: z.array(z.string()).optional() }).optional()
+})
+
+/**
+ * The masked override map main committed. The edit reply carries it so the caller can apply the
+ * stored value to its own cache instead of relying on the separate preference broadcast arriving
+ * first — the two travel on different channels, so their order is not guaranteed.
+ */
+export const fileProcessorOverridesSchema = z.partialRecord(z.enum(FILE_PROCESSOR_IDS), processorOverrideSchema)
+
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const fileProcessingRequestSchemas = {
   'file_processing.start_task': defineRoute({ input: startTaskInputSchema, output: FileProcessingTaskSchema }),
@@ -57,6 +105,14 @@ export const fileProcessingRequestSchemas = {
    * Is the configured Open MinerU host answering? A probe that cannot reach the
    * host is an answer, not a failure, so it resolves false rather than rejecting.
    */
+  /**
+   * Apply one field edit to a processor override. The file-processing domain owns the edit's
+   * meaning (including preset inheritance); the preference store only persists the result.
+   */
+  'file_processing.edit_processor_option': defineRoute({
+    input: z.object({ processorId: z.enum(FILE_PROCESSOR_IDS), edit: fileProcessorOptionEditSchema }).strict(),
+    output: fileProcessorOverridesSchema
+  }),
   'file_processing.open_mineru.check_connectivity': defineRoute({
     input: z.void(),
     output: z.boolean()
