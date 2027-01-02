@@ -31,6 +31,7 @@ import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/me
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import { type ContextHandoffAgent, getContextHandoffPart } from '@shared/data/types/uiParts'
@@ -45,6 +46,7 @@ import { WorkspaceProvisioningCard } from './WorkspaceProvisioningCard'
 
 type Props = {
   agentId?: string
+  session?: AgentSessionEntity
   sessionId: string
   workspacePath?: string
   messages: CherryUIMessage[]
@@ -54,6 +56,7 @@ type Props = {
   streamingLayers?: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId?: Record<string, unknown>
   isLoading: boolean
+  isMessagesStale?: boolean
   /** Whether more older messages remain on the server (cursor pagination). */
   hasOlder?: boolean
   /** Trigger fetching the next older page. */
@@ -89,6 +92,7 @@ const EMPTY_OPTIMISTIC_ASK_USER_INPUTS: Readonly<Record<string, unknown>> = Obje
 
 const AgentSessionMessages = ({
   agentId,
+  session: sessionProp,
   sessionId,
   workspacePath,
   messages,
@@ -98,6 +102,7 @@ const AgentSessionMessages = ({
   streamingLayers,
   optimisticAskUserQuestionInputsByToolCallId = EMPTY_OPTIMISTIC_ASK_USER_INPUTS,
   isLoading,
+  isMessagesStale = false,
   hasOlder = false,
   loadOlder,
   selectAllPagination,
@@ -126,7 +131,9 @@ const AgentSessionMessages = ({
   onLocalRestoreChecked
 }: Props) => {
   const minimalHome = useIsMinimalHome()
-  const { session } = useSession(sessionId)
+  // Reuse the parent-owned session snapshot when provided so warm Activity slots avoid duplicate queries.
+  const { session: queriedSession } = useSession(sessionProp ? null : sessionId)
+  const session = sessionProp ?? queriedSession
   useEffect(() => {
     if (!onLocalRestoreChecked) return
     onLocalRestoreChecked(false)
@@ -325,6 +332,7 @@ const AgentSessionMessages = ({
         ? `/settings/local-agents?id=${encodeURIComponent(activeAgent.localRuntime?.presetId ?? activeAgent.id)}`
         : undefined,
     isLoading,
+    isMessagesStale,
     hasOlder,
     loadOlder,
     selectAllPagination,

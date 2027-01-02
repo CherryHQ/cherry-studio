@@ -65,6 +65,7 @@ import {
   useComposerToolProviderDispatch,
   useComposerToolProviderState
 } from '../../tools/ComposerToolProvider'
+import { AgentComposerStateProvider } from '../agent/AgentComposerStateContext'
 import { useAgentResourceMentionSource } from '../agent/useAgentResourceMentionSource'
 import AgentComposerImpl, {
   AgentHomeComposer as AgentHomeComposerImpl,
@@ -8609,6 +8610,98 @@ describe('AgentComposer', () => {
     expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
   })
 
+  it('reuses ComposerSurface in place across session switches, resets ProseMirror history, and isolates drafts and in-flight sends', async () => {
+    let resolveSession1Send!: (sent: boolean) => void
+    const sendMessage = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSession1Send = resolve
+        })
+    )
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_session-2',
+          {
+            text: 'draft in session 2',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            workspaceKey: 'system',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
+    })
+
+    const view = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const initialSurfaceNode = screen.getByTestId('composer-left-controls')
+
+    // Type text in session-1 and start an in-flight direct send before switching away.
+    act(() => {
+      mocks.surfaceProps?.onTextChange('hello from session 1')
+    })
+    mocks.getDraft.mockReturnValue({ text: 'hello from session 1', tokens: [] })
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'hello from session 1', tokens: [] }))
+    })
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mocks.surfaceProps?.editable).toBe(false))
+
+    // Switch to session-2 while session-1 send is still in flight.
+    mocks.replaceDraft.mockClear()
+    view.rerender(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-2"
+        sendMessage={sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    // Same ComposerSurface DOM instance stays mounted (zero ProseMirror teardown/remount).
+    expect(screen.getByTestId('composer-left-controls')).toBe(initialSurfaceNode)
+    expect(mocks.replaceDraft).toHaveBeenCalledWith(
+      { text: 'draft in session 2', tokens: [] },
+      { emitUpdate: false, resetHistory: true }
+    )
+    expect(mocks.surfaceProps?.text).toBe('draft in session 2')
+    // Session-1's in-flight send must not lock session-2's composer.
+    expect(mocks.surfaceProps?.editable).toBe(true)
+
+    // Settling session-1's send after switching consumes session-1's draft without touching session-2.
+    mocks.getDraft.mockReturnValue({ text: 'draft in session 2', tokens: [] })
+    await act(async () => {
+      resolveSession1Send(true)
+      await sendPromise
+    })
+    expect(mocks.surfaceProps?.text).toBe('draft in session 2')
+
+    // Switching back to session-1 reflects its consumed draft in place with history reset.
+    mocks.replaceDraft.mockClear()
+    view.rerender(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    expect(screen.getByTestId('composer-left-controls')).toBe(initialSurfaceNode)
+    expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: '', tokens: [] }, { emitUpdate: false, resetHistory: true })
+  })
+
   it('clears selected knowledge bases when profile prefill replaces an ordinary Agent draft', async () => {
     mocks.knowledgeBases = [knowledgeBaseOne]
     MockCacheUtils.setInitialState({
@@ -8872,5 +8965,147 @@ describe('AgentComposer', () => {
     })
     expect(navigated).toBe(false)
     expect(mocks.surfaceProps?.text).toBe('history entry edited')
+  })
+
+  it('preserves incoming knowledge and skill tokens when switching from a local agent to a pi-durable session via AgentComposerStateProvider', async () => {
+    const localAgent = {
+      id: 'local-agent',
+      name: 'Local Agent',
+      type: 'local',
+      mcps: [],
+      knowledgeBaseIds: [],
+      localRuntime: { enabled: true }
+    } as any
+    const piAgent = {
+      id: 'pi-agent',
+      name: 'Pi Agent',
+      type: 'pi-durable',
+      mcps: [],
+      knowledgeBaseIds: [knowledgeBaseOne.id]
+    } as any
+    const savedSkill = {
+      filename: 'deploy.md',
+      name: 'Deploy',
+      description: 'Deploy app',
+      source: 'user'
+    } as any
+    mocks.knowledgeBases = [knowledgeBaseOne]
+    mocks.availableSkills = [savedSkill]
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_session-pi',
+          {
+            text: `use ${knowledgeBaseToken(knowledgeBaseOne).promptText}`,
+            tokens: [
+              knowledgeBaseToken(knowledgeBaseOne),
+              {
+                id: 'skill:deploy.md',
+                kind: 'skill',
+                label: 'Deploy',
+                index: 1,
+                textOffset: 0
+              }
+            ],
+            files: [],
+            knowledgeBaseIds: [knowledgeBaseOne.id],
+            workspaceKey: 'system',
+            agentId: piAgent.id,
+            shouldValidateSkills: true
+          }
+        ]
+      ]
+    })
+
+    const makeState = (sessionId: string, activeAgent: any) => ({
+      sessionId,
+      session: { workspace: null, environment: null, workspaceId: null },
+      activeAgent,
+      activeModel: undefined,
+      workspaceWarning: null,
+      suggestSubscriptionModel: false,
+      providerQuotaExhausted: false,
+      queuedSessionDeliveries: [],
+      promptSuggestionMessages: undefined
+    })
+
+    const view = render(
+      <AgentComposerStateProvider value={makeState('session-local', localAgent)}>
+        <AgentComposer
+          agentId={localAgent.id}
+          sessionId="session-local"
+          sendMessage={vi.fn()}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      </AgentComposerStateProvider>
+    )
+
+    view.rerender(
+      <AgentComposerStateProvider value={makeState('session-pi', piAgent)}>
+        <AgentComposer
+          agentId={piAgent.id}
+          sessionId="session-pi"
+          sendMessage={vi.fn()}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      </AgentComposerStateProvider>
+    )
+
+    await waitFor(() => {
+      expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBaseOne])
+      expect(mocks.surfaceProps?.tokens.some((token) => token.kind === 'skill' && token.id === 'skill:deploy.md')).toBe(
+        true
+      )
+    })
+    expect(cacheService.get('agent.composer_draft.session_session-pi')).toMatchObject({
+      knowledgeBaseIds: [knowledgeBaseOne.id],
+      tokens: expect.arrayContaining([
+        expect.objectContaining({ kind: 'knowledge', id: `knowledge:${knowledgeBaseOne.id}` }),
+        expect.objectContaining({ kind: 'skill', id: 'skill:deploy.md' })
+      ])
+    })
+  })
+
+  it('ignores stale setFiles calls from a previous ComposerToolProvider scope after switching sessions', () => {
+    let latestDispatch: ReturnType<typeof useComposerToolProviderDispatch> | undefined
+    let latestState: ReturnType<typeof useComposerToolProviderState> | undefined
+    function Probe() {
+      latestDispatch = useComposerToolProviderDispatch()
+      latestState = useComposerToolProviderState()
+      return null
+    }
+
+    const actions = { addNewTopic: vi.fn(), onTextChange: vi.fn() }
+    const view = render(
+      <ComposerToolProvider scopeKey="session-a:default:agent-1:system" actions={actions}>
+        <Probe />
+      </ComposerToolProvider>
+    )
+    const setFilesFromSessionA = latestDispatch!.setFiles
+
+    view.rerender(
+      <ComposerToolProvider scopeKey="session-b:default:agent-1:system" actions={actions}>
+        <Probe />
+      </ComposerToolProvider>
+    )
+    expect(latestDispatch!.setFiles).not.toBe(setFilesFromSessionA)
+
+    act(() => {
+      setFilesFromSessionA((prev) => [
+        ...prev,
+        {
+          fileTokenSourceId: 'stale-file',
+          name: 'stale.txt',
+          origin_name: 'stale.txt',
+          path: '/tmp/stale.txt' as AbsoluteFilePath,
+          ext: '.txt',
+          size: 10,
+          type: FILE_TYPE.TEXT
+        }
+      ])
+    })
+    expect(latestState!.files).toEqual([])
   })
 })

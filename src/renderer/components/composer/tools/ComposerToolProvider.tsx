@@ -119,6 +119,7 @@ export type ComposerToolContextValue = ComposerToolState & ComposerToolDispatch
 
 interface ComposerToolProviderProps {
   children: React.ReactNode
+  scopeKey?: string
   initialState?: Partial<{
     files: ComposerAttachment[]
     mentionedModels: Model[]
@@ -134,7 +135,14 @@ interface ComposerToolProviderProps {
   }
 }
 
-export const ComposerToolProvider: React.FC<ComposerToolProviderProps> = ({ children, initialState, actions }) => {
+export const ComposerToolProvider: React.FC<ComposerToolProviderProps> = ({
+  children,
+  scopeKey,
+  initialState,
+  actions
+}) => {
+  const activeScopeKeyRef = useRef(scopeKey)
+  activeScopeKeyRef.current = scopeKey
   // Core state
   const [files, setComposerFiles] = useState<ComposerAttachment[]>(() =>
     ensureComposerFileTokenSourceIds(initialState?.files || [])
@@ -201,11 +209,15 @@ export const ComposerToolProvider: React.FC<ComposerToolProviderProps> = ({ chil
     []
   )
 
-  const setFiles = useCallback<React.Dispatch<React.SetStateAction<ComposerAttachment[]>>>((nextFiles) => {
-    setComposerFiles((previousFiles) =>
-      ensureComposerFileTokenSourceIds(typeof nextFiles === 'function' ? nextFiles(previousFiles) : nextFiles)
-    )
-  }, [])
+  const setFiles = useCallback<React.Dispatch<React.SetStateAction<ComposerAttachment[]>>>(
+    (nextFiles) => {
+      if (activeScopeKeyRef.current !== scopeKey) return
+      setComposerFiles((previousFiles) =>
+        ensureComposerFileTokenSourceIds(typeof nextFiles === 'function' ? nextFiles(previousFiles) : nextFiles)
+      )
+    },
+    [scopeKey]
+  )
 
   // State Context Value (updates when state changes)
   const stateValue = useMemo<ComposerToolState>(

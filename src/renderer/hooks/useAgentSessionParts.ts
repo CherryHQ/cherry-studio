@@ -316,25 +316,29 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
       const messages: CherryUIMessage[] = []
       const persistedPartsByMessageId: Record<string, CherryMessagePart[]> = {}
       const historyActions: Record<string, AgentSessionMessageEntity['historyActions']> = {}
+      let pagesBelongToSession = pages.length > 0
       for (let page = pages.length - 1; page >= 0; page--) {
         for (let item = pages[page].items.length - 1; item >= 0; item--) {
           const row = pages[page].items[item]
+          if (row.sessionId !== undefined && row.sessionId !== sessionId) pagesBelongToSession = false
           const message = project(row)
           messages.push(message)
           persistedPartsByMessageId[row.id] = message.parts
           historyActions[row.id] = row.historyActions
         }
       }
-      return { messages, persistedPartsByMessageId, historyActions }
+      return { messages, persistedPartsByMessageId, historyActions, pagesBelongToSession }
     },
-    [project]
+    [project, sessionId]
   )
   const replace = useCallback(
     (view: ReturnType<typeof build>, changes: AgentSessionMessageEntity[]) => {
+      if (!view.pagesBelongToSession) return
       const messages = view.messages.slice()
       const persistedPartsByMessageId = { ...view.persistedPartsByMessageId }
       let historyActions = view.historyActions
       for (const row of changes) {
+        if (row.sessionId !== undefined && row.sessionId !== sessionId) return
         const index = membership.byId.get(row.id)?.index
         if (index === undefined) return
         const message = project(row)
@@ -345,11 +349,19 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
           historyActions[row.id] = row.historyActions
         }
       }
-      return { messages, persistedPartsByMessageId, historyActions }
+      return { messages, persistedPartsByMessageId, historyActions, pagesBelongToSession: true }
     },
-    [membership, project]
+    [membership, project, sessionId]
   )
-  const { messages, persistedPartsByMessageId, historyActions } = useHistoryPageProjection(pages, build, replace)
+  const {
+    messages,
+    persistedPartsByMessageId,
+    historyActions,
+    pagesBelongToSession: projectedPagesBelongToSession
+  } = useHistoryPageProjection(pages, build, replace)
+
+  const pagesBelongToSession = !enabled || projectedPagesBelongToSession
+  const isStale = enabled && (!pagesBelongToSession || (fetchOnMount && (isLoading || isRefreshing)))
 
   const refresh = useCallback(async () => {
     if (enabled) await refreshPages({ throwOnError: true })
@@ -431,6 +443,8 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     setActiveBranch,
     persistedPartsByMessageId,
     isLoading: enabled && isLoading,
+    isStale,
+    pagesBelongToSession,
     hasOlder: hasNext,
     loadOlder: loadNext,
     selectAllPagination,

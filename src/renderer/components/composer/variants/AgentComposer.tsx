@@ -1,5 +1,5 @@
 import { LoaderCircle, ScanLine, Settings2, Terminal, ToolCase } from 'lucide-react'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Badge, Tooltip } from '@cherrystudio/ui'
@@ -334,12 +334,19 @@ const AgentComposerRoot = ({
   forceNarrowLayout = false,
   deferQuickPanel = false
 }: AgentComposerRootProps) => {
+  const storeSessionId = useAgentComposerStateSelector((state) => state?.sessionId, Object.is)
+  const storeMatchesSession = storeSessionId === undefined || storeSessionId === sessionId
   const storeSession = useAgentComposerStateSelector((state) => state?.session, Object.is)
   const storeAgent = useAgentComposerStateSelector((state) => state?.activeAgent, Object.is)
   const storeModel = useAgentComposerStateSelector((state) => state?.activeModel, Object.is)
-  const session = sessionOverride ?? storeSession
-  const agent = resolvedAgent !== undefined ? resolvedAgent : storeAgent
-  const sessionModel = resolvedModel !== undefined ? resolvedModel : storeModel
+  const session = sessionOverride ?? (storeMatchesSession ? storeSession : undefined)
+  const agent =
+    resolvedAgent !== undefined
+      ? resolvedAgent
+      : storeMatchesSession && storeAgent?.id === agentId
+        ? storeAgent
+        : undefined
+  const sessionModel = resolvedModel !== undefined ? resolvedModel : storeMatchesSession ? storeModel : undefined
   const actionsRef = useRef<ProviderActionHandlers>({ ...emptyActions })
   // The seed sticks to its session so clearing `launchOptions` on send does not re-key the
   // composer mid-send, and it is consumed once: a later scope change (switching the session
@@ -522,7 +529,7 @@ const AgentComposerRoot = ({
 
   return (
     <ComposerToolRuntimeProvider
-      key={scopedComposerInstanceKey}
+      scopeKey={scopedComposerInstanceKey}
       initialState={initialState}
       actions={{
         onTextChange: (updater) => actionsRef.current.onTextChange(updater),
@@ -531,7 +538,7 @@ const AgentComposerRoot = ({
         }
       }}>
       <AgentComposerInner
-        key={scopedComposerInstanceKey}
+        scopeInstanceKey={scopedComposerInstanceKey}
         agent={agent}
         model={sessionModel}
         modelPending={!resolvedModel && sendDisabled}
@@ -587,6 +594,7 @@ interface InputHistoryToolSnapshot {
 }
 
 interface InnerProps {
+  scopeInstanceKey: string
   agent?: AgentEntity
   model?: Model
   modelPending?: boolean
@@ -818,6 +826,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
 type ComposerSurfaceProps = React.ComponentProps<typeof ComposerSurface>
 
 const AgentComposerInner = ({
+  scopeInstanceKey,
   agent,
   model,
   modelPending,
@@ -1054,15 +1063,17 @@ const AgentComposerInner = ({
   )
   const consumedLaunchAcceptanceRef = useRef<string | null>(null)
   const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? false
-  const [isDirectSending, setIsDirectSending] = useState(false)
-  const directSendInFlightRef = useRef(false)
-  const composerMountedRef = useRef(true)
-  useEffect(() => {
-    composerMountedRef.current = true
-    return () => {
-      composerMountedRef.current = false
-    }
+  const [sendingSessionIds, setSendingSessionIds] = useState<string[]>([])
+  const isDirectSending = sendingSessionIds.includes(sessionId)
+  const directSendInFlightSessionsRef = useRef(new Set<string>())
+  const setSessionDirectSending = useCallback((targetSessionId: string, sending: boolean) => {
+    setSendingSessionIds((prev) => {
+      const has = prev.includes(targetSessionId)
+      if (sending) return has ? prev : [...prev, targetSessionId]
+      return has ? prev.filter((id) => id !== targetSessionId) : prev
+    })
   }, [])
+  const composerMountedRef = useRef(true)
   const releaseFollowupEditRef = useRef<() => void>(() => {})
   const consumeFollowupEditRef = useRef<() => void>(() => {})
   const sessionTopicId = buildAgentSessionTopicId(sessionId)
@@ -1073,7 +1084,7 @@ const AgentComposerInner = ({
     active: layerActive,
     actionsRef,
     setFiles,
-    isBlocked: () => directSendInFlightRef.current
+    isBlocked: () => directSendInFlightSessionsRef.current.has(activeScopeRef.current.sessionId)
   })
   const accessiblePaths = sessionData?.accessiblePaths ?? EMPTY_ACCESSIBLE_PATHS
   const enableResourceMention = accessiblePaths.length > 0
@@ -1324,14 +1335,22 @@ const AgentComposerInner = ({
     isKnowledgeBasesLoading,
     isKnowledgeBasesEnabled: knowledgeBasesDataEnabled,
     scopeKey: selectedKnowledgeBasesScopeKey,
+    draftScopeKey: scopeInstanceKey,
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
     knowledgeBaseRetrievalLabel,
     initialKnowledgeBaseIds:
       supportsKnowledgeBases && !queuedEdit && !isInputHistoryActive ? initialDraft.knowledgeBaseIds : [],
-    // The tool provider above is keyed by agent + session + workspace, so this hook remounts with the scope.
-    remountsOnScopeChange: true
+    remountsOnScopeChange: false
   })
+
+  const activeScopeRef = useRef({ scopeInstanceKey, sessionId })
+  useEffect(() => {
+    composerMountedRef.current = true
+    return () => {
+      composerMountedRef.current = false
+    }
+  }, [])
 
   const applyOrdinaryDraft = useCallback(
     (draft: RestoredAgentComposerDraftCache) => {
@@ -1344,9 +1363,10 @@ const AgentComposerInner = ({
       )
       setTemporaryDraft(null)
       setFiles(draft.files)
-      setSelectedSkills(getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken))
-      resetKnowledgeBaseDraftScope(draft.knowledgeBaseIds)
-      restoreKnowledgeBaseSelection(draft.knowledgeBaseIds)
+      setSelectedSkills(supportsCherrySkills ? getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken) : [])
+      const nextKbIds = supportsKnowledgeBases ? draft.knowledgeBaseIds : []
+      resetKnowledgeBaseDraftScope(nextKbIds)
+      restoreKnowledgeBaseSelection(nextKbIds)
       setShouldValidateSkills(draft.shouldValidateSkills)
       commandIntentRef.current = draft.commandIntent
     },
@@ -1356,7 +1376,9 @@ const AgentComposerInner = ({
       resetKnowledgeBaseDraftScope,
       restoreKnowledgeBaseSelection,
       setFiles,
-      setTemporaryDraft
+      setTemporaryDraft,
+      supportsCherrySkills,
+      supportsKnowledgeBases
     ]
   )
 
@@ -1372,7 +1394,12 @@ const AgentComposerInner = ({
 
   const publishDraft = useCallback(
     (draft: ComposerSerializedDraft, validate = shouldValidateSkills) => {
-      if (!ordinaryDraftPersistenceEnabled || !draftBinding.isCurrent()) return
+      if (
+        !ordinaryDraftPersistenceEnabled ||
+        !draftBinding.isCurrent() ||
+        activeScopeRef.current.scopeInstanceKey !== scopeInstanceKey
+      )
+        return
       syncKnowledgeBaseIds(draft.tokens)
       draftBinding.acknowledge(
         writeAgentDraftCache(draftCacheKey, {
@@ -1395,6 +1422,7 @@ const AgentComposerInner = ({
       filesRef,
       knowledgeBaseIdsRef,
       ordinaryDraftPersistenceEnabled,
+      scopeInstanceKey,
       shouldValidateSkills,
       supportsKnowledgeBases,
       syncKnowledgeBaseIds,
@@ -1430,7 +1458,8 @@ const AgentComposerInner = ({
   )
 
   useEffect(() => {
-    if (supportsCherrySkills && supportsKnowledgeBases) return
+    if (activeScopeRef.current.scopeInstanceKey !== scopeInstanceKey) return
+    if (!agent || (supportsCherrySkills && supportsKnowledgeBases)) return
 
     const draft = { text, tokens: draftTokens }
     const supportedDraft = excludeComposerDraftTokens(
@@ -1454,8 +1483,10 @@ const AgentComposerInner = ({
   }, [
     setTemporaryDraft,
     actionsRef,
+    agent,
     draftTokens,
     publishDraft,
+    scopeInstanceKey,
     setSelectedKnowledgeBases,
     temporaryDraft,
     supportsCherrySkills,
@@ -1464,7 +1495,9 @@ const AgentComposerInner = ({
   ])
 
   useEffect(() => {
-    if (!shouldValidateSkills || !supportsCherrySkills || isAvailableSkillsLoading || availableSkillsError) return
+    if (activeScopeRef.current.scopeInstanceKey !== scopeInstanceKey) return
+    if (!agent || !shouldValidateSkills || !supportsCherrySkills || isAvailableSkillsLoading || availableSkillsError)
+      return
 
     const draft = { text, tokens: draftTokens }
     const validatedDraft = excludeComposerDraftTokens(draft, (token) => {
@@ -1486,10 +1519,12 @@ const AgentComposerInner = ({
   }, [
     setTemporaryDraft,
     actionsRef,
+    agent,
     availableSkillsError,
     draftTokens,
     isAvailableSkillsLoading,
     publishDraft,
+    scopeInstanceKey,
     temporaryDraft,
     shouldValidateSkills,
     skillByFilename,
@@ -2154,7 +2189,16 @@ const AgentComposerInner = ({
     queuedEditRef
   ])
 
-  const isActiveQueueScope = useCallback(() => composerMountedRef.current, [])
+  const followupQueueScopeKey = launchOptions?.editing
+    ? `${sessionTopicId}:edit:${launchOptions.editing.messageId}`
+    : sessionTopicId
+  const activeFollowupQueueScopeKeyRef = useRef(followupQueueScopeKey)
+  activeFollowupQueueScopeKeyRef.current = followupQueueScopeKey
+  const isActiveQueueScope = useCallback(
+    (targetScopeKey?: string) =>
+      composerMountedRef.current && (!targetScopeKey || targetScopeKey === activeFollowupQueueScopeKeyRef.current),
+    []
+  )
 
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
   const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
@@ -2179,7 +2223,7 @@ const AgentComposerInner = ({
     paused: followupPaused,
     setPaused: setFollowupPaused
   } = useFollowupQueue({
-    scopeKey: launchOptions?.editing ? `${sessionTopicId}:edit:${launchOptions.editing.messageId}` : sessionTopicId,
+    scopeKey: followupQueueScopeKey,
     statusTopicId: sendDisabled || launchOptions?.editing ? undefined : runtimeTopicId,
     isScopeActive: isActiveQueueScope
   })
@@ -2209,9 +2253,12 @@ const AgentComposerInner = ({
   const settleFailedRetainedEdit = useCallback(
     (lease: FollowupEditLease | null) => {
       if (!lease) return
-      settleRetainedFollowupEdit(lease, queuedEditRef.current?.itemId === lease.id ? 'restore' : 'release')
+      settleRetainedFollowupEdit(
+        lease,
+        isActiveQueueScope(lease.scopeKey) && queuedEditRef.current?.itemId === lease.id ? 'restore' : 'release'
+      )
     },
-    [queuedEditRef, settleRetainedFollowupEdit]
+    [isActiveQueueScope, queuedEditRef, settleRetainedFollowupEdit]
   )
   useEffect(() => {
     if (!shouldReleaseQueuedEdit(queuedFollowups)) return
@@ -2222,6 +2269,89 @@ const AgentComposerInner = ({
     : false
   const mountedLaunchQueuedItemIdRef = useRef(launchQueuedItemId ?? null)
   const observedLaunchQueuedItemRef = useRef(false)
+
+  // Keep ComposerToolRuntimeProvider + ProseMirror mounted across session/agent/workspace switches;
+  // clear transient state and project the incoming draft before paint.
+  const applyScopeSwitch = useEffectEvent(
+    (next: {
+      scopeInstanceKey: string
+      sessionId: string
+      draftCacheKey: AgentComposerDraftCacheKey
+      agentId: string
+      workspaceKey: string
+      initialDraft: RestoredAgentComposerDraftCache
+      mayEditOrdinaryDraft: boolean
+      supportsKnowledgeBases: boolean
+      supportsCherrySkills: boolean
+      launchQueuedItemId: string | null
+    }) => {
+      if (activeScopeRef.current.scopeInstanceKey === next.scopeInstanceKey) return
+      activeScopeRef.current = { scopeInstanceKey: next.scopeInstanceKey, sessionId: next.sessionId }
+
+      cancelGeneratedText()
+      setQueuedEdit(null)
+      releaseEdit()
+      resetHistoryIndex()
+      inputHistoryToolsRef.current = null
+      setIsExpanded(false)
+      setFastMode(false)
+      setLocalLaunchQueuedItemId(null)
+      consumedLaunchAcceptanceRef.current = null
+      mountedLaunchQueuedItemIdRef.current = next.launchQueuedItemId
+      observedLaunchQueuedItemRef.current = false
+      setHasUnsentLaunch(!next.mayEditOrdinaryDraft)
+
+      if (!next.mayEditOrdinaryDraft) {
+        const nextTokens = getAgentDraftTokens(next.initialDraft.tokens)
+        const nextKbIds = next.supportsKnowledgeBases ? next.initialDraft.knowledgeBaseIds : []
+        actionsRef.current.replaceDraft(
+          { text: next.initialDraft.text, tokens: nextTokens },
+          { emitUpdate: false, resetHistory: true }
+        )
+        setTemporaryDraft({ text: next.initialDraft.text, tokens: nextTokens })
+        setFiles(next.initialDraft.files)
+        setSelectedSkills(
+          next.supportsCherrySkills ? getCachedSkillTokens(nextTokens).map(getSkillFromCachedToken) : []
+        )
+        resetKnowledgeBaseDraftScope(nextKbIds)
+        restoreKnowledgeBaseSelection(nextKbIds)
+        setShouldValidateSkills(next.initialDraft.shouldValidateSkills)
+        commandIntentRef.current = next.initialDraft.commandIntent
+        return
+      }
+
+      const stored = composerDraftService.read(next.draftCacheKey)
+      draftBinding.acknowledge(stored)
+      applyOrdinaryDraft(restoreAgentDraft(stored, { workspaceKey: next.workspaceKey, agentId: next.agentId }))
+    }
+  )
+
+  useLayoutEffect(() => {
+    if (activeScopeRef.current.scopeInstanceKey === scopeInstanceKey) return
+    applyScopeSwitch({
+      scopeInstanceKey,
+      sessionId,
+      draftCacheKey,
+      agentId,
+      workspaceKey,
+      initialDraft,
+      mayEditOrdinaryDraft,
+      supportsKnowledgeBases,
+      supportsCherrySkills,
+      launchQueuedItemId: launchOptions?.queuedItemId ?? null
+    })
+  }, [
+    agentId,
+    draftCacheKey,
+    initialDraft,
+    launchOptions?.queuedItemId,
+    mayEditOrdinaryDraft,
+    scopeInstanceKey,
+    sessionId,
+    supportsCherrySkills,
+    supportsKnowledgeBases,
+    workspaceKey
+  ])
   useEffect(() => {
     if (!launchQueuedItemId || consumedLaunchAcceptanceRef.current === launchQueuedItemId) return
     if (launchQueuedItemPending) {
@@ -2356,7 +2486,7 @@ const AgentComposerInner = ({
   const handleSendDraft = useCallback(
     async (draft: ComposerSerializedDraft, options?: { steer?: boolean }) => {
       if (sendDisabled || (agent?.type === 'local' && !agent.localRuntime?.enabled)) return
-      if (directSendInFlightRef.current) return
+      if (directSendInFlightSessionsRef.current.has(sessionId)) return
       if (ordinaryDraftPersistenceEnabled && !isInputHistoryActive && !draftBinding.isCurrent()) return
       if (!model && agent?.type !== 'local') {
         toast.error(t('code.model_required'))
@@ -2370,6 +2500,10 @@ const AgentComposerInner = ({
       if (!payload) return
       cancelGeneratedText()
 
+      const targetSessionId = sessionId
+      const targetScopeInstanceKey = scopeInstanceKey
+      const isSameActiveScope = () =>
+        composerMountedRef.current && activeScopeRef.current.scopeInstanceKey === targetScopeInstanceKey
       const submitted = composerDraftService.read(draftCacheKey)
       const ordinary = ordinaryDraftPersistenceEnabled && !isInputHistoryActive
       const settleTemporary = ordinary ? undefined : beginTemporarySubmission()
@@ -2382,7 +2516,7 @@ const AgentComposerInner = ({
       const accept = () =>
         composerDraftService.afterComposition(draftCacheKey, () => {
           if (!ordinary) {
-            if (settleTemporary?.(!getActiveFollowupEditLease())) finishTemporaryEdit()
+            if (settleTemporary?.(!getActiveFollowupEditLease()) && isSameActiveScope()) finishTemporaryEdit()
             return
           }
           if (composerDraftService.read(draftCacheKey) !== submitted) return
@@ -2411,17 +2545,17 @@ const AgentComposerInner = ({
       const invocation = parseAgentSlashCommand(payload.text)
       if (invocation && !isAgentSkillName(invocation.name) && !payload.attachments?.length && !launchOptions?.editing) {
         const command = commandIntentFor(payload.text)
-        directSendInFlightRef.current = true
-        setIsDirectSending(true)
+        directSendInFlightSessionsRef.current.add(targetSessionId)
+        setSessionDirectSending(targetSessionId, true)
         try {
           const result = await ipcApi.request('ai.agent.session.run_slash_command', {
-            sessionId,
+            sessionId: targetSessionId,
             text: payload.text,
             generation: command?.generation,
             commandName: command?.name
           })
           if (!result.submitAsMessage && (command || !result.unrecognized)) {
-            if (!command && result.commandName) {
+            if (!command && result.commandName && isSameActiveScope()) {
               commandIntentRef.current = {
                 name: result.commandName,
                 textName: invocation.name,
@@ -2444,8 +2578,8 @@ const AgentComposerInner = ({
           toast.errorFromException(error)
           return
         } finally {
-          directSendInFlightRef.current = false
-          setIsDirectSending(false)
+          directSendInFlightSessionsRef.current.delete(targetSessionId)
+          if (composerMountedRef.current) setSessionDirectSending(targetSessionId, false)
         }
       }
 
@@ -2458,7 +2592,7 @@ const AgentComposerInner = ({
         const queued = await enqueueFollowup(draft, payload, { retainedEdit })
         if (queued) {
           if (launchOnSent) {
-            if (composerMountedRef.current) setLocalLaunchQueuedItemId(queued.id)
+            if (isSameActiveScope()) setLocalLaunchQueuedItemId(queued.id)
             launchOnQueued?.(queued.id)
           }
           accept()
@@ -2469,15 +2603,15 @@ const AgentComposerInner = ({
       }
 
       const preparing =
-        agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision && !launchOptions?.editing
+        agentWorkspaceProvisioningService.getSnapshot(targetSessionId).pendingProvision && !launchOptions?.editing
       const backup =
         preparing && ordinary && !retainedEdit && composerDraftService.read(draftCacheKey) === submitted
           ? readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
           : undefined
       if (backup) accept()
       let sent = false
-      directSendInFlightRef.current = true
-      setIsDirectSending(!backup)
+      directSendInFlightSessionsRef.current.add(targetSessionId)
+      if (!backup) setSessionDirectSending(targetSessionId, true)
       try {
         sent = await sendQueuedPayload(payload, followUp)
         if (sent && !backup) acceptDirect()
@@ -2511,8 +2645,8 @@ const AgentComposerInner = ({
             writeAgentDraftCache(draftCacheKey, appendAgentDraft(current, dedupedBackup))
           })
         if (!sent) reject()
-        directSendInFlightRef.current = false
-        if (composerMountedRef.current) setIsDirectSending(false)
+        directSendInFlightSessionsRef.current.delete(targetSessionId)
+        if (composerMountedRef.current) setSessionDirectSending(targetSessionId, false)
       }
     },
     [
@@ -2538,6 +2672,8 @@ const AgentComposerInner = ({
       launchOnQueued,
       launchOnSent,
       retainFollowupEdit,
+      scopeInstanceKey,
+      setSessionDirectSending,
       sessionId,
       sendDisabled,
       sendQueuedPayload,
@@ -2901,7 +3037,7 @@ const AgentComposerInner = ({
                   onTogglePause={() => setFollowupPaused(!followupPaused)}
                   onSteer={sendFollowup}
                   onEdit={(id) => {
-                    if (directSendInFlightRef.current) return
+                    if (directSendInFlightSessionsRef.current.has(activeScopeRef.current.sessionId)) return
                     void editFollowup(id, {
                       editingMessage: Boolean(launchOptions?.editing),
                       getDraft: () => actionsRef.current.getDraft(),

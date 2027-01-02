@@ -1,6 +1,6 @@
 import { TriangleAlert } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Activity, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
@@ -45,7 +45,9 @@ import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
+import { dataApiService } from '@renderer/data/DataApiService'
 import { useCache } from '@renderer/data/hooks/useCache'
+import { useDataChange } from '@renderer/data/hooks/useDataApi'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
@@ -77,6 +79,7 @@ import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai/localAgent'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -107,9 +110,15 @@ import {
 } from './useAgentChatRuntimeState'
 import type { AgentConversationBootstrap } from './useAgentConversationBootstrap'
 
+const WARM_SESSION_CAPACITY = 3
 const EMPTY_MESSAGES: CherryUIMessage[] = []
 const EMPTY_PARTS: Record<string, CherryMessagePart[]> = {}
+const EMPTY_STREAMING_LAYERS: MessageStreamingLayers = {
+  historyPartsByMessageId: EMPTY_PARTS,
+  liveMessageIds: []
+}
 const logger = loggerService.withContext('AgentChat')
+type AgentChatMainProps = ComponentProps<typeof AgentChatMain>
 
 function AgentPermissionRequestComposer(props: PermissionRequestComposerProps) {
   const { openAgentToolFlow, canOpenAgentToolFlow } = useAgentRightPaneActions()
@@ -386,6 +395,7 @@ const AgentChat = ({
   const isEmptyConversation = Boolean(
     sessionSnapshot &&
     sessionMessagesEnabled &&
+    runtime.pagesBelongToSession &&
     !runtime.isLoading &&
     !runtime.isPending &&
     !runtime.hasOlder &&
@@ -620,7 +630,7 @@ const AgentChat = ({
     }
 
     const targetLoaded = runtimeUiMessages.some((message) => message.id === locateMessageId)
-    if (runtimeIsLoading) return
+    if (runtimeIsLoading || !runtime.pagesBelongToSession) return
 
     if (!targetLoaded && !locateToEnd && runtimeHasOlder) {
       const requestKey = `${runtimeSessionId}:${locateMessageId}:${runtimeUiMessages.length}`
@@ -644,6 +654,7 @@ const AgentChat = ({
     runtimeHasOlder,
     runtimeIsLoading,
     runtimeLoadOlder,
+    runtime.pagesBelongToSession,
     runtimeSessionId,
     runtimeUiMessages,
     sessionTopicId
@@ -778,7 +789,6 @@ const AgentChat = ({
     centerClassName = 'transform-[translateZ(0)] relative justify-between'
     center = (
       <AgentChatSessionCenter
-        key={sessionSnapshot.id}
         session={sessionSnapshot}
         runtime={runtime}
         homeWelcomeText={t('agent.home.welcome_title')}
@@ -937,10 +947,39 @@ const AgentChatSessionCenter = ({
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const rightPaneActions = useOptionalAgentRightPaneActions()
-  const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
-  useEffect(() => {
-    setLocalRestoreUnavailable(undefined)
-  }, [activeAgent?.id, activeAgent?.type])
+  const [localRestoreState, setLocalRestoreState] = useState<{
+    sessionId: string
+    agentId?: string
+    agentType?: GetAgentResponse['type']
+    unavailable: boolean
+  } | null>(null)
+  const localRestoreUnavailable =
+    localRestoreState &&
+    localRestoreState.sessionId === session.id &&
+    localRestoreState.agentId === activeAgent?.id &&
+    localRestoreState.agentType === activeAgent?.type
+      ? localRestoreState.unavailable
+      : undefined
+  const activeRestoreScopeRef = useRef({
+    sessionId: session.id,
+    agentId: activeAgent?.id,
+    agentType: activeAgent?.type
+  })
+  activeRestoreScopeRef.current = {
+    sessionId: session.id,
+    agentId: activeAgent?.id,
+    agentType: activeAgent?.type
+  }
+  const handleLocalRestoreChecked = useCallback((slotSessionId: string, unavailable: boolean) => {
+    const scope = activeRestoreScopeRef.current
+    if (scope.sessionId !== slotSessionId) return
+    setLocalRestoreState({
+      sessionId: scope.sessionId,
+      agentId: scope.agentId,
+      agentType: scope.agentType,
+      unavailable
+    })
+  }, [])
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
 
@@ -1111,6 +1150,7 @@ const AgentChatSessionCenter = ({
       ) : (
         <AgentComposerStateProvider
           value={{
+            sessionId,
             session,
             activeAgent,
             activeModel,
@@ -1145,41 +1185,106 @@ const AgentChatSessionCenter = ({
       )}
     </div>
   )
-  const messageList = (
-    <AgentChatMain
-      placement="docked"
-      sessionMessagesEnabled={sessionMessagesEnabled}
-      agentId={agentId}
-      sessionId={runtime.sessionId}
-      workspacePath={workspacePath}
-      messages={runtime.uiMessages}
-      historyActions={runtime.historyActions}
-      activeAgent={activeAgent}
-      partsByMessageId={runtime.partsByMessageId}
-      streamingLayers={runtime.streamingLayers}
-      optimisticAskUserQuestionInputsByToolCallId={runtime.optimisticAskUserQuestionInputsByToolCallId}
-      isLoading={runtime.isLoading}
-      hasOlder={runtime.hasOlder}
-      loadOlder={runtime.loadOlder}
-      selectAllPagination={runtime.selectAllPagination}
-      onOpenCitationsPanel={onOpenCitationsPanel}
-      openDiagnosticReport={openDiagnosticReport}
-      sendMessage={sendText}
-      getMessageSiblings={runtime.getMessageSiblings}
-      setActiveBranch={runtime.setActiveBranch}
-      deleteMessage={runtime.deleteMessage}
-      startEditing={runtime.startEditing}
-      retryMessage={runtime.retryMessage}
-      activeModel={activeModel}
-      onModelSelect={onSessionModelSelect}
-      modelFilter={modelFilter}
-      editBusy={runtime.editBusy}
-      isEditing={Boolean(runtime.editing)}
-      respondToolApproval={runtime.respondToolApproval}
-      readOnly={checkingRestore || historyOnly}
-      onLocalRestoreChecked={checkLocalRestore ? setLocalRestoreUnavailable : undefined}
-    />
+  const [warmSessionIds, setWarmSessionIds] = useState<string[]>(() => [sessionId])
+  const lruOrderRef = useRef<string[]>([sessionId])
+  const warmSlotsRef = useRef(new Map<string, AgentChatMainProps>())
+  useDataChange('/agent-sessions', (effects) => {
+    if (!effects.some((effect) => effect.kind === 'membership')) return
+    for (const candidateId of [...lruOrderRef.current]) {
+      if (candidateId === sessionId) continue
+      void dataApiService.get(`/agent-sessions/${candidateId}`).catch((error) => {
+        if (!isDataApiNotFoundError(error)) return
+        warmSlotsRef.current.delete(candidateId)
+        lruOrderRef.current = lruOrderRef.current.filter((id) => id !== candidateId)
+        setWarmSessionIds((prev) => (prev.includes(candidateId) ? prev.filter((id) => id !== candidateId) : prev))
+      })
+    }
+  })
+
+  let renderedSessionIds = warmSessionIds
+  if (!warmSessionIds.includes(sessionId)) {
+    if (warmSessionIds.length < WARM_SESSION_CAPACITY) {
+      renderedSessionIds = [...warmSessionIds, sessionId]
+    } else {
+      const evictedId =
+        lruOrderRef.current.find((id) => id !== sessionId && warmSessionIds.includes(id)) ?? warmSessionIds[0]
+      renderedSessionIds = [...warmSessionIds.filter((id) => id !== evictedId), sessionId]
+    }
+    setWarmSessionIds(renderedSessionIds)
+  }
+
+  const cachedActiveSlot = warmSlotsRef.current.get(sessionId)
+  const hasWarmSessionHistory = Boolean(cachedActiveSlot && cachedActiveSlot.messages.length > 0)
+  const pagesBelongToSession = runtime.pagesBelongToSession
+  const activeOnLocalRestoreChecked = useMemo(
+    () => (checkLocalRestore ? (unavailable: boolean) => handleLocalRestoreChecked(sessionId, unavailable) : undefined),
+    [checkLocalRestore, handleLocalRestoreChecked, sessionId]
   )
+  const activeChatMainProps: AgentChatMainProps = {
+    placement: 'docked',
+    sessionMessagesEnabled,
+    agentId,
+    session,
+    sessionId: runtime.sessionId,
+    workspacePath,
+    messages: pagesBelongToSession ? runtime.uiMessages : EMPTY_MESSAGES,
+    historyActions: pagesBelongToSession ? runtime.historyActions : undefined,
+    activeAgent,
+    partsByMessageId: pagesBelongToSession ? runtime.partsByMessageId : EMPTY_PARTS,
+    streamingLayers: pagesBelongToSession ? runtime.streamingLayers : EMPTY_STREAMING_LAYERS,
+    optimisticAskUserQuestionInputsByToolCallId: runtime.optimisticAskUserQuestionInputsByToolCallId,
+    isLoading: runtime.isLoading && !hasWarmSessionHistory && runtime.uiMessages.length === 0,
+    isMessagesStale: !pagesBelongToSession,
+    hasOlder: pagesBelongToSession ? runtime.hasOlder : false,
+    loadOlder: runtime.loadOlder,
+    selectAllPagination: runtime.selectAllPagination,
+    onOpenCitationsPanel,
+    openDiagnosticReport,
+    sendMessage: sendText,
+    getMessageSiblings: runtime.getMessageSiblings,
+    setActiveBranch: runtime.setActiveBranch,
+    deleteMessage: runtime.deleteMessage,
+    startEditing: runtime.startEditing,
+    retryMessage: runtime.retryMessage,
+    activeModel,
+    onModelSelect: onSessionModelSelect,
+    modelFilter,
+    editBusy: runtime.editBusy,
+    isEditing: Boolean(runtime.editing),
+    respondToolApproval: runtime.respondToolApproval,
+    readOnly: checkingRestore || historyOnly,
+    onLocalRestoreChecked: activeOnLocalRestoreChecked
+  }
+
+  const activeSlotProps: AgentChatMainProps =
+    !pagesBelongToSession && cachedActiveSlot
+      ? {
+          ...cachedActiveSlot,
+          session,
+          agentId,
+          workspacePath,
+          activeAgent,
+          activeModel,
+          modelFilter,
+          readOnly: checkingRestore || historyOnly,
+          onLocalRestoreChecked: activeOnLocalRestoreChecked
+        }
+      : activeChatMainProps
+
+  if (pagesBelongToSession) {
+    warmSlotsRef.current.set(sessionId, activeSlotProps)
+  }
+
+  useLayoutEffect(() => {
+    const activeSet = new Set(renderedSessionIds)
+    lruOrderRef.current = [...lruOrderRef.current.filter((id) => id !== sessionId && activeSet.has(id)), sessionId]
+    for (const cachedId of warmSlotsRef.current.keys()) {
+      if (!activeSet.has(cachedId)) {
+        warmSlotsRef.current.delete(cachedId)
+      }
+    }
+  }, [renderedSessionIds, sessionId])
+
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {showGreeting && (
@@ -1197,7 +1302,16 @@ const AgentChatSessionCenter = ({
           title={homeWelcomeText ?? ''}
         />
       )}
-      {messageList}
+      {renderedSessionIds.map((slotSessionId) => {
+        const isSlotActive = slotSessionId === sessionId
+        const slotProps = isSlotActive ? activeSlotProps : warmSlotsRef.current.get(slotSessionId)
+        if (!slotProps) return null
+        return (
+          <Activity key={slotSessionId} mode={isSlotActive ? 'visible' : 'hidden'}>
+            <AgentChatMain {...slotProps} />
+          </Activity>
+        )
+      })}
     </div>
   )
 

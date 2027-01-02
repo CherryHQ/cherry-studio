@@ -14,6 +14,7 @@ export type AgentComposerSessionSnapshot = {
 }
 
 export interface AgentComposerState {
+  sessionId?: string
   session: AgentComposerSessionSnapshot | undefined
   activeAgent: AgentEntity | undefined
   activeModel: Model | undefined
@@ -34,6 +35,7 @@ const EMPTY_DELIVERIES: readonly QueuedSessionDeliveryItem[] = []
 
 function isSameAgentComposerState(a: AgentComposerState, b: AgentComposerState): boolean {
   return (
+    a.sessionId === b.sessionId &&
     a.session === b.session &&
     a.activeAgent === b.activeAgent &&
     a.activeModel === b.activeModel &&
