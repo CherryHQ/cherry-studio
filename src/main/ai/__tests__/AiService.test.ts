@@ -977,6 +977,38 @@ describe('AiService', () => {
     expect(generate.mock.calls[0][0].requestOptions?.maxRetries).toBe(0)
   })
 
+  it('never builds a fallback for a handoff, even with retry configured to fall back', async () => {
+    const service = createService()
+    mockModelGetByKey.mockReturnValue({ ...mockModelGetByKey(), contextWindow: 128_000 })
+    // Retry is on and a fallback model is configured, so a chat turn here would build one.
+    mockReadRetryPolicy.mockReturnValue({
+      enabled: true,
+      maxAttempts: 3,
+      backoffEnabled: true,
+      fallbackModelIds: ['fallback::model']
+    })
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'test-model' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+
+    // The generation itself fails here; what matters is the dispatch it did or did not build.
+    await expect(
+      service.generateHandoff('req-fallback', 'session-1', createUniqueModelId('test-provider', 'test-model'))
+    ).rejects.toThrow()
+
+    expect(mockBuildFallbackModels).not.toHaveBeenCalled()
+    expect(mockCreateRetryableWrap).toHaveBeenCalledWith(expect.objectContaining({ fallbacks: [] }))
+  })
+
   it('converts MCP sampling text and media into valid AI SDK messages without enabling tools', async () => {
     const service = createService()
     const signal = new AbortController().signal
