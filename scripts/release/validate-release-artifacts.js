@@ -27,7 +27,35 @@ function validateReleaseArtifacts({
       throw new Error(`Missing update manifest: ${manifest.file}`)
     }
 
-    const updateInfo = parse(fs.readFileSync(manifestPath, 'utf8'))
+    const raw = fs.readFileSync(manifestPath, 'utf8')
+    if (manifest.file.endsWith('.json')) {
+      const rustManifest = JSON.parse(raw)
+      const sigBytes =
+        typeof rustManifest?.signature?.sig === 'string' ? Buffer.from(rustManifest.signature.sig, 'base64') : null
+      if (rustManifest?.schemaVersion !== 1 || rustManifest?.signature?.alg !== 'ed25519' || sigBytes?.length !== 64) {
+        throw new Error(`Invalid signed Windows Rust manifest: ${manifest.file}`)
+      }
+      if (!Array.isArray(rustManifest?.files) || rustManifest.files.length === 0) {
+        throw new Error(`Windows Rust manifest has no file entries: ${manifest.file}`)
+      }
+      if (!rustManifest?.bundle?.sha256 || !(rustManifest?.bundle?.size > 0)) {
+        throw new Error(`Windows Rust manifest is missing bundle digest/size: ${manifest.file}`)
+      }
+      if (rustManifest?.version !== version) {
+        throw new Error(
+          `Update manifest version mismatch in ${manifest.file}: expected ${version}, found ${rustManifest?.version ?? 'missing'}`
+        )
+      }
+      const bundleFile = rustManifest?.bundle?.filename
+      for (const url of manifest.urls) {
+        if (bundleFile !== url) {
+          throw new Error(`${manifest.file} does not reference ${url}`)
+        }
+      }
+      continue
+    }
+
+    const updateInfo = parse(raw)
     if (updateInfo?.version !== version) {
       throw new Error(
         `Update manifest version mismatch in ${manifest.file}: expected ${version}, found ${updateInfo?.version ?? 'missing'}`

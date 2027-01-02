@@ -6,6 +6,12 @@ const { parse } = require('yaml')
 const { getExpectedReleaseArtifacts } = require('./artifacts')
 const { validateReleaseArtifacts } = require('./validate-release-artifacts')
 
+async function hashFile(filePath, algorithm, encoding) {
+  const hash = createHash(algorithm)
+  for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk)
+  return hash.digest(encoding)
+}
+
 async function selectReleaseUpload({ platform, tag, architecture, distDirectory = 'dist' }) {
   const options = {
     platform,
@@ -26,10 +32,25 @@ async function selectReleaseUpload({ platform, tag, architecture, distDirectory 
     ])
   ]
   for (const { file } of expected.manifests) {
-    const update = parse(fs.readFileSync(path.join(distDirectory, file), 'utf8'))
-    const architecture = file.endsWith('-arm64.yml') ? 'arm64' : 'x64'
+    const raw = fs.readFileSync(path.join(distDirectory, file), 'utf8')
+    if (file.endsWith('.json')) {
+      const manifest = JSON.parse(raw)
+      const bundleFile = manifest.bundle?.filename
+      if (!expected.files.includes(bundleFile)) {
+        throw new Error(`Unexpected update reference in ${file}`)
+      }
+      const source = path.join(distDirectory, bundleFile)
+      const digest = await hashFile(source, 'sha256', 'hex')
+      if (manifest.bundle.sha256 !== digest || manifest.bundle.size !== fs.statSync(source).size) {
+        throw new Error(`Update manifest checksum mismatch: ${bundleFile}`)
+      }
+      continue
+    }
+
+    const update = parse(raw)
+    const manifestArch = file.endsWith('-arm64.yml') ? 'arm64' : 'x64'
     const urls = expected.files.filter(
-      (name) => !name.endsWith('.blockmap') && (platform !== 'linux' || name.includes(`-${architecture}.`))
+      (name) => !name.endsWith('.blockmap') && (platform !== 'linux' || name.includes(`-${manifestArch}.`))
     )
     if (update.files.some((entry) => !urls.includes(entry.url)) || (update.path && !urls.includes(update.path))) {
       throw new Error(`Unexpected update reference in ${file}`)
@@ -37,9 +58,7 @@ async function selectReleaseUpload({ platform, tag, architecture, distDirectory 
     const hashes = new Map()
     for (const entry of update.files) {
       const source = path.join(distDirectory, entry.url)
-      const hash = createHash('sha512')
-      for await (const chunk of fs.createReadStream(source)) hash.update(chunk)
-      const digest = hash.digest('base64')
+      const digest = await hashFile(source, 'sha512', 'base64')
       hashes.set(entry.url, digest)
       if (entry.sha512 !== digest || (entry.size !== undefined && entry.size !== fs.statSync(source).size)) {
         throw new Error(`Update manifest checksum mismatch: ${entry.url}`)

@@ -1,0 +1,261 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import {
+  APP_LOCAL_MSVC_DLLS,
+  auditPeRuntimeHygiene,
+  bundleAppLocalMsvcRuntime,
+  discoverVcCrtDirs,
+  discoverVsMsvcRedistDirs,
+  parseCliArgs,
+  parsePeImportedDlls
+} from '../packaging/build-win-rust-installer.js'
+
+const tempDirs: string[] = []
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+/**
+ * Build a minimal valid PE32+ image containing one `.idata` section whose Import Directory
+ * references `dllNames` so our PE hygiene scanner can be tested without Windows toolchains.
+ */
+function buildMockPe64WithImports(dllNames: string[]): Buffer {
+  const buf = Buffer.alloc(0x1000, 0)
+  // DOS header: MZ + e_lfanew = 0x80
+  buf.writeUInt16LE(0x5a4d, 0)
+  const peOff = 0x80
+  buf.writeUInt32LE(peOff, 0x3c)
+  // PE\0\0 + COFF header (1 section, SizeOfOptionalHeader = 240)
+  buf.writeUInt32LE(0x00004550, peOff)
+  buf.writeUInt16LE(1, peOff + 6)
+  const optSize = 240
+  buf.writeUInt16LE(optSize, peOff + 20)
+
+  // Optional header (PE32+ magic 0x20b, NumberOfRvaAndSizes = 16)
+  const optOff = peOff + 24
+  buf.writeUInt16LE(0x020b, optOff)
+  buf.writeUInt32LE(16, optOff + 108)
+  // DataDirectory[1] (Import Table): RVA = 0x2000, Size = 0x200
+  const importRva = 0x2000
+  buf.writeUInt32LE(importRva, optOff + 120)
+  buf.writeUInt32LE(0x200, optOff + 124)
+
+  // Section header 0: VirtualSize = 0x400, VirtualAddress = 0x2000, RawSize = 0x400, RawPtr = 0x400
+  const secOff = optOff + optSize
+  buf.write('.idata', secOff, 'ascii')
+  buf.writeUInt32LE(0x400, secOff + 8)
+  buf.writeUInt32LE(importRva, secOff + 12)
+  buf.writeUInt32LE(0x400, secOff + 16)
+  const rawBase = 0x400
+  buf.writeUInt32LE(rawBase, secOff + 20)
+
+  // Write IMAGE_IMPORT_DESCRIPTOR array at rawBase, DLL name strings starting at rawBase + 0x100
+  let strCursor = 0x100
+  dllNames.forEach((dll, idx) => {
+    const descOff = rawBase + idx * 20
+    const nameRva = importRva + strCursor
+    buf.writeUInt32LE(nameRva, descOff + 12)
+    buf.write(`${dll}\0`, rawBase + strCursor, 'ascii')
+    strCursor += dll.length + 1
+  })
+  return buf
+}
+
+describe('build-win-rust-installer', () => {
+  it('parses PE32+ imported DLLs and blocks legacy VC++ 8.0 and dynamic CRT on static Rust binaries', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-pe-'))
+    tempDirs.push(dir)
+
+    const cleanStatic = path.join(dir, 'cherry-launcher.exe')
+    writeFileSync(cleanStatic, buildMockPe64WithImports(['KERNEL32.dll', 'USER32.dll', 'ADVAPI32.dll']))
+    expect(parsePeImportedDlls(readFileSync(cleanStatic))).toEqual(['kernel32.dll', 'user32.dll', 'advapi32.dll'])
+    expect(() => auditPeRuntimeHygiene(cleanStatic, { requireStaticCrt: true })).not.toThrow()
+
+    const dynamicRust = path.join(dir, 'bad-rust.exe')
+    writeFileSync(dynamicRust, buildMockPe64WithImports(['KERNEL32.dll', 'VCRUNTIME140.dll']))
+    expect(() => auditPeRuntimeHygiene(dynamicRust, { requireStaticCrt: false })).not.toThrow()
+    expect(() => auditPeRuntimeHygiene(dynamicRust, { requireStaticCrt: true })).toThrow('expected +crt-static')
+
+    const legacyVc8 = path.join(dir, 'legacy-addon.node')
+    writeFileSync(legacyVc8, buildMockPe64WithImports(['KERNEL32.dll', 'MSVCR80.dll']))
+    expect(() => auditPeRuntimeHygiene(legacyVc8, { requireStaticCrt: false })).toThrow(
+      'forbidden legacy VC++ runtime import "msvcr80.dll"'
+    )
+  })
+
+  it('copies App-local MSVC 14.x runtime DLLs into the unpacked application directory', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-msvc-'))
+    tempDirs.push(dir)
+    const redistDir = path.join(dir, 'redist')
+    const unpackedDir = path.join(dir, 'win-unpacked')
+    mkdirSync(redistDir, { recursive: true })
+    mkdirSync(unpackedDir, { recursive: true })
+
+    for (const dll of APP_LOCAL_MSVC_DLLS) {
+      writeFileSync(path.join(redistDir, dll), `dll:${dll}`)
+    }
+
+    const copied = bundleAppLocalMsvcRuntime(unpackedDir, [redistDir], { requireAll: true })
+    expect(copied).toEqual(APP_LOCAL_MSVC_DLLS)
+    for (const dll of APP_LOCAL_MSVC_DLLS) {
+      expect(readFileSync(path.join(unpackedDir, dll), 'utf8')).toBe(`dll:${dll}`)
+    }
+
+    // Missing DLLs fail loudly when requireAll is enabled.
+    const emptyUnpacked = path.join(dir, 'empty-unpacked')
+    mkdirSync(emptyUnpacked, { recursive: true })
+    expect(() => bundleAppLocalMsvcRuntime(emptyUnpacked, [], { requireAll: true })).toThrow(
+      'Missing required App-local MSVC 14.x runtime DLL(s)'
+    )
+  })
+
+  it('discovers VS 18 Microsoft.VC145.CRT ahead of older VC14x redistributable folders', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-vc145-'))
+    tempDirs.push(dir)
+    mkdirSync(path.join(dir, 'arm64', 'Microsoft.VC143.CRT'), { recursive: true })
+    mkdirSync(path.join(dir, 'arm64', 'Microsoft.VC145.CRT'), { recursive: true })
+    expect(discoverVcCrtDirs(dir, 'arm64')).toEqual([
+      path.join(dir, 'arm64', 'Microsoft.VC145.CRT'),
+      path.join(dir, 'arm64', 'Microsoft.VC143.CRT')
+    ])
+  })
+
+  it('scans both Program Files and Program Files (x86) roots for Visual Studio 18 BuildTools CRT DLLs', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-vs-roots-'))
+    tempDirs.push(dir)
+    const pf64 = path.join(dir, 'Program Files')
+    const pf86 = path.join(dir, 'Program Files (x86)')
+    const crtDir = path.join(
+      pf86,
+      'Microsoft Visual Studio',
+      '18',
+      'BuildTools',
+      'VC',
+      'Redist',
+      'MSVC',
+      '14.50.35710',
+      'arm64',
+      'Microsoft.VC145.CRT'
+    )
+    mkdirSync(pf64, { recursive: true })
+    mkdirSync(crtDir, { recursive: true })
+
+    expect(discoverVsMsvcRedistDirs([pf64, pf86, pf86], 'arm64')).toEqual([crtDir])
+  })
+
+  it('matches the real cherry-packager CLI for keygen --json, pack, and build-setup', () => {
+    const repoRoot = path.resolve(__dirname, '../..')
+    const workspaceDir = path.join(repoRoot, 'native', 'win-installer')
+    const ext = process.platform === 'win32' ? '.exe' : ''
+    const debugPackager = path.join(workspaceDir, 'target', 'debug', `cherry-packager${ext}`)
+    if (!statSync(debugPackager, { throwIfNoEntry: false })?.isFile()) {
+      execFileSync('cargo', ['build', '--bin', 'cherry-packager'], { cwd: workspaceDir, stdio: 'pipe' })
+    }
+
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-packager-cli-'))
+    tempDirs.push(dir)
+    const unpackedDir = path.join(dir, 'win-unpacked')
+    const distDir = path.join(dir, 'dist')
+    mkdirSync(path.join(unpackedDir, 'resources'), { recursive: true })
+    mkdirSync(distDir, { recursive: true })
+    writeFileSync(path.join(unpackedDir, 'Cherry Studio.exe'), 'electron-bin')
+    writeFileSync(path.join(unpackedDir, 'resources', 'app.asar'), 'asar-payload')
+    const launcherBin = path.join(dir, 'launcher.exe')
+    const updaterBin = path.join(dir, 'updater.exe')
+    const setupStub = path.join(dir, 'setup-stub.exe')
+    writeFileSync(launcherBin, 'stub-bin')
+    writeFileSync(updaterBin, 'updater-bin')
+    writeFileSync(setupStub, 'setup-stub-bin')
+
+    const keygenRaw = execFileSync(debugPackager, ['keygen', '--json'], { encoding: 'utf8' })
+    const keys = JSON.parse(keygenRaw)
+    expect(keys.publicKeyB64).toBeTruthy()
+    expect(keys.privateKeyB64).toBeTruthy()
+
+    const bundlePath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-update.csbundle')
+    const manifestPath = path.join(distDir, 'latest-win-x64-manifest.json')
+    const setupPath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-setup.exe')
+    const portablePath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-portable.exe')
+
+    execFileSync(debugPackager, [
+      'pack',
+      '--input-dir',
+      unpackedDir,
+      '--output-bundle',
+      bundlePath,
+      '--output-manifest',
+      manifestPath,
+      '--version',
+      '2.3.0',
+      '--arch',
+      'x64',
+      '--channel',
+      'latest',
+      '--launcher-bin',
+      launcherBin,
+      '--updater-bin',
+      updaterBin,
+      '--private-key-b64',
+      keys.privateKeyB64,
+      '--key-id',
+      'contract-test'
+    ])
+
+    execFileSync(debugPackager, [
+      'build-setup',
+      '--setup-stub',
+      setupStub,
+      '--bundle',
+      bundlePath,
+      '--manifest',
+      manifestPath,
+      '--output',
+      setupPath
+    ])
+
+    execFileSync(debugPackager, [
+      'build-setup',
+      '--setup-stub',
+      launcherBin,
+      '--bundle',
+      bundlePath,
+      '--manifest',
+      manifestPath,
+      '--output',
+      portablePath
+    ])
+
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    expect(manifest.schemaVersion).toBe(1)
+    expect(manifest.version).toBe('2.3.0')
+    expect(manifest.files.length).toBeGreaterThanOrEqual(2)
+    expect(Buffer.from(manifest.signature.sig, 'base64').length).toBe(64)
+    expect(statSync(setupPath).size).toBeGreaterThan(statSync(setupStub).size)
+    expect(statSync(portablePath).size).toBeGreaterThan(statSync(launcherBin).size)
+  })
+
+  it('removes all NSIS and electron-builder portable targets from electron-builder.yml', () => {
+    const repoRoot = path.resolve(__dirname, '../..')
+    const yml = readFileSync(path.join(repoRoot, 'electron-builder.yml'), 'utf8')
+    expect(yml).not.toMatch(/^\s*-\s*target:\s*(nsis|portable)\b/m)
+    expect(yml).not.toMatch(/^(nsis|portable):/m)
+  })
+
+  it('parses CLI architecture and preview options', () => {
+    expect(parseCliArgs(['--arch', 'all', '--preview'])).toEqual({
+      arches: ['x64', 'arm64'],
+      preview: true,
+      distDir: 'dist'
+    })
+    expect(parseCliArgs(['--arch', 'x64,arm64', '--dist', 'out'])).toEqual({
+      arches: ['x64', 'arm64'],
+      preview: false,
+      distDir: 'out'
+    })
+  })
+})
