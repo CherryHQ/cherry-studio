@@ -50,6 +50,70 @@ async function editor() {
 }
 
 describe('HTML artifact popup session', () => {
+  const copyButton = () => screen.getByRole('button', { name: 'code_block.copy.source' })
+
+  async function replaceDraft(insert: string) {
+    const view = await editor()
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert } }))
+  }
+
+  it('enables copying the restored unsaved draft after clearing and switching views', async () => {
+    const user = userEvent.setup()
+    render(<HtmlArtifactsPopup open title="Artifact" html={original} onClose={() => {}} />)
+    await user.click(screen.getByRole('radio', { name: 'html_artifacts.code' }))
+    await replaceDraft('')
+    expect.soft(copyButton()).toBeDisabled()
+    await user.click(screen.getByRole('radio', { name: 'html_artifacts.preview' }))
+    expect(copyButton()).toBeDisabled()
+    await user.click(screen.getByRole('radio', { name: 'html_artifacts.code' }))
+    expect(copyButton()).toBeDisabled()
+    await replaceDraft('   \n\t ')
+    expect(copyButton()).toBeDisabled()
+
+    const restored = '<h1>RESTORED-DRAFT</h1>  \n'
+    await replaceDraft(restored)
+    expect(copyButton()).toBeEnabled()
+    await user.click(copyButton())
+    expect(await navigator.clipboard.readText()).toBe(restored)
+    for (const mode of ['preview', 'split']) {
+      await user.click(screen.getByRole('radio', { name: `html_artifacts.${mode}` }))
+      expect(copyButton()).toBeEnabled()
+      await navigator.clipboard.writeText('')
+      await user.click(copyButton())
+      expect(await navigator.clipboard.readText()).toBe(restored)
+    }
+    await replaceDraft(' \t ')
+    expect(copyButton()).toBeDisabled()
+  })
+
+  it('tracks copy availability through undo, redo, external replacements and reopening', async () => {
+    const user = userEvent.setup()
+    const popup = (html: string, open = true) => (
+      <HtmlArtifactsPopup open={open} title="Artifact" html={html} onClose={() => {}} />
+    )
+    const host = render(popup(original))
+    await user.click(screen.getByRole('radio', { name: 'html_artifacts.code' }))
+    await replaceDraft('')
+    expect(copyButton()).toBeDisabled()
+    const view = await editor()
+    act(() => view.focus())
+    await user.keyboard('{Control>}z{/Control}')
+    expect(copyButton()).toBeEnabled()
+    await user.keyboard('{Control>}y{/Control}')
+    expect(copyButton()).toBeDisabled()
+
+    const replacement = '<h2>External</h2>'
+    host.rerender(popup(replacement))
+    expect(copyButton()).toBeEnabled()
+    await replaceDraft('')
+    expect(copyButton()).toBeDisabled()
+    host.rerender(popup(replacement, false))
+    host.rerender(popup(replacement))
+    expect(copyButton()).toBeEnabled()
+    host.rerender(popup(''))
+    expect(copyButton()).toBeDisabled()
+  })
+
   it('retains draft, selection and undo across layouts and accepts a save echo without resetting history', async () => {
     const user = userEvent.setup()
     function Popup() {
