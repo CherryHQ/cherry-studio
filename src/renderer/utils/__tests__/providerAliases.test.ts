@@ -52,11 +52,31 @@ describe('providerAliases', () => {
     const derived = getProviderSearchAliases({ id: 'dashscope-work', presetProviderId: 'dashscope' })
     expect(derived).toEqual(getProviderSearchAliases('dashscope'))
 
-    const inherited = getProviderSearchAliases({ id: 'qwen-token-plan', presetProviderId: 'qwencloud' })
-    expect(inherited.filter((alias) => alias === '通义千问')).toHaveLength(1)
-    expect(inherited).toContain('阿里云百炼')
+    expect(getProviderSearchAliases({ id: 'qwen-token-plan', presetProviderId: 'qwencloud' })).toEqual(
+      getProviderSearchAliases('qwen-token-plan')
+    )
     expect(getProviderSearchAliases({ id: 'unknown', presetProviderId: 'dashscope' })).toEqual(
       getProviderSearchAliases('dashscope')
+    )
+  })
+
+  it('keeps distinct curated provider variants authoritative over preset inheritance', () => {
+    const miniGlobal = getProviderSearchAliases({ id: 'minimax-global', presetProviderId: 'minimax' })
+    expect(miniGlobal).toEqual(getProviderSearchAliases('minimax-global'))
+    expect(miniGlobal).not.toContain('MiniMax CN')
+    expect(miniGlobal).not.toContain('MiniMax 国内版')
+
+    const zai = getProviderSearchAliases({ id: 'zai', presetProviderId: 'zhipu' })
+    expect(zai).toEqual(getProviderSearchAliases('zai'))
+    expect(zai).not.toContain('BigModel')
+    expect(zai).not.toContain('智谱AI')
+    expect(zai).not.toContain('ZhiPu')
+
+    expect(getProviderSearchAliases({ id: 'moonshot-global', presetProviderId: 'moonshot' })).toEqual(
+      getProviderSearchAliases('moonshot-global')
+    )
+    expect(getProviderSearchAliases({ id: 'mini-work', presetProviderId: 'minimax-global' })).toEqual(
+      getProviderSearchAliases('minimax-global')
     )
   })
 

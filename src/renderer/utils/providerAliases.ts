@@ -88,15 +88,25 @@ const PROVIDER_SEARCH_ALIASES = {
   baichuan: ['百川', '百川智能', 'Baichuan AI']
 } as const satisfies Partial<Record<ProviderSearchAliasId, readonly string[]>>
 
+function hasCuratedAliases(id: string | undefined): id is ProviderSearchAliasId {
+  return Boolean(id && Object.hasOwn(PROVIDER_SEARCH_ALIASES, id))
+}
+
 function aliasesForId(id: string | undefined): readonly string[] {
-  if (!id || !Object.hasOwn(PROVIDER_SEARCH_ALIASES, id)) return []
-  return PROVIDER_SEARCH_ALIASES[id as ProviderSearchAliasId] ?? []
+  if (!hasCuratedAliases(id)) return []
+  return PROVIDER_SEARCH_ALIASES[id] ?? []
 }
 
 export function getProviderSearchAliases(
   source: string | Pick<Provider, 'id' | 'presetProviderId'>
 ): readonly string[] {
-  const ids = typeof source === 'string' ? [source] : [source.id, source.presetProviderId]
+  // Curated provider ids own their alias list; only derived ids inherit preset aliases.
+  const ids =
+    typeof source === 'string'
+      ? [source]
+      : hasCuratedAliases(source.id)
+        ? [source.id]
+        : [source.id, source.presetProviderId]
   const seen = new Set<string>()
   const aliases: string[] = []
 

@@ -16,7 +16,7 @@ Status: implemented
 | --- | --- |
 | 服务商身份 | 持久化的 `id` 与可选 `presetProviderId`、registry catalog 的 `name`，以及通过 `providerKeyMap` 解析的当前语言显示名。 |
 | 精选别名 | 用户会输入、但不属于当前显示名的旧名、品牌名、产品名、公司名或模型系列名。别名是全局的：同一张表在所有 UI 语言下生效。 |
-| 别名继承 | 别名同时按 provider id 与 `presetProviderId` 查找，因此复制出来的预设实例会继承预设别名。 |
+| 别名继承 | 自有精选条目对其 id 具有权威性。没有自有精选条目的派生或复制 id 还会合并 `presetProviderId` 的别名，因此 UUID 复制实例继承预设别名，而独立精选变体只使用自己的别名。 |
 | 服务商搜索文本 | 仅存在于 renderer 的搜索串，由当前显示名、id、catalog 名和精选别名拼接而成，从不持久化。 |
 | 服务商搜索入口 | 参与选择服务商的入口：服务商列表、最小连接框、图标选择器、预设实例选择器、Redaction Exemptions 服务商选择器、ModelSelector 的 provider 字段与动作、本地 Agent 模型分组。 |
 
@@ -26,7 +26,7 @@ Status: implemented
 
 | 所有者 | 职责 |
 | --- | --- |
-| 新增 `src/renderer/utils/providerAliases.ts` | 精选别名表、合并 id 与 `presetProviderId` 的 `getProviderSearchAliases`、稳定去重、own-property 守卫防止 `__proto__`/`constructor`/未知/空 id；键类型包含 `SystemProviderId` 及需要别名的 CLI-only id。 |
+| 新增 `src/renderer/utils/providerAliases.ts` | 精选别名表与 `getProviderSearchAliases`：自有精选条目具有权威性，只有无自有条目的派生 id 才合并 `presetProviderId`；稳定去重与 own-property 守卫防止 `__proto__`/`constructor`/未知/空 id；键类型包含 `SystemProviderId` 及需要别名的 CLI-only id。 |
 | `src/renderer/utils/providerSearch.ts`（来自前置归一化修复） | 拥有归一化服务商选择器 matcher（`normalizeProviderSearchText`、`matchesProviderKeywords`、`matchesProviderQuery`）与服务商搜索文本/匹配 helper（`getProviderSearchString`、`matchKeywordsInProvider`、`matchPresetInstanceSearch`）；别名层扩展 `getProviderSearchString` 以追加 catalog `provider.name` 与别名。 |
 | `providerDisplay.ts` | 为 ProviderSettings 调用方 re-export 服务商搜索 helper，并拥有 `getFancyProviderName`、`isProviderPresetInstanceSource` 等显示/预设 helper。 |
 | 服务商选择器 | ProviderList、MinimalModelConnection、PresetInstancePicker 与 Redaction Exemptions 服务商选择器使用共享的归一化服务商 matcher；ProviderLogoPicker 与 Redaction 选择器直接 import `providerSearch.ts`。`ProviderLogoPicker` 只有图标 key；`bailian`、`qwen` 等非 system key 不继承服务商别名。 |
@@ -36,9 +36,9 @@ Status: implemented
 ## 不变量
 
 1. 别名是全局、精选、隐藏的。别名解析可以选中服务商，但绝不改变显示名。
-2. 别名查找合并 id 与 `presetProviderId`，保持首次出现顺序、去重，并对未知、空、`__proto__`、`constructor` 键返回空。
+2. 别名查找将精选服务商 id 视为权威，仅无自有精选条目的 id 才合并 `presetProviderId`；保持首次出现顺序、去重，并对未知、空、`__proto__`、`constructor` 键返回空。
 3. canonical 服务商搜索包含 catalog 的 `provider.name` 与别名；non-canonical 保留 id 与 name 并追加别名。
-4. `dashscope` 拥有百炼/DashScope/千问云系旧名；`qwencloud` 不匹配 `阿里云百炼` 或 `百炼`；`qwen-token-plan` 显式保留其产品别名，不依赖 `presetProviderId`。
+4. `dashscope` 拥有百炼/DashScope/千问云系旧名；`qwencloud` 不匹配 `阿里云百炼` 或 `百炼`；`qwen-token-plan` 显式保留其产品别名，不依赖 `presetProviderId`。独立精选变体只保留自己的别名条目：`zai` 不继承 `zhipu` 的 `BigModel`/`智谱AI`，`minimax-global` 不继承 `minimax` 的 `MiniMax CN`/`MiniMax 国内版`。
 5. 服务商选择器入口的别名命中使用前置 bug fix 引入的共享 `providerSearch.ts` matcher，且不会削弱其原始、拼音或归一化规则。ModelSelector 与本地 Agent 的别名匹配使用未改动的 `getSearchMatchScore` 模型评分器，仅新增 weight-2 别名字段，保留字面标点语义与无 NFKC 边界。
 6. 设置全局搜索继续按设计不包含 provider 实体。显示名、locale catalog、provider registry schema/data、端点、图标或持久化数据都不变。
 7. ProviderLogoPicker 非 system 图标 key 继续不在别名覆盖内；这是有测试覆盖的明确例外。
@@ -51,7 +51,8 @@ Status: implemented
 | --- | --- |
 | 别名条目缺失或被回滚 | 服务商仍能按当前显示名、id 和 catalog 名搜索；连接性与凭据不受影响。 |
 | `presetProviderId` 缺失或未知 | 只应用 id 别名；不会发生原型查找。 |
-| 复制预设实例 | 通过 `presetProviderId` 继承预设别名。 |
+| 复制没有自有精选条目的预设实例 | 通过 `presetProviderId` 继承预设别名。 |
+| 独立精选服务商变体 | 只使用自己的精选别名条目（例如 `zai` 与 `minimax-global`），不从 `presetProviderId` 继承区域别名。 |
 | `qwen-token-plan` 失去 `presetProviderId` | 显式的通义/千问系与百炼系别名仍然生效；它变成 canonical，搜索串仍含显示名、id、name 与别名。 |
 | ProviderLogoPicker 非 system 图标 key | 只匹配原始图标 key 与它的 label，不应用服务商别名。 |
 | 前置归一化 bug fix 不存在 | 服务商选择器入口会失去共享 `providerSearch.ts` matcher 与归一化服务商搜索文本；别名层堆叠在前置修复之上，不重复其归一化逻辑。ModelSelector 与本地 Agent 的别名字段使用既有模型评分器，不依赖该修复。 |
@@ -77,10 +78,11 @@ Status: implemented
 - **给 ProviderLogoPicker 非 system 图标 key 映射服务商别名。** 这是图标选择器的边缘问题；先记录并测试该限制，等有用户反馈再处理。
 - **为每个母公司和模型系列都加别名。** 这会让表膨胀并增加噪音；只收录 provider metadata、文档或产品命名能证实的高置信度名称。
 - **把别名策略与数据并入归一化 bug fix。** 归一化是直接的行为修复；别名命名策略和精选表需要独立评审且会持续增长，因此保持为独立 Spec。
+- **把别名拆成可继承的预设别名与服务商专属区域别名。** 两类别名及冲突合并规则会为四个 registry 变体增加表结构复杂度；让精选 id 具有权威性可保持单表，同时 UUID 派生实例仍继承 `presetProviderId`。
 
 ## 决策
 
-已新增 `src/renderer/utils/providerAliases.ts`，别名键类型为 `SystemProviderId | 'claude-code' | 'openai-codex' | 'grok-cli'`；`getProviderSearchAliases` 使用 `Object.hasOwn` 守卫，合并 id + `presetProviderId` 并稳定去重。
+已新增 `src/renderer/utils/providerAliases.ts`，别名键类型为 `SystemProviderId | 'claude-code' | 'openai-codex' | 'grok-cli'`；`getProviderSearchAliases` 使用 `Object.hasOwn` 守卫，精选 id 具有权威性（仅无自有条目的派生 id 才合并 `presetProviderId`），并稳定去重。
 
 别名数据（全局、精选）：
 
@@ -95,7 +97,7 @@ Status: implemented
 2. `ProviderLogoPicker` 在搜索串中加入 `getProviderSearchAliases(id)`；非 system 图标 key 保持明确限制。
 3. `useModelSelectorData.ts` 在模型与动作打分的字段中各加一个服务商别名段 `{ value: aliases.join(' '), weight: 2, allowAbbreviation: false, allowPinyin: true }`，并按 provider 在模型循环外预计算拼接后的别名串。搜索态按各组最强 `getSearchMatchScore` 结果排序匹配的 provider/display group，并在合并 display group 内按分数排序各行，同分与无搜索时保留既有 provider/display group 顺序。`groupLocalAgentModels.ts` 使用 `{ id: model?.providerId, presetProviderId: model?.presetProviderId }` 增加相同别名字段；两个本地 Agent option 构建器（`useLocalAgentModelSelection.ts`，含 selected fallback，以及 `useManagedLocalAgentDetails.ts`）都从 source provider 透传 `presetProviderId`。
 4. ProviderList、MinimalModelConnection、ProviderLogoPicker、PresetInstancePicker 与 Redaction Exemptions 服务商选择器通过前置 bug fix 建立的共享服务商搜索串与 matcher 继承别名；ProviderLogoPicker 与 Redaction 选择器直接 import `providerSearch.ts`。
-5. 测试：别名查找/去重/预设继承/原型安全/未知 id；`qwen-token-plan` 无 preset 时的显式查找；dashscope 别名矩阵（简繁/英文/拼音/多词查询）；qwencloud 正向与 `阿里云百炼`/`百炼` 负向；其他有文档依据的服务商别名及 openai 不误命中；canonical catalog-only 名、派生实例、ModelSelector 分组排序与别名命中；action 别名、preset 别名、ProviderLogoPicker `bailian`/`qwen` 原始 key 限制；本地 Agent 分组别名（含复制实例透传）；Redaction 别名搜索。
+5. 测试：别名查找/去重/预设继承/原型安全/未知 id；独立精选变体隔离（`zai` 与 `zhipu`、`minimax-global` 与 `minimax`）；`qwen-token-plan` 无 preset 时的显式查找；dashscope 别名矩阵（简繁/英文/拼音/多词查询）；qwencloud 正向与 `阿里云百炼`/`百炼` 负向；其他有文档依据的服务商别名及 openai 不误命中；canonical catalog-only 名、派生实例、ModelSelector 分组排序与别名命中；action 别名、preset 别名、ProviderLogoPicker `bailian`/`qwen` 原始 key 限制；本地 Agent 分组别名（含复制实例透传）；Redaction 别名搜索。
 
 ## 影响
 
@@ -108,13 +110,13 @@ Status: implemented
 ## 验证
 
 - AC1 — `ProviderList.test.tsx`、`MinimalModelConnection.test.tsx` 与 `providerDisplay.test.ts` 验证 dashscope 别名查找：UI 测试覆盖 `阿里云百炼`（两者）与归一化 `千问AI平台`（ProviderList），`providerDisplay.test.ts` 验证简繁/英文 dashscope 别名矩阵且显示文本不变 (verification: renderer)
-- AC2 — `providerAliases.test.ts` 与 `providerDisplay.test.ts` 验证合并 id/presetProviderId 查找、去重、未知/空/__proto__/constructor 键安全、派生实例继承，以及 qwen-token-plan 无 presetProviderId 时显式别名生效 (verification: unit)
+- AC2 — `providerAliases.test.ts` 与 `providerDisplay.test.ts` 验证精选 id 权威性、仅无自有条目的派生 id 合并 presetProviderId、去重、未知/空/__proto__/constructor 键安全、独立精选变体隔离、派生副本继承，以及 qwen-token-plan 无 presetProviderId 时显式别名生效 (verification: unit)
 - AC3 — `providerAliases.test.ts` 与 `providerDisplay.test.ts` 验证 qwencloud 匹配 通义千问/通义 但不匹配 阿里云百炼/百炼、千问云 只属于 dashscope，且平台级别名不附加到 qwen-token-plan (verification: unit)
-- AC4 — `providerAliases.test.ts` 表驱动覆盖全部精选服务商组的文档别名（moonshot/Kimi、anthropic/Claude、tokenhub/腾讯云、silicon/SiliconFlow、doubao/火山引擎、zhipu/智谱、baidu-cloud/文心一言、gemini/Google、deepseek/深度求索、mimo/小米、modelscope/魔搭 等），`providerDisplay.test.ts` 验证服务商隔离（`ChatGPT` 命中 openai，不命中 gemini）(verification: unit)
+- AC4 — `providerAliases.test.ts` 表驱动覆盖全部精选服务商组的文档别名（moonshot/Kimi、anthropic/Claude、tokenhub/腾讯云、silicon/SiliconFlow、doubao/火山引擎、zhipu/智谱、baidu-cloud/文心一言、gemini/Google、deepseek/深度求索、mimo/小米、modelscope/魔搭 等），`providerDisplay.test.ts` 验证服务商隔离（`ChatGPT` 命中 openai，不命中 gemini）及独立精选变体隔离（`zai` 不匹配 `BigModel`/`智谱AI`；`minimax-global` 不匹配 `MiniMax CN`/`MiniMax 国内版`）(verification: unit)
 - AC5 — `providerDisplay.test.ts` 验证 canonical catalog-only 查询 `platformcn`、包含 `provider.name` 与别名的 canonical/派生搜索文本，以及派生名 `mydashscope` 搜索 (verification: unit)
 - AC6 — `ProviderList.test.tsx`、`MinimalModelConnection.test.tsx`、`ProviderLogoPicker.test.tsx`、`providerDisplay.test.ts` 与 `RedactionSettings.test.tsx` 验证服务商选择器通过共享归一化 `providerSearch.ts` matcher 查找别名；`useModelSelectorData.test.ts` 验证 ModelSelector provider/action 别名匹配及其无 NFKC 标点边界（`Bai-lian` 不命中）；`groupLocalAgentModels.test.ts`、`useLocalAgentModelSelection.test.ts` 与 `LocalAgentsPage.test.tsx` 验证本地 Agent 分组与复制实例的 `presetProviderId` 透传（含 selected fallback）及既有字面标点边界 (verification: renderer)
 - AC7 — `useModelSelectorData.test.ts` 验证跨 provider group 排序、provider 优先级同分保留、合并 display group 行排序、原始别名命中压过归一化模型名的既有评分层级边界，以及无搜索时组顺序不变 (verification: renderer)
 - AC8 — `ProviderLogoPicker.test.tsx` 验证非 system 图标 key（bailian、qwen）不继承服务商别名，搜索 百炼 命中 dashscope 但不命中 bailian 或 qwen，且字面量 `qwen` 仍命中 qwen 图标 key (verification: renderer)
 - AC9 — 针对 PR base 的 `pnpm change:scope` 与未改动代码路径验证设置全局搜索仍不包含 provider 实体，且未改显示名、i18n locale catalog、provider-registry schema/data、端点或图标 (verification: unit and docs gate)
 - AC10 — `pnpm docs:check`、定向 oxlint/oxfmt、`pnpm change:scope`、`pnpm docs:affected` 与 `pnpm agent-notes:check-transition --base origin/docs/provider-search-aliases-spec` 验证 note 格式、配对与 proposed→implemented 转换 (verification: docs gate)
-- AC11 — 11 个定向 renderer 测试文件（`providerAliases.test.ts`、`providerSearch.test.ts`、`providerDisplay.test.ts`、`ProviderLogoPicker.test.tsx`、`useModelSelectorData.test.ts`、`groupLocalAgentModels.test.ts`、`useLocalAgentModelSelection.test.ts`、`LocalAgentsPage.test.tsx`、`RedactionSettings.test.tsx`、`ProviderList.test.tsx`、`MinimalModelConnection.test.tsx`）验证别名查找、矩阵、qwen-token-plan、canonical/派生/catalog 名、复制实例透传、排序与各入口别名匹配 (verification: unit and renderer)
+- AC11 — 11 个定向 renderer 测试文件（`providerAliases.test.ts`、`providerSearch.test.ts`、`providerDisplay.test.ts`、`ProviderLogoPicker.test.tsx`、`useModelSelectorData.test.ts`、`groupLocalAgentModels.test.ts`、`useLocalAgentModelSelection.test.ts`、`LocalAgentsPage.test.tsx`、`RedactionSettings.test.tsx`、`ProviderList.test.tsx`、`MinimalModelConnection.test.tsx`）验证别名查找、矩阵、独立精选变体隔离、qwen-token-plan、canonical/派生/catalog 名、复制实例透传、排序与各入口别名匹配 (verification: unit and renderer)

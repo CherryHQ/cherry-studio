@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2027-01-01-provider-search-aliases.md
-2027-01-01-provider-search-aliases.md: a8512aa292d58b04af683e8dabcab6c5eba6927e
-2027-01-01-provider-search-aliases.zh.md: 790ef1d9056f205ed00e91efa8b3f2d5dc798262
+2027-01-01-provider-search-aliases.md: f14c6e8fb20e886683226a776723606d16693b66
+2027-01-01-provider-search-aliases.zh.md: 7057611ae8c6d02f2a376e415e9bc335b33ef343

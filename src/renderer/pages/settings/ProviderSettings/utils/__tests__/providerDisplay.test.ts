@@ -163,6 +163,20 @@ describe('provider search', () => {
     expect(matchKeywordsInProvider(['ChatGPT'], gemini)).toBe(false)
     expect(matchKeywordsInProvider(['gpt4o'], openai, 'GPT-4o')).toBe(true)
   })
+
+  it('keeps distinct curated provider variants scoped when searching', () => {
+    const minimaxGlobal = presetSource({ id: 'minimax-global', name: 'minimax-global', presetProviderId: 'minimax' })
+    expect(matchKeywordsInProvider(['MiniMax 海外版'], minimaxGlobal)).toBe(true)
+    expect(matchKeywordsInProvider(['MiniMax CN'], minimaxGlobal)).toBe(false)
+    expect(matchKeywordsInProvider(['MiniMax 国内版'], minimaxGlobal)).toBe(false)
+    expect(getProviderSearchString(minimaxGlobal)).not.toContain('MiniMax CN')
+
+    const zai = presetSource({ id: 'zai', name: 'zai', presetProviderId: 'zhipu' })
+    expect(matchKeywordsInProvider(['智谱国际版'], zai)).toBe(true)
+    expect(matchKeywordsInProvider(['BigModel'], zai)).toBe(false)
+    expect(matchKeywordsInProvider(['智谱AI'], zai)).toBe(false)
+    expect(getProviderSearchString(zai)).not.toContain('BigModel')
+  })
 })
 
 describe('isProviderPresetInstanceSource', () => {
